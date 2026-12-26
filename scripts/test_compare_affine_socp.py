@@ -17,12 +17,27 @@ from compare_affine_socp import (
     check,
     copies,
     definitions,
+    fill_control,
     generate,
 )
 from scipy import sparse
 
 
 class LinkedCopies(unittest.TestCase):
+    def test_fill_witness_prices_and_box_size(self):
+        for width in (32, 48, 64, 80):
+            with self.subTest(width=width):
+                model, x, y, optimum = fill_control(5, width)
+                self.assertEqual(model.a.shape, (5 * (width + 3), 5 * (width + 1)))
+                *errors, value = check(model, x, y)
+                self.assertLess(max(errors), 1e-12)
+                self.assertAlmostEqual(value, optimum)
+                x[0] = 0.
+                self.assertGreater(check(model, x, y)[1], 1e-4)
+                x[0] = np.hypot(x[1], x[width])
+                y[0] += 1.
+                self.assertGreater(check(model, x, y)[2], 1e-4)
+
     def test_bounded_prices_and_links(self):
         n = 16
         for seed, kind in enumerate(BOUNDED):

@@ -207,7 +207,46 @@ def fixed_scale(n, exponent):
     return model, value
 
 
+def fill_control(n, width):
+    """Couple each norm constraint to a sparse system with denser factors."""
+    rng = np.random.default_rng(13231 + 13 * width + 5)
+    matrix = np.eye(width)
+    for _ in range(4):
+        matrix[np.arange(width), rng.permutation(width)] += rng.choice([1, -1], width) / 16.
+    # The four perturbations together have row norm at most 1/4.
+    # Each equality block therefore fixes its coordinates uniquely.
+    basis = sparse.csr_matrix(np.c_[np.zeros(width), matrix])
+    cone = sparse.csr_matrix((np.ones(3), (np.arange(3), [0, 1, width])),
+                             shape=(3, width + 1))
+    eye = sparse.eye(n, format="csr")
+    rows = sparse.vstack([sparse.kron(eye, a, format="csr") for a in (basis, cone)],
+                         format="csr")
+    x = rng.uniform(-2, 3, (n, width))
+    x[:, 0] = rng.uniform(.5, 2, n)
+    t = np.hypot(x[:, 0], x[:, -1])
+    cost = rng.uniform(.25, 1.5, n)
+    c = np.zeros(n * (width + 1))
+    c[::width + 1] = cost
+    model = Model(1., c, 0., rows, np.r_[-(x @ matrix.T).ravel(), np.zeros(3 * n)],
+                  [("F", len(c))], [("L=", n * width)] + [("Q", 3)] * n)
+    # Only the endpoints enter each norm. Propagate its supporting
+    # price to the equalities by solving the transposed block.
+    w = np.zeros_like(x)
+    w[:, 0] = cost * x[:, 0] / t
+    w[:, -1] = cost * x[:, -1] / t
+    y = np.r_[np.linalg.solve(matrix.T, w.T).T.ravel(),
+              np.c_[cost, -w[:, 0], -w[:, -1]].ravel()]
+    return model, np.c_[t, x].ravel(), y, cost @ t
+
+
 def generate(n, seed, kind):
+    if kind == "sparse-fill":
+        model, x, y, optimum = fill_control(n, seed)
+        *errors, value = check(model, x, y)
+        if not (all(r <= 1e-11 for r in errors)
+                and abs(value - optimum) <= 1e-10 * (1. + abs(optimum))):
+            raise ValueError(f"invalid sparse fill witness for {n=} width={seed}")
+        return model, optimum
     if kind == "fixed-scale":
         return fixed_scale(n, seed)
     if kind in BOUNDED + ASSEMBLY:
@@ -287,6 +326,8 @@ def main():
                        help="chain definitions with active upper and lower bounds")
     suite.add_argument("--assembly", action="store_true",
                        help="combine several substituted columns per inequality")
+    suite.add_argument("--fill", type=int, nargs="+", choices=(32, 48, 64, 80),
+                       help="vary sparse factor fill by equality block width")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
                        help="vary coefficients of zero columns or test scaled equality chains")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
@@ -298,7 +339,9 @@ def main():
     pair = [("before", args.before.resolve()), ("after", args.after.resolve())]
     kinds = ("banded",) if args.banded else ("dense", "mixed", "scaled", "sparse")
     sizes = (256, 512, 1024) if args.banded else (4, 16, 48, 96)
-    if args.copies:
+    if args.fill:
+        panel = [("sparse-fill", 540_000 // (2 * width + 4), width) for width in args.fill]
+    elif args.copies:
         panel = [(order, n, seed) for n, seed in ((256, 25713), (1024, 21584))
                  for order in COPY_ORDERS]
     elif args.fixed_terms == "scale":
@@ -317,6 +360,8 @@ def main():
         panel = list(product(kinds, sizes, range(4)))
     with tempfile.TemporaryDirectory() as work:
         key = "exponent" if args.fixed_terms == "scale" else "seed"
+        if args.fill:
+            key = "width"
         fields = ("instructions", "cycles", "rss") if args.counters else ()
         print("round", "kind", "n", key, "solver", "status", "seconds", "residual",
               "objective_error", "verified", *fields, sep="\t")
@@ -325,6 +370,8 @@ def main():
             parity = kind == "reversed" if args.copies else seed
             if kind == "fixed-scale":
                 parity = EXPONENTS.index(seed)
+            if args.fill:
+                parity = args.fill.index(seed)
             order = pair if (parity + round_id) % 2 else reversed(pair)
             for name, binary in order:
                 counts = {}
