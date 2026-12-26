@@ -865,7 +865,28 @@ impl Solver {
     ///
     /// Fails as [`Problem::set_objective`] does, leaving the session unchanged.
     pub fn set_objective(&mut self, objective: Vec<f64>) -> Result<(), ProblemError> {
-        self.problem.set_objective(objective)
+        let Backend::Pdhg(pdhg) = &mut self.backend else {
+            return self.problem.set_objective(objective);
+        };
+
+        // A new active face can make a previous balance of primal and
+        // dual steps unhelpful across long batches of GPU iterations.
+        // Transfer the weight on nearby costs, and always keep the point.
+        let reset = self.settings.device != Device::Cpu
+            && pdhg.restarted
+            && self.problem.quadratic().is_none()
+            && self.problem.cones().is_empty()
+            && self.problem.num_vars() == objective.len()
+            && self.problem.objective() != objective
+            && unit_sums(&self.problem)
+            && scaling::cosine(self.problem.objective(), &objective).is_none_or(|v| v <= 0.8);
+        self.problem.set_objective(objective)?;
+
+        if reset {
+            pdhg.weight = PrimalWeight::INITIAL;
+        }
+
+        Ok(())
     }
 
     /// Replaces the bounds on `A x`; the next solve starts from the current
@@ -2359,6 +2380,51 @@ mod tests {
     use super::engine::{DeviceFailure, Pending};
     use super::*;
     use crate::sparse::Csr;
+
+    #[cfg(feature = "wgpu")]
+    #[test]
+    fn changing_unit_sum_costs_relearns_the_gpu_weight_only_after_a_large_rotation() {
+        let p = Problem::minimize(
+            vec![1., 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let settings = Settings {
+            device: Device::Wgpu,
+            precision: Precision::F32,
+            tolerance: 1e-4,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new(&p, settings).unwrap();
+        let first = solver.solve();
+        assert_eq!(first.status, Status::Optimal);
+
+        let Backend::Pdhg(pdhg) = &mut solver.backend else {
+            unreachable!();
+        };
+        assert!(pdhg.restarted);
+        pdhg.weight.value = 0.125;
+        let weight = |solver: &Solver| match &solver.backend {
+            Backend::Pdhg(pdhg) => pdhg.weight.value,
+            _ => unreachable!(),
+        };
+
+        assert!(solver.set_objective(vec![0., f64::NAN]).is_err());
+        assert_eq!(weight(&solver), 0.125);
+        solver.set_objective(vec![2., 0.1]).unwrap();
+        assert_eq!(weight(&solver), 0.125);
+        solver.set_objective(vec![0., 1.]).unwrap();
+        assert_eq!(weight(&solver), 1.);
+        assert_eq!(solver.center.x, first.x);
+        assert_eq!(solver.center.y, first.y);
+
+        let second = solver.solve();
+        assert_eq!(second.status, Status::Optimal);
+        assert!((second.x[0] - 1.).abs() <= 1e-4);
+        assert!(second.x[1].abs() <= 1e-4);
+    }
 
     #[test]
     fn cone_weight_floor_requires_observed_balance_and_primal_dominance() {
