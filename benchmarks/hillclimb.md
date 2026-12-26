@@ -2047,3 +2047,89 @@ mise exec -- python3 scripts/prove_shared_products.py --solutions "$solutions" \
 mise exec -- python3 scripts/test_check_shared_products.py
 mise exec -- python3 scripts/test_prove_shared_products.py
 ```
+
+## Third unit-commitment closure
+
+Three of ten models now close in one second or less at 100,000
+nodes. The same three closed in all five original trials and after
+reversing the columns or shuffling with 317601 and 317602.
+Only the first two pass the published reference test. The
+[feasible decimal point](#exact-feasible-points-below-the-reference)
+for `50_0_5_w` costs 143.85 less than the published value. Its
+reference error still counts against the solver.
+
+| Model | Median nodes | Median ms | Range ms | Strict passes |
+| --- | ---: | ---: | ---: | ---: |
+| `50_0_2_w` | 23,829 | 464.4 | 434.5–464.9 | 5/5 |
+| `50_0_3_w` | 2,213 | 236.8 | 218.7–237.8 | 5/5 |
+| `50_0_5_w` | 79,076 | 473.0 | 450.3–494.6 | 0/5 |
+
+The remaining 35 calls reached 13 node limits and 22 time limits.
+The largest median gap was 0.0274% on `50_0_1_w`. The timing ranges
+above include the solver work for all five original trials per
+model. The permutations each used a single trial.
+
+### Which changes reduced the open cost
+
+Each line compares two builds on all ten cases, with five pairs in
+alternating order. The gap column takes the median for each model,
+then the median across models, in parts per million. For each round,
+sum objective minus lower bound over the ten models. The last column
+gives the median decrease of this sum with its full range. The two
+statistics can move in different directions.
+
+| Change and paired rows | Median gap before → after | Median decrease in open cost (range) |
+| --- | ---: | ---: |
+| [Retry smaller mask lists](results/climb/commitment-retry.tsv), repeat | 143.75 → 143.75 | 587 (444 to 673) |
+| [Exchange three units](results/climb/commitment-exchanges.tsv) | 143.75 → 109.30 | 4,549 (4,449 to 4,591) |
+| [Omit unchanged prefixes](results/climb/commitment-exchanges.tsv) | 109.30 → 104.28 | 188 (176 to 282) |
+| [Skip impossible startup periods](results/climb/commitment-transfers.tsv) | 104.28 → 104.28 | 183 (−20 to 369) |
+| [Check the first complete mask](results/climb/commitment-eight.tsv) | 104.28 → 104.28 | 33 (25 to 36) |
+| [Test an eighth demand](results/climb/commitment-eight.tsv) | 104.28 → 71.93 | 1,027 (861 to 1,129) |
+
+Retrying with a tighter cost limit when too many schedules survived
+raised the bound on `50_0_4_w` by 600.99 at 77,000 nodes. All other
+costs and bounds held at that budget. The first timed trials lost two
+points and the first two shuffles lost one each. In the repeated
+one-second panel all costs held, ten bounds rose and nine fell.
+An unsupported graph can stop immediately. Repeating the same graph
+construction three times wasted 234 ms in the 256-unit control.
+
+Three-unit exchanges improved 25 of 50 costs without a loss at
+one second. At 50 ms three costs rose. On the reversed
+`100_0_1_w` the first competitive point arrived too late in four
+of five repeats. Reconstructing the first complete schedule and
+checking production before the exchanges recovered the point.
+At 6,000 nodes this cut the cost by 2,144.87 in original order and
+4,212.63 in reverse in all five pairs.
+
+With the cheaper storage for schedule prefixes, 25 of 50 bounds
+rose and eight fell. At 100,000 nodes each of the five repeats on
+three affected models gave the same total gain of 187.35. Next,
+screening starts by ramp limits and skipping unreachable starts
+preserved all costs and bounds in two sets of 50 pairs at 61,000
+nodes. Median retired instructions for the ten cases fell from
+129.49 to 123.57 billion, then from 123.66 to 122.21 billion.
+The respective time ranges overlap (5.80–5.91 vs 5.68–5.82 s and
+7.57–8.62 vs 7.42–8.46 s). At one second these two changes together
+strengthened 13 bounds and weakened two.
+
+The final pass checks one extra demand even if its price is zero.
+An hour with no premium can still rule out a schedule for lack of
+capacity. Earlier proposals keep seven demands. In 50 timed pairs
+all costs held, 20 bounds rose and 15 fell, four by less than
+1e-7. The largest loss was 215.55. Across the three permutations
+all 30 costs held, 14 bounds rose and eight fell. The 50 ms gap
+increased from 1,171 to 1,335 ppm in the first panel. A second
+panel tied at 1,171 ppm. The two-node and 216-node controls matched.
+
+Across the four files, all 3,214 calls returned a checked feasible
+point within budget. There were 1,523 timeouts, 1,408 node limits,
+283 numerical closures and 270 strict passes. The 13 reference
+misses among closures all came from `50_0_5_w`.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+with the dispatch changes in `6444980`, `3fd8a35`, `ba158ab`,
+`07a059b`, `8a602c8`, `df28f36`, `5d00238` and `dbc6435` applied
+in that order after `ff7ff6b`. The fixed-work controls use
+`--time-limit 5` and the node limit in the corresponding file.

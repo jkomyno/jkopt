@@ -265,6 +265,11 @@ bounds have no Lean optimality proof.
   [Reusing ramp limits](benchmarks/hillclimb.md#reusing-generator-limits-across-pricing-passes)
   reduced fixed-work time by 5.2% and improved 28 of 50 costs at
   50 ms. Five one-second bounds fell across the four column orders.
+  [An eighth demand](benchmarks/hillclimb.md#third-unit-commitment-closure)
+  closed `50_0_5_w` in five trials and three permutations, with a
+  feasible cost 143.85 below the reference. The strict test still
+  accepts only two cases. Seven gaps remain open, with a median
+  across all ten of 0.00719%.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
