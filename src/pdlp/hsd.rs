@@ -1662,7 +1662,10 @@ fn phase_one_proof(
         if prices.is_some() && open_box(problem) {
             elapsed + third
         } else {
-            elapsed + (third * 2).min(std::time::Duration::from_secs(2))
+            // Preserve the short probe on small budgets. With more
+            // time, allow a third for large, slow factorizations.
+            let cap = std::time::Duration::from_secs(2).max(third);
+            elapsed + (third * 2).min(cap)
         }
     });
 
