@@ -2132,6 +2132,32 @@ fn rounding_counts_in_opposite_directions_covers_both_demands_at_the_root() {
 }
 
 #[test]
+fn an_unused_supplier_can_cover_the_shortfall_after_rounding() {
+    // At most one whole unit fits from each of the two cheap suppliers.
+    let entries = [(0, 0, 2.), (0, 3, 1.), (1, 1, 2.), (1, 4, 1.)]
+        .into_iter()
+        .chain((0..8).map(|j| (2, j, 1.)));
+    let p = Problem::minimize(
+        vec![1., 1., 2., 3., 4., 5., 6., 7.],
+        Csr::from_triplets(3, 8, entries).unwrap(),
+        Bounds::new(
+            vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 3.],
+            vec![3., 3., f64::INFINITY],
+        )
+        .unwrap(),
+        Bounds::new(vec![0.; 8], vec![3.; 8]).unwrap(),
+    )
+    .unwrap();
+    let ids = (0..8).collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::NodeLimit, "{result:?}");
+    assert_eq!(result.best_bound, Some(3.));
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.objective, 4.);
+    assert_eq!(point.violation, 0.);
+}
+
+#[test]
 fn root_rounding_can_swap_jobs_and_reprice_overtime_in_both_senses() {
     // At least one job must run. The LP takes (2/3, 1/3), but rounding to
     // (1, 0) costs two hours of overtime. Swapping the jobs avoids both.

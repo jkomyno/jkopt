@@ -358,34 +358,62 @@ pub(super) fn roundings(
         .collect::<Vec<_>>();
 
     let trials = 1 << choices.len();
+    let work = p.constraints().nnz() + p.num_vars() + p.num_rows();
+    let batches = (200_000 / work).min(256) / trials;
 
-    if choices.len() > 8 || p.constraints().nnz() + p.num_vars() + p.num_rows() > 200_000 / trials {
+    if batches == 0 {
         return None;
     }
+
+    let vars = p.var_bounds();
+    let shifts = ids
+        .iter()
+        .copied()
+        .filter(|j| !choices.contains(j))
+        .flat_map(|j| {
+            let v = root[j].round();
+            [(j, v - 1.), (j, v + 1.)]
+        })
+        .filter(|&(j, v)| v >= vars.lower()[j] && v <= vars.upper()[j]);
 
     let mut x = root.iter().map(|v| v.round()).collect::<Vec<_>>();
     let sign = p.sense().sign();
     let mut best = None;
 
-    for mask in 0..trials {
-        if stop() {
+    // If neither rounding can meet a demand, a supplier unused by
+    // the LP may need one unit. Stop once a checked point is available.
+    for shift in std::iter::once(None).chain(shifts.map(Some)).take(batches) {
+        if let Some((j, v)) = shift {
+            x[j] = v;
+        }
+
+        for mask in 0..trials {
+            if stop() {
+                return best;
+            }
+
+            for (i, &j) in choices.iter().enumerate() {
+                x[j] = if mask & (1 << i) == 0 {
+                    root[j].floor()
+                } else {
+                    root[j].ceil()
+                };
+            }
+
+            if sign * p.objective_value(&x) < cutoff
+                && let Some(point) = candidate(p, x.clone(), ids, 0.)
+                && sign * point.objective < cutoff
+            {
+                cutoff = sign * point.objective;
+                best = Some(point);
+            }
+        }
+
+        if cutoff.is_finite() {
             break;
         }
-
-        for (i, &j) in choices.iter().enumerate() {
-            x[j] = if mask & (1 << i) == 0 {
-                root[j].floor()
-            } else {
-                root[j].ceil()
-            };
-        }
-
-        if sign * p.objective_value(&x) < cutoff
-            && let Some(point) = candidate(p, x.clone(), ids, 0.)
-            && sign * point.objective < cutoff
-        {
-            cutoff = sign * point.objective;
-            best = Some(point);
+        if let Some((j, _)) = shift {
+            x[j] = root[j].round();
         }
     }
 
