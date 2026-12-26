@@ -206,6 +206,29 @@ impl Model {
     }
 }
 
+// Supernodes normally merge across structural zeros to amortize dense
+// products. If a reduced system still exceeds the fill limit, allow only
+// small merges with few zeros. Check the same limit before allocating.
+fn compact_factor(
+    matrix: &SparseColMat<u32, f64>,
+    max_values: usize,
+) -> Option<Factorization<u32>> {
+    use super::{CholeskySymbolicParams, Side, SymmetricOrdering, factorize_symbolic_cholesky};
+
+    let mut params = CholeskySymbolicParams::default();
+    params.supernodal_params.relax = Some(&[(4, 0.25), (16, 0.1)]);
+
+    let symbolic = factorize_symbolic_cholesky(
+        matrix.symbolic(),
+        Side::Upper,
+        SymmetricOrdering::Amd,
+        params,
+    )
+    .ok()?;
+
+    (symbolic.len_val() <= max_values).then(|| Factorization::allocate(symbolic))
+}
+
 struct Newton {
     matrix: SparseColMat<u32, f64>,
     signs: Vec<i8>,
@@ -374,7 +397,15 @@ pub(in crate::pdlp) fn solve(
     let linear = model.linear.clone();
     let cone_len = linear.end;
     let block_count = (model.blocks.len() + linear.len()) as f64;
-    let factor = Factorization::analyze(&matrix, MAX_REFINEMENT_VALUES).ok()?;
+    let factor = Factorization::analyze(&matrix, MAX_REFINEMENT_VALUES)
+        .ok()
+        .or_else(|| {
+            if copies.is_none() || expired(*used, false) {
+                return None;
+            }
+
+            compact_factor(&matrix, MAX_REFINEMENT_VALUES)
+        })?;
 
     let mut signs = vec![1; n + m];
     signs[..n].fill(-1);
@@ -597,6 +628,39 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr, SecondOrderCone};
     use std::time::Duration;
+
+    #[test]
+    fn compact_factor_respects_the_budget_and_solves_the_original_matrix() {
+        // Sparse columns adjoin a dense core. Merging them can require
+        // padded zeros in the factor even though the input is unchanged.
+        let n = 384;
+        let mut upper = Upper::<u32>::new(n, n * n / 2);
+        let mut rhs = vec![2.; n];
+
+        for j in 0..n {
+            for i in 0..j {
+                if i < n / 2 && i + n / 2 != j && j != i + 1 {
+                    continue;
+                }
+
+                let a = 1. / n as f64;
+                upper.push(i, a);
+                rhs[i] += a;
+                rhs[j] += a;
+            }
+
+            upper.diagonal(2.);
+        }
+
+        let matrix = upper.finish();
+        let limit = Factorization::analyze(&matrix, n * n).unwrap().values.len() - 1;
+        let mut factor = compact_factor(&matrix, limit).unwrap();
+        assert!(compact_factor(&matrix, factor.values.len() - 1).is_none());
+        factor.refactor(&matrix, None).unwrap();
+        factor.solve_in_place(&mut rhs);
+
+        assert!(rhs.iter().all(|v| (v - 1.).abs() < 1e-12));
+    }
 
     #[test]
     fn fixed_column_and_ranged_row_recover_signed_prices() {
