@@ -396,21 +396,34 @@ pub(in crate::pdlp) fn solve(
         return None;
     }
 
-    // Try eliminating affine copies only when the original system cannot fit.
+    // A scalar copy projection can recover a system above the size
+    // limit. For smaller systems, require a substantial reduction.
     let mut copies = if p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM {
-        let reduced = Copies::reduce(p, || expired(*used, false))?;
+        Copies::reduce(p, || expired(*used, false))
+    } else {
+        Copies::condense(p, || expired(*used, false))
+    };
+
+    if expired(*used, false) {
+        return None;
+    }
+
+    // Substitution can cancel every occurrence of a free column.
+    // In that case the reduced model has no scaling for that variable.
+    let reduced = copies.as_ref().and_then(|c| Model::new(&c.problem));
+    let (mut model, matrix) = if let Some(system) = reduced {
+        system
+    } else {
+        copies = None;
 
         if expired(*used, false) {
             return None;
         }
 
-        Some(reduced)
-    } else {
-        None
+        Model::new(p)?
     };
 
     let q = copies.as_ref().map_or(p, |c| &c.problem);
-    let (mut model, matrix) = Model::new(q)?;
 
     if expired(*used, false) {
         return None;

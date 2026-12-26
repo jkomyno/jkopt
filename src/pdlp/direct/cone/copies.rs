@@ -1,6 +1,8 @@
 //! Solve a smaller system when equalities define zero-cost variables.
 //! Recover both primal and dual coordinates before checking the original KKT conditions.
 
+mod definitions;
+
 use super::{MAX_COEFFICIENTS, MAX_SYSTEM, Point, Problem};
 use crate::{Bounds, Csr, SecondOrderCone};
 
@@ -14,10 +16,14 @@ struct Pivot {
 pub(super) struct Copies {
     pub(super) problem: Problem,
     pub(super) point: Point,
+    mapping: Projection,
+    transpose: Csr<f64>,
+}
+
+struct Projection {
     columns: Vec<usize>,
     rows: Vec<usize>,
     pivots: Vec<Pivot>,
-    transpose: Csr<f64>,
 }
 
 impl Copies {
@@ -129,29 +135,63 @@ impl Copies {
             return None;
         }
 
-        let mut rows = Vec::with_capacity(m - pivots.len());
-        let mut lo = Vec::with_capacity(m);
-        let mut hi = Vec::with_capacity(m);
+        let rows: Vec<_> = (0..m).filter(|&i| !removed[i]).collect();
+        let index = &index;
+        let scale = &scale;
+        let entries = rows.iter().enumerate().flat_map(|(i, &source)| {
+            let (js, vs) = a.row(source);
+            js.iter().zip(vs).map(move |(&j, &v)| {
+                let j = j as usize;
+                (i, index[j], v * scale[j])
+            })
+        });
+
+        if expired() {
+            return None;
+        }
+
+        let matrix = Csr::from_triplets(rows.len(), columns.len(), entries).ok()?;
+        let vars = Bounds::free(columns.len());
+        let mapping = Projection {
+            columns,
+            rows,
+            pivots,
+        };
+
+        Self::project(p, mapping, matrix, vars, Some(&bias), expired)
+    }
+
+    fn project(
+        p: &Problem,
+        mapping: Projection,
+        matrix: Csr<f64>,
+        vars: Bounds,
+        bias: Option<&[f64]>,
+        expired: impl Fn() -> bool,
+    ) -> Option<Self> {
+        if expired() {
+            return None;
+        }
+
+        let rows = &mapping.rows;
+        let a = p.constraints();
+        let bounds = p.row_bounds();
+        let mut lo = Vec::with_capacity(rows.len());
+        let mut hi = Vec::with_capacity(rows.len());
         let mut cones = Vec::with_capacity(p.cones().len());
         let mut cone_iter = p.cones().iter().peekable();
         let mut offset = Vec::new();
 
-        for (i, &skip) in removed.iter().enumerate() {
-            if i.is_multiple_of(4096) && expired() {
+        for (index, &i) in rows.iter().enumerate() {
+            if index.is_multiple_of(4096) && expired() {
                 return None;
             }
 
-            if skip {
-                continue;
-            }
-
-            let shift = a.compensated_row_dot(i, &bias);
+            let shift = bias.map_or(0., |b| a.compensated_row_dot(i, b));
 
             if !shift.is_finite() {
                 return None;
             }
-
-            rows.push(i);
 
             let shifted = |bound: f64| {
                 let value = bound - shift;
@@ -169,7 +209,7 @@ impl Copies {
                 if i + 1 == cone.rows().end {
                     cones.push(
                         SecondOrderCone::new(
-                            rows.len() - offset.len(),
+                            index + 1 - offset.len(),
                             core::mem::take(&mut offset),
                         )
                         .ok()?,
@@ -179,61 +219,38 @@ impl Copies {
             }
         }
 
-        let index = &index;
-        let scale = &scale;
-        let entries = rows.iter().enumerate().flat_map(|(i, &source)| {
-            let (js, vs) = a.row(source);
-            js.iter().zip(vs).map(move |(&j, &v)| {
-                let j = j as usize;
-                (i, index[j], v * scale[j])
-            })
-        });
-
         if expired() {
             return None;
         }
 
-        let matrix = Csr::from_triplets(rows.len(), columns.len(), entries).ok()?;
-
-        if expired() {
-            return None;
-        }
-
-        let cost = columns
+        let cost = mapping
+            .columns
             .iter()
             .map(|&j| p.sense().sign() * p.objective()[j])
             .collect();
-
-        let problem = Problem::minimize(
-            cost,
-            matrix,
-            Bounds::new(lo, hi).ok()?,
-            Bounds::free(columns.len()),
-        )
-        .ok()?
-        .with_cones(cones)
-        .ok()?
-        .with_offset(p.sense().sign() * p.offset())
-        .ok()?;
+        let problem = Problem::minimize(cost, matrix, Bounds::new(lo, hi).ok()?, vars)
+            .ok()?
+            .with_cones(cones)
+            .ok()?
+            .with_offset(p.sense().sign() * p.offset())
+            .ok()?;
 
         Some(Self {
             point: Point::zero(&problem),
             problem,
-            columns,
-            rows,
-            pivots,
+            mapping,
             transpose: a.transpose(),
         })
     }
 
     pub(super) fn recover(&self, p: &Problem, point: &mut Point) {
-        for (&j, &v) in self.columns.iter().zip(&self.point.x) {
+        for (&j, &v) in self.mapping.columns.iter().zip(&self.point.x) {
             point.x[j] = v;
         }
 
         point.y.fill(0.);
 
-        for (&i, &v) in self.rows.iter().zip(&self.point.y) {
+        for (&i, &v) in self.mapping.rows.iter().zip(&self.point.y) {
             point.y[i] = v;
         }
 
@@ -241,7 +258,7 @@ impl Copies {
             row,
             column,
             coefficient,
-        } in &self.pivots
+        } in &self.mapping.pivots
         {
             point.x[column] = 0.;
             point.x[column] = (p.row_bounds().lower()[row]
@@ -256,7 +273,7 @@ impl Copies {
             row,
             column,
             coefficient,
-        } in self.pivots.iter().rev()
+        } in self.mapping.pivots.iter().rev()
         {
             point.y[row] = -self.transpose.compensated_row_dot(column, &point.y) / coefficient;
         }
