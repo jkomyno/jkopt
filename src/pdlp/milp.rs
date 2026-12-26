@@ -1179,7 +1179,15 @@ fn search(
         return Ok(result);
     }
 
-    if let Some(flow) = flow::Flow::recognize(problem, integer_columns, device) {
+    let flow = flow::Flow::recognize(problem, integer_columns, device, expired);
+
+    if expired() {
+        result.status = TimeLimit;
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
+
+    if let Some(flow) = flow {
         result.method = MilpMethod::FixedChargeFlow(device);
         flow.solve(problem, integer_columns, &mut result, device, expired)?;
         result.first_incumbent_time = result.incumbent.as_ref().map(|_| start.elapsed());
@@ -1680,6 +1688,10 @@ fn search(
         result.status = Infeasible;
         result.solve_time = start.elapsed();
         return Ok(result);
+    }
+
+    if expired() {
+        return Ok(result.presolve_timeout(sign, bound.max(pooled), start.elapsed()));
     }
 
     // Reduce large integer coefficients before eliminating fixed columns.

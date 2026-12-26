@@ -4,7 +4,7 @@
 
 use super::{Flow, INF, Problem, Stage, gate, small};
 
-pub(super) fn read(p: &Problem, integers: &[usize]) -> Option<Flow> {
+pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) -> Option<Flow> {
     let n = integers.len();
     let m = p.num_vars();
     let a = p.constraints();
@@ -15,6 +15,7 @@ pub(super) fn read(p: &Problem, integers: &[usize]) -> Option<Flow> {
         || !(3 * n..=3 * n + 16).contains(&m)
         || !(2 * n..=3 * n + 16).contains(&p.num_rows())
         || a.nnz() < n * (n + 1) / 2 + 3 * n
+        || a.nnz() > n * (n + 1) / 2 + 4 * n + 16 * m + 16
         || p.sense() != crate::Sense::Minimize
         || vars.lower().iter().any(|&v| v != 0.)
     {
@@ -35,6 +36,10 @@ pub(super) fn read(p: &Problem, integers: &[usize]) -> Option<Flow> {
     let mut equations = Vec::new();
 
     for i in 0..p.num_rows() {
+        if i.is_multiple_of(32) && expired() {
+            return None;
+        }
+
         let (col, val) = a.row(i);
 
         if rows.lower()[i] == rows.upper()[i] {
@@ -66,7 +71,11 @@ pub(super) fn read(p: &Problem, integers: &[usize]) -> Option<Flow> {
     let mut prefixes = vec![None; n];
     let mut bills = Vec::new();
 
-    for (i, s) in equations {
+    for (k, (i, s)) in equations.into_iter().enumerate() {
+        if k.is_multiple_of(32) && expired() {
+            return None;
+        }
+
         if binary[s] || switches[s].is_some() {
             return None;
         }
@@ -93,7 +102,11 @@ pub(super) fn read(p: &Problem, integers: &[usize]) -> Option<Flow> {
     let mut previous = 0;
     let mut width = 1;
 
-    for prefix in prefixes {
+    for (k, prefix) in prefixes.into_iter().enumerate() {
+        if k.is_multiple_of(32) && expired() {
+            return None;
+        }
+
         let (i, s) = prefix?;
         let mut added = a
             .row(i)
@@ -268,19 +281,62 @@ mod tests {
     #[test]
     fn reversed_horizon_recovers_prices_and_terminal_inventory() {
         let p = plan("base");
-        let flow = read(&p, &[3, 4, 5]).unwrap();
+        let flow = read(&p, &[3, 4, 5], || false).unwrap();
         let table = flow.cpu(|| false).unwrap();
         let mut x = vec![0.; 11];
-        assert_eq!(flow.point(&p, &table, &mut x), Some(11));
+        assert_eq!(flow.point(&p, &table, &mut x, || false), Some(11));
         assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
         assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
         assert!(flow.cpu(|| true).is_none());
     }
 
     #[test]
+    fn cancellation_during_reconstruction_never_publishes_an_optimum() {
+        use super::super::{Device, MilpSolution, MilpStatus};
+        use std::{cell::Cell, time::Duration};
+
+        let p = plan("base");
+        let ids = [3, 4, 5];
+        assert!(read(&p, &ids, || true).is_none());
+        let flow = read(&p, &ids, || false).unwrap();
+        let table = flow.cpu(|| false).unwrap();
+
+        let mut x = vec![0.; p.num_vars()];
+        let visits = Cell::new(0);
+        let aborted = flow.point(&p, &table, &mut x, || {
+            visits.set(visits.get() + 1);
+            visits.get() >= 2
+        });
+        assert!(aborted.is_none());
+        assert_eq!(visits.get(), 2);
+
+        let run = |limit| {
+            let mut answer = MilpSolution::presolve(MilpStatus::Infeasible, Duration::ZERO);
+            let steps = Cell::new(0);
+            flow.solve(&p, &ids, &mut answer, Device::Cpu, || {
+                steps.set(steps.get() + 1);
+                steps.get() >= limit
+            })
+            .unwrap();
+            (steps.get(), answer)
+        };
+        let (last, complete) = run(usize::MAX);
+        assert_eq!(complete.status, MilpStatus::Optimal);
+
+        for at in 1..=last {
+            let (_, limited) = run(at);
+            assert_eq!(limited.status, MilpStatus::TimeLimit);
+            assert!(limited.incumbent.is_none() && limited.best_bound.is_none());
+        }
+    }
+
+    #[test]
     fn requires_nested_prefixes_and_unrestricted_totals() {
         for change in ["broken", "decrease", "side", "bill", "negative"] {
-            assert!(read(&plan(change), &[3, 4, 5]).is_none(), "{change}");
+            assert!(
+                read(&plan(change), &[3, 4, 5], || false).is_none(),
+                "{change}"
+            );
         }
     }
 }

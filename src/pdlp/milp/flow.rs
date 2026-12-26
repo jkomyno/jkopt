@@ -100,7 +100,12 @@ fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u
 }
 
 impl Flow {
-    pub fn recognize(problem: &Problem, integers: &[usize], device: Device) -> Option<Self> {
+    pub fn recognize(
+        problem: &Problem,
+        integers: &[usize],
+        device: Device,
+        expired: impl Fn() -> bool,
+    ) -> Option<Self> {
         let n = integers.len();
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
@@ -109,7 +114,7 @@ impl Flow {
         let m = problem.num_vars();
 
         if device == Device::Cpu && m >= 3 * n {
-            return cumulative::read(problem, integers);
+            return cumulative::read(problem, integers, expired);
         }
 
         if !(1..=4096).contains(&n)
@@ -134,6 +139,10 @@ impl Flow {
         let mut used = vec![false; m];
 
         for i in 0..2 * n {
+            if i.is_multiple_of(128) && expired() {
+                return None;
+            }
+
             if rows.lower()[i] == rows.upper()[i] {
                 continue;
             }
@@ -152,6 +161,10 @@ impl Flow {
         let mut maximum = 0_u64;
 
         for i in 0..2 * n {
+            if i.is_multiple_of(128) && expired() {
+                return None;
+            }
+
             if rows.lower()[i] != rows.upper()[i] {
                 continue;
             }
@@ -303,7 +316,7 @@ impl Flow {
         Some(table)
     }
 
-    fn recover(&self, table: &[u32], x: &mut [f64]) -> Option<u32> {
+    fn recover(&self, table: &[u32], x: &mut [f64], expired: impl Fn() -> bool) -> Option<u32> {
         let mut total = 0;
         let w = self.width;
 
@@ -312,6 +325,10 @@ impl Flow {
             total += table[(pair[1] - 1) * w];
 
             for i in (pair[0]..pair[1]).rev() {
+                if expired() {
+                    return None;
+                }
+
                 let stage = self.stages[i];
                 let [demand, cap, fixed, unit, hold, _] = stage.data;
                 let required = demand + end;
@@ -349,8 +366,14 @@ impl Flow {
         Some(total)
     }
 
-    fn point(&self, problem: &Problem, table: &[u32], x: &mut [f64]) -> Option<u32> {
-        let cost = self.recover(table, x)?;
+    fn point(
+        &self,
+        problem: &Problem,
+        table: &[u32],
+        x: &mut [f64],
+        expired: impl Fn() -> bool,
+    ) -> Option<u32> {
+        let cost = self.recover(table, x, expired)?;
 
         for &(i, j) in &self.totals {
             x[j] = problem.constraints().row_dot(i, x);
@@ -406,10 +429,20 @@ impl Flow {
         let mut x = vec![0.; problem.num_vars()];
         result.status = MilpStatus::NumericalError;
 
-        if let Some(cost) = self.point(problem, &table, &mut x)
-            && let Some(point) = candidate(problem, x, integers, 0.)
-            && point.objective == f64::from(cost) + problem.offset()
-        {
+        let verified = self
+            .point(problem, &table, &mut x, &expired)
+            .and_then(|cost| {
+                if expired() {
+                    return None;
+                }
+
+                candidate(problem, x, integers, 0.)
+                    .filter(|point| point.objective == f64::from(cost) + problem.offset())
+            });
+
+        if expired() {
+            result.status = MilpStatus::TimeLimit;
+        } else if let Some(point) = verified {
             result.best_bound = Some(point.objective);
             result.gap = Some(0.);
             result.incumbent = Some(point);
