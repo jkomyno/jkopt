@@ -2429,7 +2429,7 @@ fn search(
             let step = cuts.objective_step.filter(|&step| {
                 result.nodes == 1
                     || (learn && path.iter().all(|branch| branch.sibling.is_none()))
-                    || (best.is_finite() && best - sign * lp.objective <= step as f64)
+                    || (best.is_finite() && best - sign * lp.objective <= step)
             });
 
             let domain = certificate_box.as_ref().unwrap_or(node.var_bounds());

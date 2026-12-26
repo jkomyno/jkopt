@@ -413,17 +413,38 @@ fn opposing(
 // priced continuous variable when every incident row has just that one
 // continuous term with a unit coefficient. Integral endpoints put the
 // cheapest completion on the same cost grid in every integer branch.
-fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -> Option<i64> {
+fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -> Option<f64> {
     let integral = |b: &Bounds, i: usize| {
         [b.lower()[i], b.upper()[i]]
             .into_iter()
             .all(|v| v.is_infinite() || v.fract() == 0.)
     };
 
+    // A power of two preserves the binary64 coefficients exactly. As in
+    // block presolve, decline prices that need more than 20 fraction bits.
+    let mut scale = 1.;
+
+    if p.objective().iter().any(|c| c.fract() != 0.) {
+        let vars = p.var_bounds();
+
+        if !discrete.iter().all(|&b| b)
+            || !vars
+                .lower()
+                .iter()
+                .zip(vars.upper())
+                .any(|(l, u)| u.floor() - l.ceil() > 1.)
+        {
+            return None;
+        }
+        scale = (1_u64 << 20) as f64;
+    }
+
     let mut step = 0;
     let mut mixed = false;
 
-    for (j, &c) in p.objective().iter().enumerate() {
+    for (j, &price) in p.objective().iter().enumerate() {
+        let c = price * scale;
+
         if c == 0. {
             continue;
         }
@@ -465,13 +486,13 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
         }
     }
 
-    (step > 0).then_some(step)
+    (step > 0).then_some(step as f64 / scale)
 }
 
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub matrix: Option<Csr<f64>>,
-    pub objective_step: Option<i64>,
+    pub objective_step: Option<f64>,
     // A short, sorted list only for columns whose interior has holes.
     domains: Vec<(usize, Vec<f64>)>,
 }

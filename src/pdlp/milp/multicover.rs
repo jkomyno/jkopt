@@ -7,7 +7,7 @@ pub(super) use exchange::improve;
 
 pub(super) fn trial(
     p: &Problem,
-    step: Option<i64>,
+    step: Option<f64>,
     advance: &mut impl FnMut() -> bool,
 ) -> Option<(f64, f64)> {
     let a = p.constraints();
@@ -170,13 +170,13 @@ mod tests {
         assert_eq!(improved.x, [0., 0., 1., 0., 1.]);
         assert_eq!(improved.objective, 2.);
         assert_eq!(improved.violation, 0.);
-        assert!(trial(&p, Some(1), &mut || false).is_none());
+        assert!(trial(&p, Some(1.), &mut || false).is_none());
         let mut first = true;
         assert_eq!(
-            trial(&p, Some(1), &mut || std::mem::take(&mut first)),
+            trial(&p, Some(1.), &mut || std::mem::take(&mut first)),
             Some((1., 1.))
         );
-        assert_eq!(trial(&p, Some(1), &mut || true), Some((2., 1.)));
+        assert_eq!(trial(&p, Some(1.), &mut || true), Some((2., 1.)));
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
                 Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
             )
             .unwrap();
-            let (lower, _) = trial(&p, Some(1), &mut || true).unwrap();
+            let (lower, _) = trial(&p, Some(1.), &mut || true).unwrap();
 
             for mask in 0..64 {
                 let x = std::array::from_fn::<_, 6, _>(|j| ((mask >> j) & 1) as f64);

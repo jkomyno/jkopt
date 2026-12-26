@@ -1996,6 +1996,49 @@ fn objective_cut_uses_cost_gcd_and_excludes_the_offset() {
 }
 
 #[test]
+fn dyadic_prices_round_the_root_bound_before_adding_the_offset() {
+    // The LP can buy 10/3 units. Integer purchases top out at three.
+    for sign in [1., -1.] {
+        let build = if sign == 1. {
+            Problem::maximize
+        } else {
+            Problem::minimize
+        };
+        let p = build(
+            vec![1.25 * sign; 2],
+            Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap(),
+            Bounds::at_most(vec![5.; 2]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![3.; 2]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-0.125)
+        .unwrap();
+        let result =
+            solve_milp_with_hint(&p, &[0, 1], Settings::default(), 1, Some(&[2., 1.])).unwrap();
+        let expected = 3.75 * sign - 0.125;
+        assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+        assert_eq!(result.incumbent.unwrap().objective, expected);
+        assert_eq!(result.best_bound, Some(expected));
+    }
+}
+
+#[test]
+fn continuous_quantities_cannot_be_rounded_to_the_price_grid() {
+    // At 1.25 per unit the continuous column can supply the last half.
+    let p = Problem::maximize(
+        vec![1.25; 2],
+        Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+        Bounds::at_most(vec![2.5]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![3.; 2]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[0], Settings::default(), 8).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+    assert_eq!(result.incumbent.unwrap().objective, 3.125);
+    assert_eq!(result.best_bound, Some(3.125));
+}
+
+#[test]
 fn continuous_overtime_has_an_integral_cheapest_endpoint_for_each_job_count() {
     for (sign, build) in [
         (1., Problem::minimize as fn(_, _, _, _) -> _),

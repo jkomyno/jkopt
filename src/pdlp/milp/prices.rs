@@ -21,7 +21,7 @@ pub(super) fn project(p: &Problem, prices: &mut [f64]) {
 // The cheapest completion of every integer assignment lies on the cost grid.
 // Recompute the dual minimum without the offset, rounding outwards after
 // each fused operation. A one-ulp overestimate must never cross a multiple.
-fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64> {
+fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: f64) -> Option<f64> {
     let sign = p.sense().sign();
     let mut reduced: Vec<_> = p.objective().iter().map(|&c| [sign * c; 2]).collect();
     let mut lower = 0.;
@@ -84,9 +84,21 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
         return None;
     }
 
+    let offset = sign * p.offset();
+
+    if step.fract() != 0. {
+        use super::rounding::{product, quotient, sum};
+
+        // An inexact quotient must never round up past an attainable cost.
+        let units = quotient(lower, step).0.ceil();
+        let cut = sum(product(units, step).0, offset).0;
+
+        return cut.is_finite().then_some(cut);
+    }
+
+    let step = step as i64;
     let rhs = lower.ceil() as i64;
     let multiple = (-(-rhs).div_euclid(step) * step) as f64;
-    let offset = sign * p.offset();
     let cut = multiple + offset;
 
     if offset.fract() == 0. && offset.abs() <= (1_u64 << 51) as f64 {
@@ -96,11 +108,11 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
     }
 }
 
-pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<i64>) -> Option<f64> {
+pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<f64>) -> Option<f64> {
     let b = certificate::lower_bound(p, vars, y)?;
 
     if let Some(step) = step
-        && (b - p.sense().sign() * p.offset()) % step as f64 != 0.
+        && (b - p.sense().sign() * p.offset()) % step != 0.
         && let Some(cut) = objective_cut(p, vars, y, step)
     {
         return Some(b.max(cut));
@@ -391,7 +403,7 @@ fn add_demands(p: &Problem, integers: &[usize], mut cost: f64, stop: impl Fn() -
 pub(super) fn trial(
     p: &Problem,
     vars: &Bounds,
-    step: Option<i64>,
+    step: Option<f64>,
     stop: impl Fn() -> bool,
 ) -> Option<f64> {
     let a = p.constraints();
@@ -482,7 +494,7 @@ mod tests {
             )
             .unwrap();
 
-            objective_cut(&p, p.var_bounds(), &[price], 1)
+            objective_cut(&p, p.var_bounds(), &[price], 1.)
         };
         let a = 1_f64.next_up();
         let price = 1_f64.next_down();
@@ -589,7 +601,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(trial(&p, p.var_bounds(), None, || false), Some(-1.5));
-        assert_eq!(trial(&p, p.var_bounds(), Some(1), || false), Some(-1.));
+        assert_eq!(trial(&p, p.var_bounds(), Some(1.), || false), Some(-1.));
     }
 
     #[test]
@@ -627,7 +639,7 @@ mod tests {
             .unwrap();
             let vars = p.var_bounds();
             let lower = trial(&p, vars, None, || false).unwrap();
-            let rounded = trial(&p, vars, Some(1), || false).unwrap();
+            let rounded = trial(&p, vars, Some(1.), || false).unwrap();
             assert!(rounded >= lower);
             let cheap = certificate::lower_bound(&p, vars, &[0.; 5]).unwrap();
             assert!(lower >= cheap);
