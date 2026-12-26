@@ -9,6 +9,7 @@ import csv
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,7 +77,7 @@ def network(nodes, seed, quadratic, scaled):
     return "\n".join([*lines, "ENDATA", ""]), optimum
 
 
-def solve(binary, path, kind, objective, method, tolerance, budget):
+def solve(binary, path, case, method, tolerance, budget, *, instructions=False):
     point = path.with_suffix(".point")
     point.unlink(missing_ok=True)
     env = dict(
@@ -88,8 +89,19 @@ def solve(binary, path, kind, objective, method, tolerance, budget):
     )
     row = {"status": "Error", "verified": False}
     try:
+        command = [
+            binary.resolve(),
+            case["kind"],
+            path,
+            str(budget),
+            str(tolerance),
+            "0",
+            point,
+        ]
+        if instructions:
+            command = ["/usr/bin/time", "-l", *command]
         run = subprocess.run(
-            [binary.resolve(), kind, path, str(budget), str(tolerance), "0", point],
+            command,
             env=env,
             capture_output=True,
             check=True,
@@ -105,7 +117,11 @@ def solve(binary, path, kind, objective, method, tolerance, budget):
         )
         if actual != method:
             raise ValueError(f"expected method {method}, got {actual}")
-        case = {"kind": kind, "planted": True, "objective": str(objective)}
+        if instructions:
+            counter = re.search(r"(\d+)\s+instructions retired", run.stderr)
+            if counter is None:
+                raise ValueError("macOS time did not report retired instructions")
+            row["instructions"] = int(counter[1])
         correct = verify(case, row, path, point, None, tolerance)
         row["verified"] = bool(correct and row["seconds"] <= budget)
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
@@ -165,13 +181,12 @@ def main():
         for trial, case in product(range(1, args.rounds + 1), cases):
             seed, nodes, scaled = case
             text, oracle = network(nodes, seed, qp, scaled)
+            model = {"kind": args.kind, "planted": True, "objective": str(oracle)}
             path.write_text(text)
             order = 1 if (seed + trial + scaled) % 2 else -1
             for tol, method in product(tolerances, methods[::order]):
                 for index, binary in builds[::order]:
-                    row = solve(
-                        binary, path, args.kind, oracle, method, tol, args.seconds
-                    )
+                    row = solve(binary, path, model, method, tol, args.seconds)
                     writer.writerow(
                         {
                             "trial": trial,
