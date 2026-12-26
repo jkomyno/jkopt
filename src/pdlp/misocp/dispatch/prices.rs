@@ -8,6 +8,13 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Envelope,
+    Ramps,
+    Bound,
+}
+
 struct Plane {
     slope: Vec<f64>,
     intercept: f64,
@@ -95,7 +102,7 @@ impl Unit {
     // multiplier charges an increase, a negative one charges a decrease.
     // For a fixed edge all other multipliers give two clipped linear
     // supply curves. Move their prices until the difference hits the ramp.
-    fn ramp_bound(&self, prices: &[f64], bounds: &[(f64, f64)]) -> f64 {
+    fn shifts(&self, prices: &[f64], bounds: &[(f64, f64)]) -> Vec<f64> {
         let slope = self.supply_slope();
 
         let mut shifts = vec![0.; prices.len() + 1];
@@ -128,6 +135,11 @@ impl Unit {
             }
         }
 
+        shifts
+    }
+
+    fn ramp_bound(&self, prices: &[f64], bounds: &[(f64, f64)]) -> f64 {
+        let shifts = self.shifts(prices, bounds);
         let mut total = 0.;
 
         for (i, &(lo, hi)) in bounds.iter().enumerate() {
@@ -164,13 +176,14 @@ impl Unit {
         tangent.mul_add(end, intercept).next_down()
     }
 
-    fn price<const VERIFY: bool>(&self, prices: &[f64]) -> (f64, u64) {
-        self.price_intervals::<VERIFY>(prices, |_, _| {})
+    fn price(&self, prices: &[f64], mode: Mode) -> (f64, u64) {
+        self.price_intervals(prices, mode, |_, _| {})
     }
 
-    fn price_intervals<const VERIFY: bool>(
+    fn price_intervals(
         &self,
         prices: &[f64],
+        mode: Mode,
         first: impl FnMut(usize, f64),
     ) -> (f64, u64) {
         let h = prices.len();
@@ -196,7 +209,9 @@ impl Unit {
             .collect();
 
         let mut bounds = Vec::new();
-        let cost = |start: usize, end: usize, initial| {
+        let cost = |start: usize, end: usize, initial, cutoff| {
+            let mut ramp = false;
+            let mut prev = 0.;
             bounds.clear();
 
             let mut value = 0.;
@@ -217,15 +232,27 @@ impl Unit {
                 }
                 let w = periods[t].desired.min(hi / self.range).max(lo / self.range);
 
-                if VERIFY {
+                if mode != Mode::Envelope {
                     bounds.push((lo, hi));
+                }
+                if mode == Mode::Ramps {
+                    let q = w * self.range;
+                    ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
+                    prev = q;
+                }
+
+                if mode == Mode::Bound {
                     value = (value + self.lower(prices[t], w, lo, hi)).next_down();
                 } else {
                     value += self.fixed + (self.linear + self.square * 0.5 * w) * w
                         - prices[t] * (self.low + self.range * w);
                 }
             }
-            if VERIFY && bounds.len() > 1 {
+            // During price selection only, skip a ramp solve when the
+            // cheaper relaxation already loses to another interval. The
+            // final lower bound always prices every interval independently.
+            let fee = if initial { 0. } else { self.fee };
+            if bounds.len() > 1 && (mode == Mode::Bound || (ramp && value + fee < cutoff)) {
                 value = value.max(self.ramp_bound(&prices[start..end], &bounds));
             }
             if initial {
@@ -235,6 +262,40 @@ impl Unit {
             }
         };
         self.intervals(cost, first)
+    }
+
+    // Price proposals use the output at the shifted marginal prices.
+    // The returned cost and load mismatch affect the next proposal only.
+    fn response(&self, prices: &[f64], mismatch: &mut [f64]) -> f64 {
+        let (cost, mask) = self.price(prices, Mode::Ramps);
+        let cap = self.envelope(mask);
+        let mut bounds = Vec::new();
+        let mut t = 0;
+
+        while t < prices.len() {
+            if mask & (1 << t) == 0 {
+                t += 1;
+                continue;
+            }
+
+            let start = t;
+            bounds.clear();
+
+            while mask & (1 << t) != 0 {
+                let lo = self.minimum(t);
+                bounds.push((lo, cap[t].max(lo)));
+                t += 1;
+            }
+
+            let shifts = self.shifts(&prices[start..t], &bounds);
+
+            for (i, &(lo, hi)) in bounds.iter().enumerate() {
+                let price = prices[start + i] + shifts[i + 1] - shifts[i];
+                let w = (price * self.range - self.linear) / self.square;
+                mismatch[start + i] -= self.low + (w * self.range).clamp(lo, hi);
+            }
+        }
+        cost
     }
 
     // Estimate a price for running at the initial maximum. With a
@@ -309,7 +370,7 @@ impl Fleet {
                     return None;
                 }
 
-                let (v, mask) = unit.price::<false>(&trial);
+                let (v, mask) = unit.price(&trial, Mode::Envelope);
 
                 if pool.len() < 16 && !pool.contains(&mask) {
                     pool.push(mask);
@@ -358,14 +419,64 @@ impl Fleet {
                 return None;
             }
 
-            lower = (lower + g.price::<true>(&center).0).next_down();
+            lower = (lower + g.price(&center, Mode::Bound).0).next_down();
         }
         lower.is_finite().then_some(Pricing {
             center,
+            step,
             masks: schedule,
             lower,
             choices,
         })
+    }
+
+    // Start a fresh bundle at the original prices, now using ramp
+    // responses. Reserve one pass to verify the best price vector.
+    pub(super) fn reprice(
+        &self,
+        mut center: Vec<f64>,
+        step: f64,
+        work: &mut Work<'_>,
+    ) -> Option<f64> {
+        let passes = (work.limit - work.nodes).saturating_sub(1).min(64);
+
+        if passes == 0 {
+            return None;
+        }
+        let mut trial = center.clone();
+        let mut best = f64::NEG_INFINITY;
+        let mut planes = Vec::new();
+
+        for _ in 0..passes {
+            if !work.take() {
+                return None;
+            }
+
+            let mut value = dot(&trial, &self.demand);
+            let mut slope = self.demand.clone();
+
+            for unit in &self.units {
+                if (work.stop)() {
+                    return None;
+                }
+                value += unit.response(&trial, &mut slope);
+            }
+            if !value.is_finite() {
+                return None;
+            }
+            if value > best {
+                best = value;
+                center.clone_from(&trial);
+            }
+            planes.push(Plane {
+                intercept: value - dot(&slope, &trial),
+                slope,
+                weight: f64::from(planes.is_empty()),
+            });
+            trial = next(&mut planes, &center, step);
+        }
+
+        self.initial_bound(center, work)
     }
 
     // Relaxing the first balance can ask for very high startup prices.
@@ -413,7 +524,7 @@ impl Fleet {
             }
 
             offers.clear();
-            unit.price_intervals::<true>(prices, |end, cost| {
+            unit.price_intervals(prices, Mode::Bound, |end, cost| {
                 let cap = unit.initial_capacity(end);
                 if offers.iter().any(|&(c, v)| c >= cap && v <= cost) {
                     return;
@@ -466,6 +577,7 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::super::{Fleet, Unit, Work, generator};
+    use super::Mode;
 
     #[test]
     fn two_period_ramp_tightens_the_price_bound_in_both_directions() {
@@ -474,9 +586,9 @@ mod tests {
         for prices in [[1., 6.], [6., 1.]] {
             // Without the ramp the more expensive period runs at capacity.
             // With it, optimal excess outputs are 2 and 3, in price order.
-            let (lower, mask) = g.price::<true>(&prices);
+            let (lower, mask) = g.price(&prices, Mode::Bound);
             assert_eq!(mask, 3);
-            assert!(g.price::<false>(&prices).0 < lower - 0.4);
+            assert!(g.price(&prices, Mode::Envelope).0 < lower - 0.4);
             assert!((-9.5000000001..=-9.5).contains(&lower), "{lower}");
         }
     }
@@ -527,6 +639,33 @@ mod tests {
     }
 
     #[test]
+    fn ramp_proposals_use_the_shifted_supply_and_reserve_a_bound_pass() {
+        let g = generator(2, true, 2);
+        let prices = vec![1., 6.];
+        let mut load = vec![3., 4.];
+        let value = g.response(&prices, &mut load);
+
+        assert!((-9.5000000001..=-9.5).contains(&value), "{value}");
+        assert!(load.iter().all(|q| q.abs() < 1e-10), "{load:?}");
+        let fleet = Fleet {
+            units: vec![g],
+            demand: vec![3., 4.],
+        };
+        let mut work = Work {
+            limit: 1,
+            nodes: 0,
+            stop: &|| false,
+        };
+
+        assert!(fleet.reprice(prices.clone(), 1., &mut work).is_none());
+        assert_eq!(work.nodes, 0);
+        work.limit = 2;
+        let lower = fleet.reprice(prices, 1., &mut work).unwrap();
+        assert!(lower <= 17.5, "{lower}");
+        assert_eq!(work.nodes, 2);
+    }
+
+    #[test]
     fn first_load_can_force_two_expensive_starts() {
         let fleet = Fleet {
             units: vec![generator(2, false, 0), generator(2, false, 0)],
@@ -540,7 +679,7 @@ mod tests {
 
         // At zero prices each independent unit stays off. Each must
         // start at one and run twice to cover the load at time zero.
-        assert_eq!(fleet.units[0].price::<true>(&[0.; 2]).0, 0.);
+        assert_eq!(fleet.units[0].price(&[0.; 2], Mode::Bound).0, 0.);
         let lower = fleet.cover(&[0.; 2], &work).unwrap();
 
         assert!((15.9999999999..=16.).contains(&lower), "{lower}");
@@ -588,7 +727,7 @@ mod tests {
     fn saturated_startup_keeps_the_following_ramp_price() {
         let g = generator(4, false, 0);
         let prices = [10., 10., 10., 1.];
-        let (bound, mask) = g.price::<true>(&prices);
+        let (bound, mask) = g.price(&prices, Mode::Bound);
 
         assert_eq!(mask, 15);
         assert_eq!(sampled(&g, &prices), -41.);
@@ -606,7 +745,7 @@ mod tests {
                     [9., 7., 2., 0., -3.],
                     [-1., -2., 3., 6., 9.],
                 ] {
-                    let (lower, _) = g.price::<true>(&prices);
+                    let (lower, _) = g.price(&prices, Mode::Bound);
                     let upper = sampled(&g, &prices);
                     assert!(lower <= upper + 1e-10, "{prices:?}: {lower} > {upper}");
                 }

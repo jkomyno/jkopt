@@ -44,6 +44,7 @@ struct Fleet {
 
 struct Pricing {
     center: Vec<f64>,
+    step: f64,
     lower: f64,
     masks: Vec<u64>,
     choices: Vec<Vec<u64>>,
@@ -90,15 +91,16 @@ impl Unit {
 
     // Dynamic programming on intervals [start,end). An interval reaching
     // the horizon can finish its minimum on time beyond the last period.
-    fn plan(&self, cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
-        self.intervals(cost, |_, _| {})
+    fn plan(&self, mut cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
+        self.intervals(|i, j, initial, _| cost(i, j, initial), |_, _| {})
     }
 
     // Also report the cheapest continuation of each possible initial on
-    // interval. End zero means the first period is offline.
+    // interval. End zero means the first period is offline. The cutoff
+    // is only a hint for choosing trial prices, never a proof of cost.
     fn intervals(
         &self,
-        mut cost: impl FnMut(usize, usize, bool) -> f64,
+        mut cost: impl FnMut(usize, usize, bool, f64) -> f64,
         mut first: impl FnMut(usize, f64),
     ) -> (f64, u64) {
         let h = self.cells.len();
@@ -116,7 +118,7 @@ impl Unit {
 
             for end in (i + self.up).min(h)..=h {
                 let (tail, mask) = suffix[h.min(end + self.down)];
-                let v = (cost(i, end, false) + tail).next_down();
+                let v = (cost(i, end, false, suffix[i].0 - tail) + tail).next_down();
 
                 if i == 0 {
                     first(end, v);
@@ -138,7 +140,7 @@ impl Unit {
                 continue;
             }
             let (tail, mask) = suffix[h.min(end + self.down)];
-            let v = (cost(0, end, true) + tail).next_down();
+            let v = (cost(0, end, true, best.0 - tail) + tail).next_down();
 
             first(end, v);
             if v < best.0 {

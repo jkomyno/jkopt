@@ -497,7 +497,7 @@ impl Fleet {
             }
         }
         let lower = self
-            .initial_bound(prices.center, work)
+            .initial_bound(prices.center.clone(), work)
             .map_or(prices.lower, |b| prices.lower.max(b));
 
         if work.nodes < work.limit
@@ -509,6 +509,9 @@ impl Fleet {
         {
             point = Some(pt.x);
         }
+        let lower = self
+            .reprice(prices.center, prices.step, work)
+            .map_or(lower, |b| lower.max(b));
         (point, Some((lower + p.offset()).next_down()))
     }
 }

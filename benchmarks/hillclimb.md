@@ -506,3 +506,17 @@ The `block-guard` build reduced all ten costs while keeping the bounds
 from `fast`. Total cost fell by 2,275.11. The median gap fell from
 0.055459% to 0.053349%. All ten still timed out. Both short panels
 returned ten feasible schedules on time.
+
+### Repricing with ramp constraints
+
+Starting at the best period prices, the `rerate` build tries prices
+that account for output shifts along ramps. These proposals can skip
+expensive interval checks. The final bound pass checks every interval
+at the chosen prices, keeps the earlier lower bound if stronger and
+shares the original node and time limits. Interrupted proposals never
+replace the checked bound.
+
+All ten bounds rose, by a total of 9,380.17. Costs were unchanged.
+The median gap reached 0.047519%. All ten normal calls still timed out,
+and all short and two-node schedules passed. This step was also
+measured independently of the guard on master setup.
