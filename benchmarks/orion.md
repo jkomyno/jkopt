@@ -166,3 +166,59 @@ Append `--row-order reverse --column-order reverse` to the comparison
 for reversed inputs, or use integers for deterministic shuffles.
 Keep a different file for each order. Local paired tests provide
 no measurement of Orion.
+
+## Local check on the frozen inputs
+
+The [360 calls](results/climb/orion-local.tsv) compare jkopt at
+`1c9a633` and `e0a0a96`. Both used `direct,threads` in release mode
+on one Apple M5 Pro, one solver thread, one second per model and
+tolerance 1e-8. Each layout had five alternating pairs per model.
+No Orion executable was available on the same host. These results
+measure only the two local builds.
+
+Both builds passed **20 of 60 calls in every layout**, comprising
+15 optimal returns and five infeasibility results. All 40 timeouts
+per layout finished after the deadline. No input or point check
+failed. The largest violation was 1.40e-9. All 55 runs on models
+with known optima reported a bound in each layout. The [family
+breakdown](results/climb/orion-local-summary.tsv) includes missing
+points and one infeasible instance in each round.
+
+| Layout | Points per build | Median first point, ms | Peak memory, MiB | Median gap on paired points | Median gap with missing last |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 40 | 4.354 → 4.383 | 33.30 → 34.92 | 41.95% → 41.59% | 82.32% both |
+| Reversed | 45 | 5.074 → 4.987 | 33.28 → 33.59 | 40.77% → 40.78% | 41.47% both |
+| Seed 741607 | 35 | 3.415 → 3.385 | 40.47 → 39.36 | 38.92% both | 79.11% both |
+
+The differences across layouts were larger than the changes in
+coverage between builds. In all rounds, `blend2` produced a point
+only in reverse order. `drayage-25-27` had no point in the shuffle.
+`neos-3373491-avoca` and `acc-tight5` had none in any layout.
+Across 120 paired objectives the final build won three and lost one.
+Across 165 paired bounds it won once and lost ten times. Median
+bounds weakened on `k16x240b` in the original and reversed layouts
+and on `neos-4736745-arroux` in reverse. No median bound improved.
+
+Only the final build reported times to gap targets. Fifteen runs
+per layout reached each target before the deadline. The medians
+below are conditional on reaching the target. Timing differences
+at this scale do not establish a faster build.
+
+| Layout | 10% | 1% | 0.1% | 0.01% |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 102 ms | 129 ms | 201 ms | 235 ms |
+| Reversed | 102 ms | 134 ms | 169 ms | 231 ms |
+| Seed 741607 | 103 ms | 140 ms | 174 ms | 200 ms |
+
+To repeat, use the local build command above once per layout and add
+both order arguments for `reverse` and `741607`. Save each table in
+a separate file. To regenerate the [domain inventory](results/climb/mip-families.tsv)
+and validate the three tables, run the following from the repository root.
+The inventory reads the frozen inputs and the 72 compact model archives.
+
+```sh
+mise exec -- uv run --no-project scripts/report_miplib_progress.py inventory
+mise exec -- python3 scripts/report_miplib_progress.py orion \
+  original.tsv reverse.tsv 741607.tsv --combine > combined.tsv
+mise exec -- python3 scripts/report_miplib_progress.py orion combined.tsv
+```

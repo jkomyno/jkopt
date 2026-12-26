@@ -177,6 +177,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   Treat absent bounds as missing evidence. Report unsupported models
   and timeouts in the denominator. A lead requires matched measurements
   on every metric, including comparisons under row and column permutations.
+  On [12 frozen inputs](benchmarks/orion.md#local-check-on-the-frozen-inputs)
+  two local builds tied at 20/60 accepted in each of three layouts.
+  Bound comparisons favored the starting build ten to one. The
+  same-host Orion comparison is still open.
 - [ ] **Improve short integer searches.** Limiting the impact of tiny
   fractional steps improved all five [100,000-node gaps](benchmarks/orion.md#branch-selection-experiment).
   Two gaps increased at 10,000 nodes and three bounds weakened at
