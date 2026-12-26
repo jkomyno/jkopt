@@ -10,6 +10,7 @@ import numpy as np
 from compare_affine_socp import (
     ASSEMBLY,
     BOUNDED,
+    CHAINS,
     DEFINITIONS,
     LINKS,
     Model,
@@ -17,6 +18,7 @@ from compare_affine_socp import (
     check,
     copies,
     definitions,
+    equality_chains,
     fill_control,
     generate,
 )
@@ -24,6 +26,28 @@ from scipy import sparse
 
 
 class LinkedCopies(unittest.TestCase):
+    def test_chain_prices_pass_on_anchored_and_free_endpoints(self):
+        for seed, kind in enumerate(CHAINS):
+            with self.subTest(kind=kind):
+                model, x, y, optimum = equality_chains(5, seed, kind, length=9)
+                anchored = kind.startswith("anchored")
+                self.assertEqual(model.a.shape, (55 if anchored else 50, 45))
+                self.assertEqual(np.count_nonzero(model.c), 1 if "local" in kind else 5)
+                *errors, value = check(model, x, y)
+                self.assertLess(max(errors), 1e-12)
+                self.assertAlmostEqual(value, optimum)
+                self.assertEqual(optimum == 0., anchored)
+                self.assertGreater(check(model, x, np.zeros_like(y))[2], 1e-3)
+                shifted = x.copy()
+                shifted[0] += 1.
+                self.assertGreater(check(model, shifted, y)[0], 1e-3)
+
+    def test_mixed_chain_reference_is_not_a_zero_cost_default(self):
+        for seed, kind in enumerate(CHAINS):
+            model, optimum = generate(4, seed, kind)
+            self.assertEqual(model.a.shape[1], 160)
+            self.assertEqual(optimum < 0., kind.startswith("free"))
+
     def test_fill_witness_prices_and_box_size(self):
         for width in (32, 48, 64, 80):
             with self.subTest(width=width):

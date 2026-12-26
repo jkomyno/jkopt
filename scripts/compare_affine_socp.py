@@ -21,6 +21,8 @@ DEFINITIONS = ("definitions", "permuted-definitions")
 COPY_ORDERS = ("forward", "reversed")
 BOUNDED = ("upper", "lower", "mixed-bounds", "shifted", "reversed-bounds", "duplicate")
 ASSEMBLY = ("mixed-assembly", "reversed-assembly")
+CHAINS = ("anchored", "free", "anchored-mixed", "free-mixed",
+          "anchored-local-mixed", "free-local-mixed")
 
 
 def copies(model, x, y, seed, reverse, minimum=300_000):
@@ -239,13 +241,53 @@ def fill_control(n, width):
     return model, np.c_[t, x].ravel(), y, cost @ t
 
 
+def equality_chains(n, seed, kind, length=40):
+    """Equal copies with a price at one end and a norm bound at the other."""
+    anchored = kind.startswith("anchored")
+    mixed = "mixed" in kind
+    dimension = n * length
+    m = length if anchored else length - 1
+    basis = (np.eye(length) - np.eye(length, k=1))[:m]
+    if mixed:
+        # Subtracting a quarter of the preceding equation gives an
+        # invertible change of basis and scales a uniform price by 3/4.
+        basis = basis - .25 * np.roll(basis, 1, axis=0)
+    rng = np.random.default_rng(625583 + seed)
+    cost = 3. * rng.choice([1., -1.], n) * np.exp2(rng.integers(-4, 1, n))
+    heights = rng.uniform(.25, 2., n)
+    if "local" in kind:
+        cost[1:] = 0.
+    c = np.zeros(dimension)
+    c[::length] = cost
+    # Anchoring fixes the entire chain at zero. Otherwise the last
+    # coordinate can move to the cheaper endpoint of [-height, height].
+    values = np.zeros(n) if anchored else -np.sign(cost) * heights
+    x = np.repeat(values, length)
+    links = sparse.kron(sparse.eye(n), sparse.csr_matrix(basis), format="csr")
+    last = length * np.arange(1, n + 1) - 1
+    cones = sparse.csr_matrix((np.ones(n), (2 * np.arange(n) + 1, last)),
+                              shape=(2 * n, dimension))
+    prices = np.repeat(cost / (.75 if mixed else 1.), m)
+    dual = np.zeros(2 * n) if anchored else np.c_[np.abs(cost), cost].ravel()
+    if mixed:
+        order = rng.permutation(n * m)
+        perm = rng.permutation(dimension)
+        links, prices = links[order][:, perm], prices[order]
+        c, x, cones = c[perm], x[perm], cones[:, perm]
+    model = Model(1., c, 0., sparse.vstack([links, cones], format="csr"),
+                  np.r_[np.zeros(n * m), np.c_[heights, np.zeros(n)].ravel()],
+                  [("F", dimension)], [("L=", n * m)] + [("Q", 2)] * n)
+    return model, x, np.r_[prices, dual], cost @ values
+
+
 def generate(n, seed, kind):
-    if kind == "sparse-fill":
-        model, x, y, optimum = fill_control(n, seed)
+    if kind == "sparse-fill" or kind in CHAINS:
+        model, x, y, optimum = (fill_control(n, seed) if kind == "sparse-fill"
+                                else equality_chains(n, seed, kind))
         *errors, value = check(model, x, y)
         if not (all(r <= 1e-11 for r in errors)
                 and abs(value - optimum) <= 1e-10 * (1. + abs(optimum))):
-            raise ValueError(f"invalid sparse fill witness for {n=} width={seed}")
+            raise ValueError(f"invalid affine witness for {kind=} {n=} {seed=}")
         return model, optimum
     if kind == "fixed-scale":
         return fixed_scale(n, seed)
@@ -326,6 +368,8 @@ def main():
                        help="chain definitions with active upper and lower bounds")
     suite.add_argument("--assembly", action="store_true",
                        help="combine several substituted columns per inequality")
+    suite.add_argument("--chains", action="store_true",
+                       help="compare anchored and free chains under a change of row basis")
     suite.add_argument("--fill", type=int, nargs="+", choices=(32, 48, 64, 80),
                        help="vary sparse factor fill by equality block width")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
@@ -353,6 +397,8 @@ def main():
         panel = [(kind, 8192, seed) for seed, kind in enumerate(BOUNDED)]
     elif args.assembly:
         panel = [(kind, 20_000, seed) for seed, kind in enumerate(ASSEMBLY)]
+    elif args.chains:
+        panel = [(kind, 8192, seed) for seed, kind in enumerate(CHAINS)]
     elif args.fixed_terms == "links":
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in LINKS]
@@ -363,6 +409,8 @@ def main():
         if args.fill:
             key = "width"
         fields = ("instructions", "cycles", "rss") if args.counters else ()
+        if args.chains:
+            fields += ("primal", "cone", "dual", "gap", "objective", "optimum")
         print("round", "kind", "n", key, "solver", "status", "seconds", "residual",
               "objective_error", "verified", *fields, sep="\t")
         for round_id, (kind, n, seed) in product(range(1, args.rounds + 1), panel):
@@ -379,6 +427,9 @@ def main():
                     binary, model, args, Path(work), counters=counts if args.counters else None)
                 *errors, value = check(model, x, y)
                 relative = abs(value - optimum) / (1. + abs(value) + abs(optimum))
+                if args.chains:
+                    counts.update(zip(("primal", "cone", "dual", "gap"), errors, strict=True))
+                    counts.update(objective=value, optimum=optimum)
                 verified = (ok and 0 <= seconds <= args.time_limit
                             and all(math.isfinite(r) and r <= args.tolerance
                                     for r in (*errors, relative)))
