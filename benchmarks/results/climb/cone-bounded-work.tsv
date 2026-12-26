@@ -1,0 +1,3 @@
+solver	rss	cycles	instructions	experiment
+bounded	611418112	37752265748	202196662155	joint_FC_5
+rowwise	586334208	35089628785	201264001784	joint_FC_5

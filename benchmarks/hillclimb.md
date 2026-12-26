@@ -1897,3 +1897,69 @@ done
 mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
   "$before" "$after" --panel balanced --seconds 3 --tolerance 1e-4 1e-8
 ```
+
+## Projecting bounds in large cone systems
+
+An upper bound on a nonnegative variable can be part of the variable
+domain. Moving it there lets the solver eliminate more of the free
+variables defined by equalities. The bounded projection expands only
+short expressions, keeps the factor limit of 600,000 rows plus columns
+and counts even the terms that cancel against the two-million product
+limit. It lifts the point and the bound prices before testing the
+original model.
+
+The [five `joint_FC` cases](results/climb/cone-bounded.tsv)
+still miss 0.5 seconds at 1e-6. Their first short calls returned
+late in 0.612–0.634 seconds. At a diagnostic 15 seconds the initial
+build verified all five in 8.539–10.062 seconds. Five alternating
+pairs on `joint_FC_5` improved from zero verified solves to five,
+median 8.395 seconds (7.983–9.505). A further integrated pair on
+each case under concurrent load went from 0/5 to 3/5. The calls on
+`joint_FC_5` and `joint_FC_7` returned late with relative gaps
+of 2.0033e-6 and 0.04004. Neither counts as verified. All three
+plate checks still passed at 12 seconds.
+
+The [generated problems](results/climb/cone-bounded-generated.tsv)
+minimize weighted radii with a fixed coordinate, a bounded coordinate
+and a chain of averages. The closest point in the interval gives
+the optimum. Each average passes half of its price to the previous
+link. This gives independent primal and dual witnesses, including
+cases with an inactive cone or a redundant upper bound. With 36
+links and 8,192 radii the six systems exceed the original size
+limit. In five alternating rounds at 1e-8 and 0.5 seconds the result
+rose from 0/30 to 30/30, with a median of 217 ms (186–314).
+All 60 smaller controls passed in both versions.
+
+### Assembling projected rows
+
+The solver now combines duplicate coefficients in one row at a
+time. Two generated problems have 320,000 variables and 500,000
+rows each. In each of 160,000 extra inequalities, five terms combine
+into two. All 20 answers verified at 1e-8 and two seconds. Each of
+the ten pairs took fewer instructions, less peak memory and less
+elapsed time. The medians below use five rounds per order.
+
+| Equality order | Time, ms | Instructions, billions | Peak RSS, MB |
+| --- | ---: | ---: | ---: |
+| Shuffled | 592 → 574 | 17.36 → 16.85 | 381.2 → 353.6 |
+| Reversed | 642 → 622 | 19.21 → 18.70 | 381.1 → 353.6 |
+
+[A single process pair](results/climb/cone-bounded-work.tsv) on
+`joint_FC_5` also used less memory, 611.4 to 586.3 MB. The prism
+timings overlapped, with medians of 1.340 and 1.343 seconds.
+Shear-wall and qssp90 both held 5/5 at 0.5 seconds. All ten
+`joint_FC_5` short solves missed. The late median rose from
+523 to 547 ms and some unfinished iterates had worse residuals.
+
+Build the [same release harness](#large-sparse-cone-systems) at
+the parent of `228f477` (guarded), that commit (bounded) and
+`e5d7186` (rowwise). The first two also correspond to the cone
+sources in the integrated and final8 columns. Process counters
+require macOS. Omit `--counters` for the numerical checks elsewhere.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$guarded" "$bounded" --bounded --rounds 5 --time-limit .5
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$bounded" "$rowwise" --assembly --rounds 5 --time-limit 2 --counters
+```
