@@ -778,14 +778,29 @@ fn recession_proof(
     // Reserve at least half the iteration budget for the original LP.
     let mut budget = settings.clone();
     budget.iteration_limit = (budget.iteration_limit / 2).min(5 * CHECK_EVERY);
-    let result = if active.len() <= 2 || !anchored {
+    let iterative = anchored && active.len() > 2;
+    let mut result = if iterative {
+        Session::new(&reduced).run(&reduced, &budget, start, (0, 0))
+    } else {
         super::simplex::Simplex::new(&reduced)
             .ok()?
             .solve_after(&reduced, &budget, start, 0)
-    } else {
-        Session::new(&reduced).run(&reduced, &budget, start, (0, 0))
     };
     *spent = (result.iterations, result.restarts);
+
+    // Dense iterates can miss exact cancellation in the reduced cone.
+    // Give a basis search the same allowance before resuming the full LP.
+    if iterative
+        && result.status == Status::IterationLimit
+        && spent.0 < settings.iteration_limit / 2
+        && !budget.expired(start)
+    {
+        budget.iteration_limit = (settings.iteration_limit / 2).min(2 * budget.iteration_limit);
+        result = super::simplex::Simplex::new(&reduced)
+            .ok()?
+            .solve_after(&reduced, &budget, start, spent.0);
+        spent.0 = result.iterations;
+    }
 
     if result.status == Status::NumericalError && !anchored {
         budget.iteration_limit = (settings.iteration_limit / 2).min(spent.0.saturating_add(32_768));
@@ -2983,6 +2998,34 @@ mod tests {
         assert_eq!(solution.status, Status::Unbounded);
         assert!(solution.iterations <= 400);
         assert!(solution.certificate.unwrap().verify(&problem));
+    }
+
+    #[test]
+    fn an_anchored_cone_can_recover_an_exact_integer_direction() {
+        // The ray (3, 1, 3) cancels both rows. Normalizing the
+        // first coordinate to one would require an exact third.
+        let mut p = Problem::minimize(
+            vec![-1., 0., 0., 0., 0., 0.],
+            Csr::from_triplets(2, 6, [(0, 0, 1.), (0, 1, -3.), (1, 0, 1.), (1, 2, -1.)]).unwrap(),
+            Bounds::equal_to(vec![0.; 2]).unwrap(),
+            Bounds::new(
+                vec![0.; 6],
+                vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, 1., 1., 1.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            iteration_limit: 3000,
+            ..Settings::default()
+        };
+        let result = Solver::new_hsd(&p, settings).unwrap().solve();
+        assert_eq!(result.status, Status::Unbounded);
+        assert!(result.iterations <= 3000);
+        let proof = result.certificate.unwrap();
+        assert!(proof.verify(&p));
+        p.set_objective(vec![0.; 6]).unwrap();
+        assert!(!proof.verify(&p));
     }
 
     #[test]
