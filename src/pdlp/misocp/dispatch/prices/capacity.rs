@@ -1164,6 +1164,72 @@ mod tests {
     }
 
     #[test]
+    fn balance_correction_is_not_added_twice_at_a_uniform_tail() {
+        let mut tail = generator(4, true, 3);
+        tail.from = 0.;
+        tail.to = 0.;
+        tail.rise = 2.;
+        tail.fall = 3.;
+
+        let mut spare = generator(4, false, 0);
+        spare.fixed = 4.;
+        spare.up = 1;
+        spare.fee = 18.;
+
+        for cell in &mut spare.cells {
+            cell.fee = spare.fee;
+        }
+
+        // Running only the first unit for three periods costs
+        // 3 + 5.625 + 3. The parent already includes the adjustment
+        // for the load of 2.5. Adding it to that floor again would
+        // exceed the cost of this feasible dispatch.
+        let mut fleet = Fleet {
+            demand: vec![1., 2.5, 1., 0.],
+            units: vec![tail, spare],
+        };
+        let peaks = [
+            Peak {
+                hour: 0,
+                premium: 0.,
+            },
+            Peak {
+                hour: 1,
+                premium: 0.125,
+            },
+        ];
+
+        for expected in [[7, 0], [0, 7]] {
+            let mut work = Work {
+                nodes: 0,
+                limit: 10,
+                stop: &|| false,
+            };
+            let mut visits = 0;
+
+            let mut price = |masks: &[u64], _: &mut Work<'_>| {
+                assert_eq!(masks, expected);
+                visits += 1;
+                None
+            };
+
+            let lower = fleet
+                .cover_hours(
+                    &[21.5, 2.875, 1., 0.],
+                    &peaks,
+                    14.5625,
+                    &mut work,
+                    Some(&mut price),
+                )
+                .unwrap();
+            assert!(lower <= 11.625 && 11.625 - lower < 1e-10);
+            assert_eq!(visits, 1);
+            assert_eq!(work.nodes, 2);
+            fleet.units.reverse();
+        }
+    }
+
+    #[test]
     fn unchanged_peak_capacity_reserves_the_entire_alternative_fee() {
         use super::{Choices, Cover, Curve, Offer};
 
