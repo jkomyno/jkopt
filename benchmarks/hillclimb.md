@@ -1700,3 +1700,57 @@ a checked feasible point within budget.
 Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
 with the pricing change in `ff7ff6b` applied to the queue
 comparison build.
+
+## Eliminating short cone definitions
+
+The prism contains short linear equalities whose last variable is
+free and has zero cost. For sufficiently many such rows, substitute
+the earlier variables into later equations. Each expression can
+use at most eight columns. Recover the eliminated variables in
+forward order and their prices in reverse order. Then check the
+original equations and cones. If cancellation leaves an unscaled
+column, retry the original model within the same budget.
+
+[Five alternating pairs](results/climb/cone-definitions.tsv) on
+`db-plane-strain-prism` at 12 s and 1e-6 held all ten verified
+solutions. Condensing the system cut median time by 28.8% from
+2.023 s (1.925–2.102) to 1.441 s (1.386–1.505). It took 34 steps
+instead of 35. Worst residual fell from 8.42e-7 to 3.40e-7 or less.
+[Five process measurements](results/climb/cone-definition-work.tsv)
+reduced median instructions from 37.950 to 28.708 billion. Median
+peak RSS fell from 261.1 to 223.4 MB.
+
+Across the [sparse cone changes](#large-sparse-cone-systems) from
+`bb864ad`, five further pairs fell from 2.381 s (2.340–2.404) to
+1.297 s (1.265–1.337) on the prism. At 0.5 s all ten prism calls
+still timed out. Both builds passed 5/5 on shear-wall and qssp90.
+Shear-wall used 57 steps with unchanged residuals but median time
+rose from 307 to 322 ms. Qssp90 medians were 240 and 242 ms.
+One integrated replay retained both yield-line models and the
+prism at 12 s.
+
+A [generated control](results/climb/cone-definition-controls.tsv)
+adds eight layers to a banded cone program. Successive increments
+cancel in pairs. Each new equation also includes a variable fixed
+to zero. Prices on the new equations transmit the original cost.
+The generator checks the original and augmented witnesses before
+running the solver. At 1e-8 and 0.5 s, the integrated change raised
+coverage from 86/120 to 120/120 across five rounds. Each order of
+the 1,024-variable source models recovered 17 timeouts. The worst
+new error was below 8.70e-9. A separate development run went from
+89/120 to 120/120.
+
+Build `cblib` with `direct,threads` as in the
+[large sparse tests](#large-sparse-cone-systems). The isolated
+versions are `terms` (through `b706446`) and `reduced` (with the
+definitions from `2f1928e`). The integrated build includes the
+overflow and deadline checks. The `copies`, `scale` and `links`
+controls compare `9c4bca1` with that integrated build, using the
+limits in the [scaling comparison](#scaling-cones-with-fixed-variables).
+The seed on each `scale` row records the coefficient exponent.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$terms" "$integrated" --definitions --rounds 5 --time-limit .5
+mise exec -- uv run --no-project scripts/test_compare_affine_socp.py
+```

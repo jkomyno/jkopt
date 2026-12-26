@@ -307,6 +307,10 @@ bounds have no Lean optimality proof.
   up from zero. [Fox](benchmarks/hillclimb.md#reducing-fill-on-the-fox-plate)
   also rose from 0/5 to 5/5 at 12 s within the same storage cap.
   The prism and both yield-line models still miss 0.5 s.
+  [Eliminating short definitions](benchmarks/hillclimb.md#eliminating-short-cone-definitions)
+  cut the prism median from 2.023 to 1.441 s and raised generated
+  coverage from 86/120 to 120/120. The full set of changes slowed
+  shear-wall from 307 to 322 ms. It still passed 5/5.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
