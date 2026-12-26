@@ -33,67 +33,43 @@ struct Segment {
     cost: f64,
 }
 
-// Each generator's supply increases linearly with price between two
-// breakpoints. Integrating the inverse aggregate curve gives variable cost.
-struct Curve {
+// Each generator's supply increases linearly between two prices. A
+// replacement changes only some periods. Keep the aggregate curve until
+// a unit changes its online status or ramp envelope in that period.
+struct Supply {
     segments: Vec<Segment>,
     min: f64,
     max: f64,
     total: f64,
-    penalty: f64,
-}
-
-// A replacement changes only some periods. Cache the sorted endpoints
-// until a change in online status or a new ramp envelope affects them.
-struct Supply {
-    events: Vec<(f64, f64, usize)>,
-    minimum: Vec<f64>,
 }
 
 impl Supply {
     fn new(units: &[Unit], plan: &[Plan], t: usize) -> Self {
         let mut events = Vec::with_capacity(units.len() * 2);
+        let mut min = 0.;
 
-        let mut minimum = vec![0.; units.len()];
-
-        for (i, (g, p)) in units.iter().zip(plan).enumerate() {
+        for (g, p) in units.iter().zip(plan) {
             if !p.on(t) {
                 continue;
             }
+
             let lo = g.minimum(t);
-            minimum[i] = g.low + lo;
+            min += g.low + lo;
 
             if p.cap[t] > lo {
                 let slope = g.supply_slope();
                 let base = g.linear / g.range;
-                events.push((base + lo / slope, slope, i));
-                events.push((base + p.cap[t] / slope, -slope, i));
+                events.push((base + lo / slope, slope));
+                events.push((base + p.cap[t] / slope, -slope));
             }
         }
 
         events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-
-        Self { events, minimum }
-    }
-
-    fn curve(&self, skip: Option<usize>, penalty: f64) -> Curve {
-        let min = self
-            .minimum
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| Some(i) != skip)
-            .map(|(_, v)| v)
-            .sum();
-
-        let mut segments = Vec::with_capacity(self.events.len());
+        let mut segments = Vec::with_capacity(events.len());
         let (mut volume, mut cost, mut slope) = (min, 0., 0.);
         let mut price = 0.;
 
-        for &(next, change, i) in &self.events {
-            if Some(i) == skip {
-                continue;
-            }
-
+        for (next, change) in events {
             if slope > 1e-10 && next > price {
                 segments.push(Segment {
                     volume,
@@ -108,46 +84,117 @@ impl Supply {
             price = next;
             slope += change;
         }
-        Curve {
+        Self {
             segments,
             min,
             max: volume,
             total: cost,
+        }
+    }
+
+    fn without(&self, unit: &Unit, plan: &Plan, t: usize, penalty: f64) -> Residual<'_> {
+        let lo = unit.minimum(t);
+        let slope = unit.supply_slope();
+        let base = unit.linear / unit.range;
+
+        Residual {
+            supply: self,
+            minimum: if plan.on(t) { unit.low + lo } else { 0. },
+            capacity: (plan.cap[t] - lo).max(0.),
+            first: base + lo / slope,
+            last: base + plan.cap[t] / slope,
+            slope,
             penalty,
         }
     }
 }
 
-impl Curve {
-    fn cost(&self, demand: f64) -> f64 {
-        if demand >= self.max {
-            return self.total + self.penalty * (demand - self.max);
-        }
-        if demand <= self.min {
-            return self.penalty * (self.min - demand);
-        }
+// Removing one generator preserves the order of the price breakpoints.
+// Subtract its output and integrated cost only at the queried segments.
+struct Residual<'a> {
+    supply: &'a Supply,
+    minimum: f64,
+    capacity: f64,
+    first: f64,
+    last: f64,
+    slope: f64,
+    penalty: f64,
+}
 
-        let k = self.segments.partition_point(|s| s.volume <= demand);
-        let s = &self.segments[k - 1];
-        let delta = demand - s.volume;
-        s.cost + delta * (s.price + 0.5 * delta / s.slope)
+impl Residual<'_> {
+    fn output(&self, price: f64) -> f64 {
+        ((price - self.first) * self.slope).clamp(0., self.capacity)
     }
 
-    // Insert the candidate unit at its marginal price, before restricting
+    fn volume(&self, s: &Segment) -> f64 {
+        s.volume - self.minimum - self.output(s.price)
+    }
+
+    fn slope(&self, s: &Segment) -> f64 {
+        if self.first <= s.price && s.price < self.last {
+            (s.slope - self.slope).max(0.)
+        } else {
+            s.slope
+        }
+    }
+
+    fn variable(&self, output: f64) -> f64 {
+        output * (self.first + 0.5 * output / self.slope)
+    }
+
+    fn cost(&self, demand: f64) -> f64 {
+        let min = self.supply.min - self.minimum;
+        let max = self.supply.max - self.minimum - self.capacity;
+
+        if demand >= max {
+            return self.supply.total - self.variable(self.capacity)
+                + self.penalty * (demand - max);
+        }
+        if demand <= min {
+            return self.penalty * (min - demand);
+        }
+
+        let k = self
+            .supply
+            .segments
+            .partition_point(|s| self.volume(s) <= demand);
+        let s = &self.supply.segments[k - 1];
+        let cost = s.cost - self.variable(self.output(s.price));
+        let slope = self.slope(s);
+
+        // A segment supplied only by the removed generator has zero width.
+        if slope <= 1e-10 {
+            return cost;
+        }
+
+        let delta = demand - self.volume(s);
+        cost + delta * (s.price + 0.5 * delta / slope)
+    }
+
+    // Insert the candidate at its marginal price before restricting
     // output by the start and end of the proposed on interval.
     fn share(&self, demand: f64, unit: &Unit) -> f64 {
         let slope = unit.supply_slope();
         let base = unit.linear / unit.range;
         let k = self
+            .supply
             .segments
-            .partition_point(|s| s.volume + ((s.price - base) * slope).max(0.) <= demand);
+            .partition_point(|s| self.volume(s) + ((s.price - base) * slope).max(0.) <= demand);
 
         if k == 0 {
-            return (demand - self.min).max(0.);
+            return (demand - (self.supply.min - self.minimum)).max(0.);
         }
-        let s = &self.segments[k - 1];
-        let end = self.segments.get(k).map_or(self.max, |p| p.volume);
-        let q = (demand - s.volume + s.slope * (s.price - base)) / (1. + s.slope / slope);
+
+        let s = &self.supply.segments[k - 1];
+        let end = self
+            .supply
+            .segments
+            .get(k)
+            .map_or(self.supply.max - self.minimum - self.capacity, |next| {
+                self.volume(next)
+            });
+        let other = self.slope(s);
+        let q = (demand - self.volume(s) + other * (s.price - base)) / (1. + other / slope);
         q.max(demand - end).max(0.)
     }
 }
@@ -171,7 +218,7 @@ impl Fleet {
         for (t, &load) in self.demand.iter().enumerate() {
             let curve = supply[t]
                 .get_or_insert_with(|| Supply::new(&self.units, plans, t))
-                .curve(Some(i), penalty);
+                .without(unit, &plans[i], t, penalty);
             let want = curve
                 .share(load - unit.low, unit)
                 .min(unit.range)
@@ -669,7 +716,7 @@ fn transfer(
 #[cfg(test)]
 mod tests {
     use super::super::generator;
-    use super::{Supply, transfer};
+    use super::{Plan, Supply, transfer};
 
     #[test]
     fn paired_transfer_moves_tight_ramps_together() {
@@ -695,21 +742,88 @@ mod tests {
 
     #[test]
     fn excluding_a_unit_removes_both_endpoints_and_its_minimum() {
-        let supply = Supply {
-            events: vec![(1., 1., 0), (2., 2., 1), (3., -1., 0), (4., -2., 1)],
-            minimum: vec![1., 2.],
-        };
+        let mut units = [generator(2, true, 2), generator(2, true, 2)];
+        units[0].from = 0.;
+        units[0].to = 2.;
+        units[1].from = 0.;
+        units[1].to = 4.;
+        units[1].low = 2.;
+        units[1].linear = 8.;
+        units[1].square = 8.;
+        let plans = units.each_ref().map(|g| Plan::new(g, 3));
+        let supply = Supply::new(&units, &plans, 0);
 
         // Unit 1 alone supplies 2 to 6 at marginal prices 2 to 4.
-        let second = supply.curve(Some(0), 10.);
-        assert_eq!((second.min, second.max), (2., 6.));
+        let second = supply.without(&units[0], &plans[0], 0, 10.);
+        assert_eq!(second.cost(1.), 10.);
+        assert_eq!(second.cost(2.), 0.);
         assert_eq!(second.cost(4.), 5.);
         assert_eq!(second.cost(7.), 22.);
 
         // Reusing the endpoints must permit either exclusion.
-        let first = supply.curve(Some(1), 10.);
-        assert_eq!((first.min, first.max), (1., 3.));
+        let first = supply.without(&units[1], &plans[1], 0, 10.);
+        assert_eq!(first.cost(0.), 10.);
+        assert_eq!(first.cost(1.), 0.);
         assert_eq!(first.cost(2.), 1.5);
         assert_eq!(first.cost(4.), 14.);
+    }
+
+    #[test]
+    fn residual_costs_match_explicit_dispatch_at_shared_breakpoints() {
+        let mut units = [
+            generator(5, true, 0),
+            generator(5, true, 0),
+            generator(5, true, 0),
+            generator(5, false, 0),
+        ];
+
+        units[1].square = 8.;
+        units[2].linear = 12.;
+        units[3].linear = 6.;
+        let plans = [31, 31, 7, 28]
+            .into_iter()
+            .zip(&units)
+            .map(|(mask, g)| Plan::new(g, mask))
+            .collect::<Vec<_>>();
+
+        for t in 0..5 {
+            let supply = Supply::new(&units, &plans, t);
+
+            for (i, unit) in units.iter().enumerate() {
+                let residual = supply.without(unit, &plans[i], t, 10.);
+
+                for step in 0..=32 {
+                    let price = f64::from(step) / 4.;
+                    let mut demand = 0.;
+                    let mut expected = 0.;
+
+                    for (j, g) in units.iter().enumerate() {
+                        if i == j || !plans[j].on(t) {
+                            continue;
+                        }
+
+                        let base = g.linear / g.range;
+                        let lo = g.minimum(t);
+                        let q = ((price - base) * g.supply_slope()).clamp(lo, plans[j].cap[t]);
+
+                        demand += g.low + q;
+                        expected += (q - lo) * (base + 0.5 * (q + lo) / g.supply_slope());
+                    }
+
+                    let cost = residual.cost(demand);
+                    let extra = ((price - unit.linear / unit.range) * unit.supply_slope()).max(0.);
+                    let share = residual.share(demand + extra, unit);
+
+                    assert!(
+                        (cost - expected).abs() < 1e-10,
+                        "hour {t}, omit {i}, price {price}, cost {cost} vs {expected}"
+                    );
+                    assert!(
+                        (share - extra).abs() < 1e-10,
+                        "hour {t}, omit {i}, price {price}, share {share} vs {extra}"
+                    );
+                }
+            }
+        }
     }
 }

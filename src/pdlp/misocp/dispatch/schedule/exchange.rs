@@ -108,7 +108,7 @@ impl Fleet {
         let mut base = prices.clone();
 
         for (t, &load) in self.demand.iter().enumerate() {
-            let curve = Supply::new(&self.units, plans, t).curve(None, 0.);
+            let curve = Supply::new(&self.units, plans, t);
             let k = curve.segments.partition_point(|s| s.volume <= load);
             let Some(s) = curve.segments.get(k.saturating_sub(1)) else {
                 continue;
