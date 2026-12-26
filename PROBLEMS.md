@@ -522,8 +522,16 @@ host studies. The remaining work is to test their limits.
 
 ## Hardware-dependent work
 
-The December 24 host had Metal. No MCU, NVIDIA device or FPGA toolchain
-was available for the following checks.
+The December 24 host had Metal. The MCU, CUDA and synthesis measurements
+below remain open.
+
+On December 26 the [pi3 lab](https://ps1.fpgas.online/fpgas/pi3.html)
+accepted a password-authenticated WebSSH session. JTAG detected an
+Artix-7 35T (`0x0362d093`). The lab's LED counter loaded into SRAM with
+`openFPGALoader -b arty -m ~/Demos/counter_test/top.bit` (version
+0.13.1-1, exit 0, `init 1` and `done 1`). The camera returned HTTP 404,
+so the LED pattern was unverified. This checks the programming path
+only. No jkopt kernel ran on the board.
 
 - Measure controller latency, jitter, stack usage and deadline misses on
   an MCU. Compare emitted Rust plans with fixed-point or C implementations
