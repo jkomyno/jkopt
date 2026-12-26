@@ -9,10 +9,22 @@ import unittest
 import numpy as np
 from scipy import sparse
 
-from compare_affine_socp import Model, check, copies
+from compare_affine_socp import LINKS, Model, check, copies, generate
 
 
 class LinkedCopies(unittest.TestCase):
+    def test_fixed_columns_preserve_cost_and_dual(self):
+        _, optimum = generate(32, 51645, "banded")
+        for kind in LINKS:
+            with self.subTest(kind=kind):
+                _, cost = generate(32, 2, kind)
+                self.assertAlmostEqual(cost, optimum, places=12)
+
+    def test_fixed_column_scale(self):
+        for exponent in (0, 60):
+            _, cost = generate(8, exponent, "fixed-scale")
+            self.assertEqual(cost, 40.)
+
     def test_orders_preserve_witness_and_detect_bad_link(self):
         cost = np.array([3., -2.])
         source = np.array([2., 4.])

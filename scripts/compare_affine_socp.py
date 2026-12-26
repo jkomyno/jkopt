@@ -15,6 +15,10 @@ from scipy import sparse
 
 from compare_cblib import Model, check, run_jkopt
 
+EXPONENTS = (0, 6, 12, 24, 48, 60)
+LINKS = ("fixed", "chain", "reverse-chain")
+COPY_ORDERS = ("forward", "reversed")
+
 
 def copies(model, x, y, seed, reverse, minimum=300_000):
     """Keep the cost on x₀, move the cones to xₖ and link consecutive copies."""
@@ -40,11 +44,62 @@ def copies(model, x, y, seed, reverse, minimum=300_000):
     return lifted, np.r_[x, (x + shift).ravel()], np.r_[np.tile(model.c, depth)[::step], y]
 
 
+def fixed_links(model, x, y, seed, kind):
+    """Lift banded programs with columns fixed to zero and scaled equalities."""
+    rng = np.random.default_rng(seed + 73149)
+    n = len(x)
+    scales = np.exp2(rng.integers(-2, 3, n))
+    noise = sparse.diags(rng.standard_normal(n))
+    fixed_cost = rng.normal(size=n)
+    cones = [("F", n), ("L=", n)]
+    if kind == "fixed":
+        lifted = model._replace(
+            a=sparse.hstack([model.a, model.a @ noise], format="csr"),
+            c=np.r_[model.c, fixed_cost], var_cones=cones,
+        )
+        return lifted, np.r_[x, np.zeros(n)], y
+
+    eye = sparse.eye(n, format="csr")
+    d = sparse.diags(scales, format="csr")
+    links = sparse.bmat([[eye, noise, -d, None],
+                         [None, noise, sparse.diags(1 / scales), -eye]], format="csr")
+    tail = sparse.hstack([sparse.csr_matrix((len(y), 3 * n)), model.a @ d @ d])
+    step = -1 if kind == "reverse-chain" else 1
+    lifted = model._replace(
+        a=sparse.vstack([links[::step], tail], format="csr"),
+        c=np.r_[model.c, fixed_cost, np.zeros(2 * n)], b=np.r_[np.zeros(2 * n), model.b],
+        var_cones=cones + [("F", 2 * n)], con_cones=[("L=", 2 * n), *model.con_cones],
+    )
+    prices = np.r_[model.c, model.c * scales**2]
+    return lifted, np.r_[x, np.zeros(n), x / scales, x / scales**2], np.r_[prices[::step], y]
+
+
+def fixed_scale(n, exponent):
+    """Minimize the sum of radii for n copies of (r, 3 + 10^e z, 4), z = 0."""
+    eye = sparse.eye(n, format="csr")
+    zero = sparse.csr_matrix((n, n))
+    conic = sparse.bmat([[eye, zero, zero], [zero, eye, eye * 10.**exponent],
+                         [zero, zero, zero]], format="csr")
+    order = np.arange(3 * n).reshape(3, n).T.ravel()
+    matrix = sparse.vstack([sparse.hstack([zero, eye, zero]), conic[order]], format="csr")
+    model = Model(1., np.r_[np.ones(n), np.zeros(n), np.full(n, 7.)], 0., matrix,
+                  np.r_[np.full(n, -3.), np.tile([0., 0., 4.], n)],
+                  [("F", 2 * n), ("L=", n)], [("L=", n)] + [("Q", 3)] * n)
+    x = np.r_[np.full(n, 5.), np.full(n, 3.), np.zeros(n)]
+    y = np.r_[np.full(n, .6), np.tile([1., -.6, -.8], n)]
+    *errors, value = check(model, x, y)
+    if max(errors) > 1e-14 or value != 5 * n:
+        raise ValueError(f"invalid fixed-column witness for {n=} {exponent=}")
+    return model, value
+
+
 def generate(n, seed, kind):
-    order = kind if kind in ("forward", "reversed") else None
-    if order:
+    if kind == "fixed-scale":
+        return fixed_scale(n, seed)
+    variant = kind
+    if variant in LINKS or variant in COPY_ORDERS:
         kind = "banded"
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng(seed + 51643 if variant in LINKS else seed)
     x = rng.normal(size=n)
     matrices, offsets, prices, cones = [], [], [], []
     for i in range(n // 2 + 1):
@@ -81,8 +136,10 @@ def generate(n, seed, kind):
     y = np.concatenate(prices)
     c = a.T @ y
     model = Model(1., c, 0., a, np.concatenate(offsets), [("F", n)], cones)
-    if order:
-        model, x, y = copies(model, x, y, seed, order == "reversed")
+    if variant in COPY_ORDERS:
+        model, x, y = copies(model, x, y, seed, variant == "reversed")
+    if variant in LINKS:
+        model, x, y = fixed_links(model, x, y, seed, variant)
     *errors, optimum = check(model, x, y)
     if not all(r <= 1e-12 for r in errors):
         raise ValueError(f"invalid reference point for {kind=} {n=} {seed=}")
@@ -101,6 +158,8 @@ def main():
                        help="run larger sparse programs with overlapping cone supports")
     suite.add_argument("--copies", action="store_true",
                        help="link shifted copies of banded models in both equality orders")
+    suite.add_argument("--fixed-terms", choices=("scale", "links"),
+                       help="vary coefficients of zero columns or test scaled equality chains")
     parser.set_defaults(precision="f64", device="cpu", method="auto")
     args = parser.parse_args()
     if args.rounds < 1 or not (0 < args.time_limit < math.inf and 0 < args.tolerance < math.inf):
@@ -110,15 +169,23 @@ def main():
     sizes = (256, 512, 1024) if args.banded else (4, 16, 48, 96)
     if args.copies:
         panel = [(order, n, seed) for n, seed in ((256, 25713), (1024, 21584))
-                 for order in ("forward", "reversed")]
+                 for order in COPY_ORDERS]
+    elif args.fixed_terms == "scale":
+        panel = list(product(("fixed-scale",), (112, 256), EXPONENTS))
+    elif args.fixed_terms == "links":
+        panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
+                 for kind in LINKS]
     else:
         panel = list(product(kinds, sizes, range(4)))
     with tempfile.TemporaryDirectory() as work:
-        print("round", "kind", "n", "seed", "solver", "status", "seconds", "residual",
+        key = "exponent" if args.fixed_terms == "scale" else "seed"
+        print("round", "kind", "n", key, "solver", "status", "seconds", "residual",
               "objective_error", "verified", sep="\t")
         for round_id, (kind, n, seed) in product(range(1, args.rounds + 1), panel):
             model, optimum = generate(n, seed, kind)
             parity = kind == "reversed" if args.copies else seed
+            if kind == "fixed-scale":
+                parity = EXPONENTS.index(seed)
             order = pair if (parity + round_id) % 2 else reversed(pair)
             for name, binary in order:
                 status, ok, seconds, x, y = run_jkopt(binary, model, args, Path(work))
