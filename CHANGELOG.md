@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/jkomyno/jkopt/compare/v0.1.5...v0.1.6) - 2026-12-26
+
+### Added
+
+- *(flight)* solve moving-horizon feedback games with shared constraints
+- *(milp)* reuse verified incumbents and reliable branching costs
+- *(pdhg)* dispatch cone projections and verify displacement rays
+- *(nlp)* add opt-in funnel acceptance and feasibility restoration
+- *(trajectory)* gate shifted seeds and adapt multiple shooting
+- *(pdhg)* retain best f32 reports and widen mixed GPU products
+- *(flight)* check moving exclusion zones against interpolated chords
+- *(flight)* coordinate per-agent QP sessions with joint replay
+- *(flight)* bound SCP trials and replay fallback commands on each tick
+- *(flight)* compute planar feedback capture zones and bound grid errors
+- *(flight)* turn joint game policies into route forecasts
+- *(flight)* assign rectangular fleets and check moving pursuit clearance
+- *(trajectory)* constrain capture and miss distances in Rust and Python
+- *(flight)* simulate seeded maneuvers and reactive pursuit across replans
+- *(flight)* plan and replay three-dimensional fleet trajectories
+- *(milp)* accept verified incumbent hints for repeated solves
+- *(solver)* add MISOCP support and Mittelmann benchmarks
+
+### Other
+
+- *(misocp)* tighten portfolio, service and unit commitment bounds
+- share numerical routines and strengthen milestone regression tests
+- *(milp)* compare rolling incumbent hints under matching node budgets
+- *(trajectory)* assemble stage Jacobians and accumulate costs backward
+
 ## [0.1.5](https://github.com/jkomyno/jkopt/compare/v0.1.4...v0.1.5) - 2026-12-25
 
 ### Added
