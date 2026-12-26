@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import check_timetables as timetables
+import compare_miplib as miplib
 
 MODEL = """NAME clock
 ROWS
@@ -32,8 +32,8 @@ class TimetableTest(unittest.TestCase):
             point = Path(tmp) / "solver.tsv"
             if export:
                 point.write_text("phase\t1\n")
-            with patch.object(timetables, "solve", return_value=result):
-                return timetables.run("unused", path, reference, 16, point)
+            with patch.object(miplib, "solve", return_value=result):
+                return miplib.solve_checked("unused", path, reference, 16, point)
 
     def test_missing_points_and_invalid_bounds_never_get_gap_credit(self):
         for bound, error in [(0, False), (2, True)]:

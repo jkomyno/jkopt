@@ -13,7 +13,7 @@ import math
 import subprocess
 import sys
 import zlib
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -337,6 +337,63 @@ def solve(command, path, wall):
     ):
         run["status"] = "Unsupported"
     return run
+
+
+def solve_checked(binary, path, reference, nodes, point):
+    """Run a one-second minimization and check the exported point in original units.
+
+    Use a fresh solution path in a temporary directory for each call. If the
+    solver saw permuted rows or columns, pass the original MPS in the reference.
+    """
+    result = solve(
+        [
+            binary,
+            "solve",
+            path,
+            "--method",
+            "milp",
+            "--threads",
+            "1",
+            "--tolerance",
+            str(TOL),
+            "--time-limit",
+            "1",
+            "--node-limit",
+            str(nodes),
+            "--search-stats",
+            "--solution",
+            point,
+        ],
+        path,
+        31,
+    )
+    error = audit(reference, result)
+    if "objective" in result:
+        try:
+            original = path
+            if "original" in reference:
+                original = point.with_suffix(".mps")
+                original.write_text(reference["original"])
+            with redirect_stdout(io.StringIO()) as checked:
+                verify(original, point, float(result["objective"]), exact=True)
+            result["residual"] = checked.getvalue().strip().split("\t")[-1]
+        except (OSError, ValueError) as exc:
+            error = f"{error} {exc}".strip()
+    if result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
+        error = error or result.get("detail") or result["status"]
+    result["verified"] = int(not error and "residual" in result)
+    result.pop("gap", None)
+    if result["verified"] and "bound" in result:
+        cost, bound = float(result["objective"]), float(result["bound"])
+        if math.isfinite(bound):
+            result["gap"] = (cost - bound) / max(1.0, abs(cost))
+    result["accepted"] = int(
+        result["verified"]
+        and result["status"] == "Optimal"
+        and float(result["solve_s"]) <= 1
+    )
+    result["check"] = error
+    return result
 
 
 def compare(

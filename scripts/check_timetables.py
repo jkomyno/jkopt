@@ -16,18 +16,15 @@ import argparse
 import csv
 import gzip
 import hashlib
-import io
 import math
 import sys
 from collections import Counter, defaultdict
-from contextlib import redirect_stdout
 from itertools import pairwise, product
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from check_milp import verify
-from compare_miplib import TOL, audit, solve
+from compare_miplib import solve_checked
 from run_stress import ROOT
 
 SIZES = [
@@ -203,58 +200,6 @@ def models(suite):
             yield schedule(seed, *size)
 
 
-def run(binary, path, reference, nodes, point):
-    result = solve(
-        [
-            binary,
-            "solve",
-            path,
-            "--method",
-            "milp",
-            "--threads",
-            "1",
-            "--tolerance",
-            str(TOL),
-            "--time-limit",
-            "1",
-            "--node-limit",
-            str(nodes),
-            "--search-stats",
-            "--solution",
-            point,
-        ],
-        path,
-        31,
-    )
-    error = audit(reference, result)
-    if "objective" in result:
-        try:
-            original = path
-            if "original" in reference:
-                original = point.with_suffix(".mps")
-                original.write_text(reference["original"])
-            with redirect_stdout(io.StringIO()) as checked:
-                verify(original, point, float(result["objective"]), exact=True)
-            result["residual"] = checked.getvalue().strip().split("\t")[-1]
-        except (OSError, ValueError) as exc:
-            error = f"{error} {exc}".strip()
-    if result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
-        error = error or result.get("detail") or result["status"]
-    result["verified"] = int(not error and "residual" in result)
-    result.pop("gap", None)
-    if result["verified"] and "bound" in result:
-        cost, bound = float(result["objective"]), float(result["bound"])
-        if math.isfinite(bound):
-            result["gap"] = (cost - bound) / max(1.0, abs(cost))
-    result["accepted"] = int(
-        result["verified"]
-        and result["status"] == "Optimal"
-        and float(result["solve_s"]) <= 1
-    )
-    result["check"] = error
-    return result
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/jkopt")
@@ -313,7 +258,9 @@ def main():
                 path.write_text(text)
                 for pos, (label, binary) in enumerate(order, 1):
                     point = Path(tmp) / f"{label}.tsv"
-                    result = run(binary.resolve(), path, reference, args.nodes, point)
+                    result = solve_checked(
+                        binary.resolve(), path, reference, args.nodes, point
+                    )
                     result.update(
                         name=path.stem,
                         round=repeat,
