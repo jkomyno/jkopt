@@ -287,3 +287,23 @@ fn interruption_keeps_only_a_checked_point_and_a_full_prefix_bound() {
     }
     assert!(interrupted > 0);
 }
+
+#[test]
+fn rejected_purchases_still_count_toward_cancellation() {
+    let p = fixture(1, false);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let mut model = Model::read(&p, &ids).unwrap();
+    let period = &mut model.periods[0];
+    period.classes[0].allowance = 0;
+    period.classes[0].limit = 0;
+    period.minimum = 1;
+    let mut frontier = super::Frontier {
+        period,
+        labels: Vec::new(),
+        best: super::Cash::default(),
+        work: 16383,
+        stop: || true,
+    };
+    assert!(frontier.buy(0, 0., 0, Stock::default()).is_none());
+    assert!(frontier.labels.is_empty());
+}

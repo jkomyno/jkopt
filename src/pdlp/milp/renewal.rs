@@ -373,6 +373,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             stock[0][0] = first as u8;
             stock[1][0] = second as u8;
             let Some(cost) = self.period.charge(&stock, cost) else {
+                self.spend(1)?;
                 continue;
             };
             self.spend(1 + 2 * self.labels.len())?;
