@@ -2,6 +2,7 @@
 //! Sample the shared variables on an integer grid. The grid and the
 //! projected costs guide a candidate only and never restrict the LP.
 
+mod group;
 pub(super) mod shift;
 
 use super::{Incumbent, Problem, candidate};
@@ -40,6 +41,7 @@ pub(super) fn trial(
     ids: &[usize],
     tolerance: f64,
     stop: impl Fn() -> bool,
+    first: impl FnOnce(),
 ) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows();
@@ -226,20 +228,59 @@ pub(super) fn trial(
         }
 
         if feasible {
-            for row in &rows {
-                let (_, k, s) = row.fit(0);
-
-                if let Some((j, v)) = row.count {
-                    x[j] += (v * k) as f64;
-                }
-                if let Some((j, v)) = row.slack {
-                    x[j] += (v * s) as f64;
-                }
-            }
-            return candidate(p, x, ids, tolerance);
+            break;
         }
     }
-    None
+
+    let seed = restore(p, ids, tolerance, &rows, &x);
+
+    if seed.is_some() {
+        first();
+    }
+
+    order.sort_unstable();
+    let grid = group::Grid {
+        order: &order,
+        cols: &cols,
+        price,
+        bounds: vars,
+    };
+
+    if grid.improve(&mut rows, &mut x, budget, &stop)
+        && let Some(point) = restore(p, ids, tolerance, &rows, &x)
+        && seed
+            .as_ref()
+            .is_none_or(|old| p.sense().sign() * (point.objective - old.objective) < 0.)
+    {
+        return Some(point);
+    }
+    seed
+}
+
+fn restore(
+    p: &Problem,
+    ids: &[usize],
+    tolerance: f64,
+    rows: &[Row],
+    x: &[f64],
+) -> Option<Incumbent> {
+    let mut x = x.to_vec();
+
+    for row in rows {
+        let (error, k, s) = row.fit(0);
+
+        if error != 0 {
+            return None;
+        }
+
+        if let Some((j, v)) = row.count {
+            x[j] += (v * k) as f64;
+        }
+        if let Some((j, v)) = row.slack {
+            x[j] += (v * s) as f64;
+        }
+    }
+    candidate(p, x, ids, tolerance)
 }
 
 #[cfg(test)]
@@ -281,6 +322,42 @@ mod tests {
     }
 
     #[test]
+    fn shift_both_events_on_a_fixed_link_and_keep_the_seed_if_a_side_row_blocks_it() {
+        // The large price is on a fixed column. Moving either endpoint
+        // alone costs more in penalties than its individual reward.
+        let model = |limit| {
+            Problem::minimize(
+                vec![-1., -1., 64., 0.],
+                Csr::from_triplets(
+                    4,
+                    4,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, -1.),
+                        (0, 3, -5.),
+                        (1, 0, 1.),
+                        (1, 1, -1.),
+                        (1, 2, 1.),
+                        (2, 2, 1.),
+                        (3, 0, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![0., 0., 0., f64::NEG_INFINITY], vec![0., 0., 0., limit]).unwrap(),
+                Bounds::new(vec![-2., -2., 0., -1.], vec![2., 2., 0., 1.]).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut reported = false;
+        let point = trial(&model(2.), &[3], 0., || false, || reported = true).unwrap();
+        assert!(reported);
+        assert_eq!(point.x, [2., 2., 0., 0.]);
+        assert_eq!(point.objective, -4.);
+        let seed = trial(&model(-2.), &[3], 0., || false, || {}).unwrap();
+        assert_eq!(seed.x, [-2., -2., 0., 0.]);
+    }
+
+    #[test]
     fn verify_the_grid_proposal_against_side_rows_and_the_unrounded_data() {
         let p = |cap| {
             Problem::minimize(
@@ -311,12 +388,12 @@ mod tests {
         };
 
         let ids = [3, 4];
-        let point = trial(&p(1.), &ids, 1e-8, || false).unwrap();
+        let point = trial(&p(1.), &ids, 1e-8, || false, || {}).unwrap();
         assert_eq!(point.x, [3., 1., 0., 1., 1.]);
         assert_eq!(point.objective, 4.5);
         assert!(point.violation > 0. && point.violation < 1e-8);
-        assert!(trial(&p(1.), &ids, 0., || false).is_none());
-        assert!(trial(&p(0.), &ids, 1e-8, || false).is_none());
+        assert!(trial(&p(1.), &ids, 0., || false, || {}).is_none());
+        assert!(trial(&p(0.), &ids, 1e-8, || false, || {}).is_none());
     }
 
     #[test]
@@ -340,10 +417,10 @@ mod tests {
             Bounds::new(vec![0.; 5], vec![4., 2., 2., 2., 2.]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[3, 4], 0., || false).unwrap();
+        let point = trial(&p, &[3, 4], 0., || false, || {}).unwrap();
         assert_eq!(point.x, [3., 1., 0., 1., 1.]);
         assert_eq!(point.violation, 0.);
-        assert!(trial(&p, &[3, 4], 0., || true).is_none());
-        assert!(trial(&p, &[0, 3, 4], 0., || false).is_none());
+        assert!(trial(&p, &[3, 4], 0., || true, || {}).is_none());
+        assert!(trial(&p, &[0, 3, 4], 0., || false, || {}).is_none());
     }
 }

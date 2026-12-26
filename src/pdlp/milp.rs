@@ -1934,6 +1934,7 @@ fn search(
                 integer_columns,
                 solver.settings.tolerance,
                 dive_stop,
+                || first = Some(start.elapsed()),
             )
         })
         .or_else(|| repair::trial(original, integer_columns, &lo, &hi, dive_stop))
