@@ -128,3 +128,19 @@ Run `target/release/jkopt solve FILE --method auto --threads 1 --time-limit 120 
 with a fresh point path. For integer models use `--method milp --tolerance 0.001 --node-limit 1000000000`
 instead of the continuous method and tolerance. To reproduce the branching
 comparison use 15 seconds and the respective node caps above.
+
+## Frozen comparison inputs
+
+The [December 26 manifest](orion-frozen.tsv) pins 12 MIPLIB archives
+before further solver tuning at `1c9a633`. The draw used
+[`select_holdout.py`](../scripts/select_holdout.py) with the salt
+`jkopt-orion-1c9a633-2026-12-26`, 12 draws and a 256 KiB cap per archive.
+The script excluded names found as tokens in tracked files. It found
+378 candidates with references in the pinned easy list. Eleven selected
+models have an optimum and one has an infeasibility reference. Keep all
+12 in the denominator, including failed reads and missing points.
+
+Restore the same bytes from the repository root with
+`mise exec -- uv run scripts/select_holdout.py --restore benchmarks/orion-frozen.tsv`.
+The manifest is independent of the public pilot. A comparison still
+requires both solvers on the same host with the same limits.
