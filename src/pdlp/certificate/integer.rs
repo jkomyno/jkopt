@@ -297,24 +297,30 @@ pub(in crate::pdlp) fn recover(
     start: Instant,
     used: &mut u64,
 ) -> Option<Certificate> {
-    if active.len() > MAX_ORDER || budget.expired(start) {
+    if budget.expired(start) {
         return None;
     }
 
     // Fix one rewarding coordinate to unit magnitude. Homogeneity
     // permits this normalization on any ray using that coordinate.
-    let j = cone.objective().iter().position(|&v| v != 0.)?;
     let mut lo = cone.var_bounds().lower().to_vec();
     let mut hi = cone.var_bounds().upper().to_vec();
-    let value = -cone.objective()[j].signum();
+    let mut rewarding = cone
+        .objective()
+        .iter()
+        .enumerate()
+        .filter(|&(j, &v)| (v < 0. && hi[j] > 0.) || (v > 0. && lo[j] < 0.));
+    let (j, &cost) = rewarding.next()?;
 
-    if value < lo[j] || value > hi[j] {
-        return None;
+    // With only one rewarding variable, fixing it bounds the objective.
+    // Keep the remaining costs to choose an improving completion. With
+    // other improving variables this slice could still be unbounded.
+    if rewarding.next().is_some() {
+        cone.set_objective(vec![0.; active.len()]).ok()?;
     }
-    lo[j] = value;
-    hi[j] = value;
+    lo[j] = -cost.signum();
+    hi[j] = lo[j];
     cone.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
-    cone.set_objective(vec![0.; active.len()]).ok()?;
     let (ray, _) = vertex(&cone, budget, start, used)?;
 
     let mut direction = vec![0; p.num_vars()];
@@ -397,6 +403,33 @@ mod tests {
         ] {
             assert!(!altered.verify(&p));
         }
+    }
+
+    #[test]
+    fn normalized_ray_accounts_for_the_cost_of_balancing_columns() {
+        // Only z can improve the objective on its own. At z = -1,
+        // x = 1/3 costs too much, while y = 1/3 gives a negative slope.
+        let mut p = Problem::minimize(
+            vec![9., 1., 1.],
+            Csr::from_triplets(1, 3, [(0, 0, 3.), (0, 1, 3.), (0, 2, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::new(
+                vec![0., 0., f64::NEG_INFINITY],
+                vec![f64::INFINITY, f64::INFINITY, 0.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let mut cone = p.clone();
+        cone.set_row_bounds(Bounds::equal_to(vec![0.]).unwrap())
+            .unwrap();
+        let settings = Settings::default();
+        let mut used = 0;
+        let proof = recover(&p, cone, &[0, 1, 2], &settings, Instant::now(), &mut used).unwrap();
+        assert!(proof.verify(&p));
+        assert!(used > 0 && used <= settings.iteration_limit);
+        p.set_objective(vec![9., 3., 1.]).unwrap();
+        assert!(!proof.verify(&p));
     }
 
     #[test]

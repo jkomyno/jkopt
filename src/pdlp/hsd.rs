@@ -724,8 +724,11 @@ fn recession_proof(
     let anchored = certificate::is_feasible(problem, &feasible);
     let active = movable_columns(problem);
 
+    // Even with few fixed columns, a wide cone can have a small
+    // simplex basis for the unanchored search.
     if active.is_empty()
-        || active.len() > problem.num_vars() / 2
+        || (active.len() > problem.num_vars() / 2
+            && (anchored || problem.num_rows() > active.len() / 2))
         || !active
             .iter()
             .any(|&j| recession(-sign * costs[j], vars.lower()[j], vars.upper()[j]) != 0.)
