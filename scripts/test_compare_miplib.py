@@ -403,6 +403,20 @@ class RunTest(unittest.TestCase):
         rows = list(compare(self.row | changes, index, binary, 5.0, 30.0, cap))
         return rows, {row["solver"]: row for row in rows}
 
+    def test_matched_nodes_apply_to_both_local_builds_only(self):
+        stub = self.stub(
+            "previous=''\nfor flag; do\n"
+            " if [ \"$previous\" = --node-limit ]; then echo \"nodes $flag\"; fi\n"
+            " previous=$flag\ndone\n"
+            "echo 'status NodeLimit'\necho 'time 0.1 s'"
+        )
+        args = (self.row, 0, stub, 1, 31, 1 << 20)
+        pair = list(compare(*args, baseline=stub, node_limit=73))
+        self.assertEqual([int(r["nodes"]) for r in pair], [73, 73])
+        for kwargs in ({"node_limit": 73}, {"baseline": stub, "node_limit": 0}):
+            with self.assertRaises(ValueError):
+                list(compare(*args, **kwargs))
+
     def test_unpack_checks_the_archive_and_the_cap(self):
         target = self.tmp / "a.mps"
         self.assertTrue(unpack(self.row, target, len(MODEL)))

@@ -1,6 +1,7 @@
 import math
 import unittest
 
+from check_miplib_nodes import limits
 from report_miplib_progress import (
     GAP_TIMES,
     events,
@@ -56,6 +57,19 @@ def compare(rows, rounds=1):
 
 
 class Progress(unittest.TestCase):
+    def test_fixed_work_requires_a_checked_gap_at_every_timeout(self):
+        timeout = point(status="TimeLimit", accepted="0", nodes="110")
+        rows = [timeout, dict(timeout, nodes="61")]
+        self.assertEqual(limits(rows), {"a": 48})
+        for change in (
+            {"gap": ""},
+            {"check": "bad"},
+            {"status": "Optimal"},
+            {"nodes": "0"},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(limits([timeout, dict(timeout, **change)]), {})
+
     def test_raw_and_combined_tables_have_the_same_rows(self):
         raw = point()
         for key in ("manifest", "row_order", "column_order"):

@@ -399,11 +399,13 @@ def solve_checked(binary, path, reference, nodes, point):
 def compare(
     row, index, binary, seconds, wall, cap, cache=None, *,
     others=None, baseline=None, gap=None, search_stats=False, exact_points=False,
-    row_order=None, column_order=None, baseline_stats=False,
+    row_order=None, column_order=None, baseline_stats=False, node_limit=None,
 ):
     """Yield one result per solver. The manifest index rotates the order."""
     if others is None:
         others = ["baseline"] if baseline else [HIGHS]
+    if node_limit is not None and (node_limit < 1 or not baseline or others != ["baseline"]):
+        raise ValueError("a matched positive node limit requires two local builds")
     order = ["jkopt", *others]
     shift = index % len(order)
     order = order[shift:] + order[:shift]
@@ -446,7 +448,7 @@ def compare(
                     "--time-limit",
                     str(seconds),
                     "--node-limit",
-                    "1000000000",
+                    str(node_limit if node_limit is not None else 1_000_000_000),
                     "--solution",
                     point,
                 ]
