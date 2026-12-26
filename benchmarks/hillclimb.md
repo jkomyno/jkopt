@@ -394,3 +394,35 @@ orders. The control had 19 timeouts and one late optimal claim.
 Excess cost fell from 88 to zero and bound shortfall from 121.154
 to zero. Small exhaustive tests cover both objective senses, signed
 job penalties and interruptions during the search.
+
+### Counting distinct slots
+
+Process the machines with shared slots first and cap the number of
+spare slots at the size of their union after each machine. This cuts
+off states that count the same slot twice. Job prices and the eventual
+schedule still refer to the original machine indices.
+
+[Both variants](results/climb/fleet-union.tsv) proved 80/80. The
+relaxation on 8824 tightened from 509 to 525 in both orders. Median
+time fell from 241.66 to 10.20 ms forward and from 158.89 to 19.41 ms
+reversed. Reversed 10110 got slower, from 18.57 to 24.11 ms.
+The [full comparison](results/climb/fleet-final.tsv) against
+`1c9a633` improved from 57 to 80 on-time optima. The initial build
+had 22 timeouts, one late claim, 142 excess cost and 116.923 bound
+shortfall. Both sums reached zero.
+
+The first twelve fresh seeds per size, 10551 through 10562, used
+the same budgets and HiGHS with presolve off. Both builds proved
+24/24 at [seven](results/climb/fleet-first-7.tsv) and
+[eight](results/climb/fleet-first-8.tsv) vehicles, and 20/24 at
+[nine](results/climb/fleet-first-9.tsv). Both orders of 10554 and
+10559 timed out with the correct bound and total cost excess of 55.
+
+```sh
+for n in 7 8 9
+do
+  mise exec -- uv run --no-project scripts/replay_fleet.py "$before" "$after" \
+    --no-reference-presolve --share-first-pair --shape "$n" "$((n*5))" 12 \
+    --fresh-only --fresh 10551 --count 12
+done
+```

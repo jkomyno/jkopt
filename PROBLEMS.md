@@ -90,10 +90,11 @@ builds on the [plate study](benchmarks/plates.md),
    Both orders of 9702, 9705 and 9902 close at the reference.
    [Two-job exchanges](benchmarks/peak-and-grid.md#two-job-exchanges)
    reduced total excess from 2,373 to 976 with 4,938/5,036 proofs
-   on a paired replay. Improve reversed 8804 and the bound on 10110.
-   The [paired replay](benchmarks/results/problems/fleet.tsv) closed
-   8824, 10445 and 10244 in both orders. Restarting from the best
-   exchange hurt forward 8804 and 10110. Reserve seeds above 10550.
+   on a paired replay. [Pricing shared slots](benchmarks/hillclimb.md#shared-slot-fleet-packing)
+   proved both orders of 8804 at 528 and 10110 at 689. On eight cases
+   with five repeats, on-time optima rose from 57/80 to 80/80. The first
+   36 fresh schedules tied at 68/72 orders proved. Both orders of the
+   nine-vehicle seeds 10554 and 10559 need better feasible schedules.
 6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
    Every remaining timeout is a unit-commitment model. Test stronger bounds
    for partial schedules while retaining the checked incumbent and sharing

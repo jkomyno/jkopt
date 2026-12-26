@@ -196,6 +196,7 @@ struct Balance {
 }
 
 struct Layer {
+    selection: usize,
     choices: Vec<(isize, i64)>,
     price: Vec<i64>,
     width: usize,
@@ -203,8 +204,9 @@ struct Layer {
 }
 
 impl Layer {
-    fn extend(&self, choices: Vec<(isize, i64)>, need: isize) -> Self {
+    fn extend(&self, selection: usize, choices: Vec<(isize, i64)>, need: isize) -> Self {
         let width = self.width;
+
         let mut price = vec![INF; self.price.len()];
 
         for &(change, cost) in &choices {
@@ -230,6 +232,7 @@ impl Layer {
             }
         }
         Self {
+            selection,
             choices,
             price,
             width,
@@ -265,6 +268,7 @@ impl Window {
         if self.0 == 0 {
             return 0;
         }
+
         job.options
             .iter()
             .map(|o| self.weight(o.conflicts))
@@ -289,6 +293,7 @@ impl Window {
             if change != 0 {
                 jobs.push(job);
             }
+
             state = before;
         }
 
@@ -301,6 +306,7 @@ impl Window {
             if stop() {
                 return true;
             }
+
             let candidate = Self(mask);
             let cap = candidate.weight(u128::MAX) as u64;
             let need = jobs
@@ -789,7 +795,7 @@ impl Profiles<'_> {
                 continue;
             }
 
-            self.selected[depth - 1] = change.unsigned_abs();
+            self.selected[self.layers[depth].selection] = change.unsigned_abs();
 
             if self.search(depth - 1, before, allowance - cost, probes, stop) {
                 return true;
@@ -809,9 +815,11 @@ fn prices(
     stop: &impl Fn() -> bool,
 ) -> Option<Vec<Layer>> {
     let total: usize = model.machines.iter().map(|m| m.capacity).sum();
+
     if stop() {
         return None;
     }
+
     let width = total + 1;
     let states = width * (window.weight(u128::MAX) + 1);
     let depth = model.machines.len() + model.jobs.len();
@@ -826,29 +834,46 @@ fn prices(
     price[0] = 0;
     let mut layers = Vec::with_capacity(depth + 1);
     layers.push(Layer {
+        selection: 0,
         choices: vec![],
         price,
         width,
         need: 0,
     });
 
-    // Count every reachable slot of an active machine. Overlap can
-    // only overstate supply. The threshold never exceeds the weight
-    // of the union, even if several machines share a slot.
+    // Put machines with shared slots first. Counting an overlapping
+    // slot twice could otherwise hide a shortage on a later machine.
     let mut masks = [0u128; 16];
+    let mut order: [usize; 16] = std::array::from_fn(|i| i);
+    let order = &mut order[..model.machines.len()];
 
     if states > width {
         for job in &model.jobs {
             for option in &job.options {
-                masks[option.machine] |= option.conflicts;
+                masks[option.machine] |= option.conflicts & window.0;
             }
         }
+
+        let mut seen = 0;
+        let mut shared = 0;
+
+        for mask in masks {
+            shared |= seen & mask;
+            seen |= mask;
+        }
+
+        order.sort_by_key(|&i| masks[i] & shared == 0);
     }
 
-    for (i, m) in model.machines.iter().enumerate() {
+    let mut reachable = 0u128;
+
+    for &i in order.iter() {
+        let m = &model.machines[i];
+
         if stop() {
             return None;
         }
+
         let choices = (0..=m.capacity)
             .map(|t| {
                 let price = if t == 0 {
@@ -860,23 +885,34 @@ fn prices(
             })
             .collect();
 
-        layers.push(
-            layers
-                .last()?
-                .extend(choices, -(window.weight(masks[i]) as isize)),
-        );
+        let mut layer = layers
+            .last()?
+            .extend(i, choices, -(window.weight(masks[i]) as isize));
+
+        // A prefix cannot offer more distinct slots than the union
+        // of its machines, even when every one of them is active.
+        reachable |= masks[i];
+        let limit = (window.weight(reachable) + 1) * width;
+        layer.price[limit..].fill(INF);
+        layers.push(layer);
     }
 
     for job in &model.jobs {
         if stop() {
             return None;
         }
+
         let skip = job.skip.map(|j| (0, cost(p, j)));
         let choices = std::iter::once((-(job.load as isize), 0))
             .chain(skip)
             .collect();
-        layers.push(layers.last()?.extend(choices, window.need(job) as isize));
+        layers.push(
+            layers
+                .last()?
+                .extend(layers.len() - 1, choices, window.need(job) as isize),
+        );
     }
+
     Some(layers)
 }
 
@@ -1222,14 +1258,17 @@ mod tests {
 
         for penalty in [-5., 12.] {
             for sign in [1., -1.] {
-                let mut costs = vec![1., 3., 2.];
+                let mut costs = vec![1., 3., 8.];
                 costs.extend([-2., 1., -1.].repeat(3));
+
                 costs.push(penalty);
+
                 let build = if sign < 0. {
                     Problem::maximize
                 } else {
                     Problem::minimize
                 };
+
                 let p = build(
                     costs.into_iter().map(|x| sign * x).collect(),
                     matrix.clone(),
@@ -1239,7 +1278,7 @@ mod tests {
                 .unwrap()
                 .with_offset(17.)
                 .unwrap();
-                let model = Model::read(&p, &ids).unwrap();
+                let mut model = Model::read(&p, &ids).unwrap();
                 let optimum = (0..1 << 13)
                     .filter_map(|mask| {
                         let x = (0..13).map(|j| f64::from((mask >> j) & 1)).collect();
@@ -1248,16 +1287,21 @@ mod tests {
                     .min_by(f64::total_cmp)
                     .unwrap();
 
-                for mask in 1..=3 {
-                    let window = Window(mask);
-                    let layers = prices(&model, &p, window, &|| false).unwrap();
-                    let bound = layers.last().unwrap().price[0] as f64 + sign * p.offset();
-                    assert!(bound <= optimum, "{mask} {bound} > {optimum}");
+                for _ in 0..2 {
+                    for mask in 1..=3 {
+                        let window = Window(mask);
+                        let layers = prices(&model, &p, window, &|| false).unwrap();
+                        let bound = layers.last().unwrap().price[0] as f64 + sign * p.offset();
+                        assert!(bound <= optimum, "{mask} {bound} > {optimum}");
 
-                    if mask == 3 {
-                        assert_eq!(bound, optimum);
+                        if mask == 3 {
+                            assert_eq!(bound, optimum);
+                        }
                     }
+
+                    model.reverse();
                 }
+
                 for at in 0..100 {
                     let count = std::cell::Cell::new(0);
                     let mut lower = f64::NEG_INFINITY;
@@ -1272,6 +1316,7 @@ mod tests {
                         assert_eq!(sign * point.objective, optimum);
                     }
                 }
+
                 let point = solve(&p, &ids, || false).unwrap();
                 assert_eq!(sign * point.objective, optimum);
             }
