@@ -132,6 +132,32 @@ fn another_thread_stops_a_search_and_sees_its_progress() {
 }
 
 #[test]
+fn gap_times_include_presolve_and_reset_between_solves() {
+    let problem = Problem::minimize(
+        vec![1.],
+        Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+        Bounds::at_least(vec![0.25]).unwrap(),
+        Bounds::new(vec![0.], vec![1.]).unwrap(),
+    )
+    .unwrap();
+    let control = Control::new();
+    let answer = solve_milp(&problem, &[0], controlled(&control), 10).unwrap();
+    assert_eq!(answer.status, MilpStatus::Optimal);
+
+    let times = control.progress().gap_times;
+    for time in times {
+        let time = time.expect("a proof reaches every gap target");
+        assert!(time >= answer.first_incumbent_time.unwrap());
+        assert!(time <= answer.solve_time);
+    }
+
+    control.cancel();
+    let stopped = solve_milp(&problem, &[0], controlled(&control), 10).unwrap();
+    assert_eq!(stopped.status, MilpStatus::Interrupted);
+    assert_eq!(control.progress().gap_times, [None; 4]);
+}
+
+#[test]
 fn watching_a_search_does_not_change_it() {
     let (problem, integers) = market_split(2, 12);
     let plain = solve_milp(&problem, &integers, Settings::default(), 500).unwrap();

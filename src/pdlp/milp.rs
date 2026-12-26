@@ -859,6 +859,13 @@ fn solve(
     let first = hint.as_ref().map(|_| start.elapsed());
     let sign = problem.sense().sign();
     let cutoff = hint.as_ref().map(|p| p.objective);
+    if let Some(control) = &control {
+        control.report(Progress {
+            incumbent: cutoff,
+            ..Progress::default()
+        });
+    }
+
     let report = |mut progress: Progress| {
         if let Some(control) = &control {
             if let Some(cost) = cutoff
@@ -868,10 +875,9 @@ fn solve(
             {
                 progress.incumbent = Some(cost);
             }
-            control.report(progress);
+            control.report_milp(progress, sign, start);
         }
     };
-    report(Progress::default());
 
     let tolerance = settings.tolerance.min(1e-8);
     let reformulated;
@@ -957,8 +963,13 @@ fn solve(
         }
     }
 
-    result.solve_time = start.elapsed();
     report(result.progress());
+    if result.status == MilpStatus::NumericalError
+        && let Some(control) = &control
+    {
+        control.clear_gap_times();
+    }
+    result.solve_time = start.elapsed();
 
     Ok(result)
 }

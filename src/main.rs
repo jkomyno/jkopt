@@ -11,7 +11,7 @@ Usage: jkopt solve <FILE.mps|FILE.qps> [OPTIONS]
 Options:
   --method <auto|pdhg|hsd|direct|simplex|milp>  Solver method [default: pdhg]
   --relax                   Explicitly ignore integer restrictions and indicator rows
-  --search-stats            Report root bounds and MILP search timings
+  --search-stats            Report MILP bounds, search timings and times to gap targets
   --node-limit <N>          MILP relaxation limit [default: 10000]
   --solution <FILE>         Write named primal values to a new TSV file
   --device <cpu|wgpu|cuda>  Where the iteration runs [default: cpu]
@@ -172,6 +172,12 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
 
         if let Some(observer) = observer {
             let work = observer.progress();
+
+            for (target, time) in ["10", "1", "0_1", "0_01"].into_iter().zip(work.gap_times) {
+                if let Some(time) = time {
+                    println!("gap_{target}pct_s {:.9}", time.as_secs_f64());
+                }
+            }
 
             if let Some(value) = work.root_bound {
                 println!("root_bound {value:.16e}");
