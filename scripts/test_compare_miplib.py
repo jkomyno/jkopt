@@ -621,6 +621,36 @@ class RunTest(unittest.TestCase):
             sorted(src.read_bytes().splitlines()), sorted(dst.read_bytes().splitlines())
         )
 
+    def test_column_permutation_moves_whole_columns_within_marker_blocks(self):
+        src = self.tmp / "original.mps"
+        dst = self.tmp / "permuted.mps"
+        data = MODEL.replace(b" x cost -1 cap 2", b" x cost -1\n x cap 2\n y cost 3")
+        data = data.replace(b"RHS\n", b" z cost 8\n* comment\n w cost 9\nRHS\n")
+        src.write_bytes(data)
+        compare_miplib.reorder_columns(src, dst, "reverse")
+        expected = data.replace(b" x cost -1\n x cap 2\n y cost 3", b" y cost 3\n x cost -1\n x cap 2")
+        expected = expected.replace(b" z cost 8\n* comment\n w cost 9", b" w cost 9\n* comment\n z cost 8")
+        self.assertEqual(dst.read_bytes(), expected)
+        compare_miplib.reorder_columns(src, dst, "415")
+        self.assertEqual(sorted(dst.read_bytes().splitlines()), sorted(data.splitlines()))
+        src.write_bytes(data.replace(b" w cost 9", b" x cost 9"))
+        with self.assertRaisesRegex(ValueError, "noncontiguous"):
+            compare_miplib.reorder_columns(src, dst, "reverse")
+
+    def test_permuted_exports_are_checked_on_the_original_file(self):
+        stub = self.stub(
+            "for last; do :; done\nprintf 'x\\t2\\n' > \"$last\"\n"
+            "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'"
+        )
+        with patch.object(compare_miplib, "check_point", wraps=compare_miplib.check_point) as check:
+            [run] = compare(
+                self.row, 0, stub, 1, 10, 1024, others=[],
+                row_order="reverse", column_order="915", exact_points=True,
+            )
+        self.assertEqual(check.call_args.args[0].name, "tiny.mps")
+        self.assertEqual((run["row_order"], run["column_order"]), ("reverse", "915"))
+        self.assertEqual((run["accepted"], run["point_violation"]), (1, "0"))
+
     def test_root_comparison_checks_points_and_bounds_even_at_the_limit(self):
         report = (
             "for last; do :; done\n"

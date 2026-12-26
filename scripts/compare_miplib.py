@@ -21,6 +21,7 @@ from time import perf_counter
 
 import highspy
 from check_milp import verify
+from mps_order import reorder_columns, reorder_rows
 from report_miplib import reference_option, reference_rows
 from run_stress import GAP_TIMES, ROOT, measure
 
@@ -341,6 +342,7 @@ def solve(command, path, wall):
 def compare(
     row, index, binary, seconds, wall, cap, cache=None, *,
     others=None, baseline=None, gap=None, search_stats=False, exact_points=False,
+    row_order=None, column_order=None,
 ):
     """Yield one result per solver. The manifest index rotates the order."""
     if others is None:
@@ -349,11 +351,17 @@ def compare(
     shift = index % len(order)
     order = order[shift:] + order[:shift]
     with TemporaryDirectory() as tmp:
-        path = Path(tmp) / f"{row['name']}.mps"
+        original = path = Path(tmp) / f"{row['name']}.mps"
         failure, sign = None, 1
         try:
             if unpack(row, path, cap, cache):
                 sign = -1 if maximizes(path) else 1
+                if row_order is not None:
+                    path = original.with_suffix(".rows.mps")
+                    reorder_rows(original, path, row_order)
+                if column_order is not None:
+                    source, path = path, original.with_suffix(".cols.mps")
+                    reorder_columns(source, path, column_order)
             else:
                 failure = {"status": "TooLarge", "detail": f"expands past {cap} bytes"}
         except (OSError, EOFError, ValueError, zlib.error) as error:
@@ -394,7 +402,7 @@ def compare(
                 run["check"] = audit(row, run, sign, gap=gap)
                 if "objective" in run:
                     error, run["point_violation"] = check_point(
-                        path, point, run["objective"], wall, exact=exact_points,
+                        original, point, run["objective"], wall, exact=exact_points,
                     )
                     run["check"] = " | ".join(filter(None, (run["check"], error)))
             if "objective" in run and "bound" in run:
@@ -426,6 +434,10 @@ def compare(
                 result.update({k: run.get(k, "") for k in SEARCH_FIELDS})
             if exact_points:
                 result["point_violation"] = run.get("point_violation", "")
+            if row_order is not None:
+                result["row_order"] = row_order
+            if column_order is not None:
+                result["column_order"] = column_order
             yield result
 
 
@@ -440,6 +452,10 @@ def main():
         help="audit jkopt against the manifest and check exported points without a second solve",
     )
     parser.add_argument("--names", nargs="+")
+    parser.add_argument("--row-order", help="reverse or an integer constraint shuffle seed")
+    parser.add_argument(
+        "--column-order", help="reverse or an integer shuffle seed within integer marker blocks",
+    )
     parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
     parser.add_argument("--search-stats", action="store_true", help="profile the candidate tree search")
     parser.add_argument(
@@ -474,6 +490,12 @@ def main():
     )
     reference_option(parser)
     args = parser.parse_args()
+    for order in (args.row_order, args.column_order):
+        if order not in (None, "reverse"):
+            try:
+                int(order)
+            except ValueError:
+                parser.error("order must be reverse or an integer seed")
     if args.gap is not None and not 0 < args.gap < 1:
         parser.error("expected a gap between 0 and 1")
     wall = args.seconds + 30 if args.wall is None else args.wall
@@ -523,6 +545,10 @@ def main():
         fields += SEARCH_FIELDS
     if args.exact_points:
         fields.append("point_violation")
+    if args.row_order is not None:
+        fields.append("row_order")
+    if args.column_order is not None:
+        fields.append("column_order")
     writer = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     sys.stdout.flush()
@@ -531,6 +557,7 @@ def main():
             row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
             cache, others=others, gap=args.gap, search_stats=args.search_stats,
             exact_points=args.exact_points,
+            row_order=args.row_order, column_order=args.column_order,
             baseline=args.baseline.resolve() if args.baseline else None,
         ):
             writer.writerow(result)

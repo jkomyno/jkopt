@@ -7,7 +7,6 @@
 import argparse
 import csv
 import math
-import random
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -15,33 +14,7 @@ from tempfile import TemporaryDirectory
 
 from check_milp import verify
 from compare_miplib import MANIFEST, ROOT, TOL, audit, maximizes, solve, unpack
-
-
-def reorder_rows(source, target, order):
-    """Permute only named constraints. Keep objective rows and comments in place."""
-    lines = source.read_bytes().splitlines(keepends=True)
-    positions = []
-    inside = False
-    for i, line in enumerate(lines):
-        if line.startswith(b"*") or not line.strip():
-            continue
-        token = line.split(None, 1)[0].upper()
-        if not line[:1].isspace():
-            if inside:
-                break
-            inside = token == b"ROWS"
-        elif inside and token in (b"E", b"G", b"L"):
-            positions.append(i)
-    if not positions:
-        raise ValueError(f"no constraint rows in {source.name}")
-    rows = [lines[i] for i in positions]
-    if order == "reverse":
-        rows.reverse()
-    else:
-        random.Random(int(order)).shuffle(rows)
-    for i, row in zip(positions, rows, strict=True):
-        lines[i] = row
-    target.write_bytes(b"".join(lines))
+from mps_order import reorder_rows
 
 
 def compare(
