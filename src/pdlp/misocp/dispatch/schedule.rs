@@ -303,8 +303,17 @@ impl Fleet {
     // Fix both neighboring outputs and clear a single period by bisection
     // on marginal cost. Every sweep preserves the ramp limits.
     fn balance(&self, plan: &[Plan], size: usize) -> Option<Vec<f64>> {
+        let output = plan.iter().map(|p| p.cap.clone()).collect();
+        self.balance_from(plan, size, output)
+    }
+
+    fn balance_from(
+        &self,
+        plan: &[Plan],
+        size: usize,
+        mut output: Vec<Vec<f64>>,
+    ) -> Option<Vec<f64>> {
         let h = self.demand.len();
-        let mut output: Vec<_> = plan.iter().map(|p| p.cap.clone()).collect();
         let mut online = Vec::with_capacity(plan.len());
 
         for pass in 0..4 {
@@ -386,6 +395,79 @@ impl Fleet {
             }
         }
         Some(x)
+    }
+
+    // The response at the best prices can be slightly short of demand.
+    // Move toward the upper envelope by a common fraction to preserve all
+    // ramps and supply at least the load before the balancing sweeps.
+    fn cover_loads(&self, plans: &[Plan], output: &mut [Vec<f64>]) {
+        let mut fraction = 0_f64;
+
+        for (t, &load) in self.demand.iter().enumerate() {
+            let mut shortfall = load;
+            let mut spare = 0.;
+
+            for ((g, z), q) in self.units.iter().zip(plans).zip(output.iter()) {
+                if z.on(t) {
+                    shortfall -= g.low + q[t];
+                    spare += z.cap[t] - q[t];
+                }
+            }
+
+            if spare > 0. {
+                fraction = fraction.max(shortfall / spare);
+            }
+        }
+
+        for (plan, power) in plans.iter().zip(output) {
+            for (q, &cap) in power.iter_mut().zip(&plan.cap) {
+                *q += fraction.min(1.) * (cap - *q);
+            }
+        }
+    }
+
+    fn clear_schedule(
+        &self,
+        masks: &[u64],
+        step: f64,
+        target: f64,
+        size: usize,
+        work: &mut Work<'_>,
+    ) -> Option<(f64, Option<Vec<f64>>)> {
+        if work.nodes >= work.limit || (work.stop)() {
+            return None;
+        }
+
+        let plans: Vec<_> = self
+            .units
+            .iter()
+            .zip(masks)
+            .map(|(g, &m)| Plan::new(g, m))
+            .collect();
+
+        let prices = self
+            .demand
+            .iter()
+            .enumerate()
+            .map(|(t, &load)| {
+                let curve = Supply::new(&self.units, &plans, t);
+                let k = curve.segments.partition_point(|s| s.volume <= load);
+
+                curve
+                    .segments
+                    .get(k.saturating_sub(1))
+                    .map_or(0., |s| s.price + (load.min(curve.max) - s.volume) / s.slope)
+            })
+            .collect();
+
+        let (lower, mut output) = self.fixed_prices(masks, prices, step, target, work)?;
+
+        if lower >= target || !work.take() {
+            return Some((lower, None));
+        }
+
+        self.cover_loads(&plans, &mut output);
+        Some((lower, self.balance_from(&plans, size, output)))
     }
 
     // Clearing individual periods can stall on a chain of tight ramps.
@@ -671,6 +753,42 @@ impl Fleet {
                     self.capacity_bound(&prices.center, startup_price, target, work)
                 {
                     bound = Some(b.max((lower + p.offset()).next_down()));
+                }
+            }
+        }
+
+        if let Some(x) = &point
+            && bound.is_some_and(|b| value - b > tol * value.abs().max(1.))
+            && work.nodes < work.limit
+            && !(work.stop)()
+        {
+            let masks: Vec<_> = self
+                .units
+                .iter()
+                .map(|g| {
+                    g.cells
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| x[c.gate] == 1.)
+                        .fold(0, |mask, (t, _)| mask | (1 << t))
+                })
+                .collect();
+
+            // This lower bound is conditional on the incumbent masks.
+            // Only a checked feasible point can improve the global result.
+            let target = (value - p.offset()).next_up();
+
+            if let Some((_, Some(candidate))) =
+                self.clear_schedule(&masks, prices.step, target, p.num_vars(), work)
+                && let Some(mut pt) = lift(p, ints, candidate, tol)
+            {
+                if let Some(improved) = polish(&pt.x, work)
+                    && improved.objective < pt.objective
+                {
+                    pt = improved;
+                }
+                if pt.objective < value {
+                    point = Some(pt.x);
                 }
             }
         }

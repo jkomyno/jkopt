@@ -5,6 +5,7 @@
 use super::{Fleet, Pricing, Unit, Work};
 
 mod capacity;
+mod fixed;
 mod peak;
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -148,6 +149,10 @@ impl Unit {
 
     fn ramp_bound(&self, prices: &[f64], bounds: &[(f64, f64)]) -> f64 {
         let shifts = self.shifts(prices, bounds);
+        self.tangent_bound(prices, bounds, &shifts)
+    }
+
+    fn tangent_bound(&self, prices: &[f64], bounds: &[(f64, f64)], shifts: &[f64]) -> f64 {
         let mut total = 0.;
 
         for (i, &(lo, hi)) in bounds.iter().enumerate() {
@@ -441,13 +446,17 @@ impl Unit {
             return self.initial_capacity(end);
         }
 
+        (self.low + self.run_limit(start, end, initial, hour)).next_up()
+    }
+
+    fn run_limit(&self, start: usize, end: usize, initial: bool, hour: usize) -> f64 {
         let mut hi = self.range.min(self.forward(start, hour, initial));
 
         if end < self.cells.len() {
             hi = hi.min((self.fall * (end - 1 - hour) as f64).next_up());
         }
 
-        (self.low + hi).next_up()
+        hi
     }
 
     // A startup produces exactly the minimum. An initially online unit
