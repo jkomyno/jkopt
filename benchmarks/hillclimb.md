@@ -354,7 +354,7 @@ mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
 ## Shared-slot fleet packing
 
 Eight schedules from the [previous panel](results/problems/fleet.tsv)
-have 7 or 8 vehicles, 5 jobs per vehicle and 12 slots. The first pair
+have 7 to 9 vehicles, 5 jobs per vehicle and 12 slots. The first pair
 of vehicles shares a resource. Each comparison here alternates two
 CPU builds with `direct,threads` on both row and column orders five
 times. The order of builds alternates with the seed, order and trial.
@@ -425,6 +425,45 @@ do
     --no-reference-presolve --share-first-pair --shape "$n" "$((n*5))" 12 \
     --fresh-only --fresh 10551 --count 12
 done
+```
+
+### Larger fleet replay
+
+A [second comparison](results/climb/fleet-stack.tsv) used the integrated
+solver at `64ab80f` against `1c9a633` on the same eight schedules and
+both orders. On-time optima rose from 50/80 to 80/80. The initial
+build had 30 timeouts, excess cost 194 and bound shortfall 144.154.
+Both sums reached zero.
+
+We extended the fresh panel to 100 seeds per size. The first twelve
+seeds used the isolated fleet changes as above. The other 88 used the
+integrated solver. All 600 pairs returned points checked against HiGHS.
+The difference between calls and on-time optima consists of timeouts.
+
+| Vehicles | Before | After | Cost excess before | After | Bound shortfall before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [7](results/climb/fleet-more-7.tsv) | 190/200 | 195/200 | 57 | 35 | 14 | 14 |
+| [8](results/climb/fleet-more-8.tsv) | 189/200 | 192/200 | 112 | 93 | 2 | 0 |
+| [9](results/climb/fleet-more-9.tsv) | 187/200 | 187/200 | 153 | 165 | 4 | 3 |
+| Total | 566/600 | 574/600 | 322 | 293 | 20 | 17 |
+
+The seven-vehicle case 10592 forward and nine-vehicle case 10631 reversed
+had higher costs in the new build on the first pass. We [repeated](results/climb/fleet-repeat.tsv)
+both orders of every case that timed out or took more than 150 ms in
+either build or order. This subset was chosen after seeing the results.
+The two cost losses tied at medians of 569 and 681. Of 42 orders, ten
+median costs improved and two median bounds strengthened. None worsened.
+Optima rose from 29/210 to 80/210. The other 181 and 130 calls timed
+out. [Independent slots](results/climb/fleet-independent.tsv) retained
+456/456 optima.
+
+```sh
+# Extend the first twelve cases above using --fresh 10563 --count 88.
+mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$before" "$after"
+mise exec -- uv run --no-project scripts/replay_fleet_panel.py "$before" "$after" \
+  --panel benchmarks/results/climb/fleet-panel.tsv
+mise exec -- uv run --no-project scripts/replay_fleet.py "$before" "$after" \
+  --fresh 10551 --count 10
 ```
 
 ## Unit commitment

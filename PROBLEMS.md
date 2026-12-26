@@ -92,9 +92,11 @@ builds on the [plate study](benchmarks/plates.md),
    reduced total excess from 2,373 to 976 with 4,938/5,036 proofs
    on a paired replay. [Pricing shared slots](benchmarks/hillclimb.md#shared-slot-fleet-packing)
    proved both orders of 8804 at 528 and 10110 at 689. On eight cases
-   with five repeats, on-time optima rose from 57/80 to 80/80. The first
-   36 fresh schedules tied at 68/72 orders proved. Both orders of the
-   nine-vehicle seeds 10554 and 10559 need better feasible schedules.
+   with five repeats, on-time optima rose from 57/80 to 80/80.
+   [Fresh schedules](benchmarks/hillclimb.md#larger-fleet-replay)
+   improved from 566/600 to 574/600 orders proved. Nine-vehicle cost
+   excess rose from 153 to 165. Recheck seeds 10554, 10559 and 10631.
+   Reserve seeds above 10650.
 6. **Close the ten remaining [MISOCP gaps](#mixed-integer-conic-programs).**
    Every remaining timeout is a unit-commitment model. Test stronger bounds
    for partial schedules while retaining the checked incumbent and sharing
