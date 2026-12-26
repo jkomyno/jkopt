@@ -1,0 +1,261 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Audit repeated MIPLIB pairs and summarize first points, gap crossings and failures."""
+
+import argparse
+import csv
+import hashlib
+import math
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+
+import report_miplib as mip
+from run_stress import GAP_TIMES, ROOT
+
+BENCH = ROOT / "benchmarks"
+RESULTS = BENCH / "results"
+WORKERS = ("baseline", "jkopt")
+
+
+def manifest(panel):
+    if panel == "compact":
+        selected = {
+            (r["manifest"], r["name"])
+            for r in mip.read(RESULTS / "solver-audit" / "mip-final.tsv")
+        }
+    else:
+        selected = {
+            ("orion-frozen", r["name"]) for r in mip.read(BENCH / "orion-frozen.tsv")
+        }
+    cases = {}
+    for group in sorted({group for group, _ in selected}):
+        for row in mip.read(BENCH / (group + ".tsv")):
+            name = row["name"]
+            if (group, name) in selected:
+                cases[name] = {"manifest": group, **row}
+    if len(cases) != len(selected):
+        raise ValueError(f"duplicate or missing names in {panel} manifest")
+    return cases
+
+
+def family(binary, general, continuous):
+    if not binary + general:
+        return "continuous"
+    prefix = "mixed" if continuous else "pure"
+    return prefix + ("-integer" if general else "-binary")
+
+
+def classify(case):
+    import highspy
+    from check_milp import split_indicators
+
+    path = ROOT / ".cache/benchmarks" / case["manifest"] / (case["name"] + ".mps.gz")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != case["sha256"]:
+        raise ValueError(f"archive mismatch for {case['name']}")
+    model = highspy.Highs()
+    model.silent()
+    text, indicators = split_indicators(path)
+    with tempfile.TemporaryDirectory() as work:
+        if indicators:
+            path = Path(work) / "model.mps"
+            path.write_text(text)
+        if model.readModel(str(path)) == highspy.HighsStatus.kError:
+            raise ValueError(f"unreadable model {case['name']}")
+    lp = model.getLp()
+    binary = general = 0
+    kind = highspy.HighsVarType
+    for i, t in enumerate(lp.integrality_):
+        if t == kind.kInteger:
+            if 0 <= lp.col_lower_[i] and lp.col_upper_[i] <= 1:
+                binary += 1
+            else:
+                general += 1
+        elif t != kind.kContinuous:
+            raise ValueError(f"unsupported domain in {case['name']}")
+    return binary, general, lp.num_col_ - binary - general
+
+
+def inventory():
+    for panel in ("compact", "orion"):
+        for name, case in manifest(panel).items():
+            b, g, c = classify(case)
+            yield {
+                "panel": panel,
+                "manifest": case["manifest"],
+                "name": name,
+                "sha256": case["sha256"],
+                "binary": b,
+                "general": g,
+                "continuous": c,
+                "family": family(b, g, c),
+            }
+
+
+def families(rows, cases):
+    result = {}
+    for item in rows:
+        name = item["name"]
+        case = cases[name]
+        sizes = [int(item[k]) for k in ("binary", "general", "continuous")]
+        if (
+            name in result
+            or min(sizes) < 0
+            or item["family"] != family(*sizes)
+            or any(item[k] != case[k] for k in ("manifest", "sha256"))
+        ):
+            raise ValueError(f"inconsistent inventory for {name}")
+        result[name] = item["family"]
+    if result.keys() != cases.keys():
+        raise ValueError("incomplete family inventory")
+    return result
+
+
+def events(row):
+    """Missing timestamps give no evidence that a target was reached on time."""
+    previous = 0
+    for key in GAP_TIMES:
+        if not row.get(key):
+            previous = math.inf
+            continue
+        time = float(row[key])
+        if not math.isfinite(time) or not previous <= time <= float(row["solve_s"]):
+            raise ValueError(f"invalid gap timestamps for {row['name']}")
+        previous = time
+    violation = row["point_violation"]
+    if violation and not 0 <= float(violation) <= 1e-8:
+        raise ValueError("invalid point violation")
+    if mip.usable(row, "objective") and not violation:
+        raise ValueError("checked objective lacks a point audit")
+
+
+def groups(rows, cases, orders, rounds):
+    if rounds < 1:
+        raise ValueError("expected at least one round")
+    by_order = defaultdict(list)
+    for row in rows:
+        if (
+            row["row_order"] != row["column_order"]
+            or row["manifest"] != cases[row["name"]]["manifest"]
+            or float(row["limit_s"]) != 1
+        ):
+            raise ValueError("unexpected order, input archive or time limit")
+        events(row)
+        by_order[row["column_order"]].append(row)
+    if set(by_order) != set(orders):
+        raise ValueError("incomplete set of orders")
+    for order, data in by_order.items():
+        by_round = defaultdict(list)
+        for row in data:
+            by_round[int(row["round"])].append(row)
+        if set(by_round) != set(range(1, rounds + 1)):
+            raise ValueError("incomplete set of rounds")
+        previous = {}
+        for k in range(1, rounds + 1):
+            pairs = by_round[k]
+            if mip.validate(pairs, cases.values()) != list(WORKERS):
+                raise ValueError("expected two local builds")
+            positions = {}
+            for row in pairs:
+                key = row["name"], row["solver"]
+                p = int(row["position"])
+                if p not in (1, 2) or previous.get(key) == p:
+                    raise ValueError("pair did not rotate")
+                positions[key] = p
+            if any(positions[n, WORKERS[0]] == positions[n, WORKERS[1]] for n in cases):
+                raise ValueError("duplicate position in pair")
+            previous = positions
+        yield order, data
+
+
+def summarize(rows):
+    values = mip.summarize(rows)
+    optima = [r for r in rows if r["reference_status"] == "opt"]
+    gaps = [
+        max(0, float(r["gap"])) if mip.usable(r, "gap") else math.inf for r in optima
+    ]
+    violations = [float(r["point_violation"]) for r in rows if r["point_violation"]]
+    result = {
+        "trials": len(rows),
+        "accepted": values["accepted"],
+        "timeouts": sum(r["status"] == "TimeLimit" for r in rows),
+        "late": sum(bool(r["solve_s"]) and not mip.on_time(r) for r in rows),
+        "failed_checks": values["checks_failed"],
+        "input_failures": sum(r["status"] in ("InputError", "TooLarge") for r in rows),
+        "other_stops": sum(
+            r["status"] not in ("Optimal", "Infeasible", "TimeLimit") for r in rows
+        ),
+        "points": values["points"],
+        "on_time_points": values["on_time_points"],
+        "bounds": values["bounds"],
+        "optima": len(optima),
+        "finite_gaps": sum(map(math.isfinite, gaps)),
+        "missing_last": median(gaps) if gaps else "",
+        "violations": len(violations),
+        "worst_violation": max(violations, default=""),
+        "rss_samples": values["rss_samples"],
+        "peak_mib": values["peak_mib"],
+    }
+    for key in ("first_incumbent_s", *GAP_TIMES):
+        times = [
+            float(r[key])
+            for r in rows
+            if mip.usable(r, key)
+            and mip.usable(r, "objective")
+            and (key == "first_incumbent_s" or mip.usable(r, "bound"))
+            and 0 <= float(r[key]) <= float(r["limit_s"])
+        ]
+        result[key + "_count"] = len(times)
+        result[key] = median(times) if times else ""
+    return result
+
+
+def report(rows, cases, labels, orders, rounds):
+    for order, data in groups(rows, cases, orders, rounds):
+        for label in ["all", *sorted(set(labels.values()))]:
+            for worker in WORKERS:
+                part = [
+                    r
+                    for r in data
+                    if r["solver"] == worker
+                    and (label == "all" or labels[r["name"]] == label)
+                ]
+                yield {
+                    "order": order,
+                    "family": label,
+                    "solver": worker,
+                    **summarize(part),
+                }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("panel", choices=("inventory", "compact", "orion"))
+    parser.add_argument("results", type=Path, nargs="?")
+    parser.add_argument("--rounds", default=5, type=int)
+    args = parser.parse_args()
+    if args.panel == "inventory":
+        rows = list(inventory())
+    else:
+        if not args.results:
+            parser.error("provide a combined paired results table")
+        cases = manifest(args.panel)
+        index = mip.read(RESULTS / "climb/mip-families.tsv")
+        labels = families([r for r in index if r["panel"] == args.panel], cases)
+        orders = (
+            ["original"]
+            if args.panel == "compact"
+            else ["original", "reverse", "741607"]
+        )
+        rows = list(report(mip.read(args.results), cases, labels, orders, args.rounds))
+    out = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")
+    out.writeheader()
+    out.writerows(rows)
+
+
+if __name__ == "__main__":
+    main()
