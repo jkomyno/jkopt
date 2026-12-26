@@ -8,6 +8,15 @@ fn grid(first_load: f64, omit_transition: bool) -> Problem {
 }
 
 fn with_ramps(first_load: f64, omit_transition: bool, limits: [(i32, i32); 2]) -> Problem {
+    generators(first_load, omit_transition, limits, [5., 8.])
+}
+
+fn generators(
+    first_load: f64,
+    omit_transition: bool,
+    limits: [(i32, i32); 2],
+    costs: [f64; 2],
+) -> Problem {
     let mut lo = vec![];
     let mut hi = vec![];
     let mut entries = vec![];
@@ -39,7 +48,7 @@ fn with_ramps(first_load: f64, omit_transition: bool, limits: [(i32, i32); 2]) -
         let cap = 24 + i;
         let fee = 32 + i;
         let square = 40 + i;
-        c[i] = if i < 4 { 5. } else { 8. };
+        c[i] = costs[i / 4];
         c[flow] = 4.;
         c[fee] = 1.;
         c[square] = 8.;
@@ -137,6 +146,33 @@ fn enumerate(limits: [(i32, i32); 2]) -> f64 {
         best = best.min(total);
     }
     best
+}
+
+#[test]
+fn equally_priced_generators_start_in_the_same_order_after_renumbering() {
+    // Both units can supply the first load. With identical prices and
+    // equal ramps, swapping them preserves the cost of the schedule.
+    let p = generators(1., false, [(2, 2); 2], [5., 5.]);
+    let mut previous = None;
+
+    for (p, ids) in column_layouts(p, 0..8) {
+        let options = Settings {
+            iteration_limit: 80,
+            ..settings()
+        };
+        let s = solve_misocp(&p, &ids, options, 80, MisocpMethod::Auto).unwrap();
+        let point = s.incumbent.as_ref().unwrap();
+        let gates: Vec<_> = ids.iter().map(|&j| point.x[j]).collect();
+
+        assert!(point.violation < 1e-8);
+        assert!((point.objective - 46.75).abs() < 1e-8);
+        assert_eq!(gates[0] + gates[4], 1.);
+
+        if let Some(first) = &previous {
+            assert_eq!(first, &gates);
+        }
+        previous = Some(gates);
+    }
 }
 
 #[test]

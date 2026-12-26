@@ -469,6 +469,13 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
         return None;
     }
 
+    // Identify each generator by the rows of its first startup.
+    // Renumbering variables then preserves the order of the
+    // price sums, exchanges and repair sweeps.
+    units.sort_unstable_by(|a, b| {
+        rows.columns[a.cells[0].start].cmp(&rows.columns[b.cells[0].start])
+    });
+
     let demand = timeline
         .into_iter()
         .map(|r| equality(p, r?))
