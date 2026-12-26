@@ -1634,6 +1634,11 @@ impl Pdhg {
 
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
+        let mut unmeasured = 0;
+        let poll_cone_steps = (settings.time_limit.is_some() || settings.control.is_some())
+            && settings.device == Device::Cpu
+            && problem.quadratic().is_none()
+            && !problem.cones().is_empty();
         // Fixed-point error at the start of the epoch and at the previous
         // check; `None` until the first step of an epoch has measured it.
         let mut epoch_error: Option<(f64, f64)> = None;
@@ -1698,7 +1703,7 @@ impl Pdhg {
         let mut stop = settings.iteration_limit;
         let mut tried_repair = false;
         #[cfg_attr(not(feature = "hooks"), allow(unused_labels))]
-        let status = 'solve: loop {
+        let mut status = 'solve: loop {
             if lost {
                 break Status::DeviceError;
             }
@@ -1892,14 +1897,28 @@ impl Pdhg {
                     (batch, last)
                 }
                 None => {
+                    let engine = refinement.as_mut().unwrap_or(&mut self.engine);
+
                     #[allow(clippy::cast_possible_truncation)]
-                    let Ok(last) = refinement
-                        .as_mut()
-                        .unwrap_or(&mut self.engine)
-                        .advance(steps, batch as u32)
-                        .await
-                    else {
-                        break Status::DeviceError;
+                    let count = batch as u32;
+                    let timed = if poll_cone_steps {
+                        engine.advance_until(steps, count, &|| settings.expired(start))
+                    } else {
+                        None
+                    };
+
+                    let last = match timed {
+                        Some(engine::TimedBatch::Measured(last)) => last,
+                        Some(engine::TimedBatch::Stopped(done)) => {
+                            unmeasured = done;
+                            break Status::TimeLimit;
+                        }
+                        None => {
+                            let Ok(last) = engine.advance(steps, count).await else {
+                                break Status::DeviceError;
+                            };
+                            last
+                        }
                     };
                     (batch, last)
                 }
@@ -2127,6 +2146,32 @@ impl Pdhg {
                 epoch_error = Some((at_start, error));
             }
         };
+
+        // The first step of an epoch only measured movement. If a
+        // deadline cut the next batch short, recover the last completed
+        // point, including when it was just that first step. An
+        // interrupted prefix supplies no restart measurement.
+        if poll_cone_steps
+            && status == Status::TimeLimit
+            && (unmeasured != 0 || epoch_iterations == 1)
+        {
+            iterations += u64::from(unmeasured);
+            refinement
+                .as_ref()
+                .unwrap_or(&self.engine)
+                .read_candidate(&mut correction_x, &mut correction_y);
+            kkt = self.evaluate_candidate(
+                problem,
+                center,
+                (&correction_x, &correction_y),
+                &mut candidate,
+                &mut products,
+            );
+
+            if !kkt.worst().is_finite() {
+                status = Status::NumericalError;
+            }
+        }
 
         let status = if matches!(status, Status::IterationLimit | Status::TimeLimit)
             && let Some(saved) = fallback
@@ -2418,6 +2463,140 @@ mod tests {
     use super::engine::{DeviceFailure, Pending};
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn timed_cone_steps_return_the_interrupted_prefix_in_original_units() {
+        // Cancel before the second step, inside the batch, and just
+        // before its measured end. Compare with an independent solve
+        // capped at exactly that many completed primal and dual steps.
+        struct CancelAt {
+            inner: Box<dyn Engine>,
+            control: Control,
+            stop_after: u32,
+            polls: core::cell::Cell<u32>,
+        }
+
+        impl Engine for CancelAt {
+            fn recenter(&mut self, data: &Centered<'_>) {
+                self.inner.recenter(data);
+            }
+
+            fn advance(
+                &mut self,
+                steps: Steps,
+                iterations: u32,
+            ) -> Pending<'_, Result<Movement, DeviceFailure>> {
+                self.inner.advance(steps, iterations)
+            }
+
+            fn advance_until(
+                &mut self,
+                steps: Steps,
+                iterations: u32,
+                expired: &dyn Fn() -> bool,
+            ) -> Option<engine::TimedBatch> {
+                self.inner.advance_until(steps, iterations, &|| {
+                    if self.polls.get() == self.stop_after {
+                        self.control.cancel();
+                    }
+
+                    self.polls.set(self.polls.get() + 1);
+                    expired()
+                })
+            }
+
+            fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
+                self.inner.read_candidate(x, y);
+            }
+        }
+
+        let p = Problem::maximize(
+            vec![1., -0.5],
+            Csr::from_triplets(3, 2, [(1, 0, 3.), (2, 1, 5.)]).unwrap(),
+            crate::Bounds::free(3),
+            crate::Bounds::free(2),
+        )
+        .unwrap()
+        .with_cones(vec![
+            crate::SecondOrderCone::new(0, vec![2., 0., 0.]).unwrap(),
+        ])
+        .unwrap();
+        let solve = |iteration_limit, control| {
+            let settings = Settings {
+                iteration_limit,
+                control,
+                tolerance: 1e-12,
+                ..Settings::default()
+            };
+            let mut solver = Solver::new(&p, settings).unwrap();
+            solver.warm_start(&[0.05, 0.1], &[0.; 3]).unwrap();
+            solver
+        };
+
+        for stop_after in [1, 4, 8] {
+            let control = Control::new();
+            let mut timed = solve(64, Some(control.clone()));
+            let Backend::Pdhg(pdhg) = &mut timed.backend else {
+                unreachable!();
+            };
+            let inner = core::mem::replace(&mut pdhg.engine, Box::new(Unplugged));
+            pdhg.engine = Box::new(CancelAt {
+                inner,
+                control: control.clone(),
+                stop_after,
+                polls: core::cell::Cell::new(0),
+            });
+
+            let interrupted = timed.solve();
+            let ordinary = solve(u64::from(stop_after), None).solve();
+            assert_eq!(interrupted.status, Status::Interrupted);
+            assert_eq!(ordinary.status, Status::IterationLimit);
+            assert_eq!(interrupted.iterations, u64::from(stop_after));
+            assert_eq!(control.progress().iterations, interrupted.iterations);
+            assert_eq!(interrupted.x, ordinary.x);
+            assert_eq!(interrupted.y, ordinary.y);
+            assert_eq!(interrupted.objective, ordinary.objective);
+            assert_eq!(interrupted.residuals.primal, ordinary.residuals.primal);
+            assert_eq!(interrupted.residuals.dual, ordinary.residuals.dual);
+            assert_eq!(interrupted.residuals.gap, ordinary.residuals.gap);
+        }
+    }
+
+    #[test]
+    fn timed_cone_batches_keep_the_original_measurements_and_restarts() {
+        let p = Problem::minimize(
+            vec![-1., -0.5],
+            Csr::from_triplets(3, 2, [(1, 0, 1.), (2, 1, 2.)]).unwrap(),
+            crate::Bounds::free(3),
+            crate::Bounds::free(2),
+        )
+        .unwrap()
+        .with_cones(vec![
+            crate::SecondOrderCone::new(0, vec![1., 0., 0.]).unwrap(),
+        ])
+        .unwrap();
+
+        for limit in [1, 3, 12, 31] {
+            let solve = |time_limit| {
+                let settings = Settings {
+                    time_limit,
+                    iteration_limit: limit,
+                    tolerance: 1e-12,
+                    ..Settings::default()
+                };
+
+                Solver::new(&p, settings).unwrap().solve()
+            };
+            let ordinary = solve(None);
+            let timed = solve(Some(Duration::from_secs(60)));
+            assert_eq!(timed.status, ordinary.status);
+            assert_eq!(timed.iterations, ordinary.iterations);
+            assert_eq!(timed.restarts, ordinary.restarts);
+            assert_eq!(timed.x, ordinary.x);
+            assert_eq!(timed.y, ordinary.y);
+            assert_eq!(timed.residuals.gap, ordinary.residuals.gap);
+        }
+    }
 
     #[test]
     fn cancelled_cone_setup_does_not_install_a_partial_engine() {

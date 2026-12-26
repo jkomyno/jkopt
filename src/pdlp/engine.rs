@@ -70,6 +70,14 @@ pub(crate) struct Movement {
     pub(crate) auxiliary_cross: f64,
 }
 
+/// Result of a host batch that can poll for a deadline between steps.
+pub(crate) enum TimedBatch {
+    /// Completed every step, including the final movement measurement.
+    Measured(Movement),
+    /// The number of completed steps before reaching the deadline.
+    Stopped(u32),
+}
+
 /// The device an engine runs on stopped answering, or rejected a kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceFailure;
@@ -149,6 +157,19 @@ pub(crate) trait Engine: MaybeSend {
         steps: Steps,
         iterations: u32,
     ) -> Pending<'_, Result<Movement, DeviceFailure>>;
+
+    /// Run up to `iterations >= 1` host steps, polling before each.
+    /// On interruption the last completed candidate can still be read.
+    /// An engine returning `None` has done no work and receives the
+    /// ordinary batch.
+    fn advance_until(
+        &mut self,
+        _steps: Steps,
+        _iterations: u32,
+        _expired: &dyn Fn() -> bool,
+    ) -> Option<TimedBatch> {
+        None
+    }
 
     /// Optionally combine the initial movement measurement with the first
     /// checked batch. The host never inspects the initial candidate in this

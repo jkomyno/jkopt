@@ -9,7 +9,8 @@ pub(super) mod epigraph;
 use core::ops::Range;
 
 use super::engine::{
-    Centered, DeviceFailure, DualSnapshot, Engine, Movement, Pending, Steps, cast, halpern_weight,
+    Centered, DeviceFailure, DualSnapshot, Engine, Movement, Pending, Steps, TimedBatch, cast,
+    halpern_weight,
 };
 use super::{Instant, Scaling, Settings};
 use crate::scalar::Dot;
@@ -240,6 +241,29 @@ impl<T: Real> Engine for ConicEngine<T> {
             self.step(steps, false);
         }
         Box::pin(core::future::ready(Ok(self.step(steps, true))))
+    }
+
+    fn advance_until(
+        &mut self,
+        steps: Steps,
+        iterations: u32,
+        expired: &dyn Fn() -> bool,
+    ) -> Option<TimedBatch> {
+        let last = iterations - 1;
+
+        for done in 0..last {
+            if expired() {
+                return Some(TimedBatch::Stopped(done));
+            }
+
+            self.step(steps, false);
+        }
+
+        Some(if expired() {
+            TimedBatch::Stopped(last)
+        } else {
+            TimedBatch::Measured(self.step(steps, true))
+        })
     }
 
     #[cfg(feature = "hooks")]
@@ -785,6 +809,67 @@ mod tests {
     use super::super::engine::block_on;
     use super::super::engine::testing::Random;
     use super::*;
+
+    #[test]
+    fn an_interrupted_batch_retains_exactly_the_completed_cone_steps() {
+        let matrix = Csr::from_triplets(3, 1, [(1, 0, 1.)]).unwrap();
+        let cones = [SecondOrderCone::new(0, vec![1., 0., 0.]).unwrap()];
+        let make = || {
+            let mut engine = ConicEngine::<f64>::new(&matrix, None, &cones);
+            engine.recenter(&Centered {
+                objective: &[-1.],
+                row_lower: &[f64::NEG_INFINITY; 3],
+                row_upper: &[f64::INFINITY; 3],
+                var_lower: &[f64::NEG_INFINITY],
+                var_upper: &[f64::INFINITY],
+                dual_center: &[0.; 3],
+                cone_shift: &[1., 0., 0.],
+            });
+            engine
+        };
+        let steps = Steps {
+            primal: 0.4,
+            dual: 0.5,
+            auxiliary: 0.,
+        };
+
+        for cutoff in [0, 1, 3, 7, 8] {
+            let mut timed = make();
+            let polls = core::cell::Cell::new(0);
+            let expired = || {
+                let completed = polls.get();
+                polls.set(completed + 1);
+                completed == cutoff
+            };
+            let result = timed.advance_until(steps, 8, &expired).unwrap();
+            let mut ordinary = make();
+            let mut dx = [0.];
+            let mut dy = [0.; 3];
+
+            match result {
+                TimedBatch::Stopped(done) => {
+                    assert!(cutoff < 8);
+                    assert_eq!(done, cutoff);
+                    assert!(!timed.read_displacement(&mut dx, &mut dy));
+
+                    if done > 0 {
+                        block_on(ordinary.advance(steps, done)).unwrap();
+                    }
+                }
+                TimedBatch::Measured(movement) => {
+                    assert_eq!(cutoff, 8);
+                    assert!(timed.read_displacement(&mut dx, &mut dy));
+                    let measured = block_on(ordinary.advance(steps, 8)).unwrap();
+                    assert_eq!(movement.primal_sq, measured.primal_sq);
+                    assert_eq!(movement.dual_sq, measured.dual_sq);
+                    assert_eq!(movement.cross, measured.cross);
+                }
+            }
+
+            assert_eq!(timed.candidate_x, ordinary.candidate_x);
+            assert_eq!(timed.candidate_y, ordinary.candidate_y);
+        }
+    }
 
     #[test]
     fn conic_displacement_precedes_reflection_and_anchoring() {
