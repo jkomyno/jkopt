@@ -1798,6 +1798,7 @@ fn selected_phase(
 fn phase_one_proof(
     problem: &Problem,
     prices: Option<&[f64]>,
+    point: Option<&[f64]>,
     settings: &Settings,
     start: Instant,
     iterations: &mut u64,
@@ -1842,10 +1843,18 @@ fn phase_one_proof(
             phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
             (phase, None)
         };
-    let result =
-        super::simplex::Simplex::new(&phase)
-            .ok()?
-            .solve_after(&phase, &budget, start, *iterations);
+    let mut simplex = super::simplex::Simplex::new(&phase).ok()?;
+
+    // In a finite box each column can take its nearer endpoint at
+    // zero cost. With more rows than columns this can repair several
+    // rows per bound choice. Preserve the shorter open-box probe.
+    if !open
+        && phase.num_rows() > phase.num_vars()
+        && let Some(x) = point
+    {
+        simplex.warm_start(&phase, x);
+    }
+    let result = simplex.solve_after(&phase, &budget, start, *iterations);
     *iterations = result.iterations;
     let Certificate::Infeasible { mut y } = result.certificate? else {
         return None;
@@ -1975,7 +1984,7 @@ pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> S
             // Paired rows can bound every free variable. Check this before
             // spending the auxiliary solve on an impossible improving ray.
             if free {
-                let proof = phase_one_proof(problem, None, settings, start, &mut spent.0);
+                let proof = phase_one_proof(problem, None, None, settings, start, &mut spent.0);
 
                 if proof.is_some() || spent.0 != 0 {
                     return proof;
@@ -2236,9 +2245,14 @@ impl Session {
                 let before = iterations;
                 tried_phase = true;
 
-                if let Some(proof) =
-                    phase_one_proof(problem, Some(prices), settings, start, &mut iterations)
-                {
+                if let Some(proof) = phase_one_proof(
+                    problem,
+                    Some(prices),
+                    evaluation.candidate.as_ref().map(|(x, _)| x.as_slice()),
+                    settings,
+                    start,
+                    &mut iterations,
+                ) {
                     break (Status::Infeasible, Some(proof));
                 }
                 spent.0 += iterations - before;
@@ -2600,14 +2614,14 @@ mod tests {
         assert!(reduced_phase(&p, None, || true).is_none());
         let (_, rows) = reduced_phase(&p, None, || false).unwrap();
         assert_eq!(rows, [1024, 1025, 1026, 1027]);
+        let settings = Settings::default();
         let mut it = 0;
-        let proof =
-            phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).unwrap();
+        let proof = phase_one_proof(&p, None, None, &settings, Instant::now(), &mut it).unwrap();
         assert!(proof.verify(&p));
         lower[1027] = -2.;
         p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
         assert!(!proof.verify(&p));
-        assert!(phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).is_none());
+        assert!(phase_one_proof(&p, None, None, &settings, Instant::now(), &mut it).is_none());
     }
 
     #[test]
@@ -2710,6 +2724,7 @@ mod tests {
             phase_one_proof(
                 &p,
                 Some(prices),
+                None,
                 &Settings::default(),
                 Instant::now(),
                 &mut 400,
@@ -2873,6 +2888,46 @@ mod tests {
     }
 
     #[test]
+    fn phase_one_uses_the_point_to_reach_a_conflict_with_few_pivots() {
+        let n = 16;
+        let entries = (0..n).map(|i| (i, i, 1.)).chain([(n, 0, -1.)]);
+        let mut lower = vec![1.; n + 1];
+        lower[0] = 0.75;
+        lower[n] = -0.25;
+        let mut problem = Problem::minimize(
+            vec![-1.; n],
+            Csr::from_triplets(n + 1, n, entries).unwrap(),
+            Bounds::at_least(lower.clone()).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+
+        // Start near the common upper bounds. Only x0 conflicts.
+        let settings = Settings {
+            iteration_limit: 408,
+            ..Settings::default()
+        };
+        let mut iterations = 400;
+        let proof = phase_one_proof(
+            &problem,
+            Some(&vec![0.; n + 1]),
+            Some(&vec![0.9; n]),
+            &settings,
+            Instant::now(),
+            &mut iterations,
+        )
+        .unwrap();
+
+        assert!(iterations <= 404);
+        assert!(proof.verify(&problem));
+        lower[n] = -1.;
+        problem
+            .set_row_bounds(Bounds::at_least(lower).unwrap())
+            .unwrap();
+        assert!(!proof.verify(&problem));
+    }
+
+    #[test]
     fn phase_one_returns_only_separating_original_multipliers() {
         let mut p = Problem::minimize(
             vec![-1.],
@@ -2884,12 +2939,15 @@ mod tests {
 
         let settings = Settings::default();
         let mut iterations = 400;
-        let proof = phase_one_proof(&p, None, &settings, Instant::now(), &mut iterations).unwrap();
+        let proof =
+            phase_one_proof(&p, None, None, &settings, Instant::now(), &mut iterations).unwrap();
         assert!(proof.verify(&p));
         p.set_row_bounds(Bounds::equal_to(vec![1., 1.]).unwrap())
             .unwrap();
         assert!(!proof.verify(&p));
-        assert!(phase_one_proof(&p, None, &settings, Instant::now(), &mut iterations).is_none());
+        assert!(
+            phase_one_proof(&p, None, None, &settings, Instant::now(), &mut iterations).is_none()
+        );
     }
 
     #[test]
