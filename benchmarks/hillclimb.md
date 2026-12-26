@@ -376,3 +376,21 @@ work budget and falls back when it runs out.
 optima from 45 to 55 out of 80, including both orders of 8804 at cost
 528. The other 35 and 25 calls timed out. Total excess over the reference
 fell from 291 to 165. Total bound shortfall remained 151.154.
+
+### Pricing contested slots
+
+When the cheapest load profile fails, the solver looks for a set of
+slots in high demand. Each scheduled job must consume at least the
+minimum over all its placements in that set. An active machine can
+offer at most the number of slots it can reach. Tracking this spare
+capacity alongside unused energy rules out some impossible profiles.
+The estimate relaxes placement choices, so it remains a lower bound.
+The price tables are capped at 2 MiB. The solver keeps the simpler
+bound if this table would exceed the memory or work limit.
+
+[The second comparison](results/climb/fleet-prices.tsv) went from
+60 to 80 on-time optima out of 80, including 10110 at 689 in both
+orders. The control had 19 timeouts and one late optimal claim.
+Excess cost fell from 88 to zero and bound shortfall from 121.154
+to zero. Small exhaustive tests cover both objective senses, signed
+job penalties and interruptions during the search.

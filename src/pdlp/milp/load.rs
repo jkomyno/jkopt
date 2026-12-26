@@ -187,29 +187,136 @@ const ROTATIONS: usize = 12;
 const RETRIES: usize = 128;
 const INF: i64 = i64::MAX / 2;
 
-// A layer buys a machine load or consumes a job load. Prices are
-// indexed by the unused supply after this layer. Only paths ending at
-// zero unused supply describe a balanced assignment.
+// Each price is the cheapest way to have exactly this much spare
+// energy and at least this many unused slots in the selected window.
+#[derive(Clone, Copy, Default)]
+struct Balance {
+    energy: usize,
+    slots: usize,
+}
+
 struct Layer {
     choices: Vec<(isize, i64)>,
     price: Vec<i64>,
+    width: usize,
+    need: isize,
 }
 
 impl Layer {
-    fn extend(previous: &[i64], choices: Vec<(isize, i64)>) -> Self {
-        let mut price = vec![INF; previous.len()];
+    fn extend(&self, choices: Vec<(isize, i64)>, need: isize) -> Self {
+        let width = self.width;
+        let mut price = vec![INF; self.price.len()];
 
         for &(change, cost) in &choices {
-            for (i, &prev) in previous.iter().enumerate() {
-                if prev != INF
-                    && let Some(j) = i.checked_add_signed(change)
-                    && let Some(entry) = price.get_mut(j)
-                {
-                    *entry = (*entry).min(prev + cost);
+            if change.unsigned_abs() >= width {
+                continue;
+            }
+
+            let delta = if change == 0 { 0 } else { need };
+            let from = (-change).max(0) as usize;
+            let to = change.max(0) as usize;
+
+            for (s, row) in price.chunks_exact_mut(width).enumerate() {
+                let prior = s.saturating_add_signed(delta);
+                let Some(previous) = self.price.chunks_exact(width).nth(prior) else {
+                    break;
+                };
+
+                for (entry, &prev) in row[to..].iter_mut().zip(&previous[from..]) {
+                    if prev != INF {
+                        *entry = (*entry).min(prev + cost);
+                    }
                 }
             }
         }
-        Self { choices, price }
+        Self {
+            choices,
+            price,
+            width,
+            need,
+        }
+    }
+
+    fn before(&self, end: Balance, change: isize) -> Option<Balance> {
+        let energy = end.energy.checked_add_signed(-change)?;
+        let delta = if change == 0 { 0 } else { self.need };
+        let slots = end.slots.saturating_add_signed(delta);
+
+        (energy < self.width).then_some(Balance { energy, slots })
+    }
+
+    fn at(&self, state: Balance) -> Option<i64> {
+        self.price
+            .get(state.slots * self.width + state.energy)
+            .copied()
+            .filter(|&v| v != INF)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Window(u128);
+
+impl Window {
+    fn weight(self, mask: u128) -> usize {
+        (mask & self.0).count_ones() as usize
+    }
+
+    fn need(self, job: &Job) -> usize {
+        if self.0 == 0 {
+            return 0;
+        }
+        job.options
+            .iter()
+            .map(|o| self.weight(o.conflicts))
+            .min()
+            .unwrap_or_default()
+    }
+
+    fn strongest(model: &Model, layers: &[Layer], stop: &impl Fn() -> bool) -> Option<Self> {
+        let mut state = Balance::default();
+        let mut jobs = Vec::with_capacity(model.jobs.len());
+
+        for (i, job) in model.jobs.iter().enumerate().rev() {
+            let index = model.machines.len() + i;
+            let layer = &layers[index + 1];
+            let best = layer.at(state)?;
+            let (change, before) = layer.choices.iter().find_map(|&(change, cost)| {
+                let before = layer.before(state, change)?;
+
+                (layers[index].at(before)? + cost == best).then_some((change, before))
+            })?;
+
+            if change != 0 {
+                jobs.push(job);
+            }
+            state = before;
+        }
+
+        // Rank valid inequalities by squared overload per slot. The
+        // score only selects a window and never excludes a profile.
+        let mut window = None;
+        let mut score = (0, 1);
+
+        visit_windows(&jobs, &[usize::MAX; 16], |mask| {
+            if stop() {
+                return true;
+            }
+            let candidate = Self(mask);
+            let cap = candidate.weight(u128::MAX) as u64;
+            let need = jobs
+                .iter()
+                .map(|job| candidate.need(job) as u64)
+                .sum::<u64>();
+            let excess = need.saturating_sub(cap).pow(2);
+
+            if excess * score.1 > score.0 * cap {
+                window = Some(candidate);
+                score = (excess, cap);
+            }
+            false
+        });
+
+        window
     }
 }
 
@@ -384,8 +491,7 @@ pub(super) fn solve(
 // of the selected jobs cannot exceed the number of rows. Intersections
 // of two jobs' possible rows expose contested time windows without
 // depending on column order, slot labels or even a time axis.
-fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
-    let fits = |job: &Job, opt: &Placement| loads[opt.machine] >= job.load;
+fn visit_windows(jobs: &[&Job], loads: &[usize], mut visit: impl FnMut(u128) -> bool) -> bool {
     let mut storage = [0_u128; 64];
     let masks = &mut storage[..jobs.len()];
 
@@ -393,7 +499,7 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
         *mask = job
             .options
             .iter()
-            .filter(|o| fits(job, o))
+            .filter(|o| loads[o.machine] >= job.load)
             .fold(0, |mask, o| mask | o.conflicts);
     }
 
@@ -415,28 +521,37 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
             }
             checked[key] = mask;
 
-            let mut available = mask.count_ones();
-
-            for job in jobs {
-                let mut need = u32::MAX;
-
-                for o in &job.options {
-                    if fits(job, o) {
-                        need = need.min((o.conflicts & mask).count_ones());
-
-                        if need == 0 {
-                            break;
-                        }
-                    }
-                }
-                if need > available {
-                    return true;
-                }
-                available -= need;
+            if visit(mask) {
+                return true;
             }
         }
     }
     false
+}
+
+fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
+    visit_windows(jobs, loads, |mask| {
+        let mut available = mask.count_ones();
+
+        for job in jobs {
+            let mut need = u32::MAX;
+
+            for o in &job.options {
+                if loads[o.machine] >= job.load {
+                    need = need.min((o.conflicts & mask).count_ones());
+
+                    if need == 0 {
+                        break;
+                    }
+                }
+            }
+            if need > available {
+                return true;
+            }
+            available -= need;
+        }
+        false
+    })
 }
 
 fn slots(mut mask: u128) -> impl Iterator<Item = usize> {
@@ -545,7 +660,7 @@ impl Profiles<'_> {
     fn search(
         &mut self,
         depth: usize,
-        supply: usize,
+        supply: Balance,
         allowance: i64,
         probes: &mut Probes,
         stop: &impl Fn() -> bool,
@@ -660,16 +775,13 @@ impl Profiles<'_> {
 
         for k in 0..self.layers[depth].choices.len() {
             let (change, cost) = self.layers[depth].choices[k];
-            let Some(before) = supply.checked_add_signed(-change) else {
+            let Some(before) = self.layers[depth].before(supply, change) else {
                 continue;
             };
-            let Some(&price) = self.layers[depth - 1].price.get(before) else {
+            let Some(price) = self.layers[depth - 1].at(before) else {
                 continue;
             };
 
-            if price == INF {
-                continue;
-            }
             let excess = price + cost - allowance;
 
             if excess > 0 {
@@ -690,25 +802,54 @@ impl Profiles<'_> {
     }
 }
 
-fn realize(
+fn prices(
     model: &Model,
     p: &Problem,
-    ids: &[usize],
-    lower: &mut f64,
-    probes: &mut Probes,
+    window: Window,
     stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<Vec<Layer>> {
     let total: usize = model.machines.iter().map(|m| m.capacity).sum();
-    let mut price = vec![INF; total + 1];
-    price[0] = 0;
+    if stop() {
+        return None;
+    }
+    let width = total + 1;
+    let states = width * (window.weight(u128::MAX) + 1);
+    let depth = model.machines.len() + model.jobs.len();
 
-    let mut layers = vec![Layer {
+    // Limit a stronger relaxation to 2 MiB of prices and at most
+    // twice the profile budget in scalar transitions.
+    if states * (depth + 1) > 262_144 || states * (total + 2 * depth) > 2 * WORK {
+        return None;
+    }
+
+    let mut price = vec![INF; states];
+    price[0] = 0;
+    let mut layers = Vec::with_capacity(depth + 1);
+    layers.push(Layer {
         choices: vec![],
         price,
-    }];
+        width,
+        need: 0,
+    });
 
-    let supply = model.machines.iter().map(|m| {
-        (0..=m.capacity)
+    // Count every reachable slot of an active machine. Overlap can
+    // only overstate supply. The threshold never exceeds the weight
+    // of the union, even if several machines share a slot.
+    let mut masks = [0u128; 16];
+
+    if states > width {
+        for job in &model.jobs {
+            for option in &job.options {
+                masks[option.machine] |= option.conflicts;
+            }
+        }
+    }
+
+    for (i, m) in model.machines.iter().enumerate() {
+        if stop() {
+            return None;
+        }
+        let choices = (0..=m.capacity)
             .map(|t| {
                 let price = if t == 0 {
                     0
@@ -717,24 +858,38 @@ fn realize(
                 };
                 (t as isize, price)
             })
-            .collect()
-    });
+            .collect();
 
-    let demand = model.jobs.iter().map(|job| {
-        let skip = job.skip.map(|j| (0, cost(p, j)));
-        std::iter::once((-(job.load as isize), 0))
-            .chain(skip)
-            .collect()
-    });
+        layers.push(
+            layers
+                .last()?
+                .extend(choices, -(window.weight(masks[i]) as isize)),
+        );
+    }
 
-    for choices in supply.chain(demand) {
+    for job in &model.jobs {
         if stop() {
             return None;
         }
-
-        layers.push(Layer::extend(&layers.last()?.price, choices));
+        let skip = job.skip.map(|j| (0, cost(p, j)));
+        let choices = std::iter::once((-(job.load as isize), 0))
+            .chain(skip)
+            .collect();
+        layers.push(layers.last()?.extend(choices, window.need(job) as isize));
     }
+    Some(layers)
+}
 
+fn realize(
+    model: &Model,
+    p: &Problem,
+    ids: &[usize],
+    lower: &mut f64,
+    probes: &mut Probes,
+    stop: &impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let layers = prices(model, p, Window::default(), stop)?;
+    let mut first_band = true;
     let mut price = layers.last()?.price[0];
     let depth = layers.len() - 1;
     let mut profiles = Profiles {
@@ -754,7 +909,7 @@ fn realize(
         *lower = lower.max(p.sense().sign() * p.offset() + price as f64);
         profiles.next = INF;
 
-        if profiles.search(depth, 0, price, probes, stop) {
+        if profiles.search(depth, Balance::default(), price, probes, stop) {
             let point = candidate(p, profiles.x, ids, 0.)?;
             return (point.objective == p.offset() + p.sense().sign() * price as f64)
                 .then_some(point);
@@ -763,6 +918,21 @@ fn realize(
             break;
         }
         price += profiles.next;
+
+        // Only pay for the extra slot dimension after cheap probes
+        // rule out the cheapest energy profile.
+        if first_band && profiles.budget > 0 && !stop() {
+            first_band = false;
+
+            if let Some(window) = Window::strongest(model, &profiles.layers, stop)
+                && let Some(layers) = prices(model, p, window, stop)
+                && let Some(bound) = layers.last()?.at(Balance::default())
+                && bound > price
+            {
+                price = bound;
+                profiles.layers = layers;
+            }
+        }
     }
     None
 }
@@ -1025,6 +1195,87 @@ mod tests {
         let result = solve_milp(&p, &ids, Settings::default(), 1000).unwrap();
         assert_eq!(result.status, MilpStatus::Optimal);
         assert_eq!(result.incumbent.unwrap().objective, 29.);
+    }
+
+    #[test]
+    fn slot_prices_bound_shared_supply_with_signed_costs() {
+        let ids = (0..13).collect::<Vec<_>>();
+        let mut entries = Vec::new();
+
+        for m in 0..3 {
+            entries.push((m, m, -3.));
+
+            for j in 0..3 {
+                let col = 3 + j * 3 + m;
+                entries.extend([
+                    (m, col, 1.),
+                    (3 + j, col, 1.),
+                    (6 + usize::from(m == 2), col, 1.),
+                ]);
+            }
+        }
+        entries.push((5, 12, 1.));
+        let matrix = Csr::from_triplets(8, 13, entries).unwrap();
+        let mut lower = vec![f64::NEG_INFINITY; 8];
+        lower[3..6].fill(1.);
+        let rows = Bounds::new(lower, vec![0., 0., 0., 1., 1., 1., 1., 1.]).unwrap();
+
+        for penalty in [-5., 12.] {
+            for sign in [1., -1.] {
+                let mut costs = vec![1., 3., 2.];
+                costs.extend([-2., 1., -1.].repeat(3));
+                costs.push(penalty);
+                let build = if sign < 0. {
+                    Problem::maximize
+                } else {
+                    Problem::minimize
+                };
+                let p = build(
+                    costs.into_iter().map(|x| sign * x).collect(),
+                    matrix.clone(),
+                    rows.clone(),
+                    Bounds::new(vec![0.; 13], vec![1.; 13]).unwrap(),
+                )
+                .unwrap()
+                .with_offset(17.)
+                .unwrap();
+                let model = Model::read(&p, &ids).unwrap();
+                let optimum = (0..1 << 13)
+                    .filter_map(|mask| {
+                        let x = (0..13).map(|j| f64::from((mask >> j) & 1)).collect();
+                        candidate(&p, x, &ids, 0.).map(|point| sign * point.objective)
+                    })
+                    .min_by(f64::total_cmp)
+                    .unwrap();
+
+                for mask in 1..=3 {
+                    let window = Window(mask);
+                    let layers = prices(&model, &p, window, &|| false).unwrap();
+                    let bound = layers.last().unwrap().price[0] as f64 + sign * p.offset();
+                    assert!(bound <= optimum, "{mask} {bound} > {optimum}");
+
+                    if mask == 3 {
+                        assert_eq!(bound, optimum);
+                    }
+                }
+                for at in 0..100 {
+                    let count = std::cell::Cell::new(0);
+                    let mut lower = f64::NEG_INFINITY;
+                    let result =
+                        super::solve(&p, &ids, &mut lower, &mut probes(), &mut None, || {
+                            count.set(count.get() + 1);
+                            count.get() > at
+                        });
+                    assert!(lower <= optimum);
+
+                    if let Some(point) = result {
+                        assert_eq!(sign * point.objective, optimum);
+                    }
+                }
+                let point = solve(&p, &ids, || false).unwrap();
+                assert_eq!(sign * point.objective, optimum);
+            }
+        }
     }
 
     #[test]
