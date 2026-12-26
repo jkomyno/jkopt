@@ -3176,3 +3176,58 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --method auto --jkopt-pair "$previous" "$integrated" --rounds 1 --time-limit 15 \
   --only joint_FC_5 joint_FC_7 joint_FC_8 joint_FC_9 joint_FC_12 --counters
 ```
+
+## Row prices and early HSD refinement
+
+The earlier `held-768-6-3` miss passed each KKT check at 1e-4.
+Small row errors matter more when their dual prices are high.
+At a converged point, `e650c33` sums the absolute price times the
+violation of each original row. It divides by the larger of one
+and the absolute primal objective. Before one iteration per row,
+the threshold for trying a basis is the tolerance times the row
+count divided by active iterations. The pivot reserve still applies.
+
+[The paired runs](results/climb/hsd-priced-residuals.tsv) used the
+HSD implementations at `bba2084` and `e650c33`. All 1,330 checks
+passed after the change, up from 1,314. Eight distinct points
+changed. The six that missed the reference and the two already
+within tolerance all reached the exact objective. No reported
+primal error, dual error, gap or objective discrepancy increased.
+`held-768-6-3` took 1,326 steps instead of 600 and used 7.30%
+more instructions. Netlib retained the same steps and scores at
+both tolerances.
+
+Two additional panels each covered 60 problems. In `assorted`,
+extra columns supplement a signed chain. The `forest` panel uses
+independent trees of 32 rows with up to 64 additional columns.
+Back substitution gives the row prices. Each extra column has
+a reduced cost of the sign required for its bound at zero.
+Across three rounds at 1e-4, distinct reference matches rose
+from 59 to 60 and from 56 to 60. Median paired changes in total
+instructions were +0.16% and +1.19%. Both builds passed all
+120 at 1e-8. These runs measure accuracy and work.
+
+[The proof controls](results/climb/hsd-priced-proofs.tsv) retained
+161 of 163 successes at three seconds. Both builds timed out on
+`balanced-12` and `balanced-16`. During the
+[separate archive replay](results/climb/hsd-priced-archive.tsv)
+under mixed load, three-second exact checks fell from 113 to 111
+and matching labels from 110 to 108. After 30-second retries both
+had 127 fraction-verified proofs with identical witness digests
+and 124 matching labels. Five more alternating pairs on each
+split passed 20/20 at three seconds. `neos-1354092_if` always
+took 77,804 steps and 2.790–2.808 s. `neos-4409277-trave_if`
+took 4,096 steps and 1.145–1.158 s. The first attempts remain
+in the archive table.
+
+Use the same `direct,threads` workers and replay commands as
+[above](#combined-hsd-changes-on-new-inputs). For the new panels
+use the generator at `9fbbfef` or later.
+
+```sh
+for panel in assorted forest
+do
+  mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+    "$before" "$after" --panel "$panel" --rounds 3 --instructions
+done
+```
