@@ -160,6 +160,7 @@ fn a_partial_cover_cannot_charge_for_totals_it_has_not_excluded() {
 #[test]
 fn the_two_search_orders_agree_whenever_the_load_cover_closes() {
     let mut matched = 0;
+
     for seed in 0..48 {
         let (p, ids, expected) = fixture(seed, 0.);
         let model = Model::read(&p, &ids).unwrap();
@@ -174,6 +175,7 @@ fn the_two_search_orders_agree_whenever_the_load_cover_closes() {
         };
         let bound = search.by_total(&|| false);
         assert!(bound as f64 / model.scale <= expected);
+
         if witnessed {
             assert_eq!(bound as f64 / model.scale, expected);
             matched += 1;

@@ -749,6 +749,7 @@ mod tests {
                 let words = factor.values.len() + a.val().len() - N;
                 let compact =
                     Pattern::build(&factor.symbolic, &a, words.div_ceil(2), || false).unwrap();
+
                 let Storage::Compact(short, _) = &compact.entries else {
                     panic!("the gapped system has fill");
                 };

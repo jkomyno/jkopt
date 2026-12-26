@@ -282,16 +282,19 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         stop: &impl Fn() -> bool,
     ) -> bool {
         self.checked += 1;
+
         if self.checked.is_multiple_of(1024) && stop() {
             return false;
         }
         let bins = &self.model.bins;
+
         if j == self.model.jobs {
             let cost = bins
                 .iter()
                 .zip(loads.iter())
                 .map(|(b, &q)| (q * self.model.denominator).abs_diff(total * b.part))
                 .sum();
+
             if cost < self.gap {
                 self.gap = cost;
                 (self.accept)(&self.pick);
@@ -307,6 +310,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
             let w = bin.weight[j];
             self.pick[i] |= 1 << j;
             loads[i] += w;
+
             if !self.assign(j + 1, total + w, loads, stop) {
                 return false;
             }
@@ -324,6 +328,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         // With few choices the entire assignment tree fits in the work
         // budget even when every feasible load is far from its share.
         let bins = self.model.bins.len();
+
         if bins
             .checked_pow(self.model.jobs as u32)
             .is_some_and(|n| n <= 65_536)
