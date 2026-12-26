@@ -9,8 +9,20 @@ use crate::{BasisStatus, Settings, Status};
 
 const MAX_ORDER: usize = 256;
 
-fn integer(x: f64) -> Option<i128> {
-    (x.abs() <= (1u64 << 53) as f64 && x.fract() == 0.).then_some(x as i128)
+// Multiplying all entries by the same power of two preserves an equation
+// or a ray. Use a separate scale per row to keep elimination in range.
+fn scale(mut values: impl Iterator<Item = f64>) -> Option<i32> {
+    values.try_fold(0, |shift, x| Some(shift.max(-Sum::from_float(x)?.exponent)))
+}
+
+fn integer(x: f64, scale: i32) -> Option<i128> {
+    let term = Sum::from_float(x)?;
+    let shift = term.exponent + scale;
+
+    if !(0..127).contains(&shift) {
+        return None;
+    }
+    term.value.checked_mul(1_i128 << shift)
 }
 
 // Keep powers of two out of the significand. A common denominator can
@@ -162,11 +174,11 @@ fn eliminate(mut rows: Vec<Vec<i128>>, expired: impl Fn() -> bool) -> Option<(Ve
     Some((point, scale))
 }
 
-fn endpoint(b: &Bounds, i: usize, s: BasisStatus) -> Option<i128> {
+fn endpoint(b: &Bounds, i: usize, s: BasisStatus) -> Option<f64> {
     match s {
-        BasisStatus::Lower => integer(b.lower()[i]),
-        BasisStatus::Upper => integer(b.upper()[i]),
-        BasisStatus::Free => Some(0),
+        BasisStatus::Lower => Some(b.lower()[i]),
+        BasisStatus::Upper => Some(b.upper()[i]),
+        BasisStatus::Free => Some(0.),
         BasisStatus::Basic => None,
     }
 }
@@ -208,6 +220,12 @@ fn reconstruct(
 
     let mut map = vec![None; cols.len()];
 
+    let fixed = scale(
+        cols.iter()
+            .enumerate()
+            .filter_map(|(j, &s)| endpoint(p.var_bounds(), j, s)),
+    )?;
+    let denominator = integer(1., fixed)?;
     let mut x = vec![0; cols.len()];
     let mut k = 0;
 
@@ -216,7 +234,7 @@ fn reconstruct(
             map[j] = Some(k);
             k += 1;
         } else {
-            x[j] = endpoint(p.var_bounds(), j, s)?;
+            x[j] = integer(endpoint(p.var_bounds(), j, s)?, fixed)?;
         }
     }
 
@@ -227,17 +245,20 @@ fn reconstruct(
             continue;
         }
 
-        let mut row = vec![0; n + 1];
-        row[n] = endpoint(p.row_bounds(), i, s)?;
+        let rhs = endpoint(p.row_bounds(), i, s)?;
         let (js, a) = p.constraints().row(i);
+        let bits = scale(a.iter().copied().chain([rhs]))?;
+        let mut row = vec![0; n + 1];
+        row[n] = integer(rhs, bits)?.checked_mul(denominator)?;
 
         for (&j, &v) in js.iter().zip(a) {
             let j = j as usize;
+            let value = integer(v, bits)?;
 
             if let Some(t) = map[j] {
-                row[t] = integer(v)?;
+                row[t] = value;
             } else {
-                row[n] = row[n].checked_sub(integer(v)?.checked_mul(x[j])?)?;
+                row[n] = row[n].checked_sub(value.checked_mul(x[j])?)?;
             }
         }
         system.push(row);
@@ -256,7 +277,7 @@ fn reconstruct(
         };
     }
 
-    Some((x, q))
+    Some((x, q.checked_mul(denominator)?))
 }
 
 pub(in crate::pdlp) fn recover(
@@ -314,7 +335,11 @@ pub(in crate::pdlp) fn anchor(
         return None;
     }
     let (numerators, denominator) = reconstruct(p, simplex, &expired)?;
-    let direction = ray.iter().copied().map(integer).collect::<Option<_>>()?;
+    let bits = scale(ray.iter().copied())?;
+    let direction = ray
+        .iter()
+        .map(|&d| integer(d, bits))
+        .collect::<Option<_>>()?;
     let proof = Certificate::RationalUnbounded {
         numerators,
         denominator,
@@ -365,6 +390,38 @@ mod tests {
     }
 
     #[test]
+    fn fractional_equations_fixed_columns_and_rays_have_distinct_scales() {
+        // 1.5x + 0.5y = 0.75 with y = 0.25 forces x = 5/12.
+        let p = Problem::minimize(
+            vec![0., 0., -0.5],
+            Csr::from_triplets(1, 3, [(0, 0, 1.5), (0, 1, 0.5)]).unwrap(),
+            Bounds::equal_to(vec![0.75]).unwrap(),
+            Bounds::new(vec![0., 0.25, 0.], vec![1., 0.25, f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let mut phase = p.clone();
+        phase.set_objective(vec![0.; 3]).unwrap();
+        let mut simplex = Simplex::new(&phase).unwrap();
+        let result = simplex.solve_after(&phase, &Settings::default(), Instant::now(), 0);
+        assert_eq!(result.status, Status::Optimal);
+
+        let proof = anchor(&p, &simplex, &[0., 0., 0.125], || false).unwrap();
+        assert!(proof.verify(&p));
+        let Certificate::RationalUnbounded {
+            numerators,
+            denominator,
+            direction,
+        } = proof
+        else {
+            panic!("expected an exact half-line");
+        };
+        assert_eq!(12 * numerators[0], 5 * denominator);
+        assert_eq!(4 * numerators[1], denominator);
+        assert_eq!(direction, [0, 0, 1]);
+        assert!(anchor(&p, &simplex, &[0., 0., 0.125], || true).is_none());
+    }
+
+    #[test]
     fn replay_uses_the_represented_coefficients_and_fractional_bounds() {
         let p = Problem::minimize(
             vec![0., -0.5],
@@ -401,8 +458,11 @@ mod tests {
         assert!(verifies(&p, &[0, 0], 1, &[1, 3]).is_none());
         assert!(verifies(&p, &[0], 1, &[1, 2]).is_none());
         assert!(verifies(&p, &[0, 0], 1, &[i128::MAX, 2]).is_none());
-        assert!(integer(0.5).is_none());
-        assert!(integer(f64::INFINITY).is_none());
+        assert!(integer(0.5, 0).is_none());
+        assert_eq!(integer(0.5, 1), Some(1));
+        assert!(integer(f64::INFINITY, 0).is_none());
+        assert!(integer(1., 127).is_none());
+        assert!(integer(3., 126).is_none());
     }
 
     #[test]
