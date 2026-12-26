@@ -648,13 +648,7 @@ fn priced_out(jobs: &[&Job], loads: &[usize], stop: &impl Fn() -> bool) -> bool 
 }
 
 // Allow temporary overloads, but never use this search to exclude a profile.
-fn rebalance(
-    jobs: &[&Job],
-    loads: &[usize],
-    x: &mut [f64],
-    budget: &mut usize,
-    stop: &impl Fn() -> bool,
-) -> bool {
+fn rebalance(jobs: &[&Job], loads: &[usize], x: &mut [f64], stop: &impl Fn() -> bool) -> bool {
     let mut excess = [0i32; 16];
     let mut occupied = [0i32; 128];
     let mut chosen = [0; 64];
@@ -679,12 +673,10 @@ fn rebalance(
         }
     }
 
-    for step in 0..PLACEMENTS.min(*budget) {
+    for step in 0..PLACEMENTS {
         if step % PROBE == 0 && stop() {
             break;
         }
-
-        *budget -= 1;
 
         let mut blocked = 0u64;
         let mut available = 0u64;
@@ -733,7 +725,7 @@ fn rebalance(
         let mut best = (i32::MAX, u32::MAX, chosen[j]);
 
         for (i, opt) in job.options.iter().enumerate() {
-            if i != chosen[j] {
+            if i != chosen[j] && loads[opt.machine] >= job.load {
                 let conflicts = slots(opt.conflicts).map(|s| occupied[s]).sum::<i32>();
                 let load = excess[opt.machine];
                 let score = (load + job.load as i32).abs() - load.abs() + 4 * conflicts;
@@ -956,6 +948,13 @@ impl Profiles<'_> {
                         return false;
                     }
 
+                    // Try a repair before enumerating patterns. Charge it
+                    // to the cover search, so equal-price alternatives
+                    // can also try it after the DFS budget has shrunk.
+                    if rebalance(&jobs, loads, &mut self.x, stop) {
+                        return true;
+                    }
+
                     if let Some(solved) = patterns::solve(
                         &jobs,
                         loads,
@@ -997,10 +996,6 @@ impl Profiles<'_> {
                 {
                     return false;
                 }
-            }
-
-            if !shared && rebalance(&jobs, loads, &mut self.x, &mut self.budget, stop) {
-                return true;
             }
 
             // Bound all additional visits, including paths through
@@ -1682,11 +1677,10 @@ mod tests {
             ([0, 5], Some([0., 1., 1., 0., 1.])),
         ] {
             let mut x = original;
-            let mut work = 32;
-            assert!(!rebalance(&jobs, &loads, &mut x, &mut work, &|| true));
+            assert!(!rebalance(&jobs, &loads, &mut x, &|| true));
             assert_eq!(x, original);
             assert_eq!(
-                rebalance(&jobs, &loads, &mut x, &mut work, &|| false),
+                rebalance(&jobs, &loads, &mut x, &|| false),
                 expected.is_some()
             );
             assert_eq!(x, expected.unwrap_or(original));
