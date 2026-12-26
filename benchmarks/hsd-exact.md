@@ -281,3 +281,60 @@ do
     "benchmarks/results/hsd-exact/$name.decimal.tsv"
 done
 ```
+
+## Choosing a starting bound in phase one
+
+When every variable has finite bounds and there are more rows
+than columns, phase one can start each nonbasic variable at the
+endpoint nearest the current HSD point. This changes the pivot
+sequence. Any proposed certificate still has to separate the
+original rows.
+
+On the [paired archive replay](results/climb/hsd-bounded.tsv),
+106 of 127 proofs passed the fraction check at three seconds,
+up from 104. Label agreement rose from 101 to 103. The two
+gains were `piperout-d27_if` and `tbfp-network_ub`. No case lost
+a proof. The 101 common matches took 491,404 and 479,844 steps.
+Each of the 21 new timeouts produced a checked proof in a single
+30-second retry. Overall, 124 proofs agree with the archive.
+The same three decimal discrepancies remain.
+
+The full pair includes the [wide basis and zero-cost changes](hillclimb.md#starting-a-feasible-basis-and-proving-conflicts).
+Three further pairs isolate the starting bound. All three new
+`piperout-d27_if` proofs finished in 0.604–0.648 s. All three old
+calls timed out. On `piperout-d20_if` the iteration count fell
+from 16,940 to 6,501 and median instructions fell 44.4%. On
+`neos-950242_if` the count rose from 5,062 to 5,730 and median
+instructions rose 27.1%. A separate pair on `genus-sym-g62-2_if`
+took 29.707 and 30.093 s. Both proofs verified. The second missed
+its deadline. The 25.579 s retry in the full replay is a separate
+observation.
+
+All 58 Netlib conflicts and 144 generated conflicts passed the
+three-second check. The [feasible controls](results/climb/hsd-bounded-controls.tsv)
+retained every objective and residual on 52 Netlib and 240 generated
+solves. Across 60 generated pairs, steps fell from 31,458 to 30,892
+at 1e-4 and from 35,052 to 34,159 at 1e-8. One case needed more
+steps at each tolerance.
+
+Use release `trace` binaries with `direct,threads`. For `quiet`,
+build 0 uses the phase-one code at `e8c176f`. Build 1 adds
+`90a24fb`, `40a42b6` and `2229f02` in sequence. The `retry` rows
+use that final binary alone, indexed 0. For the other pairs use
+the same HSD code before and after `2229f02`. Run the original
+and additional archives separately. Pass `--seconds 3 30` to
+include an independent retry of each unresolved case. The hardware
+counter option requires macOS.
+
+```sh
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --seconds 3 --only piperout-d20_if neos-950242_if --rounds 3 --instructions
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --additional --seconds 3 --only piperout-d27_if --rounds 3 --instructions
+for panel in boxed over large; do
+  mise exec -- uv run --no-project scripts/replay_infeas.py \
+    "$before" "$after" --generated "$panel" --seconds 3
+  mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+    "$before" "$after" --panel "$panel" --seconds 3 --tolerance 1e-4 1e-8
+done
+```

@@ -318,6 +318,11 @@ bounds have no Lean optimality proof.
   raised the three-second Netlib result from 28/29 to 29/29.
   On six additional cycles four proofs finished, up from zero.
   Both versions passed all feasible controls.
+  [Starting phase one near the HSD point](benchmarks/hsd-exact.md#choosing-a-starting-bound-in-phase-one)
+  recovered `piperout-d27_if` at three seconds in three pairs. A
+  fresh paired replay gained two proofs at three seconds (104 to
+  106). All 21 retries verified. The extra 668 steps on
+  `neos-950242_if` remain a regression.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
