@@ -3798,3 +3798,75 @@ orders shown. Build 0 uses `lot2` or, for the two renewal models,
 the early schedule from `a29a3e3`. Build 1 uses `facets`. The
 strict reference check rejected all 30 calls on
 `neos-3754480-nidda` as before. All other checks passed.
+
+## Pricing unmet hourly demand
+
+Two changes to complete unit-commitment search closed two more
+natural inputs within one second. The first, `bd4d9a1`, takes the
+square root of the previous price weight before splitting the cost
+of a joint startup. The initial cover keeps its earlier ordering.
+The second, `f6537ca`, checks how much it would cost to meet the
+actual load at hours where the cheaper offers underproduce or
+overproduce.
+
+For the second bound, keep the same ramp multipliers and change
+the energy price independently in each hour. For each unassigned
+generator, reserve the least possible change over all its remaining
+schedules. Resolved generators contribute the change for their
+chosen schedule. Add the load times the price change and take the
+best of the six trials or zero per hour. This gain applies once
+to the fresh projection. Use the maximum of that result and the
+parent's lower bound, which can already include the same gain.
+
+The [complete record](results/climb/commitment-balance.tsv) holds
+560 pairs, including reordered inputs and extra work limits.
+All 1,120 points passed the feasibility and deadline checks.
+Of 202 numerical closures, 123 also matched the strict comparison.
+There were 564 node limits and 354 time limits. Each one-second
+series below used five alternating pairs per model at 100,000
+nodes, a single CPU worker and tolerance 1e-6.
+
+| Change | Closed out of 50 | Strict out of 50 | Stronger / tied / weaker lower bounds |
+| --- | ---: | ---: | ---: |
+| Temper prices (`smooth`) | 20 → 25 | 10 → 15 | 26 / 20 / 4 |
+| Restore demand (`balance`) | 25 → 30 | 15 → 15 | 21 / 29 / 0 |
+
+All 100 natural pairs tied on cost. Tempering prices closed
+`100_0_3_w` in five of five trials at 74,250 nodes with median
+0.738 s (0.730–0.755). It weakened four timed bounds on
+`100_0_1_w`. At 42,000 nodes that bound rose by 16.59 in every
+pair. Restoring demand cut `100_0_3_w` to 62,827 nodes and closed
+`50_0_4_w` in five of five trials at 83,031 nodes with median
+0.609 s (0.588–0.617). The latter took 6.46% more instructions
+in the fixed-work comparison. Its cost was 89.254967 below the
+reference, so none of those five closures counted as strict.
+
+Both changes retained all two-node costs. At 50 ms one cost rose
+by 4,147.30 and another by 1,287.80. Those losses disappeared at
+equal work on both sides of each cutoff. Across 15 one-second
+pairs of `100_0_3_w` with columns reversed or shuffled by seeds
+317601 and 317602, strict passes rose from zero to five and then
+14. The seed 317602 case of `100_0_4_w` still lost 1,354.28 on
+cost in each of five repeats, then 1,443.14 at equal 100,000-node
+limits. The higher fixed-work bound gained only 18.67.
+
+The [four one-second exports](results/climb/commitment-points/balance/)
+were separate from the timed pairs. [Exact reconstruction](results/climb/commitment-balance-points.tsv)
+checked all 129,580 rows of the original decimal inputs, retaining
+7,200 switch values. The maximum continuous-coordinate adjustment
+was 4.41e-14. All four feasible costs were below the references.
+This verifies the schedules. It provides no independent lower bound.
+
+```sh
+r=benchmarks/results/climb
+mise exec -- python3 scripts/check_commitment_points.py \
+  --points "$r/commitment-points/balance" \
+  --case 100_0_3_w --case 50_0_4_w --case 50_0_1_w --case 100_0_1_w
+mise exec -- uv run --no-project scripts/compare_misocp.py \
+  --jkopt-pair "$before" "$after" --time-limit 1 --node-limit 100000 \
+  --rounds 5 --case 100_0_3_w --case 50_0_4_w
+```
+
+Use the default-feature release `misocp` benchmark. The first
+comparison starts at `328e086`. Repeat with the case, column
+order, time and node limits recorded for each series.
