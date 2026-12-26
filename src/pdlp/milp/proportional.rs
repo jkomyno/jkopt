@@ -274,7 +274,69 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         true
     }
 
+    fn assign(
+        &mut self,
+        j: usize,
+        total: usize,
+        loads: &mut [usize],
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        self.checked += 1;
+        if self.checked.is_multiple_of(1024) && stop() {
+            return false;
+        }
+        let bins = &self.model.bins;
+        if j == self.model.jobs {
+            let cost = bins
+                .iter()
+                .zip(loads.iter())
+                .map(|(b, &q)| (q * self.model.denominator).abs_diff(total * b.part))
+                .sum();
+            if cost < self.gap {
+                self.gap = cost;
+                (self.accept)(&self.pick);
+            }
+            return true;
+        }
+
+        for (i, bin) in bins.iter().enumerate() {
+            if self.pick[i].count_ones() as usize == bin.capacity {
+                continue;
+            }
+
+            let w = bin.weight[j];
+            self.pick[i] |= 1 << j;
+            loads[i] += w;
+            if !self.assign(j + 1, total + w, loads, stop) {
+                return false;
+            }
+            if self.gap == 0 {
+                return true;
+            }
+
+            loads[i] -= w;
+            self.pick[i] ^= 1 << j;
+        }
+        true
+    }
+
     fn solve(&mut self, stop: &impl Fn() -> bool) -> usize {
+        // With few choices the entire assignment tree fits in the work
+        // budget even when every feasible load is far from its share.
+        let bins = self.model.bins.len();
+        if bins
+            .checked_pow(self.model.jobs as u32)
+            .is_some_and(|n| n <= 65_536)
+        {
+            if self.assign(0, 0, &mut vec![0; bins], stop) {
+                return self.gap;
+            }
+            return 0;
+        }
+        self.by_total(stop)
+    }
+
+    fn by_total(&mut self, stop: &impl Fn() -> bool) -> usize {
         let (lo, hi) = self.model.range();
         let d = self.model.denominator;
         let mut left = MAX_PATTERNS;

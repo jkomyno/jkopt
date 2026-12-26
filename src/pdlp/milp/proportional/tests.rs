@@ -114,7 +114,7 @@ fn absolute_deviations_match_all_feasible_assignments() {
             closed += 1;
         }
     }
-    assert!(closed >= 40, "closed {closed} of 48");
+    assert_eq!(closed, 48);
 }
 
 #[test]
@@ -152,7 +152,32 @@ fn a_partial_cover_cannot_charge_for_totals_it_has_not_excluded() {
             pick: vec![0; model.bins.len()],
             accept: |_: &[u32]| {},
         };
-        let lower = search.solve(&stop);
+        let lower = search.by_total(&stop);
         assert!(lower as f64 / model.scale <= expected, "budget {cutoff}");
     }
+}
+
+#[test]
+fn the_two_search_orders_agree_whenever_the_load_cover_closes() {
+    let mut matched = 0;
+    for seed in 0..48 {
+        let (p, ids, expected) = fixture(seed, 0.);
+        let model = Model::read(&p, &ids).unwrap();
+        let mut witnessed = false;
+        let mut search = Search {
+            model: &model,
+            gap: usize::MAX,
+            target: 0,
+            checked: 0,
+            pick: vec![0; model.bins.len()],
+            accept: |_: &[u32]| witnessed = true,
+        };
+        let bound = search.by_total(&|| false);
+        assert!(bound as f64 / model.scale <= expected);
+        if witnessed {
+            assert_eq!(bound as f64 / model.scale, expected);
+            matched += 1;
+        }
+    }
+    assert!(matched >= 40);
 }
