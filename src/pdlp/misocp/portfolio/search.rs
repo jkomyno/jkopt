@@ -24,9 +24,8 @@ impl Market<'_> {
 
     fn interval(
         &self,
-        ids: &[usize],
+        mut prices: impl Iterator<Item = (usize, f64)>,
         target: f64,
-        price: &[f64],
         norm2: f64,
         mass: f64,
     ) -> Option<Interval> {
@@ -44,9 +43,8 @@ impl Market<'_> {
             error,
             norm,
         };
-        ids.iter()
-            .zip(price)
-            .all(|(&j, &p)| interval.include(self, j, target, p))
+        prices
+            .all(|(j, p)| interval.include(self, j, target, p))
             .then_some(interval)
     }
 
@@ -77,7 +75,6 @@ impl Market<'_> {
             }
         }
         state.lambda = state.lambda.max(minimum);
-        let mut values = Vec::with_capacity(ids.len());
 
         for sweep in 0..sweeps {
             for &j in ids {
@@ -94,13 +91,9 @@ impl Market<'_> {
                 }
             }
 
-            values.clear();
-
             let (mut norm2, mut slope, mut curvature) = (0., 0., 0.);
 
             for &j in ids {
-                values.push(price[j]);
-
                 if state.x[j] > 0. {
                     let v = (self.ret[j] - target) / self.scale[j];
                     slope += state.x[j] * v;
@@ -108,7 +101,9 @@ impl Market<'_> {
                     norm2 += state.x[j] * price[j];
                 }
             }
-            if self.interval(ids, target, &values, norm2, motion).is_some() {
+            let prices = ids.iter().map(|&j| (j, price[j]));
+
+            if self.interval(prices, target, norm2, motion).is_some() {
                 return true;
             }
             if curvature == 0. || (sweeps <= 12 && sweep >= 4 && norm2 > 1.003) {
@@ -240,7 +235,8 @@ impl Prefix {
         }
 
         let mass = x[..n].iter().map(|v| v.abs()).sum();
-        let interval = m.interval(ids, target, &q, norm, mass)?;
+        let prices = ids.iter().copied().zip(q);
+        let interval = m.interval(prices, target, norm, mass)?;
         Some((interval, x))
     }
 }
