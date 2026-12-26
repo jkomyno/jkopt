@@ -92,7 +92,7 @@ impl Unit {
     // Dynamic programming on intervals [start,end). An interval reaching
     // the horizon can finish its minimum on time beyond the last period.
     fn plan(&self, mut cost: impl FnMut(usize, usize, bool) -> f64) -> (f64, u64) {
-        self.intervals(|i, j, initial, _| cost(i, j, initial), |_, _| {})
+        self.intervals(|i, j, initial, _| cost(i, j, initial), |_, _, _| {})
     }
 
     // Also report the cheapest continuation of each possible initial on
@@ -101,7 +101,7 @@ impl Unit {
     fn intervals(
         &self,
         mut cost: impl FnMut(usize, usize, bool, f64) -> f64,
-        mut first: impl FnMut(usize, f64),
+        mut first: impl FnMut(usize, f64, u64),
     ) -> (f64, u64) {
         let h = self.cells.len();
         let mut suffix = vec![(0_f64, 0_u64); h + 1];
@@ -121,7 +121,7 @@ impl Unit {
                 let v = (cost(i, end, false, suffix[i].0 - tail) + tail).next_down();
 
                 if i == 0 {
-                    first(end, v);
+                    first(end, v, mask | ((1 << end) - 1));
                 }
                 if v < suffix[i].0 {
                     suffix[i] = (v, mask | ((1 << end) - (1 << i)));
@@ -129,7 +129,8 @@ impl Unit {
             }
         }
         if !self.initial {
-            first(0, suffix[self.hold.max(1)].0);
+            let (value, mask) = suffix[self.hold.max(1)];
+            first(0, value, mask);
             return suffix[self.hold];
         }
 
@@ -142,7 +143,7 @@ impl Unit {
             let (tail, mask) = suffix[h.min(end + self.down)];
             let v = (cost(0, end, true, best.0 - tail) + tail).next_down();
 
-            first(end, v);
+            first(end, v, mask | ((1 << end) - 1));
 
             if v < best.0 {
                 best = (v, mask | ((1 << end) - 1));

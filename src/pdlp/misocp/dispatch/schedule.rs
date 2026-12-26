@@ -2,6 +2,7 @@
 //! against the other online units, then rebalance with ramp limits.
 
 use super::super::lift;
+use super::prices::Demand;
 use super::{Fleet, Problem, Unit, Work};
 
 mod exchange;
@@ -416,7 +417,7 @@ impl Fleet {
                 point = Some(pt.x);
             }
         }
-        let Some(prices) = self.prices(work) else {
+        let Some(mut prices) = self.prices(work) else {
             return (point, None);
         };
         let mut bound = Some((prices.lower + p.offset()).next_down());
@@ -472,7 +473,7 @@ impl Fleet {
                 }
 
                 let lower = self
-                    .reprice(prices.center.clone(), prices.step, work)
+                    .reprice(&mut prices.center, prices.step, Demand::Relaxed, work)
                     .map_or(lower, |b| lower.max(b));
                 bound = Some((lower + p.offset()).next_down());
             }
@@ -570,6 +571,15 @@ impl Fleet {
 
                 best = plan;
             }
+        }
+
+        // Preserve the checked point and earlier bounds if this more
+        // expensive refinement runs out of time.
+        if bound.is_some_and(|b| value - b > tol * value.abs().max(1.))
+            && let Some(lower) =
+                self.reprice(&mut prices.center, prices.step, Demand::InitialCover, work)
+        {
+            bound = bound.map(|b| b.max((lower + p.offset()).next_down()));
         }
 
         (point, bound)

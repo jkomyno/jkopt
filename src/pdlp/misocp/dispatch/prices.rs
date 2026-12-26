@@ -11,8 +11,14 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Envelope,
-    Ramps,
+    Ramps(Demand),
     Bound,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Demand {
+    Relaxed,
+    InitialCover,
 }
 
 struct Plane {
@@ -177,14 +183,14 @@ impl Unit {
     }
 
     fn price(&self, prices: &[f64], mode: Mode) -> (f64, u64) {
-        self.price_intervals(prices, mode, |_, _| {})
+        self.price_intervals(prices, mode, |_, _, _| {})
     }
 
     fn price_intervals(
         &self,
         prices: &[f64],
         mode: Mode,
-        first: impl FnMut(usize, f64),
+        first: impl FnMut(usize, f64, u64),
     ) -> (f64, u64) {
         let h = prices.len();
 
@@ -238,7 +244,7 @@ impl Unit {
                 if mode != Mode::Envelope {
                     bounds.push((lo, hi));
                 }
-                if mode == Mode::Ramps {
+                if matches!(mode, Mode::Ramps(_)) {
                     let q = w * self.range;
                     ramp |= t > start && (q - prev > self.rise || prev - q > self.fall);
                     prev = q;
@@ -257,7 +263,12 @@ impl Unit {
             // final lower bound always prices every interval independently.
             let fee = if initial { 0. } else { self.fee };
 
-            if bounds.len() > 1 && (mode == Mode::Bound || (ramp && value + fee < cutoff)) {
+            // Covering the first load can require a locally losing interval.
+            let first = start == 0 && mode == Mode::Ramps(Demand::InitialCover);
+
+            if bounds.len() > 1
+                && (mode == Mode::Bound || (ramp && (first || value + fee < cutoff)))
+            {
                 value = value.max(self.ramp_bound(&prices[start..end], &bounds));
             }
             if initial {
@@ -273,7 +284,12 @@ impl Unit {
     // Price proposals use the output at the shifted marginal prices.
     // The returned cost and load mismatch affect the next proposal only.
     fn response(&self, prices: &[f64], mismatch: &mut [f64]) -> f64 {
-        let (cost, mask) = self.price(prices, Mode::Ramps);
+        let (cost, mask) = self.price(prices, Mode::Ramps(Demand::Relaxed));
+        self.mismatch(prices, mask, mismatch);
+        cost
+    }
+
+    fn mismatch(&self, prices: &[f64], mask: u64, mismatch: &mut [f64]) {
         let cap = self.envelope(mask);
         let mut bounds = Vec::new();
         let mut t = 0;
@@ -302,8 +318,6 @@ impl Unit {
                 mismatch[start + i] -= self.low + (w * self.range).clamp(lo, hi);
             }
         }
-
-        cost
     }
 
     // Estimate a price for running at the initial maximum. With a
@@ -444,17 +458,22 @@ impl Fleet {
     // responses. Reserve one pass to verify the best price vector.
     pub(super) fn reprice(
         &self,
-        mut center: Vec<f64>,
+        center: &mut [f64],
         step: f64,
+        demand: Demand,
         work: &mut Work<'_>,
     ) -> Option<f64> {
-        let passes = (work.limit - work.nodes).saturating_sub(1).min(64);
+        let limit = match demand {
+            Demand::Relaxed => 64,
+            Demand::InitialCover => 32,
+        };
+        let passes = (work.limit - work.nodes).saturating_sub(1).min(limit);
 
         if passes == 0 {
             return None;
         }
 
-        let mut trial = center.clone();
+        let mut trial = center.to_vec();
         let mut best = f64::NEG_INFINITY;
         let mut planes = Vec::new();
 
@@ -463,32 +482,45 @@ impl Fleet {
                 return None;
             }
 
-            let mut value = dot(&trial, &self.demand);
             let mut slope = self.demand.clone();
+            let value = match demand {
+                Demand::Relaxed => {
+                    let mut value = dot(&trial, &self.demand);
+                    for unit in &self.units {
+                        if (work.stop)() {
+                            return None;
+                        }
 
-            for unit in &self.units {
-                if (work.stop)() {
-                    return None;
+                        value += unit.response(&trial, &mut slope);
+                    }
+
+                    value
                 }
+                Demand::InitialCover => self.cover_cost(&trial, work, Some(&mut slope))?,
+            };
 
-                value += unit.response(&trial, &mut slope);
-            }
             if !value.is_finite() {
                 return None;
             }
             if value > best {
                 best = value;
-                center.clone_from(&trial);
+                center.copy_from_slice(&trial);
             }
             planes.push(Plane {
                 intercept: value - dot(&slope, &trial),
                 slope,
                 weight: f64::from(planes.is_empty()),
             });
-            trial = next(&mut planes, &center, step);
+            trial = next(&mut planes, center, step);
         }
 
-        self.initial_bound(center, work)
+        if demand == Demand::Relaxed {
+            self.adjust_startup(center);
+        }
+        if !work.take() {
+            return None;
+        }
+        self.cover(center, work)
     }
 
     // Relaxing the first balance can ask for very high startup prices.
@@ -500,6 +532,11 @@ impl Fleet {
             return None;
         }
 
+        self.adjust_startup(&mut prices);
+        self.cover(&prices, work)
+    }
+
+    fn adjust_startup(&self, prices: &mut [f64]) {
         // With only startups, each unit supplies its full initial capacity.
         // A negative price penalizes excess capacity in the relaxed cover.
         let startup_price = prices[0].min(0.);
@@ -507,12 +544,34 @@ impl Fleet {
             .units
             .iter()
             .filter(|g| g.initial)
-            .map(|g| g.initial_price(&prices))
+            .map(|g| g.initial_price(prices))
             .fold(startup_price, f64::max);
-        self.cover(&prices, work)
     }
 
     fn cover(&self, prices: &[f64], work: &Work<'_>) -> Option<f64> {
+        self.cover_cost(prices, work, None)
+    }
+
+    // Only proposals trace the selected schedules to estimate a supply
+    // mismatch. The checked bound reprices all intervals without cutoffs.
+    fn cover_cost(
+        &self,
+        prices: &[f64],
+        work: &Work<'_>,
+        mismatch: Option<&mut [f64]>,
+    ) -> Option<f64> {
+        struct State {
+            capacity: f64,
+            cost: f64,
+            parent: usize,
+            mask: u64,
+        }
+
+        let mode = if mismatch.is_some() {
+            Mode::Ramps(Demand::InitialCover)
+        } else {
+            Mode::Bound
+        };
         let h = prices.len();
 
         let mut remaining = vec![0.; self.units.len() + 1];
@@ -532,7 +591,13 @@ impl Fleet {
             .zip(prices)
             .fold(0., |s, (d, p)| d.mul_add(*p, s).next_down());
 
-        let mut states = vec![(0_f64, base)];
+        let mut states = vec![State {
+            capacity: 0.,
+            cost: base,
+            parent: 0,
+            mask: 0,
+        }];
+        let mut links = Vec::new();
         let mut offers = Vec::new();
         let mut next = Vec::new();
 
@@ -542,15 +607,15 @@ impl Fleet {
             }
 
             offers.clear();
-            unit.price_intervals(prices, Mode::Bound, |end, cost| {
+            unit.price_intervals(prices, mode, |end, cost, mask| {
                 let cap = unit.initial_capacity(end);
 
-                if offers.iter().any(|&(c, v)| c >= cap && v <= cost) {
+                if offers.iter().any(|&(c, v, _)| c >= cap && v <= cost) {
                     return;
                 }
 
-                offers.retain(|&(c, v)| c > cap || v < cost);
-                offers.push((cap, cost));
+                offers.retain(|&(c, v, _)| c > cap || v < cost);
+                offers.push((cap, cost, mask));
             });
 
             // A large frontier can grow exponentially. Abandon the
@@ -561,26 +626,35 @@ impl Fleet {
 
             next.clear();
 
-            for &(capacity, cost) in &offers {
-                for &(s, v) in &states {
-                    let total = (s + capacity).next_up();
+            for &(capacity, cost, mask) in &offers {
+                for state in &states {
+                    let total = (state.capacity + capacity).next_up();
 
                     if (total + remaining[i + 1]).next_up() < self.demand[0] {
                         break;
                     }
-                    next.push((total, (v + cost).next_down()));
+                    next.push(State {
+                        capacity: total,
+                        cost: (state.cost + cost).next_down(),
+                        parent: state.parent,
+                        mask,
+                    });
                 }
             }
 
             // Keep a cheaper state only when it sacrifices capacity.
             // Every feasible prefix still has a representative with
             // at least its capacity and at most its reduced cost.
-            next.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+            next.sort_unstable_by(|a, b| {
+                b.capacity
+                    .total_cmp(&a.capacity)
+                    .then(a.cost.total_cmp(&b.cost))
+            });
             let mut best = f64::INFINITY;
 
-            next.retain(|&(_, v)| {
-                if v < best {
-                    best = v;
+            next.retain(|state| {
+                if state.cost < best {
+                    best = state.cost;
                     true
                 } else {
                     false
@@ -590,18 +664,35 @@ impl Fleet {
             if next.is_empty() {
                 return None;
             }
+            if mismatch.is_some() {
+                for state in &mut next {
+                    links.push((state.parent, state.mask));
+                    state.parent = links.len() - 1;
+                }
+            }
+
             std::mem::swap(&mut states, &mut next);
         }
 
-        let lower = states.last()?.1;
-        lower.is_finite().then_some(lower)
+        let best = states.last()?;
+
+        if let Some(slope) = mismatch {
+            let mut link = best.parent;
+            for unit in self.units.iter().rev() {
+                let (parent, mask) = links[link];
+                unit.mismatch(prices, mask, slope);
+                link = parent;
+            }
+        }
+
+        best.cost.is_finite().then_some(best.cost)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::{Fleet, Unit, Work, generator};
-    use super::Mode;
+    use super::{Demand, Mode};
 
     #[test]
     fn two_period_ramp_tightens_the_price_bound_in_both_directions() {
@@ -671,7 +762,7 @@ mod tests {
     #[test]
     fn ramp_proposals_use_the_shifted_supply_and_reserve_a_bound_pass() {
         let g = generator(2, true, 2);
-        let prices = vec![1., 6.];
+        let mut prices = vec![1., 6.];
         let mut load = vec![3., 4.];
         let value = g.response(&prices, &mut load);
 
@@ -688,10 +779,16 @@ mod tests {
             stop: &|| false,
         };
 
-        assert!(fleet.reprice(prices.clone(), 1., &mut work).is_none());
+        assert!(
+            fleet
+                .reprice(&mut prices, 1., Demand::Relaxed, &mut work)
+                .is_none()
+        );
         assert_eq!(work.nodes, 0);
         work.limit = 2;
-        let lower = fleet.reprice(prices, 1., &mut work).unwrap();
+        let lower = fleet
+            .reprice(&mut prices, 1., Demand::Relaxed, &mut work)
+            .unwrap();
         assert!(lower <= 17.5, "{lower}");
         assert_eq!(work.nodes, 2);
     }
@@ -718,6 +815,29 @@ mod tests {
         assert!(fleet.initial_bound(vec![0.; 2], &mut work).is_some());
         assert!(fleet.initial_bound(vec![0.; 2], &mut work).is_none());
         assert_eq!(work.nodes, 1);
+    }
+
+    #[test]
+    fn forced_start_prices_include_the_following_load() {
+        let fleet = Fleet {
+            units: vec![generator(2, false, 0), generator(2, false, 0)],
+            demand: vec![2., 4.],
+        };
+        let mut work = Work {
+            limit: 33,
+            nodes: 0,
+            stop: &|| false,
+        };
+
+        // Both must start at one. With two more units of demand in
+        // the next period each rises by one, adding 2 * (1 + 1/2).
+        let mut prices = [0.; 2];
+        assert!(fleet.cover(&prices, &work).unwrap() <= 16.);
+        let lower = fleet
+            .reprice(&mut prices, 1., Demand::InitialCover, &mut work)
+            .unwrap();
+        assert!((18.9999999999..=19.).contains(&lower), "{lower}");
+        assert_eq!(work.nodes, 33);
     }
 
     #[test]
