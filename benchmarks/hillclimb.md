@@ -3323,3 +3323,106 @@ inputs at ten seconds and with linear relaxations at 30 seconds.
 mise exec -- python3 scripts/prove_renewals.py
 mise exec -- python3 scripts/test_prove_renewals.py
 ```
+
+### When the first renewal plan arrives
+
+The one-second [comparison](results/climb/renewal-search.tsv)
+uses the original MPS order, its reverse and permutations 827601
+through 827603 of both axes. Each order has five alternating pairs
+on one thread at `1e-8` with release `direct,threads` workers.
+Both public inputs guided development. `combined` starts at
+`1c9a633` and ends with all four renewal changes on `1534beb`.
+Missing points stay missing in the first-point medians.
+
+| Input | Feasible by one second | Proved by one second | Median first point, ms | Final solve, ms, median [range] |
+| --- | ---: | ---: | ---: | ---: |
+| `neos-2657525-crna` | 10 → 25 | 0 → 25 | 3.712 → 0.697 | 5.365 [4.928, 6.533] |
+| `neos-2652786-brda` | 20 → 25 | 0 → 25 | 2.872 → 0.462 | 1.769 [1.612, 2.029] |
+
+All 50 baseline calls reached the time limit. Every comparable
+cost improved. A point arrived later in five `brda` pairs.
+At 40 ms (`short`), coverage rose from 25 to 50 points and from
+zero to 50 proofs. Every exported point had zero violation when
+checked on the original rows using exact binary64 values.
+
+The individual rows below compare consecutive changes. Each cell
+reports median solve time across 25 calls, in milliseconds.
+
+| Series | Change | `crna` | `brda` |
+| --- | --- | ---: | ---: |
+| `initial` | Track stocks by class and age, discard dominated histories | limit → 20.013 | limit → 3.690 |
+| `cached` | Reuse the highest remaining budget for the same retained units | 19.579 → 8.486 | 3.533 → 2.989 |
+| `lazy` | Allocate the index for reachable inventories 32 entries at a time | 7.661 → 4.412 | 2.760 → 1.374 |
+| `reserve` | Complete a small set of promising plans before finishing the proof | 4.453 → 5.010 | 1.396 → 1.656 |
+
+Caching raised median peak memory from 5.22 to 6.02 MiB on
+`crna` and 5.12 to 5.52 MiB on `brda`. Allocating on demand
+won all 50 time pairs and lowered both memory medians. A dense
+index needed about 58 MiB in a pilot. The last change buys an
+earlier point at a cost of 12.4% and 18.2% more solve time in
+the median pair. Median first point time fell from 4.318 to
+0.667 ms and from 1.254 to 0.438 ms respectively.
+
+When a period has at least 32 surviving inventories, the solver
+tries finishing the plan once using at most 16 parents per
+period. It ranks parents by cost so far, breaking ties by resale
+value. Only a completion that passes the original constraints
+counts. The full search resumes at the same period and uses only
+complete levels to raise the lower bound. Keeping the original
+quarter-budget limit (`early5`) lost all 18 previous `brda` proofs
+at 5 ms. Allowing three quarters after validation gave these
+separate repeats on the same models.
+
+| Solver limit | Valid points before → after | Verified optima before → after |
+| ---: | ---: | ---: |
+| 5 ms | 11 → 50 | 6 → 25 |
+| 10 ms | 25 → 50 | 25 → 50 |
+| 20 ms | 49 → 50 | 48 → 50 |
+| 40 ms | 50 → 50 | 50 → 50 |
+
+### Renewals on fresh demand and price sequences
+
+[Generated trials](results/climb/renewal-generated.tsv) use an
+[exhaustive reference](../scripts/check_renewals.py) that merges
+only identical inventories. The unseen split reserves 32 seeds
+per family starting at 972300, 972400 and 972500 respectively.
+Each seed has three orders and five rounds at each node limit.
+Each build returned 1,440 feasible points at each limit, with no
+timeouts, late answers or violations.
+
+| Family | One-node proofs | Cheaper one-node points | Nodes at 100,000 | Median full solve, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Small | 5 → 480 | 445 | 152,965 → 0 | 2.644 → 0.132 |
+| Longer | 10 → 480 | 455 | 499,005 → 0 | 19.531 → 0.162 |
+| Capped | 5 → 480 | 270 | 84,240 → 0 | 2.594 → 0.169 |
+
+The remaining one-node costs tied. At 100,000 nodes, both builds
+proved all 1,440 costs. The new build found the first point and
+finished solving earlier in all 1,440 pairs. Some process times
+rose. For example, 30 of the 480 capped one-node processes took
+longer, including startup and export.
+
+`train22` compares the pre-renewal worker (`1097f23` with the
+proportional-assignment changes) with `5150cc4`. `train51` adds
+`c09f846`. Each used seeds 971501 to 971512 and one round.
+`train180` rotates the two renewal workers with `9461094`.
+`train181` and `train182` compare that third worker with `early`
+and `reserve` (`a29a3e3`), respectively. `unseen` compares the
+pre-renewal worker with `reserve`. The last four series use five
+rounds. Build indices start at zero. For identical answers the
+last six columns group measurements in corresponding round order,
+retaining 14,184 calls.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_miplib.py "$after" \
+  --baseline "$before" --manifest benchmarks/miplib.tsv \
+  --names neos-2657525-crna --seconds 1 --rounds 5 \
+  --search-stats --baseline-stats --exact-points
+mise exec -- uv run --no-project scripts/check_renewals.py "$before" "$after" \
+  --suite small --seed 972300 --count 32 --rounds 5 \
+  --nodes 1 100000 --orders original reverse 811299
+```
+
+Repeat with `benchmarks/transfer.tsv` for `neos-2652786-brda`.
+Set `--row-order` and `--column-order` to the same value to
+repeat each permutation.

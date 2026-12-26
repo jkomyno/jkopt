@@ -200,7 +200,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   gained five points on `timtab2` in five one-second trials, up from zero.
   All 30 fresh schedule pairs found points on both builds, with median
   first point time down from 37.50 to 6.42 ms. On development seed 829
-  it rose from 42.9 to 72.4 ms. Test other mixed families.
+  it rose from 42.9 to 72.4 ms. On two [equipment renewal models](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives),
+  one-second coverage rose from 30 to 50 points with 50 proofs.
+  Five comparable points arrived later. On 96 fresh renewal models
+  the first node proved 1,440 of 1,440 costs, up from 20 across
+  three orders and five rounds. Test other mixed families.
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
