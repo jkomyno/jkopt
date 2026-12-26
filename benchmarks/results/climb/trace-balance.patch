@@ -1,0 +1,31 @@
+--- a/src/pdlp/misocp/dispatch/prices/capacity/balance.rs
++++ b/src/pdlp/misocp/dispatch/prices/capacity/balance.rs
+@@ -11,0 +12,12 @@
++        use std::io::Write;
++        let mut out = std::io::BufWriter::new(std::io::stderr().lock());
++        write!(
++            out,
++            "unit {mask} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {}",
++            self.range, self.low, self.fixed, self.linear, self.square, self.rise, self.fall,
++            self.fee, u8::from(self.initial)
++        ).unwrap();
++        for change in steps {
++            write!(out, " {change:?}").unwrap();
++        }
++        writeln!(out).unwrap();
+@@ -50,0 +63,4 @@
++            let interval = self.interval_cost(prices, super::Mode::Bound)(
++                start, hour, initial, f64::INFINITY,
++            );
++            writeln!(out, "run {start} {hour} {} {interval:?}", u8::from(ramp)).unwrap();
+@@ -70,0 +87,10 @@
++                let left = if ramp { shifts[j] } else { 0. };
++                let right = if ramp { shifts[j + 1] } else { 0. };
++                write!(
++                    out, "t {} {:?} {:?} {:?} {left:?} {right:?} {price:?} {base:?}",
++                    start + j, b.0, b.1, local[j]
++                ).unwrap();
++                for delta in &costs[first..first + STEPS] {
++                    write!(out, " {delta:?}").unwrap();
++                }
++                writeln!(out).unwrap();

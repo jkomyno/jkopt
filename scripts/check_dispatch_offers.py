@@ -160,7 +160,7 @@ def replay(stream):
     }
 
 
-def run(binary, name, order):
+def run(binary, name, order, checker=replay):
     import compare_misocp as mixed
 
     case = next(c for c in mixed.cases() if c["name"] == name)
@@ -192,7 +192,7 @@ def run(binary, name, order):
     ):
         raise ValueError(f"{name} {order} failed point check with {result.status}")
     trace.seek(0)
-    counts = replay(trace)
+    counts = checker(trace)
     return dict(
         case=name,
         order=order,
@@ -207,18 +207,28 @@ def run(binary, name, order):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="misocp with trace-offers.patch or trace-conditional.patch")
+    parser.add_argument(
+        "binary", type=Path, help="misocp with the matching diagnostic patch"
+    )
     parser.add_argument("--case", action="append")
     parser.add_argument("--order", action="append", help="original, reverse or seed")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--balance", action="store_true", help="check the hourly price corrections"
+    )
+    mode.add_argument(
         "--conditional", action="store_true", help="require a bound per capacity"
     )
     args = parser.parse_args()
+    checker = replay
+    if args.balance:
+        from check_dispatch_balance import replay as checker
+
     writer = None
     total = 0
     for name in args.case or (f"50_0_{i}_w" for i in range(1, 6)):
         for order in args.order or ["original"]:
-            row = run(args.binary.resolve(), name, order)
+            row = run(args.binary.resolve(), name, order, checker)
             if args.conditional and row["offers"] != row["conditional"]:
                 parser.error("build the diagnostic worker with trace-conditional.patch")
             if writer is None:
@@ -228,7 +238,7 @@ def main():
                 writer.writeheader()
             writer.writerow(row)
             sys.stdout.flush()
-            total += row["limits"]
+            total += row["shifted" if args.balance else "limits"]
     if not total:
         parser.error("no per-generator limits checked, include an overflowing model")
 

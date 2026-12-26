@@ -3870,3 +3870,34 @@ mise exec -- uv run --no-project scripts/compare_misocp.py \
 Use the default-feature release `misocp` benchmark. The first
 comparison starts at `328e086`. Repeat with the case, column
 order, time and node limits recorded for each series.
+
+### Independent checks of hourly prices
+
+[These eight diagnostics](results/climb/commitment-balance-trace.tsv)
+use `f6537ca` with a separate trace for the bound. The replay
+independently minimizes each quadratic over its output interval.
+It uses exact fractions for the binary64 coefficients, the
+rounded cone coefficient and the outward ramp limits. It checks
+the entire active mask, matching ramp endpoints, the interval
+fee and each trial change against the same starting tangent.
+
+All 12,053 masks, 26,020 runs and 206,532 active hours passed.
+Of those runs 3,522 used ramp adjustments. The smallest margin
+was 1.78e-14 on an interval and 1.33e-15 across 1,239,192 shifted
+hourly bounds. A unit test increases a cost by one binary64 step
+and checks that the replay rejects it. A separate two-order Rust
+fixture (`bb87966`) prices a schedule costing 11.625. Adding a gain
+to the inherited bound again fails that fixture.
+
+Use the current scripts with a clean checkout of `f6537ca`.
+The patch writes to standard error. These diagnostic calls use
+30 s and 100,000 nodes with tracing enabled. Their elapsed times
+do not enter the one-second comparisons.
+
+```sh
+git apply --unidiff-zero "$results/trace-balance.patch"
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumented" \
+  --balance --case 100_0_5_w --case 100_0_3_w --case 50_0_4_w --case 50_0_2_w \
+  --case 50_0_3_w --case 50_0_5_w --case 100_0_1_w --case 50_0_1_w
+```
