@@ -241,12 +241,6 @@ struct Embedding {
     row_upper: Vec<f64>,
 }
 
-/// Scratch vectors of one step.
-struct Work {
-    ax: Vec<f64>,
-    aty: Vec<f64>,
-}
-
 impl Embedding {
     fn new(
         a: Csr<f64>,
@@ -265,10 +259,11 @@ impl Embedding {
         }
     }
 
-    fn work(&self) -> Work {
-        Work {
-            ax: vec![0.0; self.a.nrows()],
+    fn work(&self) -> Products {
+        Products {
+            activity: vec![0.0; self.a.nrows()],
             aty: vec![0.0; self.a.ncols()],
+            ..Products::default()
         }
     }
 
@@ -315,7 +310,7 @@ impl Embedding {
         z: &Homogeneous,
         steps: Steps,
         histories: &mut [History; 2],
-        work: &mut Work,
+        work: &mut Products,
         out: &mut Homogeneous,
     ) -> u32 {
         let Steps {
@@ -324,10 +319,10 @@ impl Embedding {
             homogeneous: mu,
         } = steps;
 
-        self.a.mul_vec(&z.x, &mut work.ax);
+        self.a.mul_vec(&z.x, &mut work.activity);
 
         // ỹ = y − σAx, written to out.y, and α̃ = α − στ.
-        for ((out, y), ax) in out.y.iter_mut().zip(&z.y).zip(&work.ax) {
+        for ((out, y), ax) in out.y.iter_mut().zip(&z.y).zip(&work.activity) {
             *out = y - sigma * ax;
         }
 
@@ -351,13 +346,12 @@ impl Embedding {
         out.alpha = alpha_tilde + s;
 
         // x̃ = x + ηAᵀ(2y⁺ − y), written to out.x, and τ̃ = τ + μ(2α⁺ − α).
-        for ((reflected, next), y) in work.ax.iter_mut().zip(&out.y).zip(&z.y) {
+        for ((reflected, next), y) in work.activity.iter_mut().zip(&out.y).zip(&z.y) {
             *reflected = 2.0 * next - y;
         }
-        let (ax, aty) = (&work.ax[..self.a.nrows()], &mut work.aty);
-        self.at.mul_vec(ax, aty);
+        self.at.mul_vec(&work.activity, &mut work.aty);
 
-        for ((out, x), aty) in out.x.iter_mut().zip(&z.x).zip(aty.iter()) {
+        for ((out, x), aty) in out.x.iter_mut().zip(&z.x).zip(&work.aty) {
             *out = x + eta * aty;
         }
 
@@ -388,14 +382,14 @@ impl Embedding {
         z: &Homogeneous,
         image: &Homogeneous,
         steps: Steps,
-        work: &mut Work,
+        work: &mut Products,
     ) -> f64 {
         let dx: Vec<f64> = image.x.iter().zip(&z.x).map(|(a, b)| a - b).collect();
         let dy: Vec<f64> = image.y.iter().zip(&z.y).map(|(a, b)| a - b).collect();
         let (dtau, dalpha) = (image.tau - z.tau, image.alpha - z.alpha);
 
-        self.a.mul_vec(&dx, &mut work.ax);
-        let cross: f64 = dy.iter().zip(&work.ax).map(|(a, b)| a * b).sum();
+        self.a.mul_vec(&dx, &mut work.activity);
+        let cross: f64 = dy.iter().zip(&work.activity).map(|(a, b)| a * b).sum();
         let squared = dx.iter().map(|v| v * v).sum::<f64>() / steps.primal
             + (dy.iter().map(|v| v * v).sum::<f64>() + dalpha * dalpha) / steps.dual
             + dtau * dtau / steps.homogeneous
@@ -1774,7 +1768,6 @@ impl Session {
         let mut measure_initial = false;
         let mut tried_basis = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
-        let mut products = Products::default();
 
         let (status, certificate) = loop {
             settings.report(iterations);
@@ -1823,15 +1816,8 @@ impl Session {
                 break (Status::NumericalError, None);
             }
 
-            let evaluation = self.evaluate(
-                problem,
-                settings,
-                &image,
-                &anchor,
-                &mut products,
-                &best,
-                start,
-            );
+            let evaluation =
+                self.evaluate(problem, settings, &image, &anchor, &mut work, &best, start);
 
             if let Some(proof) = evaluation.certificate {
                 break (proof.status(), Some(proof));
@@ -2004,9 +1990,8 @@ impl Session {
     ) -> Evaluation {
         let embedding = &self.embedding;
         let (rows, cols) = (problem.num_rows(), problem.num_vars());
-        let mut aty = vec![0.0; cols];
-        embedding.at.mul_vec(&image.y, &mut aty);
-        let kappa = embedding.relaxed_gap(image, &aty).max(0.0);
+        embedding.at.mul_vec(&image.y, &mut products.aty);
+        let kappa = embedding.relaxed_gap(image, &products.aty).max(0.0);
         let ratio = if kappa + image.tau > 0.0 {
             kappa / (kappa + image.tau)
         } else {
@@ -2052,17 +2037,15 @@ impl Session {
 
         let mut certificate = None;
 
-        let mut scaled_ax = vec![0.0; rows];
-
-        let mut scaled_aty = vec![0.0; cols];
+        let Products {
+            activity: ax, aty, ..
+        } = products;
 
         for (mut x, mut y) in rays {
-            embedding.at.mul_vec(&y, &mut scaled_aty);
-            embedding.a.mul_vec(&x, &mut scaled_ax);
+            embedding.at.mul_vec(&y, aty);
+            embedding.a.mul_vec(&x, ax);
             self.scaling.to_original(&mut x, &mut y);
-            self.scaling
-                .original_products(&mut scaled_ax, &mut scaled_aty);
-            let (ax, aty) = (&scaled_ax, &scaled_aty);
+            self.scaling.original_products(ax, aty);
 
             if candidate.is_some() || farkas_residual(problem, &y, aty) <= RAY_SCREEN {
                 certificate = certificate::farkas(problem, problem.var_bounds(), y);
