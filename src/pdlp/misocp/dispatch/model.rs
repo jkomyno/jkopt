@@ -16,6 +16,11 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
+    fn coefficient(&self, row: usize, column: usize) -> Option<f64> {
+        let (cols, a) = self.p.constraints().row(row);
+        cols.binary_search(&(column as u32)).ok().map(|k| a[k])
+    }
+
     fn has(&self, first: usize, terms: &[(usize, f64)], rhs: f64) -> bool {
         self.columns[first].iter().any(|&r| {
             let (cols, a) = self.p.constraints().row(r);
@@ -47,46 +52,54 @@ impl Rows<'_> {
         let mut charge = None;
 
         for &r in &self.columns[gate] {
-            let (cols, a) = p.constraints().row(r);
+            let (cols, _) = p.constraints().row(r);
             let rhs = p.row_bounds().upper()[r];
             let lo = p.row_bounds().lower()[r];
 
-            match (cols, a) {
-                ([i, j], [-1., 1.]) if *i as usize == gate && equality(p, r) == Some(0.) => {
-                    let k = *j as usize;
+            if !(2..=3).contains(&cols.len()) {
+                continue;
+            }
+            let mut other = cols
+                .iter()
+                .map(|&j| j as usize)
+                .filter(|&j| j != gate && Some(j) != previous);
+            let Some(k) = other.next() else {
+                continue;
+            };
 
+            if other.next().is_some() {
+                continue;
+            }
+
+            match (
+                cols.len(),
+                self.coefficient(r, gate)?,
+                self.coefficient(r, k)?,
+            ) {
+                (2, -1., 1.) if equality(p, r) == Some(0.) => {
                     if self.has(flow, &[(flow, 1.), (k, -1.)], 0.) {
                         capacity = Some(k);
                     }
                 }
-                ([i, j], [1., -1.])
-                    if previous.is_none() && *i as usize == gate && (rhs == 0. || rhs == 1.) =>
-                {
-                    start = Some((*j as usize, rhs == 1.))
+                (2, 1., -1.) if previous.is_none() && (rhs == 0. || rhs == 1.) => {
+                    start = Some((k, rhs == 1.))
                 }
-                ([i, j, k], [-1., 1., -1.])
-                    if Some(*i as usize) == previous && *j as usize == gate && rhs == 0. =>
+                (3, 1., -1.)
+                    if previous.and_then(|j| self.coefficient(r, j)) == Some(-1.) && rhs == 0. =>
                 {
-                    start = Some((*k as usize, false))
+                    start = Some((k, false))
                 }
-                ([i, j], [v, 1.])
-                    if previous.is_none()
-                        && *i as usize == gate
-                        && *v < 0.
-                        && (lo == 0. || lo == *v) =>
-                {
+                (2, v, 1.) if previous.is_none() && v < 0. && (lo == 0. || lo == v) => {
                     if charge.is_none() || lo == 0. {
-                        charge = Some((*j as usize, -v, lo));
+                        charge = Some((k, -v, lo));
                     }
                 }
-                ([i, j, k], [v, w, 1.])
-                    if Some(*i as usize) == previous
-                        && *j as usize == gate
-                        && *v > 0.
-                        && *v == -*w
+                (3, v, 1.)
+                    if v < 0.
+                        && previous.and_then(|j| self.coefficient(r, j)) == Some(-v)
                         && lo == 0. =>
                 {
-                    charge = Some((*k as usize, *v, lo))
+                    charge = Some((k, -v, lo))
                 }
                 _ => {}
             }
@@ -208,17 +221,21 @@ impl Rows<'_> {
         let (mut rise, mut fall) = (None, None);
 
         for &r in &self.columns[second.flow] {
-            let (cols, a) = p.constraints().row(r);
+            let (cols, _) = p.constraints().row(r);
 
             if p.row_bounds().upper()[r] != 0. {
                 continue;
             }
 
-            if cols.len() == 5 && cols[0] as usize == c.gate {
-                rise = Some(-a[0]);
+            if cols.len() == 5
+                && let Some(v) = self.coefficient(r, c.gate)
+            {
+                rise = Some(-v);
             }
-            if cols.len() == 4 && cols[0] as usize == second.gate {
-                fall = Some(-a[0]);
+            if cols.len() == 4
+                && let Some(v) = self.coefficient(r, second.gate)
+            {
+                fall = Some(-v);
             }
         }
         let (rise, fall) = (rise?, fall?);
@@ -226,17 +243,14 @@ impl Rows<'_> {
         let mut to = None;
 
         for &r in &self.columns[c.flow] {
-            let (cols, a) = p.constraints().row(r);
+            if p.constraints().row(r).0.len() == 3 && self.coefficient(r, c.start) == Some(-low) {
+                let gate = self.coefficient(r, c.gate);
+                let flow = self.coefficient(r, c.flow)?;
 
-            if cols
-                .iter()
-                .map(|&j| j as usize)
-                .eq([c.gate, c.start, c.flow])
-            {
-                if a == [low, -low, range] {
+                if gate == Some(low) && flow == range {
                     to = Some(p.row_bounds().upper()[r]);
                 }
-                if a == [-fall, -low, -range] {
+                if gate == Some(-fall) && flow == -range {
                     from = Some(p.row_bounds().upper()[r]);
                 }
             }
@@ -343,6 +357,8 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
     };
 
     let mut balances = Vec::new();
+    let mut next = vec![None; p.num_vars()];
+    let mut first = gate.clone();
 
     for r in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(r);
@@ -354,6 +370,23 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
         if cols.len() >= 2 && a.iter().all(|&v| v > 0.) && equality(p, r).is_some() {
             balances.push(r);
         }
+
+        // The transition gate[t] - gate[t-1] - start[t] <= 0 links
+        // periods even when neither the rows nor the columns are ordered.
+        if cols.len() == 3 && p.row_bounds().upper()[r] == 0. {
+            let mut terms = std::array::from_fn::<_, 3, _>(|i| {
+                let j = cols[i] as usize;
+                (gate[j], a[i], j)
+            });
+            terms.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+
+            if let [(false, -1., _), (true, -1., before), (true, 1., after)] = terms {
+                if next[before].replace(after).is_some_and(|j| j != after) {
+                    return None;
+                }
+                first[after] = false;
+            }
+        }
     }
 
     let h = balances.len();
@@ -362,12 +395,8 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
         return None;
     }
 
-    balances.sort_unstable_by_key(|&r| p.constraints().row(r).0[0]);
     let count = n / h;
-    let mut demand = Vec::new();
-    let mut units = Vec::new();
-
-    let mut used = vec![false; p.num_vars()];
+    let mut balance = vec![None; p.num_vars()];
 
     for &r in &balances {
         let (cols, _) = p.constraints().row(r);
@@ -376,21 +405,34 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
         if cols.len() != count * 2 || load <= 0. || !supported(load) {
             return None;
         }
-        demand.push(load);
+        for &j in cols {
+            let j = j as usize;
+            if gate[j] && balance[j].replace(r).is_some() {
+                return None;
+            }
+        }
     }
 
-    for i in 0..count {
+    let mut used = vec![false; p.num_vars()];
+    let mut units = Vec::new();
+    let mut timeline = vec![None; h];
+
+    for (i, &root) in first.iter().enumerate() {
+        if !root {
+            continue;
+        }
+        let mut current = Some(i);
         let mut cells = Vec::new();
         let mut previous = None;
         let mut size = None;
 
-        for &r in &balances {
-            let (cols, a) = p.constraints().row(r);
-            let j = cols[i] as usize;
+        for period in &mut timeline {
+            let j = current?;
+            let r = balance[j]?;
             let (flow, epi) = parts[j]?;
-            let level = (a[i], a[i + count]);
+            let level = (rows.coefficient(r, j)?, rows.coefficient(r, flow)?);
 
-            if flow != cols[i + count] as usize || size.is_some_and(|s| s != level) {
+            if period.replace(r).is_some_and(|row| row != r) || size.is_some_and(|s| s != level) {
                 return None;
             }
             size = Some(level);
@@ -405,11 +447,23 @@ pub(super) fn detect(p: &Problem, ints: &[usize]) -> Option<Fleet> {
             }
             cells.push(cell);
             previous = Some(j);
+            current = next[j];
+        }
+        if current.is_some() {
+            return None;
         }
 
         let (low, range) = size?;
         units.push(rows.unit(cells, low, range)?);
     }
+
+    if units.len() != count {
+        return None;
+    }
+    let demand = timeline
+        .into_iter()
+        .map(|r| equality(p, r?))
+        .collect::<Option<_>>()?;
 
     Some(Fleet { units, demand })
 }

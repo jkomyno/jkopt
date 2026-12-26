@@ -1,6 +1,6 @@
 use super::{
-    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, settings,
-    solve_misocp,
+    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, column_layouts,
+    settings, solve_misocp,
 };
 
 fn grid(first_load: f64, omit_transition: bool) -> Problem {
@@ -140,36 +140,38 @@ fn enumerate(limits: [(i32, i32); 2]) -> f64 {
 }
 
 #[test]
-fn varying_ramps_match_enumeration() {
-    for limits in [[(1, 1), (3, 3)], [(3, 3), (1, 1)]] {
+fn varying_ramps_match_enumeration_after_column_permutations() {
+    for limits in [[(1, 1), (3, 3)], [(3, 3), (1, 1)], [(1, 2), (3, 2)]] {
         let optimum = enumerate(limits);
         let p = with_ramps(1., false, limits);
-        let ids = (0..8).collect::<Vec<_>>();
-        let options = Settings {
-            iteration_limit: 80,
-            ..settings()
-        };
-        let s = solve_misocp(&p, &ids, options, 80, MisocpMethod::Auto).unwrap();
-        assert!(
-            matches!(s.status, MilpStatus::Optimal | MilpStatus::NodeLimit),
-            "{limits:?} {s:?}"
-        );
-        let point = s.incumbent.as_ref().unwrap();
-        assert!(point.violation < 1e-8, "{limits:?} {s:?}");
-        assert!(
-            (point.objective - optimum).abs() < 1e-8,
-            "{limits:?} {s:?} vs {optimum}"
-        );
-        assert!((p.objective_value(&point.x) - optimum).abs() < 1e-8);
-        let bound = s.best_bound.unwrap();
-        assert!(
-            bound <= optimum + 1e-10 && bound > 0.95 * optimum,
-            "{limits:?} {s:?}"
-        );
-        if s.status == MilpStatus::Optimal {
-            assert!((bound - optimum).abs() <= settings().tolerance * optimum);
+
+        for (p, ids) in column_layouts(p, 0..8) {
+            let options = Settings {
+                iteration_limit: 80,
+                ..settings()
+            };
+            let s = solve_misocp(&p, &ids, options, 80, MisocpMethod::Auto).unwrap();
+            assert!(
+                matches!(s.status, MilpStatus::Optimal | MilpStatus::NodeLimit),
+                "{limits:?} {s:?}"
+            );
+            let point = s.incumbent.as_ref().unwrap();
+            assert!(point.violation < 1e-8, "{limits:?} {s:?}");
+            assert!(
+                (point.objective - optimum).abs() < 1e-8,
+                "{limits:?} {s:?} vs {optimum}"
+            );
+            assert!((p.objective_value(&point.x) - optimum).abs() < 1e-8);
+            let bound = s.best_bound.unwrap();
+            assert!(
+                bound <= optimum + 1e-10 && bound > 0.95 * optimum,
+                "{limits:?} {s:?}"
+            );
+            if s.status == MilpStatus::Optimal {
+                assert!((bound - optimum).abs() <= settings().tolerance * optimum);
+            }
+            assert_eq!(s.cuts, 0);
         }
-        assert_eq!(s.cuts, 0);
     }
 }
 
@@ -244,20 +246,21 @@ fn interrupted_commitment_keeps_the_price_bound_and_counts_work() {
 
 #[test]
 fn incomplete_transition_rows_disable_commitment_pricing() {
-    let ids: Vec<_> = (0..8).collect();
-    let s = solve_misocp(
-        &grid(2., true),
-        &ids,
-        Settings {
-            iteration_limit: 1,
-            ..settings()
-        },
-        100,
-        MisocpMethod::Auto,
-    )
-    .unwrap();
-    assert_ne!(s.status, MilpStatus::Optimal, "{s:?}");
-    assert!(s.best_bound.is_none(), "{s:?}");
+    for (p, ids) in column_layouts(grid(2., true), 0..8) {
+        let s = solve_misocp(
+            &p,
+            &ids,
+            Settings {
+                iteration_limit: 1,
+                ..settings()
+            },
+            100,
+            MisocpMethod::Auto,
+        )
+        .unwrap();
+        assert_ne!(s.status, MilpStatus::Optimal, "{s:?}");
+        assert!(s.best_bound.is_none(), "{s:?}");
+    }
 }
 
 #[test]
