@@ -1109,6 +1109,70 @@ fn half_anchor(
     correct_anchor(problem, &mut phase, &result.x, &trial, start, iterations)
 }
 
+// Phase I can spend its budget on the boundary of the box. Seek a
+// first-order feasible point and a small joint correction instead.
+fn interior_anchor(
+    problem: &Problem,
+    phase: &Problem,
+    direction: &[f64],
+    budget: &Settings,
+    start: Instant,
+    spent: &mut (u64, u32),
+) -> Option<Certificate> {
+    // Positive integer sums lie on every binary grid. Start near the
+    // interior so rounding those sums can leave slack on other rows.
+    let rows = problem.row_bounds();
+    let mut sums = false;
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && budget.expired(start) {
+            return None;
+        }
+        let rhs = rows.lower()[i];
+
+        if rhs == rows.upper()[i] {
+            if rhs <= 0.
+                || rhs.fract() != 0.
+                || problem.constraints().row(i).1.iter().any(|&v| v != 1.)
+            {
+                return None;
+            }
+            sums = true;
+        }
+    }
+    if !sums || spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
+    let mut trial = budget.clone();
+    trial.tolerance = 1e-8;
+    // Keep restart epochs local to the new first-order solve.
+    trial.iteration_limit = trial.iteration_limit.saturating_sub(spent.0).min(8192);
+    trial.control = budget.control.as_ref().map(super::Control::nested);
+    let mut solver = super::block_on(super::Pdhg::new(phase, &trial, vec![])).ok()?;
+    let result = super::block_on(solver.solve(phase, &trial, &mut Point::zero(phase), start, 0));
+    drop(solver);
+    spent.0 += result.iterations;
+    spent.1 = spent.1.saturating_add(result.restarts);
+    budget.report(spent.0);
+
+    if result.status != Status::Optimal || budget.expired(start) {
+        return None;
+    }
+    // About one hundred times the requested residual on a unit sum.
+    // The correction LP permits one grid unit per coordinate.
+    let grid = (1u64 << 20) as f64;
+    let point = grid_point(
+        problem,
+        &mut phase.clone(),
+        &result.x,
+        grid,
+        budget,
+        start,
+        &mut spent.0,
+    )?;
+    certificate::integer::on_grid(problem, &point, grid, direction, || budget.expired(start))
+}
+
 fn recover_anchor(
     problem: &Problem,
     settings: &Settings,
@@ -1142,6 +1206,15 @@ fn recover_anchor(
 
     let mut phase = problem.clone();
     phase.set_objective(vec![0.; problem.num_vars()]).ok()?;
+
+    if problem.num_rows() >= 1024
+        && let Some(proof) = interior_anchor(problem, &phase, &direction, &budget, start, spent)
+    {
+        return Some(proof);
+    }
+    if spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
     let mut simplex = super::simplex::Simplex::new(&phase).ok()?;
     let result = simplex.solve_after(&phase, &budget, start, spent.0);
     spent.0 = result.iterations;
@@ -1252,12 +1325,13 @@ const GRID: f64 = (1u64 << 32) as f64;
 // Rounding one variable may break several equalities. Center the
 // zero-cost LP at a rounded point p and solve for all corrections d
 // together, in grid units. Each finite row side b becomes
-// GRID * (b - A p). Keep the low bits of this subtraction.
+// grid * (b - A p). Keep the low bits of this subtraction.
 // Neither infeasibility nor optimality of the auxiliary LP is a proof.
-fn correct_anchor(
+fn grid_point(
     problem: &Problem,
     phase: &mut Problem,
     x: &[f64],
+    grid: f64,
     budget: &Settings,
     start: Instant,
     iterations: &mut u64,
@@ -1272,7 +1346,7 @@ fn correct_anchor(
     let mut point: Vec<_> = x
         .iter()
         .enumerate()
-        .map(|(j, &v)| ((v * GRID).round() / GRID).clamp(vars.lower()[j], vars.upper()[j]))
+        .map(|(j, &v)| ((v * grid).round() / grid).clamp(vars.lower()[j], vars.upper()[j]))
         .collect();
 
     if point.iter().any(|v| !v.is_finite()) {
@@ -1282,13 +1356,13 @@ fn correct_anchor(
     let lower = point
         .iter()
         .zip(vars.lower())
-        .map(|(&v, &b)| ((b - v) * GRID).ceil().max(-1.))
+        .map(|(&v, &b)| ((b - v) * grid).ceil().max(-1.))
         .collect();
 
     let upper = point
         .iter()
         .zip(vars.upper())
-        .map(|(&v, &b)| ((b - v) * GRID).floor().min(1.))
+        .map(|(&v, &b)| ((b - v) * grid).floor().min(1.))
         .collect();
     phase.set_var_bounds(Bounds::new(lower, upper).ok()?).ok()?;
 
@@ -1303,7 +1377,7 @@ fn correct_anchor(
 
         for side in [&mut *lo, &mut *hi] {
             if side.is_finite() {
-                *side = -GRID * certificate::activity_minus(problem, i, &point, *side);
+                *side = -grid * certificate::activity_minus(problem, i, &point, *side);
 
                 if !side.is_finite() {
                     return None;
@@ -1329,12 +1403,10 @@ fn correct_anchor(
     }
     phase.set_row_bounds(Bounds::new(lower, upper).ok()?).ok()?;
 
-    let mut budget = budget.clone();
-    budget.iteration_limit = budget.iteration_limit.min(iterations.saturating_add(8192));
     let correction =
         super::simplex::Simplex::new(phase)
             .ok()?
-            .solve_after(phase, &budget, start, *iterations);
+            .solve_after(phase, budget, start, *iterations);
     *iterations = correction.iterations;
 
     if correction.status != Status::Optimal || budget.expired(start) {
@@ -1342,9 +1414,23 @@ fn correct_anchor(
     }
 
     for (v, d) in point.iter_mut().zip(correction.x) {
-        *v += d / GRID;
+        *v += d / grid;
     }
 
+    Some(point)
+}
+
+fn correct_anchor(
+    problem: &Problem,
+    phase: &mut Problem,
+    x: &[f64],
+    budget: &Settings,
+    start: Instant,
+    iterations: &mut u64,
+) -> Option<Vec<f64>> {
+    let mut budget = budget.clone();
+    budget.iteration_limit = budget.iteration_limit.min(iterations.saturating_add(8192));
+    let mut point = grid_point(problem, phase, x, GRID, &budget, start, iterations)?;
     if certificate::is_feasible(problem, &point) {
         return Some(point);
     }
@@ -2368,6 +2454,53 @@ mod tests {
             .unwrap();
         assert!(half_anchor(&p, &settings, Instant::now(), &mut it).is_none());
         assert!(certificate::is_feasible(&p, &[1., 0.]));
+    }
+
+    #[test]
+    fn interior_search_can_recover_thirds_and_respects_the_remaining_budget() {
+        // A unit sum and two inequalities force x = 1/3 and y = 2/3.
+        // The last coordinate is an independent improving direction.
+        let mut p = Problem::minimize(
+            vec![0., 0., -1.],
+            Csr::from_triplets(3, 3, [(0, 0, 1.), (0, 1, 1.), (1, 0, 3.), (2, 0, 3.)]).unwrap(),
+            Bounds::new(vec![1., 1., f64::NEG_INFINITY], vec![1., f64::INFINITY, 1.]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        let mut phase = p.clone();
+        phase.set_objective(vec![0.; 3]).unwrap();
+        let mut spent = (5, 0);
+        let mut settings = Settings {
+            iteration_limit: 6,
+            ..Settings::default()
+        };
+        let direction = [0., 0., 1.];
+        assert!(
+            interior_anchor(
+                &p,
+                &phase,
+                &direction,
+                &settings,
+                Instant::now(),
+                &mut spent
+            )
+            .is_none()
+        );
+        assert_eq!(spent.0, 6);
+        settings.iteration_limit = 1000;
+        let proof = interior_anchor(
+            &p,
+            &phase,
+            &direction,
+            &settings,
+            Instant::now(),
+            &mut spent,
+        )
+        .unwrap();
+        assert!(proof.verify(&p));
+        assert!(spent.0 > 6 && spent.0 <= settings.iteration_limit);
+        p.set_objective(vec![0.; 3]).unwrap();
+        assert!(!proof.verify(&p));
     }
 
     #[test]

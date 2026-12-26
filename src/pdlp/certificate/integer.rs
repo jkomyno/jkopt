@@ -390,6 +390,40 @@ pub(in crate::pdlp) fn anchor(
         return None;
     }
     let (numerators, denominator) = reconstruct(p, simplex, &expired)?;
+    with_direction(p, numerators, denominator, ray, expired)
+}
+
+// A correction in grid units may be fractional. Recover its small
+// common denominator and let exact original-coordinate replay decide.
+pub(in crate::pdlp) fn on_grid(
+    p: &Problem,
+    point: &[f64],
+    grid: f64,
+    ray: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
+    let mut q = grid;
+
+    for (j, &v) in point.iter().enumerate() {
+        if j % 256 == 0 && expired() {
+            return None;
+        }
+        q *= super::denominator(v * q, 1e-8, (1u64 << 32) as f64 / q)?;
+    }
+    let numerators = point
+        .iter()
+        .map(|&v| integer((v * q).round(), 0))
+        .collect::<Option<_>>()?;
+    with_direction(p, numerators, integer(q, 0)?, ray, expired)
+}
+
+fn with_direction(
+    p: &Problem,
+    numerators: Vec<i128>,
+    denominator: i128,
+    ray: &[f64],
+    expired: impl Fn() -> bool,
+) -> Option<Certificate> {
     let bits = scale(ray.iter().copied())?;
     let direction = ray
         .iter()
