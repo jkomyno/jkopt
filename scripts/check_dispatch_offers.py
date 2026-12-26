@@ -5,7 +5,7 @@
 #     "scipy==1.18.1", "pyscipopt==6.3.0",
 # ]
 # ///
-"""Replay projected charges and per-generator limits from trace-offers.patch."""
+"""Replay projected charges, generator limits and capacity-specific bounds."""
 
 import argparse
 import bisect
@@ -63,7 +63,7 @@ def curve(lines):
     return exact(price), exact(demand), capacities, costs
 
 
-def limits(lines, curves, floor, target, n):
+def limits(lines, curves, floor, target, n, conditional):
     # Replace each offer by the cheapest one. Shifting demand by the
     # same amount preserves surplus and removes that unit's surcharge.
     seen = set()
@@ -77,7 +77,10 @@ def limits(lines, curves, floor, target, n):
         seen.add(unit)
         best = target
         for i in range(positive(count)):
-            caps = list(map(exact, fields(lines, "capacity", len(curves))))
+            if conditional:
+                claim, *caps = map(exact, fields(lines, "offer", len(curves) + 1))
+            else:
+                caps = list(map(exact, fields(lines, "capacity", len(curves))))
             if i == 0:
                 baseline = caps
             lower = floor
@@ -91,6 +94,10 @@ def limits(lines, curves, floor, target, n):
                 lower += max(0, ys[k - 1] - p * residual)
                 if lower >= target:
                     break
+            # A floor at or above the target only excludes the offer.
+            # No value above that cutoff contributes to the search.
+            if conditional and min(target, claim) > min(target, lower):
+                raise ValueError("overstated cost at this capacity")
             best = min(lower, best)
             offers += 1
         if limit > best:
@@ -103,7 +110,7 @@ def limits(lines, curves, floor, target, n):
 def replay(stream):
     lines = iter(stream)
     groups = charges_seen = terms = free = base = 0
-    roots = units = offers = queries = stronger = 0
+    roots = units = offers = queries = stronger = conditional = 0
     margin = math.inf
     for line in lines:
         tag, *values = line.split()
@@ -118,11 +125,15 @@ def replay(stream):
             terms += n * count
             free += unpriced
             base += baseline
-        elif tag == "root":
+        elif tag in ("root", "conditional"):
             size, count, floor, target = values
             n = positive(count)
             curves = [curve(lines) for _ in range(positive(size))]
-            a, b, c, gap = limits(lines, curves, exact(floor), exact(target), n)
+            a, b, c, gap = limits(
+                lines, curves, exact(floor), exact(target), n, tag == "conditional"
+            )
+            if tag == "conditional":
+                conditional += a
             roots += 1
             units += n
             offers += a
@@ -143,6 +154,7 @@ def replay(stream):
         "limits": units,
         "tightened": stronger,
         "offers": offers,
+        "conditional": conditional,
         "queries": queries,
         "margin": float(margin) if roots else "-",
     }
@@ -195,15 +207,20 @@ def run(binary, name, order):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="misocp with trace-offers.patch")
+    parser.add_argument("binary", type=Path, help="misocp with trace-offers.patch or trace-conditional.patch")
     parser.add_argument("--case", action="append")
     parser.add_argument("--order", action="append", help="original, reverse or seed")
+    parser.add_argument(
+        "--conditional", action="store_true", help="require a bound per capacity"
+    )
     args = parser.parse_args()
     writer = None
     total = 0
     for name in args.case or (f"50_0_{i}_w" for i in range(1, 6)):
         for order in args.order or ["original"]:
             row = run(args.binary.resolve(), name, order)
+            if args.conditional and row["offers"] != row["conditional"]:
+                parser.error("build the diagnostic worker with trace-conditional.patch")
             if writer is None:
                 writer = csv.DictWriter(
                     sys.stdout, row, delimiter="\t", lineterminator="\n"

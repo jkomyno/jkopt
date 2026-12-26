@@ -3047,6 +3047,39 @@ mise exec -- python3 scripts/check_commitment_points.py \
   --case 100_0_3_w --case 100_0_5_w --replay "$scratch"
 ```
 
+### Checking each conditional lower bound
+
+The [capacity replay](results/climb/commitment-capacity-limits.tsv)
+at `6d150c4` checks each offer before taking the minimum over a
+generator. It recalculates the shifted demand and the lowest
+permitted cost on each input curve using fractions. Both cost
+bounds are capped at the search target since reaching it already
+rules out the offer. Changing an active claim by one binary64
+step above its exact value fails the small control.
+
+| Input | Charge sums | Generator limits | Conditional bounds | Curve queries |
+| --- | ---: | ---: | ---: | ---: |
+| Six original schedules | 52,432 | 400 | 33,376 | 332,754 |
+| Three further orders of `100_0_5_w` | 13,325 | 300 | 6,853 | 68,530 |
+
+Every bound passed. The smallest margin on a generator limit was
+6.32e-9. All nine points were feasible. Two matched the reference
+and closed their gaps. The [fourth closure](#fourth-unit-commitment-closure)
+has a lower cost than its reference in all four orders.
+
+For this check apply only the conditional trace to `6d150c4`
+in a clean checkout and use the updated scripts.
+
+```sh
+git apply --unidiff-zero "$results/trace-conditional.patch"
+mise exec -- cargo build --locked --release --bench misocp --message-format=json
+mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumented" \
+  --conditional --case 100_0_5_w --case 100_0_3_w --case 50_0_4_w \
+  --case 50_0_2_w --case 50_0_3_w --case 50_0_5_w
+mise exec -- uv run --no-project "$scripts/check_dispatch_offers.py" "$instrumented" \
+  --conditional --case 100_0_5_w --order reverse --order 317601 --order 317602
+```
+
 ## Storing only the original sparse inputs
 
 If the [packed rows](#reusing-sparse-factor-storage) exceed the available

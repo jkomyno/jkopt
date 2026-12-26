@@ -45,6 +45,30 @@ class OfferChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "overstated"):
                 replay(io.StringIO(TRACE.replace(old, new)))
 
+    def test_capacity_floors_include_the_shifted_demand(self):
+        # The second offer leaves demand 2. Capacity 4 costs 11,
+        # so the conditional lower bound is 10 + 11 - 2*2 = 17.
+        trace = (
+            TRACE.replace("root 1", "conditional 1")
+            .replace("capacity 1", "offer 13 1")
+            .replace("capacity 3", "offer 17 3")
+        )
+        self.assertEqual(replay(io.StringIO(trace))["conditional"], 2)
+        with self.assertRaisesRegex(ValueError, "at this capacity"):
+            replay(io.StringIO(trace.replace("17 3", "17.000000000000004 3")))
+        with self.assertRaisesRegex(ValueError, "offer"):
+            replay(io.StringIO(trace.replace("17 3", "3")))
+
+    def test_only_the_target_is_needed_when_capacity_is_insufficient(self):
+        trace = (
+            TRACE.replace("root 1", "conditional 1")
+            .replace("capacity 1", "offer 13 3")
+            .replace("capacity 3", "offer 150 0")
+        )
+        self.assertEqual(replay(io.StringIO(trace))["queries"], 2)
+        with self.assertRaisesRegex(ValueError, "at this capacity"):
+            replay(io.StringIO(trace.replace("150 0", "150 3")))
+
     def test_rejects_incomplete_or_unordered_records(self):
         for trace in (
             TRACE.replace("knot 4 11", "knot 6 11"),

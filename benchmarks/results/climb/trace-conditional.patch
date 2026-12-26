@@ -1,0 +1,45 @@
+--- a/src/pdlp/misocp/dispatch/prices/capacity.rs
++++ b/src/pdlp/misocp/dispatch/prices/capacity.rs
+@@ -344,0 +345,18 @@ impl Choices {
++        {
++            use std::io::Write;
++            let mut out = std::io::BufWriter::new(std::io::stderr().lock());
++            write!(out, "shares {PEAKS} {}", self.offers.len()).unwrap();
++            for price in prices {
++                write!(out, " {price:?}").unwrap();
++            }
++            writeln!(out).unwrap();
++            for (offer, (_, row)) in self.offers.iter().zip(&rows) {
++                write!(out, "charge {:?}", offer.reduced).unwrap();
++                for j in 0..PEAKS {
++                    let (q, c) = columns[j][row[j] as usize];
++                    assert_eq!(q, offer.capacity[j]);
++                    write!(out, " {q:?} {c:?}").unwrap();
++                }
++                writeln!(out).unwrap();
++            }
++        }
+@@ -580,0 +599,23 @@ impl Cover {
++        {
++            use std::io::Write;
++            let mut out = std::io::BufWriter::new(std::io::stderr().lock());
++            writeln!(out, "conditional {PEAKS} {} {floor:?} {:?}", self.units.len(), self.target).unwrap();
++            for j in 0..PEAKS {
++                let curve = &self.suffix[0][j].0;
++                writeln!(out, "curve {:?} {:?} {}", self.prices[j], demand[j], curve.len()).unwrap();
++                for &(x, c) in curve.iter() {
++                    writeln!(out, "knot {x:?} {c:?}").unwrap();
++                }
++            }
++            for unit in &self.units {
++                writeln!(out, "unit {} {:?} {}", unit.index, costs[unit.index].minimum, unit.offers.len()).unwrap();
++                for offer in &unit.offers {
++                    let bound = costs[unit.index].by_capacity[&offer.capacity.map(f64::to_bits)];
++                    write!(out, "offer {bound:?}").unwrap();
++                    for c in offer.capacity {
++                        write!(out, " {c:?}").unwrap();
++                    }
++                    writeln!(out).unwrap();
++                }
++            }
++        }
