@@ -12,7 +12,7 @@ pub(super) fn candidate(p: &Problem) -> bool {
 }
 
 pub(in crate::pdlp) struct Graph {
-    edges: Vec<[usize; 2]>,
+    edges: Vec<[u32; 2]>,
     left: Vec<usize>,
     scale: Vec<f64>,
     // A supply variable fixed to one, its singleton row and its balance row.
@@ -35,7 +35,8 @@ pub(super) fn graph(p: &Problem) -> Option<Graph> {
         return None;
     }
 
-    let mut edges = vec![[m; 2]; n];
+    let missing = u32::try_from(m).ok()?;
+    let mut edges = vec![[missing; 2]; n];
 
     for (i, &rhs) in p.row_bounds().lower().iter().enumerate() {
         let (cols, values) = a.row(i);
@@ -47,11 +48,11 @@ pub(super) fn graph(p: &Problem) -> Option<Graph> {
         for &j in cols {
             let edge = &mut edges[j as usize];
 
-            if edge[1] != m {
+            if edge[1] != missing {
                 return None;
             }
 
-            *edge = [i, edge[0]];
+            *edge = [i as u32, edge[0]];
         }
     }
     // Contract a singleton supply x_s = 1 into sum x_j - x_s = 0.
@@ -76,7 +77,7 @@ pub(super) fn graph(p: &Problem) -> Option<Graph> {
 
         for (&j, &v) in cols.iter().zip(values) {
             let j = j as usize;
-            let [u, w] = edges[j];
+            let [u, w] = edges[j].map(|row| row as usize);
             let r = if u == i { w } else { u };
             let same_sign = if v > 0. {
                 positive
@@ -131,10 +132,10 @@ pub(super) fn graph(p: &Problem) -> Option<Graph> {
                 }
                 let edge = &mut edges[j as usize];
 
-                if edge[usize::from(!side)] != i {
+                if edge[usize::from(!side)] as usize != i {
                     edge.swap(0, 1);
                 }
-                let other = edge[usize::from(side)];
+                let other = edge[usize::from(side)] as usize;
 
                 match color[other] {
                     None => {
@@ -198,7 +199,7 @@ pub(super) fn solve(
         y.fill(0.);
 
         for (j, &[_, v]) in edges.iter().enumerate() {
-            y[v] += cost(j);
+            y[v as usize] += cost(j);
         }
 
         for (v, price) in y.iter_mut().enumerate() {
@@ -211,6 +212,7 @@ pub(super) fn solve(
         // incident cost removes large column offsets before the first search.
         for (j, &[_, v]) in edges.iter().enumerate() {
             if !fixed[j] {
+                let v = v as usize;
                 y[v] = f64::min(y[v], cost(j));
             }
         }
@@ -241,7 +243,7 @@ pub(super) fn solve(
             if fixed[j] {
                 continue;
             }
-            let v = edges[j][1];
+            let v = edges[j][1] as usize;
             let price = cost(j) - y[v];
 
             if price < best {
@@ -257,7 +259,7 @@ pub(super) fn solve(
         // A free tight edge is already a shortest augmenting path.
         if let Some(j) = free {
             mate[root] = Some(j);
-            mate[edges[j][1]] = Some(j);
+            mate[edges[j][1] as usize] = Some(j);
             continue;
         }
 
@@ -282,7 +284,7 @@ pub(super) fn solve(
                 if fixed[j] {
                     continue;
                 }
-                let v = edges[j][1];
+                let v = edges[j][1] as usize;
                 let d = dist[u] + (cost(j) - y[u] - y[v]).max(0.);
 
                 if d < best_free && d < dist[v] {
@@ -313,7 +315,7 @@ pub(super) fn solve(
             };
 
             let Some(j) = mate[v] else { break v };
-            u = edges[j][0];
+            u = edges[j][0] as usize;
             dist[u] = dist[v];
 
             if expired() {
@@ -328,16 +330,16 @@ pub(super) fn solve(
             y[i] += delta;
 
             if let Some(j) = mate[i] {
-                y[edges[j][1]] -= delta;
+                y[edges[j][1] as usize] -= delta;
             }
         }
 
         loop {
             let j = from[end];
-            let i = edges[j][0];
+            let i = edges[j][0] as usize;
             mate[end] = Some(j);
             let Some(old) = mate[i].replace(j) else { break };
-            end = edges[old][1];
+            end = edges[old][1] as usize;
         }
     }
 
