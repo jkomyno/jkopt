@@ -752,7 +752,63 @@ fn rebalance(
     false
 }
 
+// An infeasibility ray can suggest prices for neighboring profiles.
+// Only the recomputed integer inequality may discard one of them.
+struct Separator {
+    machine: [i64; 16],
+    slot: [i64; 128],
+}
+
+impl Separator {
+    fn new(prices: &[f64], machines: usize) -> Self {
+        let (load, slots) = prices.split_at(machines);
+        let mut machine = [0; 16];
+        let mut slot = [0; 128];
+
+        // Even 64 jobs with 128 slots and load 63 fit in i64 when
+        // each price is rounded and saturated to a signed 32-bit word.
+        for (price, value) in machine.iter_mut().zip(load) {
+            *price = i64::from(value.round() as i32);
+        }
+
+        for (price, value) in slot.iter_mut().zip(slots) {
+            *price = -i64::from(value.round() as i32).min(0);
+        }
+
+        Self { machine, slot }
+    }
+
+    fn excludes(&self, jobs: &[&Job], loads: &[usize]) -> bool {
+        // Summed over a schedule the machine terms cancel exactly.
+        // Every slot has a nonnegative price and can be used at most once.
+        let mut cost = loads
+            .iter()
+            .zip(&self.machine)
+            .map(|(&load, &price)| load as i64 * price)
+            .sum::<i64>();
+
+        for job in jobs {
+            let Some(minimum) = job
+                .options
+                .iter()
+                .filter(|opt| loads[opt.machine] >= job.load)
+                .map(|opt| {
+                    let charge = slots(opt.conflicts).map(|i| self.slot[i]).sum::<i64>();
+                    charge - job.load as i64 * self.machine[opt.machine]
+                })
+                .min()
+            else {
+                return true;
+            };
+            cost += minimum;
+        }
+
+        cost > self.slot.iter().sum::<i64>()
+    }
+}
+
 struct Profiles<'a> {
+    separator: Option<Separator>,
     model: &'a Model,
     layers: Vec<Layer>,
     selected: Vec<usize>,
@@ -821,6 +877,14 @@ impl Profiles<'_> {
                 }
             }
 
+            if self
+                .separator
+                .as_ref()
+                .is_some_and(|cut| cut.excludes(&jobs, loads))
+            {
+                return false;
+            }
+
             // A completed probe excludes this profile. After a cutoff
             // spend only a few short probes on each equal-price alternative.
             let shared = self.deferred;
@@ -836,7 +900,8 @@ impl Profiles<'_> {
                 };
 
                 if attempt == 4 {
-                    if probes.excludes(&jobs, loads) {
+                    if let Some(cut) = probes.separator(&jobs, loads) {
+                        self.separator = Some(cut);
                         return false;
                     }
 
@@ -1039,6 +1104,7 @@ fn realize(
     let mut price = layers.last()?.price[0];
     let depth = layers.len() - 1;
     let mut profiles = Profiles {
+        separator: None,
         model,
         layers,
         selected: vec![0; depth],
@@ -1093,19 +1159,15 @@ impl Probes {
     // Every schedule must satisfy the job equalities, prescribed loads
     // and shared slot limits simultaneously. Only a verified separator
     // rules out a profile. Leave at least half the pivots for the tree.
-    fn excludes(&mut self, jobs: &[&Job], loads: &[usize]) -> bool {
+    fn separator(&mut self, jobs: &[&Job], loads: &[usize]) -> Option<Separator> {
         let limit = self.settings.iteration_limit / 2;
 
         if self.iterations >= limit || self.settings.expired(self.start) {
-            return false;
+            return None;
         }
 
-        let Some(p) = relaxation(jobs, loads) else {
-            return false;
-        };
-        let Ok(mut simplex) = super::super::simplex::Simplex::new(&p) else {
-            return false;
-        };
+        let p = relaxation(jobs, loads)?;
+        let mut simplex = super::super::simplex::Simplex::new(&p).ok()?;
 
         let mut settings = self.settings.clone();
         settings.iteration_limit = limit.min(self.iterations + 512);
@@ -1115,8 +1177,12 @@ impl Probes {
 
         // The exclusion can raise an integer lower bound. Require a
         // strictly positive margin under exact dyadic arithmetic.
-        matches!(result.certificate, Some(crate::Certificate::Infeasible { y })
-            if super::super::certificate::balance::verifies(&p, &y))
+        let crate::Certificate::Infeasible { y } = result.certificate? else {
+            return None;
+        };
+
+        super::super::certificate::balance::verifies(&p, &y)
+            .then(|| Separator::new(&y[jobs.len()..], loads.len()))
     }
 }
 
@@ -1190,13 +1256,15 @@ mod tests {
         let jobs = [&job, &job];
         let mut trial = probes();
         trial.settings.iteration_limit = 1;
-        assert!(!trial.excludes(&jobs, &[1, 1, 0]));
+        assert!(trial.separator(&jobs, &[1, 1, 0]).is_none());
         assert_eq!(trial.iterations, 0);
         trial.settings.iteration_limit = 100;
-        assert!(trial.excludes(&jobs, &[1, 1, 0]));
+        let cut = trial.separator(&jobs, &[1, 1, 0]).unwrap();
+        assert!(cut.excludes(&jobs, &[1, 1, 0]));
+        assert!(!cut.excludes(&jobs, &[1, 0, 1]));
         let first = trial.iterations;
         assert!(first > 0);
-        assert!(!trial.excludes(&jobs, &[1, 0, 1]));
+        assert!(trial.separator(&jobs, &[1, 0, 1]).is_none());
         assert!(trial.iterations > first && trial.iterations <= 50);
     }
 
@@ -1449,6 +1517,37 @@ mod tests {
 
             if let Some(point) = result {
                 assert_eq!(point.objective, 29.);
+            }
+        }
+    }
+
+    #[test]
+    fn rounded_separator_keeps_every_feasible_profile_with_different_jobs() {
+        let p = example(5., 20., false);
+        let model = Model::read(&p, &[0, 1, 2, 3, 4, 5, 6]).unwrap();
+        let [a, b] = model.jobs.as_slice() else {
+            panic!("expected two jobs");
+        };
+
+        for left in [-1e20, -1.5, 0., 0.3, 1e20] {
+            for right in [-1e20, -2., 1., 1e20] {
+                for slot in [-1e20, -1.5, 0.5] {
+                    let cut = Separator::new(&[left, right, slot], 2);
+
+                    for first in &a.options {
+                        let mut loads = [0; 2];
+                        loads[first.machine] = a.load;
+                        assert!(!cut.excludes(&[a], &loads));
+
+                        for second in &b.options {
+                            if first.conflicts & second.conflicts == 0 {
+                                loads[second.machine] += b.load;
+                                assert!(!cut.excludes(&[b, a], &loads));
+                                loads[second.machine] -= b.load;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
