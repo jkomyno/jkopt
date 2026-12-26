@@ -232,9 +232,10 @@ bounds have no Lean optimality proof.
   [Repeated pricing checks](benchmarks/hillclimb.md#shortfall-portfolio-pricing)
   on the ten portfolios passed 200/200 on each build and cut median
   total solve time by 17.2%. Three new shuffles passed 30/30.
-- [ ] Investigate forced outer approximation on single-job service
-  models with several tiers. At 1e-9 it reported numerical errors
-  on twelve examples that automatic selection solved.
+- [x] Investigate forced outer approximation on single-job service
+  models with several tiers. At 1e-9 [bounded prices and a tighter master](benchmarks/hillclimb.md#tiered-service-with-outer-approximation)
+  resolved 12/12 numerical errors. Both methods also closed all 48
+  scaled cases each. Independent decimal checks accepted all bounds.
 
 ## Continuous solvers
 

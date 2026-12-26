@@ -806,3 +806,40 @@ done
 mise exec -- uv run --no-project scripts/compare_misocp.py "$@" \
   --jkopt-pair "$before" "$after" --rounds 5 --instructions
 ```
+
+## Tiered service with outer approximation
+
+The [120 paired solves](results/climb/service-oa.tsv) use one job,
+three choices across two sites, two formulations and three column
+orders. The node and iteration caps are both 10,000. The feasibility
+and gap tolerance stays at 1e-9.
+
+| Cases | Method | Passed before | Passed after |
+| --- | --- | ---: | ---: |
+| Original | Automatic | 12/12 | 12/12 |
+| Original | Outer approximation | 0/12 | 12/12 |
+| Scaled cone tail | Automatic | 0/48 | 48/48 |
+| Scaled cone tail | Outer approximation | 0/48 | 48/48 |
+
+The failures were numerical errors. A reduced cost of −2.40e-15
+selected an infinite endpoint in the master LP. Bounding the variables
+on a conservative objective sublevel recovered a lower bound. On six
+original examples the objective was still inaccurate. A supporting
+cut at one eighth of the requested tolerance and at most one tighter
+master solve removed the remaining errors. An interrupted refinement
+preserves the earlier incumbent and a compatible bound. On the original
+forced cases the worst node count rose from 47 at failure to 210 at
+closure.
+
+To check the objective independently, take each possible tier in turn.
+For load divided by capacity `u`, cone-tail multiplier `s` and the stored
+binary64 coefficient `a = 1/√2`, set `k = 1 − s²/(2a²)`. The least delay
+is `2u / (1 − u + √((1 − u)² + 4ku))`. The cost is 100 times this delay
+plus the job cost and fee, less the offset of three. Evaluating from the
+exact binary64 inputs with 70 decimal digits, every final lower bound
+was below the least cost. The worst relative objective error was
+4.63e-11. These numerical checks have no formal optimality proof.
+
+Run the two controls in [service.rs](../tests/misocp/service.rs) with
+`mise exec -- cargo test --locked --test misocp service` and repeat with
+`--features direct,threads` before the filter.
