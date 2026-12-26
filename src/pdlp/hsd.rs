@@ -1109,6 +1109,30 @@ fn half_anchor(
     correct_anchor(problem, &mut phase, &result.x, &trial, start, iterations)
 }
 
+fn first_order_probe(
+    phase: &Problem,
+    budget: &Settings,
+    start: Instant,
+    spent: &mut (u64, u32),
+) -> Option<Solution> {
+    if spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
+
+    let mut trial = budget.clone();
+    trial.tolerance = 1e-8;
+    // Keep restart epochs local to the new first-order solve.
+    trial.iteration_limit = trial.iteration_limit.saturating_sub(spent.0).min(8192);
+    trial.control = budget.control.as_ref().map(super::Control::nested);
+    let mut solver = super::block_on(super::Pdhg::new(phase, &trial, vec![])).ok()?;
+    let result = super::block_on(solver.solve(phase, &trial, &mut Point::zero(phase), start, 0));
+    spent.0 += result.iterations;
+    spent.1 = spent.1.saturating_add(result.restarts);
+    budget.report(spent.0);
+
+    Some(result)
+}
+
 // Phase I can spend its budget on the boundary of the box. Seek a
 // first-order feasible point and a small joint correction instead.
 fn interior_anchor(
@@ -1143,17 +1167,7 @@ fn interior_anchor(
     if !sums || spent.0 >= budget.iteration_limit || budget.expired(start) {
         return None;
     }
-    let mut trial = budget.clone();
-    trial.tolerance = 1e-8;
-    // Keep restart epochs local to the new first-order solve.
-    trial.iteration_limit = trial.iteration_limit.saturating_sub(spent.0).min(8192);
-    trial.control = budget.control.as_ref().map(super::Control::nested);
-    let mut solver = super::block_on(super::Pdhg::new(phase, &trial, vec![])).ok()?;
-    let result = super::block_on(solver.solve(phase, &trial, &mut Point::zero(phase), start, 0));
-    drop(solver);
-    spent.0 += result.iterations;
-    spent.1 = spent.1.saturating_add(result.restarts);
-    budget.report(spent.0);
+    let result = first_order_probe(phase, budget, start, spent)?;
 
     if result.status != Status::Optimal || budget.expired(start) {
         return None;
@@ -1798,6 +1812,99 @@ fn phase_one_proof(
     proof.verify(problem).then_some(proof)
 }
 
+// If propagation fixes much of an open box, minimize the largest row
+// violation over that smaller box. The two sides of an equality get
+// independent nonnegative prices. Only their signed difference on the
+// original rows can certify infeasibility.
+fn elastic_proof(
+    problem: &Problem,
+    settings: &Settings,
+    start: Instant,
+    spent: &mut (u64, u32),
+) -> Option<Certificate> {
+    let n = problem.num_vars();
+    let vars = problem.var_bounds();
+    let fixed = (0..n)
+        .filter(|&j| vars.lower()[j] == vars.upper()[j])
+        .count();
+
+    if fixed <= n / 8 || !open_box(problem) {
+        return None;
+    }
+
+    let mut budget = settings.clone();
+    budget.iteration_limit = (settings.iteration_limit / 2).min(4096);
+    budget.time_limit = settings.time_limit.map(|t| t / 2);
+    let expired = || budget.expired(start);
+    let presolve::Reduction::Tightened(tight) = presolve::propagate(problem, None, expired) else {
+        return None;
+    };
+    let newly_fixed = (0..n)
+        .filter(|&j| {
+            vars.upper()[j] - vars.lower()[j] > 1e-8 && tight.upper()[j] - tight.lower()[j] <= 1e-8
+        })
+        .count();
+
+    if newly_fixed <= n / 8 || expired() {
+        return None;
+    }
+
+    let rows = problem.row_bounds();
+    let mut offsets = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    let mut rhs = Vec::new();
+    let mut source = Vec::new();
+    let slack = u32::try_from(n).ok()?;
+
+    for i in 0..problem.num_rows() {
+        if i % 256 == 0 && expired() {
+            return None;
+        }
+        let (cols, coefficients) = problem.constraints().row(i);
+
+        for (sign, side) in [(1., rows.lower()[i]), (-1., -rows.upper()[i])] {
+            if side.is_finite() {
+                indices.extend_from_slice(cols);
+                indices.push(slack);
+                values.extend(coefficients.iter().map(|&v| sign * v));
+                values.push(1.);
+                offsets.push(indices.len().try_into().ok()?);
+                source.push((i, sign));
+                rhs.push(side);
+            }
+        }
+    }
+
+    let mut costs = vec![0.; n];
+    costs.push(1.);
+    let mut lower = tight.lower().to_vec();
+    let mut upper = tight.upper().to_vec();
+    lower.push(0.);
+    upper.push(f64::INFINITY);
+    let phase = Problem::minimize(
+        costs,
+        Csr::from_raw_parts(rhs.len(), n.checked_add(1)?, offsets, indices, values).ok()?,
+        Bounds::at_least(rhs).ok()?,
+        Bounds::new(lower, upper).ok()?,
+    )
+    .ok()?;
+    let result = first_order_probe(&phase, &budget, start, spent)?;
+
+    if expired() {
+        return None;
+    }
+
+    let mut y = vec![0.; problem.num_rows()];
+
+    for ((i, sign), price) in source.into_iter().zip(result.y) {
+        y[i] += sign * price.max(0.);
+    }
+
+    let proof = certificate::farkas(problem, &tight, y)?;
+    (proof.verify(problem) && !expired()).then_some(proof)
+}
+
 /// Solves an LP with the homogeneous self-dual embedding, on one CPU thread
 /// in `f64`. The settings' tolerance, limits and control apply as on the PDHG
 /// path; the device, precision and thread count are ignored.
@@ -1809,17 +1916,19 @@ pub(super) fn solve(problem: &Problem, settings: &Settings, start: Instant) -> S
     let proof = presolve::inspect(problem, &mut Point::zero(problem), settings, start)
         .or_else(|| recession_proof(problem, settings, start, &mut spent))
         .or_else(|| {
-            // A mostly free model may still have a finite implied box.
-            // Never replace a failed recession search with another solve.
+            // Avoid a second auxiliary solve after a recession search.
             if spent.0 != 0
                 || problem.num_rows() < 1024
                 || settings.iteration_limit < 2 * CHECK_EVERY
                 || settings.expired(start)
-                || !mostly_free(problem)
             {
                 return None;
             }
-            phase_one_proof(problem, None, settings, start, &mut spent.0)
+            if mostly_free(problem) {
+                phase_one_proof(problem, None, settings, start, &mut spent.0)
+            } else {
+                elastic_proof(problem, settings, start, &mut spent)
+            }
         });
     if let Some(proof) = proof {
         return finish(
@@ -2408,6 +2517,43 @@ mod tests {
         p.set_row_bounds(Bounds::at_least(lower).unwrap()).unwrap();
         assert!(!proof.verify(&p));
         assert!(phase_one_proof(&p, None, &Settings::default(), Instant::now(), &mut it).is_none());
+    }
+
+    #[test]
+    fn elastic_prices_must_separate_the_original_rows() {
+        // Each pair must cover one unit. The equality allows only one
+        // in total. The last row fixes three other columns to zero.
+        let entries =
+            (0..3).flat_map(|i| [(i, i, 1.), (i, (i + 1) % 3, 1.), (3, i, 1.), (4, i + 3, 1.)]);
+        let rows = |total| {
+            Bounds::new(
+                vec![1., 1., 1., total, f64::NEG_INFINITY],
+                vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, total, 0.],
+            )
+            .unwrap()
+        };
+        let mut p = Problem::minimize(
+            vec![0.; 9],
+            Csr::from_triplets(5, 9, entries).unwrap(),
+            rows(1.),
+            Bounds::new(
+                vec![0.; 9],
+                vec![1., 1., 1., 1., 1., 1., 0., 0., f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            iteration_limit: 1024,
+            ..Settings::default()
+        };
+        let mut spent = (0, 0);
+        let proof = elastic_proof(&p, &settings, Instant::now(), &mut spent).unwrap();
+        assert!(spent.0 > 0 && spent.0 <= settings.iteration_limit / 2);
+        assert!(proof.verify(&p));
+        p.set_row_bounds(rows(1.5)).unwrap();
+        assert!(!proof.verify(&p));
+        assert!(elastic_proof(&p, &settings, Instant::now(), &mut (0, 0)).is_none());
     }
 
     #[test]
