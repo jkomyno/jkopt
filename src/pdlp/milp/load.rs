@@ -47,6 +47,28 @@ impl Model {
         }
     }
 
+    // Multiple options on the same machine can claim a slot without
+    // coupling that machine's schedule to any other machine.
+    fn machine_slots(&self) -> ([u128; 16], u128) {
+        let mut masks = [0; 16];
+
+        for job in &self.jobs {
+            for option in &job.options {
+                masks[option.machine] |= option.conflicts;
+            }
+        }
+
+        let mut seen = 0;
+        let mut shared = 0;
+
+        for mask in masks {
+            shared |= seen & mask;
+            seen |= mask;
+        }
+
+        (masks, shared)
+    }
+
     fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
         let b = p.row_bounds();
@@ -901,108 +923,7 @@ impl Profiles<'_> {
         }
 
         if depth == 0 {
-            let (loads, selected) = self.selected.split_at_mut(self.model.machines.len());
-            let mut jobs = Vec::new();
-
-            self.x.fill(0.);
-
-            for (machine, &load) in self.model.machines.iter().zip(loads.iter()) {
-                if load > 0 {
-                    self.x[machine.switch] = 1.;
-                }
-            }
-            for (job, &load) in self.model.jobs.iter().zip(selected.iter()).rev() {
-                if load == 0 {
-                    self.x[job.skip.expect("skip option")] = 1.;
-                } else {
-                    jobs.push(job);
-                }
-            }
-
-            let quote = if let Some(cut) = &self.separator {
-                let Some(quote) = cut.quote(&jobs, loads) else {
-                    return false;
-                };
-                Some(quote)
-            } else {
-                None
-            };
-
-            // A completed probe excludes this profile. After a cutoff
-            // spend only a few short probes on each equal-price alternative.
-            let shared = self.deferred;
-            let attempts = if shared { 16 } else { ROTATIONS + 2 + RETRIES };
-
-            for attempt in 0..attempts {
-                let (turn, cap) = match attempt {
-                    i if shared => (ROTATIONS + 1 + i, 64),
-                    0 => (0, PROBE),
-                    1..=ROTATIONS => (attempt, 2 * PROBE),
-                    i if i == ROTATIONS + 1 => (0, PLACEMENTS),
-                    i => (i - 1, 64),
-                };
-
-                if attempt == 4 {
-                    if let Some(cut) = probes.separator(&jobs, loads) {
-                        self.separator = Some(cut);
-                        return false;
-                    }
-
-                    // Try a repair before enumerating patterns. Charge it
-                    // to the cover search, so equal-price alternatives
-                    // can also try it after the DFS budget has shrunk.
-                    if rebalance(&jobs, loads, &mut self.x, stop) {
-                        return true;
-                    }
-
-                    if let Some(solved) = patterns::solve(
-                        &jobs,
-                        loads,
-                        &mut self.x,
-                        &mut self.prices,
-                        quote.as_ref(),
-                        stop,
-                    ) {
-                        return solved;
-                    }
-                }
-
-                let before = self.budget.min(cap);
-                let mut probe = before;
-
-                if place(
-                    &mut jobs,
-                    loads,
-                    0,
-                    Order { turn, shared },
-                    &mut self.x,
-                    &mut probe,
-                    stop,
-                ) {
-                    return true;
-                }
-                self.budget -= before - probe;
-
-                if stop() {
-                    self.budget = 0;
-                }
-                if probe > 0 || self.budget == 0 {
-                    return false;
-                }
-
-                if !shared
-                    && attempt == 0
-                    && (overloaded(&jobs, loads) || priced_out(&jobs, loads, stop))
-                {
-                    return false;
-                }
-            }
-
-            // Bound all additional visits, including paths through
-            // the price DP, so reverse traversal still has time to run.
-            self.deferred = true;
-            self.budget = self.budget.min(4096);
-            return false;
+            return self.schedule(probes, stop);
         }
 
         for k in 0..self.layers[depth].choices.len() {
@@ -1030,6 +951,119 @@ impl Profiles<'_> {
                 break;
             }
         }
+        false
+    }
+
+    // Keep the placement and price buffers out of the recursive
+    // profile search. Only a complete profile needs this workspace.
+    fn schedule(&mut self, probes: &mut Probes, stop: &impl Fn() -> bool) -> bool {
+        let (loads, selected) = self.selected.split_at_mut(self.model.machines.len());
+        let mut jobs = Vec::new();
+
+        self.x.fill(0.);
+
+        for (machine, &load) in self.model.machines.iter().zip(loads.iter()) {
+            if load > 0 {
+                self.x[machine.switch] = 1.;
+            }
+        }
+        for (job, &load) in self.model.jobs.iter().zip(selected.iter()).rev() {
+            if load == 0 {
+                self.x[job.skip.expect("skip option")] = 1.;
+            } else {
+                jobs.push(job);
+            }
+        }
+
+        let quote = if let Some(cut) = &self.separator {
+            let Some(quote) = cut.quote(&jobs, loads) else {
+                return false;
+            };
+            Some(quote)
+        } else {
+            None
+        };
+
+        // A completed probe excludes this profile. After a cutoff
+        // spend only a few short probes on each equal-price alternative.
+        let shared = self.deferred;
+        let attempts = if shared { 16 } else { ROTATIONS + 2 + RETRIES };
+
+        for attempt in 0..attempts {
+            let (turn, cap) = match attempt {
+                i if shared => (ROTATIONS + 1 + i, 64),
+                0 => (0, PROBE),
+                1..=ROTATIONS => (attempt, 2 * PROBE),
+                i if i == ROTATIONS + 1 => (0, PLACEMENTS),
+                i => (i - 1, 64),
+            };
+
+            if attempt == 4 {
+                if let Some(cut) = probes.separator(&jobs, loads) {
+                    self.separator = Some(cut);
+                    return false;
+                }
+
+                // With disjoint slots, every cover of locally packable
+                // job sets admits a schedule. Try the cover first and
+                // reserve the repair for an inconclusive search.
+                let (_, overlap) = self.model.machine_slots();
+
+                if overlap != 0 && rebalance(&jobs, loads, &mut self.x, stop) {
+                    return true;
+                }
+
+                if let Some(solved) = patterns::solve(
+                    &jobs,
+                    loads,
+                    &mut self.x,
+                    &mut self.prices,
+                    quote.as_ref(),
+                    stop,
+                ) {
+                    return solved;
+                }
+
+                if overlap == 0 && rebalance(&jobs, loads, &mut self.x, stop) {
+                    return true;
+                }
+            }
+
+            let before = self.budget.min(cap);
+            let mut probe = before;
+
+            if place(
+                &mut jobs,
+                loads,
+                0,
+                Order { turn, shared },
+                &mut self.x,
+                &mut probe,
+                stop,
+            ) {
+                return true;
+            }
+            self.budget -= before - probe;
+
+            if stop() {
+                self.budget = 0;
+            }
+            if probe > 0 || self.budget == 0 {
+                return false;
+            }
+
+            if !shared
+                && attempt == 0
+                && (overloaded(&jobs, loads) || priced_out(&jobs, loads, stop))
+            {
+                return false;
+            }
+        }
+
+        // Bound all additional visits, including paths through
+        // the price DP, so reverse traversal still has time to run.
+        self.deferred = true;
+        self.budget = self.budget.min(4096);
         false
     }
 }
@@ -1074,20 +1108,8 @@ fn prices(
     let order = &mut order[..model.machines.len()];
 
     if states > width {
-        for job in &model.jobs {
-            for option in &job.options {
-                masks[option.machine] |= option.conflicts & window.0;
-            }
-        }
-
-        let mut seen = 0;
-        let mut shared = 0;
-
-        for mask in masks {
-            shared |= seen & mask;
-            seen |= mask;
-        }
-
+        let (slots, shared) = model.machine_slots();
+        masks = slots.map(|mask| mask & window.0);
         order.sort_by_key(|&i| masks[i] & shared == 0);
     }
 
@@ -1400,6 +1422,22 @@ mod tests {
             .unwrap()
             .with_offset(17.)
             .unwrap()
+    }
+
+    #[test]
+    fn only_cross_machine_conflicts_couple_independent_covers() {
+        let p = example(5., 20., false);
+        let mut model = Model::read(&p, &[0, 1, 2, 3, 4, 5, 6]).unwrap();
+        assert_eq!(model.machine_slots().1, 0);
+        let high = 1 << 127;
+        model.jobs[0].options[1].conflicts = high;
+        assert_eq!(model.machine_slots().1, 0);
+        model.jobs[1].options[0].conflicts |= high;
+
+        for _ in 0..2 {
+            assert_eq!(model.machine_slots().1, high);
+            model.reverse();
+        }
     }
 
     #[test]

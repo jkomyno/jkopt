@@ -331,7 +331,7 @@ pub(super) fn solve(
 
     let mut scratch = vec![Vec::new(); groups.len()];
     let mut solution = [0u64; 16];
-    // The preliminary repair spends one placement budget.
+    // Reserve one placement budget for repair, before or after this search.
     let mut fuel = 4_194_304 - super::PLACEMENTS;
     let all = u64::MAX.checked_shr((64 - jobs.len()) as u32).unwrap_or(0);
 
