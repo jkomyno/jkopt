@@ -42,8 +42,15 @@ fn objective_cut(p: &Problem, vars: &Bounds, y: &[f64], step: i64) -> Option<f64
 
         for (&j, &a) in cols.iter().zip(values) {
             let [l, h] = &mut reduced[j as usize];
-            *l = (-price).mul_add(a, *l).next_down();
-            *h = (-price).mul_add(a, *h).next_up();
+            // Widening an exact cancellation would charge an infinite
+            // endpoint even though the reduced cost is zero.
+            if a.abs() == 1. && *l == *h && *l == price * a {
+                *l = 0.;
+                *h = 0.;
+            } else {
+                *l = (-price).mul_add(a, *l).next_down();
+                *h = (-price).mul_add(a, *h).next_up();
+            }
         }
     }
 
@@ -463,6 +470,29 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn a_rounded_product_can_hide_a_negative_reduced_cost() {
+        let cut = |a, price| {
+            let p = Problem::minimize(
+                vec![1.],
+                Csr::from_triplets(1, 1, [(0, 0, a)]).unwrap(),
+                Bounds::at_least(vec![1.]).unwrap(),
+                Bounds::nonnegative(1),
+            )
+            .unwrap();
+
+            objective_cut(&p, p.var_bounds(), &[price], 1)
+        };
+        let a = 1_f64.next_up();
+        let price = 1_f64.next_down();
+
+        assert_eq!(a * price, 1.);
+        assert!(a.mul_add(price, -1.) > 0.);
+        assert_eq!(cut(a, price), None);
+        assert_eq!(cut(1., a), None);
+        assert_eq!(cut(1., 1.), Some(1.));
+    }
 
     #[test]
     fn mandatory_integer_activation_crosses_continuous_links() {

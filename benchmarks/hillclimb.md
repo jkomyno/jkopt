@@ -41,6 +41,20 @@ same. The sum of bound shortfalls fell from 136.593793 to 122.856587.
 Proofs rose from 13 to 14. With a 2,500-node cap, all 48 still closed
 and total nodes fell from 877 to 680. These are counts of search work.
 
+### Exact cancellation on an unbounded slack
+
+If the row coefficient is +1 or −1, an exact price can cancel its cost
+without rounding. Giving that zero a negative lower endpoint would
+lose the bound on an unbounded variable. For other coefficients the
+test keeps outward rounding even if the floating-point product looks
+exact.
+
+Five further alternating pairs of `mixed1` and `mixed2` gave eight
+tighter bounds and no losses. The sum of one-node shortfalls fell
+from 122.856587 to 118.636364. All objectives stayed the same and
+all 48 cases closed in 679 total nodes. See the [paired
+records](results/climb/mixed-endpoints.tsv).
+
 ## Simplex replay
 
 I could not identify the two missing LPs in the repository history.

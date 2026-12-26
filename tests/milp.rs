@@ -2022,6 +2022,36 @@ fn continuous_overtime_has_an_integral_cheapest_endpoint_for_each_job_count() {
 }
 
 #[test]
+fn an_exactly_priced_slack_needs_no_finite_cap() {
+    // At x + z = 2.5 the first row prices the unbounded overtime column at
+    // its exact unit cost. The unpriced slack keeps the second row continuous.
+    let p = Problem::minimize(
+        vec![-2., -2., 1., 0.],
+        Csr::from_triplets(
+            2,
+            4,
+            [
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (0, 2, -1.),
+                (1, 0, 2.),
+                (1, 1, 2.),
+                (1, 3, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::at_most(vec![1., 5.]).unwrap(),
+        Bounds::new(vec![0.; 4], vec![2., 2., f64::INFINITY, 2.]).unwrap(),
+    )
+    .unwrap();
+
+    let result =
+        solve_milp_with_hint(&p, &[0, 1], Settings::default(), 1, Some(&[2., 0., 1., 0.])).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+    assert_eq!(result.best_bound, Some(-3.));
+}
+
+#[test]
 fn fractional_overtime_endpoints_keep_the_continuous_bound() {
     for (load, coefficient, rhs, slack, floor) in [
         (2., 2., 1., 0., 0.),
