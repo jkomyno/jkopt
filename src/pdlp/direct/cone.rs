@@ -2,6 +2,8 @@
 //! affine Lorentz cones, ranged rows and bounds. Keep equality prices free
 //! and factor the augmented system to avoid forming a dense normal matrix.
 
+mod copies;
+
 use super::super::{
     Point,
     conic::{
@@ -14,10 +16,13 @@ use super::interior::sparse::Pattern;
 use super::{
     Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
 };
+use copies::Copies;
 
 // Static regularization in equilibrated coordinates. Only increase it
 // after a rejected factorization, and refine against the unshifted system.
 const RIDGE: f64 = 1e-8;
+const MAX_SYSTEM: usize = 600_000;
+const MAX_COEFFICIENTS: usize = 2_000_000;
 
 // An axis represents a row of Gx + h = z or Ex + h = 0. Indices after
 // the original rows refer to identity rows for variable bounds.
@@ -44,8 +49,8 @@ impl Model {
         if n == 0
             || p.cones().is_empty()
             || p.quadratic().is_some()
-            || n.saturating_add(m) > 600_000
-            || p.constraints().nnz() > 2_000_000
+            || n.saturating_add(m) > MAX_SYSTEM
+            || p.constraints().nnz() > MAX_COEFFICIENTS
         {
             return None;
         }
@@ -344,13 +349,27 @@ pub(in crate::pdlp) fn solve(
         return None;
     }
 
-    let (mut model, matrix) = Model::new(p)?;
+    // Try eliminating affine copies only when the original system cannot fit.
+    let mut copies = if p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM {
+        let reduced = Copies::reduce(p, || expired(*used, false))?;
+
+        if expired(*used, false) {
+            return None;
+        }
+
+        Some(reduced)
+    } else {
+        None
+    };
+
+    let q = copies.as_ref().map_or(p, |c| &c.problem);
+    let (mut model, matrix) = Model::new(q)?;
 
     if expired(*used, false) {
         return None;
     }
 
-    let n = p.num_vars();
+    let n = q.num_vars();
     let m = model.axes.len();
     let linear = model.linear.clone();
     let cone_len = linear.end;
@@ -399,11 +418,11 @@ pub(in crate::pdlp) fn solve(
     let mut point = Point::zero(p);
     let mut products = kkt::Products::default();
     let mut finishing = false;
-    let cost: Vec<_> = p
+    let cost: Vec<_> = q
         .objective()
         .iter()
         .zip(&model.scales)
-        .map(|(c, d)| p.sense().sign() * c / d)
+        .map(|(c, d)| q.sense().sign() * c / d)
         .collect();
 
     for iteration in 0..64 {
@@ -548,7 +567,13 @@ pub(in crate::pdlp) fn solve(
             }
         }
 
-        model.recover(&x, &y, &mut point);
+        if let Some(copies) = &mut copies {
+            model.recover(&x, &y, &mut copies.point);
+            copies.recover(p, &mut point);
+        } else {
+            model.recover(&x, &y, &mut point);
+        }
+
         let check = kkt::evaluate(p, &point.x, &point.y, &mut products);
         let error = check.worst();
 
