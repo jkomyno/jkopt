@@ -4173,6 +4173,49 @@ mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
   "$before" "$after" benchmarks/results/climb/mip-cumulative.tsv > nodes.tsv
 ```
 
+### When a better start leads to a worse incumbent
+
+[Three adjacent build comparisons](results/climb/mixed-steps.tsv)
+repeat the [first-node experiment](#repair-at-the-first-node)
+on the two cost losses and `aligninq`. These use the earlier
+`direct` binaries, one thread and a one-second ceiling. Each pair
+ran five times at one node and five times at its larger cap.
+All 180 points passed the independent check. All 90 one-node calls
+and 73 of the 90 longer calls reached their caps. The other 17
+timed out under load. Their points remain in the table. The values
+below are constant among calls that reached the requested cap.
+
+| Build | `markshare2` cost, 1 node | Cost, 78,700 nodes | `mas74` cost, 29,184 nodes | `aligninq` bound, 736 nodes |
+| --- | ---: | ---: | ---: | ---: |
+| `mixed0`, `5793580` | 10,512 | 28 | 11,801.19 | 2,700.399 |
+| `mixed1`, `af6c785` | 10,512 | 32 | 11,801.19 | 2,700 |
+| `mixed2`, `51461d9` | 10,512 | 32 | 11,801.19 | 2,700 |
+| `mixed3`, `8cafcdd` | 169 | 41 | 11,978.80 | 2,700 |
+
+On `markshare2` compression removes seven columns fixed at zero.
+That leaves one continuous variable in each row. This enables
+integral endpoint bounds and the ranked flips at the root. The
+root cost fell from 10,512 to 169, but the eventual incumbent was
+worse. On `aligninq` the first bound rose from 2,654.737 to 2,655
+even as the terminal bound fell.
+
+A [separate diagnostic](results/climb/mixed-repair-diagnostic.tsv)
+at `bdbdc3e` disabled individual paths of the solver with
+`direct,threads`. All 14 calls reached the same caps within a
+five-second ceiling and passed the point check. `no_grid` disables
+objective rounding, `skip_main` omits ranked flips in the main
+search and `skip_rins` omits them in a relaxation-induced
+neighborhood search (RINS). The diagnostic counts successful
+proposals. It makes no timing claim.
+
+On `mas74` the full root had 1,705 nonzeros and skipped the flips.
+Fixing variables in RINS left a 26-column, 264-term problem. One
+proposal improved the starting cost there from 15,005.91 to
+13,270.18. Omitting that proposal restored the better final cost
+11,801.19 and raised the final bound from 10,870.85 to 10,873.05.
+On `markshare2` only the main root made a successful proposal.
+Omitting nested flips did not change that result.
+
 ### Repeating the compact comparison
 
 Use the release CLI from each revision as `before` and `after`. The
