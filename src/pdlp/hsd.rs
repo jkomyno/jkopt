@@ -1986,8 +1986,12 @@ impl Session {
                     history.0.iter_mut().for_each(|s| *s *= factor);
                 }
 
-                anchor.clone_from(&image);
-                z.clone_from(&image);
+                // The next step overwrites the entire image.
+                std::mem::swap(&mut anchor, &mut image);
+                z.tau = anchor.tau;
+                z.alpha = anchor.alpha;
+                z.x.copy_from_slice(&anchor.x);
+                z.y.copy_from_slice(&anchor.y);
                 steps = Steps::new(self.base, weight.value);
                 epoch = 0;
                 restarts += 1;
