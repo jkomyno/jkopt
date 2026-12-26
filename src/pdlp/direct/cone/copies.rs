@@ -228,6 +228,7 @@ impl Copies {
             .iter()
             .map(|&j| p.sense().sign() * p.objective()[j])
             .collect();
+
         let problem = Problem::minimize(cost, matrix, Bounds::new(lo, hi).ok()?, vars)
             .ok()?
             .with_cones(cones)

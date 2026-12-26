@@ -47,6 +47,7 @@ fn require_a_deliberate_relaxation() {
 
     // Pricing the continuous variable keeps a genuine gap at the same limit.
     std::fs::write(&path, model.replace("y cap", "y cost -0.25 cap")).unwrap();
+
     let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
     assert_eq!(code, 1);
     assert!(report.contains("NodeLimit"));

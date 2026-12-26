@@ -166,6 +166,7 @@ impl Copies {
 
         let mut columns = Vec::with_capacity(n - count - fixed_count);
         let mut pivots = Vec::with_capacity(count);
+
         let mut removed = vec![false; m];
         let mut starts = Vec::with_capacity(n + 1);
         let mut expansion: Vec<(usize, f64)> = Vec::with_capacity(n);
@@ -357,10 +358,12 @@ mod tests {
         .unwrap()
         .with_cones(vec![SecondOrderCone::new(5, vec![0., 3., 4.]).unwrap()])
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-8,
             ..Settings::default()
         };
+
         let mut used = 0;
         let point = solve(&p, &settings, Instant::now(), &mut used, &mut None).unwrap();
         let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());

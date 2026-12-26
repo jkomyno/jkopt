@@ -136,6 +136,7 @@ fn main() -> Result<(), String> {
     if session_only {
         return Err("--session-only requires --updates".to_owned());
     }
+
     if cost_file.is_some() {
         return Err("--cost-file requires --updates".to_owned());
     }

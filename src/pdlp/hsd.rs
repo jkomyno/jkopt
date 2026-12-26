@@ -2127,6 +2127,7 @@ impl Session {
         let pivots = 4 * (rows as u64 + cols as u64);
         let prefer_polish =
             open && pivots <= OPEN_PHASE_PIVOTS && fixed_columns(problem) <= cols / 2;
+
         let mut tried_phase = false;
         let mut best: Option<(Vec<f64>, Vec<f64>, Kkt)> = None;
 
@@ -2229,6 +2230,7 @@ impl Session {
                     && !converged
                     && kkt.primal > resolved
                     && kkt.global_dual <= settings.tolerance;
+
                 let near = kkt.worst() > resolved
                     && ((active >= pivots && kkt.worst() <= 8. * settings.tolerance)
                         || ((early || active >= (4 * pivots).max(2 * CHECK_EVERY))
@@ -2871,6 +2873,7 @@ mod tests {
             Bounds::nonnegative(n),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 1200,
@@ -3419,6 +3422,7 @@ mod tests {
             Bounds::nonnegative(64),
         )
         .unwrap();
+
         let settings = Settings {
             tolerance: 1e-4,
             iteration_limit: 1650,
