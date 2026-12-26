@@ -702,7 +702,9 @@ mod tests {
             if !work.take() {
                 return None;
             }
+
             visits.set(visits.get() + 1);
+
             let mut value = 0.;
 
             for t in 0..7 {

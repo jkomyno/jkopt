@@ -119,6 +119,7 @@ impl Model {
         // after each column's coefficients, leaving its pattern fixed.
         let fixed_zero =
             |j: usize| p.var_bounds().lower()[j] == 0. && p.var_bounds().upper()[j] == 0.;
+
         let mut zero_columns = Vec::new();
         let mut start = 0;
 
