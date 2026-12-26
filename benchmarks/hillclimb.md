@@ -3698,3 +3698,45 @@ Use the commands above for chains and public inputs, changing the
 case list and deadline as recorded. For the width control replace
 `--chains` with `--fill 80` and use four seconds. All ten calls on
 that control verified at 1e-8.
+
+### Incomplete products and short deadlines
+
+When many gates share an output `z` but the third inequality is
+missing, trying every possible triple can take seconds before
+the first deadline check. `bcd7fbd` indexes the two upper rows.
+A lower row now identifies both lookups. The solver also checks
+for cancellation before expensive candidate evaluations, during
+stock reconstruction and on rejected purchases.
+
+For each even test size `n` in 96, 192, 384, 768, 1536 and 2048, set
+`m = floor(n/3)`. Minimize `−z + 0.125 x₀ + 0.25 b` with one binary
+`b` and all continuous variables in [0, 8]. In the repeated case,
+put `m` copies of `z ≤ b` first, then `n − m` copies of `z ≤ x₀`.
+For the distinct variant use `z ≤ i b` for `i = 1, …, m`, then
+`z ≤ xⱼ` for `j = 0, …, n − m − 1`. In both, `b = z = xⱼ = 1`
+attains −0.625. The first gate and `x₀ ≥ z` prove the lower bound.
+Use the column order `b, z, x₀, …` and run `jkopt solve` with
+`--method milp --node-limit 1 --time-limit .005 --tolerance 1e-8 --search-stats`.
+
+The [60 alternating pairs](results/climb/facet-deadlines.tsv)
+used five rounds. `lot2` includes the cumulative flow algorithm.
+`facets` adds the early renewal schedule and the four deadline
+fixes through `b926396`. Both use `direct,threads`. The 2,048-row
+repeated median fell from 2.908 s to 0.384 ms with five optima.
+On 2,048 distinct rows both hit the limit five times. Median
+time fell from 3.308 s to 5.135 ms. The longest call across all
+sizes fell from 3.416 s to 5.513 ms. Finite bounds rose from
+20/60 to 60/60 and on-time optima from 19 to 44. In the first
+96-row repeated pair, the earlier worker finished late with an
+optimum and the later worker timed out. Both passed all 20
+[repeat trials](results/climb/facet-recheck.tsv) at 96 rows.
+
+The [other 321 pairs](results/climb/facet-controls.tsv) matched
+exactly on objective, bound, gap, node count and maximum violation.
+The product and proportion generators used six seeds starting
+at 593921, original order, reverse and 423715, one and 100,000
+nodes. The other 105 pairs repeat five public models with the
+orders shown. Build 0 uses `lot2` or, for the two renewal models,
+the early schedule from `a29a3e3`. Build 1 uses `facets`. The
+strict reference check rejected all 30 calls on
+`neos-3754480-nidda` as before. All other checks passed.
