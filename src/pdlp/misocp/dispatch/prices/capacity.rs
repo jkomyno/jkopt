@@ -2,7 +2,10 @@
 //! a choice of one capacity vector per unit. Independent one-period
 //! covers bound the cost of completing each partial choice.
 
-use std::{cmp::Ordering, collections::BinaryHeap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BinaryHeap},
+};
 
 use super::{Fleet, Mode, Unit, Work};
 
@@ -448,6 +451,51 @@ fn narrow(queue: &mut BinaryHeap<State>) -> f64 {
     lower
 }
 
+// A conditional floor excludes this unit's own extra cost. Its
+// minimum over the grouped choices limits path generation, and each
+// full mask can use the stronger floor at its actual capacities.
+#[derive(Default)]
+struct Restriction {
+    minimum: f64,
+    by_capacity: BTreeMap<[u64; PEAKS], f64>,
+}
+
+impl Restriction {
+    fn bound(&self, capacity: Capacity, floor: f64) -> f64 {
+        self.by_capacity
+            .get(&capacity.map(f64::to_bits))
+            .copied()
+            .unwrap_or(floor)
+    }
+
+    fn retain(
+        &self,
+        offers: &mut Vec<Offer>,
+        floor: f64,
+        target: f64,
+        work: &Work<'_>,
+    ) -> Option<()> {
+        let mut keep = 0;
+
+        for i in 0..offers.len() {
+            if i.is_multiple_of(256) && (work.stop)() {
+                return None;
+            }
+
+            let offer = &offers[i];
+            let lower = self.bound(offer.capacity, floor);
+
+            if (lower + offer.reduced).next_down() < target {
+                offers.swap(i, keep);
+                keep += 1;
+            }
+        }
+
+        offers.truncate(keep);
+        Some(())
+    }
+}
+
 struct Cover {
     units: Vec<Choices>,
     suffix: Vec<[Curve; PEAKS]>,
@@ -490,12 +538,20 @@ impl Cover {
     // projected hour and shift demand by b - q. The replacement
     // carries no extra charge, and the total surplus is unchanged.
     // Taking the least result over q covers every eligible schedule.
-    fn other_costs(&self, demand: Capacity, floor: f64, work: &Work<'_>) -> Option<Vec<f64>> {
-        let mut costs = vec![self.target; self.units.len()];
+    fn other_costs(
+        &self,
+        demand: Capacity,
+        floor: f64,
+        work: &Work<'_>,
+    ) -> Option<Vec<Restriction>> {
+        let mut costs: Vec<_> = (0..self.units.len())
+            .map(|_| Restriction::default())
+            .collect();
 
         for unit in &self.units {
             let base = unit.offers[0].capacity;
             let cost = &mut costs[unit.index];
+            cost.minimum = self.target;
 
             for (i, offer) in unit.offers.iter().enumerate() {
                 if i.is_multiple_of(256) && (work.stop)() {
@@ -516,7 +572,9 @@ impl Cover {
                     lower: floor,
                 };
 
-                *cost = cost.min(self.lower(&state));
+                let lower = self.lower(&state);
+                cost.minimum = cost.minimum.min(lower);
+                cost.by_capacity.insert(q.map(f64::to_bits), lower);
             }
         }
 
@@ -663,7 +721,7 @@ struct Relaxation {
     floor: f64,
     // When available, these per-unit floors also apply at every
     // smaller target because the eligible schedules form a subset.
-    other_costs: Vec<f64>,
+    other_costs: Vec<Restriction>,
 }
 
 enum Prepared {
@@ -686,35 +744,29 @@ impl Fleet {
         let mut target = gap.end;
         let mut graph = self.capacity_graph(prices, startup_price, target, work, PEAKS)?;
 
+        // A grouped cover can eliminate masks even when the
+        // full list fits. A failed grouping still permits a direct
+        // search. Charge each pass before building its tables.
+        if let Some(prepared) = graph.prepare(target, work, false) {
+            let Prepared::Ready(cover) = prepared else {
+                return Some(target);
+            };
+
+            graph.other_costs = cover.other_costs(graph.demand, graph.floor, work)?;
+        }
+
         loop {
+            if !work.take() {
+                return None;
+            }
+
             if let Some(lower) = graph.solve(target, work, Pass::Complete(price)) {
                 return Some(lower);
             }
 
-            // Before shrinking the global target, try the cheaper
-            // grouped offers once. Independent hourly covers can
-            // leave much less room for any one unit's extra cost.
-            if target == gap.end
-                && graph.other_costs.is_empty()
-                && work.take()
-                && let Some(prepared) = graph.prepare(target, work, false)
-            {
-                let Prepared::Ready(cover) = prepared else {
-                    return Some(target);
-                };
-
-                graph.other_costs = cover.other_costs(graph.demand, graph.floor, work)?;
-
-                if !work.take() {
-                    return None;
-                }
-
-                continue;
-            }
-
             let next = gap.start.midpoint(target);
 
-            if !(gap.start < next && next < target) || !work.take() {
+            if !(gap.start < next && next < target) {
                 return None;
             }
 
@@ -898,14 +950,19 @@ impl Relaxation {
         let mut choices = 0;
 
         for (i, path) in self.paths.iter().enumerate() {
-            let floor = self.other_costs.get(i).copied().unwrap_or(self.floor);
+            let restriction = self.other_costs.get(i);
+            let floor = restriction.map_or(self.floor, |rule| rule.minimum);
             let budget = (target - floor).next_up();
 
             if budget <= 0. {
                 return Some(Prepared::AtTarget);
             }
 
-            let offers = path.offers(budget, complete, work)?;
+            let mut offers = path.offers(budget, complete, work)?;
+
+            if let Some(rule) = restriction {
+                rule.retain(&mut offers, self.floor, target, work)?;
+            }
 
             choices += offers.len();
 
@@ -1064,6 +1121,80 @@ mod tests {
         assert!((first - 3.).abs() < 1e-10);
         assert!((second - 9.).abs() < 1e-10);
         assert!(first + second <= 12.);
+    }
+
+    #[test]
+    fn conditioning_zero_capacity_excludes_a_costly_idle_mask() {
+        use super::{Choices, Cover, Curve, Offer};
+        let work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+
+        // Both generators must supply one. Their startup fees are
+        // five and six. Replacing the first with its offline mask
+        // leaves a one-unit load, which costs only five in isolation.
+        let mut prices = [0.; PEAKS];
+        prices[0] = 1.;
+        let mut demand = [0.; PEAKS];
+        demand[0] = 2.;
+        let mut capacity = [0.; PEAKS];
+        capacity[0] = 1.;
+        let target = 11.5;
+
+        let mut curves: [Curve; PEAKS] = std::array::from_fn(|_| Curve(Box::new([(0., 0.)])));
+        let mut units = Vec::new();
+
+        for (i, reduced) in [5., 6.].into_iter().enumerate() {
+            let bids = vec![
+                Offer::default(),
+                Offer {
+                    mask: 1,
+                    capacity,
+                    reduced,
+                },
+            ];
+
+            let unit = Choices::new(i, bids, prices, target, false);
+            let columns = unit.project(prices, false, &work).unwrap();
+
+            for j in 0..PEAKS {
+                curves[j] = curves[j].extend(&columns[j], prices[j], target).unwrap();
+            }
+
+            units.push(unit);
+        }
+
+        let cover = Cover {
+            units,
+            suffix: vec![curves],
+            prices,
+            target,
+        };
+
+        let costs = cover.other_costs(demand, 0., &work).unwrap();
+
+        // A mask contributing zero to the selected hour must
+        // reserve both startup fees. An extra cost of 0.75 in
+        // another period then exceeds the cutoff. The one-unit
+        // offer remains eligible at its cheaper conditional bound.
+        let rule = &costs[0];
+        let idle = Offer {
+            reduced: 0.75,
+            mask: 2,
+            ..Offer::default()
+        };
+
+        assert!(rule.minimum <= 5. && 5. - rule.minimum < 1e-10);
+        let reserved = rule.bound(idle.capacity, 0.);
+        assert!(reserved <= 11. && 11. - reserved < 1e-10);
+
+        let start = cover.units[0].offers[1];
+        let mut offers = vec![idle, start];
+        rule.retain(&mut offers, 0., target, &work).unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].mask, start.mask);
     }
 
     #[test]
