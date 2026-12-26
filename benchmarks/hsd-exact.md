@@ -72,6 +72,27 @@ coordinate, duplicating a coordinate or inserting an unknown column
 failed replay on both models. The decimal files use MPS column names.
 This offline check leaves the solver and its binary64 score unchanged.
 
+### A third discrepancy on an additional archive
+
+The [additional panel](miplib-infeas-next.tsv) is separate from the
+original 60. On `dws008-03_ub`, adding equations `c5925` through `c5932`
+eliminates every column. In decimal arithmetic 7.7 − 7 × 1.1 = 0.
+The binary64 right sides sum to −2⁻⁵¹. The [eight negative multipliers](results/hsd-exact/dws008-03_ub.tsv)
+give a strictly positive separation of 2⁻⁵¹ on the parsed LP.
+
+The [decimal witness](results/hsd-exact/dws008-03_ub.decimal.tsv)
+uses 342 nonzero starting coordinates and nine direction entries.
+We took a 338-column basis of a zero-objective HiGHS simplex solve
+with presolve off, then solved the active equations over fractions.
+We fixed seven ray coordinates to integers and solved the tight
+equations `c10671` and `c10674` for `VAR14004` and `VAR248`.
+Replaying the original input tokens gives objective slope
+−26284201096791138024325904679821 / 1149239951985350000000000000.
+Removing the point, dropping the direction, deleting its final entry,
+duplicating that entry and adding an unknown column each failed replay.
+This establishes the decimal archive label. The binary64 proof counts
+as a disagreement in the scorecard.
+
 ## Recovery
 
 For integral LPs the solver uses simplex to select active rows, then
@@ -110,11 +131,11 @@ of ordinary propagation passes. For unboundedness it reports the
 objective improvement along the direction. Each linked TSV can be
 used as the witness without rerunning the solver.
 
-To check the two decimal witnesses, point `models` at the directory
+To check the three decimal witnesses, point `models` at the directory
 of decompressed archive inputs and run
 
 ```sh
-for name in dws012-02_ub atlanta-ip_ub
+for name in dws012-02_ub atlanta-ip_ub dws008-03_ub
 do
   mise exec -- python3 scripts/verify_decimal_hsd.py "$models/$name.mps" \
     "benchmarks/results/hsd-exact/$name.decimal.tsv"

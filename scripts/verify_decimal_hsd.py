@@ -1,6 +1,6 @@
-"""Check the two disputed MPS relaxations as written, with exact decimal input.
+"""Check disputed MPS relaxations as written, with exact decimal input.
 
-This benchmark replay accepts only the pinned decompressed models. Both
+This benchmark replay accepts only the pinned decompressed models. All
 minimize a single objective, have one RHS, no ranges or integer markers
 and only LO, UP, MI and FX bounds. No solver or binary64 conversion is used.
 """
@@ -14,6 +14,7 @@ from pathlib import Path
 
 
 INPUTS = {
+    "84920a32bd57ec63069f1c48c8e7fdb870e5591bae103ae1f2581458be0534d4": "dws008-03_ub",
     "9689a1f79b9a7eb7b58eaa0fd2cc83bd2d6946fa353206ee54dcfeffb62ed10c": "dws012-02_ub",
     "125e80cbaee677d220193a54fb9e876224e36c70ecb139c369ae06374fce64a0": "atlanta-ip_ub",
 }
@@ -23,7 +24,7 @@ def check(model, witness):
     data = model.read_bytes()
     name = INPUTS.get(hashlib.sha256(data).hexdigest())
     if not name:
-        raise ValueError("expected one of the two pinned, decompressed MPS files")
+        raise ValueError("expected a pinned, decompressed MPS file")
     x, d = {}, {}
     with witness.open() as stream:
         for kind, column, value in csv.reader(stream, delimiter="\t"):
