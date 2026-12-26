@@ -12,7 +12,29 @@ from pathlib import Path
 
 import highspy
 
+from verify_maros import restore_small_entries
 from verify_rays import margin
+
+
+def read_lp(mps, expected_nnz=None):
+    """Keep finite binary64 endpoints and coefficients when reading an MPS."""
+    highs = highspy.Highs()
+    highs.silent()
+    for option in ("infinite_bound", "infinite_cost", "large_matrix_value"):
+        if highs.setOptionValue(option, math.inf) != highspy.HighsStatus.kOk:
+            raise ValueError(f"could not disable {option} threshold")
+    status = highs.readModel(str(mps))
+    if status == highspy.HighsStatus.kError:
+        raise ValueError("MPS read failed")
+    if highs.getHessianNumNz() or highs.ensureRowwise() != highspy.HighsStatus.kOk:
+        raise ValueError("expected a row-oriented linear model")
+    lp = highs.getLp()
+    if (expected_nnz is None and status == highspy.HighsStatus.kWarning) or (
+        expected_nnz is not None and len(lp.a_matrix_.value_) != expected_nnz
+    ):
+        _, threshold = highs.getOptionValue("small_matrix_value")
+        restore_small_entries(mps.read_bytes(), lp, threshold)
+    return lp
 
 
 def read_witness(path, rows, cols):
@@ -126,13 +148,7 @@ def main():
     parser.add_argument("witness", type=Path)
     parser.add_argument("--paired", action="store_true", help="derive bounds from row pairs first")
     args = parser.parse_args()
-    highs = highspy.Highs()
-    highs.silent()
-    if highs.readModel(str(args.mps)) == highspy.HighsStatus.kError:
-        raise ValueError("MPS read failed")
-    if highs.getHessianNumNz() or highs.ensureRowwise() != highspy.HighsStatus.kOk:
-        raise ValueError("expected a row-oriented linear model")
-    print(args.mps.stem, *check(highs.getLp(), args.witness, args.paired), sep="\t")
+    print(args.mps.stem, *check(read_lp(args.mps), args.witness, args.paired), sep="\t")
 
 
 if __name__ == "__main__":

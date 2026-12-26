@@ -15,10 +15,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-import highspy
 import verify_decimal_hsd
 import verify_hsd
-from verify_maros import restore_small_entries
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = [
@@ -44,17 +42,8 @@ HEADER = [
 
 def replay(case, mps, witness, row):
     """Rebuild the binary64 LP, then check every row with rational arithmetic."""
-    highs = highspy.Highs()
-    highs.silent()
-    if highs.readModel(str(mps)) == highspy.HighsStatus.kError:
-        raise ValueError("checker could not read MPS")
-    if highs.getHessianNumNz() or highs.ensureRowwise() != highspy.HighsStatus.kOk:
-        raise ValueError("expected a row-oriented linear model")
-    lp = highs.getLp()
     expected = tuple(int(case[key]) for key in ("n_vars", "n_cons", "nnz"))
-    if len(lp.a_matrix_.value_) != expected[2]:
-        _, threshold = highs.getOptionValue("small_matrix_value")
-        restore_small_entries(mps.read_bytes(), lp, threshold)
+    lp = verify_hsd.read_lp(mps, expected[2])
     shape = lp.num_col_, lp.num_row_, len(lp.a_matrix_.value_)
     if shape != expected:
         raise ValueError(f"checker shape {shape} differs from {expected}")

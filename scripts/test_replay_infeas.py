@@ -29,11 +29,11 @@ WITNESS = "q\t0\t2\nx\t0\t1\nd\t2\t1\n"
 
 
 class Replay(unittest.TestCase):
-    def trial(self, elapsed=100, witness=WITNESS, reference="dual", marker=True):
+    def trial(self, elapsed=100, witness=WITNESS, reference="dual", marker=True, model_text=MODEL):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             model = directory / "test.mps"
-            model.write_text(MODEL)
+            model.write_text(model_text)
             case = {
                 "name": "example",
                 "subset": reference,
@@ -63,6 +63,14 @@ class Replay(unittest.TestCase):
             row = self.trial(witness=WITNESS + extra)
             self.assertIn("bound violation", row["error"])
             self.assertFalse(row["accepted"])
+
+    def test_large_finite_bounds_block_an_improving_direction(self):
+        for bound in ["1e19", "1e20", "1e21", "1.7976931348623157e308"]:
+            with self.subTest(bound=bound):
+                model = MODEL.replace("ENDATA", f"BOUNDS\n UP BND Z {bound}\nENDATA")
+                row = self.trial(model_text=model)
+                self.assertIn("bound violation", row["error"])
+                self.assertFalse(row["accepted"])
 
     def test_late_and_disagreeing_proofs_remain_visible(self):
         for row in [self.trial(elapsed=1_000_000_001), self.trial(reference="primal")]:
