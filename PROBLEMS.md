@@ -249,7 +249,10 @@ bounds have no Lean optimality proof.
   improved, with 22 gains and eight ties under column permutations.
   The original costs held. [Pricing surviving schedules](benchmarks/hillclimb.md#first-checked-unit-commitment-closure)
   closed `50_0_3_w` in five original trials and three permutations.
-  Nine models still timed out.
+  [Hourly feasibility and the queue bound](benchmarks/hillclimb.md#second-checked-unit-commitment-closure)
+  closed `50_0_2_w` as well. Eight models still timed out.
+  [Exact decimal replay](benchmarks/hillclimb.md#exact-feasible-points-below-the-reference)
+  found checked feasible costs below the archive on three of those eight.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

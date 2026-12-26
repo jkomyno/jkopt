@@ -1602,3 +1602,78 @@ mise exec -- uv run --no-project scripts/compare_affine_socp.py \
 mise exec -- uv run --no-project scripts/compare_affine_socp.py \
   "$before" "$after" --fixed-terms links --time-limit .4 --rounds 1
 ```
+
+## Second checked unit-commitment closure
+
+A schedule that can cover the seven peaks may fail an intermediate
+load. [Checking every hour](results/climb/commitment-screened.tsv)
+against the summed outward-rounded production intervals let the
+search finish `50_0_2_w` at 74,956 nodes. All five one-second trials
+passed, with a median 506 ms (487–517 ms), objective 8,615,999.959210
+and lower bound 8,615,999.958105. The relative gap was 1.29e-10
+or less. Both this model and `50_0_3_w` passed three column
+permutations too. Eight cases still timed out.
+
+The screen reached the 65,536-state queue limit earlier on
+`50_0_5_w`. Its median bound lost 26.30 and two reordered bounds
+also worsened. [Retaining the cheapest half](results/climb/commitment-trimmed.tsv)
+of a full queue recovered all five original losses. The minimum
+bound of the discarded subtrees still caps the reported global
+bound. Median relative gap across ten cases fell from 0.020715%
+to 0.014934%. All five sums of open costs fell, by a median
+3,681.30 (807.33–4,028.41). Of 50 original pairs, ten improved costs,
+22 strengthened bounds and one weakened the `100_0_2_w` bound by
+68.69. On the permutations 19 bounds rose with no losses.
+
+Rechecking the two sensitive models together from `eb2e43b` through
+both changes gave eight stronger bounds and two ties in ten pairs.
+All five costs fell on `50_0_5_w`. All 20 calls timed out with
+feasible points. The combined improvement in open cost was 467.78
+(435.19–492.67). At 100,000 nodes with five seconds allowed, both
+bounds improved and costs held. The original 50 ms trials include
+one weaker incumbent and three weaker bounds for the screen. Under
+load, only 34/50 calls per build returned bounds in the queue
+comparison. The repeat returned all 50 with no bound losses.
+Two-node answers matched.
+
+Repeat the [seven-hour comparisons](#seven-peak-hours-in-unit-commitment)
+with `c091a3d` and `0671b7a` applied in order. The rows labeled
+`complete_1s` and `complete_5s` in the queue table test both changes
+together. The original time and node budgets apply separately.
+
+### Exact feasible points below the reference
+
+A separate one-second export from the queue build produced
+[five saved schedules](results/climb/commitment-points). Reconstructing
+flows from the near-binding rows changed no switches. The largest
+change to any of the 43,200 coordinates was 4.405e-14 or less.
+[Exact rational replay](results/climb/commitment-primal.tsv) checks all
+rows, variable bounds, rotated cones and 7,200 integer coordinates
+against the original decimal CBF coefficients. On three models the
+new feasible cost is lower than the published reference.
+
+| Model | Feasible cost | Published cost | Difference |
+| --- | ---: | ---: | ---: |
+| `50_0_4_w` | 8,391,124.695020 | 8,391,213.948059 | −89.253038 |
+| `50_0_5_w` | 9,965,933.953771 | 9,966,077.799150 | −143.845380 |
+| `100_0_1_w` | 17,326,134.315941 | 17,326,569.465358 | −435.149417 |
+
+All three remain timeouts. The exact points establish upper bounds.
+The reference check and stopping rule are unchanged. The two closed
+cases have small positive differences of 0.02527 and 0.04152.
+
+After fetching the [MISOCP inputs](misocp.md), regenerate the
+rational vectors and verify them a second time without reconstruction.
+
+```sh
+mise exec -- python3 scripts/check_commitment_points.py --emit .cache/runs/points
+mise exec -- python3 scripts/check_commitment_points.py --replay .cache/runs/points
+mise exec -- python3 scripts/test_commitment_points.py
+```
+
+The `--points` option also accepts a directory of original
+`<case>.point` files from the default-feature `misocp` benchmark.
+The checked-in compressed files are unmodified benchmark exports
+with elapsed time on the first line. Only the reconstruction uses
+a threshold to propose active rows. Replay uses exact fractions for
+the archive and coordinates, with no residual tolerance.
