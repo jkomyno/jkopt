@@ -492,6 +492,40 @@ impl Cover {
 }
 
 impl Fleet {
+    // A wide cutoff can leave too many distinct commitments to store.
+    // Narrow it toward the last verified bound and try again. A failed
+    // attempt contributes no bound. Each new pricing pass takes a node.
+    pub(in super::super) fn complete_bound(
+        &self,
+        prices: &[f64],
+        startup_price: f64,
+        gap: std::ops::Range<f64>,
+        work: &mut Work<'_>,
+        price: &mut PriceSchedule<'_>,
+    ) -> Option<f64> {
+        let mut target = gap.end;
+
+        loop {
+            let before = work.nodes;
+
+            if let Some(lower) =
+                self.capacity_bound(prices, startup_price, target, work, Some(price))
+            {
+                return Some(lower);
+            }
+
+            // No pass was started if the model has too few peak hours
+            // or the remaining budget cannot pay for another pass.
+            let next = gap.start.midpoint(target);
+
+            if work.nodes == before || !(gap.start < next && next < target) || (work.stop)() {
+                return None;
+            }
+
+            target = next;
+        }
+    }
+
     pub(in super::super) fn capacity_bound(
         &self,
         prices: &[f64],
@@ -649,6 +683,51 @@ impl Fleet {
 mod tests {
     use super::super::super::generator;
     use super::{Fleet, PEAKS, Peak, Work};
+
+    #[test]
+    fn complete_bound_can_recover_from_an_overfull_mask_list() {
+        let mut g = generator(18, false, 0);
+        g.up = 1;
+        g.down = 1;
+
+        let fleet = Fleet {
+            units: vec![g],
+            demand: vec![1.; 18],
+        };
+
+        let mut prices = vec![0.; 18];
+        prices[1..7].fill(6.);
+        let mut work = Work {
+            nodes: 0,
+            limit: 1,
+            stop: &|| false,
+        };
+        let lower = fleet.price_bound(&prices, &work).unwrap();
+
+        // All 2^18 masks are legal. Only the always-on mask covers
+        // every period, at cost 18 * 3 plus one startup at 2.
+        let mut price = |masks: &[u64], _: &mut Work<'_>| {
+            Some(if masks[0] == (1 << 18) - 1 {
+                56.
+            } else {
+                f64::INFINITY
+            })
+        };
+
+        assert!(
+            fleet
+                .complete_bound(&prices, 1., lower..1000., &mut work, &mut price)
+                .is_none()
+        );
+        assert_eq!(work.nodes, 1);
+
+        work.limit = 100_000;
+        let result = fleet
+            .complete_bound(&prices, 1., lower..1000., &mut work, &mut price)
+            .unwrap();
+
+        assert!(lower < result && result <= 56., "{lower} to {result}");
+    }
 
     #[test]
     fn discarded_subtrees_still_limit_the_global_bound() {

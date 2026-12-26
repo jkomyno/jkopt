@@ -806,14 +806,14 @@ impl Fleet {
             if let Some(b) = bound
                 && value - b > tol * value.abs().max(1.)
             {
-                let target = (value - p.offset()).next_up();
+                let gap = (b - p.offset()).next_down()..(value - p.offset()).next_up();
 
-                if let Some(lower) = self.capacity_bound(
+                if let Some(lower) = self.complete_bound(
                     &prices.center,
                     startup_price,
-                    target,
+                    gap,
                     work,
-                    Some(&mut |masks, work| refine(masks, &mut value, work)),
+                    &mut |masks, work| refine(masks, &mut value, work),
                 ) {
                     bound = Some(b.max((lower + p.offset()).next_down()));
                 }
