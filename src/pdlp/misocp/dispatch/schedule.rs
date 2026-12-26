@@ -211,11 +211,24 @@ impl Fleet {
     ) -> bool {
         let unit = &self.units[i];
         let h = self.demand.len();
-        let mut up = vec![0.; h * h];
+        let mut prefix = vec![unit.fee; (h + 1) * h];
 
         let mut down = vec![0.; h * h];
 
-        let mut first = vec![0.; h];
+        let mut first = vec![0.; h + 1];
+
+        // Beyond the shutdown tail, either the forward limit applies
+        // or both ramps already cover every requested output. Include
+        // the rounded reach of the last unsaturated startup distance.
+        let limit = unit.range.max(unit.minimum(0));
+        let reach = (0..h)
+            .take_while(|&d| unit.rise * (d as f64) < limit)
+            .last()
+            .map_or(limit, |d| limit.max(unit.forward(0, d, false)));
+
+        let tail = (0..h)
+            .take_while(|&d| unit.fall * (d as f64) < reach)
+            .count();
 
         for (t, &load) in self.demand.iter().enumerate() {
             let curve = supply[t]
@@ -236,31 +249,38 @@ impl Fleet {
             };
             let free = dispatch_cost(want);
             let cost = |cap: f64| if cap < want { dispatch_cost(cap) } else { free };
-            first[t] = cost(unit.forward(0, t, true));
+            first[t + 1] = first[t] + cost(unit.forward(0, t, true));
 
             for a in 0..=t {
-                up[t * h + a] = cost(unit.rise * (t - a) as f64);
+                prefix[(t + 1) * h + a] = prefix[t * h + a] + cost(unit.rise * (t - a) as f64);
             }
 
-            for b in t + 1..h {
+            for b in t + 1..(t + 1 + tail).min(h) {
                 down[t * h + b] = cost(unit.fall * (b - 1 - t) as f64);
             }
         }
 
         let (_, mask) = unit.plan(|a, b, initial| {
-            let mut value = if initial { 0. } else { unit.fee };
+            // The forward ramp rises while the shutdown ramp falls.
+            // Find the crossing, then append only the shutdown tail to
+            // the stored running cost in the original summation order.
+            let mut j = if b == h {
+                b
+            } else {
+                a.max(b.saturating_sub(tail))
+            };
 
-            for t in a..b {
-                let cap = unit.fall * (b - 1 - t) as f64;
+            while j < b && unit.fall * (b - 1 - j) as f64 >= unit.forward(a, j, initial) {
+                j += 1;
+            }
 
-                if b < h && cap < unit.forward(a, t, initial) {
-                    if cap < unit.minimum(t) {
-                        return f64::INFINITY;
-                    }
-                    value += down[t * h + b];
-                } else {
-                    value += if initial { first[t] } else { up[t * h + a] };
+            let mut value = if initial { first[j] } else { prefix[j * h + a] };
+
+            for t in j..b {
+                if unit.fall * ((b - 1 - t) as f64) < unit.minimum(t) {
+                    return f64::INFINITY;
                 }
+                value += down[t * h + b];
             }
             value
         });
@@ -732,7 +752,7 @@ fn transfer(
 #[cfg(test)]
 mod tests {
     use super::super::generator;
-    use super::{Plan, Supply, transfer};
+    use super::{Fleet, Plan, Supply, transfer};
 
     #[test]
     fn paired_transfer_moves_tight_ramps_together() {
@@ -754,6 +774,55 @@ mod tests {
         assert_eq!(left, [2., 3., 4.]);
         assert_eq!(right, [0., 1., 2.]);
         assert!(!transfer(&a, &mut left, &caps, &b, &mut right, &caps));
+    }
+
+    #[test]
+    fn replacement_prices_match_direct_runs_at_shutdown_crossings() {
+        let demand = vec![1.7, 3.2, 4.7, 2.1, 0.1, 0., 1.4, 3.6];
+        let h = demand.len();
+        let penalty = 100.;
+
+        for initial in [false, true] {
+            for fall in [0.5, 1., 1.25, 4., 8.] {
+                let mut g = generator(h, initial, 0);
+                g.fall = fall;
+
+                // With no other supplier, any imbalance pays the penalty.
+                // Price each interval directly from its two ramp limits.
+                let (_, expected) = g.plan(|a, b, started| {
+                    let mut cost = if started { 0. } else { g.fee };
+
+                    for (t, &load) in demand.iter().enumerate().take(b).skip(a) {
+                        let mut cap = g.range.min(g.forward(a, t, started));
+
+                        if b < h {
+                            cap = cap.min(fall * (b - 1 - t) as f64);
+                        }
+                        if cap < g.minimum(t) {
+                            return f64::INFINITY;
+                        }
+
+                        let q = (load - g.low).clamp(g.minimum(t), cap);
+                        let x = q / g.range;
+                        cost += g.fixed
+                            + (g.linear + g.square * x * 0.5) * x
+                            + penalty * (load - g.low - q).abs()
+                            - penalty * load;
+                    }
+                    cost
+                });
+
+                let mut plans = [Plan::new(&g, 0)];
+                let fleet = Fleet {
+                    units: vec![g],
+                    demand: demand.clone(),
+                };
+
+                let mut cache: Vec<_> = (0..h).map(|_| None).collect();
+                fleet.replace(&mut plans, 0, penalty, &mut cache);
+                assert_eq!(plans[0].mask, expected, "initial {initial}, fall {fall}");
+            }
+        }
     }
 
     #[test]
