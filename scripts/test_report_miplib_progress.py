@@ -197,6 +197,7 @@ class Progress(unittest.TestCase):
 
     def test_nonmonotone_gaps_and_bad_point_evidence(self):
         for row in (
+            point(first_incumbent_s="0.45"),
             point(gap_1pct_s=""),
             point(gap_1pct_s="0.1"),
             point(gap_0_01pct_s="0.51"),
@@ -206,6 +207,17 @@ class Progress(unittest.TestCase):
         ):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 events(row)
+
+    def test_equal_within_round_wall_limits_cannot_drift_between_rounds(self):
+        before = point(solver="baseline", position="1")
+        repeated = [
+            before,
+            point(),
+            dict(before, round="2", position="2", wall_limit_s="61"),
+            point(round="2", position="1", wall_limit_s="61"),
+        ]
+        with self.assertRaises(ValueError):
+            compare(repeated, rounds=2)
 
     def test_missing_round_wrong_order_or_unbalanced_pairs(self):
         before = point(solver="baseline", position="1")

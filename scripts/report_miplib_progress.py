@@ -139,7 +139,7 @@ def normalized(rows, cases):
 
 def events(row):
     """Missing timestamps give no evidence that a target was reached on time."""
-    previous = 0
+    previous = float(row.get("first_incumbent_s") or 0)
     for key in GAP_TIMES:
         if not row.get(key):
             previous = math.inf
@@ -158,6 +158,11 @@ def events(row):
 def groups(rows, cases, orders, rounds):
     if rounds < 1:
         raise ValueError("expected at least one round")
+    wall_limits = {float(row["wall_limit_s"]) for row in rows}
+    if len(wall_limits) != 1 or not 0 < wall_limits.pop() < math.inf:
+        raise ValueError(
+            "expected one positive wall limit across all rounds and orders"
+        )
     by_order = defaultdict(list)
     for row in rows:
         if (
