@@ -2338,3 +2338,86 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --jkopt-pair "$rowwise" "$center" --method auto --rounds 5 \
   --only db-plane-strain-prism db-shear-wall qssp90 --time-limit 0.5
 ```
+
+## HSD projection work and first differences
+
+The implicit scale step solves a scalar equation. A coordinate with
+zero cost and only zero or infinite bounds adds nothing to the value
+or derivative during the search. Cache just the contributing indices
+when at most half the columns or a quarter of the rows contribute.
+Retain addition order and project every coordinate after the search.
+For identical variable bounds in scaled coordinates, compute their
+scaled endpoints only once per step.
+
+[Four incremental comparisons](results/climb/hsd-sums.tsv) used
+77 Netlib LPs, 24 triangular systems, 24 flows and 48 signed
+first-difference systems at each tolerance. Each measurement used
+one solver thread and a 60-second limit. Here each column compares
+total process instructions with the immediately preceding build.
+These counts include process startup. Individual trials shared the
+machine with other jobs.
+
+| Change to the Netlib run | 1e-4 | 1e-8 |
+| --- | ---: | ---: |
+| Skip empty column contributions | −3.85% | −3.88% |
+| Skip empty row contributions | −0.55% | −0.52% |
+| Try a basis on more converged candidates | +0.005% | +0.024% |
+| Project one common pair of bounds | −4.59% | −5.42% |
+
+All 1,232 Netlib checks passed. Every pair had the same iteration
+count, objective and original-coordinate residuals. The common-bound
+change saved over 1% on 43 of 77 models at each tolerance. None
+regressed by 1%. All [232 Netlib proof calls](results/climb/hsd-sums-proofs.tsv)
+also passed exact replay within three seconds. The row index step
+raised instructions by over 1% at one tolerance each on `sc50b`
+and `adlittle`. Neither median rose by 1% over
+[seven further pairs](results/climb/hsd-sums-recheck.tsv).
+
+### Cost errors that survive the KKT check
+
+Each equation in the signed systems fixes one new variable from
+the previous one. Many small errors can add up when the objective
+has terms of opposite signs. At 1e-4 four of 48 signed cases passed
+the KKT test but failed the objective check. The largest relative
+error was 6.18e-4. With enough iterations for a basis attempt and a
+second search, allow the same early polishing step for a converged
+point with a material primal residual. The original checks still
+apply. A last-step solution does not need spare iterations.
+
+This raised reference passes to 48/48 at 1e-4 and retained 48/48
+at 1e-8. Both runs now have zero residuals and reference errors on
+these inputs. Instructions rose 1.70% and 0.67% respectively. On
+the triangular controls the largest reference error fell from
+7.78e-7 to 1.55e-9 and from 1.01e-10 to zero. Instructions rose
+2.26% and 1.20% there. Flow accuracy held.
+
+A [separate search](results/climb/hsd-prices.tsv) varied signed
+coefficients, price spacing and scaling. It identified two more
+misses at 1e-4. On 192 variables the reported cost was
+−0.00045038238 with exact cost zero. On 256 variables it was
+11.99678297 with exact cost 12. The two builds solved the same
+528 LPs in separate runs. Reference passes rose from 526 to 528
+and total steps from 647,909 to 648,933. The cases informed the
+regression test. The tests read the generated matrices through
+HiGHS and solve the triangular equalities by rational substitution.
+They also verify each bound, the price and the number of active
+terms. These models are separate from the missing historical reports.
+
+Use `trace` workers built with `direct,threads` using the HSD sources
+at `2229f02`, `f918fe1`, `bd58e84`, `0e816ef` and `bba2084`.
+Compare consecutive pairs. For the 528-case search compare the two
+sides of `0e816ef`. Earlier workers report failed checks and the
+script exits nonzero after writing every trial. Omit `--instructions`
+on platforms without the macOS counters.
+
+```sh
+mise exec -- uv run --no-project scripts/test_replay_hsd_controls.py
+for panel in netlib triangular flow sparse; do
+  mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+    "$before" "$after" --panel "$panel" --rounds 1 --instructions
+done
+mise exec -- uv run --no-project scripts/replay_infeas.py \
+  "$before" "$after" --netlib --seconds 3 30
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$quarter" "$polish" --panel prices --rounds 1 --tolerance 1e-4
+```

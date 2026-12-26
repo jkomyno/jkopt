@@ -334,6 +334,12 @@ bounds have no Lean optimality proof.
   fresh paired replay gained two proofs at three seconds (104 to
   106). All 21 retries verified. The extra 668 steps on
   `neos-950242_if` remain a regression.
+  [Sparse scale sums and shared bounds](benchmarks/hillclimb.md#hsd-projection-work-and-first-differences)
+  reduced Netlib instruction counts at both targets. Polishing
+  converged points with spare iterations raised reference passes
+  from 44 to 48 on signed differences and from 526 to 528 on a
+  separate price sweep at 1e-4. On signed cases this used 1.70%
+  more instructions. Automatic LP selection is unchanged.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
