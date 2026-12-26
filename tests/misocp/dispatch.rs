@@ -207,7 +207,8 @@ fn two_forced_starts_preserve_the_optimum_and_offset_after_pricing() {
 
     // Give the initial schedule and 74 price proposals the same
     // budget, then end just before and just after the capacity pass.
-    for limit in [147, 148] {
+    // The last limit also exercises the extra commitment trials.
+    for limit in [147, 148, 400] {
         let options = Settings {
             iteration_limit: limit,
             ..settings()

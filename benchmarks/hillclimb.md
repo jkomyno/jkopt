@@ -559,3 +559,19 @@ All ten bounds rose, by a total of 9,380.17. Costs were unchanged.
 The median gap reached 0.047519%. All ten normal calls still timed out,
 and all short and two-node schedules passed. This step was also
 measured independently of the guard on master setup.
+
+### Trying more commitment schedules
+
+The search first runs its 24 schedule trials, refines the best dispatch
+and checks its lower bound. If a gap remains and time and work are
+available, it tries up to 40 further commitments. Each new schedule
+competes before output transfers for ranking and after transfers for
+incumbent replacement. This keeps a better checked schedule when a
+later trial looks promising but cannot improve it.
+
+In the table, `extend` is the development probe without the guard on
+master setup, and `reserve` includes the guard as committed. The
+additional trials improved costs on three models, by 744.30 in total.
+Each of the other seven matched the previous cost. All bounds held
+and the median reference error fell from 0.011994% to 0.011104%.
+The median gap remained 0.047519%. Ten one-second timeouts remain.

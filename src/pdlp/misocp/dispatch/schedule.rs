@@ -409,7 +409,7 @@ impl Fleet {
         let Some(prices) = self.prices(work) else {
             return (point, None);
         };
-        let bound = Some((prices.lower + p.offset()).next_down());
+        let mut bound = Some((prices.lower + p.offset()).next_down());
         let init: Vec<_> = self
             .units
             .iter()
@@ -432,7 +432,46 @@ impl Fleet {
             (seed >> 32) as usize
         };
 
-        for trial in 0..24 {
+        // Compare new commitments at the same stage of dispatch. Keep
+        // their ranking separate from the checked, refined incumbent.
+        let mut score = value;
+        let polish = |x: &[f64], work: &mut Work<'_>| {
+            if work.nodes >= work.limit || (work.stop)() {
+                return None;
+            }
+            self.redispatch(x, work)
+                .and_then(|candidate| lift(p, ints, candidate, tol))
+        };
+
+        // Protect the original 24 trials and the bound pass before
+        // spending any remaining budget on alternative commitments.
+        const FIRST_TRIALS: usize = 24;
+        for trial in 0..64 {
+            if trial == FIRST_TRIALS {
+                let lower = self
+                    .initial_bound(prices.center.clone(), work)
+                    .map_or(prices.lower, |b| prices.lower.max(b));
+
+                if let Some(x) = &point
+                    && let Some(pt) = polish(x, work)
+                    && pt.objective < value
+                {
+                    value = pt.objective;
+                    point = Some(pt.x);
+                }
+                let lower = self
+                    .reprice(prices.center.clone(), prices.step, work)
+                    .map_or(lower, |b| lower.max(b));
+                bound = Some((lower + p.offset()).next_down());
+            }
+
+            if trial >= FIRST_TRIALS
+                && value.is_finite()
+                && bound.is_some_and(|b| b <= value && value - b <= tol * value.abs().max(1.))
+            {
+                break;
+            }
+
             let mut plan = if trial % 3 == 0 {
                 init.clone()
             } else {
@@ -488,31 +527,24 @@ impl Fleet {
             }
             if !(work.stop)()
                 && let Some(x) = self.balance(&plan, p.num_vars())
-                && let Some(pt) = lift(p, ints, x, tol)
-                && pt.objective < value
+                && let Some(mut pt) = lift(p, ints, x, tol)
+                && pt.objective < score
             {
-                value = pt.objective;
-                point = Some(pt.x);
+                score = pt.objective;
+                if trial >= FIRST_TRIALS
+                    && let Some(improved) = polish(&pt.x, work)
+                    && improved.objective < pt.objective
+                {
+                    pt = improved;
+                }
+                if pt.objective < value {
+                    value = pt.objective;
+                    point = Some(pt.x);
+                }
                 best = plan;
             }
         }
-        let lower = self
-            .initial_bound(prices.center.clone(), work)
-            .map_or(prices.lower, |b| prices.lower.max(b));
-
-        if work.nodes < work.limit
-            && !(work.stop)()
-            && let Some(x) = &point
-            && let Some(candidate) = self.redispatch(x, work)
-            && let Some(pt) = lift(p, ints, candidate, tol)
-            && pt.objective < value
-        {
-            point = Some(pt.x);
-        }
-        let lower = self
-            .reprice(prices.center, prices.step, work)
-            .map_or(lower, |b| lower.max(b));
-        (point, Some((lower + p.offset()).next_down()))
+        (point, bound)
     }
 }
 
