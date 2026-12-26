@@ -68,14 +68,16 @@ fn subsets(
     Some(())
 }
 
-// Prefer high-price subsets, since their jobs were hard to cover.
-// Disjoint subsets may still contend for slots across machines.
+// A pattern using an assigned job is unavailable throughout the subtree.
+// Stable filtering preserves the last list's binary-search order.
 fn cover(
     patterns: &[u64],
     sets: &[(usize, Range<usize>)],
     remaining: u64,
     out: &mut [u64],
     work: &mut usize,
+    scratch: &mut [Vec<u64>],
+    stop: &impl Fn() -> bool,
 ) -> bool {
     let Some(((machine, head), tail)) = sets.split_first() else {
         return remaining == 0;
@@ -86,15 +88,46 @@ fn cover(
         return patterns[head.clone()].binary_search(&remaining).is_ok();
     }
 
-    for &mask in &patterns[head.clone()] {
+    let Some((choices, rest)) = scratch.split_first_mut() else {
+        return false;
+    };
+
+    let mut active = [const { (0, 0..0) }; 16];
+    let active = &mut active[..sets.len()];
+    choices.clear();
+
+    for ((m, r), group) in sets.iter().zip(&mut *active) {
+        if *work < r.len() || stop() {
+            *work = 0;
+            return false;
+        }
+
+        *work -= r.len();
+        let start = choices.len();
+
+        choices.extend(
+            patterns[r.clone()]
+                .iter()
+                .copied()
+                .filter(|&set| set & remaining == set),
+        );
+
+        if choices.len() == start {
+            return false;
+        }
+
+        *group = (*m, start..choices.len());
+    }
+
+    let tail = &active[1..];
+
+    for &set in &choices[active[0].1.clone()] {
         if *work == 0 {
             return false;
         }
 
-        *work -= 1;
-
-        if mask & remaining == mask && cover(patterns, tail, remaining ^ mask, out, work) {
-            out[*machine] = mask;
+        if cover(choices, tail, remaining ^ set, out, work, rest, stop) {
+            out[*machine] = set;
             return true;
         }
     }
@@ -263,8 +296,6 @@ pub(super) fn solve(
         }
     }
 
-    // Try the largest lists first. On the final machine the remaining
-    // jobs determine a unique set, so a binary search suffices.
     // When just two machines share slots, check their joint schedule
     // before committing the remaining jobs to the independent machines.
     let shared = |i: usize| {
@@ -284,6 +315,7 @@ pub(super) fn solve(
             .sort_unstable_by_key(|&set| -slots(set.into()).map(|i| total[i]).sum::<i32>());
     }
 
+    let mut scratch = vec![Vec::new(); groups.len()];
     let mut solution = [0u64; 16];
     let mut fuel = 4_194_304;
     let all = u64::MAX.checked_shr((64 - jobs.len()) as u32).unwrap_or(0);
@@ -291,17 +323,27 @@ pub(super) fn solve(
     if pair {
         let ((a, left), (b, right)) = (&groups[0], &groups[1]);
         let mut joint = [0; 16];
+        let available = (slots_used[*a] | slots_used[*b]).count_ones();
+        let mut minimum = [0; 64];
+
+        for (i, job) in jobs.iter().enumerate() {
+            minimum[i] = job.options.iter().map(|o| o.conflicts.count_ones()).min()?;
+        }
+
+        let occupied = |&set: &u64| slots(set.into()).map(|i| minimum[i]).sum::<u32>();
+        let right_lengths: Vec<_> = patterns[right.clone()].iter().map(occupied).collect();
 
         for &u in &patterns[left.clone()] {
             joint[*a] = u;
+            let needed = occupied(&u);
 
-            for &v in &patterns[right.clone()] {
+            for (&v, &length) in patterns[right.clone()].iter().zip(&right_lengths) {
                 if fuel == 0 || (fuel & 1023 == 0 && stop()) {
                     return None;
                 }
                 fuel -= 1;
 
-                if u & v != 0 {
+                if u & v != 0 || needed + length > available {
                     continue;
                 }
 
@@ -314,6 +356,8 @@ pub(super) fn solve(
                         all ^ (u | v),
                         &mut solution,
                         &mut fuel,
+                        &mut scratch,
+                        stop,
                     )
                 {
                     solution[*a] = u;
@@ -326,7 +370,18 @@ pub(super) fn solve(
         return None;
     }
 
-    if stop() || !cover(&patterns, &groups, all, &mut solution, &mut fuel) || stop() {
+    if stop()
+        || !cover(
+            &patterns,
+            &groups,
+            all,
+            &mut solution,
+            &mut fuel,
+            &mut scratch,
+            stop,
+        )
+        || stop()
+    {
         return None;
     }
     schedule(jobs, &solution, all, 0, Some(x), &mut fuel).then_some(true)
@@ -389,6 +444,36 @@ mod tests {
             Some(true)
         );
         assert_eq!(x, [1.; 2]);
+    }
+
+    #[test]
+    fn shorter_placements_leave_room_for_the_other_machine_and_the_remaining_jobs() {
+        let mut a = job(1, &[0, 0]);
+        let mut b = job(1, &[1]);
+        let mut c = job(1, &[2, 3]);
+        let mut d = job(1, &[2, 4]);
+        let mut e = job(1, &[4]);
+        a.options[0].conflicts = 3;
+        a.options[1].conflicts = 1;
+        b.options[0].conflicts = 2;
+
+        let mut column = 0;
+
+        for j in [&mut a, &mut b, &mut c, &mut d, &mut e] {
+            for option in &mut j.options {
+                option.column = column;
+                column += 1;
+            }
+        }
+
+        let mut x = [0.; 8];
+        let jobs = [&a, &b, &c, &d, &e];
+        let loads = [1; 5];
+        assert_eq!(
+            solve(&jobs, &loads, &mut x, &mut [0; 64], &|| false),
+            Some(true)
+        );
+        assert_eq!(x, [0., 1., 1., 0., 1., 1., 0., 1.]);
     }
 
     #[test]

@@ -350,3 +350,29 @@ mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
   "before=$before/maros" "after=$after/maros" --method pdhg --subset nondiagonal \
   --tolerance 1e-6 --time-limit .5 --jobs 1 --rounds 5
 ```
+
+## Shared-slot fleet packing
+
+Eight schedules from the [previous panel](results/problems/fleet.tsv)
+have 7 or 8 vehicles, 5 jobs per vehicle and 12 slots. The first pair
+of vehicles shares a resource. Each comparison here alternates two
+CPU builds with `direct,threads` on both row and column orders five
+times. The order of builds alternates with the seed, order and trial.
+The budget is 250 ms, one million nodes and tolerance 1e-6.
+[The replay](../scripts/replay_fleet.py) checks each point by job,
+capacity, time slot and objective, then compares both cost and bound
+with the independent HiGHS optimum. Variant a precedes the change and
+b includes it. Each step has its own control measurements.
+
+### Filtering incompatible job sets
+
+An assigned job rules out every remaining set containing that job.
+Filtering each list once per branch keeps the final list sorted for
+binary search. For the shared pair the sum of the minimum placement
+lengths must fit the union of the slots. Filtering uses the existing
+work budget and falls back when it runs out.
+
+[The first comparison](results/climb/fleet-cover.tsv) improved on-time
+optima from 45 to 55 out of 80, including both orders of 8804 at cost
+528. The other 35 and 25 calls timed out. Total excess over the reference
+fell from 291 to 165. Total bound shortfall remained 151.154.
