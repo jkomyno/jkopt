@@ -87,7 +87,7 @@ fn enumerate(ret: &[f64], risk: &[f64], shared: &[f64]) -> f64 {
 }
 
 #[test]
-fn correlated_portfolios_match_every_pair_in_both_column_orders() {
+fn correlated_portfolios_match_every_pair_after_column_permutations() {
     let ret = [1.03, 1.16, 1.23, 1.12, 1.09];
     let risk = [0.12, 0.38, 0.46, 0.29, 0.31];
 

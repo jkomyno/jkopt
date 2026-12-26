@@ -1,6 +1,6 @@
 use super::{
-    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, settings,
-    solve_misocp,
+    Bounds, Csr, MilpStatus, MisocpMethod, Problem, SecondOrderCone, Settings, check_optimum,
+    column_layouts, settings, solve_misocp,
 };
 
 const LOADS: [f64; 5] = [0.4, 0.7, 0.6, 0.55, 0.32];
@@ -119,6 +119,32 @@ fn service_assignment_matches_every_partition() {
                 assert!(point.violation < 1e-8);
                 assert_eq!(s.cuts, 0);
             }
+        }
+    }
+}
+
+#[test]
+fn service_assignment_is_independent_of_column_order() {
+    let rates = [1.95, 2.85];
+    let fee = 0.3;
+
+    for strong in [false, true] {
+        let p = service(strong, 1., rates, fee);
+
+        for (p, ids) in column_layouts(p, 0..12) {
+            let s = solve_misocp(
+                &p,
+                &ids,
+                Settings {
+                    iteration_limit: 16,
+                    ..settings()
+                },
+                16,
+                MisocpMethod::Auto,
+            )
+            .unwrap();
+            check_optimum(&p, &ids, &s, optimum(rates, fee));
+            assert_eq!(s.cuts, 0);
         }
     }
 }

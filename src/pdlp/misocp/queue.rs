@@ -5,6 +5,66 @@ mod partition;
 
 use super::{Problem, Search, seed::equality};
 
+#[derive(Clone, Copy)]
+enum Definition {
+    Gate(usize),
+    Half { delay: usize, utilization: usize },
+    Sum { delay: usize, gate: Option<usize> },
+    Copy(usize),
+}
+
+fn definition(p: &Problem, r: usize, integer: &[bool]) -> Option<(usize, Definition)> {
+    let (cols, a) = p.constraints().row(r);
+    let rhs = equality(p, r);
+
+    match (cols, a) {
+        ([i, j], [v, w]) => {
+            let (i, j) = match (*v, *w) {
+                (-1., 1.) => (*i as usize, *j as usize),
+                (1., -1.) => (*j as usize, *i as usize),
+                _ => return None,
+            };
+
+            if integer[i] && p.row_bounds().upper()[r] == 0. {
+                Some((j, Definition::Gate(i)))
+            } else if rhs == Some(0.) {
+                Some((j, Definition::Copy(i)))
+            } else if rhs == Some(1.) {
+                Some((
+                    j,
+                    Definition::Sum {
+                        delay: i,
+                        gate: None,
+                    },
+                ))
+            } else {
+                None
+            }
+        }
+        ([i, j, k], [v, w, z]) if rhs == Some(0.) => {
+            let mut terms = [(*i as usize, *v), (*j as usize, *w), (*k as usize, *z)];
+            terms.sort_unstable_by(|&(i, a), &(j, b)| {
+                a.total_cmp(&b).then(integer[j].cmp(&integer[i]))
+            });
+
+            match terms {
+                [(delay, -1.), (utilization, 1.), (h, 2.)] if !integer[delay] => {
+                    Some((h, Definition::Half { delay, utilization }))
+                }
+                [(gate, -1.), (delay, -1.), (z, 1.)] if integer[gate] => Some((
+                    z,
+                    Definition::Sum {
+                        delay,
+                        gate: Some(gate),
+                    },
+                )),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 struct Server {
     balance: usize,
     rate: f64,
@@ -41,28 +101,14 @@ pub(super) fn solve(
         discrete[j] = true;
     }
 
-    let mut gate = vec![None; p.num_vars()];
-    let mut delay = gate.clone();
     let mut jobs = Vec::new();
     let mut balances = Vec::new();
 
-    // Recover u <= y and 2h = t - u for each capacity choice.
     for r in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(r);
 
-        if p.row_bounds().upper()[r] == 0.
-            && let ([i, j], [-1., 1.]) = (cols, a)
-            && discrete[*i as usize]
-        {
-            gate[*j as usize] = Some(*i as usize);
-        }
-
         if equality(p, r) == Some(0.) {
-            if let ([i, j, _], [-1., 1., 2.]) = (cols, a)
-                && !discrete[*i as usize]
-            {
-                delay[*j as usize] = Some(*i as usize);
-            } else if cols
+            if cols
                 .iter()
                 .zip(a)
                 .any(|(&j, &v)| discrete[j as usize] && v > 0.)
@@ -81,6 +127,19 @@ pub(super) fn solve(
 
     if jobs.is_empty() || balances.is_empty() {
         return None;
+    }
+
+    let mut definitions = vec![None; p.num_vars()];
+    let mut delays = vec![None; p.num_vars()];
+
+    for r in 0..p.num_rows() {
+        if let Some((j, def)) = definition(p, r, &discrete) {
+            definitions[j] = Some(def);
+
+            if let Definition::Half { delay, utilization } = def {
+                delays[utilization] = Some(delay);
+            }
+        }
     }
 
     let mut assignments = vec![None; p.num_vars()];
@@ -102,13 +161,16 @@ pub(super) fn solve(
             }
         }
         let u = fastest?;
+        let Definition::Gate(gate) = definitions[u]? else {
+            return None;
+        };
         servers.push(Server {
             balance: r,
             rate,
             load: 0.,
             utilization: u,
-            delay: delay[u]?,
-            gate: gate[u]?,
+            delay: delays[u]?,
+            gate,
         });
     }
     for job in &jobs {
@@ -170,7 +232,7 @@ pub(super) fn solve(
     let mut nodes = 0;
     let mut bound = None;
 
-    if let Some(model) = partition::detect(p, &jobs, &servers, &discrete) {
+    if let Some(model) = partition::detect(p, &jobs, &servers, &discrete, &definitions) {
         let upper = servers
             .iter()
             .map(|s| p.objective()[s.gate] + s.cost(p, s.load))
@@ -204,22 +266,13 @@ pub(super) fn solve(
         x[s.delay] = s.load.max(0.) / (s.rate - s.load);
     }
 
-    for r in 0..p.num_rows() {
-        if let Some(rhs) = equality(p, r) {
-            let (cols, a) = p.constraints().row(r);
-
-            if let Some((&j, &v)) = cols.last().zip(a.last())
-                && !discrete[j as usize]
-                && x[j as usize] == 0.
-            {
-                let sum = cols
-                    .iter()
-                    .zip(a)
-                    .map(|(&i, c)| x[i as usize] * c)
-                    .sum::<f64>();
-                x[j as usize] = (rhs - sum) / v;
-            }
-        }
+    for (j, def) in definitions.into_iter().enumerate() {
+        x[j] = match def {
+            Some(Definition::Half { delay, utilization }) => (x[delay] - x[utilization]) * 0.5,
+            Some(Definition::Sum { delay, gate }) => x[delay] + gate.map_or(1., |i| x[i]),
+            Some(Definition::Copy(delay)) => x[delay],
+            _ => continue,
+        };
     }
 
     Some(Search {

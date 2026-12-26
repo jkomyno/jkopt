@@ -1,7 +1,7 @@
 //! Price complete groups of jobs for each server. A feasible assignment
 //! picks one group per server and covers each job exactly once.
 
-use super::{Problem, Server, equality};
+use super::{Definition, Problem, Server};
 use crate::Sense;
 
 #[derive(Clone, Copy)]
@@ -24,46 +24,41 @@ pub(super) struct Model {
 
 // Verify the auxiliary definitions independently of the greedy proposal.
 // Each rotated cone uses 2h = t - u, q = t and z = t + (1 or y).
-fn tiers(p: &Problem, integer: &[bool]) -> Option<Vec<Option<Tier>>> {
-    let n = p.num_vars();
-    let mut gate = vec![None; n];
-
-    let mut half = vec![None; n];
-
-    let mut copy = vec![None; n];
-
-    let mut sum = vec![None; n];
-
-    for r in 0..p.num_rows() {
-        let (cols, a) = p.constraints().row(r);
-
-        match (cols, a, equality(p, r)) {
-            ([i, j], [-1., 1.], _) if integer[*i as usize] && p.row_bounds().upper()[r] == 0. => {
-                gate[*j as usize] = Some(*i as usize)
-            }
-            ([i, j, k], [-1., 1., 2.], Some(0.)) => {
-                half[*k as usize] = Some((*i as usize, *j as usize))
-            }
-            ([i, j], [-1., 1.], Some(0.)) => copy[*j as usize] = Some(*i as usize),
-            ([i, j], [-1., 1.], Some(1.)) => sum[*j as usize] = Some((*i as usize, None)),
-            ([i, j, k], [-1., -1., 1.], Some(0.)) => {
-                sum[*k as usize] = Some((*j as usize, Some(*i as usize)))
-            }
-            _ => {}
-        }
-    }
-
-    let mut tiers = vec![None; n];
+fn tiers(
+    p: &Problem,
+    integer: &[bool],
+    definitions: &[Option<Definition>],
+) -> Option<Vec<Option<Tier>>> {
+    let mut tiers = vec![None; p.num_vars()];
 
     for c in p.cones() {
-        let (h, z, q, factor) = super::super::rotated(p, c)?;
-        let (t, u) = half[h]?;
-        let (delay, switch) = sum[z]?;
-        let y = gate[u]?;
+        let (mut h, mut z, q, factor) = super::super::rotated(p, c)?;
+
+        if matches!(definitions[z], Some(Definition::Half { .. })) {
+            std::mem::swap(&mut h, &mut z);
+        }
+
+        let Definition::Half {
+            delay: t,
+            utilization: u,
+        } = definitions[h]?
+        else {
+            return None;
+        };
+        let Definition::Sum {
+            delay,
+            gate: switch,
+        } = definitions[z]?
+        else {
+            return None;
+        };
+        let Definition::Gate(y) = definitions[u]? else {
+            return None;
+        };
 
         if factor != std::f64::consts::SQRT_2
             || delay != t
-            || copy[q] != Some(t)
+            || !matches!(definitions[q], Some(Definition::Copy(i)) if i == t)
             || switch.is_some_and(|s| s != y)
             || integer[u]
             || integer[t]
@@ -81,6 +76,7 @@ pub(super) fn detect(
     jobs: &[&[u32]],
     servers: &[Server],
     integer: &[bool],
+    definitions: &[Option<Definition>],
 ) -> Option<Model> {
     if p.sense() != Sense::Minimize
         || jobs.len() > 32
@@ -92,7 +88,7 @@ pub(super) fn detect(
     {
         return None;
     }
-    let tiers = tiers(p, integer)?;
+    let tiers = tiers(p, integer, definitions)?;
 
     let mut owner = vec![None; p.num_vars()];
 

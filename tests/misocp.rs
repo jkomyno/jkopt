@@ -14,9 +14,22 @@ fn settings() -> Settings {
     }
 }
 
-fn column_layouts(p: Problem, integers: std::ops::Range<usize>) -> [(Problem, Vec<usize>); 2] {
+fn column_layouts(p: Problem, integers: std::ops::Range<usize>) -> [(Problem, Vec<usize>); 3] {
     let n = p.num_vars();
-    let position: Vec<_> = (0..n).step_by(2).rev().chain((1..n).step_by(2)).collect();
+    let interleaved: Vec<_> = (0..n).step_by(2).rev().chain((1..n).step_by(2)).collect();
+    let reversed: Vec<_> = (0..n).rev().collect();
+    let mixed = reorder_columns(&p, integers.clone(), &interleaved);
+    let mirror = reorder_columns(&p, integers.clone(), &reversed);
+
+    [(p, integers.collect()), mixed, mirror]
+}
+
+fn reorder_columns(
+    p: &Problem,
+    integers: std::ops::Range<usize>,
+    position: &[usize],
+) -> (Problem, Vec<usize>) {
+    let n = p.num_vars();
     let permute = |values: &[f64]| {
         let mut reordered = vec![0.; n];
 
@@ -52,9 +65,9 @@ fn column_layouts(p: Problem, integers: std::ops::Range<usize>) -> [(Problem, Ve
         .unwrap()
         .with_offset(p.offset())
         .unwrap();
-    let ids = integers.clone().map(|j| position[j]).collect();
+    let ids = integers.map(|j| position[j]).collect();
 
-    [(p, integers.collect()), (other, ids)]
+    (other, ids)
 }
 
 fn check_optimum(p: &Problem, ids: &[usize], s: &jkopt::MisocpSolution, optimum: f64) {
