@@ -1963,3 +1963,87 @@ mise exec -- uv run --no-project scripts/compare_affine_socp.py \
 mise exec -- uv run --no-project scripts/compare_affine_socp.py \
   "$bounded" "$rowwise" --assembly --rounds 5 --time-limit 2 --counters
 ```
+
+## The integral optimum of neos-3754480-nidda
+
+The [MIPLIB entry](https://miplib.zib.de/instance_details_neos-3754480-nidda.html)
+lists 12,939.7540104743. This number is about 1.984375 below the
+minimum with integral switches. The strict comparison continues to
+use the published number. The separate proof uses the pinned MPS,
+the three points in the [solution archive](https://miplib.zib.de/download.html)
+and rational arithmetic.
+
+### Checking the switches
+
+The [archived points](results/climb/nidda-points.tsv) all round to
+the same 50 switches. The third point sets `C0205` to 0.999992983272607
+and `C0240` to 0.00000701672722657362. Two sets of rows multiply
+the switches by 10,000. Rounding just the switches breaks `R0254`
+by 0.07016727727. Rebuilding the products and slacks at the same
+two continuous factors raises the cost to 12,941.738402015855.
+The second point already has integral switches. Its continuous
+coordinates give a better starting point for exact reconstruction.
+
+| Coefficients | Proven minimum, rounded | Difference from MIPLIB |
+| --- | ---: | ---: |
+| MPS decimals | 12,941.738385617777 | +1.984375143476 |
+| Nearest binary64 inputs | 12,941.738385617775 | +1.984375143474 |
+
+The audit keeps the coordinates as printed in the solution files
+in both comparisons. It rounds just the MPS coefficients for the
+second comparison. The `fixed` rows store the exact rational values.
+
+### Checking the lower bound
+
+For each binary switch $b_i$, the model has three constraints on
+each product $z$ with a nonnegative shared variable $x$. Together
+$z \le x$, $z \le 10000 b_i$ and $x-z \le 10000(1-b_i)$ imply
+$z=b_i x$ and $0 \le x \le 10000$. Call the two shared variables
+$u$ and $v$. Substitution leaves two binary budget rows and 100
+loss rows. Each loss row requires a common threshold plus its own
+slack to cover an affine loss. The threshold costs 20 per unit and
+the slacks cost one. Minimizing this part of the cost gives the sum
+of the 20 largest positive losses, padding with zeros when necessary.
+
+1. With the rounded switches fixed, set $v=0$ and intersect the
+   losses ranked 20 and 21 near the second point. Rebuild all 253
+   coordinates and check all 402 rows. Weight the first 19 losses
+   by one and the tied pair by complementary fractions that cancel
+   the cost slope in $u$. The slope in $v$ is nonnegative. This
+   proves optimality for that assignment.
+2. To cover all assignments, split $u-v$ into 17 intervals. Within
+   each interval choose one loss per switch for each possible value
+   of that switch. Its weight is between zero and one and the total
+   weight is at most 20. The weighted sum is a lower bound everywhere
+   in that interval, including places where the loss order changes.
+   For fixed switches the resulting objective is affine. It suffices
+   to check the four vertices of the clipped box. No interval crosses
+   zero, so these four vertices cover the entire region.
+3. At each vertex, subtract the candidate optimum. Multiply each
+   budget excess by a nonnegative price and add it to the difference.
+   This can only decrease the difference on feasible assignments.
+   The cheapest priced assignment sets every negative-cost switch to
+   one. Flipping any subset incurs the sum of its absolute reduced
+   costs. Prune when even the priced difference is nonnegative.
+   Otherwise check the original budgets and unpriced cost exactly.
+
+The [price table](results/climb/nidda-proof.tsv) covers 68 vertices
+per input precision. Each replay visits 544 subsets explicitly.
+The rest are covered by the price inequalities. The verifier checks
+the interval endpoints, both price signs and the complete partition.
+It uses no floating-point tolerance or solver output for pruning.
+The tests compare pruning with exhaustive enumeration through eight
+switches and reject incomplete or malformed proofs.
+
+With the [pinned input](miplib.tsv) cached under
+`.cache/benchmarks/miplib` and the downloaded `solutions.zip`,
+the following commands reproduce both checks. Omit `--replay` to
+regenerate the prices.
+
+```sh
+mise exec -- python3 scripts/check_shared_products.py --solutions "$solutions"
+mise exec -- python3 scripts/prove_shared_products.py --solutions "$solutions" \
+  --replay benchmarks/results/climb/nidda-proof.tsv
+mise exec -- python3 scripts/test_check_shared_products.py
+mise exec -- python3 scripts/test_prove_shared_products.py
+```

@@ -209,6 +209,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   reduced the mean of six fresh median gaps from 54.69% to 18.25%.
   All 30 pairs have stronger bounds. All 60 calls still timed out.
   Test the remaining families separately.
+  On `neos-3754480-nidda`, the [exact integral optimum](benchmarks/hillclimb.md#the-integral-optimum-of-neos-3754480-nidda)
+  exceeds the published objective by 1.984375. The archived point
+  has two fractional switches. Preserve the published score and
+  report the integer proof separately.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by
