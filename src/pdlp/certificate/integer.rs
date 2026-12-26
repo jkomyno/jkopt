@@ -1,6 +1,8 @@
-//! Fraction-free recovery for small LP bases. Simplex
+//! Fraction-free recovery for sparse LP bases. Simplex
 //! proposes the active rows. Replay uses only the original model and
 //! the three integers or integer vectors defining a feasible half-line.
+
+use std::collections::BTreeMap;
 
 use super::super::{Instant, simplex::Simplex};
 use super::balance::Sum;
@@ -8,7 +10,11 @@ use super::{Bounds, Certificate, Problem};
 use crate::scalar::products::product_sum_sign;
 use crate::{BasisStatus, Settings, Status};
 
-const MAX_ORDER: usize = 256;
+// Bound the quadratic pivot scans, fill and arithmetic separately.
+// A 256 by 256 dense basis fits both coefficient budgets.
+const MAX_ORDER: usize = 4096;
+const MAX_TERMS: usize = 256 * 256;
+const MAX_UPDATES: usize = MAX_TERMS * 256;
 
 // Multiplying all entries by the same power of two preserves an equation
 // or a ray. Use a separate scale per row to keep elimination in range.
@@ -111,61 +117,86 @@ fn gcd(a: i128, b: i128) -> i128 {
     i128::try_from(x).unwrap_or(1)
 }
 
+#[derive(Clone, Default)]
+struct Equation {
+    terms: BTreeMap<usize, i128>,
+    rhs: i128,
+}
+
+impl Equation {
+    // Replace self by a * self - b * pivot, then remove common factors.
+    fn subtract(&mut self, pivot: &Self, a: i128, b: i128) -> Option<()> {
+        self.rhs = self
+            .rhs
+            .checked_mul(a)?
+            .checked_sub(pivot.rhs.checked_mul(b)?)?;
+
+        for value in self.terms.values_mut() {
+            *value = value.checked_mul(a)?;
+        }
+
+        for (&j, &u) in &pivot.terms {
+            let value = self.terms.entry(j).or_default();
+            *value = value.checked_sub(u.checked_mul(b)?)?;
+        }
+        self.terms.retain(|_, v| *v != 0);
+
+        let g = self.terms.values().copied().fold(self.rhs, gcd);
+
+        if g > 1 {
+            self.rhs /= g;
+
+            for v in self.terms.values_mut() {
+                *v /= g;
+            }
+        }
+        Some(())
+    }
+}
+
 // Solve the augmented system with integer row operations. Grow the
 // common denominator only when a pivot requires another factor.
-fn eliminate(mut rows: Vec<Vec<i128>>, expired: impl Fn() -> bool) -> Option<(Vec<i128>, i128)> {
+fn eliminate(mut rows: Vec<Equation>, expired: impl Fn() -> bool) -> Option<(Vec<i128>, i128)> {
     let n = rows.len();
     let mut order = Vec::with_capacity(n);
-
-    let mut used = vec![false; n];
+    let mut space = MAX_TERMS.checked_sub(rows.iter().map(|row| row.terms.len()).sum())?;
+    let mut work = MAX_UPDATES;
 
     for i in 0..n {
         if expired() {
             return None;
         }
 
-        let pivot = (i..n).min_by_key(|&k| rows[k][..n].iter().filter(|&&a| a != 0).count())?;
+        let pivot = (i..n).min_by_key(|&k| rows[k].terms.len())?;
         rows.swap(i, pivot);
         let (done, todo) = rows.split_at_mut(i + 1);
         let row = &done[i];
-        let j = (0..n)
-            .filter(|&j| !used[j] && row[j] != 0)
-            .min_by_key(|&j| row[j].unsigned_abs())?;
-        used[j] = true;
-        order.push(j);
+        let (&j, &p) = row.terms.iter().min_by_key(|(_, a)| a.unsigned_abs())?;
+        order.push((j, p));
 
         for other in todo {
-            if other[j] == 0 {
+            let Some(&v) = other.terms.get(&j) else {
                 continue;
-            }
-            let g = gcd(row[j], other[j]);
-            let (a, b) = (row[j] / g, other[j] / g);
-
-            for (v, &u) in other.iter_mut().zip(row) {
-                *v = v.checked_mul(a)?.checked_sub(u.checked_mul(b)?)?;
-            }
-
-            if let Some(g) = other.iter().copied().reduce(gcd)
-                && g > 1
-            {
-                for v in other {
-                    *v /= g;
-                }
-            }
+            };
+            let g = gcd(p, v);
+            let before = other.terms.len();
+            work = work.checked_sub(before + row.terms.len())?;
+            other.subtract(row, p / g, v / g)?;
+            space = (space + before).checked_sub(other.terms.len())?;
         }
     }
 
     let mut point = vec![0i128; n];
     let mut scale = 1i128;
 
-    for (row, j) in rows.iter().zip(order).rev() {
-        let mut rhs = row[n].checked_mul(scale)?;
+    for (row, (j, pivot)) in rows.iter().zip(order).rev() {
+        let mut rhs = row.rhs.checked_mul(scale)?;
 
-        for (&a, &v) in row.iter().zip(&point) {
-            rhs = rhs.checked_sub(a.checked_mul(v)?)?;
+        for (&k, &a) in &row.terms {
+            rhs = rhs.checked_sub(a.checked_mul(point[k])?)?;
         }
-        let g = gcd(rhs, row[j]);
-        let factor = (row[j] / g).checked_abs()?;
+        let g = gcd(rhs, pivot);
+        let factor = (pivot / g).checked_abs()?;
 
         if factor > 1 {
             scale = scale.checked_mul(factor)?;
@@ -175,7 +206,7 @@ fn eliminate(mut rows: Vec<Vec<i128>>, expired: impl Fn() -> bool) -> Option<(Ve
             }
         }
 
-        point[j] = (rhs / g).checked_mul(row[j].signum())?;
+        point[j] = (rhs / g).checked_mul(pivot.signum())?;
     }
 
     Some((point, scale))
@@ -191,7 +222,7 @@ fn endpoint(b: &Bounds, i: usize, s: BasisStatus) -> Option<f64> {
 }
 
 // Basic row activities need no equation. Only structural basic columns
-// and the same number of nonbasic row activities enter the dense solve.
+// and the same number of nonbasic row activities enter the exact solve.
 fn vertex(
     p: &Problem,
     budget: &Settings,
@@ -247,8 +278,12 @@ fn reconstruct(
     }
 
     let mut system = Vec::with_capacity(n);
+    let mut space = MAX_TERMS;
 
     for (i, &s) in rows.iter().enumerate() {
+        if i % 256 == 0 && expired() {
+            return None;
+        }
         if s == BasisStatus::Basic {
             continue;
         }
@@ -257,17 +292,22 @@ fn reconstruct(
         let (js, a) = p.constraints().row(i);
         let bits = scale(a.iter().copied().chain([rhs]))?;
 
-        let mut row = vec![0; n + 1];
-        row[n] = integer(rhs, bits)?.checked_mul(denominator)?;
+        let mut row = Equation {
+            terms: BTreeMap::new(),
+            rhs: integer(rhs, bits)?.checked_mul(denominator)?,
+        };
 
         for (&j, &v) in js.iter().zip(a) {
             let j = j as usize;
             let value = integer(v, bits)?;
 
             if let Some(t) = map[j] {
-                row[t] = value;
+                if value != 0 {
+                    space = space.checked_sub(1)?;
+                    row.terms.insert(t, value);
+                }
             } else {
-                row[n] = row[n].checked_sub(value.checked_mul(x[j])?)?;
+                row.rhs = row.rhs.checked_sub(value.checked_mul(x[j])?)?;
             }
         }
         system.push(row);
@@ -403,6 +443,35 @@ mod tests {
         ] {
             assert!(!altered.verify(&p));
         }
+    }
+
+    #[test]
+    fn sparse_chain_recovers_an_exact_shared_third() {
+        // The chain forces all 300 basic columns to 1/3.
+        // The final independent coordinate can increase without bound.
+        let mut cost = vec![0.; 301];
+        cost[300] = -1.;
+        let mut upper = vec![1.; 301];
+        upper[300] = f64::INFINITY;
+        let mut rhs = vec![0.; 300];
+        rhs[0] = 1.;
+        let entries = [(0, 0, 3.)]
+            .into_iter()
+            .chain((1..300).flat_map(|i| [(i, i, 1.), (i, i - 1, -1.)]));
+        let mut p = Problem::minimize(
+            cost,
+            Csr::from_triplets(300, 301, entries).unwrap(),
+            Bounds::equal_to(rhs.clone()).unwrap(),
+            Bounds::new(vec![0.; 301], upper).unwrap(),
+        )
+        .unwrap();
+        let solution = Solver::new_hsd(&p, Settings::default()).unwrap().solve();
+        assert_eq!(solution.status, Status::Unbounded);
+        let proof = solution.certificate.unwrap();
+        assert!(proof.verify(&p));
+        rhs[299] = f64::EPSILON;
+        p.set_row_bounds(Bounds::equal_to(rhs).unwrap()).unwrap();
+        assert!(!proof.verify(&p));
     }
 
     #[test]
@@ -553,12 +622,16 @@ mod tests {
 
     #[test]
     fn elimination_preserves_divisors_and_rejects_unsafe_operations() {
-        let a = vec![vec![3, 1, 1], vec![1, -2, 0]];
+        let row = |a, b, rhs| Equation {
+            terms: BTreeMap::from([(0, a), (1, b)]),
+            rhs,
+        };
+        let a = vec![row(3, 1, 1), row(1, -2, 0)];
         let (x, q) = eliminate(a.clone(), || false).unwrap();
         assert_eq!(3 * x[0] + x[1], q);
         assert_eq!(x[0], 2 * x[1]);
         assert!(eliminate(a, || true).is_none());
-        assert!(eliminate(vec![vec![0, 1]], || false).is_none());
-        assert!(eliminate(vec![vec![2, i128::MAX, 1], vec![3, 1, 2]], || false).is_none());
+        assert!(eliminate(vec![Equation::default()], || false).is_none());
+        assert!(eliminate(vec![row(2, i128::MAX, 1), row(3, 1, 2)], || false).is_none());
     }
 }
