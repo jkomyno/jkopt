@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 
 use super::{Disc, Error, difference, finite};
+use crate::scalar::products::product_sum_sign;
 use crate::trajectory::{Dual, Terms};
 
 /// One circular exclusion zone with linearly interpolated centre and radius.
@@ -29,67 +30,6 @@ fn valid(disc: &Disc) -> bool {
         && disc.radius >= 0.
         && squared.is_finite()
         && (disc.radius == 0. || squared > 0.)
-}
-
-// A finite binary64 value is a signed integer times 2^-1074. The integer
-// has at most 2098 bits, with at most 53 significant bits. All products in
-// one comparison have the same degree, so their common scale cancels.
-fn product_sum_sign<const K: usize>(terms: impl Iterator<Item = [f64; K]>) -> Ordering {
-    const { assert!(K == 2 || K == 4) };
-    // Two more words cover the carry from a quadratic number of terms.
-    const WORDS: usize = (4 * 2098_usize).div_ceil(64) + 2;
-    let mut positive = [0_u64; WORDS];
-    let mut negative = [0_u64; WORDS];
-
-    'term: for factors in terms {
-        let mut product = [0_u64; K];
-        product[0] = 1;
-        let mut shift = 0;
-        let mut subtract = false;
-
-        for (i, factor) in factors.into_iter().enumerate() {
-            if factor == 0. {
-                continue 'term;
-            }
-            let bits = factor.to_bits();
-            let exponent = ((bits >> 52) & 0x7ff) as usize;
-            let significand = bits & ((1 << 52) - 1) | (u64::from(exponent != 0) << 52);
-            shift += exponent.saturating_sub(1);
-            subtract ^= factor.is_sign_negative();
-
-            let mut carry = 0;
-
-            for digit in &mut product[..=i] {
-                let v = u128::from(*digit) * u128::from(significand) + carry;
-                *digit = v as u64;
-                carry = v >> 64;
-            }
-        }
-
-        let sum = if subtract {
-            &mut negative
-        } else {
-            &mut positive
-        };
-
-        let mut start = shift / 64;
-        let mut carry = 0;
-
-        for digit in product {
-            let v = u128::from(sum[start]) + (u128::from(digit) << (shift % 64)) + carry;
-            sum[start] = v as u64;
-            carry = v >> 64;
-            start += 1;
-        }
-        while carry != 0 {
-            let v = u128::from(sum[start]) + carry;
-            sum[start] = v as u64;
-            carry = v >> 64;
-            start += 1;
-        }
-    }
-
-    positive.iter().rev().cmp(negative.iter().rev())
 }
 
 pub(super) fn compare_radius<const N: usize>(offset: [f64; N], radius: f64) -> Option<Ordering> {

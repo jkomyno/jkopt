@@ -5,6 +5,8 @@
 //! side of that choice: kernels are written once against it and monomorphized
 //! for each supported float.
 
+pub(crate) mod products;
+
 use core::fmt::{Debug, Display};
 use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Neg, Sub, SubAssign};
 
@@ -18,11 +20,21 @@ pub(crate) struct Dot {
 
 impl Dot {
     pub(crate) fn accumulate(&mut self, a: f64, b: f64) {
+        self.add_product(a, b);
+    }
+
+    /// Also return the combined magnitude of the two rounding remainders.
+    #[inline]
+    pub(crate) fn add_product(&mut self, a: f64, b: f64) -> f64 {
         let product = a * b;
         let next = self.sum + product;
         let rounded = next - self.sum;
-        self.error += (self.sum - (next - rounded)) + (product - rounded) + a.mul_add(b, -product);
+        let add_error = (self.sum - (next - rounded)) + (product - rounded);
+        let mul_error = a.mul_add(b, -product);
+        self.error += add_error + mul_error;
         self.sum = next;
+
+        add_error.abs() + mul_error.abs()
     }
 
     pub(crate) fn accumulate_scaled(&mut self, scale: f64, dot: Self) {

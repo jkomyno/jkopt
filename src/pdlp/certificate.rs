@@ -2,6 +2,9 @@
 
 pub(super) mod balance;
 pub(super) mod integer;
+mod price;
+
+use price::box_minimum;
 
 use super::{Bounds, Point, Problem, Status, presolve};
 
@@ -197,74 +200,6 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
     }
     let (gap, magnitude) = box_minimum(problem, vars, y, &[], None);
     gap.is_finite() && gap > 1e-10 * magnitude
-}
-
-// Minimize cᵀx + offset + yᵀ(z - Ax) over the independent boxes for x and
-// row activities z. For a separating ray c and the offset are zero.
-fn box_minimum(
-    problem: &Problem,
-    vars: &Bounds,
-    y: &[f64],
-    tail: &[f64],
-    cost: Option<f64>,
-) -> (f64, f64) {
-    let mut reduced = vec![Dot::default(); problem.num_vars()];
-    let mut gap = Dot::default();
-
-    if let Some(sign) = cost {
-        gap.add(sign, problem.offset());
-
-        for (r, &c) in reduced.iter_mut().zip(problem.objective()) {
-            r.add(sign, c);
-        }
-    }
-
-    let mut magnitude = 0.0;
-    let mut price = |bounds: &Bounds, i: usize, hi: f64, lo: f64| {
-        let multiplier = hi + lo;
-
-        if multiplier != 0.0 {
-            let endpoint = if multiplier > 0.0 {
-                bounds.lower()[i]
-            } else {
-                bounds.upper()[i]
-            };
-
-            let term = multiplier * endpoint;
-            // Keep the low part through the multiplication. A large
-            // endpoint can magnify the rounding of a reduced cost.
-            gap.add(hi, endpoint);
-
-            if lo != 0. {
-                gap.add(lo, endpoint);
-            }
-
-            magnitude += term.abs();
-        }
-    };
-
-    for (row, &value) in y.iter().enumerate() {
-        let low = tail.get(row).copied().unwrap_or(0.);
-
-        if value == 0.0 && low == 0. {
-            continue;
-        }
-        price(problem.row_bounds(), row, value, low);
-        let (indices, values) = problem.constraints().row(row);
-
-        for (&col, &a) in indices.iter().zip(values) {
-            reduced[col as usize].add(-value, a);
-
-            if low != 0. {
-                reduced[col as usize].add(-low, a);
-            }
-        }
-    }
-    for (col, value) in reduced.into_iter().enumerate() {
-        price(vars, col, value.sum, value.error);
-    }
-
-    (gap.value(), magnitude)
 }
 
 pub(super) fn lower_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {

@@ -4,6 +4,7 @@ use super::{
     Bounds, Control, Device, Duration, Instant, Problem, Progress, Settings, SettingsError, Solver,
     Status, auto, certificate, presolve, rounding,
 };
+use crate::scalar::products::rounded_dot;
 use core::fmt;
 
 mod activation;
@@ -82,7 +83,10 @@ mod siblings;
 mod slices;
 mod spacing;
 mod threshold;
+mod warm;
 mod width;
+
+pub use warm::MilpWarmState;
 
 /// Why a mixed-integer solve stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +177,8 @@ pub enum MilpError {
     InvalidColumn(usize),
     /// The hint is incomplete, nonfinite, infeasible, or fractional in an integer column.
     InvalidHint,
+    /// The pseudocost reuse threshold must be a finite cosine in [-1, 1].
+    InvalidSimilarityThreshold,
     /// A finite integer bound lies beyond ±2⁵³ after reductions.
     InvalidDomain(usize),
     /// The relative gap tolerance must be finite and strictly between zero and one.
@@ -195,6 +201,9 @@ impl fmt::Display for MilpError {
             Self::InvalidColumn(j) => write!(f, "integer column {j} is out of range"),
             Self::InvalidHint => {
                 f.write_str("MILP hint must be a complete feasible mixed-integer point")
+            }
+            Self::InvalidSimilarityThreshold => {
+                f.write_str("MILP similarity threshold must be finite and in [-1, 1]")
             }
             Self::InvalidDomain(j) => {
                 write!(f, "integer column {j} has a finite bound beyond ±2^53")
@@ -269,6 +278,74 @@ fn binary(p: &Problem, integers: &[usize]) -> bool {
         .all(|&j| !std::mem::replace(&mut seen[j], true))
 }
 
+// A point rediscovered by the solver must have the same price as its hint.
+fn point_objective(p: &Problem, x: &[f64]) -> f64 {
+    let terms = p
+        .objective()
+        .iter()
+        .zip(x)
+        .map(|(&c, &v)| [c, v])
+        .chain([[p.offset(), 1.]]);
+
+    let mut dot = rounding::FilteredDot::default();
+
+    for [a, b] in terms.clone() {
+        dot.add(a, b);
+    }
+
+    dot.rounded(p.num_vars() + 1)
+        .unwrap_or_else(|| rounded_dot(terms))
+}
+
+// Subtract the side before rounding. Otherwise a rejected hint can
+// reappear as an apparently feasible point in the LP relaxation.
+fn row_distance(p: &Problem, x: &[f64], i: usize, lower: f64, upper: f64) -> f64 {
+    let (indices, values) = p.constraints().row(i);
+    let terms = indices
+        .iter()
+        .zip(values)
+        .map(|(&j, &a)| [a, x[j as usize]]);
+
+    let mut dot = rounding::FilteredDot::default();
+
+    for [a, b] in terms.clone() {
+        dot.add(a, b);
+    }
+
+    if let Some(value) = dot.rounded(indices.len())
+        && lower < value
+        && value < upper
+    {
+        return 0.;
+    }
+
+    for (side, sign) in [(lower, 1.), (upper, -1.)] {
+        if side.is_finite() {
+            let mut residual = dot;
+            residual.add(-side, 1.);
+
+            if let Some(value) = residual.rounded(indices.len() + 1) {
+                if sign * value < 0. {
+                    return value.abs();
+                }
+            } else {
+                let slack = rounded_dot(
+                    terms
+                        .clone()
+                        .map(|[a, v]| [sign * a, v])
+                        .chain([[-sign * side, 1.]]),
+                );
+
+                // Strict hints must also reject a negative slack rounded to −0.
+                if slack.is_sign_negative() {
+                    return (-slack).max(f64::from_bits(1));
+                }
+            }
+        }
+    }
+    0.
+}
+
 pub(super) fn candidate(
     problem: &Problem,
     x: Vec<f64>,
@@ -320,7 +397,7 @@ fn candidate_on_rows(
             .all(|point| {
                 (0..problem.num_rows()).all(|i| {
                     check(
-                        certificate::row_violation(problem, rows, i, point),
+                        row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]),
                         problem
                             .constraints()
                             .row(i)
@@ -334,7 +411,7 @@ fn candidate_on_rows(
     {
         return None;
     }
-    let objective = certificate::linear_objective(problem, &x);
+    let objective = point_objective(problem, &x);
     objective.is_finite().then_some(Incumbent {
         x,
         objective,
@@ -512,34 +589,85 @@ fn feasible_node(
     None
 }
 
-fn checked_hint(
-    problem: &Problem,
-    integer_columns: &[usize],
-    indicators: &[Indicator],
-    x: &[f64],
-) -> Result<Incumbent, MilpError> {
-    if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
-        return Err(MilpError::InvalidColumn(j));
+struct Instance<'a> {
+    problem: &'a Problem,
+    integer_columns: &'a [usize],
+    indicators: &'a [Indicator],
+    start: Instant,
+}
+
+impl<'a> Instance<'a> {
+    fn new(
+        problem: &'a Problem,
+        integer_columns: &'a [usize],
+        indicators: &'a [Indicator],
+    ) -> Result<Self, MilpError> {
+        let start = Instant::now();
+
+        if !indicators.is_empty() {
+            indicator::validate(problem, integer_columns, indicators)?;
+        }
+
+        Ok(Self {
+            problem,
+            integer_columns,
+            indicators,
+            start,
+        })
     }
 
-    if x.len() != problem.num_vars()
-        || x.iter().any(|v| !v.is_finite())
-        || integer_columns.iter().any(|&j| x[j].fract() != 0.)
-    {
-        return Err(MilpError::InvalidHint);
-    }
+    fn checked_hint(&self, x: &[f64]) -> Result<Incumbent, MilpError> {
+        let Self {
+            problem,
+            integer_columns,
+            indicators,
+            ..
+        } = *self;
 
-    if indicators.is_empty() {
-        candidate(problem, x.to_vec(), integer_columns, 0.)
-    } else {
-        indicator::verify(problem, integer_columns, indicators, x.to_vec(), 0.)
+        if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
+            return Err(MilpError::InvalidColumn(j));
+        }
+
+        if x.len() != problem.num_vars()
+            || x.iter().any(|v| !v.is_finite())
+            || integer_columns.iter().any(|&j| x[j].fract() != 0.)
+        {
+            return Err(MilpError::InvalidHint);
+        }
+
+        let rows = problem.row_bounds();
+        let vars = problem.var_bounds();
+        let inside = |i, lower, upper| row_distance(problem, x, i, lower, upper) == 0.;
+
+        if x.iter()
+            .enumerate()
+            .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
+            || !(0..problem.num_rows()).all(|i| inside(i, rows.lower()[i], rows.upper()[i]))
+            || indicators.iter().any(|gate| {
+                x[gate.column] == f64::from(gate.value) && !inside(gate.row, gate.lower, gate.upper)
+            })
+        {
+            return Err(MilpError::InvalidHint);
+        }
+
+        let objective = point_objective(problem, x);
+
+        if !objective.is_finite() {
+            return Err(MilpError::InvalidHint);
+        }
+
+        Ok(Incumbent {
+            x: x.to_vec(),
+            objective,
+            violation: 0.,
+        })
     }
-    .ok_or(MilpError::InvalidHint)
 }
 
 /// Solves a linear program with discrete columns.
 ///
-/// To supply a feasible point, use [`solve_milp_with_hint`].
+/// To supply a feasible point, use [`solve_milp_with_hint`]. For a sequence
+/// of related models, [`MilpWarmState`] checks and reprices recent points.
 ///
 /// The CPU recognizes small fixed-charge flow paths and can solve
 /// bounded integer blocks linked by up to three shared constraints
@@ -712,21 +840,31 @@ pub fn solve_milp_with_indicators_and_hint(
     problem: &Problem,
     integer_columns: &[usize],
     indicators: &[Indicator],
-    mut settings: Settings,
+    settings: Settings,
     node_limit: u64,
     hint: Option<&[f64]>,
 ) -> Result<MilpSolution, MilpError> {
-    let start = Instant::now();
+    let instance = Instance::new(problem, integer_columns, indicators)?;
+    let hint = hint.map(|x| instance.checked_hint(x)).transpose()?;
+    solve(&instance, settings, node_limit, hint, None)
+}
+
+fn solve(
+    instance: &Instance<'_>,
+    mut settings: Settings,
+    node_limit: u64,
+    mut hint: Option<Incumbent>,
+    learning: Option<warm::Learning<'_>>,
+) -> Result<MilpSolution, MilpError> {
+    let Instance {
+        problem,
+        integer_columns,
+        indicators,
+        start,
+    } = *instance;
+
     let control = settings.control.take();
     settings.control = control.as_ref().map(Control::nested);
-
-    if !indicators.is_empty() {
-        indicator::validate(problem, integer_columns, indicators)?;
-    }
-
-    let mut hint = hint
-        .map(|x| checked_hint(problem, integer_columns, indicators, x))
-        .transpose()?;
     let first = hint.as_ref().map(|_| start.elapsed());
     let sign = problem.sense().sign();
     let cutoff = hint.as_ref().map(|p| p.objective);
@@ -783,6 +921,7 @@ pub fn solve_milp_with_indicators_and_hint(
         Origin::Original {
             indicators: gates,
             hint: hint.as_ref(),
+            learning: learning.filter(|_| problem.num_vars() == model.num_vars()),
         },
     )?;
 
@@ -884,8 +1023,12 @@ enum Origin<'a> {
     Original {
         indicators: Option<(&'a Problem, &'a [Indicator])>,
         hint: Option<&'a Incumbent>,
+        learning: Option<warm::Learning<'a>>,
     },
-    Reduced(Option<&'a Incumbent>),
+    Reduced {
+        hint: Option<&'a Incumbent>,
+        learning: Option<warm::Learning<'a>>,
+    },
     Projection,
     Neighborhood(Incumbent),
 }
@@ -963,14 +1106,18 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
-    let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced(_));
+    let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
     let original_search = matches!(origin, Origin::Original { .. });
-    let (indicators, hint, incumbent) = match origin {
-        Origin::Original { indicators, hint } => (indicators, hint, None),
-        Origin::Reduced(hint) => (None, hint, None),
-        Origin::Projection => (None, None, None),
-        Origin::Neighborhood(point) => (None, None, Some(point)),
+    let (indicators, hint, incumbent, mut learning) = match origin {
+        Origin::Original {
+            indicators,
+            hint,
+            learning,
+        } => (indicators, hint, None, learning),
+        Origin::Reduced { hint, learning } => (None, hint, None, learning),
+        Origin::Projection => (None, None, None, None),
+        Origin::Neighborhood(point) => (None, None, Some(point), None),
     };
 
     let nested = incumbent.is_some();
@@ -1149,7 +1296,7 @@ fn search(
             settings,
             node_limit.saturating_sub(answer.nodes),
             report,
-            Origin::Reduced(hint),
+            Origin::Reduced { hint, learning },
         )?;
         full.nodes += answer.nodes;
         full.iterations += answer.iterations;
@@ -1170,7 +1317,10 @@ fn search(
             settings,
             node_limit,
             report,
-            Origin::Reduced(None),
+            Origin::Reduced {
+                hint: None,
+                learning: None,
+            },
         )?;
 
         answer.iterations += result.iterations;
@@ -1503,9 +1653,7 @@ fn search(
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
         settings.iteration_limit -= result.iterations;
         let reduced_hint = hint.and_then(|point| {
-            let x = (0..smaller.problem.num_vars())
-                .map(|j| point.x[smaller.original(j)])
-                .collect();
+            let x = smaller.columns.iter().map(|&j| point.x[j]).collect();
             candidate(&smaller.problem, x, &smaller.integers, 0.)
                 .filter(|reduced| reduced.objective == point.objective)
         });
@@ -1516,10 +1664,13 @@ fn search(
             settings,
             node_limit,
             report,
-            Origin::Reduced(reduced_hint.as_ref()),
+            Origin::Reduced {
+                hint: reduced_hint.as_ref(),
+                learning: learning.map(|l| l.reduced(&smaller.columns)),
+            },
         )
         .map_err(|error| match error {
-            MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.original(j)),
+            MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.columns[j]),
             other => other,
         })?;
 
@@ -2023,6 +2174,10 @@ fn search(
 
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
+
+    if learn && let Some(l) = &mut learning {
+        l.import(&mut brancher);
+    }
 
     if reoptimize {
         brancher.damp_short_steps();
@@ -2991,6 +3146,10 @@ fn search(
             NumericalError
         };
     };
+
+    if learn && let Some(l) = learning {
+        l.export(brancher);
+    }
 
     if let Some(global) = lowest(bound, closed, best, &path, &queue, &pool) {
         result.best_bound = Some(sign * global);

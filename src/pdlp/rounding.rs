@@ -48,3 +48,41 @@ pub(super) fn quotient(a: f64, b: f64) -> (f64, f64) {
     }
     enclose(q, (-q).mul_add(b, a) * b.signum())
 }
+
+/// Resolve a dot product cheaply when both ends of a bound on its
+/// compensation round to the same binary64 value.
+#[derive(Clone, Copy, Default)]
+pub(super) struct FilteredDot {
+    pub(super) dot: crate::scalar::Dot,
+    pub(super) remainders: f64,
+}
+
+impl FilteredDot {
+    #[inline]
+    pub(super) fn add(&mut self, a: f64, b: f64) {
+        if (a * b).abs() < TINY && a != 0. && b != 0. {
+            self.remainders = f64::INFINITY;
+            return;
+        }
+        self.remainders += self.dot.add_product(a, b);
+    }
+
+    // Two products per coordinate (price and tail), two residuals per
+    // product. Allow another factor of two for summing the magnitudes
+    // and carrying reduced-cost errors into the final dot product.
+    pub(super) fn factor(size: usize) -> f64 {
+        8. * f64::EPSILON * (size + 1) as f64
+    }
+
+    pub(super) fn rounded(self, size: usize) -> Option<f64> {
+        if self.remainders == 0. {
+            return Some(self.dot.value());
+        }
+
+        let radius = Self::factor(size) * self.remainders;
+        let lo = self.dot.sum + sum(self.dot.error, -radius).0;
+        let hi = self.dot.sum + sum(self.dot.error, radius).1;
+
+        (lo == hi && lo != 0.).then_some(lo)
+    }
+}

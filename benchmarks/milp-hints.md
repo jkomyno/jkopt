@@ -10,7 +10,8 @@ can fail this stricter check. Invalid hints return `MilpError::InvalidHint`.
 An improving hint can start the incumbent comparison and choose initial
 bound sides in a simplex root. Presolve can supply a better point.
 Optimality still requires an independent bound. Pass `None` for a cold
-solve.
+solve. For several successive changes, [compare a single hint, a solution
+pool and branching history](milp-sequences.md).
 
 ## Repeated solves
 
@@ -34,7 +35,7 @@ current budgets update the histories.
 
 The [raw results](results/milp-hints.tsv) are nine release runs on one
 Apple M5 Pro CPU thread after one warmup, with the extended comparison
-on `9ed0572`. The hint implementation is unchanged since `9a13ead`.
+on `9ed0572`. These measurements used the hint implementation in `9a13ead`.
 Each series has 16 calls. Time includes hint validation and the search.
 It excludes constructing the model, finding the initial seeds, checking
 the answers and printing. The prior budget and repriced prior cost label

@@ -6,6 +6,9 @@ use jkopt::{
 };
 use std::time::Duration;
 
+#[path = "milp/warm.rs"]
+mod warm;
+
 fn one(capacity: f64) -> Problem {
     Problem::maximize(
         vec![1.],
@@ -174,28 +177,10 @@ fn hints_follow_one_cost_change_per_solve() {
 
     const N: usize = 16;
     let ids = (0..N).collect::<Vec<_>>();
-    let mut costs = (0..N)
-        .map(|j| (10 + 13 * j % 29) as f64)
-        .collect::<Vec<_>>();
+    let mut p = warm::cost_panel();
+    let mut costs = p.objective().to_vec();
 
-    let entries = (0..3 * N).map(|k| (k / N, k % N, (5 + (k * k + 17 * k) % 29) as f64));
-    let mut p = Problem::maximize(
-        costs.clone(),
-        Csr::from_triplets(3, N, entries).unwrap(),
-        Bounds::at_most(vec![150., 140., 145.]).unwrap(),
-        Bounds::new(vec![0.; N], vec![1.; N]).unwrap(),
-    )
-    .unwrap();
-
-    let feasible = |p: &Problem, x: &[f64]| {
-        x.iter().all(|&v| v == 0. || v == 1.)
-            && (0..3).all(|i| p.constraints().row_dot(i, x) <= p.row_bounds().upper()[i])
-    };
-
-    let choices = (0..1_u32 << N)
-        .map(|mask| std::array::from_fn::<_, N, _>(|j| f64::from((mask >> j) & 1)))
-        .filter(|x| feasible(&p, x))
-        .collect::<Vec<_>>();
+    let choices = warm::choices(&p);
 
     let seed = |limit| {
         solve_milp(
@@ -272,7 +257,7 @@ fn hints_follow_one_cost_change_per_solve() {
                 assert_eq!(progress.best_bound, Some(bound));
                 assert_eq!(progress.incumbent, Some(point.objective));
                 assert!(bound >= best - 1e-8);
-                assert!(feasible(&p, &point.x));
+                assert!(warm::feasible(&p, &point.x));
                 assert_eq!(point.objective, p.objective_value(&point.x));
                 assert!(point.objective <= best);
                 let expected = (bound - point.objective).abs() / point.objective.abs().max(1.);

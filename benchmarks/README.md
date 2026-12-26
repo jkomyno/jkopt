@@ -30,6 +30,7 @@ From the repository root, run `mise trust` once in a fresh clone.
 | [Compare gated seeds and adaptive shooting](trajectory-seeds.md) | `mise exec -- cargo bench --locked --bench trajectory -- --seeds` or replace `--seeds` with `--adaptive` |
 | [Compare derivative paths and controller budgets](trajectory.md) | `mise exec -- cargo bench --locked --bench trajectory -- --scaling` |
 | [Compare MILP incumbent hints across cost changes](milp-hints.md) | `mise exec -- cargo test --release --locked --test milp hints_follow_one_cost_change_per_solve -- --nocapture` |
+| [Compare MILP histories over 50 successive changes](milp-sequences.md) | `mise exec -- cargo bench --locked -p jkopt --bench milp_reoptimization` |
 | [Measure host timing and fallback use at 50 and 200 Hz](onboard.md) | `mise exec -- cargo bench --locked --bench onboard` |
 | [Compare merit and funnel SQP](funnel.md) | `mise exec -- cargo bench --locked -p jkopt --features trajectory-check --bench nlp -- --funnel` and `mise exec -- cargo bench --locked -p jkopt-flight --bench trajectory -- --funnel` |
 | Test the nonlinear solver without downloads | `mise exec -- cargo bench --locked --bench nlp` |

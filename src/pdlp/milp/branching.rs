@@ -1,6 +1,8 @@
 //! Reliability branching. Probe objectives guide variable choice. Only
 //! independently checked bounds and infeasibility rays restrict the tree.
 
+use std::collections::BTreeMap;
+
 use super::super::{Solution, simplex::Simplex};
 use super::{
     Bounds, Duration, Instant, MilpError, MilpSolution, Problem, Settings, SettingsError, Status,
@@ -27,6 +29,16 @@ impl Cost {
     fn mean(self) -> f64 {
         self.total / f64::from(self.count.max(1))
     }
+}
+
+// Down and up means from the last tree, keyed by original column.
+#[derive(Debug, Default)]
+pub(super) struct History(BTreeMap<usize, [f64; 2]>);
+
+#[derive(Clone, Copy)]
+pub(super) enum Transfer {
+    Restriction,
+    Drift,
 }
 
 #[derive(Clone, Copy)]
@@ -56,6 +68,8 @@ pub(super) struct Decision {
 pub(super) struct Brancher {
     prices: Vec<[Cost; 2]>,
     average: [Cost; 2],
+    prior: Vec<Option<[f64; 2]>>,
+    transfer: Transfer,
     min_step: f64,
     remaining: usize,
     decisions: usize,
@@ -93,12 +107,60 @@ impl Brancher {
         Ok(Self {
             prices: vec![[Cost::default(); 2]; n],
             average: [Cost::default(); 2],
+            prior: Vec::new(),
+            transfer: Transfer::Drift,
             min_step: 0.,
             remaining: INITIAL_PROBES,
             decisions: 0,
             #[cfg(feature = "threads")]
             pool,
         })
+    }
+
+    pub(super) fn import(
+        &mut self,
+        history: &History,
+        columns: Option<&[usize]>,
+        transfer: Transfer,
+    ) -> usize {
+        self.transfer = transfer;
+        self.prior.clear();
+
+        if history.0.is_empty() {
+            return 0;
+        }
+
+        let mut imported = 0;
+
+        self.prior.resize(self.prices.len(), None);
+
+        for (j, prior) in self.prior.iter_mut().enumerate() {
+            let original = columns.map_or(j, |ids| ids[j]);
+
+            if let Some(&means) = history.0.get(&original) {
+                *prior = Some(means);
+                imported += 1;
+            }
+        }
+
+        imported
+    }
+
+    pub(super) fn export(self, columns: Option<&[usize]>) -> History {
+        let mut history = History::default();
+
+        // A single cheap or infeasible side is a poor predictor of a split.
+        for (j, costs) in self.prices.into_iter().enumerate() {
+            if costs
+                .iter()
+                .all(|c| c.count >= RELIABLE && c.total.is_finite())
+            {
+                let original = columns.map_or(j, |ids| ids[j]);
+                history.0.insert(original, costs.map(Cost::mean));
+            }
+        }
+
+        history
     }
 
     // On repeated splits of a general integer, a tiny fractional part
@@ -131,7 +193,30 @@ impl Brancher {
         let [down, up] = self.prices[j];
         let unit = |cost: Cost, k: usize| {
             let avg = self.average[k];
-            let prior = if avg.count == 0 { 1. } else { avg.mean() };
+            let mut prior = if avg.count == 0 { 1. } else { avg.mean() };
+
+            // Let the new tree spend its probes on fresh scores. Between
+            // probe rounds a prior can replace one missing observation.
+            if self.remaining == 0
+                && cost.count < RELIABLE
+                && let Some(Some(previous)) = self.prior.get(j)
+            {
+                // A tighter variable box is itself a branch restriction.
+                // For other changes discount the old mean by the number
+                // of new gains already observed in this tree.
+                let weight = match self.transfer {
+                    Transfer::Restriction => 1.,
+                    Transfer::Drift => {
+                        1. / (1.
+                            + f64::from(self.average[0].count)
+                            + f64::from(self.average[1].count))
+                    }
+                };
+
+                let fraction = weight / f64::from(RELIABLE - cost.count);
+                prior = fraction * previous[k] + (1. - fraction) * prior;
+            }
+
             let weight = f64::from(cost.count.min(RELIABLE)) / f64::from(RELIABLE);
             cost.mean() * weight + prior * (1. - weight)
         };
@@ -355,6 +440,70 @@ mod tests {
     use crate::{Csr, MilpStatus, solve_milp};
 
     #[test]
+    fn history_follows_original_columns_and_expires_without_new_observations() {
+        let mut first = Brancher::new(4, 1).unwrap();
+
+        for _ in 0..RELIABLE {
+            first.observe(0, 0.5, false, 4.);
+            first.observe(0, 0.5, true, 4.);
+            first.observe(1, 0.5, false, 0.);
+            first.observe(1, 0.5, true, 0.);
+            first.observe(2, 0.5, true, 2.);
+        }
+        first.observe(3, 0.5, false, 1.);
+        first.observe(3, 0.5, true, 1.);
+        let history = first.export(Some(&[4, 2, 1, 3]));
+
+        let mut second = Brancher::new(5, 1).unwrap();
+        assert_eq!(second.import(&history, None, Transfer::Drift), 2);
+        assert_eq!(second.score(2, 0.5), second.score(4, 0.5));
+        second.remaining = 0;
+        assert!(second.score(2, 0.5) < second.score(1, 0.5));
+        assert!(second.score(1, 0.5) < second.score(4, 0.5));
+
+        let mut reduced = Brancher::new(2, 1).unwrap();
+        assert_eq!(
+            reduced.import(&history, Some(&[1, 4]), Transfer::Restriction),
+            1
+        );
+        reduced.remaining = 0;
+        assert!(reduced.score(1, 0.5) > reduced.score(0, 0.5));
+        let next = reduced.export(Some(&[1, 4]));
+        assert_eq!(
+            Brancher::new(5, 1)
+                .unwrap()
+                .import(&next, None, Transfer::Drift),
+            0
+        );
+    }
+
+    #[test]
+    fn new_observations_discount_old_gains_after_a_model_change() {
+        let mut first = Brancher::new(2, 1).unwrap();
+
+        for _ in 0..RELIABLE {
+            first.observe(0, 0.5, false, 4.);
+            first.observe(0, 0.5, true, 4.);
+        }
+        let history = first.export(None);
+        let score = |policy, samples| {
+            let mut next = Brancher::new(2, 1).unwrap();
+            next.import(&history, None, policy);
+            next.remaining = 0;
+
+            for _ in 0..samples {
+                next.observe(1, 0.5, false, 1.);
+                next.observe(1, 0.5, true, 1.);
+            }
+            next.score(0, 0.5)
+        };
+        let constant = score(Transfer::Restriction, 1);
+        assert_eq!(constant, score(Transfer::Restriction, 10));
+        assert!(score(Transfer::Drift, 1) < constant);
+        assert!(score(Transfer::Drift, 10) < score(Transfer::Drift, 1));
+    }
+
+    #[test]
     fn short_steps_do_not_dominate_repeated_integer_splits() {
         let mut brancher = Brancher::new(2, 1).unwrap();
         brancher.damp_short_steps();
@@ -480,6 +629,47 @@ mod tests {
             Bounds::new(vec![0.; 9], vec![upper; 9]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn imported_means_leave_both_probe_directions_open() {
+        let p = triangles(2.);
+        let ids = (0..9).collect::<Vec<_>>();
+        let settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let lp = parent.solve(&p, &settings);
+        let mut result = solve_milp(&p, &ids, settings.clone(), 0).unwrap();
+        let mut previous = Brancher::new(9, 1).unwrap();
+
+        for &j in &ids {
+            for _ in 0..RELIABLE {
+                previous.observe(j, 0.5, false, 1.);
+                previous.observe(j, 0.5, true, 1.);
+            }
+        }
+
+        let history = previous.export(None);
+
+        let mut brancher = Brancher::new(9, 1).unwrap();
+        assert_eq!(brancher.import(&history, None, Transfer::Drift), 9);
+        brancher
+            .choose(
+                &p,
+                &parent,
+                &lp,
+                &ids,
+                Limits {
+                    original: &p,
+                    bound: f64::NEG_INFINITY,
+                    start: Instant::now(),
+                    objective_step: Some(1),
+                    settings: &settings,
+                    nodes: 7,
+                    result: &mut result,
+                },
+            )
+            .unwrap();
+        assert_eq!(result.nodes, 6);
     }
 
     #[test]

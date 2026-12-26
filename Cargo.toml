@@ -207,3 +207,8 @@ harness = false
 name = "misocp"
 path = "benchmarks/harnesses/misocp.rs"
 harness = false
+
+[[bench]]
+name = "milp_reoptimization"
+path = "benchmarks/harnesses/milp_reoptimization.rs"
+harness = false

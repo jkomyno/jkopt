@@ -10,7 +10,7 @@ const MAX: f64 = (1_u64 << 53) as f64;
 pub(super) struct Reduced {
     pub problem: Problem,
     pub integers: Vec<usize>,
-    columns: Vec<usize>,
+    pub columns: Vec<usize>,
     values: Vec<f64>,
     copies: Vec<(usize, usize)>,
 }
@@ -24,10 +24,6 @@ impl Reduced {
             self.values[j] = self.values[source];
         }
         self.values
-    }
-
-    pub fn original(&self, j: usize) -> usize {
-        self.columns[j]
     }
 }
 
