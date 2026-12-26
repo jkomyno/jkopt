@@ -3046,3 +3046,66 @@ mise exec -- python3 scripts/check_commitment_points.py \
 mise exec -- python3 scripts/check_commitment_points.py \
   --case 100_0_3_w --case 100_0_5_w --replay "$scratch"
 ```
+
+## Storing only the original sparse inputs
+
+If the [packed rows](#reusing-sparse-factor-storage) exceed the available
+workspace, `1cef4c6` tries four bytes per predecessor plus four per
+original off-diagonal entry. A bit distinguishes original coefficients
+from fill. Nine bits locate each update within its column. The plan
+requires at most 512 off-diagonal positions in each column. If either
+limit fails, the ordinary factorization remains available. The smaller
+index can fit in the planned workspace while still using more physical
+memory than the previous fallback.
+
+[Generated inputs](results/climb/cone-compact-fill.tsv) used the
+same block systems as the [previous study](#generated-sparse-factors).
+All 40 calls at 1e-8 and four seconds verified. Widths 48 and 64
+both needed 14 steps on each side. All ten of their paired times fell.
+
+| Width | Median seconds | Paired time | Instructions | Median peak RSS, MB |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.423 → 0.418 | +1.05% | +0.24% | 304.1 → 304.1 |
+| 48 | 0.602 → 0.505 | −16.13% | −8.09% | 313.5 → 347.8 |
+| 64 | 0.703 → 0.558 | −20.64% | −9.96% | 324.9 → 335.8 |
+| 80 | 1.301 → 1.294 | −0.43% | −0.01% | 339.5 → 339.5 |
+
+The ratio of the two medians can differ from the median paired ratio.
+At half a second and 1e-6 the checked count rose from 5/20 to 7/20.
+Both extra answers came at width 48. At 1e-8, exploratory limits of
+0.75 s for width 48 and 0.85 s for width 64 each gave two successes in
+five attempts, up from zero. The median overrun for width 64 increased
+from 2.19 to 22.09 ms. Neither change establishes reliable coverage at
+those budgets. The table retains all 44 time limits across 128 calls.
+
+[Public controls](results/climb/cone-compact-public.tsv) include
+114 verified answers and 20 time limits. With 12 seconds, all 30
+confirmation calls on the prism, shear wall and `joint_FC_5` passed.
+The shared numerical code changed even where the original storage
+still fit. Paired time on the prism and `joint_FC_5` fell 3.77% and
+5.68% respectively. At half a second the shear wall and `qssp90`
+still passed all five rounds and the prism and `joint_FC_5` passed
+none. One unfinished prism gap rose from 0.288 to 0.618.
+
+The shear wall slowed slightly. In 15 extra alternating pairs starting
+in the opposite order, all 30 answers passed the half-second check.
+Twelve pairs took longer. Median paired time rose 1.81% and instructions
+0.71%. Five more pairs at 12 seconds also passed with a 2.09% median
+paired time increase.
+
+For isolated builds add `1cef4c6` to `paired-columns` from the
+[earlier comparison](#generated-sparse-factors). The pilot and
+confirmation records keep their separate series names. Use the same
+case list and command with `--time-limit 12` for the longer public
+controls, selecting only the prism, shear wall and `joint_FC_5`.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$paired" "$compact" --fill 32 48 64 80 --rounds 5 --time-limit 4 --counters
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$paired" "$compact" --fill 32 48 64 80 --rounds 5 \
+  --time-limit 0.5 --tolerance 1e-6 --counters
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$paired" "$compact" --rounds 5 --time-limit 0.5 \
+  --only db-plane-strain-prism db-shear-wall qssp90 joint_FC_5 --counters
+```
