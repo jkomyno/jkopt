@@ -3666,3 +3666,35 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --method auto --jkopt-pair "$before" "$after" --rounds 5 --time-limit .5 \
   --only joint_FC_5 joint_FC_7 joint_FC_8 joint_FC_9 joint_FC_12 --counters
 ```
+
+### Deadline checks inside cone batches
+
+For CPU cones with a time limit or cancellation control, `104c72f`
+checks before each step and exports the last completed iterate.
+The clock used to advance by as much as a full batch between
+checks. Each batch still measures movement at its usual endpoint
+when it finishes.
+
+The [70 public pairs](results/climb/cone-timed-price-public.tsv)
+and [35 generated pairs](results/climb/cone-timed-price-chains.tsv)
+each used five alternating rounds per setting. The workers used
+the release build above with the price reserve, then added step
+checks. Both passed the same 35 of 105 trials. All other calls
+hit the time limit. Among these 70 pairs the median overrun went
+from 9.24 to 8.97 ms, the maximum from 279.8 to 22.9 ms and the
+count over 20 ms from 21 to seven. Total time over budget dropped
+from 2.149 to 0.707 s. The deadline can still expire during a step,
+scoring or cleanup.
+
+Of the 70 interrupted pairs, 63 returned identical original scores
+and seven returned a larger maximum residual. Those seven comprised
+two prism trials, four fox trials and one `joint_FC_5` trial.
+For fox the median dual residual rose from 72.3 to 82.1 while the
+primal residual fell from 14.0 to 12.5. At five seconds the median
+overrun on `joint_FC_5` fell from 245.74 to 20.95 ms. One of its five
+gaps rose from 0.3393 to 0.3510. All five pairs remained open.
+
+Use the commands above for chains and public inputs, changing the
+case list and deadline as recorded. For the width control replace
+`--chains` with `--fill 80` and use four seconds. All ten calls on
+that control verified at 1e-8.
