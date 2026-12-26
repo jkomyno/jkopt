@@ -12,11 +12,12 @@ kernel void auction(const device uint *cost [[buffer(0)]],
                     device uint *prices [[buffer(1)]],
                     device int *jobs [[buffer(2)]],
                     device uint *steps [[buffer(3)]],
-                    constant uint &n [[buffer(4)]],
+                    constant uint2 &params [[buffer(4)]],
                     uint tid [[thread_index_in_threadgroup]],
                     uint size [[threads_per_threadgroup]],
                     uint lane [[thread_index_in_simdgroup]],
                     uint width [[threads_per_simdgroup]]) {
+    uint n=params.x;
     threadgroup uint price[768];
     threadgroup int job[768], owner[768];
     threadgroup uint2 offer[768];
@@ -27,7 +28,7 @@ kernel void auction(const device uint *cost [[buffer(0)]],
         atomic_store_explicit(winner+j,UINT_MAX,memory_order_relaxed);
     }
     uint rounds=0;
-    for (int shift=24; shift>=0; shift-=3) {
+    for (int shift=24; shift>=int(params.y); shift-=3) {
         if (tid==0) atomic_store_explicit(&filled,0u,memory_order_relaxed);
         for (uint j=tid; j<n; j+=size) {
             job[j]=-1;
@@ -107,6 +108,46 @@ struct Answer {
     var fields: String { "\(rounds)\t\(solve)\t\(audit)\t\(objective)\t\(gap)" }
 }
 
+// For lattice costs, a common shift of prices can make every selected
+// column attain the row minimum after rounding. A row with integer
+// regret d forbids exactly d shifts modulo the lattice spacing. The
+// terminal auction increment makes the sum of those lengths < spacing.
+func roundPrices(
+    _ prices: UnsafeMutablePointer<UInt32>, _ jobs: UnsafePointer<Int32>,
+    _ input: UnsafePointer<UInt32>, _ n: Int, _ spacing: Int
+) throws {
+    var blocked: [(Int, Int)] = []
+    blocked.reserveCapacity(n)
+    var shift = 0
+    for i in 0..<n {
+        let j = Int(jobs[i])
+        guard (0..<n).contains(j) else { throw Failure.invalid }
+        guard prices[i] < 0xe0000000 else { throw Failure.overflow }
+        let chosen = Int(input[i*n+j]) + Int(prices[j])
+        var best = chosen
+        for k in 0..<n {
+            best = min(best, Int(input[i*n+k]) + Int(prices[k]))
+        }
+        let regret = chosen - best
+        if regret == 0 { continue }
+        guard regret < spacing else { throw Failure.invalid }
+        // A multiple of spacing lies in (best + shift, chosen + shift].
+        let start = (spacing - chosen % spacing) % spacing
+        let end = start + regret
+        if end > spacing { shift = max(shift, end - spacing) }
+        blocked.append((start, min(end, spacing)))
+    }
+    blocked.sort { $0.0 < $1.0 }
+    for (start, end) in blocked {
+        if start > shift { break }
+        shift = max(shift, end)
+    }
+    guard shift < spacing else { throw Failure.invalid }
+    for j in 0..<n {
+        prices[j] = UInt32((Int(prices[j]) + shift) / spacing * spacing)
+    }
+}
+
 final class Auction {
     let queue: MTLCommandQueue
     let stage: MTLComputePipelineState
@@ -124,14 +165,14 @@ final class Auction {
         stage = try device.makeComputePipelineState(function: f)
         guard stage.staticThreadgroupMemoryLength <= device.maxThreadgroupMemoryLength
             else { throw Failure.unavailable }
-        buffers = try [size*size, size, size, 1, 1].map {
+        buffers = try [size*size, size, size, 1, 2].map {
             guard let b = device.makeBuffer(length: $0*4, options: .storageModeShared)
                 else { throw Failure.unavailable }
             return b
         }
     }
 
-    func solve(_ cost: [Double]) throws -> Answer {
+    func solve(_ cost: [Double], levels: Int? = nil) throws -> Answer {
         guard cost.count == n*n else { throw Failure.invalid }
         let start = now()
         let input = buffers[0].contents().assumingMemoryBound(to: UInt32.self)
@@ -141,7 +182,16 @@ final class Auction {
             guard (0.0...1.0).contains(cost[i]) else { throw Failure.invalid }
             input[i] = UInt32((cost[i]*scale).rounded())
         }
-        buffers[4].contents().storeBytes(of: UInt32(n), as: UInt32.self)
+        let spacing = levels.map { Int(scale) / $0 } ?? 1
+        // Each bid leaves a regret of at most 2^lastShift. Keep total
+        // regret strictly below the distance between two possible costs.
+        var lastShift = 0
+        while lastShift < 24 && n * (1 << (lastShift + 3)) < spacing {
+            lastShift += 3
+        }
+        let parameters = buffers[4].contents().assumingMemoryBound(to: UInt32.self)
+        parameters[0] = UInt32(n)
+        parameters[1] = UInt32(lastShift)
         guard let cmd = queue.makeCommandBuffer(),
               let encoder = cmd.makeComputeCommandEncoder() else { throw Failure.unavailable }
         for (i,b) in buffers.enumerated() { encoder.setBuffer(b, offset: 0, index: i) }
@@ -158,6 +208,9 @@ final class Auction {
         let rounds = Int(buffers[3].contents().load(as: UInt32.self))
         guard rounds < 8192 else { throw Failure.incomplete }
         let seconds = now() - start
+        if levels != nil {
+            try roundPrices(prices, jobs, input, n, spacing)
+        }
         var seen = Set<Int>()
         var primal = 0.0, dual = 0.0
         for i in 0..<n {
@@ -170,7 +223,12 @@ final class Auction {
             dual += cheapest - Double(prices[j])/scale
         }
         let gap = primal - dual
-        guard gap >= -1e-10, gap <= 1e-4 else { throw Failure.invalid }
+        if levels != nil {
+            // The input, rounded prices and both sums are exactly representable.
+            guard gap == 0 else { throw Failure.invalid }
+        } else {
+            guard gap >= -1e-10, gap <= 1e-4 else { throw Failure.invalid }
+        }
         let audit = now() - start - seconds
         return Answer(rounds: rounds, solve: seconds, audit: audit, objective: primal, gap: gap)
     }
@@ -178,7 +236,7 @@ final class Auction {
 
 // Read the same integer price matrices as the Rust assignment harness.
 // Conversion to dyadic doubles is exact and outside the measured interval.
-func readCosts(_ record: Data, size n: Int) throws -> ([Double], Double) {
+func readCosts(_ record: Data, size n: Int) throws -> ([Double], Double, Int) {
     var cursor = record.startIndex
     func next() throws -> Int? {
         while cursor < record.endIndex && [9, 13, 32].contains(record[cursor]) {
@@ -207,7 +265,7 @@ func readCosts(_ record: Data, size n: Int) throws -> ([Double], Double) {
         cost.append(Double(v) / Double(scale))
     }
     guard cost.count == n * n else { throw Failure.invalid }
-    return (cost, Double(optimum) / Double(scale))
+    return (cost, Double(optimum) / Double(scale), scale)
 }
 
 func updates(_ args: [String]) throws -> Bool {
@@ -223,7 +281,7 @@ func updates(_ args: [String]) throws -> Bool {
     var passed = true
     print("size\tround\tmode\tsetup_s\trounds\tsolve_s\taudit_s\tobjective\tgap\ttotal_s\tobjective_error\tchecked\tstatus")
     for i in 0..<pairs {
-        let (cost, optimum) = try readCosts(lines[i], size: n)
+        let (cost, optimum, levels) = try readCosts(lines[i], size: n)
         let modes = sessionOnly ? [true] : [i % 2 == 1, i % 2 == 0]
         for reuse in modes {
             let mode = reuse ? "session" : "cold"
@@ -238,7 +296,7 @@ func updates(_ args: [String]) throws -> Bool {
                     if reuse { cached = solver }
                 }
                 let setup = now() - start
-                let answer = try solver.solve(cost)
+                let answer = try solver.solve(cost, levels: levels)
                 let total = now() - start
                 let error = abs(answer.objective - optimum)
                 let checked = error == 0 && total <= 3
