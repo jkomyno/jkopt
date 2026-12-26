@@ -24,6 +24,8 @@ struct Projection {
     columns: Vec<usize>,
     rows: Vec<usize>,
     pivots: Vec<Pivot>,
+    upper_rows: Vec<(usize, usize)>,
+    cost_scale: f64,
 }
 
 impl Copies {
@@ -156,6 +158,8 @@ impl Copies {
             columns,
             rows,
             pivots,
+            upper_rows: Vec::new(),
+            cost_scale: 1.,
         };
 
         Self::project(p, mapping, matrix, vars, Some(&bias), expired)
@@ -223,17 +227,22 @@ impl Copies {
             return None;
         }
 
-        let cost = mapping
-            .columns
-            .iter()
-            .map(|&j| p.sense().sign() * p.objective()[j])
-            .collect();
+        let mut cost = Vec::with_capacity(mapping.columns.len());
+        let scale = mapping.cost_scale * p.sense().sign();
+
+        for (k, &j) in mapping.columns.iter().enumerate() {
+            if k.is_multiple_of(4096) && expired() {
+                return None;
+            }
+
+            cost.push(scale * p.objective()[j]);
+        }
 
         let problem = Problem::minimize(cost, matrix, Bounds::new(lo, hi).ok()?, vars)
             .ok()?
             .with_cones(cones)
             .ok()?
-            .with_offset(p.sense().sign() * p.offset())
+            .with_offset(scale * p.offset())
             .ok()?;
 
         Some(Self {
@@ -252,7 +261,7 @@ impl Copies {
         point.y.fill(0.);
 
         for (&i, &v) in self.mapping.rows.iter().zip(&self.point.y) {
-            point.y[i] = v;
+            point.y[i] = v / self.mapping.cost_scale;
         }
 
         for &Pivot {
@@ -277,6 +286,15 @@ impl Copies {
         } in self.mapping.pivots.iter().rev()
         {
             point.y[row] = -self.transpose.compensated_row_dot(column, &point.y) / coefficient;
+        }
+
+        // A nonnegative variable with a separate upper row retains its
+        // lower price in the reduced cost. Put only its negative part
+        // back on the row, once all equality prices have been restored.
+        for &(i, j) in &self.mapping.upper_rows {
+            let price = p.sense().sign() * p.objective()[j]
+                - self.transpose.compensated_row_dot(j, &point.y);
+            point.y[i] = price.min(0.);
         }
     }
 }

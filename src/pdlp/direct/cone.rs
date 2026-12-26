@@ -396,12 +396,15 @@ pub(in crate::pdlp) fn solve(
         return None;
     }
 
-    // A scalar copy projection can recover a system above the size
-    // limit. For smaller systems, require a substantial reduction.
-    let mut copies = if p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM {
-        Copies::reduce(p, || expired(*used, false))
+    // Prefer a scalar copy chain above the size limit. If this fails,
+    // a bounded expansion of homogeneous definitions may still fit.
+    let stop = || expired(*used, false);
+    let mut copies = if p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM
+        && let Some(scalar) = Copies::reduce(p, stop)
+    {
+        Some(scalar)
     } else {
-        Copies::condense(p, || expired(*used, false))
+        Copies::condense(p, stop)
     };
 
     if expired(*used, false) {
@@ -430,6 +433,7 @@ pub(in crate::pdlp) fn solve(
     }
 
     let n = q.num_vars();
+    let offset = q.offset();
     let m = model.axes.len();
     let linear = model.linear.clone();
     let cone_len = linear.end;
@@ -630,7 +634,7 @@ pub(in crate::pdlp) fn solve(
         if !finishing && iteration % 4 != 3 && !expired(*used, false) {
             let objective = x.iter().zip(&cost).map(|(v, c)| v * c).sum::<f64>();
 
-            if gap > 1e-3 * (1. + objective.abs() + p.offset().abs()) {
+            if gap > 1e-3 * (1. + objective.abs() + offset.abs()) {
                 continue;
             }
         }
