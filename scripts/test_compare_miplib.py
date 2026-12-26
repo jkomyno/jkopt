@@ -470,6 +470,22 @@ class RunTest(unittest.TestCase):
         self.assertIn("solution check failed", runs["jkopt"]["check"])
         self.assertEqual(runs[HIGHS]["accepted"], 1)
 
+    def test_exact_export_reports_the_measured_violation(self):
+        data = b"".join(
+            line for line in MODEL.splitlines(keepends=True) if b"MARKER" not in line
+        ).replace(b"RHS cap 5", b"RHS cap 4.9999999999")
+        packed = gzip.compress(data)
+        (self.tmp / "tiny.mps.gz").write_bytes(packed)
+        row = self.row | {"sha256": hashlib.sha256(packed).hexdigest(), "objective": "-2.5"}
+        stub = self.stub(
+            "for last; do :; done\nprintf 'x\\t2.5\\n' > \"$last\"\n"
+            "echo 'status Optimal'\necho 'objective -2.5'\necho 'best bound -2.5'\n"
+            "echo 'violation 0'\necho 'time 0.1 s'"
+        )
+        [result] = compare(row, 0, stub, 1, 10, 1024, others=[], exact_points=True)
+        self.assertEqual(result["accepted"], 1)
+        self.assertEqual(float(result["point_violation"]), 5 - 4.9999999999)
+
     def test_jkopt_only_still_checks_the_export(self):
         binary = self.stub(
             "echo 'status Optimal'\necho 'objective -2'\necho 'best bound -2'\necho 'time 0.1 s'\n"
@@ -489,6 +505,7 @@ class RunTest(unittest.TestCase):
             "--manifest",
             str(manifest),
             "--jkopt-only",
+            "--exact-points",
             "--search-stats",
             "--gap", "1e-6",
         ]
@@ -506,6 +523,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(rows[0]["gap_1pct_s"], "0.07")
         self.assertEqual(rows[0]["gap_0_1pct_s"], "")
         self.assertEqual(rows[0]["gap_0_01pct_s"], "")
+        self.assertEqual(rows[0]["point_violation"], "")
         self.assertEqual(rows[0]["check"], "solution file is missing")
         self.assertEqual(rows[0]["accepted"], "0")
 
@@ -550,7 +568,7 @@ class RunTest(unittest.TestCase):
                     self.skipTest("no local Gurobi license")
                 self.assertEqual(row["accepted"], 1, row)
                 self.assertEqual(float(row["objective"]), -2)
-                with patch.object(compare_miplib, "check_point", return_value="bad point"):
+                with patch.object(compare_miplib, "check_point", return_value=("bad point", "")):
                     _, row = compare(self.row, 0, binary, 1, 10, 1 << 20, others=[peer])
                 self.assertEqual(row["accepted"], 0)
                 self.assertEqual(row["check"], "bad point")

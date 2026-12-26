@@ -294,24 +294,30 @@ def audit(row, run, sign=1, *, gap=None):
     return ""
 
 
-def check_point(path, point, objective, wall):
-    """Verify the export in another process. Return an error or an empty string."""
+def check_point(path, point, objective, wall, *, exact=False):
+    """Return a diagnostic or the independently measured maximum violation."""
     if not point.is_file():
-        return "solution file is missing"
+        return "solution file is missing", ""
     try:
         result = subprocess.run(
-            worker("verify", path, point, objective),
+            worker("verify-exact" if exact else "verify", path, point, objective),
             capture_output=True,
             text=True,
             timeout=wall,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return "solution check timed out"
+        return "solution check timed out", ""
     if result.returncode == 0:
-        return ""
+        fields = result.stdout.strip().split("\t")
+        try:
+            if len(fields) == 3 and 0 <= float(fields[2]) <= TOL:
+                return "", fields[2]
+        except ValueError:
+            pass
+        return "invalid solution check output", ""
     lines = result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
-    return f"solution check failed: {lines[-1]}"
+    return f"solution check failed: {lines[-1]}", ""
 
 
 def solve(command, path, wall):
@@ -332,7 +338,10 @@ def solve(command, path, wall):
     return run
 
 
-def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, baseline=None, gap=None, search_stats=False):
+def compare(
+    row, index, binary, seconds, wall, cap, cache=None, *,
+    others=None, baseline=None, gap=None, search_stats=False, exact_points=False,
+):
     """Yield one result per solver. The manifest index rotates the order."""
     if others is None:
         others = ["baseline"] if baseline else [HIGHS]
@@ -384,7 +393,9 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
             if not failure:
                 run["check"] = audit(row, run, sign, gap=gap)
                 if "objective" in run:
-                    error = check_point(path, point, run["objective"], wall)
+                    error, run["point_violation"] = check_point(
+                        path, point, run["objective"], wall, exact=exact_points,
+                    )
                     run["check"] = " | ".join(filter(None, (run["check"], error)))
             if "objective" in run and "bound" in run:
                 cost, bound = float(run["objective"]), float(run["bound"])
@@ -413,6 +424,8 @@ def compare(row, index, binary, seconds, wall, cap, cache=None, *, others=None, 
                 result["target_gap"] = gap
             if search_stats:
                 result.update({k: run.get(k, "") for k in SEARCH_FIELDS})
+            if exact_points:
+                result["point_violation"] = run.get("point_violation", "")
             yield result
 
 
@@ -429,6 +442,10 @@ def main():
     parser.add_argument("--names", nargs="+")
     parser.add_argument("--gap", type=float, help="shared MIP gap target (default legacy 1e-8)")
     parser.add_argument("--search-stats", action="store_true", help="profile the candidate tree search")
+    parser.add_argument(
+        "--exact-points", action="store_true",
+        help="check exported points with exact binary64 products and report the maximum violation",
+    )
     parser.add_argument(
         "--manifest",
         type=Path,
@@ -504,6 +521,8 @@ def main():
     fields = FIELDS + (["target_gap"] if args.gap is not None else [])
     if args.search_stats:
         fields += SEARCH_FIELDS
+    if args.exact_points:
+        fields.append("point_violation")
     writer = csv.DictWriter(sys.stdout, fields, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     sys.stdout.flush()
@@ -511,6 +530,7 @@ def main():
         for result in compare(
             row, index, args.binary.resolve(), args.seconds, wall, args.max_mib << 20,
             cache, others=others, gap=args.gap, search_stats=args.search_stats,
+            exact_points=args.exact_points,
             baseline=args.baseline.resolve() if args.baseline else None,
         ):
             writer.writerow(result)
@@ -534,5 +554,7 @@ if __name__ == "__main__":
             sys.exit(scip_worker(model_path, limit, *point, gap=target))
         case ["--worker-verify", model_path, point_path, value]:
             verify(Path(model_path), Path(point_path), float(value))
+        case ["--worker-verify-exact", model_path, point_path, value]:
+            verify(Path(model_path), Path(point_path), float(value), exact=True)
         case _:
             main()
