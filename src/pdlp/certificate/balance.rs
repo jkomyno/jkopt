@@ -111,13 +111,13 @@ pub(super) fn null_direction(q: &crate::sparse::Csr<f64>, d: &[f64]) -> bool {
 }
 
 pub(in crate::pdlp) fn verifies(p: &Problem, y: &[f64]) -> bool {
-    exact_gap(p, y).is_some_and(|gap| gap.value > 0)
+    y.len() == p.num_rows()
+        && small_gap(p, y).unwrap_or_else(|| super::price::strict_separation(p, y))
 }
 
-fn exact_gap(p: &Problem, y: &[f64]) -> Option<Sum> {
-    if y.len() != p.num_rows() {
-        return None;
-    }
+// Most sums fit in a signed word. Only arithmetic overflow needs
+// the wider accumulator. Open endpoints disqualify the ray directly.
+fn small_gap(p: &Problem, y: &[f64]) -> Option<bool> {
     let b = p.row_bounds();
     let mut gap = Sum::default();
 
@@ -129,6 +129,9 @@ fn exact_gap(p: &Problem, y: &[f64]) -> Option<Sum> {
         }
         let weight = Sum::from_float(w)?;
         let rhs = if w > 0. { b.lower()[i] } else { b.upper()[i] };
+        if !rhs.is_finite() {
+            return Some(false);
+        }
         gap.add(weight.times(rhs)?)?;
 
         let (js, values) = p.constraints().row(i);
@@ -147,10 +150,13 @@ fn exact_gap(p: &Problem, y: &[f64]) -> Option<Sum> {
             } else {
                 vars.lower()[j]
             };
+            if !end.is_finite() {
+                return Some(false);
+            }
             gap.add(v.times(-end)?)?;
         }
     }
-    Some(gap)
+    Some(gap.value > 0)
 }
 
 fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -512,11 +518,26 @@ mod tests {
     }
 
     #[test]
-    fn binary_sum_checks_subnormals_and_refuses_excessive_shifts() {
+    fn exact_fallback_checks_signs_across_the_binary64_exponent_range() {
         let tiny = f64::from_bits(1);
         let p = cycle(vec![f64::MIN_POSITIVE, tiny, -f64::MIN_POSITIVE]);
         assert!(verifies(&p, &[1.; 3]));
         let wide = cycle(vec![1., tiny, -1.]);
-        assert!(!verifies(&wide, &[1.; 3]));
+        assert!(verifies(&wide, &[1.; 3]));
+        assert!(!verifies(&wide, &[-1.; 3]));
+        assert!(!verifies(&cycle(vec![1., 0., -1.]), &[1.; 3]));
+
+        let large = f64::MAX;
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(2, 1, [(0, 0, large), (1, 0, -large)]).unwrap(),
+            Bounds::equal_to(vec![large, tiny]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        assert!(verifies(&p, &[large; 2]));
+        assert!(!verifies(&p, &[large, large.next_down()]));
+        assert!(!verifies(&p, &[-large; 2]));
+        assert!(!verifies(&p, &[large, f64::INFINITY]));
     }
 }

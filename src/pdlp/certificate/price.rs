@@ -123,14 +123,30 @@ pub(super) fn box_minimum(
         magnitude += term;
     }
 
-    let bound = gap
-        .rounded(size)
-        .or_else(|| exact_minimum(p, vars, y, tail, cost.unwrap_or(0.)));
+    let bound = gap.rounded(size).or_else(|| {
+        exact_minimum(p, vars, y, tail, cost.unwrap_or(0.), |terms| {
+            rounded_dot(terms)
+        })
+    });
 
     (bound.unwrap_or(f64::NEG_INFINITY), magnitude)
 }
 
-fn exact_minimum(p: &Problem, vars: &Bounds, y: &[f64], tail: &[f64], sign: f64) -> Option<f64> {
+pub(super) fn strict_separation(p: &Problem, y: &[f64]) -> bool {
+    exact_minimum(p, p.var_bounds(), y, &[], 0., |terms| {
+        product_sum_sign(terms).is_gt()
+    })
+    .unwrap_or(false)
+}
+
+fn exact_minimum<T>(
+    p: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    tail: &[f64],
+    sign: f64,
+    evaluate: impl FnOnce(&mut dyn Iterator<Item = [f64; 3]>) -> T,
+) -> Option<T> {
     if !y.iter().chain(tail).all(|v| v.is_finite()) {
         return None;
     }
@@ -178,7 +194,7 @@ fn exact_minimum(p: &Problem, vars: &Bounds, y: &[f64], tail: &[f64], sign: f64)
         terms.chain(y.map(|v| [v, rhs, 1.]))
     });
 
-    Some(rounded_dot(cost.chain(rows).chain([[
+    Some(evaluate(&mut cost.chain(rows).chain([[
         sign,
         p.offset(),
         1.,
