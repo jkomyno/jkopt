@@ -295,6 +295,11 @@ bounds have no Lean optimality proof.
   instructions by 15.7% and median paired time by 14.2%. The three
   largest previous slowdowns did not repeat clearly. The isolated
   loose-target test is still open.
+  [Changing when to polish](benchmarks/hillclimb.md#choosing-when-to-polish-an-hsd-point)
+  passed 2,500/2,500 controls. Five Netlib pairs cut median total
+  time from 32.05 to 20.70 s at 1e-4 and from 45.48 to 28.17 s
+  at 1e-8. On fresh flows the loose step count rose 0.21%.
+  All 127 archive proofs still verified, 105 at the first limit.
 - [ ] **Improve general SOCP coverage.** The [paired audit](benchmarks/results/conic-assignments.tsv)
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and

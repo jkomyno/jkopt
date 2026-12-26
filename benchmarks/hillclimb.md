@@ -1754,3 +1754,90 @@ mise exec -- uv run --no-project scripts/compare_affine_socp.py \
   "$terms" "$integrated" --definitions --rounds 5 --time-limit .5
 mise exec -- uv run --no-project scripts/test_compare_affine_socp.py
 ```
+
+## Choosing when to polish an HSD point
+
+The [expanded proof search](hsd-exact.md#additional-archive-replays)
+sometimes spent thousands of simplex pivots trying to establish
+infeasibility on feasible LPs. Two changes keep the same objective,
+residual and certificate checks. Both leave HSD opt-in.
+
+* For problems with an unbounded variable range, delay phase I when
+  polishing fits in the same pivot budget and at most half the
+  columns are fixed. Require two primal misses above the global scale
+  unless the homogeneous scale has fallen by a factor of ten. This
+  [first change alone](results/climb/hsd-phase.tsv) saved 25,776 and 25,785 steps across the 77
+  feasible LPs at 1e-4 and 1e-8. Each improved 41 models and held 36.
+* Try a simplex basis sooner when global dual error meets the
+  requested tolerance and the worst error is within 1%. A material
+  primal residual must remain after at least as many HSD steps as
+  rows. Preserve the pivot reserve in case polishing fails.
+
+### Five alternating rounds
+
+[All 2,500 answers](results/climb/hsd-basis.tsv) passed independent
+checks on 125 LPs at both tolerances. The step count includes
+auxiliary pivots. Steps below are sums over one round. The paired
+instruction changes are medians across five rounds. Process counts
+include parsing, setup, solve and export. The solver timer includes
+construction and solve. The time limit was 60 s per model.
+
+| LP family | Tolerance | Before, steps | After, steps | Models with fewer / more steps | Process instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 77 Netlib | 1e-4 | 1,514,131 | 1,228,094 | 61 / 0 | −34.1% |
+| 77 Netlib | 1e-8 | 1,787,728 | 1,558,830 | 58 / 0 | −35.6% |
+| 24 triangular | 1e-4 | 33,938 | 28,872 | 18 / 0 | −8.1% |
+| 24 triangular | 1e-8 | 48,795 | 44,092 | 20 / 0 | −4.3% |
+| 24 flows | 1e-4 | 39,680 | 39,763 | 10 / 4 | −1.9% |
+| 24 flows | 1e-8 | 55,464 | 52,260 | 20 / 4 | −17.4% |
+
+On Netlib at 1e-4 the median total fell from 32.05 s (29.98–33.98)
+to 20.70 s (18.96–21.67). At 1e-8 it fell from 45.48 s (41.98–46.66)
+to 28.17 s (25.25–28.88). Median time rose on 10 and 17 individual
+models respectively. Removing `fit2d`, the largest instruction
+saving, still left 18.8% and 12.0% fewer instructions in the sums
+of per-model medians. Removing the five largest gains at each target
+left 11.0% and 5.8%. Other work shared this host.
+
+No Netlib model gained a larger primal, dual, gap or reference error
+at either target. At 1e-4 the worst primal error fell from 9.30e-5
+or less to 1.93e-7 or less. Two loose and four tight objectives
+improved. Compared with `1c9a633`, sum only the extra steps on
+models that got slower, giving no credit for gains elsewhere.
+This total fell from 36,342 to 1,869 and from 34,201 to 1,373.
+
+The generated controls include bidiagonal equalities with a single
+large pivot and networks with known complementary prices. HiGHS
+independently reproduced all 48 planted optima to ten decimal places.
+Four networks per tolerance took more combined steps but used fewer
+instructions in every repeat and reached zero reference error.
+At 1e-4, total network steps rose 0.21% and times overlapped.
+
+### Proof checks and replay
+
+[Fraction replay](results/climb/hsd-basis-proofs.tsv) verified
+127/127 archive proofs with the new schedule. Of these, 105 finished
+at three seconds and 22 needed a 30-second retry. The three
+[input rounding disagreements](hsd-exact.md#additional-archive-replays)
+remain. Strict matches were 102 at three seconds and 124 after retry.
+Compared with the previous archive run, four needed longer and one
+finished earlier. Repeating the four delayed cases on both builds
+gave the same step count and budget outcome for each pair. The two
+builds also held 28/29 Netlib proofs at three seconds, including
+the `klein3` miss. Both verified it at the longer limit.
+
+Save the one-thread release `trace` binaries with `direct,threads`
+at `8f0e785` (build 0, same HSD source as `10d851f`) and with the HSD changes in `aa94df6`
+and `e8c176f` (build 1). The [archive commands](hsd-exact.md#additional-archive-replays)
+use the same workers. For the two generated panels the first
+tolerance in each round was 1e-4.
+
+```sh
+mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+  "$before" "$after" --rounds 5 --instructions
+for panel in triangular flow; do
+  mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
+    "$before" "$after" --panel "$panel" --rounds 5 --instructions --tolerance 1e-4 1e-8
+done
+mise exec -- uv run --no-project scripts/test_replay_hsd_controls.py
+```
