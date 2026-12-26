@@ -372,6 +372,12 @@ bounds have no Lean optimality proof.
   cut median overrun on `joint_FC_5` at 250 ms from 202 to 18 ms.
   Reusing the center check reduced it from 17 to 5 ms in a second
   comparison. All 40 short runs on this model timed out.
+  [Reusing factor storage](benchmarks/hillclimb.md#reusing-sparse-factor-storage)
+  cut the `joint_FC_5` median from 7.623 to 6.012 s and increased
+  peak memory by 1.06%. Pairing columns reduced it from 6.085 to
+  5.454 s in a second comparison. Allowing more time during rapid
+  convergence gained five passes at 7.5 s. All new half-second
+  prism and `joint_FC_5` trials still timed out.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

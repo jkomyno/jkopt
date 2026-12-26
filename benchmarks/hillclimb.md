@@ -2484,6 +2484,126 @@ mise exec -- uv run --no-project scripts/compare_cblib.py \
   --only db-plane-strain-prism db-shear-wall qssp90 --time-limit 0.5
 ```
 
+### Reusing sparse factor storage
+
+[The public trials](results/climb/cone-workspace.tsv) separate
+three changes in the sparse direct solver and one change to its
+time allowance. They use automatic CPU selection and the original
+CBF constraints at 1e-6. Across 236 solves, 158 passed and 78 hit
+the time limit. Each timing comparison below uses five alternating
+pairs. Percentages are medians of within-pair changes. Times include
+solver setup. Counter measurements cover the process, including
+input and output.
+
+| Change | Model | Limit, s | Median time, s | Paired time | Instructions | Cycles | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pack indices | Prism | 12 | 1.550 → 1.556 | −0.60% | +2.60% | −0.35% | −3.30% |
+| Pack indices | Shear-wall | 12 | 0.400 → 0.400 | −0.01% | +0.25% | −0.70% | −2.52% |
+| Reuse workspace | `joint_FC_5` | 15 | 7.623 → 6.012 | −21.16% | −30.79% | −20.59% | +1.06% |
+| Pair columns | Prism | 12 | 1.197 → 1.039 | −13.17% | −3.71% | −12.26% | +0.02% |
+| Pair columns | Shear-wall | 12 | 0.300 → 0.293 | −2.81% | −1.22% | −2.65% | +0.09% |
+| Pair columns | `joint_FC_5` | 10 | 6.085 → 5.454 | −10.47% | −1.17% | −10.03% | +0.003% |
+
+All 60 solves in this table verified. Times for the packing change
+overlap. Packing a column, position and input index into one word
+reduced memory on both controls, at the cost of more instructions.
+The second change keeps the workspace for triangular solves and
+uses the space freed from numeric factorization to cache the rows
+that feed each pivot. Both the factor and the additional storage
+must still fit their limits.
+
+On `joint_FC_5`, this plan reduced the step count from 88 to 85.
+Times ranged from 7.499 to 7.697 s before and 5.913 to 6.086 s
+after. The original gap rose from 4.922e-7 to 5.282e-7, linear
+error from 6.08e-13 to 6.23e-13, and dual error fell from
+2.757e-9 to 2.734e-9. Both cone errors were zero. A pilot under
+load timed out on both builds at 15 s.
+
+When two adjacent pivots touch exactly the same remaining rows,
+the solver now loads each target once and applies the two updates
+in their original order. This saved time and cycles in all 15
+pairs with identical final residuals, objectives and counts. Times
+on `joint_FC_5` ranged from 6.084 to 6.125 s before and 5.445 to
+5.482 s after.
+
+### How much time to leave for fallback
+
+On a large projected problem, compare the full original error
+every four Newton steps. When it at least halves, feasibility is
+below 0.01 and full error below 0.1, the solver can use three
+quarters of the time limit instead of half. Below 0.01 full error,
+the allowance rises from three quarters to seven eighths while
+the same progress continues. Cancellation and the iteration limit
+still apply.
+
+Before testing this change on the new factor plan, the protocol
+selected a diagnostic limit midway between the two predicted
+finishing limits, rounded up to the next half second. With a
+6.012 s median, `6.012 × (4/3 + 8/7) / 2` gave a 7.5 s trial.
+The previous setting timed out five times with a 0.01847 gap.
+The new setting passed **5/5** at 6.145 to 6.177 s with a 5.282e-7
+gap. The limit was chosen for this model.
+
+Earlier tests on the original factor path at 12 s gained two
+verified solves on `joint_FC_5` in one set of five pairs. Repeating
+on `joint_FC_5` and `joint_FC_7` gave 10/10 on both builds.
+In a separate `joint_FC_7` timeout the unfinished gap worsened
+from 0.040 to 0.231. The data include the earlier failed trials.
+
+At 0.5 s all 65 shear-wall and qssp90 calls verified. All 55
+prism and `joint_FC_5` calls timed out. In a separate three-way
+comparison on `joint_FC_5`, median overruns were 19.5 ms with
+the cached rows, 21.0 ms with the longer allowance and 37.1 ms
+with paired columns alone added to the cache. All used ten steps.
+The paired updates reduced the unfinished linear error from
+2,490 to 0.000608 and increased the dual error from 0.0645 to
+0.260. These isolated builds predate the interruptible fallback.
+
+### Generated sparse factors
+
+Each block fixes its coordinates by an identity matrix plus four
+signed permutations scaled by 1/16. Their summed infinity norm
+is at most one quarter, hence the matrix is nonsingular. The
+minimum epigraph value is the norm of the two outer coordinates.
+The generator also solves the transposed block for prices and
+checks the primal and dual witnesses before either timed solve.
+
+[The initial tests](results/climb/cone-fill.tsv) passed 18/18.
+[Five more pairs per width](results/climb/cone-fill-pairs.tsv)
+passed 40/40 at 1e-8 and four seconds. Each model has close to
+540,000 rows and columns combined. On width 32, reusing numeric
+workspace reduced time in all five pairs and raised peak memory
+by 1.93%. On larger blocks the timing ranges overlapped.
+
+| Width | Median seconds | Paired time | Instructions | Peak RSS, MB |
+| ---: | ---: | ---: | ---: | ---: |
+| 32 | 0.437 → 0.368 | −15.72% | −6.72% | 298.3 → 304.0 |
+| 48 | 0.521 → 0.522 | +0.22% | −0.03% | 313.5 → 313.5 |
+| 64 | 0.611 → 0.611 | −0.37% | −0.03% | 324.9 → 324.8 |
+| 80 | 1.095 → 1.093 | −0.20% | +0.02% | 339.5 → 339.5 |
+
+For isolated builds start from the `e5d7186` cone sources
+(`rowwise`). Add `31728b5` for `packed-u64` and then `71d14b0`
+for `replace-workspace-u64`. From the latter add `9c4920e` alone
+for `paired-columns`, or `f5c11a4` alone for `progress-workspace`.
+The earlier `progressing` build added only `f5c11a4` to `rowwise`.
+These labels describe the changes to the measured solver. The
+corresponding main-branch commits also include earlier work from
+other comparisons. For public pairs use one case per invocation.
+Omit `--counters` outside macOS.
+
+```sh
+mise exec -- cargo build --locked --release -p jkopt --features direct,threads --bench cblib
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$packed" "$workspace" --rounds 5 \
+  --time-limit 15 --only joint_FC_5 --counters
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$workspace" "$progress" --rounds 5 \
+  --time-limit 7.5 --only joint_FC_5 --counters
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$packed" "$workspace" --fill 32 48 64 80 --rounds 5 --time-limit 4 --counters
+```
+
 ## HSD projection work and first differences
 
 The implicit scale step solves a scalar equation. A coordinate with
