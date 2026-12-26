@@ -122,6 +122,22 @@ def small(seed, count, dims, opposite=False):
     return Case(caps, k, base, switches, budgets)
 
 
+def overlapping(seed, count, dims):
+    """Put switches inside, outside and in both quotas with arbitrary slopes."""
+    rng = Random(seed)
+    p = small(seed, count, dims)
+    membership = [i % 4 for i in range(count)]
+    rng.shuffle(membership)
+    bits = [rng.randint(0, 1) for _ in range(count)]
+    budgets = []
+    for j in range(2):
+        sign = -1 if seed & (1 << j) else 1
+        col = [sign if m & (1 << j) else 0 for m in membership]
+        rhs = sum(c * t for c, t in zip(col, bits, strict=True))
+        budgets.append((col, rhs))
+    return p._replace(budgets=budgets)
+
+
 def grouped(seed, count):
     """Require a minimum number of switches and limit a random subgroup."""
     rng = Random(seed)
@@ -278,6 +294,9 @@ def cases(suite, seed, count):
         if suite == "small":
             p = small(seed + i, i // 4 % 6 + 3, i % 2 + 1, i % 4 == 3)
             yield seed + i, p, exhaustive(p)
+        elif suite == "overlap":
+            p = overlapping(seed + i, i // 8 % 5 + 4, i // 4 % 2 + 1)
+            yield seed + i, p, exhaustive(p)
         else:
             p = grouped(seed + i, (16, 24, 32, 48, 64)[i % 5])
             yield seed + i, p, sorted_optimum(p)
@@ -288,7 +307,9 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", type=Path, nargs="+")
-    parser.add_argument("--suite", choices=["small", "grouped"], default="small")
+    parser.add_argument(
+        "--suite", choices=["small", "overlap", "grouped"], default="small"
+    )
     parser.add_argument("--seed", type=int, default=472010)
     parser.add_argument("--count", type=int, default=24)
     parser.add_argument("--rounds", type=int, default=1)

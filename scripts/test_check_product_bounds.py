@@ -10,6 +10,7 @@ from check_product_bounds import (
     fixed,
     grouped,
     mps,
+    overlapping,
     sorted_optimum,
 )
 
@@ -52,6 +53,17 @@ class ProductTest(unittest.TestCase):
             other = mps(model, order).splitlines()
             self.assertNotEqual(original, other)
             self.assertCountEqual(original, other)
+
+    def test_intersecting_quotas_have_witnesses_in_both_directions(self):
+        signs = set()
+        for seed in range(8):
+            problem = overlapping(seed, 5, seed // 4 + 1)
+            (left, _), (right, _) = problem.budgets
+            signs.add((min(left) < 0, min(right) < 0))
+            groups = {(abs(a), abs(b)) for a, b in zip(left, right, strict=True)}
+            self.assertEqual(groups, {(0, 0), (0, 1), (1, 0), (1, 1)})
+            self.assertIsInstance(exhaustive(problem), Fraction)
+        self.assertEqual(len(signs), 4)
 
 
 if __name__ == "__main__":
