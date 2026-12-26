@@ -85,6 +85,11 @@ builds on the [plate study](benchmarks/plates.md),
    families. Preserve the rounded-coefficient
    controls, the zero loads on the three smaller NQL grids and
    the fixed-radius and weak-dependence tests.
+   [Reusing sparse factors](benchmarks/hillclimb.md#sparse-cone-factorization)
+   raised coverage to 31/41. `db-shear-wall` went from 0/5 to 5/5.
+   The NQL180 median fell from 4.095 to 2.664 s at a diagnostic limit
+   of 12 s. Both 180 grids still miss 0.5 s. The next cases are the
+   prism, the two yield-line models and the five `joint_FC` models.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
@@ -256,6 +261,9 @@ bounds have no Lean optimality proof.
   at 1e-6 and 0.5 s added eight schedules and retained nine chainsing
   models and sambal. Test assignment recovery on unseen inputs and
   investigate the remaining families without relaxing the original checks.
+  [New assignments](benchmarks/hillclimb.md#new-assignments-and-exact-schedule-intervals)
+  passed 1,020/1,020 before and after the factor changes. All 16
+  schedule intervals replayed in the original and reordered forms.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.

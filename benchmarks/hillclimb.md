@@ -843,3 +843,73 @@ was below the least cost. The worst relative objective error was
 Run the two controls in [service.rs](../tests/misocp/service.rs) with
 `mise exec -- cargo test --locked --test misocp service` and repeat with
 `--features direct,threads` before the filter.
+
+## Sparse cone factorization
+
+[All 41 CBLIB models](results/climb/socp.tsv) ran with CPU f64, one
+thread, automatic selection, 1e-6 and 0.5 s. From `1c9a633` to
+`1404066`, accepted answers rose from 30 to 31. Every prior success
+remained. The prism, the two yield-line models, all five `joint_FC`
+cases and both 180 grids still timed out.
+
+On `db-shear-wall` a simplicial LDLᵀ factor has little fill. Its
+elimination pattern, permutation and constant entries can survive each
+Newton step. Only the diagonal and the cone scaling blocks change.
+Scalar nonnegative coordinates can use the slack-to-price ratio
+directly. A version with only the cached pattern passed three times in
+five trials. With both changes [five alternating pairs](results/climb/socp-cutoffs.tsv)
+went from 0/5 to 5/5. Median solve time was 359 ms (357–369). The
+largest residual or gap was 8.53e-7. The model has no published
+objective in the manifest. This result uses the KKT check.
+
+The same repeat retained 5/5 on `qssp90` with its shorter 0.4 s limit.
+Earlier trials while compiling other binaries missed this cutoff on
+both builds. The grid-specific change leaves that solve unchanged.
+
+### Eliminating linked grid variables
+
+On [five NQL180 pairs](results/climb/nql180.tsv) we gave each solver
+12 seconds for diagnosis. Eliminating two groups of independent
+variables without new fill reduced the factor from 7,477,138 values
+in 162,480 rows to 6,160,508 values in 65,280 rows. We reused the
+elimination plan and substituted back into the original problem.
+
+Both versions took 65 steps and all ten results passed. Median time
+fell from 4.095 s (3.608–4.238) to 2.664 s (2.526–3.146), down 34.9%.
+The median of the five individual percentage reductions was 26.9%.
+Median retired instructions fell from 71.61 to 50.41 billion. Maximum
+resident memory fell from 230.87 to 212.52 MB. The independent
+relative gap stayed at 7.26e-7. These timings isolate `da43d11` on
+the starting revision. They include initialization and solve time,
+excluding parsing and process startup.
+
+All eight [grids](results/climb/grid-tight.tsv) passed on both builds
+at 1e-8 with 35 seconds each. At this tolerance the NQL180 interval
+error was 2.39e-10. The [17 controls](results/climb/plate-controls.tsv)
+include rounded coefficients and fixed radii. All passed after the
+change. The baseline timed out on the rounded NQL90 case.
+
+### New assignments and exact schedule intervals
+
+Seed 2631047 produced 1,000 crossing assignments and 20 ties. At
+1e-8 and 0.1 s both builds verified 1,020/1,020. The largest relative
+objective error was 9.67e-9. We also [replayed eight schedules in
+both orders](results/climb/schedule-intervals.jsonl) at 1e-11. The
+16 exact intervals had relative widths at most 4.85e-12. Only two
+intervals contain the reference decimals. The interval calculation
+uses the stored coefficients independently of the catalog values.
+
+Build release `cblib` harnesses with `--features direct,threads`. Repeat
+the first command with `--only db-shear-wall --rounds 5`, then with
+`--only qssp90 --rounds 5` and 0.4 s. For the grid comparison use
+`--only nql180 --rounds 5` and 12 s. Repeat the last two commands
+with the baseline binary as well.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --jkopt-pair "$before" "$after" --method auto --tolerance 1e-6 --time-limit .5
+mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --controls "$before"
+mise exec -- uv run --no-project scripts/replay_socp.py --binary "$after" --both-orders --exact
+mise exec -- uv run --no-project scripts/check_socp_crossings.py --binary "$after" --seed 2631047 --count 1000
+mise exec -- uv run --no-project scripts/check_socp_crossings.py --binary "$after" --seed 2631047 --ties
+```
