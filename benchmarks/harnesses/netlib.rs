@@ -63,9 +63,10 @@ fn options() -> Result<Options, String> {
             "--method" => {
                 options.method = match value.as_str() {
                     "pdhg" => Solver::new,
+                    "hsd" => Solver::new_hsd,
                     "simplex" => Solver::new_simplex,
                     "auto" => Solver::new_auto,
-                    _ => return Err(bad(&"expected auto, pdhg or simplex")),
+                    _ => return Err(bad(&"expected auto, hsd, pdhg or simplex")),
                 }
             }
             "--tier" => options.tier = value.parse().map_err(|e| bad(&e))?,

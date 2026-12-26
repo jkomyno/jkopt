@@ -119,12 +119,14 @@ def main():
     model.add_argument("--maros", action="store_true", help="profile the Maros QP harness")
     model.add_argument("--milp-nodes", type=int, help="profile jkopt solve on MPS paths in --only")
     parser.add_argument("--only", nargs="+")
-    parser.add_argument("--method", choices=("auto", "pdhg"), default="auto")
+    parser.add_argument("--method", choices=("auto", "hsd", "pdhg"), default="auto")
     parser.add_argument("--tolerance")
     parser.add_argument("--scope", choices=("solve", "pdlp", "refactor"), default="solve")
     parser.add_argument("--allow-optimal", action="store_true",
                         help="also accept MILP optimality at or before the specified node limit")
     args = parser.parse_args()
+    if args.method == "hsd" and (args.maros or args.cblib or args.milp_nodes is not None):
+        parser.error("--method hsd requires Netlib LPs")
     if args.allow_optimal and args.milp_nodes is None:
         parser.error("--allow-optimal requires --milp-nodes")
     if args.cblib:
