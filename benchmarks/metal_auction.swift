@@ -236,7 +236,7 @@ final class Auction {
 
 // Read the same integer price matrices as the Rust assignment harness.
 // Conversion to dyadic doubles is exact and outside the measured interval.
-func readCosts(_ record: Data, size n: Int) throws -> ([Double], Double, Int) {
+func readCosts(_ record: Slice<UnsafeRawBufferPointer>, size n: Int) throws -> ([Double], Double, Int) {
     var cursor = record.startIndex
     func next() throws -> Int? {
         while cursor < record.endIndex && [9, 13, 32].contains(record[cursor]) {
@@ -275,6 +275,12 @@ func updates(_ args: [String]) throws -> Bool {
           args[2] == "--pairs", let pairs = Int(args[3]), pairs > 0, args[4] == "--cost-file"
     else { throw Failure.invalid }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[5]), options: .mappedIfSafe)
+    return try data.withUnsafeBytes { bytes in
+        try runBatch(bytes, n: n, pairs: pairs, sessionOnly: sessionOnly)
+    }
+}
+
+func runBatch(_ data: UnsafeRawBufferPointer, n: Int, pairs: Int, sessionOnly: Bool) throws -> Bool {
     let lines = data.split(separator: 10, omittingEmptySubsequences: false)
     guard lines.count >= pairs else { throw Failure.invalid }
     var cached: Auction?
