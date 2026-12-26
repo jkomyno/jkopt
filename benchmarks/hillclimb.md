@@ -3586,3 +3586,83 @@ Repeat with `graph` for the first 42 conflicts. To reproduce the
 cycle repeats use `--generated balanced --seconds 3 --rounds 3
 --instructions`. Run the [archive commands](hsd-exact.md) on
 both workers with `--seconds 3 30`.
+
+## Equality prices at a feasible origin
+
+The [six chain controls](results/climb/cone-price-chains.tsv)
+contain 8,192 independent chains of 40 variables. Adjacent variables
+agree. A cone bounds the last value in each chain by a known
+interval around zero. In three cases a final equality fixes it to
+zero. In the others the cheapest endpoint has a negative objective
+contribution whenever the first coordinate has a nonzero price.
+
+Two pairs of controls also subtract a quarter of the preceding
+equation cyclically, shuffle both axes and place costs on all
+chains or just the first one. This invertible transformation
+preserves the answer. The analytic equality prices increase by a
+factor of 4/3. Both original points and prices are checked before
+timing.
+
+For a large model with a checked zero center and no direct point,
+`5b87acc` tries to match the linear cost with prices on homogeneous
+equality rows. A preconditioned conjugate gradient iteration
+computes these prices without forming a new factor. The trial must
+preserve primal feasibility and zero gap, improve the dual residual
+and pass a fresh check in original coordinates to claim an optimum.
+`5c94ec3` reserves time for this trial when projection setup has
+already used a quarter of the deadline. Warm starts and checked
+direct points retain precedence.
+
+| Measured outcome at 0.5 s | Before | Prices | Prices with reserve |
+| --- | ---: | ---: | ---: |
+| Generated passes at 1e-8, out of 30 | 10 | 20 | 20 |
+| Anchored mixed, median ms | timeout | 211.6 | 210.7 |
+| Anchored mixed with one cost, median ms | timeout | 137.9 | 147.1 |
+| Free mixed, both cost patterns, out of 10 | 0 | 0 | 0 |
+
+The two right columns use separate five-pair runs against the same
+baseline. Pricing can deliver a feasible point yet stall far from
+the optimum. On the first free mixed case the objective error
+rose from about 0.35 to nearly 1. On the localized free case the
+median time over budget rose from 13.8 to 49.2 ms.
+
+### Short and long public cone trials
+
+[Public rows](results/climb/cone-price-public.tsv) keep all 270
+timeouts and 50 passes. At 0.5 s and 1e-6 the combined changes held
+10 of 60 passes across 12 models. `db-shear-wall` and `qssp90` each
+passed five times. Among the 50 remaining pairs, 25 improved or
+held all four residuals and 20 matched exactly. Four maximum
+residuals and one further dual residual worsened on the two
+180-size grids.
+
+In a quieter repeat on the five `joint_FC` models, all 25 pairs
+timed out again. The median primal residual, cone violation and
+gap fell from 0.000600, 0.000325 and 0.99713 to zero. The dual
+residual fell from 0.260294 to 0.018202. The prior median
+objective of −0.113 came from infeasible points. Peak memory
+fell from 683.49 to 590.51 MB. Median time over budget fell from
+45.66 to 40.14 ms, but 25 calls finished over 20 ms late, up
+from 23. Against prices alone, reserving time raised median
+overrun from 3.77 to 5.47 ms in a separate run.
+
+All 30 longer-budget calls passed with identical paired objectives,
+steps and residuals. The five pairs on `joint_FC_5` took median
+5.315 and 5.304 s under a 7.5 s ceiling, then 5.294 and 5.303 s
+under 15 s. At 15 s one paired run on all five models retained
+the largest gap of 9.92e-7. The timings give no clear speed gain.
+
+`integrated-17` includes `1cef4c6`. `price-fallback` adds prices and
+`price-reserved` adds the reserve. The release workers include
+`direct,threads`. For the generated runs `--chains` reproduces the
+six matrices, analytic witnesses and checks. The recorded series
+constructed each input once and alternated the workers five times.
+Construction is outside the solver clock.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py "$before" "$after" \
+  --chains --rounds 5 --time-limit .5 --tolerance 1e-8 --counters
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$before" "$after" --rounds 5 --time-limit .5 \
+  --only joint_FC_5 joint_FC_7 joint_FC_8 joint_FC_9 joint_FC_12 --counters
+```

@@ -409,6 +409,11 @@ bounds have no Lean optimality proof.
   verified 31/41 each time, up from 30. All five gains were on
   `db-shear-wall`. The 150 common passes retained every residual.
   Peak RSS across the panel rose from 495 to 668 MB.
+  [Equality prices at a feasible origin](benchmarks/hillclimb.md#equality-prices-at-a-feasible-origin)
+  raised generated passes from 10 to 20 of 30. All five `joint_FC`
+  models still timed out at half a second. Their median dual residual
+  fell from 0.260 to 0.0182. The two 180-size grids had some worse
+  residuals. All 30 longer calls on `joint_FC` kept their scores.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
