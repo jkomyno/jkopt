@@ -2,6 +2,10 @@
 //! proposes the active rows. Replay uses only the original model and
 //! the three integers or integer vectors defining a feasible half-line.
 
+mod projection;
+
+pub(in crate::pdlp) use projection::projected_anchor;
+
 use std::collections::BTreeMap;
 
 use super::super::{Instant, simplex::Simplex};

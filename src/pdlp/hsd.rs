@@ -724,11 +724,13 @@ fn recession_proof(
     let anchored = certificate::is_feasible(problem, &feasible);
     let active = movable_columns(problem);
 
-    // Even with few fixed columns, a wide cone can have a small
-    // simplex basis for the unanchored search.
+    // A wide cone can have a small simplex basis. On a tall model
+    // with mostly free variables, projection may recover the anchor.
     if active.is_empty()
         || (active.len() > problem.num_vars() / 2
-            && (anchored || problem.num_rows() > active.len() / 2))
+            && (anchored
+                || (problem.num_rows() > active.len() / 2
+                    && (problem.num_rows() < 1024 || !mostly_free(problem)))))
         || !active
             .iter()
             .any(|&j| recession(-sign * costs[j], vars.lower()[j], vars.upper()[j]) != 0.)
@@ -1201,6 +1203,23 @@ fn recover_anchor(
     // the original model. Limit this extra work to half the total budget.
     budget.iteration_limit = (settings.iteration_limit / 2).min(spent.0.saturating_add(32_768));
     budget.time_limit = settings.time_limit.map(|t| t / 2);
+
+    if spent.0 >= budget.iteration_limit || budget.expired(start) {
+        return None;
+    }
+
+    if problem.num_rows() >= 1024
+        && mostly_free(problem)
+        && let Some(proof) = certificate::integer::projected_anchor(
+            problem,
+            &direction,
+            &budget,
+            start,
+            &mut spent.0,
+        )
+    {
+        return Some(proof);
+    }
 
     if spent.0 >= budget.iteration_limit || budget.expired(start) {
         return None;
