@@ -281,6 +281,9 @@ bounds have no Lean optimality proof.
   [Tighter generator limits](benchmarks/hillclimb.md#tightening-the-limit-for-each-generator)
   cut the gap on `50_0_4_w` from 0.02149% to 0.01199%.
   Five other timed bounds weakened. Seven gaps remain open.
+  [Repairing uncovered hours](benchmarks/hillclimb.md#repairing-loads-outside-the-projected-hours)
+  reduced the median gap to 0.00289%. Two schedules cost less in all
+  five original pairs. On three permutations all 30 costs tied.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

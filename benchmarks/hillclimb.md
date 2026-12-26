@@ -2425,3 +2425,42 @@ mise exec -- uv run --no-project scripts/replay_infeas.py \
 mise exec -- uv run --no-project scripts/replay_hsd_controls.py \
   "$quarter" "$polish" --panel prices --rounds 1 --tolerance 1e-4
 ```
+
+## Repairing loads outside the projected hours
+
+A schedule that supplies all selected peaks can fall short in other
+hours. When that happens, try replacing each generator's operating
+periods once and then allow up to four exchanges of two generators.
+Keep the original dispatch, objective and feasibility checks. The
+proposal consumes the same work budget as the other trial schedules.
+
+In [five alternating rounds](results/climb/commitment-mend.tsv)
+at one second, each round saved 913.79 on `100_0_3_w` and 1,410.93
+on `100_0_4_w`. The 40 other costs held. Six bounds rose, 35 held
+and nine fell by up to 7.20. The median of ten per-model median
+gaps fell from 42.60 to 28.90 ppm. The median reduction in total
+open cost was 2,524.27 per round (2,514.45–2,548.30).
+[Exact decimal reconstruction](#exact-feasible-points-below-the-reference)
+retained every switch on the two improved schedules.
+
+On just those two models at 35,000 nodes with a five-second limit,
+all 20 calls reached the node cap. In each of five pairs the combined
+open cost fell from 4,193.86 to 1,863.29. The costs improved by
+the same amounts as above and no lower bound fell. Total instructions
+fell by a paired median 4.61%. Median summed solve time fell from
+1.224 s (1.221–1.230) to 1.144 s (1.142–1.158), a median paired
+reduction of 6.35%.
+
+The cost gains did **not** repeat on the three column permutations.
+All 30 costs tied. Three lower bounds rose and five fell by up to
+10.56. At 50 ms one cost rose by 1,287.80 and another fell by the
+same amount on the same model. The two-node controls matched.
+All 380 calls returned feasible points on time. In the 50 original
+one-second runs per build, both closed 15 gaps and passed ten strict
+checks. Time limits fell from ten to five and node limits rose from
+25 to 30. Seven of the ten models still have open gaps.
+
+Repeat the [seven-hour commands](#seven-peak-hours-in-unit-commitment)
+with the dispatch code before and after `eb263df`. For the fixed
+node comparison pass only `--case 100_0_3_w --case 100_0_4_w`
+with `--node-limit 35000 --time-limit 5 --instructions`.
