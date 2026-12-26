@@ -317,6 +317,60 @@ impl Fleet {
         true
     }
 
+    fn exchange_pairs(
+        &self,
+        plans: &mut [Plan],
+        choices: &[Vec<u64>],
+        attempts: usize,
+        work: &mut Work<'_>,
+    ) {
+        for _ in 0..attempts {
+            if !work.take() || !self.exchange(plans, choices, work.stop, Exchange::Pair) {
+                break;
+            }
+        }
+    }
+
+    // A cover of the selected peaks can miss a load in another
+    // period. Give each unit one chance to repair the residual, then
+    // use the same pair exchanges as after a three-unit change. The
+    // result still needs dispatch and a check in the original model.
+    fn repair_proposal(
+        &self,
+        masks: &mut [u64],
+        order: &[usize],
+        penalty: f64,
+        choices: &[Vec<u64>],
+        work: &mut Work<'_>,
+    ) {
+        if !work.take() {
+            return;
+        }
+
+        let mut plans: Vec<_> = self
+            .units
+            .iter()
+            .zip(masks.iter())
+            .map(|(g, &m)| Plan::new(g, m))
+            .collect();
+
+        let mut supply: Vec<_> = (0..self.demand.len()).map(|_| None).collect();
+
+        for &i in order {
+            if (work.stop)() {
+                return;
+            }
+
+            self.replace(&mut plans, i, penalty, &mut supply);
+        }
+
+        self.exchange_pairs(&mut plans, choices, 4, work);
+
+        for (mask, plan) in masks.iter_mut().zip(plans) {
+            *mask = plan.mask;
+        }
+    }
+
     // Fix both neighboring outputs and clear a single period by bisection
     // on marginal cost. Every sweep preserves the ramp limits.
     fn balance(&self, plan: &[Plan], size: usize) -> Option<Vec<f64>> {
@@ -729,11 +783,8 @@ impl Fleet {
                     pool.push(z.mask);
                 }
             }
-            for _ in 0..12 {
-                if !work.take() || !self.exchange(&mut plan, &choices, work.stop, Exchange::Pair) {
-                    break;
-                }
-            }
+            self.exchange_pairs(&mut plan, &choices, 12, work);
+
             if (work.stop)() {
                 break;
             }
@@ -850,6 +901,10 @@ impl Fleet {
                 && proposal != masks
                 && bound.is_some_and(|b| value - b > tol * value.abs().max(1.))
             {
+                if !self.covers_loads(&proposal) {
+                    self.repair_proposal(&mut proposal, &order, scale * 1e4, &choices, work);
+                }
+
                 let previous = value;
                 refine(&proposal, &mut value, work);
 
@@ -874,13 +929,8 @@ impl Fleet {
                 {
                     break;
                 }
-                for _ in 0..4 {
-                    if !work.take()
-                        || !self.exchange(&mut plan, &choices, work.stop, Exchange::Pair)
-                    {
-                        break;
-                    }
-                }
+
+                self.exchange_pairs(&mut plan, &choices, 4, work);
 
                 let trial: Vec<_> = plan.iter().map(|z| z.mask).collect();
                 let previous = value;
@@ -1020,6 +1070,33 @@ fn transfer(
 mod tests {
     use super::super::generator;
     use super::{Fleet, Plan, Supply, TransferStarts, transfer};
+
+    #[test]
+    fn repair_supplies_loads_missing_from_a_seven_hour_cover() {
+        let fleet = Fleet {
+            units: vec![generator(9, false, 0)],
+            demand: vec![1.; 9],
+        };
+
+        // Two legal runs supply all seven selected loads. Only one
+        // continuous run can also serve the two unpriced middle hours.
+        let mut masks = [0b1_1110_0111];
+        assert!(!fleet.covers_loads(&masks));
+
+        let mut work = super::Work {
+            nodes: 0,
+            limit: 0,
+            stop: &|| false,
+        };
+
+        fleet.repair_proposal(&mut masks, &[0], 100., &[Vec::new()], &mut work);
+        assert_eq!(masks, [0b1_1110_0111]);
+
+        work.limit = 8;
+        fleet.repair_proposal(&mut masks, &[0], 100., &[Vec::new()], &mut work);
+        assert_eq!(masks, [0b1_1111_1111]);
+        assert!(fleet.covers_loads(&masks));
+    }
 
     #[test]
     fn paired_transfer_moves_tight_ramps_together() {
