@@ -98,7 +98,7 @@ impl Balance {
 
         // A higher price helps bound the cost of a shortage and a lower
         // price helps with excess supply. Try both at three scales.
-        let scale = fleet.marginal();
+        let scale = 0.75 * fleet.marginal();
         let steps = [-0.1, -0.025, -0.005, 0.005, 0.025, 0.1].map(|d| d * scale);
         let mut base: Vec<_> = fleet
             .demand

@@ -1306,10 +1306,15 @@ mod tests {
             demand: vec![2.5],
         };
 
-        // At price three the unit would supply three, leaving
-        // a bound of 5.5. Lowering the price to 2.5 matches the
-        // required output and recovers the exact quadratic cost.
-        for (complete, cost) in [(false, 5.5), (true, 5.625)] {
+        // A price of 2.5 matches the load and recovers the exact
+        // cost of 5.625. The largest adjustment of 0.375 reaches it
+        // from 2.875 and still improves the bound from price three.
+        for (price, complete, cost) in [
+            (3., false, 5.5),
+            (3., true, 5.6171875),
+            (2.875, false, 5.5546875),
+            (2.875, true, 5.625),
+        ] {
             let mut work = Work {
                 nodes: 0,
                 limit: 1,
@@ -1321,7 +1326,7 @@ mod tests {
                 if complete { Some(&mut stop) } else { None };
 
             let lower = fleet
-                .cover_hours(&[3.], &[], 10., &mut work, visit)
+                .cover_hours(&[price], &[], 10., &mut work, visit)
                 .unwrap();
             assert!(lower <= cost && cost - lower < 1e-10);
             assert_eq!(work.nodes, 1);
