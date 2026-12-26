@@ -522,6 +522,8 @@ pub fn solve_misocp(
     };
 
     let tol = settings.tolerance;
+    let polish_tol = (tol / 8.).max(f64::EPSILON).min(tol);
+    let mut polishing = false;
     let sign = p.sense().sign();
 
     if (settings.device != Device::Cpu || settings.precision != Precision::F64)
@@ -563,6 +565,7 @@ pub fn solve_misocp(
 
         let model = master.problem(p)?;
         let options = Settings {
+            tolerance: if polishing { polish_tol } else { tol },
             device: Device::Cpu,
             precision: Precision::F64,
             time_limit: remaining(r.incumbent.is_some()),
@@ -573,6 +576,13 @@ pub fn solve_misocp(
         r.nodes += result.nodes.max(1);
         r.iterations += result.iterations;
         r.status = result.status;
+
+        if polishing && result.status != Optimal {
+            if result.status == Infeasible {
+                r.status = NumericalError;
+            }
+            break;
+        }
 
         if let Some(bound) = result.best_bound.filter(|v| v.is_finite())
             && r.best_bound.is_none_or(|old| sign * (bound - old) > 0.)
@@ -588,7 +598,7 @@ pub fn solve_misocp(
             break;
         };
         point.x.truncate(p.num_vars());
-        let Some(excess) = master.separate(p, &point.x, tol) else {
+        let Some(excess) = master.separate(p, &point.x, polish_tol) else {
             r.status = NumericalError;
             break;
         };
@@ -599,11 +609,20 @@ pub fn solve_misocp(
             if let Some(mut checked) = candidate(p, point.x, integers, tol) {
                 checked.violation = checked.violation.max(excess);
 
-                if r.incumbent
-                    .as_ref()
-                    .is_none_or(|old| sign * (checked.objective - old.objective) < 0.)
-                {
+                // A near-boundary cone residual can move the cost by more
+                // than the requested gap. Keep the checked point while
+                // trying one tighter master with its new supporting cuts.
+                if r.incumbent.as_ref().is_none_or(|old| {
+                    sign * (checked.objective - old.objective) < 0.
+                        || (polishing && checked.violation < old.violation)
+                }) {
                     r.incumbent = Some(checked);
+
+                    if !polishing && r.status == Optimal && added > 0 && stop(&r).is_none() {
+                        polishing = true;
+                        report(&r);
+                        continue;
+                    }
                 }
             } else {
                 r.status = NumericalError;
@@ -612,7 +631,7 @@ pub fn solve_misocp(
             break;
         }
 
-        if r.status != Optimal {
+        if r.status != Optimal || polishing {
             break;
         }
         r.status = NumericalError;

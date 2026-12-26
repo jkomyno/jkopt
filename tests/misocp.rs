@@ -199,6 +199,45 @@ fn shared_limits_never_publish_the_box_relaxation() {
 }
 
 #[test]
+fn tightening_a_nearly_tangent_cut_preserves_the_checked_budgeted_point() {
+    // At x = 1 the cone excess fits 1e-9 but the objective misses
+    // 100*sqrt(1 - v²) - 99 by more than 6e-8.
+    let v = 3.5e-5_f64;
+    let p = Problem::maximize(
+        vec![100., 0.],
+        Csr::from_triplets(3, 2, [(1, 0, 1.)]).unwrap(),
+        Bounds::free(3),
+        Bounds::new(vec![0.; 2], vec![2., 1.]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-99.)
+    .unwrap()
+    .with_cones(vec![SecondOrderCone::new(0, vec![1., 0., v]).unwrap()])
+    .unwrap();
+
+    let optimum = 100. * (1. - v * v).sqrt() - 99.;
+
+    for steps in [4, 100] {
+        let options = Settings {
+            iteration_limit: steps,
+            tolerance: 1e-9,
+            ..settings()
+        };
+        let r = solve_misocp(&p, &[1], options, 2, MisocpMethod::OuterApproximation).unwrap();
+
+        assert!(r.nodes <= 2 && r.iterations <= steps);
+        let point = r.incumbent.as_ref().unwrap();
+        assert!(point.violation <= 1e-9);
+        assert!(r.best_bound.unwrap() >= point.objective - 1e-12);
+
+        if steps == 100 {
+            assert_eq!(r.status, MilpStatus::Optimal, "{r:?}");
+            assert!((point.objective - optimum).abs() <= 1e-9, "{r:?}");
+        }
+    }
+}
+
+#[test]
 fn validates_inputs_and_device() {
     assert!(matches!(
         solve_misocp(&disk(), &[2], settings(), 10, METHODS[0]),

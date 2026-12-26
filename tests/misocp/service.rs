@@ -158,6 +158,70 @@ fn non_dominant_service_tiers_match_every_assignment_and_rate() {
 }
 
 #[test]
+fn tiered_service_matches_enumeration_with_outer_approximation() {
+    for fast_fee in [60., 100.] {
+        let offers = [(0.8, 0.2), (1.6, fast_fee)];
+        let tiers: [&[(f64, f64)]; 2] = [&offers, &[(1.2, 120.)]];
+        let optimum = enumerate(&[0.4], tiers);
+
+        for strong in [false, true] {
+            let p = tiered_service(strong, 1., &[0.4], tiers);
+
+            for (p, ids) in column_layouts(p, 0..5) {
+                for method in [MisocpMethod::Auto, MisocpMethod::OuterApproximation] {
+                    let options = Settings {
+                        tolerance: 1e-9,
+                        iteration_limit: 10_000,
+                        ..settings()
+                    };
+                    let r = solve_misocp(&p, &ids, options, 10_000, method).unwrap();
+                    check_optimum(&p, &ids, &r, optimum);
+                    assert_eq!(r.cuts > 0, method == MisocpMethod::OuterApproximation);
+                    let pt = r.incumbent.unwrap();
+                    assert!(pt.violation <= 1e-9);
+                    assert!(
+                        (pt.objective - r.best_bound.unwrap()).abs() <= 1e-9 * pt.objective.abs()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_service_tail_uses_outer_approximation_for_both_methods() {
+    for (load, fee, scale) in [
+        (0.15, 5., 0.9),
+        (0.24, 10., 0.2),
+        (0.4, 100., 0.5),
+        (0.4, 60., 0.75),
+        (0.44, 80., 0.625),
+        (0.45, 50., 0.99),
+        (0.6, 40., 0.875),
+        (0.66, 65., 0.9375),
+    ] {
+        let offers = [(0.8, 0.2), (1.6, fee)];
+        let tiers: [&[(f64, f64)]; 2] = [&offers, &[(1.2, 120.)]];
+        // For each tier solve (1+t)(t-u) = (scale*t)² for t >= 0.
+        let mut optimum = f64::INFINITY;
+
+        for (site, choices) in tiers.into_iter().enumerate() {
+            for &(rate, price) in choices {
+                let u = load / rate;
+                let root = ((1. - u).powi(2) + 4. * (1. - scale * scale) * u).sqrt();
+                let delay = 2. * u / (1. - u + root);
+                optimum = optimum.min(COSTS[0][site] - 3. + price + 100. * delay);
+            }
+        }
+
+        for strong in [false, true] {
+            let p = tiered_service(strong, scale, &[load], tiers);
+            super::check_outer_approximation(p, 0..5, optimum);
+        }
+    }
+}
+
+#[test]
 fn service_assignment_matches_every_partition() {
     for rates in [RATES, [3., 1.8], [5., 4.], [1.5, 6.]] {
         for fee in [0., 0.5, 60., 250.] {
