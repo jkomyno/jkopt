@@ -10,6 +10,7 @@ use super::super::{
     },
     kkt,
 };
+use super::interior::sparse::Pattern;
 use super::{
     Factorization, Instant, MAX_REFINEMENT_VALUES, Problem, Settings, SparseColMat, Upper,
 };
@@ -30,7 +31,8 @@ struct Model {
     axes: Vec<Axis>,
     blocks: Vec<Block>,
     scales: Vec<f64>,
-    cone_len: usize,
+    // The nonnegative orthant follows the Lorentz cones and precedes equalities.
+    linear: core::ops::Range<usize>,
 }
 
 impl Model {
@@ -71,6 +73,7 @@ impl Model {
             });
         }
 
+        let linear_start = axes.len();
         let mut equalities = Vec::new();
 
         for (base, bounds) in [(0, p.row_bounds()), (m, p.var_bounds())] {
@@ -87,21 +90,16 @@ impl Model {
                 }
                 for (weight, offset) in [(1., -lo), (-1., hi)] {
                     if offset.is_finite() {
-                        let j = axes.len();
                         axes.push(Axis {
                             source,
                             weight,
                             offset,
                         });
-                        blocks.push(Block {
-                            cols: j..j + 1,
-                            eta: 1.,
-                        });
                     }
                 }
             }
         }
-        let cone_len = axes.len();
+        let linear = linear_start..axes.len();
         axes.extend(equalities);
         let mut upper = Upper::<u32>::new(n + axes.len(), entries);
 
@@ -118,7 +116,7 @@ impl Model {
         for end in blocks
             .iter()
             .map(|b| b.cols.end)
-            .chain(cone_len + 1..=axes.len())
+            .chain(linear_start + 1..=axes.len())
         {
             let mut norm = 0_f64;
 
@@ -182,7 +180,7 @@ impl Model {
                 axes,
                 blocks,
                 scales,
-                cone_len,
+                linear,
             },
             upper.finish(),
         ))
@@ -207,6 +205,7 @@ struct Newton {
     matrix: SparseColMat<u32, f64>,
     signs: Vec<i8>,
     factor: Factorization<u32>,
+    pattern: Option<Pattern>,
     ridge: f64,
 }
 
@@ -219,6 +218,9 @@ impl Newton {
         &mut self,
         model: &Model,
         w: &[f64],
+        z: &[f64],
+        y: &[f64],
+        scratch: &mut [f64],
         charge: &mut impl FnMut() -> Option<()>,
     ) -> Option<()> {
         let n = model.scales.len();
@@ -239,15 +241,20 @@ impl Newton {
             }
         }
 
+        for i in model.linear.clone() {
+            if z[i] <= 0. || y[i] <= 0. {
+                return None;
+            }
+
+            let diag = self.matrix.col_range(n + i).end - 1;
+            self.matrix.val_mut()[diag] = z[i] / y[i] + self.ridge;
+        }
+
         if self.matrix.val().iter().any(|v| !v.is_finite()) {
             return None;
         }
 
-        while self
-            .factor
-            .refactor(&self.matrix, Some(&self.signs))
-            .is_err()
-        {
+        while self.refactor(scratch).is_none() {
             if self.ridge >= 1e-6 {
                 return None;
             }
@@ -263,6 +270,14 @@ impl Newton {
             self.ridge = next;
         }
         Some(())
+    }
+
+    fn refactor(&mut self, scratch: &mut [f64]) -> Option<()> {
+        if let Some(plan) = &mut self.pattern {
+            plan.factor_cones(&mut self.factor, &self.matrix, &self.signs, scratch)
+        } else {
+            self.factor.refactor(&self.matrix, Some(&self.signs)).ok()
+        }
     }
 
     fn solve(
@@ -337,14 +352,19 @@ pub(in crate::pdlp) fn solve(
 
     let n = p.num_vars();
     let m = model.axes.len();
-    let cone_len = model.cone_len;
+    let linear = model.linear.clone();
+    let cone_len = linear.end;
+    let block_count = (model.blocks.len() + linear.len()) as f64;
     let factor = Factorization::analyze(&matrix, MAX_REFINEMENT_VALUES).ok()?;
 
     let mut signs = vec![1; n + m];
     signs[..n].fill(-1);
+
+    let pattern = Pattern::for_cones(&factor, &matrix, n);
     let mut newton = Newton {
         matrix,
         factor,
+        pattern,
         signs,
         ridge: RIDGE,
     };
@@ -360,6 +380,9 @@ pub(in crate::pdlp) fn solve(
         y[b.cols.start] = 1.;
     }
 
+    z[linear.clone()].fill(1.);
+    y[linear.clone()].fill(1.);
+
     let mut residual = vec![0.; n + m];
 
     let mut step = vec![0.; n + m];
@@ -368,11 +391,11 @@ pub(in crate::pdlp) fn solve(
 
     let mut ds = vec![0.; cone_len];
 
-    let mut w = vec![0.; cone_len];
+    let mut w = vec![0.; linear.start];
 
-    let mut v = vec![0.; cone_len];
+    let mut v = vec![0.; linear.start];
 
-    let mut rhs = vec![0.; cone_len];
+    let mut rhs = vec![0.; linear.start];
     let mut point = Point::zero(p);
     let mut products = kkt::Products::default();
     let mut finishing = false;
@@ -405,7 +428,7 @@ pub(in crate::pdlp) fn solve(
             return None;
         }
 
-        v.copy_from_slice(&y[..cone_len]);
+        v.copy_from_slice(&y[..linear.start]);
         transform(&model.blocks, &w, &mut v, false);
         residual[..n].copy_from_slice(&cost);
 
@@ -425,7 +448,8 @@ pub(in crate::pdlp) fn solve(
             }
             residual[n + i] = r;
         }
-        newton.update(&model, &w, &mut charge)?;
+
+        newton.update(&model, &w, &z, &y, &mut step, &mut charge)?;
 
         let mut mu = 0.;
 
@@ -448,6 +472,17 @@ pub(in crate::pdlp) fn solve(
             for (a, r) in step[n..].iter_mut().zip(&rhs) {
                 *a += r;
             }
+
+            // For a nonnegative coordinate W² = z / y. The scaled
+            // predictor products cancel in the corrector.
+            for i in linear.clone() {
+                step[n + i] -= z[i];
+
+                if correct {
+                    step[n + i] += (mu - dz[i] * ds[i]) / y[i];
+                }
+            }
+
             newton.solve(&mut step, settings.tolerance, &mut charge)?;
             ds.copy_from_slice(&step[n..n + cone_len]);
 
@@ -472,11 +507,20 @@ pub(in crate::pdlp) fn solve(
                 ad = b.limit(&y, &ds, ad);
             }
 
+            for i in linear.clone() {
+                if -ap * dz[i] >= z[i] && dz[i] < 0. {
+                    ap = ap.min(-z[i] / dz[i]);
+                }
+                if -ad * ds[i] >= y[i] && ds[i] < 0. {
+                    ad = ad.min(-y[i] / ds[i]);
+                }
+            }
+
             if !correct {
                 let affine: f64 = (0..cone_len)
                     .map(|i| (z[i] + ap * dz[i]) * (y[i] + ad * ds[i]))
                     .sum();
-                mu = (affine / gap).clamp(0., 1.).powi(3) * gap / model.blocks.len() as f64;
+                mu = (affine / gap).clamp(0., 1.).powi(3) * gap / block_count;
                 transform(&model.blocks, &w, &mut dz, true);
                 transform(&model.blocks, &w, &mut ds, false);
             } else {

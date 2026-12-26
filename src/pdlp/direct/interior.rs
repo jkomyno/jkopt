@@ -5,7 +5,7 @@ use faer::sparse::SparseColMat;
 mod normal;
 mod schur;
 mod separator;
-mod sparse;
+pub(super) mod sparse;
 
 use super::{Factorization, SymmetricOrdering, Upper};
 use crate::pdlp::Scaling;

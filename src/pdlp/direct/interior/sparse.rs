@@ -1,5 +1,5 @@
 //! Reuse the rows of a simplicial LDLᵀ factor during Newton steps.
-//! The ordering, elimination pattern and off-diagonal inputs never change.
+//! Only the diagonal and the cone scaling blocks change between steps.
 
 use super::super::{PIVOT_DELTA, PIVOT_EPSILON};
 use super::{Factorization, SparseColMat};
@@ -18,9 +18,10 @@ struct Row {
     diagonal: u32,
 }
 
-pub(super) struct Pattern {
+pub(in crate::pdlp::direct) struct Pattern {
     plan: Vec<Row>,
     entries: Vec<Entry>,
+    updates: Vec<(u32, u32)>,
 }
 
 impl Pattern {
@@ -28,6 +29,27 @@ impl Pattern {
         factor: &Factorization,
         matrix: &SparseColMat<usize, f64>,
         spare: usize,
+    ) -> Option<Self> {
+        if factor.values.len() > 262_144 {
+            return None;
+        }
+        Self::build(factor, matrix, spare, matrix.ncols())
+    }
+
+    pub(in crate::pdlp::direct) fn for_cones(
+        factor: &Factorization<u32>,
+        matrix: &SparseColMat<u32, f64>,
+        primal: usize,
+    ) -> Option<Self> {
+        let spare = super::super::MAX_REFINEMENT_VALUES.checked_sub(factor.values.len())?;
+        Self::build(factor, matrix, spare, primal)
+    }
+
+    fn build<I: faer::Index>(
+        factor: &Factorization<I>,
+        matrix: &SparseColMat<I, f64>,
+        spare: usize,
+        primal: usize,
     ) -> Option<Self> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
             return None;
@@ -39,7 +61,24 @@ impl Pattern {
         // Bound extra storage for the transpose. Dense fronts use faer.
         // Each off-diagonal entry costs two f64 slots and each row one.
         // The fill cap also bounds all factor offsets well below u32::MAX.
-        if fill > 262_144 || fill > 16 * n || spare < 2 * fill - n {
+        if fill > 16 * n || spare < 2 * fill - n {
+            return None;
+        }
+
+        // Every upper-triangular dual entry above the diagonal belongs
+        // to a cone scaling block. Each changing value needs two u32 slots.
+        let changes = if primal == n {
+            0
+        } else {
+            matrix
+                .row_idx()
+                .iter()
+                .filter(|&&i| i.zx() >= primal)
+                .count()
+                - (n - primal)
+        };
+
+        if changes > spare - (2 * fill - n) {
             return None;
         }
 
@@ -50,8 +89,8 @@ impl Pattern {
         let mut plan = vec![Row::default(); n];
 
         for j in 0..n {
-            for &r in &rows[ptr[j] + 1..ptr[j + 1]] {
-                plan[r].end += 1;
+            for &r in &rows[ptr[j].zx() + 1..ptr[j + 1].zx()] {
+                plan[r.zx()].end += 1;
             }
         }
 
@@ -68,8 +107,13 @@ impl Pattern {
         let mut entries = vec![Entry::default(); fill - n];
 
         for j in 0..n {
-            for (slot, &i) in rows.iter().enumerate().take(ptr[j + 1]).skip(ptr[j] + 1) {
-                let row = &mut plan[i];
+            for (slot, &i) in rows
+                .iter()
+                .enumerate()
+                .take(ptr[j + 1].zx())
+                .skip(ptr[j].zx() + 1)
+            {
+                let row = &mut plan[i.zx()];
                 entries[row.end as usize] = Entry {
                     column: j as u32,
                     slot: slot as u32,
@@ -81,12 +125,16 @@ impl Pattern {
         }
 
         // Assemble constant inputs in factor order. Fill entries start at zero.
+        let mut updates = Vec::with_capacity(changes);
+
         for (j, &b) in inverse.iter().enumerate() {
+            let b = b.zx();
             let column = matrix.col_range(j);
             plan[b].diagonal = u32::try_from(column.end - 1).ok()?;
 
             for k in column {
-                let a = inverse[matrix.row_idx()[k]];
+                let original = matrix.row_idx()[k].zx();
+                let a = inverse[original].zx();
 
                 if a != b {
                     // The larger of two distinct indices is at least one.
@@ -96,11 +144,19 @@ impl Pattern {
                         .binary_search_by_key(&(a.min(b) as u32), |e| e.column)
                         .ok()?;
                     row[pos].input += matrix.val()[k];
+
+                    if original >= primal {
+                        updates.push((plan[i - 1].end + pos as u32, k as u32));
+                    }
                 }
             }
         }
 
-        Some(Self { plan, entries })
+        Some(Self {
+            plan,
+            entries,
+            updates,
+        })
     }
 
     pub(super) fn factor(
@@ -108,6 +164,30 @@ impl Pattern {
         factor: &mut Factorization,
         matrix: &SparseColMat<usize, f64>,
         primal: usize,
+        x: &mut [f64],
+    ) -> Option<()> {
+        self.refactor(factor, matrix, |j| if j < primal { 1. } else { -1. }, x)
+    }
+
+    pub(in crate::pdlp::direct) fn factor_cones(
+        &mut self,
+        factor: &mut Factorization<u32>,
+        matrix: &SparseColMat<u32, f64>,
+        signs: &[i8],
+        x: &mut [f64],
+    ) -> Option<()> {
+        for &(dst, src) in &self.updates {
+            self.entries[dst as usize].input = matrix.val()[src as usize];
+        }
+
+        self.refactor(factor, matrix, |j| f64::from(signs[j]), x)
+    }
+
+    fn refactor<I: faer::Index>(
+        &self,
+        factor: &mut Factorization<I>,
+        matrix: &SparseColMat<I, f64>,
+        sign: impl Fn(usize) -> f64,
         x: &mut [f64],
     ) -> Option<()> {
         let SymbolicCholeskyRaw::Simplicial(l) = factor.symbolic.raw() else {
@@ -135,12 +215,12 @@ impl Pattern {
                 let j = e.column as usize;
                 let slot = e.slot as usize;
                 let weighted = x[j];
-                let coefficient = weighted * values[ptr[j]].recip();
+                let coefficient = weighted * values[ptr[j].zx()].recip();
 
-                let start = ptr[j] + 1;
+                let start = ptr[j].zx() + 1;
 
                 for (&row, &v) in rows[start..slot].iter().zip(&values[start..slot]) {
-                    x[row] -= v * weighted;
+                    x[row.zx()] -= v * weighted;
                 }
 
                 d -= coefficient * weighted;
@@ -151,8 +231,8 @@ impl Pattern {
             }
 
             // Same signed pivot policy as Factorization::refactor.
-            let sign = if original < primal { 1. } else { -1. };
-            values[ptr[i]] = if sign * d <= PIVOT_EPSILON {
+            let sign = sign(original.zx());
+            values[ptr[i].zx()] = if sign * d <= PIVOT_EPSILON {
                 sign * PIVOT_DELTA
             } else {
                 d
@@ -187,6 +267,64 @@ mod tests {
         for (i, v) in x.into_iter().enumerate() {
             let expected = if i < 16 { 1. } else { -1. };
             assert!((v - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn changing_cone_blocks_solve_the_original_signed_system() {
+        let mut upper = Upper::<u32>::new(6, 8);
+
+        for _ in 0..3 {
+            upper.diagonal(-0.25);
+        }
+        upper.push(0, 1.);
+        upper.diagonal(2.);
+        upper.push(1, -2.);
+        upper.push(3, 0.);
+        upper.diagonal(3.);
+        upper.push(0, 0.5);
+        upper.push(2, 1.);
+        upper.push(3, 0.);
+        upper.push(4, 0.);
+        upper.diagonal(1.);
+
+        let mut a = upper.finish();
+        let mut factor = Factorization::analyze(&a, usize::MAX).unwrap();
+        let mut plan = Pattern::for_cones(&factor, &a, 3).unwrap();
+        let signs = [-1, -1, -1, 1, 1, 1];
+        let expected = [1., -2., 3., 1., 0.25, -0.5];
+
+        for shift in [0., 0.5, -0.75, 0.] {
+            let b = a.col_range(4).end;
+            let c = a.col_range(5).end;
+            a.val_mut()[b - 2] = shift;
+            a.val_mut()[c - 3] = shift * 0.5;
+            a.val_mut()[c - 2] = -shift;
+            a.val_mut()[c - 1] = 1. + shift * shift;
+
+            let mut rhs = [0.; 6];
+
+            for j in 0..6 {
+                for k in a.col_range(j) {
+                    let i = a.row_idx()[k] as usize;
+                    rhs[i] += a.val()[k] * expected[j];
+
+                    if i != j {
+                        rhs[j] += a.val()[k] * expected[i];
+                    }
+                }
+            }
+
+            plan.factor_cones(&mut factor, &a, &signs, &mut [f64::NAN; 6])
+                .unwrap();
+            factor.solve_in_place(&mut rhs);
+
+            for (x, y) in rhs.into_iter().zip(expected) {
+                assert!(
+                    (x - y).abs() < 1e-12,
+                    "shift {shift}, got {x}, expected {y}"
+                );
+            }
         }
     }
 
