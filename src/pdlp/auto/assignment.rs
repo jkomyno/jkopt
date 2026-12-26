@@ -90,6 +90,7 @@ pub(super) fn graph(p: &Problem) -> Option<Graph> {
                 break;
             }
         }
+
         let (j, r, s) = supply?;
 
         if s == 0.

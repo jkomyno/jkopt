@@ -40,6 +40,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
             }
             moves.push(direction(&basis[k]));
         }
+
         let mut rank = (0..n + rows.len()).collect::<Vec<_>>();
         rank.sort_by_key(|&k| {
             if k < n {
@@ -56,6 +57,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
             if done == n || stop() || moves.len() >= 1024 {
                 break;
             }
+
             let Some(k) = (done..n)
                 .filter(|&j| basis[j][col] != 0)
                 .min_by_key(|&j| basis[j].iter().filter(|&&a| a != 0).count())
@@ -67,6 +69,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
             let Some((pivot, tail)) = rest.split_first_mut() else {
                 break;
             };
+
             done += 1;
 
             for d in prefix.iter_mut().chain(tail) {
@@ -82,6 +85,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
                 moves.push(direction(d));
             }
         }
+
         moves
     }
 
@@ -108,6 +112,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
             return false;
         }
         let directions = self.directions(rows, stop);
+
         let mut delta = vec![0; rows.len()];
         let mut support = Vec::new();
         let mut proposal = Vec::new();
@@ -134,11 +139,13 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
                     if stop() {
                         return moved;
                     }
+
                     let Some(left) = budget.checked_sub(work) else {
                         return moved;
                     };
                     budget = left;
                     let mut cost = 0;
+
                     proposal.clear();
 
                     for &(j, v) in direction {
@@ -163,6 +170,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
                             delta[i] += a * d;
                         }
                     }
+
                     let mut excess = -error;
 
                     for &i in &support {
@@ -172,6 +180,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
                         if excess > score.0 {
                             continue 'step;
                         }
+
                         cost += rows[i].cost * (s - current[i].2);
                     }
 
@@ -185,6 +194,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
             if score == (0, 0) {
                 break;
             }
+
             moved = true;
 
             for &(j, d) in &best {
@@ -195,6 +205,7 @@ impl<F: Fn(usize) -> i64> Grid<'_, F> {
                 }
             }
         }
+
         moved
     }
 }
@@ -214,6 +225,7 @@ mod tests {
             price: |_| 1,
             bounds: &bounds,
         };
+
         let row = |residual, count| Row {
             residual,
             period: 5,

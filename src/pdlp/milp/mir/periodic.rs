@@ -20,6 +20,7 @@ impl Equation {
         if js.len() > WIDTH || !small(b) || b != p.row_bounds().upper()[i] {
             return None;
         }
+
         let mut terms = Vec::new();
         let mut divisor = 0;
 
@@ -81,9 +82,11 @@ impl Equation {
                 merged.push((j, a));
             }
         }
+
         if merged.len() > WIDTH || merged.iter().any(|&(_, a)| a.abs() > 2) {
             return false;
         }
+
         merged.sort_unstable_by_key(|&(j, _)| j);
         std::mem::swap(&mut self.terms, merged);
         self.rhs = (self.rhs + factor * pivot.rhs).rem_euclid(period);
@@ -101,6 +104,7 @@ impl Equation {
         if self.terms.is_empty() || residual.min(d - residual) < 1e-6 {
             return;
         }
+
         let vars = p.var_bounds();
 
         // The fractional count and the current position only choose
@@ -202,6 +206,7 @@ pub(super) fn candidates(
             if period == 1 {
                 return cuts;
             }
+
             equations.push(eq);
         }
     }
@@ -209,15 +214,18 @@ pub(super) fn candidates(
     if period == 0 {
         return cuts;
     }
+
     let mut columns = Vec::new();
 
     for eq in &equations {
         if stop() || cuts.len() >= CANDIDATES {
             return cuts;
         }
+
         columns.extend(eq.terms.iter().map(|&(j, _)| j));
         eq.separate(p, x, period, &mut cuts);
     }
+
     columns.sort_unstable();
     columns.dedup();
 
@@ -248,7 +256,6 @@ pub(super) fn candidates(
             .filter(|(_, eq)| eq.coefficient(j).abs() == 1)
             .min_by_key(|(_, eq)| eq.terms.len())
             .map(|(i, _)| i);
-
         let Some(k) = k else { continue };
         equations.swap(done, k);
         let (prefix, rest) = equations.split_at_mut(done);
@@ -262,6 +269,7 @@ pub(super) fn candidates(
             if cuts.len() >= CANDIDATES {
                 return cuts;
             }
+
             let factor = direction * eq.coefficient(j);
 
             if factor != 0 && eq.eliminate(pivot, factor, period, &mut dense, &mut merged) {
@@ -269,6 +277,7 @@ pub(super) fn candidates(
             }
         }
     }
+
     cuts
 }
 
@@ -323,6 +332,7 @@ mod tests {
                     .unwrap(),
                 )
                 .unwrap();
+
                 let mut count = 0;
 
                 for u in [-2., d - 3.] {
@@ -347,6 +357,7 @@ mod tests {
                                     (y - first + 1.) / d,
                                     (2. - sign * y - second) / d,
                                 ];
+
                                 let val = js
                                     .iter()
                                     .zip(&vs)

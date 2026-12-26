@@ -2592,6 +2592,7 @@ mod tests {
             Bounds::new(lo, hi).unwrap(),
         )
         .unwrap();
+
         let settings = Settings {
             iteration_limit: 2 * CHECK_EVERY,
             ..Settings::default()

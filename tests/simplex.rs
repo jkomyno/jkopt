@@ -806,6 +806,7 @@ fn assignment_cost_updates_and_bound_changes_match_fresh_solves() {
                 .set_var_bounds(Bounds::new(vec![0.; 16], vec![0.5; 16]).unwrap())
                 .unwrap();
         }
+
         let result = solver.solve();
         let fresh = Solver::new_auto(solver.problem(), settings())
             .unwrap()

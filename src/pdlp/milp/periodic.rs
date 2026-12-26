@@ -254,6 +254,7 @@ pub(super) fn trial(
     {
         return Some(point);
     }
+
     seed
 }
 
@@ -348,6 +349,7 @@ mod tests {
             )
             .unwrap()
         };
+
         let mut reported = false;
         let point = trial(&model(2.), &[3], 0., || false, || reported = true).unwrap();
         assert!(reported);
