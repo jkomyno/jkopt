@@ -45,14 +45,37 @@ one thread and a zero relative MIP gap.
 
 ## Path solver limits
 
-For minimization, the solver recognizes up to 4,096 periods in total
+For direct balances in minimization, the solver recognizes up to 4,096 periods
 across independent paths. Each period has one binary setup variable, one
 production variable and, except at the end, one inventory carry. The only
 rows are balance and a production upper bound controlled by setup.
 All variables start at zero lower bounds. Demands, capacities, costs and
 finite upper bounds must be nonnegative integers at most 65,535.
-Inventory capacity is at most 127. A conservative sum of maximum costs,
-excluding the constant objective offset, must be below one billion.
+A conservative sum of maximum costs, excluding the constant objective
+offset, must be below one billion.
+
+Native GPU paths allow inventory up to 127. The CPU allows at most
+4,194,304 cells in the table of periods by inventory levels. Its width
+is the largest carry capacity plus one. Above 128 levels, for demand `d`
+and ending stock `t`, a positive order needs previous stock `s` in
+`[d+t−capacity, d+t)`. A moving minimum of previous cost minus unit
+price times `s` finds the cheapest positive order. The alternative
+`s = d+t` avoids the setup charge. Advancing the window visits each
+stock at most once per period in each direction.
+
+The CPU also recognizes a single path of 2 to 1,024 periods with
+cumulative balances. Each equality sums a growing prefix of production
+and subtracts a distinct nonnegative ending inventory. Consecutive
+prefixes add exactly one period. Cumulative demand must never decrease
+or exceed 65,535. The model may state redundant nonnegative inventory
+bounds and include up to 16 unrestricted-above cost totals, each
+defined as a nonnegative integer sum, with no cyclic definitions and
+positive effective prices. The solver expands their prices before the
+search and recomputes their values for the original feasibility check.
+Terminal surplus can be removed from the last positive production,
+repeating if needed, without increasing any charge. The
+[public schedule and independent bound](hillclimb.md#independent-bound-on-300-periods)
+use this form.
 
 The CPU falls back to branch and bound for unsupported structures.
 Explicit GPU requests on unsupported structures return an error. A path

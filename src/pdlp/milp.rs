@@ -668,10 +668,12 @@ impl<'a> Instance<'a> {
 /// by enumerating local plans before branch and bound. Native Wgpu and
 /// CUDA devices support only fixed-charge paths, using exact u32
 /// dynamic programming and a host feasibility check.
-/// Each path links balanced periods by inventory with at most 128 levels.
-/// Production requires a binary switch. Bounds, demands and costs must
-/// be small nonnegative integers. See the production planning example
-/// in the benchmark suite for the complete form.
+/// Each period links production to a binary switch and carries inventory
+/// to the next period. Native GPU paths allow at most 128 inventory levels.
+/// CPU paths can use up to 4,194,304 period and inventory combinations
+/// and can also recover a single path from cumulative production balances.
+/// Demands, capacities and prices must be small nonnegative integers.
+/// The production planning benchmark describes both forms.
 ///
 /// Pass the zero-based indices from [`crate::MpsModel::integer_columns`].
 /// Repeated indices count once, in order of first occurrence.
