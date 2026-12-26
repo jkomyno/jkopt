@@ -106,7 +106,49 @@ struct Interval {
     bounds: Vec<(f64, f64)>,
 }
 
+// Consecutive on periods form one run, including a possible initial
+// run. The detector limits the horizon to fewer than 64 periods.
+fn on_runs(mut mask: u64) -> impl Iterator<Item = std::ops::Range<usize>> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+
+        let start = mask.trailing_zeros() as usize;
+        let end = start + (mask >> start).trailing_ones() as usize;
+        mask &= !((1 << end) - 1);
+
+        Some(start..end)
+    })
+}
+
 impl Fleet {
+    // The projected cover can miss a shortage outside its selected
+    // peaks. Reject a complete commitment only when an hourly load lies
+    // strictly outside the sum of the outward-rounded output ranges.
+    pub(in super::super) fn covers_loads(&self, masks: &[u64]) -> bool {
+        let mut totals = vec![(0., 0.); self.demand.len()];
+
+        for (g, &mask) in self.units.iter().zip(masks) {
+            for run in on_runs(mask) {
+                let initial = run.start == 0 && g.initial;
+
+                for t in run.clone() {
+                    let lo = (g.low + g.minimum(t)).next_down();
+                    let hi = g.run_capacity(run.start, run.end, initial, t);
+
+                    totals[t].0 = (totals[t].0 + lo).next_down();
+                    totals[t].1 = (totals[t].1 + hi).next_up();
+                }
+            }
+        }
+
+        totals
+            .iter()
+            .zip(&self.demand)
+            .all(|(&(lo, hi), &d)| lo <= d && d <= hi)
+    }
+
     // The lower bound applies only to these particular on/off masks.
     // Keep the corresponding response for the caller's primal repair.
     pub(in super::super) fn fixed_prices(
@@ -122,29 +164,19 @@ impl Fleet {
         let mut fees = 0.;
 
         for (unit, (g, &mask)) in self.units.iter().zip(masks).enumerate() {
-            let mut t = 0;
-
-            while t < h {
-                if mask & (1 << t) == 0 {
-                    t += 1;
-                    continue;
-                }
-
-                let start = t;
+            for run in on_runs(mask) {
+                let start = run.start;
+                let end = run.end;
                 let initial = start == 0 && g.initial;
-
-                while t < h && mask & (1 << t) != 0 {
-                    t += 1;
-                }
 
                 if !initial {
                     fees = (fees + g.fee).next_down();
                 }
 
-                let bounds = (start..t)
+                let bounds = run
                     .map(|hour| {
                         let lo = g.minimum(hour);
-                        let hi = g.run_limit(start, t, initial, hour);
+                        let hi = g.run_limit(start, end, initial, hour);
                         (lo <= hi).then_some((lo, hi))
                     })
                     .collect::<Option<_>>()?;
@@ -219,6 +251,31 @@ impl Fleet {
 mod tests {
     use super::super::super::generator;
     use super::{Fleet, Work};
+
+    #[test]
+    fn complete_commitment_checks_loads_between_peaks() {
+        let mut fleet = Fleet {
+            units: vec![generator(8, true, 0), generator(8, false, 0)],
+            demand: vec![2., 3., 4., 4., 4., 5., 6., 6.],
+        };
+
+        // The second unit shuts down after hour 2 and restarts at 5.
+        // The first unit must still supply at least two at hour 0.
+        let masks = [0xff, 0b1110_0110];
+
+        assert!(fleet.covers_loads(&masks));
+        fleet.demand[0] = 1.5;
+        assert!(!fleet.covers_loads(&masks));
+        fleet.demand[0] = 2.;
+
+        // The restart supplies exactly one, so the two units at
+        // maximum give six. Retain equality at the boundary.
+        fleet.demand[5] = 6.;
+        assert!(fleet.covers_loads(&masks));
+        fleet.demand[5] = 6.1;
+        assert!(!fleet.covers_loads(&masks));
+        assert!(fleet.covers_loads(&[0xff, 0xfe]));
+    }
 
     #[test]
     fn shifted_peak_moves_both_adjacent_ramps() {

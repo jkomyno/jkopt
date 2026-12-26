@@ -434,8 +434,12 @@ impl Fleet {
         size: usize,
         work: &mut Work<'_>,
     ) -> Option<(f64, Option<Vec<f64>>)> {
-        if work.nodes >= work.limit || (work.stop)() {
+        if !work.take() {
             return None;
+        }
+
+        if !self.covers_loads(masks) {
+            return Some((target, None));
         }
 
         let plans: Vec<_> = self
