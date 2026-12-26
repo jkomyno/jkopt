@@ -70,3 +70,54 @@ Omit `--cost-file` for planted objectives. The file records the integer
 scale, reference sum and row-major matrix, one record per objective.
 The three-second limit applies per call. Swap build order on each
 round, size and cost distribution.
+
+## GPU buffer and pipeline reuse
+
+[Instrumented WGPU runs](results/climb/assignment-buffers.tsv)
+tracked host requests on changing costs without cone constraints.
+On both 64 and 128 workers, 16 cold calls created 16 engines and
+uploaded the sparse matrix buffers 96 times in total. A 16-call
+session created one engine and uploaded six buffers. Every process
+recorded the expected 17 engine drops. At 128 workers the session
+requested 590,856 bytes of matrix data and 467,016 bytes of working
+buffers. The corresponding cold totals were 9,453,696 and 7,472,256.
+The counts measure buffer requests. The driver can reuse allocations.
+
+The first primal step starts with zero corrections. A dedicated
+kernel can initialize them without sending two extra zero arrays
+from the host. The 128-worker session recentered 230 times. That
+took 920 writes and 61,235,200 bytes before the change, then 460
+writes and 45,926,400 bytes. The two builds agreed on status,
+iterations, violation and objective error on all 64 pairs. All 128
+calls passed. CUDA grid exchanges still initialize both vectors
+explicitly because they enter the primal step separately.
+
+A [separate compilation trace](results/climb/assignment-pipelines.tsv)
+on 64 workers recorded the same eight kernels with one and four
+pairs in a process. Adding `StartEpoch` made that nine in both runs.
+CubeCL WGPU 0.11.4 looks up the kernel identifier in its server's
+pipeline cache on launch. Cold solver instances shared this cache
+within a process. The count cannot measure driver compilation time
+or prove reuse across processes. None of the instrumented times enter
+the device comparison.
+
+### Repeating the buffer trace
+
+In a separate checkout apply the [instrumentation](results/climb/trace-assignment.patch)
+at `fb66829` and with the initial-step change from `3ba500b`.
+Rebuild the assignment harness with the matching test flags above
+and generate the 65,536-level costs at the chosen size. Collect
+the two streams separately. Use the same binary for every call
+in a process.
+
+```sh
+git apply "$instrumentation"
+"$binary" --size 64 --pairs 16 --updates --devices wgpu \
+  --tolerance 1e-4 --cost-file "$costs" > "$answers" 2> "$events"
+mise exec -- python3 scripts/trace_assignment.py "$events" "$answers"
+mise exec -- python3 scripts/test_trace_assignment.py
+```
+
+With a fresh log path for each process, set `CUBECL_DEBUG_LOG`
+to its absolute path and repeat with one and four pairs, counting
+`START_KERNEL_COMPILATION` records and kernel names.

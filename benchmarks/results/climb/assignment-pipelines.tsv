@@ -1,0 +1,5 @@
+build	pairs	compilations	kernels
+pre	1	8	DualCandidate,DualFinish,DualStep,PrimalCandidate,PrimalFinish,PrimalStep,SumChunks,SumSquares
+pre	4	8	DualCandidate,DualFinish,DualStep,PrimalCandidate,PrimalFinish,PrimalStep,SumChunks,SumSquares
+post	1	9	DualCandidate,DualFinish,DualStep,PrimalCandidate,PrimalFinish,PrimalStep,StartEpoch,SumChunks,SumSquares
+post	4	9	DualCandidate,DualFinish,DualStep,PrimalCandidate,PrimalFinish,PrimalStep,StartEpoch,SumChunks,SumSquares
