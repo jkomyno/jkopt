@@ -94,6 +94,60 @@ pub(super) fn propagate(
     propagate_from(problem, problem.var_bounds(), center, expired)
 }
 
+// For a trial objective U, every point either costs at least U or lies
+// in this smaller box. The lesser of U and its checked price bound is
+// valid for the whole node, even when the LP estimate U is inaccurate.
+pub(super) fn sublevel_bound(
+    p: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    cutoff: f64,
+    expired: impl Fn() -> bool,
+) -> Option<f64> {
+    if !cutoff.is_finite() || expired() {
+        return None;
+    }
+    let sign = p.sense().sign();
+    // Bound the available increase above the cheapest box corner.
+    let mut slack = (cutoff - sign * p.offset()).next_up();
+
+    for (j, &c) in p.objective().iter().enumerate() {
+        if c != 0. {
+            let a = sign * c;
+            let x = if a > 0. {
+                vars.lower()[j]
+            } else {
+                vars.upper()[j]
+            };
+            slack = (-a).mul_add(x, slack).next_up();
+        }
+    }
+
+    if !(slack >= 0. && slack.is_finite()) {
+        return None;
+    }
+    let mut lo = vars.lower().to_vec();
+    let mut hi = vars.upper().to_vec();
+
+    for (j, &c) in p.objective().iter().enumerate() {
+        let a = sign * c;
+
+        if a > 0. {
+            hi[j] = hi[j].min((lo[j] + (slack / a).next_up()).next_up());
+        } else if a < 0. {
+            lo[j] = lo[j].max((hi[j] + (slack / a).next_down()).next_down());
+        }
+    }
+    let vars = Bounds::new(lo, hi).ok()?;
+    let vars = match propagate_from(p, &vars, None, expired) {
+        Reduction::Tightened(tighter) => tighter,
+        Reduction::Unchanged => vars,
+        Reduction::Conflict(_) => return None,
+    };
+
+    super::certificate::lower_bound(p, &vars, y).map(|bound| bound.min(cutoff))
+}
+
 fn propagate_from(
     problem: &Problem,
     vars: &Bounds,
@@ -323,6 +377,40 @@ pub(super) fn paired_box(p: &Problem, expired: impl Fn() -> bool) -> Option<Boun
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn a_bound_on_an_empty_sublevel_cannot_exclude_the_optimum() {
+        // Maximize x + 7 subject to -x ± (y + z) >= 2. At x = -2
+        // the objective is 5. Restricting to x >= -1 would let prices
+        // [1, 1] claim a false upper bound of 4 without the cutoff.
+        let p = Problem::maximize(
+            vec![1., 0., 0.],
+            Csr::from_triplets(
+                2,
+                3,
+                [
+                    (0, 0, -1.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 0, -1.),
+                    (1, 1, -1.),
+                    (1, 2, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_least(vec![2.; 2]).unwrap(),
+            Bounds::at_most(vec![0., f64::INFINITY, f64::INFINITY]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(7.)
+        .unwrap();
+        let bound =
+            |prices: &[f64], cutoff| sublevel_bound(&p, p.var_bounds(), prices, cutoff, || false);
+
+        assert_eq!(bound(&[1., 1.], -6.), Some(-6.));
+        assert_eq!(bound(&[0.5, 0.5], -4.), Some(-5.));
+        assert_eq!(bound(&[1., 0.], -4.), None);
+    }
 
     #[test]
     fn paired_box_replays_a_separation_only_on_the_original_sign_pattern() {

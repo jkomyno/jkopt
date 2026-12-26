@@ -2483,6 +2483,15 @@ fn search(
                                 None
                             }
                         })
+                        .or_else(|| {
+                            presolve::sublevel_bound(
+                                node,
+                                domain,
+                                &lp.y,
+                                sign * lp.objective,
+                                expired,
+                            )
+                        })
                     {
                         bound = bound.max(b);
                     }

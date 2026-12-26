@@ -586,6 +586,50 @@ fn free_integers_branch_to_the_enumerated_optimum() {
 }
 
 #[test]
+fn objective_sublevel_prices_a_free_continuous_column() {
+    // Adding b times the first row to the second eliminates t.
+    // Either binary choice costs at least one for z + w.
+    let a = 1.123456789;
+    let b = 0.890123456;
+    let p = Problem::minimize(
+        vec![1., 0., 1., 1.],
+        Csr::from_triplets(
+            3,
+            4,
+            [
+                (0, 0, a),
+                (0, 1, 1.),
+                (1, 0, 1.),
+                (1, 1, -b),
+                (2, 2, 2.),
+                (2, 3, 1.),
+            ],
+        )
+        .unwrap(),
+        Bounds::at_least(vec![1.; 3]).unwrap(),
+        Bounds::new(
+            vec![0., f64::NEG_INFINITY, 0., 0.],
+            vec![f64::INFINITY, f64::INFINITY, 1., 1.],
+        )
+        .unwrap(),
+    )
+    .unwrap()
+    .with_offset(-3.)
+    .unwrap();
+
+    let options = Settings {
+        tolerance: 1e-9,
+        ..Settings::default()
+    };
+    let solution = solve_milp(&p, &[2], options, 100).unwrap();
+    let optimum = -2. + (1. + b) / (1. + a * b);
+
+    assert_eq!(solution.status, MilpStatus::Optimal, "{solution:?}");
+    assert!(solution.best_bound.unwrap() <= optimum + 1e-12);
+    assert!((solution.incumbent.unwrap().objective - optimum).abs() < 1e-9);
+}
+
+#[test]
 fn prices_with_a_small_denominator_bound_free_columns() {
     // max 5y with x + y <= 6 and 2x - y >= -0.5 over free x and y. The
     // optimal row prices 10/3 and -5/3 have no f64 values that cancel
