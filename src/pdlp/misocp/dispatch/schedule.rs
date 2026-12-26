@@ -750,7 +750,7 @@ impl Fleet {
                 let target = (b.midpoint(value) - p.offset()).next_up();
 
                 if let Some(lower) =
-                    self.capacity_bound(&prices.center, startup_price, target, work)
+                    self.capacity_bound(&prices.center, startup_price, target, work, None)
                 {
                     bound = Some(b.max((lower + p.offset()).next_down()));
                 }
@@ -774,21 +774,44 @@ impl Fleet {
                 })
                 .collect();
 
-            // This lower bound is conditional on the incumbent masks.
-            // Only a checked feasible point can improve the global result.
-            let target = (value - p.offset()).next_up();
+            let mut refine = |masks: &[u64], value: &mut f64, work: &mut Work<'_>| {
+                let target = (*value - p.offset()).next_up();
+                let (lower, candidate) =
+                    self.clear_schedule(masks, prices.step, target, p.num_vars(), work)?;
 
-            if let Some((_, Some(candidate))) =
-                self.clear_schedule(&masks, prices.step, target, p.num_vars(), work)
-                && let Some(mut pt) = lift(p, ints, candidate, tol)
-            {
-                if let Some(improved) = polish(&pt.x, work)
-                    && improved.objective < pt.objective
-                {
-                    pt = improved;
+                if let Some(mut pt) = candidate.and_then(|x| lift(p, ints, x, tol)) {
+                    if let Some(improved) = polish(&pt.x, work)
+                        && improved.objective < pt.objective
+                    {
+                        pt = improved;
+                    }
+
+                    if pt.objective < *value {
+                        *value = pt.objective;
+                        point = Some(pt.x);
+                    }
                 }
-                if pt.objective < value {
-                    point = Some(pt.x);
+
+                Some(lower)
+            };
+
+            // The incumbent's own bound is conditional on its masks.
+            // A global bound must also account for every other schedule.
+            refine(&masks, &mut value, work);
+
+            if let Some(b) = bound
+                && value - b > tol * value.abs().max(1.)
+            {
+                let target = (value - p.offset()).next_up();
+
+                if let Some(lower) = self.capacity_bound(
+                    &prices.center,
+                    startup_price,
+                    target,
+                    work,
+                    Some(&mut |masks, work| refine(masks, &mut value, work)),
+                ) {
+                    bound = Some(b.max((lower + p.offset()).next_down()));
                 }
             }
         }

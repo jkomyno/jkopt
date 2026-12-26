@@ -12,6 +12,7 @@ const PEAKS: usize = 7;
 const MAX_STATES: usize = 65_536;
 
 type Capacity = [f64; PEAKS];
+type PriceSchedule<'a> = dyn FnMut(&[u64], &mut Work<'_>) -> Option<f64> + 'a;
 
 #[derive(Clone, Copy)]
 struct Peak {
@@ -21,6 +22,7 @@ struct Peak {
 
 #[derive(Clone, Copy, Default)]
 struct Offer {
+    mask: u64,
     capacity: Capacity,
     reduced: f64,
 }
@@ -68,7 +70,11 @@ impl Unit {
 
                 runs[start].push(Run {
                     next: h.min(end + self.down),
-                    offer: Offer { capacity, reduced },
+                    offer: Offer {
+                        capacity,
+                        reduced,
+                        mask: (1_u64 << end) - (1_u64 << start),
+                    },
                 });
             }
         }
@@ -98,7 +104,7 @@ impl Paths {
     // All paths starting at the same hour have the same continuations.
     // Merge only equal capacities and keep the cheaper prefix. A path
     // above the cutoff cannot be part of a schedule below the target.
-    fn offers(&self, gap: f64, work: &Work<'_>) -> Option<Vec<Offer>> {
+    fn offers(&self, gap: f64, complete: bool, work: &Work<'_>) -> Option<Vec<Offer>> {
         let mut labels = vec![Vec::new(); self.suffix.len()];
         labels[0].push(Offer::default());
 
@@ -111,15 +117,22 @@ impl Paths {
             }
 
             let mut list = std::mem::take(&mut labels[start]);
-            list.sort_unstable_by_key(|v| v.capacity.map(f64::to_bits));
-            list.dedup_by(|a, b| {
-                if a.capacity != b.capacity {
-                    return false;
-                }
 
-                b.reduced = b.reduced.min(a.reduced);
-                true
-            });
+            // Equal capacity can still hide different costs after all
+            // hourly load constraints are restored.
+            if !complete {
+                list.sort_unstable_by_key(|v| v.capacity.map(f64::to_bits));
+                list.dedup_by(|a, b| {
+                    if a.capacity != b.capacity {
+                        return false;
+                    }
+
+                    if a.reduced < b.reduced {
+                        *b = *a;
+                    }
+                    true
+                });
+            }
 
             let Some(runs) = self.runs.get(start) else {
                 for offer in &mut list {
@@ -149,7 +162,11 @@ impl Paths {
                     // Disjoint runs cannot both supply the same peak.
                     let capacity =
                         std::array::from_fn(|j| prefix.capacity[j].max(run.offer.capacity[j]));
-                    next.push(Offer { capacity, reduced });
+                    next.push(Offer {
+                        capacity,
+                        reduced,
+                        mask: prefix.mask | run.offer.mask,
+                    });
                 }
             }
         }
@@ -158,13 +175,14 @@ impl Paths {
 }
 
 struct Choices {
+    index: usize,
     offers: Vec<Offer>,
     joint: bool,
     impact: f64,
 }
 
 impl Choices {
-    fn new(offers: Vec<Offer>, prices: Capacity, gap: f64) -> Self {
+    fn new(index: usize, offers: Vec<Offer>, prices: Capacity, gap: f64, complete: bool) -> Self {
         let base = offers[0].capacity;
         let mut varies = [false; PEAKS];
         let mut impact = 0_f64;
@@ -181,8 +199,13 @@ impl Choices {
         }
 
         Self {
+            index,
+            joint: if complete {
+                offers.len() > 1
+            } else {
+                varies.into_iter().filter(|v| *v).count() > 1
+            },
             offers,
-            joint: varies.into_iter().filter(|v| *v).count() > 1,
             impact,
         }
     }
@@ -274,7 +297,16 @@ impl Curve {
     }
 }
 
+// An expanded node shares its prefix with all its children. Each
+// child stores only its last choice and an index into the prefix list.
+#[derive(Clone, Copy, Default)]
+struct Choice {
+    parent: usize,
+    mask: u64,
+}
+
 struct State {
+    choice: Choice,
     unit: usize,
     low: Capacity,
     high: Capacity,
@@ -333,8 +365,15 @@ impl Cover {
         lower.max(state.lower)
     }
 
-    fn search(&self, demand: Capacity, floor: f64, work: &mut Work<'_>) -> f64 {
+    fn search(
+        &self,
+        demand: Capacity,
+        floor: f64,
+        work: &mut Work<'_>,
+        mut price: Option<&mut PriceSchedule<'_>>,
+    ) -> f64 {
         let mut root = State {
+            choice: Choice::default(),
             unit: 0,
             low: demand,
             high: demand,
@@ -344,30 +383,72 @@ impl Cover {
         root.lower = self.lower(&root);
         let mut queue = BinaryHeap::from([root]);
 
+        let mut answer = self.target;
+        let mut prefixes = Vec::new();
+        let mut masks = Vec::new();
+
+        if price.is_some() {
+            masks.resize(self.units.len(), 0);
+
+            for unit in &self.units {
+                masks[unit.index] = unit.offers[0].mask;
+            }
+        }
+
         while let Some(node) = queue.pop() {
-            if node.lower >= self.target {
+            if node.lower >= answer {
                 break;
             }
 
-            // The projections cover all remaining choices once each unit
-            // varies in at most one hour. If interrupted earlier, the least
-            // open bound still covers every unexamined schedule.
-            let Some(choices) = self.units.get(node.unit) else {
-                return node.lower;
-            };
+            // In the projected search every remaining unit changes at
+            // most one period. In the complete search each has only one
+            // eligible commitment, so the entire mask vector is fixed.
+            if !self.units.get(node.unit).is_some_and(|u| u.joint) {
+                let Some(visit) = &mut price else {
+                    return node.lower;
+                };
 
-            if !choices.joint || !work.take() {
+                let mut choice = node.choice;
+
+                for unit in self.units[..node.unit].iter().rev() {
+                    masks[unit.index] = choice.mask;
+                    choice = prefixes[choice.parent];
+                }
+
+                // A fixed-schedule bound covers just this leaf. Keep the
+                // least of all settled bounds and the unexamined frontier.
+                let Some(bound) = visit(&masks, work) else {
+                    return node.lower;
+                };
+
+                answer = answer.min(node.lower.max(bound));
+                continue;
+            }
+
+            if !work.take() || prefixes.len() >= MAX_STATES {
                 return node.lower;
             }
+
+            let parent = prefixes.len();
+
+            if price.is_some() {
+                prefixes.push(node.choice);
+            }
+
+            let choices = &self.units[node.unit];
 
             for offer in &choices.offers {
                 let spent = (node.spent + offer.reduced).next_down();
 
-                if spent >= self.target {
+                if spent >= answer {
                     break;
                 }
 
                 let mut child = State {
+                    choice: Choice {
+                        parent,
+                        mask: offer.mask,
+                    },
                     unit: node.unit + 1,
                     low: std::array::from_fn(|j| (node.low[j] - offer.capacity[j]).next_down()),
                     high: std::array::from_fn(|j| (node.high[j] - offer.capacity[j]).next_up()),
@@ -376,7 +457,7 @@ impl Cover {
                 };
                 child.lower = self.lower(&child);
 
-                if child.lower < self.target {
+                if child.lower < answer {
                     if queue.len() == MAX_STATES {
                         return node.lower;
                     }
@@ -385,7 +466,7 @@ impl Cover {
             }
         }
 
-        self.target
+        answer
     }
 }
 
@@ -396,6 +477,7 @@ impl Fleet {
         startup_price: f64,
         target: f64,
         work: &mut Work<'_>,
+        price: Option<&mut PriceSchedule<'_>>,
     ) -> Option<f64> {
         let marginal = self.marginal();
         let mut candidates: Vec<_> = prices
@@ -421,7 +503,7 @@ impl Fleet {
                 trial[p.hour] = marginal;
             }
         }
-        self.cover_hours(&trial, peaks, target, work)
+        self.cover_hours(&trial, peaks, target, work, price)
     }
 
     fn cover_hours(
@@ -430,6 +512,7 @@ impl Fleet {
         peaks: &[Peak; PEAKS],
         target: f64,
         work: &mut Work<'_>,
+        price: Option<&mut PriceSchedule<'_>>,
     ) -> Option<f64> {
         if !target.is_finite() || !work.take() {
             return None;
@@ -482,7 +565,7 @@ impl Fleet {
         let mut choices = 0;
 
         for path in paths {
-            let offers = path.offers(gap, work)?;
+            let offers = path.offers(gap, price.is_some(), work)?;
 
             choices += offers.len();
 
@@ -493,7 +576,13 @@ impl Fleet {
             if offers.is_empty() {
                 return Some(target);
             }
-            units.push(Choices::new(offers, premiums, gap));
+            units.push(Choices::new(
+                units.len(),
+                offers,
+                premiums,
+                gap,
+                price.is_some(),
+            ));
         }
 
         units.sort_unstable_by(|a, b| b.joint.cmp(&a.joint).then(b.impact.total_cmp(&a.impact)));
@@ -531,7 +620,7 @@ impl Fleet {
             target,
         };
 
-        Some(cover.search(demand, floor, work))
+        Some(cover.search(demand, floor, work, price))
     }
 }
 
@@ -555,13 +644,13 @@ mod tests {
         };
 
         let partial = fleet
-            .cover_hours(&[0.; 7], &peaks, 100., &mut work)
+            .cover_hours(&[0.; 7], &peaks, 100., &mut work, None)
             .unwrap();
         assert!(partial <= 23.);
         assert_eq!(work.nodes, 1);
         assert!(
             fleet
-                .cover_hours(&[0.; 7], &peaks, 100., &mut work)
+                .cover_hours(&[0.; 7], &peaks, 100., &mut work, None)
                 .is_none()
         );
 
@@ -571,7 +660,7 @@ mod tests {
 
         for target in [22., 23., 100.] {
             let lower = fleet
-                .cover_hours(&[0.; 7], &peaks, target, &mut work)
+                .cover_hours(&[0.; 7], &peaks, target, &mut work, None)
                 .unwrap();
 
             let expected = target.min(23.);
@@ -581,6 +670,57 @@ mod tests {
                 "{lower} vs {expected}"
             );
         }
+    }
+
+    #[test]
+    fn complete_cover_keeps_the_cheapest_conditional_bound() {
+        let mut units = vec![generator(7, true, 0), generator(7, true, 0)];
+
+        for g in &mut units {
+            g.from = 0.;
+            g.to = 2.;
+        }
+
+        units[1].low = 2.;
+        units[1].fixed = 4.;
+        let fleet = Fleet {
+            units,
+            demand: vec![2.; 7],
+        };
+
+        let peaks = std::array::from_fn(|hour| Peak { hour, premium: 1. });
+        let mut work = Work {
+            nodes: 0,
+            limit: 100_000,
+            stop: &|| false,
+        };
+
+        // Generator 0 has the smaller fixed cost, but producing the
+        // required extra unit of power makes it dearer in every hour.
+        let mut visits = 0;
+        let mut price = |masks: &[u64], _: &mut Work<'_>| {
+            visits += 1;
+            let mut value = 0.;
+
+            for t in 0..7 {
+                let on = |i: usize| masks[i] & (1 << t) != 0;
+
+                value += match (on(0), on(1)) {
+                    (true, false) => 4.5,
+                    (false, true) => 4.,
+                    _ => return Some(100.),
+                };
+            }
+
+            Some(value)
+        };
+
+        let lower = fleet
+            .cover_hours(&[0.; 7], &peaks, 100., &mut work, Some(&mut price))
+            .unwrap();
+
+        assert!(visits > 1);
+        assert!(lower <= 28. && 28. - lower < 1e-10, "{lower}");
     }
 
     #[test]
@@ -655,6 +795,7 @@ mod tests {
                     &peaks,
                     a + b + 1.,
                     &mut work,
+                    None,
                 )
                 .unwrap();
 
