@@ -71,6 +71,7 @@ mod prices;
 mod pricing;
 mod products;
 mod propagator;
+mod proportional;
 mod pump;
 mod quota;
 mod reduce;
@@ -1519,13 +1520,27 @@ fn search(
                     return None;
                 }
 
-                products::trial(
+                proportional::trial(
                     problem,
                     integer_columns,
                     settings.tolerance.min(1e-8),
-                    expired,
+                    || {
+                        expired()
+                            || settings
+                                .time_limit
+                                .is_some_and(|t| start.elapsed() >= t / 4)
+                    },
                     || first = Some(start.elapsed()),
                 )
+                .or_else(|| {
+                    products::trial(
+                        problem,
+                        integer_columns,
+                        settings.tolerance.min(1e-8),
+                        expired,
+                        || first = Some(start.elapsed()),
+                    )
+                })
             })
             .or_else(|| {
                 bundles::trial(

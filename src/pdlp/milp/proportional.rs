@@ -1,0 +1,326 @@
+//! Assign each job once, minimizing the sum of absolute deviations
+//! between the load in each bin and its share of total assigned load.
+//! Fixing the total makes each bin's penalty depend only on its jobs.
+
+use super::{Incumbent, Problem, candidate};
+use crate::scalar::products::rounded_dot;
+
+mod model;
+
+struct Bin {
+    row: usize,
+    slack: [usize; 2],
+    part: usize,
+    capacity: usize,
+    columns: Vec<usize>,
+    weight: Vec<usize>,
+}
+
+struct Model {
+    jobs: usize,
+    bins: Vec<Bin>,
+    denominator: usize,
+    scale: f64,
+    error: f64,
+}
+
+impl Model {
+    fn point(&self, p: &Problem, ids: &[usize], masks: &[u32], tol: f64) -> Option<Incumbent> {
+        let mut x = vec![0.; p.num_vars()];
+        for (bin, &mask) in self.bins.iter().zip(masks) {
+            for (j, &col) in bin.columns.iter().enumerate() {
+                if mask & (1 << j) != 0 {
+                    x[col] = 1.;
+                }
+            }
+        }
+        for bin in &self.bins {
+            let (cols, vs) = p.constraints().row(bin.row);
+            let residual = rounded_dot(cols.iter().zip(vs).map(|(&j, &a)| [a, x[j as usize]]));
+            x[bin.slack[usize::from(residual > 0.)]] = residual.abs();
+        }
+        candidate(p, x, ids, tol)
+    }
+
+    fn range(&self) -> (usize, usize) {
+        let mut lo = 0;
+        let mut hi = 0;
+        for j in 0..self.jobs {
+            let weights = self.bins.iter().map(|b| b.weight[j]);
+            lo += weights.clone().min().unwrap();
+            hi += weights.max().unwrap();
+        }
+        (lo, hi)
+    }
+}
+
+const MAX_PATTERNS: usize = 2_000_000;
+const MAX_CHECKS: usize = 8_000_000;
+const JOBS: usize = 20;
+
+struct Patterns {
+    masks: Vec<Vec<u32>>,
+    counts: Vec<u32>,
+}
+
+impl Patterns {
+    fn new(bin: &Bin, top: usize, left: &mut usize, stop: &impl Fn() -> bool) -> Option<Self> {
+        let mut p = Self {
+            masks: vec![Vec::new(); top + 1],
+            counts: vec![0; top + 1],
+        };
+        let mut stack = vec![(0u32, 0usize, 0usize)];
+        while let Some((mask, weight, start)) = stack.pop() {
+            if *left == 0 || (*left).is_multiple_of(1024) && stop() {
+                return None;
+            }
+            *left -= 1;
+            p.masks[weight].push(mask);
+            let n = mask.count_ones();
+            p.counts[weight] |= 1 << n;
+            if n as usize == bin.capacity {
+                continue;
+            }
+            for (k, &w) in bin.weight.iter().enumerate().skip(start) {
+                let next = weight + w;
+                if next <= top {
+                    stack.push((mask | (1 << k), next, k + 1));
+                }
+            }
+        }
+        Some(p)
+    }
+}
+
+struct Row<'a> {
+    index: usize,
+    groups: Vec<(isize, &'a [u32])>,
+    total: usize,
+    suffix: [usize; JOBS + 1],
+}
+
+fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let j = mask.trailing_zeros();
+        mask &= mask - 1;
+        Some(j as usize)
+    })
+}
+
+const INF: usize = usize::MAX / 4;
+
+// Ignoring overlap, minimize the remaining loss for each exact number
+// of jobs. A finite answer is a lower bound, even with repeated jobs.
+fn rows<'a>(
+    model: &Model,
+    patterns: &'a [Patterns],
+    target: usize,
+    limit: usize,
+) -> Option<Vec<Row<'a>>> {
+    let mut rows = Vec::new();
+    let mut lower = 0;
+    for (index, (bin, p)) in model.bins.iter().zip(patterns).enumerate() {
+        let center = bin.part * target;
+        let radius = (limit - 1) / 2;
+        let lo = center.saturating_sub(radius).div_ceil(model.denominator);
+        let hi = ((center + radius) / model.denominator).min(p.masks.len() - 1);
+        let mut row = Row {
+            index,
+            groups: Vec::new(),
+            total: 0,
+            suffix: [INF; JOBS + 1],
+        };
+        let mut cheap = INF;
+        for q in lo..=hi {
+            if p.masks[q].is_empty() {
+                continue;
+            }
+            let delta = (q * model.denominator) as isize - center as isize;
+            let price = delta.unsigned_abs();
+            cheap = cheap.min(price);
+            for count in bits(p.counts[q]) {
+                row.suffix[count] = row.suffix[count].min(price);
+            }
+            row.groups.push((delta, p.masks[q].as_slice()));
+            row.total += p.masks[q].len();
+        }
+        lower += cheap;
+        if lower >= limit {
+            return None;
+        }
+        row.groups.sort_unstable_by_key(|g| g.0.unsigned_abs());
+        rows.push(row);
+    }
+    rows.sort_unstable_by_key(|g| g.total);
+    let mut next = [INF; JOBS + 1];
+    next[0] = 0;
+    for row in rows.iter_mut().rev() {
+        let prices = row.suffix;
+        row.suffix = [INF; JOBS + 1];
+        for (j, &cost) in prices[..=model.jobs].iter().enumerate() {
+            if cost == INF {
+                continue;
+            }
+            for (k, &other) in next[..=model.jobs - j].iter().enumerate() {
+                row.suffix[j + k] = row.suffix[j + k].min(cost + other);
+            }
+        }
+        next = row.suffix;
+    }
+    (next[model.jobs] < limit).then_some(rows)
+}
+
+struct Search<'a, F> {
+    model: &'a Model,
+    gap: usize,
+    target: usize,
+    checked: usize,
+    pick: Vec<u32>,
+    accept: F,
+}
+
+impl<F: FnMut(&[u32])> Search<'_, F> {
+    fn visit(
+        &mut self,
+        rows: &[Row<'_>],
+        free: u32,
+        above: usize,
+        below: usize,
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        let row = &rows[0];
+        let count = free.count_ones() as usize;
+        if above + below + row.suffix[count] >= self.gap {
+            return true;
+        }
+        if rows.len() == 1 {
+            let bin = &self.model.bins[row.index];
+            if count > bin.capacity {
+                return true;
+            }
+            let weight: usize = bits(free).map(|j| bin.weight[j]).sum();
+            let diff =
+                (self.model.denominator * weight) as isize - (bin.part * self.target) as isize;
+            if above as isize - below as isize + diff != 0 {
+                return true;
+            }
+            let cost = above + below + diff.unsigned_abs();
+            if cost < self.gap {
+                self.gap = cost;
+                self.pick[row.index] = free;
+                (self.accept)(&self.pick);
+            }
+            return true;
+        }
+        for &(delta, masks) in &row.groups {
+            let plus = above + delta.max(0) as usize;
+            let minus = below + (-delta).max(0) as usize;
+            // All deviations sum to zero. A completion pays at least
+            // as much on the opposite side of the current imbalance.
+            if 2 * plus.max(minus) >= self.gap {
+                continue;
+            }
+            for &mask in masks {
+                self.checked += 1;
+                if self.checked.is_multiple_of(1024) && (self.checked >= MAX_CHECKS || stop()) {
+                    return false;
+                }
+                if mask & !free != 0 {
+                    continue;
+                }
+                self.pick[row.index] = mask;
+                if !self.visit(&rows[1..], free ^ mask, plus, minus, stop) {
+                    return false;
+                }
+                if above + below + row.suffix[count] >= self.gap {
+                    return true;
+                }
+            }
+        }
+        true
+    }
+
+    fn solve(&mut self, stop: &impl Fn() -> bool) -> usize {
+        let (lo, hi) = self.model.range();
+        let d = self.model.denominator;
+        let mut left = MAX_PATTERNS;
+        let mut patterns = Vec::new();
+        for bin in &self.model.bins {
+            let Some(p) = Patterns::new(bin, (bin.part * hi) / d + 8, &mut left, stop) else {
+                return 0;
+            };
+            patterns.push(p);
+        }
+        let mut lower = 0;
+        let mut limit = (self.model.bins.len() * d / 3).max(d) + 1;
+        while limit <= 16 * d + 1 {
+            self.gap = limit;
+            let mut queue = Vec::new();
+            for target in lo..=hi {
+                if target.is_multiple_of(64) && stop() {
+                    return lower;
+                }
+                if let Some(plan) = rows(self.model, &patterns, target, limit) {
+                    queue.push((plan[0].suffix[self.model.jobs], target, plan));
+                }
+            }
+            queue.sort_unstable_by_key(|item| item.0);
+            for (bound, target, plan) in queue {
+                if bound >= self.gap {
+                    break;
+                }
+                self.target = target;
+                lower = lower.max(bound);
+                if stop() || !self.visit(&plan, (1 << self.model.jobs) - 1, 0, 0, stop) {
+                    return lower;
+                }
+            }
+            if self.gap < limit {
+                return self.gap;
+            }
+            lower = limit;
+            limit *= 2;
+        }
+        lower
+    }
+}
+
+pub(super) fn trial(
+    p: &Problem,
+    ids: &[usize],
+    tol: f64,
+    stop: impl Fn() -> bool,
+    mut found: impl FnMut(),
+) -> Option<(Incumbent, Option<f64>)> {
+    if stop() {
+        return None;
+    }
+    let model = Model::read(p, ids)?;
+    let mut best = None::<Incumbent>;
+    let mut search = Search {
+        model: &model,
+        gap: usize::MAX,
+        target: 0,
+        checked: 0,
+        pick: vec![0; model.bins.len()],
+        accept: |masks: &[u32]| {
+            if let Some(pt) = model.point(p, ids, masks, tol)
+                && best.as_ref().is_none_or(|old| pt.objective < old.objective)
+            {
+                if best.is_none() {
+                    found();
+                }
+                best = Some(pt);
+            }
+        },
+    };
+    let units = search.solve(&stop);
+    let lower = (((units as f64 - model.error).next_down() / model.scale).next_down()).max(0.);
+    Some((best?, Some(lower)))
+}
+
+#[cfg(test)]
+mod tests;

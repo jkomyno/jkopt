@@ -1,0 +1,140 @@
+use super::{Model, Search, trial};
+use crate::{Bounds, Csr, Problem};
+use std::cell::Cell;
+
+fn fixture(seed: usize, noise: f64) -> (Problem, Vec<usize>, f64) {
+    let jobs = 6;
+    let parts = [1, 3, 4];
+    let capacity = [2, 2 + seed % 2, 3];
+    let switches = jobs * parts.len();
+    let n = switches + 6;
+    let mut entries = Vec::new();
+    let mut lo = vec![1.; jobs];
+    let mut hi = lo.clone();
+    lo.extend([-f64::INFINITY; 3]);
+    hi.extend(capacity.map(|c| c as f64));
+    lo.extend([0.; 3]);
+    hi.extend([0.; 3]);
+    let mut a = seed as u32 + 42;
+    let mut weights = Vec::new();
+    for j in 0..jobs {
+        for i in 0..3 {
+            a = a.wrapping_mul(1664525).wrapping_add(1013904223);
+            let weight = if seed.is_multiple_of(3) && i == 2 && j == 0 {
+                0
+            } else {
+                (a >> 24) % 10 + 1
+            };
+            weights.push(weight);
+            let col = j * 3 + i;
+            entries.push((j, col, 1.));
+            entries.push((jobs + i, col, 1.));
+            for (g, &r) in parts.iter().enumerate() {
+                if weight != 0 {
+                    let delta = if col == switches - 1 && g == 0 {
+                        noise
+                    } else {
+                        0.
+                    };
+                    let value =
+                        (r as f64 - if g == i { 8. } else { 0. }) * weight as f64 / 64. + delta;
+                    entries.push((jobs + 3 + g, col, value));
+                }
+            }
+        }
+    }
+    for i in 0..3 {
+        entries.push((jobs + 3 + i, switches + 2 * i, 1.));
+        entries.push((jobs + 3 + i, switches + 2 * i + 1, -1.));
+    }
+    let mut cost = vec![0.; n];
+    cost[switches..].fill(1.);
+    let mut upper = vec![1.; n];
+    upper[switches..].fill(f64::INFINITY);
+    let p = Problem::minimize(
+        cost,
+        Csr::from_triplets(lo.len(), n, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; n], upper).unwrap(),
+    )
+    .unwrap();
+    let mut optimum = f64::INFINITY;
+    for mut key in 0..3usize.pow(jobs as u32) {
+        let mut count = [0; 3];
+        let mut load = [0u32; 3];
+        let mut perturbed = false;
+        for j in 0..jobs {
+            let i = key % 3;
+            key /= 3;
+            count[i] += 1;
+            load[i] += weights[3 * j + i];
+            perturbed |= j == jobs - 1 && i == 2;
+        }
+        if (0..3).any(|i| count[i] > capacity[i]) {
+            continue;
+        }
+        let total = load.iter().sum::<u32>();
+        let value = (0..3)
+            .map(|i| {
+                let add = if perturbed && i == 0 { noise } else { 0. };
+                ((parts[i] as f64 * total as f64 - 8. * load[i] as f64) / 64. + add).abs()
+            })
+            .sum::<f64>();
+        optimum = optimum.min(value);
+    }
+    (p, (0..switches).rev().collect(), optimum)
+}
+
+#[test]
+fn absolute_deviations_match_all_feasible_assignments() {
+    let mut closed = 0;
+    for seed in 0..48 {
+        let (p, ids, expected) = fixture(seed, 0.);
+        let mut first = 0;
+        if let Some((point, Some(bound))) = trial(&p, &ids, 1e-8, || false, || first += 1) {
+            assert_eq!(first, 1);
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected);
+            assert!(bound <= expected && expected - bound < 1e-12);
+            closed += 1;
+        }
+    }
+    assert!(closed >= 40, "closed {closed} of 48");
+}
+
+#[test]
+fn rounded_weights_include_the_discrepancy_in_the_bound() {
+    for delta in [-1e-12, 1e-12] {
+        let (p, ids, expected) = fixture(7, delta);
+        let (point, Some(bound)) = trial(&p, &ids, 1e-8, || false, || {}).unwrap() else {
+            panic!()
+        };
+        assert!(bound <= expected && expected - bound < 1e-10);
+        assert!(point.objective + 1e-14 >= expected);
+    }
+    let (p, ids, _) = fixture(7, 0.125);
+    assert!(Model::read(&p, &ids).is_none());
+}
+
+#[test]
+fn a_partial_cover_cannot_charge_for_totals_it_has_not_excluded() {
+    let (p, ids, expected) = fixture(11, 0.);
+    let model = Model::read(&p, &ids).unwrap();
+    for cutoff in 0..64 {
+        let probes = Cell::new(0);
+        let stop = || {
+            probes.set(probes.get() + 1);
+            probes.get() > cutoff
+        };
+        let mut search = Search {
+            model: &model,
+            gap: usize::MAX,
+            target: 0,
+            checked: 0,
+            pick: vec![0; model.bins.len()],
+            accept: |_: &[u32]| {},
+        };
+        let lower = search.solve(&stop);
+        assert!(lower as f64 / model.scale <= expected, "budget {cutoff}");
+    }
+}
