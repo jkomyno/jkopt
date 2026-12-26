@@ -3,7 +3,7 @@
 
 use super::branching::{Brancher, History, Transfer};
 use super::{Incumbent, Indicator, Instance, MilpError, MilpSolution, Problem, Settings};
-use crate::scalar::Dot;
+use crate::pdlp::scaling::cosine;
 
 const POOL_LIMIT: usize = 8;
 
@@ -258,25 +258,6 @@ fn transfer(previous: &Problem, next: &Problem) -> Transfer {
     }
 }
 
-fn cosine(previous: &[f64], current: &[f64]) -> Option<f64> {
-    let scale = |v: &[f64]| v.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
-    let (a, b) = (scale(previous), scale(current));
-
-    if a == 0. || b == 0. {
-        return None;
-    }
-
-    let (mut xy, mut xx, mut yy) = (Dot::default(), Dot::default(), Dot::default());
-
-    for (&x, &y) in previous.iter().zip(current) {
-        let (x, y) = (x / a, y / b);
-        xy.accumulate(x, y);
-        xx.accumulate(x, x);
-        yy.accumulate(y, y);
-    }
-    Some((xy.value() / (xx.value() * yy.value()).sqrt()).clamp(-1., 1.))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,17 +290,6 @@ mod tests {
 
         restricted.set_objective(vec![2.]).unwrap();
         assert!(matches!(transfer(&p, &restricted), Transfer::Drift));
-    }
-
-    #[test]
-    fn cosine_handles_extreme_scales_and_the_default_boundary() {
-        let tiny = f64::from_bits(1);
-        assert_eq!(cosine(&[4., 3.], &[1., 0.]), Some(0.8));
-        assert_eq!(cosine(&[tiny, tiny], &[f64::MAX; 2]), Some(1.));
-        assert_eq!(cosine(&[f64::MAX; 2], &[tiny, -tiny]), Some(0.));
-        assert_eq!(cosine(&[-tiny], &[tiny]), Some(-1.));
-        assert_eq!(cosine(&[0.], &[tiny]), None);
-        assert_eq!(cosine(&[tiny], &[0.]), None);
     }
 
     #[test]
