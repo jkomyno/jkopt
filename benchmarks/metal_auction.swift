@@ -28,7 +28,7 @@ kernel void auction(const device uint *cost [[buffer(0)]],
         atomic_store_explicit(winner+j,UINT_MAX,memory_order_relaxed);
     }
     uint rounds=0;
-    for (int shift=24; shift>=int(params.y); shift-=3) {
+    for (int shift=24; ; shift=max(shift-3,int(params.y))) {
         if (tid==0) atomic_store_explicit(&filled,0u,memory_order_relaxed);
         for (uint j=tid; j<n; j+=size) {
             job[j]=-1;
@@ -85,7 +85,7 @@ kernel void auction(const device uint *cost [[buffer(0)]],
             if (rounds>=8192 || atomic_load_explicit(&filled,memory_order_relaxed)==n) break;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        if (rounds>=8192) break;
+        if (rounds>=8192 || shift==int(params.y)) break;
     }
     for (uint j=tid; j<n; j+=size) {
         prices[j]=price[j];
@@ -186,8 +186,8 @@ final class Auction {
         // Each bid leaves a regret of at most 2^lastShift. Keep total
         // regret strictly below the distance between two possible costs.
         var lastShift = 0
-        while lastShift < 24 && n * (1 << (lastShift + 3)) < spacing {
-            lastShift += 3
+        while lastShift < 24 && n * (1 << (lastShift + 1)) < spacing {
+            lastShift += 1
         }
         let parameters = buffers[4].contents().assumingMemoryBound(to: UInt32.self)
         parameters[0] = UInt32(n)
