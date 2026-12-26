@@ -13,14 +13,17 @@ fn shares(columns: &[Vec<f64>], owners: &[Option<usize>]) -> Option<(usize, Vec<
     let u = &columns[b];
     let shared = (0..v.len()).find(|&r| r != i && r != j && u[r] > 0.)?;
     let weight = v[shared] / u[shared] * u[i] - v[i];
+
     if !weight.is_finite() || weight <= 0. {
         return None;
     }
+
     let rates: Vec<_> = v
         .iter()
         .enumerate()
         .map(|(r, &x)| x / weight + f64::from(r == i))
         .collect();
+
     if rates.iter().any(|&r| !(0.0..1.0).contains(&r)) {
         return None;
     }
@@ -29,9 +32,11 @@ fn shares(columns: &[Vec<f64>], owners: &[Option<usize>]) -> Option<(usize, Vec<
         .iter()
         .map(|&s| (s * d as f64).round() as usize)
         .collect();
+
     if parts.contains(&0) || parts.iter().sum::<usize>() != d {
         return None;
     }
+
     Some((d, parts))
 }
 
@@ -48,6 +53,7 @@ impl Model {
     pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
         let extra = n.checked_sub(ids.len())?;
+
         if !(6..=32).contains(&extra)
             || !extra.is_multiple_of(2)
             || ids.len() > 320
@@ -59,43 +65,55 @@ impl Model {
             return None;
         }
         let m = extra / 2;
+
         let mut bits = vec![false; n];
+
         for &j in ids {
             if bits[j] || p.objective()[j] != 0. || p.var_bounds().upper()[j] != 1. {
                 return None;
             }
             bits[j] = true;
         }
+
         let mut losses = Vec::new();
+
         let mut slacks = vec![false; n];
+
         let mut job = vec![None; n];
         let mut jobs = 0;
         let mut limits = Vec::new();
+
         for r in 0..p.num_rows() {
             let (cols, vs) = p.constraints().row(r);
             let lo = p.row_bounds().lower()[r];
             let hi = p.row_bounds().upper()[r];
+
             if cols.is_empty() {
                 continue;
             }
+
             if cols.iter().all(|&j| bits[j as usize]) {
                 if vs.iter().any(|&v| v != 1.) {
                     continue;
                 }
+
                 if lo == 1. && hi == 1. {
                     for &j in cols {
                         if job[j as usize].replace(jobs).is_some() {
                             return None;
                         }
                     }
+
                     jobs += 1;
                 } else if (0.0..=20.).contains(&hi) {
                     limits.push((r, hi.floor() as usize));
                 }
             } else if lo == 0. && hi == 0. {
                 let mut pair = [None; 2];
+
                 for (&j, &a) in cols.iter().zip(vs) {
                     let j = j as usize;
+
                     if bits[j] {
                         continue;
                     }
@@ -111,15 +129,20 @@ impl Model {
                 losses.push((r, [pair[0]?, pair[1]?]));
             }
         }
+
         if losses.len() != m || !(2..=20).contains(&jobs) || jobs * m != ids.len() {
             return None;
         }
         let mut columns = vec![vec![0.; m]; n];
+
         let mut owner = vec![None; n];
+
         for (i, &(r, _)) in losses.iter().enumerate() {
             let (cols, vs) = p.constraints().row(r);
+
             for (&j, &a) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if !bits[j] {
                     continue;
                 }
@@ -142,6 +165,7 @@ impl Model {
                 weight: vec![0; jobs],
             })
             .collect();
+
         // A zero-weight placement has no coefficient. A capacity row
         // or the last missing destination can still identify it.
         for &(r, _) in &limits {
@@ -149,6 +173,7 @@ impl Model {
             let Some(i) = cols.iter().find_map(|&j| owner[j as usize]) else {
                 continue;
             };
+
             if cols.len() == jobs
                 && cols
                     .iter()
@@ -159,15 +184,19 @@ impl Model {
                 }
             }
         }
+
         for &j in ids {
             if let Some(i) = owner[j] {
                 let target = &mut bins[i].columns[job[j]?];
+
                 if *target != usize::MAX {
                     return None;
                 }
+
                 *target = j;
             }
         }
+
         for &j in ids {
             if owner[j].is_none() {
                 let k = job[j]?;
@@ -176,13 +205,16 @@ impl Model {
                 owner[j] = Some(i);
             }
         }
+
         for (r, limit) in limits {
             let cols = p.constraints().row(r).0;
             let i = owner[cols[0] as usize]?;
+
             if cols.len() == jobs && cols.iter().all(|&j| owner[j as usize] == Some(i)) {
                 bins[i].capacity = bins[i].capacity.min(limit);
             }
         }
+
         let weights: Vec<_> = ids
             .iter()
             .map(|&j| {
@@ -193,15 +225,18 @@ impl Model {
         let unit = denominator(&weights)?;
         let scale = (unit * d) as f64;
         let mut error = 0.;
+
         // The fit is only a proposal. Charge every coefficient's
         // absolute discrepancy, including unselected placements.
         for (&j, w) in ids.iter().zip(weights) {
             let i = owner[j]?;
             let weight = (w * unit as f64).round() as usize;
+
             if weight > 512 {
                 return None;
             }
             bins[i].weight[job[j]?] = weight;
+
             for (g, b) in bins.iter().enumerate() {
                 let want = weight as f64 * (b.part as f64 - if g == i { d as f64 } else { 0. });
                 let delta = columns[j][g].mul_add(scale, -want).abs().next_up();
@@ -211,6 +246,7 @@ impl Model {
         if !error.is_finite() || error >= 0.25 {
             return None;
         }
+
         Some(Model {
             jobs,
             bins,

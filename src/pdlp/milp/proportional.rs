@@ -27,6 +27,7 @@ struct Model {
 impl Model {
     fn point(&self, p: &Problem, ids: &[usize], masks: &[u32], tol: f64) -> Option<Incumbent> {
         let mut x = vec![0.; p.num_vars()];
+
         for (bin, &mask) in self.bins.iter().zip(masks) {
             for (j, &col) in bin.columns.iter().enumerate() {
                 if mask & (1 << j) != 0 {
@@ -34,22 +35,26 @@ impl Model {
                 }
             }
         }
+
         for bin in &self.bins {
             let (cols, vs) = p.constraints().row(bin.row);
             let residual = rounded_dot(cols.iter().zip(vs).map(|(&j, &a)| [a, x[j as usize]]));
             x[bin.slack[usize::from(residual > 0.)]] = residual.abs();
         }
+
         candidate(p, x, ids, tol)
     }
 
     fn range(&self) -> (usize, usize) {
         let mut lo = 0;
         let mut hi = 0;
+
         for j in 0..self.jobs {
             let weights = self.bins.iter().map(|b| b.weight[j]);
             lo += weights.clone().min().unwrap();
             hi += weights.max().unwrap();
         }
+
         (lo, hi)
     }
 }
@@ -69,25 +74,32 @@ impl Patterns {
             masks: vec![Vec::new(); top + 1],
             counts: vec![0; top + 1],
         };
+
         let mut stack = vec![(0u32, 0usize, 0usize)];
+
         while let Some((mask, weight, start)) = stack.pop() {
             if *left == 0 || (*left).is_multiple_of(1024) && stop() {
                 return None;
             }
+
             *left -= 1;
             p.masks[weight].push(mask);
             let n = mask.count_ones();
             p.counts[weight] |= 1 << n;
+
             if n as usize == bin.capacity {
                 continue;
             }
+
             for (k, &w) in bin.weight.iter().enumerate().skip(start) {
                 let next = weight + w;
+
                 if next <= top {
                     stack.push((mask | (1 << k), next, k + 1));
                 }
             }
         }
+
         Some(p)
     }
 }
@@ -122,6 +134,7 @@ fn rows<'a>(
 ) -> Option<Vec<Row<'a>>> {
     let mut rows = Vec::new();
     let mut lower = 0;
+
     for (index, (bin, p)) in model.bins.iter().zip(patterns).enumerate() {
         let center = bin.part * target;
         let radius = (limit - 1) / 2;
@@ -133,7 +146,9 @@ fn rows<'a>(
             total: 0,
             suffix: [INF; JOBS + 1],
         };
+
         let mut cheap = INF;
+
         for q in lo..=hi {
             if p.masks[q].is_empty() {
                 continue;
@@ -141,6 +156,7 @@ fn rows<'a>(
             let delta = (q * model.denominator) as isize - center as isize;
             let price = delta.unsigned_abs();
             cheap = cheap.min(price);
+
             for count in bits(p.counts[q]) {
                 row.suffix[count] = row.suffix[count].min(price);
             }
@@ -148,18 +164,23 @@ fn rows<'a>(
             row.total += p.masks[q].len();
         }
         lower += cheap;
+
         if lower >= limit {
             return None;
         }
+
         row.groups.sort_unstable_by_key(|g| g.0.unsigned_abs());
         rows.push(row);
     }
+
     rows.sort_unstable_by_key(|g| g.total);
     let mut next = [INF; JOBS + 1];
     next[0] = 0;
+
     for row in rows.iter_mut().rev() {
         let prices = row.suffix;
         row.suffix = [INF; JOBS + 1];
+
         for (j, &cost) in prices[..=model.jobs].iter().enumerate() {
             if cost == INF {
                 continue;
@@ -193,21 +214,27 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
     ) -> bool {
         let row = &rows[0];
         let count = free.count_ones() as usize;
+
         if above + below + row.suffix[count] >= self.gap {
             return true;
         }
+
         if rows.len() == 1 {
             let bin = &self.model.bins[row.index];
+
             if count > bin.capacity {
                 return true;
             }
+
             let weight: usize = bits(free).map(|j| bin.weight[j]).sum();
             let diff =
                 (self.model.denominator * weight) as isize - (bin.part * self.target) as isize;
+
             if above as isize - below as isize + diff != 0 {
                 return true;
             }
             let cost = above + below + diff.unsigned_abs();
+
             if cost < self.gap {
                 self.gap = cost;
                 self.pick[row.index] = free;
@@ -218,6 +245,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         for &(delta, masks) in &row.groups {
             let plus = above + delta.max(0) as usize;
             let minus = below + (-delta).max(0) as usize;
+
             // All deviations sum to zero. A completion pays at least
             // as much on the opposite side of the current imbalance.
             if 2 * plus.max(minus) >= self.gap {
@@ -225,13 +253,16 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
             }
             for &mask in masks {
                 self.checked += 1;
+
                 if self.checked.is_multiple_of(1024) && (self.checked >= MAX_CHECKS || stop()) {
                     return false;
                 }
+
                 if mask & !free != 0 {
                     continue;
                 }
                 self.pick[row.index] = mask;
+
                 if !self.visit(&rows[1..], free ^ mask, plus, minus, stop) {
                     return false;
                 }
@@ -248,17 +279,21 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         let d = self.model.denominator;
         let mut left = MAX_PATTERNS;
         let mut patterns = Vec::new();
+
         for bin in &self.model.bins {
             let Some(p) = Patterns::new(bin, (bin.part * hi) / d + 8, &mut left, stop) else {
                 return 0;
             };
             patterns.push(p);
         }
+
         let mut lower = 0;
         let mut limit = (self.model.bins.len() * d / 3).max(d) + 1;
+
         while limit <= 16 * d + 1 {
             self.gap = limit;
             let mut queue = Vec::new();
+
             for target in lo..=hi {
                 if target.is_multiple_of(64) && stop() {
                     return lower;
@@ -267,13 +302,16 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
                     queue.push((plan[0].suffix[self.model.jobs], target, plan));
                 }
             }
+
             queue.sort_unstable_by_key(|item| item.0);
+
             for (bound, target, plan) in queue {
                 if bound >= self.gap {
                     break;
                 }
                 self.target = target;
                 lower = lower.max(bound);
+
                 if stop() || !self.visit(&plan, (1 << self.model.jobs) - 1, 0, 0, stop) {
                     return lower;
                 }
@@ -284,6 +322,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
             lower = limit;
             limit *= 2;
         }
+
         lower
     }
 }
@@ -298,6 +337,7 @@ pub(super) fn trial(
     if stop() {
         return None;
     }
+
     let model = Model::read(p, ids)?;
     let mut best = None::<Incumbent>;
     let mut search = Search {
