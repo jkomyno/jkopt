@@ -3264,3 +3264,62 @@ do
     "$before" "$after" --panel "$panel" --rounds 3 --instructions
 done
 ```
+
+## Equipment renewal under a spending limit
+
+Two classes of equipment meet a common load for 15 periods.
+The first has its own minimum and the second has a maximum.
+A unit can be kept for up to seven ages. Purchase, setup,
+maintenance and resale affect that period's spending limit.
+The objective charges for unmet demand. The second class
+has the cheaper shortage price.
+
+### An independent optimum check
+
+[The checker](../scripts/prove_renewals.py) reads the original
+MPS files from the `miplib` and `transfer` caches and verifies
+their digests. For each [export](results/climb/renewal-points/)
+it checks all 524 integer values, variable bounds and 342 rows
+with fractions. It repeats the checks with the decimal tokens
+converted to binary64 first, keeping the resulting fractions
+exact. These are the [four results](results/climb/renewal-proof.tsv).
+
+| Model | Decimal optimum | Binary64 input optimum |
+| --- | ---: | ---: |
+| `neos-2657525-crna` | 452687 / 250000 | 8350601234495355763 / 4611686018427387904 |
+| `neos-2652786-brda` | 11981249 / 2500000 | 345335990603732023 / 72057594037927936 |
+
+The decimal values are 1.810748 and 4.7924996. The catalog prints
+4.792499599999999 for the second model. Both pass the original
+reference check. The binary64 costs above use the rounded input
+coefficients and an exact sum of products.
+
+For the lower bound the checker converts each spending row to
+integers using its own common denominator. It enumerates affordable
+purchases and retirements, tests both allowed first-class shortages
+and takes the smallest feasible second-class shortage. It drops
+later upper bounds on retention and resale. Since costs are
+nonnegative, it can discard partial plans that already cost as
+much as the exported point.
+
+For two surviving plans, count the units in each class up to
+each age. If one plan has at least as many at every threshold,
+each unit of the other plan can be paired with one as young or
+younger. The checker verifies that older units never cost less
+to maintain or earn more on resale. The younger inventory can
+match the same future decisions and sell any surplus. If it
+also costs no more so far, the other plan can be dropped.
+
+The checker intersects sets of earlier plans that meet the age
+thresholds. For each precision, it considered 1,714,676 transitions
+on `crna` and 336,983 on `brda`. Neither final set contains a
+cheaper plan. The columns `transitions`, `distinct` and `retained`
+give counts by period before the cost check, after merging equal
+stocks below the cutoff and after comparing ages. An initial
+independent CP-SAT cutoff experiment was inconclusive on both
+inputs at ten seconds and with linear relaxations at 30 seconds.
+
+```sh
+mise exec -- python3 scripts/prove_renewals.py
+mise exec -- python3 scripts/test_prove_renewals.py
+```
