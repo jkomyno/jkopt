@@ -97,6 +97,16 @@ kernel void auction(const device uint *cost [[buffer(0)]],
 enum Failure: Error { case unavailable, incomplete, overflow, invalid }
 func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
+struct Answer {
+    let rounds: Int
+    let solve: Double
+    let audit: Double
+    let objective: Double
+    let gap: Double
+
+    var fields: String { "\(rounds)\t\(solve)\t\(audit)\t\(objective)\t\(gap)" }
+}
+
 final class Auction {
     let queue: MTLCommandQueue
     let stage: MTLComputePipelineState
@@ -121,7 +131,7 @@ final class Auction {
         }
     }
 
-    func solve(_ cost: [Double]) throws -> String {
+    func solve(_ cost: [Double]) throws -> Answer {
         guard cost.count == n*n else { throw Failure.invalid }
         let start = now()
         let input = buffers[0].contents().assumingMemoryBound(to: UInt32.self)
@@ -162,7 +172,94 @@ final class Auction {
         let gap = primal - dual
         guard gap >= -1e-10, gap <= 1e-4 else { throw Failure.invalid }
         let audit = now() - start - seconds
-        return "\(rounds)\t\(seconds)\t\(audit)\t\(primal)\t\(gap)"
+        return Answer(rounds: rounds, solve: seconds, audit: audit, objective: primal, gap: gap)
+    }
+}
+
+// Read the same integer price matrices as the Rust assignment harness.
+// Conversion to dyadic doubles is exact and outside the measured interval.
+func readCosts(_ record: Data, size n: Int) throws -> ([Double], Double) {
+    var cursor = record.startIndex
+    func next() throws -> Int? {
+        while cursor < record.endIndex && [9, 13, 32].contains(record[cursor]) {
+            cursor += 1
+        }
+        guard cursor < record.endIndex else { return nil }
+        var value = 0
+        while cursor < record.endIndex {
+            let byte = record[cursor]
+            if byte == 9 || byte == 13 || byte == 32 { break }
+            guard (48...57).contains(byte), value <= 65536 * n else { throw Failure.invalid }
+            value = value * 10 + Int(byte - 48)
+            cursor += 1
+        }
+        return value
+    }
+
+    guard let scale = try next(), scale == 32 || scale == 65536,
+          let optimum = try next(), (n...scale * n).contains(optimum) else {
+        throw Failure.invalid
+    }
+    var cost = [Double]()
+    cost.reserveCapacity(n * n)
+    while let v = try next() {
+        guard (1...scale).contains(v), cost.count < n * n else { throw Failure.invalid }
+        cost.append(Double(v) / Double(scale))
+    }
+    guard cost.count == n * n else { throw Failure.invalid }
+    return (cost, Double(optimum) / Double(scale))
+}
+
+func updates(_ args: [String]) throws -> Bool {
+    let sessionOnly = args.last == "--session-only"
+    guard args.count == (sessionOnly ? 7 : 6), args[0] == "--size",
+          let n = Int(args[1]), (2...768).contains(n),
+          args[2] == "--pairs", let pairs = Int(args[3]), pairs > 0, args[4] == "--cost-file"
+    else { throw Failure.invalid }
+    let data = try Data(contentsOf: URL(fileURLWithPath: args[5]), options: .mappedIfSafe)
+    let lines = data.split(separator: 10, omittingEmptySubsequences: false)
+    guard lines.count >= pairs else { throw Failure.invalid }
+    var cached: Auction?
+    var passed = true
+    print("size\tround\tmode\tsetup_s\trounds\tsolve_s\taudit_s\tobjective\tgap\ttotal_s\tobjective_error\tchecked\tstatus")
+    for i in 0..<pairs {
+        let (cost, optimum) = try readCosts(lines[i], size: n)
+        let modes = sessionOnly ? [true] : [i % 2 == 1, i % 2 == 0]
+        for reuse in modes {
+            let mode = reuse ? "session" : "cold"
+            let start = now()
+            do {
+                let solver: Auction
+                if reuse, let existing = cached {
+                    solver = existing
+                } else {
+                    guard let device = MTLCreateSystemDefaultDevice() else { throw Failure.unavailable }
+                    solver = try Auction(device, size: n)
+                    if reuse { cached = solver }
+                }
+                let setup = now() - start
+                let answer = try solver.solve(cost)
+                let total = now() - start
+                let error = abs(answer.objective - optimum)
+                let checked = error == 0 && total <= 3
+                let status = total > 3 ? "TimeLimit" : (checked ? "Optimal" : "Rejected")
+                print("\(n)\t\(i)\t\(mode)\t\(setup)\t\(answer.fields)\t\(total)\t\(error)\t\(checked)\t\(status)")
+                passed = passed && checked
+            } catch {
+                print("\(n)\t\(i)\t\(mode)\t\t\t\t\t\t\t\(now() - start)\t\tfalse\t\(error)")
+                passed = false
+            }
+        }
+    }
+    return passed
+}
+
+if CommandLine.arguments.dropFirst().first == "--updates" {
+    do {
+        exit(try updates(Array(CommandLine.arguments.dropFirst(2))) ? 0 : 1)
+    } catch {
+        FileHandle.standardError.write(Data("invalid assignment input (\(error))\n".utf8))
+        exit(2)
     }
 }
 
@@ -199,7 +296,7 @@ for n in sizes {
         }
         do {
             let result = try solver.solve(cost)
-            print("\(n)\t\(label)\t\(trial)\t\(trial == 0 ? setup : 0)\t\(result)")
+            print("\(n)\t\(label)\t\(trial)\t\(trial == 0 ? setup : 0)\t\(result.fields)")
         } catch {
             print("# failed size \(n) case \(label) trial \(trial) error \(error)")
             failures += 1
