@@ -1000,6 +1000,23 @@ impl MilpSolution {
         }
     }
 
+    // Only replace an incumbent by a strictly better checked point
+    // consistent with the current minimization bound.
+    fn improves(&self, point: &Incumbent, sign: f64, bound: f64) -> bool {
+        let cost = sign * point.objective;
+        cost >= bound
+            && self
+                .incumbent
+                .as_ref()
+                .is_none_or(|old| cost < sign * old.objective)
+    }
+
+    fn set_incumbent(&mut self, point: Incumbent, start: Instant) {
+        self.first_incumbent_time
+            .get_or_insert_with(|| start.elapsed());
+        self.incumbent = Some(point);
+    }
+
     // Keep the method, any earlier incumbent time and the work spent
     // proving optimality before entering the main tree.
     fn presolved(mut self, point: Incumbent, elapsed: Duration) -> Self {
@@ -1833,25 +1850,12 @@ fn search(
 
         if let Some(point) = point
             && point.violation == 0.
-            && sign * point.objective >= bound
-            && result
-                .incumbent
-                .as_ref()
-                .is_none_or(|old| sign * point.objective < sign * old.objective)
+            && result.improves(&point, sign, bound)
         {
-            let optimal = sign * point.objective == bound;
-            result.incumbent = Some(point);
-            result
-                .first_incumbent_time
-                .get_or_insert_with(|| start.elapsed());
-
-            if optimal {
-                result.best_bound = Some(sign * bound);
-                result.gap = Some(0.);
-                result.status = Optimal;
-                result.solve_time = start.elapsed();
-                return Ok(result);
+            if sign * point.objective == bound {
+                return Ok(result.presolved(point, start.elapsed()));
             }
+            result.set_incumbent(point, start);
         }
     }
 
@@ -1990,16 +1994,9 @@ fn search(
             solver.settings.tolerance,
             dive_stop,
         )
-        && sign * point.objective >= bound
-        && result
-            .incumbent
-            .as_ref()
-            .is_none_or(|old| sign * point.objective < sign * old.objective)
+        && result.improves(&point, sign, bound)
     {
-        result
-            .first_incumbent_time
-            .get_or_insert_with(|| start.elapsed());
-        result.incumbent = Some(point);
+        result.set_incumbent(point, start);
     }
 
     if !nested
@@ -2055,16 +2052,9 @@ fn search(
                             .time_limit
                             .is_some_and(|t| start.elapsed() >= t / 2)
                 })
-                && sign * point.objective >= bound
-                && result
-                    .incumbent
-                    .as_ref()
-                    .is_none_or(|v| sign * v.objective > sign * point.objective)
+                && result.improves(&point, sign, bound)
             {
-                result
-                    .first_incumbent_time
-                    .get_or_insert_with(|| start.elapsed());
-                result.incumbent = Some(point);
+                result.set_incumbent(point, start);
             }
         } else if result
             .incumbent
@@ -2083,16 +2073,9 @@ fn search(
             }
 
             if let Some(point) = point
-                && sign * point.objective >= bound
-                && result
-                    .incumbent
-                    .as_ref()
-                    .is_none_or(|v| sign * v.objective > sign * point.objective)
+                && result.improves(&point, sign, bound)
             {
-                result
-                    .first_incumbent_time
-                    .get_or_insert_with(|| start.elapsed());
-                result.incumbent = Some(point);
+                result.set_incumbent(point, start);
             }
         }
     }
@@ -2635,11 +2618,8 @@ fn search(
                         && sign * point.objective < best
                         && sign * point.objective >= bound
                     {
-                        result
-                            .first_incumbent_time
-                            .get_or_insert_with(|| start.elapsed());
                         best = sign * point.objective;
-                        result.incumbent = Some(point);
+                        result.set_incumbent(point, start);
                     }
 
                     // Only retry models eligible for the initial sparse dive.
@@ -2750,11 +2730,8 @@ fn search(
                         if let Some(point) = trial.point
                             && sign * point.objective < best
                         {
-                            result
-                                .first_incumbent_time
-                                .get_or_insert_with(|| start.elapsed());
                             best = sign * point.objective;
-                            result.incumbent = Some(point);
+                            result.set_incumbent(point, start);
                         }
                     }
 
@@ -2869,11 +2846,8 @@ fn search(
                             },
                         ) {
                         if let Some(point) = decision.incumbent {
-                            result
-                                .first_incumbent_time
-                                .get_or_insert_with(|| start.elapsed());
                             best = sign * point.objective;
-                            result.incumbent = Some(point);
+                            result.set_incumbent(point, start);
                         }
 
                         bound = bound.max(decision.lower);
@@ -2991,11 +2965,8 @@ fn search(
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
-                        result
-                            .first_incumbent_time
-                            .get_or_insert_with(|| start.elapsed());
                         best = sign * point.objective;
-                        result.incumbent = Some(point);
+                        result.set_incumbent(point, start);
                     }
 
                     if let Some(root) = root_hint.as_ref()
@@ -3054,10 +3025,7 @@ fn search(
                             && sign * trial.objective < best
                         {
                             best = sign * trial.objective;
-                            result
-                                .first_incumbent_time
-                                .get_or_insert_with(|| start.elapsed());
-                            result.incumbent = Some(trial);
+                            result.set_incumbent(trial, start);
                         }
                     }
 
@@ -3268,6 +3236,28 @@ fn search(
 mod tests {
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn improvements_respect_sense_bound_and_first_point_time() {
+        let mut result = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
+        let point = |objective| Incumbent {
+            x: vec![1.],
+            objective,
+            violation: 0.,
+        };
+        let start = Instant::now();
+        result.set_incumbent(point(4.), start);
+        let first = result.first_incumbent_time;
+        assert!(first.is_some());
+        assert!(!result.improves(&point(4.), 1., 3.));
+        assert!(!result.improves(&point(2.), 1., 3.));
+        assert!(result.improves(&point(3.), 1., 3.));
+        assert!(!result.improves(&point(7.), -1., -6.));
+        assert!(result.improves(&point(5.), -1., -6.));
+        result.set_incumbent(point(5.), start);
+        assert_eq!(result.first_incumbent_time, first);
+        assert_eq!(result.incumbent.unwrap().objective, 5.);
+    }
 
     #[test]
     fn switch_mask_requires_distinct_full_binary_domains() {
