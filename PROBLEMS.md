@@ -359,6 +359,11 @@ bounds have no Lean optimality proof.
   cut the open cost on `100_0_2_w` from 3,526.52 to 2,420.67 at
   100,000 nodes, taking 9.66% longer. At one second the new
   median was 2,435.35. The other nine costs and bounds held.
+  [Reserving the retry for larger budgets](benchmarks/regressions.md#preserving-short-schedule-searches)
+  reduced the first interval to 2,319.18 on all four layouts.
+  The other remains 380.38. Against the build before the retry,
+  all 120 comparisons at twelve smaller node limits matched or
+  improved both cost and bound. Three individual costs rose at 50 ms.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general

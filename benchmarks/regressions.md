@@ -635,3 +635,53 @@ and down 0.85 on `100_0_2_w`. The other 48 matched.
 Use the [same commands](#retrying-an-unfinished-generator-schedule)
 for `pilot` and `normal`. Run `fixed` on all ten inputs with the
 5 s ceiling and `spot` on `100_0_1_w` and `100_0_2_w` at one second.
+
+## Preserving short schedule searches
+
+The [node sweep](results/repair/commitment-limits.tsv) caught a cost
+of the retry that the 100,000-node test missed. On ten schedules at
+10,000, 30,000, 50,000 and 75,000 nodes, splitting the remaining work
+into thirds (`46933bf`) lost five costs and five bounds against
+`3104eb2`. A proportional cutoff (`width`) lost four bounds at
+10,000 nodes. A fixed allowance (`queuecap`) weakened the bound on
+`100_0_2_w` at 35,000, 40,000, 45,000 and 50,000 nodes.
+
+`52abf6c` keeps the first search intact below the queue capacity of
+65,536. Above it, including at the cutoff, the first two attempts
+can use up to 32,768 and 65,536 nodes in total, including the initial
+pricing work. After a costly first attempt the complete search
+uses seven peak hours. Every proposal still needs a feasible schedule
+across all hours.
+
+Of 120 pairs on ten schedules and twelve limits from 10,000 to
+75,000 nodes, 118 tied on cost and bound. The other two improved both
+on `100_0_2_w`, at 65,536 and 75,000 nodes. At 100,000 nodes the
+[original order and three permutations](results/repair/commitment-orders.tsv)
+gave the following values in all five rounds at five seconds.
+
+| Input | Build | Cost | Lower bound | Difference |
+| --- | --- | ---: | ---: | ---: |
+| `100_0_2_w` | `3104eb2` | 16,093,374.75 | 16,089,848.23 | 3,526.52 |
+| `100_0_2_w` | `52abf6c` | 16,092,396.20 | 16,090,077.02 | 2,319.18 |
+| `100_0_4_w` | Both | 15,751,370.61 | 15,750,990.22 | 380.38 |
+
+The first interval shrank by 34.24%. Its cost and bound also beat
+all three [pre-sorting permutations](hillclimb.md#consistent-generator-order).
+Both builds closed 40 of 50 original-order calls at each of one
+and five seconds, with 15 strict passes. At five seconds the median
+paired change in total time was −3.91% and instructions fell 4.32%.
+At one second the same ten costs and bounds held for each build.
+
+The two-node runs tied. At 50 ms all 50 pairs were feasible and on
+time with equal bounds and equal median costs per model, but three
+individual costs rose. In the largest miss, `100_0_1_w` stopped at
+206 nodes instead of 211 and cost 1,145,302 more. Replaying all ten
+models at each of the six observed node counts matched all 60 costs
+and bounds between builds. Fixed limits can change how the solver
+allocates work, so this check does not rule out losses at a deadline.
+
+Use the [paired commands](#retrying-an-unfinished-generator-schedule).
+The `depthN` series uses one round, `--node-limit N` and a six-second
+ceiling. Run `fixed` for all ten schedules at five seconds. For `gaps`
+use the two open schedules with `--column-order reverse`, `317601` and
+`317602` in separate runs.
