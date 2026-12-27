@@ -14,7 +14,7 @@ const AGREE: f64 = 1e-6;
 const NODES: u64 = 500;
 /// A sub-MIP with fewer nodes rarely gets past its root.
 const MIN_NODES: u64 = 50;
-/// Nodes from one sub-MIP to the next. Each failure doubles it.
+/// Initial delay between restrictions, doubled after unsuccessful tree searches.
 const GAP: u64 = 500;
 /// One sub-MIP may use this fraction of the remaining time and nodes.
 const SHARE: u32 = 20;
@@ -144,6 +144,7 @@ impl Rins {
         let until = limits.time_limit.map(|t| self.start.elapsed() + t);
         let budget = if local { nodes.min(48) } else { nodes };
         let mut spent = 0;
+        let mut presolved = false;
         let point = match search(
             &sub.problem,
             &sub.integers,
@@ -154,6 +155,7 @@ impl Rins {
         ) {
             Ok(answer) => {
                 spent = answer.nodes;
+                presolved = spent == 0 && answer.status == super::MilpStatus::Optimal;
                 result.nodes += answer.nodes;
                 result.iterations += answer.iterations;
                 answer.incumbent
@@ -184,7 +186,9 @@ impl Rins {
                 settings.cancelled() || until.is_some_and(|t| self.start.elapsed() >= t)
             });
             result.incumbent = Some(shifted.unwrap_or(point));
-        } else if !local {
+        } else if !local && !presolved {
+            // Reserve longer waits for searches that needed a tree or
+            // ran out of budget. A solved restriction still waits a gap.
             self.gap = self.gap.saturating_mul(2);
         }
 
@@ -436,6 +440,40 @@ mod tests {
     }
 
     #[test]
+    fn solving_a_restriction_without_an_lp_does_not_double_the_wait() {
+        let p = Problem::minimize(
+            vec![0., 0., 1.],
+            Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.), (0, 2, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+
+        let mut result = MilpSolution::presolve(MilpStatus::TimeLimit, Duration::ZERO);
+        result.incumbent = candidate(&p, vec![1., 0., 0.], &[0, 1], 0.);
+        let settings = Settings::default();
+        let solver = super::super::Solver::new_simplex(&p, settings.clone()).unwrap();
+        let mut rins = Rins::new(
+            p.var_bounds().lower(),
+            p.var_bounds().upper(),
+            Instant::now(),
+            10_000,
+        );
+
+        assert!(!rins.improve(
+            &p,
+            &[0, 1],
+            &[0.5, 0., 0.5],
+            &settings,
+            &mut result,
+            &solver
+        ));
+        assert_eq!(result.nodes, 0);
+        assert!(!rins.due(GAP - 1));
+        assert!(rins.due(GAP));
+    }
+
+    #[test]
     fn connected_search_trades_switches_and_reoptimizes_continuous_flow() {
         // A dense budget couples all 70 switches. The first pair also
         // shares a short equality and controls a continuous shipment.
@@ -629,6 +667,7 @@ mod tests {
             assert_eq!(accepted, best < start.objective - 1e-9, "seed {seed}");
 
             if !accepted {
+                assert_eq!(rins.gap, 2 * GAP, "seed {seed}");
                 assert_eq!(point.x, start.x, "seed {seed}");
                 continue;
             }
