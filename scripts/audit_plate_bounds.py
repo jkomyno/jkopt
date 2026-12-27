@@ -335,11 +335,18 @@ def outward(bound, upper):
     return f"{'-' if value < 0 else ''}{abs(value) // scale}.{abs(value) % scale:012d}"
 
 
-def controls(binaries, writer, *, large=False):
+CONTROL_PANELS = {
+    "small": (("nql30", "nql60", "nql90", "qssp30", "qssp60"), 2.),
+    "large": (("qssp90", "qssp180"), 10.),
+    "linked": (("nql180",), 35.),
+}
+
+
+def controls(binaries, writer, *, panel="small"):
     """Distinguish changes of units from perturbations of the plate coefficients."""
-    names = ("qssp90", "qssp180") if large else ("nql30", "nql60", "nql90", "qssp30", "qssp60")
+    names, seconds = CONTROL_PANELS[panel]
     options = SimpleNamespace(method="auto", precision="f64", device="cpu",
-                              tolerance=1e-8, time_limit=10. if large else 2.)
+                              tolerance=1e-8, time_limit=seconds)
     writer.writerow(["solver", "model", "change", *cb.Score._fields])
     with (cb.ROOT / "benchmarks/cblib.tsv").open() as source:
         cases = csv.DictReader((s for s in source if not s.startswith("#")), delimiter="\t")
@@ -355,7 +362,7 @@ def controls(binaries, writer, *, large=False):
                     radius = float(change.split("_")[1])
                     variant = original._replace(b=original.b * radius)
                 elif change == "round_to_half":
-                    if not name.startswith("nql"):
+                    if name not in ("nql30", "nql60", "nql90"):
                         continue
                     a = original.a.copy()
                     a.data = np.rint(2 * a.data) / 2
@@ -401,17 +408,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--controls", type=Path, metavar="BEFORE",
-                       help="compare against a second harness on scaled and perturbed cases")
-    group.add_argument("--large-controls", type=Path, metavar="BEFORE",
-                       help="compare row scaling and radius changes on qssp90 and qssp180 at 10 s")
+    for panel, (names, seconds) in CONTROL_PANELS.items():
+        flag = "--controls" if panel == "small" else f"--{panel}-controls"
+        group.add_argument(flag, dest=panel, type=Path, metavar="BEFORE",
+                           help=f"compare transformed inputs for {', '.join(names)} at {seconds:g} s")
     args = parser.parse_args()
     options = SimpleNamespace(method="auto", precision="f64", device="cpu",
                               tolerance=1e-9, time_limit=35.)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
-    if before := args.controls or args.large_controls:
-        controls((before, args.binary), writer, large=args.large_controls is not None)
-        return
+    for panel in CONTROL_PANELS:
+        if before := getattr(args, panel):
+            controls((before, args.binary), writer, panel=panel)
+            return
     writer.writerow(["model", "sha256", "coefficients", "lower", "upper", "archive", "archive_excluded"])
     with (cb.ROOT / "benchmarks/cblib.tsv").open() as source:
         cases = csv.DictReader((s for s in source if not s.startswith("#")), delimiter="\t")

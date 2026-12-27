@@ -176,6 +176,14 @@ checks each exported point after undoing the change of units.
 mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --large-controls "$before"
 ```
 
+For the linked disks in `nql180`, repeat those four transformations
+with a 35-second limit and the same tolerance. Its coefficients already
+match the exact half units, so rounding them would repeat the original.
+
+```sh
+mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --linked-controls "$before"
+```
+
 For heap traces save the first result of `compare_cblib.jkopt_input`
 for each model as a text file. Pass those paths to
 `mise exec -- python3 scripts/netlib_heap.py "$before" "$after" --cblib --only`.

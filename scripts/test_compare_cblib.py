@@ -93,17 +93,23 @@ class CblibTest(unittest.TestCase):
         with self.assertRaises(cbf.Unsupported):
             cbf.read(CBF.replace("QR 3\n\nCON", "EXP 3\n\nCON"))
 
-    def test_large_plate_controls_cover_both_sizes_and_preserve_timeouts(self):
+    def test_large_plate_controls_cover_both_structures_and_preserve_timeouts(self):
+        for panel, names, limit in (("large", ("qssp90", "qssp180"), 10),
+                                    ("linked", ("nql180",), 35)):
+            with self.subTest(panel=panel):
+                self.check_plate_controls(panel, names, limit)
+
+    def check_plate_controls(self, panel, names, limit):
         output = io.StringIO()
-        timeout = ("TimeLimit", False, 10.1, None, None)
+        timeout = ("TimeLimit", False, limit + 0.1, None, None)
         with patch.object(plates.cb, "load", return_value=self.model), \
                 patch.object(plates.cb, "run_jkopt", return_value=timeout) as run:
-            plates.controls((Path("a"), Path("b")), csv.writer(output), large=True)
-        self.assertTrue(all(call.args[2].time_limit == 10 for call in run.call_args_list))
+            plates.controls((Path("a"), Path("b")), csv.writer(output), panel=panel)
+        self.assertTrue(all(call.args[2].time_limit == limit for call in run.call_args_list))
         rows = list(csv.DictReader(io.StringIO(output.getvalue())))
         self.assertCountEqual(
             [(r["model"], r["change"], r["solver"]) for r in rows],
-            [(name, change, solver) for name in ("qssp90", "qssp180")
+            [(name, change, solver) for name in names
              for change in ("scale_8", "scale_20", "radius_0.25", "radius_3")
              for solver in ("before", "after")],
         )
