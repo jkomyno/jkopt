@@ -158,6 +158,7 @@ impl Rins {
                 presolved = spent == 0 && answer.status == super::MilpStatus::Optimal;
                 result.nodes += answer.nodes;
                 result.iterations += answer.iterations;
+
                 answer.incumbent
             }
             Err(_) => None,

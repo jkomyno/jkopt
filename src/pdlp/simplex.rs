@@ -1086,6 +1086,7 @@ impl Simplex {
                         }
                     }
                 }
+
                 return;
             }
             // An absent coefficient must never multiply an infinite price.

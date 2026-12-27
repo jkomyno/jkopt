@@ -488,6 +488,7 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
             // the right side and the integer terms. One such row is
             // enough, even when other rows also constrain this total.
             let rhs = p.row_bounds().lower()[i];
+
             if rhs == p.row_bounds().upper()[i]
                 && rhs.abs() <= MAX
                 && values.iter().all(|v| v.abs() <= MAX)
@@ -498,6 +499,7 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
                     .fold(rhs.abs() as i64, |g, v| gcd(g, v.abs() as i64));
 
                 let j = cols[k] as usize;
+
                 if unit as f64 * p.objective()[j].abs() <= MAX {
                     let current = units.get_mut(&j)?;
                     *current = unit.max(*current);

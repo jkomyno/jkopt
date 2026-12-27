@@ -363,7 +363,10 @@ pub(super) fn roundings(
     mut cutoff: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let choices = fractional(ids, root).take(FLIP_BITS + 1).collect::<Vec<_>>();
+    let choices = fractional(ids, root)
+        .take(FLIP_BITS + 1)
+        .collect::<Vec<_>>();
+
     let trials = 1 << choices.len();
     let batches = flip_budget(p) / trials;
 
@@ -558,6 +561,7 @@ mod tests {
             Bounds::new(vec![0.; 10], vec![1.; 10]).unwrap(),
         )
         .unwrap();
+
         let ids: Vec<_> = (0..9).collect();
         let mut lp = crate::Solver::new_simplex(&p, Settings::default())
             .unwrap()

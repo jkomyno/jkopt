@@ -273,6 +273,7 @@ impl Brancher {
         for &j in &candidates {
             self.scores[j] = self.score(j, x[j]);
         }
+
         let rank = |&j: &usize, &k: &usize| self.scores[k].total_cmp(&self.scores[j]);
 
         if candidates.len() > 3 {
