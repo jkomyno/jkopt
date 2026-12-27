@@ -18,8 +18,15 @@ class Backlogs(KnownOptimum):
         tight = period._replace(suppliers=(supplier._replace(capacity=3),))
         self.assertEqual(optimum([period, tight]), 26)
 
+    def test_exclusive_choice_cannot_split_a_delivery(self):
+        a = Supplier(4, 2, (1, 10))
+        b = Supplier(4, 2, (10, 1))
+        period = Period((2, 2), (1, 1), (a, b))
+        self.assertEqual(optimum([period]), 8)
+        self.assertEqual(optimum([period._replace(exclusive=True)]), 24)
+
     def test_two_customers_share_capacity_in_every_order(self):
-        for suite in ("single", "shared"):
+        for suite in ("single", "shared", "exclusive"):
             for seed in range(7284, 7287):
                 periods = generate(seed, suite)
                 expected = optimum(periods)
