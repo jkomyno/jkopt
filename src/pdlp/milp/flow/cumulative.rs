@@ -21,14 +21,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     {
         return None;
     }
-    let mut binary = vec![false; m];
-
-    for &j in integers {
-        if binary[j] || vars.upper()[j] != 1. {
-            return None;
-        }
-        binary[j] = true;
-    }
+    let binary = super::super::binary_mask(vars, integers)?;
 
     let mut known = vec![false; m];
 

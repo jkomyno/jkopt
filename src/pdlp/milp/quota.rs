@@ -116,13 +116,10 @@ pub(super) fn evaluate(
     {
         return None;
     }
-    let mut binary = vec![false; n];
+    let binary = super::binary_mask(p.var_bounds(), ids)?;
 
-    for &j in ids {
-        if c[j] != 0. || p.var_bounds().lower()[j] != 0. || p.var_bounds().upper()[j] != 1. {
-            return None;
-        }
-        binary[j] = true;
+    if ids.iter().any(|&j| c[j] != 0.) {
+        return None;
     }
 
     let mut counts = Vec::new();

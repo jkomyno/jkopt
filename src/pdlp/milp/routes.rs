@@ -68,14 +68,7 @@ fn routes(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<Ve
     {
         return None;
     }
-    let mut binary = vec![false; p.num_vars()];
-
-    for &k in ids {
-        if p.var_bounds().lower()[k] != 0. || p.var_bounds().upper()[k] != 1. {
-            return None;
-        }
-        binary[k] = true;
-    }
+    let binary = super::binary_mask(p.var_bounds(), ids)?;
     // A selected arc raises the order by at least one.
     let rows = p.row_bounds();
 

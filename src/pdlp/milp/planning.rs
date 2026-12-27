@@ -51,13 +51,7 @@ impl<'a> Model<'a> {
         {
             return None;
         }
-        let mut binary = vec![false; n];
-
-        for &j in ids {
-            if vars.upper()[j] != 1. || std::mem::replace(&mut binary[j], true) {
-                return None;
-            }
-        }
+        let binary = super::binary_mask(vars, ids)?;
 
         let mut arcs = vec![Arc::default(); n];
 

@@ -30,14 +30,7 @@ impl<'a> Packing<'a> {
         {
             return None;
         }
-        let mut binary = vec![false; n];
-
-        for &j in ids {
-            if binary[j] || b.upper()[j] != 1. {
-                return None;
-            }
-            binary[j] = true;
-        }
+        let binary = super::binary_mask(b, ids)?;
 
         let mut switch = vec![usize::MAX; n];
         let mut units = vec![];

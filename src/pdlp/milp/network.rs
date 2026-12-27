@@ -40,13 +40,10 @@ impl Network {
         }
         small(p.offset())?;
 
-        let mut binary = vec![false; 2 * n];
+        let binary = super::binary_mask(p.var_bounds(), ids)?;
 
         for &j in ids {
-            if std::mem::replace(&mut binary[j], true)
-                || p.var_bounds().upper()[j] != 1.
-                || small(p.objective()[j])? < 0
-            {
+            if small(p.objective()[j])? < 0 {
                 return None;
             }
         }

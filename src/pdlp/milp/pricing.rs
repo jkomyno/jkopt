@@ -74,13 +74,7 @@ impl<'a> Model<'a> {
         {
             return None;
         }
-        let mut binary = vec![false; n];
-
-        for &j in ids {
-            if vars.upper()[j] != 1. || std::mem::replace(&mut binary[j], true) {
-                return None;
-            }
-        }
+        let binary = super::binary_mask(vars, ids)?;
 
         let profit = |j: usize| (-p.sense().sign() * p.objective()[j]) as i64;
         let mut shared = Vec::new();

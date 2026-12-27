@@ -50,14 +50,7 @@ fn choices(p: &Problem, ids: &[usize]) -> Option<Vec<Group>> {
     let mut owner = vec![None; p.num_vars()];
     let mut groups = Vec::new();
 
-    let mut binary = vec![false; p.num_vars()];
-
-    for &j in ids {
-        if vars.lower()[j] != 0. || vars.upper()[j] != 1. {
-            return None;
-        }
-        binary[j] = true;
-    }
+    let binary = super::binary_mask(vars, ids)?;
 
     for i in 0..p.num_rows() {
         if b.upper()[i].is_infinite() {

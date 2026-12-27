@@ -263,23 +263,24 @@ fn random_index(mut seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
-fn binary(p: &Problem, integers: &[usize]) -> bool {
-    let n = p.num_vars();
-    let vars = p.var_bounds();
+// These reductions require distinct switches with the full binary domain.
+// Recognizers that also accept fixed or general integers check those separately.
+fn binary_mask(vars: &Bounds, integers: &[usize]) -> Option<Vec<bool>> {
+    let mut mask = vec![false; vars.len()];
 
-    if !(1..=131072).contains(&n)
-        || integers.len() != n
-        || vars.lower().iter().any(|&x| x != 0.)
-        || vars.upper().iter().any(|&x| x != 1.)
-    {
-        return false;
+    for &j in integers {
+        if mask[j] || vars.lower()[j] != 0. || vars.upper()[j] != 1. {
+            return None;
+        }
+        mask[j] = true;
     }
+    Some(mask)
+}
 
-    let mut seen = vec![false; n];
-
-    integers
-        .iter()
-        .all(|&j| !std::mem::replace(&mut seen[j], true))
+fn binary(p: &Problem, integers: &[usize]) -> bool {
+    (1..=131072).contains(&p.num_vars())
+        && integers.len() == p.num_vars()
+        && binary_mask(p.var_bounds(), integers).is_some()
 }
 
 // A point rediscovered by the solver must have the same price as its hint.
@@ -3237,6 +3238,19 @@ fn search(
 mod tests {
     use super::*;
     use crate::sparse::Csr;
+
+    #[test]
+    fn switch_mask_requires_distinct_full_binary_domains() {
+        let vars = Bounds::new(vec![0., 0., 1., 0.], vec![1., 2., 1., 1.]).unwrap();
+        assert_eq!(
+            binary_mask(&vars, &[3, 0]),
+            Some(vec![true, false, false, true])
+        );
+
+        for columns in [[0, 0], [1, 0], [2, 3]] {
+            assert!(binary_mask(&vars, &columns).is_none());
+        }
+    }
 
     #[test]
     fn interrupted_presolve_retains_the_bound_in_the_original_sense() {

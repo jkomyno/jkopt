@@ -37,13 +37,10 @@ impl Model {
         }
         let vars = p.var_bounds();
 
-        let mut binary = vec![false; n];
+        let binary = super::binary_mask(vars, ids)?;
 
-        for &j in ids {
-            if vars.lower()[j] != 0. || vars.upper()[j] != 1. || p.objective()[j] != 0. {
-                return None;
-            }
-            binary[j] = true;
+        if ids.iter().any(|&j| p.objective()[j] != 0.) {
+            return None;
         }
 
         let peaks: Vec<_> = (0..n).filter(|&j| !binary[j]).collect();

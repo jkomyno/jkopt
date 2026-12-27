@@ -158,14 +158,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
     let vars = p.var_bounds();
 
-    let mut binary = vec![false; p.num_vars()];
-
-    for &j in ids {
-        if vars.lower()[j] != 0. || vars.upper()[j] != 1. {
-            return None;
-        }
-        binary[j] = true;
-    }
+    let binary = super::binary_mask(vars, ids)?;
 
     let jobs: Vec<_> = (0..p.num_vars()).filter(|&j| !binary[j]).collect();
 

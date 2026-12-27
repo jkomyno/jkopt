@@ -57,14 +57,7 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
     {
         return None;
     }
-    let mut binary = vec![false; n];
-
-    for &j in ids {
-        if vars.lower()[j] != 0. || vars.upper()[j] != 1. || std::mem::replace(&mut binary[j], true)
-        {
-            return None;
-        }
-    }
+    let binary = super::binary_mask(vars, ids)?;
 
     let mut sum = 0;
     let mut least = MAX;
