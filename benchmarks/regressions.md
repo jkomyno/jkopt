@@ -296,3 +296,64 @@ in an otherwise identical harness. Pass each serialized input from
 `--precision f64`. Repeat with `--point` and both precisions for
 the export checks. Use `--method auto --time-limit .5` with the
 original iteration limit to repeat the five-model timed comparison.
+
+## Starting phase one with smaller row errors
+
+A zero-cost simplex probe looks for a certificate of infeasibility.
+On a bounded model with more rows than columns it can start each
+column at the endpoint nearest zero, or at the endpoint nearest the
+current homogeneous self-dual (HSD) point. The latter helped both
+[pipe models](hsd-exact.md#choosing-a-starting-bound-in-phase-one)
+but added 668 steps on `neos-950242_if`.
+
+In `c73546a` the probe compares the sum of squared row violations in
+the scaled simplex coordinates. The start near the HSD point must
+improve this sum. On `neos-950242_if` it raised the sum from 256 to
+281. On `piperout-d20_if` it cut the sum from 468,411 to 37,909.
+Both starts keep the zero objective and the same proof checks on
+the original model.
+
+[Five alternating pairs](results/repair/phase-one.tsv) per model gave
+the same step counts in every round. All 30 certificates passed
+independent fraction replay. The columns give medians.
+
+| Model | Steps before → after | Seconds before → after | Billion instructions before → after |
+| --- | ---: | ---: | ---: |
+| `neos-950242_if` | 5,730 → 5,062 | 0.840 → 0.642 | 18.396 → 14.474 |
+| `piperout-d20_if` | 6,501 → 6,501 | 0.479 → 0.479 | 11.450 → 11.453 |
+| `piperout-d27_if` | 7,491 → 7,491 | 0.482 → 0.484 | 11.768 → 11.772 |
+
+At three seconds, each build supplied 114 checked proofs across
+127 archive models. The same 111 agreed with the archive labels.
+On these 111 calls the step total fell from 653,166 to 652,401.
+In addition to the 668 steps above, `neos-578379_if` saved 46 and
+`physiciansched5-3_if` saved 51. Every other count tied.
+The three [decimal input disagreements](hsd-exact.md#decimal-unboundedness)
+remain. The binary64 proofs establish infeasibility and the exact
+decimal witnesses establish unboundedness on `atlanta-ip_ub`,
+`dws012-02_ub` and `dws008-03_ub`.
+Each of the 13 timeouts supplied an independently checked proof
+on a separate 30-second retry with the new build. The longest took
+23.57 s on `genus-sym-g62-2_if`. Overall, 124 of 127 proofs agree
+with the archive.
+
+Both builds proved all 72 generated conflicts and 29 Netlib conflicts.
+The [feasible controls](results/repair/phase-one-controls.tsv) covered
+60 generated LPs and 77 Netlib LPs at 1e-4 and 1e-8. Both verified
+273 of 274 calls. Every exported point digest matched across the pair,
+including the sole timeout on `woodw` at 1e-8.
+In three more pairs at a 12-second limit, all six `woodw` calls
+verified after 71,948 steps.
+
+Use the `trace` release harness with `direct,threads` at `d50ad51`
+(build 0) and `c73546a` (build 1). The `first` and `more` rows use
+the [focused replay commands](hsd-exact.md#choosing-a-starting-bound-in-phase-one)
+with five rounds. For the archive, remove `--only` and `--rounds`.
+Run each archive again at 30 seconds with only the new binary and
+`--only` the missing proofs. This single worker is indexed 0 in
+the retry rows. For controls, keep `--instructions`, include
+`--point-digest` on the feasible runs and use all three generated
+panels plus Netlib. The latter uses `--netlib` on conflicts and
+`--panel netlib` on feasible LPs.
+The `netlib-wood` rows also use `--only woodw --tolerance 1e-8
+--seconds 12 --rounds 3`.

@@ -406,8 +406,11 @@ bounds have no Lean optimality proof.
   [Starting phase one near the HSD point](benchmarks/hsd-exact.md#choosing-a-starting-bound-in-phase-one)
   recovered `piperout-d27_if` at three seconds in three pairs. A
   fresh paired replay gained two proofs at three seconds (104 to
-  106). All 21 retries verified. The extra 668 steps on
-  `neos-950242_if` remain a regression.
+  106). All 21 retries verified. [Comparing scaled row errors](benchmarks/regressions.md#starting-phase-one-with-smaller-row-errors)
+  restored `neos-950242_if` from 5,730 to 5,062 steps while keeping
+  both `piperout` improvements. In a new replay both builds returned
+  114 proofs at three seconds. The same 111 agreed with the archive.
+  All 13 retries supplied verified proofs within 30 seconds.
   [Sparse scale sums and shared bounds](benchmarks/hillclimb.md#hsd-projection-work-and-first-differences)
   reduced Netlib instruction counts at both targets. Polishing
   converged points with spare iterations raised reference passes
