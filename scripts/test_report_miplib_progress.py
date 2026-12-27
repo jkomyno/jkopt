@@ -65,7 +65,13 @@ class Progress(unittest.TestCase):
         self.assertEqual((defaults.rounds, defaults.node_limit), (5, None))
         _, args = options([*files, "--node-limit", "128", "--rounds", "3"])
         self.assertEqual((args.rounds, args.node_limit), (3, 128))
+        _, args = options([*files, "--panel", "orion", "--order", "741607", "--median"])
+        self.assertEqual(
+            (args.panel, args.order, args.median), ("orion", "741607", True)
+        )
         for flags in (
+            ["--panel", "orion", "--order", "741608"],
+            ["--half", "--median"],
             ["--node-limit", "0"],
             ["--node-limit", str(2**64)],
             ["--node-limit", "1", "--half"],
@@ -80,6 +86,7 @@ class Progress(unittest.TestCase):
         rows = [timeout, dict(timeout, nodes="61")]
         self.assertEqual(limits(rows), {"a": 48})
         self.assertEqual(limits(rows, half=True), {"a": 24})
+        self.assertEqual(limits(rows, typical=True), {"a": 85})
         for nodes, expected in (("9", 3), ("1", 1)):
             self.assertEqual(limits([dict(timeout, nodes=nodes)], half=True), {"a": expected})
         for change in (

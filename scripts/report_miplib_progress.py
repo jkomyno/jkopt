@@ -20,6 +20,7 @@ from run_stress import GAP_TIMES, ROOT
 BENCH = ROOT / "benchmarks"
 RESULTS = BENCH / "results"
 WORKERS = ("baseline", "jkopt")
+PANEL_ORDERS = {"compact": ("original",), "orion": ("original", "reverse", "741607")}
 
 
 def manifest(panel):
@@ -302,11 +303,7 @@ def main():
         cases = manifest(args.panel)
         index = mip.read(RESULTS / "climb/mip-families.tsv")
         labels = families([r for r in index if r["panel"] == args.panel], cases)
-        orders = (
-            ["original"]
-            if args.panel == "compact"
-            else ["original", "reverse", "741607"]
-        )
+        orders = PANEL_ORDERS[args.panel]
         trials = list(
             normalized((r for path in args.results for r in mip.read(path)), cases)
         )
