@@ -2330,11 +2330,21 @@ fn search(
             result.incumbent = Some(next);
         }
 
-        if watched {
-            report(Progress {
-                best_bound: lowest(bound, closed, best, &path, &queue, &pool).map(|b| sign * b),
-                ..result.progress()
-            });
+        // A global price step can close the gap even when this node's
+        // unrounded price cannot prune it. Scan the rest of the frontier
+        // only within one step of the incumbent, before charging a new node.
+        let near = global_step.is_some_and(|step| best.is_finite() && best - bound <= step);
+        if watched || near {
+            let global = lowest(bound, closed, best, &path, &queue, &pool);
+            if watched {
+                report(Progress {
+                    best_bound: global.map(|b| sign * b),
+                    ..result.progress()
+                });
+            }
+            if near && global == Some(best) && !expired() {
+                break Optimal;
+            }
         }
 
         if bound != f64::INFINITY && !dominated(bound, best) {

@@ -2109,30 +2109,43 @@ fn continuous_quantities_cannot_be_rounded_to_the_price_grid() {
     assert_eq!(result.best_bound, Some(3.125));
 }
 
-#[test]
-fn continuous_overtime_has_an_integral_cheapest_endpoint_for_each_job_count() {
+// The LP earns 5 at 5/3 jobs. Whole jobs earn multiples of 3 after
+// buying the cheapest feasible overtime from the available shifts.
+fn one_node_overtime(costs: &[f64], limits: &[f64]) {
+    let n = costs.len();
+    let mut hint = vec![0.; n];
+    hint[0] = 1.;
     for (sign, build) in [
         (1., Problem::minimize as fn(_, _, _, _) -> _),
         (-1., Problem::maximize),
     ] {
+        let row = (0..n).map(|j| (0, j, if j == 0 { 3. } else { -1. }));
         let p = build(
-            vec![-3. * sign, 6. * sign],
-            Csr::from_triplets(1, 2, [(0, 0, 3.), (0, 1, -1.)]).unwrap(),
+            costs.iter().map(|c| sign * c).collect(),
+            Csr::from_triplets(1, n, row).unwrap(),
             Bounds::at_most(vec![5.]).unwrap(),
-            Bounds::new(vec![0.; 2], vec![5., 10.]).unwrap(),
+            Bounds::new(vec![0.; n], limits.to_vec()).unwrap(),
         )
         .unwrap()
         .with_offset(0.125)
         .unwrap();
 
-        let result =
-            solve_milp_with_hint(&p, &[0], Settings::default(), 1, Some(&[1., 0.])).unwrap();
-
+        let result = solve_milp_with_hint(&p, &[0], Settings::default(), 1, Some(&hint)).unwrap();
         let optimum = 0.125 - 3. * sign;
         assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
         assert_eq!(result.incumbent.unwrap().objective, optimum);
         assert!((result.best_bound.unwrap() - optimum).abs() <= 1e-12);
     }
+}
+
+#[test]
+fn continuous_overtime_has_an_integral_cheapest_endpoint_for_each_job_count() {
+    one_node_overtime(&[-3., 6.], &[5., 10.]);
+}
+
+#[test]
+fn a_global_price_bound_can_prove_the_last_allowed_node() {
+    one_node_overtime(&[-3., 6., 9.], &[5., 4., 6.]);
 }
 
 #[test]
