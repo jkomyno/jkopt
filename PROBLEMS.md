@@ -299,74 +299,28 @@ bounds have no Lean optimality proof.
   All 28 points remained feasible on time with the same 18 closed gaps.
   At 50 ms and separately at two nodes, all ten unit-commitment models
   returned feasible schedules.
-- [ ] Close the remaining gaps in the [ten original unit-commitment cases](benchmarks/misocp-search.md#remaining-unit-commitment-gaps).
-  Across the first three rounds the median gap fell from 24.18% to
-  0.0732% and the median difference from the reference fell from
-  11.11% to 0.0126%. All ten timed out in that study. The widest
-  gap was 0.1588% on `50_0_1_w`.
-  [Initial capacity and ramp pricing](benchmarks/hillclimb.md#five-paired-commitment-trials)
-  reduced the median gap to 0.0430% and the widest to 0.0935% over
-  five pairs. All ten median bounds and costs improved. The 50 ms
-  and two-node controls retained 50/50 on-time points each. All ten
-  one-second cases still need stronger bounds and feasible schedules.
-  [Joint capacity bounds](benchmarks/hillclimb.md#joint-capacity-bounds-for-unit-commitment)
-  reduced the median gap to 0.0375%, with all 50 paired lower bounds
-  stronger. Reoptimizing production after fixing the switches recovered
-  0.42% of the open cost. [Seven peak hours](benchmarks/hillclimb.md#seven-peak-hours-in-unit-commitment)
-  cut the median gap to 0.020875%. All 50 paired lower bounds
-  improved, with 22 gains and eight ties under column permutations.
-  The original costs held. [Pricing surviving schedules](benchmarks/hillclimb.md#first-checked-unit-commitment-closure)
-  closed `50_0_3_w` in five original trials and three permutations.
-  [Hourly feasibility and the queue bound](benchmarks/hillclimb.md#second-checked-unit-commitment-closure)
-  closed `50_0_2_w` as well. Eight models still timed out.
-  [Exact decimal replay](benchmarks/hillclimb.md#exact-feasible-points-below-the-reference)
-  found checked feasible costs below the archive on three of those eight.
-  [Reusing ramp limits](benchmarks/hillclimb.md#reusing-generator-limits-across-pricing-passes)
-  reduced fixed-work time by 5.2% and improved 28 of 50 costs at
-  50 ms. Five one-second bounds fell across the four column orders.
-  [An eighth demand](benchmarks/hillclimb.md#third-unit-commitment-closure)
-  closed `50_0_5_w` in five trials and three permutations, with a
-  feasible cost 143.85 below the reference. The strict test still
-  accepts only two cases. [Sharing generator costs](benchmarks/hillclimb.md#sharing-generator-costs-across-hours)
-  reduced the median gap from 0.00719% to 0.00438% across all ten.
-  [Tighter generator limits](benchmarks/hillclimb.md#tightening-the-limit-for-each-generator)
-  cut the gap on `50_0_4_w` from 0.02149% to 0.01199%.
-  Five other timed bounds weakened. Seven gaps remain open.
-  [Repairing uncovered hours](benchmarks/hillclimb.md#repairing-loads-outside-the-projected-hours)
-  reduced the median gap to 0.00289%. Two schedules cost less in all
-  five original pairs. On three permutations all 30 costs tied.
-  [Two additional capacity checks](benchmarks/hillclimb.md#screening-two-additional-hours)
-  reduced the median gap to 0.00177%. On `100_0_3_w` the checked
-  cost is now 6.83 below the reference. At fixed work the open
-  cost fell from 664.63 to 284.37, with 15.35% more time.
-  [Pricing binding ramps](benchmarks/hillclimb.md#fourth-unit-commitment-closure)
-  closed `100_0_5_w`. Per-capacity bounds retained all five
-  closures and 15/15 reordered repeats. The checked cost is 35.38
-  below the reference. Four of ten gaps closed and two passed
-  the strict comparison. Six gaps remained open at that stage.
-  [Hourly imbalance prices](benchmarks/hillclimb.md#pricing-unmet-hourly-demand)
-  and [consistent column ordering](benchmarks/hillclimb.md#consistent-generator-order)
-  now close eight gaps on each of four column layouts at 100,000
-  nodes with a five-second ceiling. Three pass the strict comparison.
-  On `100_0_2_w` and `100_0_4_w` the remaining cost intervals are
-  3,526.52 and 380.38 wide. Sorting weakened the first model's bound
-  under all three reordered layouts. At one second the four layouts
-  together improved from 96/200 to 112/200 numerical closures.
-  The [full one-second comparison](benchmarks/hillclimb.md#final-one-second-mixed-integer-cone-comparison)
-  raised strict passes from 26 to 29 of 47 in every round.
-  Numerical closures rose from 185 to 224 of 235. All points
-  were feasible and on time. Median total solve time fell from
-  11.41 to 8.30 s. Seventy-nine closures missed the published
-  objective tolerance.
-  [Retrying an incomplete schedule](benchmarks/regressions.md#retrying-an-unfinished-generator-schedule)
-  cut the open cost on `100_0_2_w` from 3,526.52 to 2,420.67 at
-  100,000 nodes, taking 9.66% longer. At one second the new
-  median was 2,435.35. The other nine costs and bounds held.
-  [Reserving the retry for larger budgets](benchmarks/regressions.md#preserving-short-schedule-searches)
-  reduced the first interval to 2,319.18 on all four layouts.
-  The other remains 380.38. Against the build before the retry,
-  all 120 comparisons at twelve smaller node limits matched or
-  improved both cost and bound. Three individual costs rose at 50 ms.
+- [ ] **Close the two remaining unit-commitment gaps.** Across the
+  [ten original schedules](benchmarks/misocp-search.md#remaining-unit-commitment-gaps),
+  [hourly prices](benchmarks/hillclimb.md#pricing-unmet-hourly-demand)
+  and [consistent ordering](benchmarks/hillclimb.md#consistent-generator-order)
+  raised numerical closures from zero to eight at 100,000 nodes with
+  a five-second ceiling. Three of the eight closures match the published
+  cost within tolerance. The cost on `100_0_4_w` also matches, but its
+  bound leaves a gap. [Independent decimal checks](benchmarks/hillclimb.md#exact-feasible-points-below-the-reference)
+  found feasible schedules below several published costs.
+  Keep both scores and test the one-second deadline separately.
+
+  | Unfinished case | Checked cost | Lower bound | Remaining cost interval |
+  | --- | ---: | ---: | ---: |
+  | `100_0_2_w` | 16,092,396.20 | 16,090,077.02 | 2,319.18 |
+  | `100_0_4_w` | 15,751,370.61 | 15,750,990.22 | 380.38 |
+
+  [Retrying an incomplete search on fewer hours](benchmarks/regressions.md#preserving-short-schedule-searches)
+  narrowed the first interval by 34.24% across four column orders.
+  All 120 pairs at twelve smaller node limits matched or improved
+  both cost and bound. Three individual costs rose at 50 ms.
+  Test earlier schedule recovery at short deadlines and preserve
+  feasible points on every order.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
