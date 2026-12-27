@@ -20,6 +20,17 @@ const PRICED: usize = PROJECTED + 1;
 const PEAKS: usize = PRICED + 2;
 const MAX_STATES: usize = 65_536;
 
+// Splitting a short search can leave both projections unfinished.
+// With a larger budget, share at most one queue's worth of expansions
+// across both passes. These ceilings include the initial price search.
+fn projection_limits(limit: u64) -> [u64; 2] {
+    if limit < MAX_STATES as u64 {
+        [limit, 0]
+    } else {
+        [MAX_STATES as u64 / 2, MAX_STATES as u64]
+    }
+}
+
 type Capacity = [f64; PEAKS];
 type PriceSchedule<'a> = dyn FnMut(&[u64], &mut Work<'_>) -> Option<f64> + 'a;
 
@@ -832,7 +843,15 @@ impl Fleet {
         price: &mut PriceSchedule<'_>,
     ) -> Option<f64> {
         let mut target = gap.end;
-        let mut graph = self.capacity_graph(prices, startup_price, target, work, PEAKS)?;
+
+        // After an expensive first pass, retain its width for the
+        // complete search instead of adding three more peaks.
+        let count = if work.nodes >= projection_limits(work.limit)[0] {
+            PROJECTED
+        } else {
+            PEAKS
+        };
+        let mut graph = self.capacity_graph(prices, startup_price, target, work, count)?;
 
         // A grouped cover can eliminate masks even when the
         // full list fits. A failed grouping still permits a direct
@@ -872,20 +891,23 @@ impl Fleet {
         work: &mut Work<'_>,
         proposal: &mut Vec<u64>,
     ) -> Option<f64> {
-        // A wide cover may exhaust its queue before reaching a leaf.
-        // Leave most nodes for the full search. If there is no proposal,
-        // try half the full set of peaks and keep both valid bounds.
+        // Keep short searches intact. If the first queue grows too
+        // expensive, retry on fewer peaks and retain the stronger bound.
         let mut lower = None::<f64>;
 
-        for count in [PROJECTED, PEAKS / 2] {
+        for (count, limit) in [PROJECTED, PEAKS / 2]
+            .into_iter()
+            .zip(projection_limits(work.limit))
+        {
+            if work.nodes >= limit {
+                continue;
+            }
+
             let Some(graph) = self.capacity_graph(prices, startup_price, target, work, count)
             else {
                 break;
             };
-            let mut trial = Work {
-                limit: work.nodes + (work.limit - work.nodes).div_ceil(3),
-                ..*work
-            };
+            let mut trial = Work { limit, ..*work };
 
             let result = graph.solve(target, &mut trial, Pass::Projected(proposal));
             work.nodes = trial.nodes;
@@ -2011,6 +2033,18 @@ mod tests {
     }
 
     #[test]
+    fn projections_leave_short_budgets_intact_and_respect_the_cap() {
+        let n = super::MAX_STATES as u64;
+        for limit in [0, 1, n / 2, n - 1] {
+            assert_eq!(super::projection_limits(limit), [limit, 0]);
+        }
+
+        for limit in [n, n + 1, 2 * n, u64::MAX] {
+            assert_eq!(super::projection_limits(limit), [n / 2, n]);
+        }
+    }
+
+    #[test]
     fn smaller_projection_finds_a_candidate_and_keeps_the_stronger_bound() {
         let fleet = Fleet {
             units: (0..3)
@@ -2023,9 +2057,12 @@ mod tests {
             demand: vec![1.; 7],
         };
         let prices = [5.5, 6., 7., 8., 7., 6., 5.25];
+        // Leave exactly eleven nodes before the switch to fewer peaks.
+        let limit = super::MAX_STATES as u64;
+        let start = limit / 2 - 11;
         let mut work = Work {
-            nodes: 0,
-            limit: 31,
+            nodes: start,
+            limit,
             stop: &|| false,
         };
         let mut proposal = Vec::new();
@@ -2038,7 +2075,7 @@ mod tests {
             .unwrap();
 
         assert!((lower - 160.824579124579).abs() < 1e-9);
-        assert_eq!((work.nodes, work.limit), (18, 31));
+        assert_eq!((work.nodes - start, work.limit), (18, limit));
         proposal.sort_unstable();
         assert_eq!(proposal, [0, 0, 0b11111]);
         // A projected solution need not cover the omitted hours.
@@ -2052,7 +2089,19 @@ mod tests {
                 .is_none()
         );
         assert!(proposal.is_empty());
-        assert_eq!(work.nodes, 18);
+        assert_eq!(work.nodes - start, 18);
+
+        // A small original node limit gives the first search its
+        // whole allowance, which suffices to finish at node 32.
+        work.nodes = 0;
+        work.limit = 32;
+        let full = fleet
+            .capacity_bound(&prices, 10., 750., &mut work, &mut proposal)
+            .unwrap();
+
+        assert_eq!(work.nodes, 32);
+        assert!((full - 171.).abs() < 1e-9);
+        assert!(fleet.covers_loads(&proposal));
     }
 
     #[test]
