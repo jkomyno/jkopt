@@ -119,6 +119,7 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let mut dual_objective = primal_objective;
     let Products { activity, aty, qx } = products;
     activity.clear();
+    activity.reserve_exact(problem.num_rows());
     aty.clear();
     aty.resize(problem.num_vars(), 0.0);
 
