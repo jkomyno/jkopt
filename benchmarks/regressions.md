@@ -843,3 +843,108 @@ number of cut rounds still matters. At one second on
 bound from 3,473.49 to 3,474.46 but raised cost from 4,213 to
 4,342. At three seconds cost fell from 5,718 to 5,163 while the
 bound slipped from 3,474.54 to 3,473.10.
+
+## Reversing capacity inequalities
+
+For nonnegative production `x`, switch `z` and capacity `M`, both
+`x − Mz ≤ 0` and `Mz − x ≥ 0` enforce the same limit. The inventory
+solver used to recognize only the first orientation. `817bff0` handles
+either sign and declines a ranged row that imposes a second restriction.
+The switch check is [shared with other reductions](../src/pdlp/milp.rs)
+as of `4354eca`. All 432 paired transportation results matched across
+that refactor.
+
+We negated the coefficients of each `setup` row and changed its
+sense from `L` to `G` in the [inventory generator](../scripts/check_lot_flows.py).
+The `narrow` and `cumulative` cases used seeds 617900–617915, in
+original order, reversed and shuffled with seed 871991. Three pairs
+per case and order gave 288 calls per revision and cap.
+
+| Node limit | Proofs before | Proofs after | Total nodes before | Total nodes after |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 288 | 288 | 0 |
+| 500 | 288 | 288 | 4,893 | 0 |
+
+All new calls matched the independent inventory optimum with zero
+point violation. At 500 nodes the median paired time fell 97.83%.
+The [measurements](results/repair/activation.tsv) identify the
+reversed gates as `reversed`. Each row represents three rounds of a
+build on one ordered input at one cap. A single value repeats in
+each round. Comma-separated values are in round order.
+
+## Choosing lanes for fixed-charge shipments
+
+The first shipment on a lane pays a setup charge. `54fbc6d` estimates a
+unit price by spreading that charge over the most the two endpoints
+can trade. It tries the cheapest lanes first, then tries giving priority
+to endpoints where losing the cheapest option costs the most. Each
+start exchanges pairs of shipments around four-lane cycles, including
+the cost of opening and closing lanes. A flow whose switch disappeared
+in presolve starts at zero. The solver checks the full point against
+the original rows and keeps a cheaper feasible shipment. This step
+supplies no lower bound.
+
+The [generator](../scripts/check_transport.py) enumerates integral
+shipments. With the switches fixed, integral supply and demand give a
+transportation problem with an integral optimum. The tests compare
+18 ordered inputs against HiGHS. The three suites cover large setup
+charges, relatively expensive freight and an additional blocked lane.
+
+The [trial rows](results/repair/activation.tsv) include the alternatives
+on seeds 316800–316823, using the original layout, its reverse and seed
+435511. At one node, trying only the cheapest lanes reached the exact
+cost in 133 of 216 calls. Prioritizing expensive alternatives reached
+128. Trying both on the original model reached 137. None changed the
+blocked cases until we also checked the smaller model after presolve.
+On seeds 891300–891323 with shuffle seed 171051, that version reached
+199 exact costs against 78 before. Both proved all 216 at 100,000 nodes.
+
+We then compared `817bff0` with `54fbc6d` on a third set, rotating
+the order of the two executables over three pairs per layout.
+
+```sh
+for suite in setup freight blocked
+do
+  mise exec -- uv run scripts/check_transport.py "$before" "$after" \
+    --suite "$suite" --seed 728031 --count 24 --rounds 3 \
+    --orders original reverse 544179 --nodes 1 100000
+done
+```
+
+| Node limit | Costs at the optimum | Proofs | Total nodes | Paired median time change |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 288 → 540 | 15 → 18 | 648 → 648 | +3.02% |
+| 100,000 | 648 → 648 | 648 → 648 | 12,447 → 11,310 | −2.18% |
+
+At the first node, cost fell in 333 pairs and tied in 315. Bounds
+matched in all 648. The sum of excess costs fell from 10,815 to
+1,047. All first-node points had zero violation. The largest violation
+at the higher limit was below 6 × 10⁻¹⁴. The `transport` rows in the
+[same file](results/repair/activation.tsv) give the results by input.
+Trial rows have one round each.
+
+### The public shipping case
+
+On `ran14x18-disj-8`, every new call returned cost 3,776. Point
+violation stayed below 2.41 × 10⁻⁹. Every old cost and gap was
+higher. The published cost is 3,712. Neither build proved the optimum.
+
+| Budget | Median relative gap before | After | Bound wins / ties / losses |
+| --- | ---: | ---: | ---: |
+| 1 node, 1 s | 48.81% | 8.78% | 0 / 25 / 0 |
+| 50 ms | 48.75% | 8.68% | 0 / 25 / 0 |
+| 1 s | 13.25% | 7.95% | 24 / 0 / 1 |
+| 1,292 nodes, 3 s | 12.07% | 7.72% | 25 / 0 / 0 |
+
+At one second, median node count dropped from 1,577 to 1,093.
+At equal node counts the new tree took 18.25% longer at the paired
+median and solved 6.11% more tree LPs. These are improvements in
+solution quality with a measurable cost per node.
+
+The [public results](results/repair/shipment-public.tsv) include
+the earlier `shipboth` and `shipclosed` pilots. The four `shipped`
+series each use five pairs in the original order, reversed, and
+shuffled with seeds 435511, 470194 and 470195. Use the
+[fixed-cap command](#repeating-a-fixed-cap) with `--names ran14x18-disj-8`,
+the listed seconds and `--node-limit` of 1, 1000000000, 1000000000
+and 1292 respectively. Supply `--order` for each permutation.
