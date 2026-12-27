@@ -1654,6 +1654,7 @@ fn search(
         if proven {
             return Ok(result.presolved(point, start.elapsed()));
         }
+
         result.incumbent = Some(point);
     }
 
@@ -2427,6 +2428,7 @@ fn search(
             } else {
                 (vars, None)
             };
+
             // All node relaxations use simplex. Refill the previous LP
             // vectors on the next branch, leaving this LP intact.
             (lower, upper) = solver
@@ -3245,6 +3247,7 @@ mod tests {
             objective,
             violation: 0.,
         };
+
         let start = Instant::now();
         result.set_incumbent(point(4.), start);
         let first = result.first_incumbent_time;

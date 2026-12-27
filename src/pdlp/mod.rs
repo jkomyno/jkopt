@@ -1449,9 +1449,11 @@ impl Pdhg {
 
             let at = matrix.transpose();
             let norm = scaling::power_iteration_on(&matrix, &at, 32, expired).unwrap_or(1.0);
+
             if settings.device == Device::Cpu && settings.precision == Precision::F64 {
                 transpose = Some(at);
             }
+
             norm
         } else {
             scaling::scaled_norm_until(&matrix, expired)

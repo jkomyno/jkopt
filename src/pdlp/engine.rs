@@ -961,11 +961,13 @@ mod tests {
             dual_center: v,
             cone_shift: v,
         };
+
         let mut center = CenterVectors::<Vec<f32>>::default();
         center.load(&data(&[0., 1., 2.]));
         let first = center.objective.as_ptr();
         center.load(&data(&[-1., 2., f64::INFINITY]));
         assert_eq!(center.objective.as_ptr(), first);
+
         for values in [
             &center.objective,
             &center.row_lower,

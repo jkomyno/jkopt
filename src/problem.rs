@@ -740,6 +740,7 @@ mod tests {
         for i in [0, 1, 3, 5, 7] {
             assert!(p.add_cone(cone(i)).is_err());
         }
+
         let mut copy = p.clone();
         assert_eq!(p.cones().as_ptr(), copy.cones().as_ptr());
         assert!(copy.add_cone(cone(1)).is_err());

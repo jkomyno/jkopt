@@ -1074,6 +1074,7 @@ impl Simplex {
                 })
                 .sum()
         };
+
         let mut point: Vec<_> = intervals(problem)
             .zip(&self.status[..n])
             .map(|(b, &side)| b.endpoint(side))

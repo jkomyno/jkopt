@@ -851,6 +851,7 @@ impl Fleet {
         } else {
             PEAKS
         };
+
         let mut graph = self.capacity_graph(prices, startup_price, target, work, count)?;
 
         // A grouped cover can eliminate masks even when the
@@ -907,6 +908,7 @@ impl Fleet {
             else {
                 break;
             };
+
             let mut trial = Work { limit, ..*work };
 
             let result = graph.solve(target, &mut trial, Pass::Projected(proposal));
@@ -914,6 +916,7 @@ impl Fleet {
 
             if let Some(bound) = result {
                 lower = Some(lower.map_or(bound, |b| b.max(bound)));
+
                 if bound >= target || !proposal.is_empty() {
                     break;
                 }
@@ -2035,6 +2038,7 @@ mod tests {
     #[test]
     fn projections_leave_short_budgets_intact_and_respect_the_cap() {
         let n = super::MAX_STATES as u64;
+
         for limit in [0, 1, n / 2, n - 1] {
             assert_eq!(super::projection_limits(limit), [limit, 0]);
         }
@@ -2056,6 +2060,7 @@ mod tests {
                 .collect(),
             demand: vec![1.; 7],
         };
+
         let prices = [5.5, 6., 7., 8., 7., 6., 5.25];
         // Leave exactly eleven nodes before the switch to fewer peaks.
         let limit = super::MAX_STATES as u64;
@@ -2065,6 +2070,7 @@ mod tests {
             limit,
             stop: &|| false,
         };
+
         let mut proposal = Vec::new();
 
         // The seven-hour search would need 32 nodes. Its first 11
@@ -2117,6 +2123,7 @@ mod tests {
                 Curve(Box::new([(4., 9.), (2., 3.)]))
             })],
         };
+
         let mut quotes = Quotes::default();
         let offer = Offer {
             capacity: [1.; PEAKS],

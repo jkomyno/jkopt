@@ -45,6 +45,7 @@ fn allocate(
         if stop() {
             return None;
         }
+
         options.fill([None; 2]);
 
         for a in lanes.iter().filter(|a| a.load(left) > 0.) {
@@ -86,6 +87,7 @@ fn exchange(
         if stop() {
             break;
         }
+
         active.clear();
         active.extend(lanes.iter().filter(|a| x[a.flow] > 0.));
 
@@ -97,6 +99,7 @@ fn exchange(
 
             for &b in &active[..i] {
                 let [r, s] = b.ends;
+
                 if [r, s].contains(&u) || [r, s].contains(&v) {
                     continue;
                 }
@@ -143,25 +146,31 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
     let binary = binary_mask(p.var_bounds(), ids)?;
     let rows = p.row_bounds();
     let mut amounts = Vec::new();
+
     let mut ends = vec![[None; 2]; m];
+
     let mut links = vec![None; m];
 
     for i in 0..p.num_rows() {
         if rows.lower()[i] == rows.upper()[i] {
             let margin = amounts.len();
+
             if margin >= 128 {
                 return None;
             }
+
             amounts.push(f64::from(small(rows.lower()[i])?));
             let (cols, values) = p.constraints().row(i);
 
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
+
                 if binary[j] || a != 1. {
                     return None;
                 }
                 let pair = &mut ends[j];
                 let end = usize::from(pair[0].is_some());
+
                 if pair[end].replace(margin).is_some() {
                     return None;
                 }
@@ -172,6 +181,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
     }
 
     let mut lanes = Vec::with_capacity(ids.len());
+
     let mut used = vec![false; m];
 
     // Fixing a closed lane in presolve can leave its flow without a
@@ -227,6 +237,7 @@ pub(in crate::pdlp::milp) fn shipments(
         if stop() {
             return None;
         }
+
         let mut x = vec![0.; p.num_vars()];
         let mut left = amounts.clone();
 
@@ -236,10 +247,12 @@ pub(in crate::pdlp::milp) fn shipments(
             for a in &lanes {
                 a.send(&mut left, &mut x);
             }
+
             if left.iter().any(|&q| q != 0.) {
                 return None;
             }
         }
+
         exchange(&lanes, &at, n, &mut x, &stop);
 
         for a in &lanes {
@@ -249,6 +262,7 @@ pub(in crate::pdlp::milp) fn shipments(
         }
         candidate(p, x, ids, tolerance)
     };
+
     [false, true]
         .into_iter()
         .filter_map(plan)
@@ -310,12 +324,15 @@ mod tests {
         // Three suppliers have one unit each. The first lane has
         // lost its switch in presolve and cannot serve buyer zero.
         let mut entries = Vec::new();
+
         for j in 0..6 {
             entries.extend([(j / 2, j, 1.), (3 + j % 2, j, 1.)]);
+
             if j != 0 {
                 entries.extend([(4 + j, j, 1.), (4 + j, 5 + j, -1.)]);
             }
         }
+
         let mut lo = vec![1., 1., 1., 1., 2.];
         let mut hi = lo.clone();
         lo.resize(10, f64::NEG_INFINITY);

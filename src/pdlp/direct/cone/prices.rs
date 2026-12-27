@@ -91,6 +91,7 @@ fn homogeneous_prices(
     // decreasing. Check the original problem before accepting a price.
     let batch = settings.check_every as usize;
     let initial = rho;
+
     'steps: for k in 0..rows.len().min(batch.saturating_mul(2)) {
         if k == batch && (rho >= initial || rho <= settings.tolerance.powi(2) * initial) {
             break;
@@ -394,6 +395,7 @@ mod tests {
             check_every: 2,
             ..Settings::default()
         };
+
         for (tolerance, steps) in [(1e-6, 4), (0.5, 2)] {
             settings.tolerance = tolerance;
             let mut used = 0;

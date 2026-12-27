@@ -143,6 +143,7 @@ impl Copies {
             |j| core::slice::from_ref(&terms[j]),
             &expired,
         )?;
+
         let vars = Bounds::free(columns.len());
         let mapping = Projection {
             columns,
@@ -367,6 +368,7 @@ mod tests {
         copies.recover(&p, &mut point);
         let prices = point.y.clone();
         let storage = copies.transpose.as_ref().unwrap().values().as_ptr();
+
         point.clear();
         copies.recover(&p, &mut point);
         assert_eq!(

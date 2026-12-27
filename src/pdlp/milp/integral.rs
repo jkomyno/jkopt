@@ -502,6 +502,7 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
 
             for (&j, &v) in cols.iter().zip(values) {
                 let j = j as usize;
+
                 if !discrete[j] {
                     let (_, paired) = units.get_mut(&j)?;
 

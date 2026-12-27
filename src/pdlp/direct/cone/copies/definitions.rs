@@ -402,6 +402,7 @@ impl Copies {
             |j| &expansion[ranges[j].clone()],
             &expired,
         )?;
+
         let mut lower = Vec::with_capacity(columns.len());
         let mut upper = Vec::with_capacity(columns.len());
         let mut norm = 0_f64;

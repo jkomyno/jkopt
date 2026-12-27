@@ -81,6 +81,7 @@ fn round(
         *a = s * value;
         rhs += *a * b;
     }
+
     // Eliminate activity variables by exact substitution. With <=2^20
     // entries and inputs, endpoints and multipliers bounded by 2^20,
     // both scatter passes and the translations stay below 2^103.

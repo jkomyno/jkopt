@@ -64,6 +64,7 @@ fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
                     if before[s] + unit * ((next - s) as u32) < prior {
                         break;
                     }
+
                     end -= 1;
                 }
                 choices[end] = next as u32;
@@ -315,6 +316,7 @@ impl Flow {
                 } else {
                     &table[(i - 1) * w..i * w]
                 };
+
                 let start = (required.saturating_sub(cap)
                     ..=required.min((before.len() - 1) as u32))
                     .find(|&s| {
@@ -457,6 +459,7 @@ mod tests {
                     2 => width as u32 + 13,
                     _ => (width - 1) as u32,
                 };
+
                 let stage = Stage {
                     produce: 0,
                     switch: 1,
