@@ -73,7 +73,7 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
 
 #[test]
 fn path_cost_matches_all_two_stage_inventory_choices() {
-    for stock in [0, 1, 2, 5, 17, 32, 127] {
+    for stock in [0, 1, 2, 5, 17, 32, 127, 128, 65535] {
         for demand in 0..15 {
             check(Device::Cpu, 3, stock, demand);
         }

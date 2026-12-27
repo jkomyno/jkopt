@@ -4,8 +4,6 @@
 
 mod cumulative;
 
-use std::collections::VecDeque;
-
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
 
 const INF: u32 = 1_000_000_000;
@@ -35,23 +33,18 @@ fn small(v: f64) -> Option<u32> {
 // stock s in [d+t-cap, d+t). Its cost depends on s only through
 // before[s] - unit*s. Retain the cheapest entries in this moving
 // interval, charging a setup only for a strictly positive order.
-fn wide_step(
-    before: &[u32],
-    after: &mut [u32],
-    stage: &Stage,
-    choices: &mut VecDeque<(usize, i64)>,
-) {
+fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
     let [demand, cap, fixed, unit, hold, _] = stage.data;
     let mut next = 0;
-
-    choices.clear();
+    let (mut first, mut end) = (0, 0);
 
     for (stock, cost) in after.iter_mut().enumerate() {
         let required = demand as usize + stock;
         let lower = required.saturating_sub(cap as usize);
 
-        while choices.front().is_some_and(|&(s, _)| s < lower) {
-            choices.pop_front();
+        // The lower endpoint advances by at most one per step.
+        if first < end && (choices[first] as usize) < lower {
+            first += 1;
         }
 
         next = next.max(lower);
@@ -60,19 +53,26 @@ fn wide_step(
             let prior = before[next];
 
             if prior < INF {
-                let key = i64::from(prior) - i64::from(unit) * next as i64;
+                // Compare at the same stock level. The difference is at
+                // most cap, so the checked production cost bounds the sum.
+                while first < end {
+                    let s = choices[end - 1] as usize;
 
-                while choices.back().is_some_and(|&(_, v)| v >= key) {
-                    choices.pop_back();
+                    if before[s] + unit * ((next - s) as u32) < prior {
+                        break;
+                    }
+                    end -= 1;
                 }
-                choices.push_back((next, key));
+                choices[end] = next as u32;
+                end += 1;
             }
 
             next += 1;
         }
         let mut best = before.get(required).copied().unwrap_or(INF);
 
-        if let Some(&(s, _)) = choices.front() {
+        if first < end {
+            let s = choices[first] as usize;
             best = best.min(before[s] + fixed + unit * (required - s) as u32);
         }
 
@@ -252,67 +252,40 @@ impl Flow {
 
     fn cpu(&self, expired: impl Fn() -> bool) -> Option<Vec<u32>> {
         let w = self.width;
-        let mut table = vec![INF; self.stages.len() * w];
-        let mut choices = VecDeque::new();
+        let cells = self.stages.len() * w;
 
-        let mut initial = vec![INF; w];
-        initial[0] = 0;
+        // Each earlier stock enters the queue at most once per stage,
+        // so one extra row suffices for every moving minimum.
+        let mut table = vec![INF; cells + w];
+        let (values, choices) = table.split_at_mut(cells);
 
         for pair in self.starts.windows(2) {
-            for (idx, stage) in self.stages[pair[0]..pair[1]].iter().enumerate() {
-                let i = pair[0] + idx;
+            let path = &self.stages[pair[0]..pair[1]];
+            let rows = values[pair[0] * w..pair[1] * w].chunks_exact_mut(w);
+            let mut before: &[u32] = &[0];
 
+            for (stage, row) in path.iter().zip(rows) {
                 if expired() {
                     return None;
                 }
 
-                let (prefix, rest) = table.split_at_mut(i * w);
-                let before = if i == pair[0] {
-                    &initial[..]
-                } else {
-                    &prefix[prefix.len() - w..]
-                };
+                // Only visit stock levels reachable from the previous row.
+                let [demand, cap, _, _, _, limit] = stage.data;
+                let width = (before.len() + cap as usize)
+                    .saturating_sub(demand as usize)
+                    .min(limit as usize + 1);
 
-                let [demand, cap, fixed, unit, hold, limit] = stage.data;
-                let after = &mut rest[..=limit as usize];
-
-                if w > 128 {
-                    wide_step(before, after, stage, &mut choices);
-                    continue;
+                if width == 0 {
+                    // This path's terminal cost stays at INF.
+                    break;
                 }
-
-                for (stock, &prior) in before.iter().enumerate() {
-                    if prior == INF {
-                        continue;
-                    }
-
-                    let stock = stock as u32;
-
-                    if stock >= demand && stock - demand <= limit {
-                        let s = stock - demand;
-                        after[s as usize] = after[s as usize].min(prior + hold * s);
-                    }
-                    let first = (stock + 1).saturating_sub(demand);
-
-                    if stock + cap < demand + first {
-                        continue;
-                    }
-                    let last = limit.min(stock + cap - demand);
-
-                    if first > last {
-                        continue;
-                    }
-                    let base = prior + fixed + unit * (demand + first - stock) + hold * first;
-
-                    // Consecutive ending stocks have the same marginal cost.
-                    // This contiguous minimum loop can use packed integer SIMD.
-                    for (k, v) in after[first as usize..=last as usize].iter_mut().enumerate() {
-                        *v = (*v).min(base + (unit + hold) * k as u32);
-                    }
-                }
+                let after = &mut row[..width];
+                step(before, after, stage, choices);
+                before = after;
             }
         }
 
+        table.truncate(cells);
         Some(table)
     }
 
@@ -333,17 +306,15 @@ impl Flow {
                 let [demand, cap, fixed, unit, hold, _] = stage.data;
                 let required = demand + end;
                 let cost = table[i * w + end as usize];
-                let start =
-                    (required.saturating_sub(cap)..=required.min((w - 1) as u32)).find(|&s| {
-                        let prev = if i == pair[0] {
-                            if s != 0 {
-                                return false;
-                            }
-                            0
-                        } else {
-                            table[(i - 1) * w + s as usize]
-                        };
-
+                let before: &[u32] = if i == pair[0] {
+                    &[0]
+                } else {
+                    &table[(i - 1) * w..i * w]
+                };
+                let start = (required.saturating_sub(cap)
+                    ..=required.min((before.len() - 1) as u32))
+                    .find(|&s| {
+                        let prev = before[s as usize];
                         let amount = required - s;
                         prev < INF
                             && prev
@@ -458,9 +429,9 @@ mod tests {
 
     #[test]
     fn moving_minimum_matches_enumeration_with_gaps_and_empty_windows() {
-        let mut queue = VecDeque::new();
-
         for width in [1, 2, 12, 129, 257] {
+            let mut queue = vec![0; width];
+
             for id in 0..96 {
                 let before = (0..width)
                     .map(|i| {
@@ -477,7 +448,11 @@ mod tests {
                 let unit = [0, 1, 29, 10000][id / 5 % 4];
                 let hold = (id % 5) as u32;
                 let fixed = (id / 5) as u32;
-                let limit = if id % 5 == 1 { 0 } else { (width - 1) as u32 };
+                let limit = match id % 5 {
+                    1 => 0,
+                    2 => width as u32 + 13,
+                    _ => (width - 1) as u32,
+                };
                 let stage = Stage {
                     produce: 0,
                     switch: 1,
@@ -486,7 +461,7 @@ mod tests {
                 };
 
                 let mut after = vec![INF; limit as usize + 1];
-                wide_step(&before, &mut after, &stage, &mut queue);
+                step(&before, &mut after, &stage, &mut queue);
 
                 for (t, &cost) in after.iter().enumerate() {
                     let expected = before
