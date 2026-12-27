@@ -1000,6 +1000,58 @@ between the enumerated optima and lower bounds fell from 734.753 to
 321053. Both improved 51 bounds in 144 one-node comparisons. Adding
 a rounding check near the incumbent saved no nodes, so we omitted it.
 
+## First full replay after the fixes
+
+We compared `1c9a633` and `c7983e0` on one M5 Pro CPU thread.
+Five alternating pairs per model gave 410 strict passes before and
+455 after. Every earlier pass survived in its own round. The extra
+permutations below are separate. To check the counts, run
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/first --fail-on-loss`.
+
+| Panel | Limit | Before | After | Remaining failures per round |
+| --- | ---: | ---: | ---: | --- |
+| [Compact MILP](results/repair/first/mip-cumulative.tsv) | 1 s | 130/360 | 155/360 | 38 timeouts and 3 rejected answers |
+| [Continuous cones](results/repair/first/cone-final.tsv) | 0.5 s | 150/205 | 155/205 | 10 timeouts |
+| [Mixed-integer cones](results/repair/first/misocp-final.tsv) | 1 s | 130/235 | 145/235 | 2 node limits and 16 reference mismatches |
+
+The [December 26 comparison](hillclimb.md#all-72-compact-integer-models)
+had eleven weaker median MILP bounds. Nine now improved and two
+tied (`csched010` and `qnet1`). Across all comparable medians, nine
+costs improved and two worsened. Eighteen bounds improved and two
+weakened. This identified three remaining cases to check.
+
+| Model | Median cost before → after | Median bound before → after |
+| --- | ---: | ---: |
+| `neos-3627168-kasai` | 1,035,508 → 1,037,927 | 952,406 → 952,545 |
+| `neos-4954672-berkel` | 3,311,158 → 3,326,404 | 1,756,660 → 1,741,550 |
+| `csched007` | 398 → 398 | 290.54694 → 290.54614 |
+
+At the [36 frozen node caps](results/repair/first/mip-nodes.tsv)
+with a three-second ceiling, 30 costs improved and 150 tied. Bounds
+improved in 46 pairs, tied in 130 and weakened in four. All four
+losses came from `kasai`. The median round total fell from 29.053 to
+28.347 seconds. Both builds reached the caps except for five early
+proofs on `neos-5140963-mincio`. The [12 separate inputs](results/repair/first/orion-local.tsv)
+retained 20/60 passes for each of three orders. On the shuffled layout
+of `k16x240b` both the median bound and the median relative gap rose.
+Those two medians can come from different rounds.
+
+On the continuous panel, peak resident memory fell from 495.1 to
+425.1 MB. The median sum of solver times fell from 7.118 to 6.601 s.
+Of 50 paired timeouts the largest residual improved in 40, tied in five
+and rose in five, all on `nql180`. Its cone error fell to zero but
+the relative gap rose from 0.22098 to 0.22258. In a separate
+[eight-model replay](results/repair/first/cone-memory.tsv) against
+`e0a0a96`, the build with the higher memory peak, maximum memory fell
+from 601.6 to 425.2 MB. No pair had a larger worst residual there.
+
+All 235 mixed-integer cone results were feasible per build. Numerical
+closures rose from 185 to 225. Of the latter, 80 missed the published
+objective tolerance. Both `100_0_2_w` and `100_0_4_w` reached the
+100,000-node cap. Median total solve time per round fell
+from 11.169 to 7.225 s. All 200 pairs of power schedules, including
+three extra orders, had cheaper points and stronger bounds.
+
 ## Cyclic inventories with shared suppliers
 
 For a fixed choice of suppliers, the order in a period equals demand
