@@ -505,3 +505,48 @@ Run the paired `compare_cblib.py` command in the [pricing study](#spending-the-r
 with `--only db-plate-yield-line db-plate-yield-line-fox` at the
 limits above. At half a second add `db-plane-strain-prism joint_FC_7
 qssp180 nql180 db-shear-wall` to the list. At 12 seconds use one round.
+
+## Checking early grid steps
+
+A single factorization sometimes consumed a third of the limit. Waiting
+four more steps to check a candidate left `qssp180` with a poor point
+on timeout. In `6cc7d07` the interval starts at one, two or three steps
+when that first check happens early. It reaches four by the fourth step.
+
+In [five pairs](results/repair/cone-grids.tsv) against `c11c2b0` at
+0.4 s this reduced the largest error on `qssp180` from 0.11407 to
+0.05971 every time. The cone error halved, while the gap rose from
+0.05644 to 0.05971. At 0.5 s all four grid medians matched. One
+`nql180` gap rose from 0.22098 to 0.22258. Peak memory over the
+four grids rose from 345.3 to 360.8 MB. Both 90 grids passed and
+both 180 grids timed out in every round.
+
+On independent loads with at least 2²⁰ factor entries, `3104eb2`
+doubles the threshold for advancing after a full centering step.
+The smoothing rate and original-model acceptance test stay the same.
+These medians compare `6cc7d07` and `3104eb2`. Instruction changes
+are medians of paired ratios.
+
+| Model | Tolerance | Pairs | Steps | Seconds | Instructions | Largest error after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `qssp90` | 1e-6 | 5 | 17 → 15 | 0.2295 → 0.1986 | −12.03% | 2.501e-9 |
+| `qssp180` | 1e-6 | 5 | 18 → 17 | 1.4552 → 1.3614 | −6.00% | 2.485e-9 |
+| `qssp90` | 1e-8 | 3 | 17 → 15 | 0.2252 → 0.1946 | −12.13% | 2.501e-9 |
+| `qssp180` | 1e-8 | 3 | 18 → 17 | 1.4362 → 1.3377 | −6.03% | 2.485e-9 |
+
+All 16 pairs verified. The largest errors rose by less than 4e-15.
+Both builds also verified all eight grids at 1e-8 with a 35 s limit
+and all [25 transformed inputs](results/repair/cone-grid-controls.tsv).
+The half-second outcomes held.
+
+We tried a 0.4 threshold (`advance`). It saved five steps on `qssp90`
+at 1e-6 but increased the gap a hundredfold to 2.501e-7. Using 0.4
+with a 0.05 smoothing rate (`stepsize`) cut both gaps below 3.2e-11
+but raised `qssp180` instructions by 0.56%. The retained threshold
+of 0.2 saved work on both grids.
+
+Run the paired `compare_cblib.py` command in the [pricing study](#spending-the-remaining-time-on-equality-prices)
+with `--only qssp90 qssp180`, five rounds at 5 s for 1e-6 and three
+at 10 s for 1e-8. At 0.5 s add `nql90 nql180` and use five rounds at
+1e-6. The [control commands](plates.md) check the points after undoing
+each change of units.

@@ -483,6 +483,11 @@ bounds have no Lean optimality proof.
   short pairs. Four tied. All 44 calls timed out. The half-second
   median gaps still exceed 85%. Both plates verified in under
   four seconds at the longer limit.
+  [Earlier grid checks](benchmarks/regressions.md#checking-early-grid-steps)
+  lowered the largest error on `qssp180` from 0.11407 to 0.05971
+  at 0.4 s. Fewer centering steps cut its median verified time
+  from 1.455 to 1.361 s at 1e-6. Both 180 grids still time out
+  at half a second.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
