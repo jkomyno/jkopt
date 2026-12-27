@@ -1430,6 +1430,7 @@ impl Pdhg {
             .filter(|_| problem.cones().is_empty() && settings.device == Device::Cpu)
             .map(|q| Box::new(split::QuadraticWeight::new(&matrix, q)));
 
+        let mut transpose = None;
         let norm = if split.is_some() {
             0.0
         } else if diagonal.is_some() {
@@ -1442,7 +1443,16 @@ impl Pdhg {
         } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
             // Cone rebalancing can repeat setup. Bound the work on clustered
             // singular values and use the scaling pass's unit bound instead.
-            scaling::power_iteration_until(&matrix, 32, expired).unwrap_or(1.0)
+            if expired() {
+                return Ok(None);
+            }
+
+            let at = matrix.transpose();
+            let norm = scaling::power_iteration_on(&matrix, &at, 32, expired).unwrap_or(1.0);
+            if settings.device == Device::Cpu && settings.precision == Precision::F64 {
+                transpose = Some(at);
+            }
+            norm
         } else {
             scaling::scaled_norm_until(&matrix, expired)
         };
@@ -1496,9 +1506,12 @@ impl Pdhg {
                 quadratic.as_ref().map(crate::Csr::cast),
                 problem.cones(),
             )),
-            (true, Device::Cpu, Precision::F64) => {
-                Box::new(ConicEngine::<f64>::new(matrix, quadratic, problem.cones()))
-            }
+            (true, Device::Cpu, Precision::F64) => Box::new(ConicEngine::with_transpose(
+                transpose.unwrap_or_else(|| matrix.transpose()),
+                matrix,
+                quadratic,
+                problem.cones(),
+            )),
             (false, Device::Cpu, Precision::F32) => {
                 let engine = CpuEngine::<f32>::new(&matrix, settings.threads)?;
                 Box::new(match &diagonal {

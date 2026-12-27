@@ -70,12 +70,21 @@ impl<T: Real> ConicEngine<T> {
         quadratic: Option<Csr<T>>,
         cones: &[SecondOrderCone],
     ) -> Self {
+        Self::with_transpose(matrix.transpose(), matrix, quadratic, cones)
+    }
+
+    pub(super) fn with_transpose(
+        transpose: Csr<T>,
+        matrix: Csr<T>,
+        quadratic: Option<Csr<T>>,
+        cones: &[SecondOrderCone],
+    ) -> Self {
         let (rows, cols) = (matrix.nrows(), matrix.ncols());
         // The smooth step can have an averagedness constant above 1/2.
         // Anchor the map itself for QP. A pure SOCP still allows reflection.
         let reflection = T::from_f64(if quadratic.is_some() { 1.0 } else { 2.0 });
         Self {
-            transpose: matrix.transpose(),
+            transpose,
             matrix,
             quadratic,
             cones: cones.iter().map(SecondOrderCone::rows).collect(),
@@ -1066,7 +1075,10 @@ mod tests {
 
         let a = matrix.values().as_ptr();
         let q = hessian.values().as_ptr();
-        let mut engine = ConicEngine::<f64>::new(matrix, Some(hessian), &[]);
+        let transpose = matrix.transpose();
+        let at = transpose.values().as_ptr();
+        let mut engine = ConicEngine::<f64>::with_transpose(transpose, matrix, Some(hessian), &[]);
+        assert_eq!(engine.transpose.values().as_ptr(), at);
         assert_eq!(engine.matrix.values().as_ptr(), a);
         assert_eq!(engine.quadratic.as_ref().unwrap().values().as_ptr(), q);
         engine.recenter(&Centered {

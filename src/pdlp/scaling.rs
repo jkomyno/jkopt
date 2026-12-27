@@ -481,13 +481,21 @@ pub(super) fn power_iteration_until(
     passes: usize,
     expired: impl Fn() -> bool,
 ) -> Option<f64> {
-    const TOLERANCE: f64 = 1e-4;
-
     if expired() {
         return None;
     }
 
-    let transpose = matrix.transpose();
+    power_iteration_on(matrix, &matrix.transpose(), passes, expired)
+}
+
+pub(super) fn power_iteration_on(
+    matrix: &Csr<f64>,
+    transpose: &Csr<f64>,
+    passes: usize,
+    expired: impl Fn() -> bool,
+) -> Option<f64> {
+    const TOLERANCE: f64 = 1e-4;
+
     // A fixed pseudo-random start in [-1, 1] keeps the estimate deterministic.
     // Mixed signs matter: an all-positive start is orthogonal to the leading
     // singular vector of some flow matrices.
