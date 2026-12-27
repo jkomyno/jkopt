@@ -66,6 +66,7 @@ pub(super) struct Decision {
 }
 
 pub(super) struct Brancher {
+    scores: Vec<f64>,
     prices: Vec<[Cost; 2]>,
     average: [Cost; 2],
     prior: Vec<Option<[f64; 2]>>,
@@ -106,6 +107,7 @@ impl Brancher {
         };
         Ok(Self {
             prices: vec![[Cost::default(); 2]; n],
+            scores: vec![0.; n],
             average: [Cost::default(); 2],
             prior: Vec::new(),
             transfer: Transfer::Drift,
@@ -266,7 +268,12 @@ impl Brancher {
             }
         }
 
-        let rank = |&j: &usize, &k: &usize| self.score(k, x[k]).total_cmp(&self.score(j, x[j]));
+        // Selection and sorting revisit the same candidates. Evaluate
+        // their pseudocosts once, preserving the order of tied splits.
+        for &j in &candidates {
+            self.scores[j] = self.score(j, x[j]);
+        }
+        let rank = |&j: &usize, &k: &usize| self.scores[k].total_cmp(&self.scores[j]);
 
         if candidates.len() > 3 {
             candidates.select_nth_unstable_by(3, rank);
@@ -353,6 +360,8 @@ impl Brancher {
             // Each split covers every integer point. Either child may
             // contain the optimum, so only the weaker bound transfers.
             for (&j, [down, up]) in candidates.iter().zip(sides) {
+                // A probe changes the averages even for an unprobed column.
+                self.scores[j] = self.score(j, x[j]);
                 lower = lower.max(down.min(up));
 
                 if down >= best || up >= best {
@@ -364,7 +373,7 @@ impl Brancher {
         let (index, j) = candidates
             .into_iter()
             .enumerate()
-            .max_by(|&(_, j), &(_, k)| self.score(j, x[j]).total_cmp(&self.score(k, x[k])))?;
+            .max_by(|&(_, j), &(_, k)| self.scores[j].total_cmp(&self.scores[k]))?;
 
         Some(Decision {
             column: j,
