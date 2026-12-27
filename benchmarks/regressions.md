@@ -180,3 +180,40 @@ Omit `--names` to cover all 36 shared timeouts. Add `--half` for half
 the original cap or `--order reverse` to reverse both axes. An integer
 such as `--order 475831` shuffles both axes without editing the decimal
 coefficients. The CLI reports both the requested and actual node counts.
+
+## Reusing model and branch bounds
+
+A cloned problem now shares its cone list, objective, constraint matrix
+and bounds. Changing a bound detaches it from the original problem.
+Later variable updates can use the same allocation. A sibling in the
+search tree still gets its own bounds and propagates only on that copy.
+The simplex search recycles the previous LP's two vectors once it has
+installed their replacements.
+
+The [fixed-node trials](results/repair/bounds.tsv) use the caps above
+on `aligninq`, `gen-ip054`, `graphdraw-domain`, `markshare2`, `mas74`,
+`misc07` and `qnet1`. Each row has five alternating pairs per model.
+All 210 calls reached the node cap and passed the point check. Costs,
+bounds and gaps matched in every pair. The largest violation was
+4.09e-11.
+
+| Change | Revision | Median paired solver time change |
+| --- | --- | ---: |
+| Allocate a new shared object for each update | Discarded | +0.27% |
+| Replace detached bounds in place | `929eb6b` | −0.15% |
+| Refill the previous LP's two vectors | `99a1381` | +0.10% |
+
+The first two rows compare with `a73ea7f`. The third compares with
+`929eb6b`. These small timing differences give no reliable speedup.
+[Process instruction counts](results/repair/bounds-instructions.tsv)
+include three further repeats per build with up to three concurrent
+single-threaded calls. Replacing detached bounds added 0.08% to 0.18%
+on the seven controls. Recycling lowered the median count on six,
+by up to 0.50% on `markshare2`. On `aligninq` it rose by less than
+0.01%. Keeping variable bounds local saved less memory on the cone
+models and still raised the instruction count on six integer controls.
+
+For an independent check, we enumerated 48 small mixed models. All
+one-node points attained their known minima, 16 with a matching
+bound. Every model closed within 2,500 nodes. The total stayed at
+547 nodes over the 48 full solves in all five rounds.
