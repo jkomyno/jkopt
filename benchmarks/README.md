@@ -24,7 +24,10 @@ explains the error estimates, limits and solver choices.
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
 commands. The full panels cover 72 integer, 41 continuous cone
-and 47 mixed-integer cone models.
+and 47 mixed-integer cone models. The [December 27 regression
+checks](regressions.md) include [instructions for replaying the
+same number of search nodes](regressions.md#repeating-a-fixed-cap)
+across different input orders.
 
 From the repository root, run `mise trust` once in a fresh clone.
 
