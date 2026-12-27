@@ -150,7 +150,7 @@ impl Rins {
             &sub.integers,
             limits,
             budget,
-            |_| {},
+            &drop,
             super::Origin::Neighborhood(start),
         ) {
             Ok(answer) => {

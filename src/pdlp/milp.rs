@@ -922,7 +922,7 @@ fn solve(
         integer_columns,
         settings,
         node_limit,
-        report,
+        &report,
         Origin::Original {
             indicators: gates,
             hint: hint.as_ref(),
@@ -1113,7 +1113,7 @@ fn search(
     integer_columns: &[usize],
     settings: Settings,
     node_limit: u64,
-    report: impl Fn(Progress),
+    report: &dyn Fn(Progress),
     origin: Origin<'_>,
 ) -> Result<MilpSolution, MilpError> {
     use MilpStatus::*;
@@ -1294,7 +1294,7 @@ fn search(
             &ids,
             trial,
             node_limit,
-            drop::<Progress>,
+            &drop,
             Origin::Projection,
         )?;
 
