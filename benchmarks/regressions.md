@@ -262,13 +262,23 @@ setup plus solve time. Each row uses its own baseline.
 | Share model vectors, `929eb6b` | 32 steps | −16.02 MB | −0.73% |
 | Use one restart layout for three CPU engines, `b5bb706` | 32 steps | −0.38 MB | −0.87% |
 | Reuse row activities for scaled cone offsets, `c3cd1a8` | 32 steps | −4.11 MB | −0.04% |
+| Reserve space for the exact number of row activities, `c41f7d5` | 32 steps | −2.15 MB | +0.01% |
+| Pack triplets while validating them, `d50ad51` | 32 steps | −23.63 MB | +0.15% |
 
-We also compared [50 full exports](results/repair/cone-exports.tsv)
-across the last five revisions in the table. All five exported the
+We also compared [70 full exports](results/repair/cone-exports.tsv)
+across the last seven revisions in the table. All seven exported the
 same primal and dual vectors after 32 steps for each combination
 of model and precision. Each digest covers the `--point` file after
 its timing line. These checks cover both `f32` and `f64` iterations.
 The timing data above use `f64`.
+
+The triplet change lets the Rust iterator reuse an owned input
+allocation for packed indices. In the 32-step runs it saved 2.75
+to 28.02 MB per model at the median. It also reduced peak memory
+in the separate half-second `compact-auto` runs from 552.6 to
+521.9 MB. Both builds passed only the shear wall. On
+`db-plate-yield-line-fox` the median worst error increased from
+0.999 to 72.3 as the deadline caught different steps of the fallback.
 
 Removing the transpose entirely saved 7.47 MB at the median of
 the 32-step pairs. Instruction counts rose on all five inputs.
