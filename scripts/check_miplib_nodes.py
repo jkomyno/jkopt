@@ -32,9 +32,7 @@ def limits(rows, *, half=False):
     return result
 
 
-def main():
-    from compare_miplib import compare
-
+def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
@@ -42,12 +40,19 @@ def main():
         "results", type=Path, help="combined compact sweep with five pairs"
     )
     parser.add_argument("--names", nargs="+", help="only replay these shared timeouts")
-    parser.add_argument("--half", action="store_true", help="halve each frozen node cap")
+    budget = parser.add_mutually_exclusive_group()
+    budget.add_argument("--half", action="store_true", help="halve each frozen node cap")
+    budget.add_argument("--node-limit", type=int, help="override all selected node caps")
+    parser.add_argument("--rounds", type=int, default=5, help="pairs per model (default 5)")
     parser.add_argument(
         "--seconds", type=float, default=1.0, help="time ceiling for each capped solve"
     )
     parser.add_argument("--order", help="reverse or an integer seed for both axes")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.node_limit is not None and not 0 < args.node_limit < 2**64:
+        parser.error("expected a positive 64-bit node limit")
+    if args.rounds < 1:
+        parser.error("expected at least one round")
     if not 0 < args.seconds < math.inf:
         parser.error("expected a positive finite time ceiling")
     if args.order not in (None, "reverse"):
@@ -55,6 +60,13 @@ def main():
             int(args.order)
         except ValueError:
             parser.error("order must be reverse or an integer seed")
+    return parser, args
+
+
+def main():
+    from compare_miplib import compare
+
+    parser, args = options()
     cases = manifest("compact")
     [(_, data)] = groups(mip.read(args.results), cases, ["original"], 5)
     caps = limits(data, half=args.half)
@@ -66,8 +78,9 @@ def main():
     if not caps:
         parser.error("no shared timeouts with measured gaps and node counts")
     out = None
-    for repeat in range(1, 6):
-        for index, (name, cap) in enumerate(sorted(caps.items())):
+    for repeat in range(1, args.rounds + 1):
+        for index, (name, frozen) in enumerate(sorted(caps.items())):
+            cap = args.node_limit or frozen
             case = cases[name]
             for result in compare(
                 case,

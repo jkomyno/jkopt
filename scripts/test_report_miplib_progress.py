@@ -1,7 +1,9 @@
+import io
 import math
 import unittest
+from contextlib import redirect_stderr
 
-from check_miplib_nodes import limits
+from check_miplib_nodes import limits, options
 from report_miplib_progress import (
     GAP_TIMES,
     events,
@@ -57,6 +59,22 @@ def compare(rows, rounds=1):
 
 
 class Progress(unittest.TestCase):
+    def test_paired_replay_accepts_a_common_budget(self):
+        files = ["before", "after", "sweep.tsv"]
+        _, defaults = options(files)
+        self.assertEqual((defaults.rounds, defaults.node_limit), (5, None))
+        _, args = options([*files, "--node-limit", "128", "--rounds", "3"])
+        self.assertEqual((args.rounds, args.node_limit), (3, 128))
+        for flags in (
+            ["--node-limit", "0"],
+            ["--node-limit", str(2**64)],
+            ["--node-limit", "1", "--half"],
+            ["--rounds", "0"],
+        ):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    options([*files, *flags])
+
     def test_fixed_work_requires_a_checked_gap_at_every_timeout(self):
         timeout = point(status="TimeLimit", accepted="0", nodes="110")
         rows = [timeout, dict(timeout, nodes="61")]
