@@ -999,3 +999,77 @@ between the enumerated optima and lower bounds fell from 734.753 to
 `near` trials used seeds 174010–174033, one pair and shuffle seed
 321053. Both improved 51 bounds in 144 one-node comparisons. Adding
 a rounding check near the incumbent saved no nodes, so we omitted it.
+
+## Cyclic inventories with shared suppliers
+
+For a fixed choice of suppliers, the order in a period equals demand
+plus the increase in stock. A positive order pays its own setup fee.
+A supplier can serve many orders and charges its fee only once.
+
+The solver first relaxes restrictions such as a joint capacity per
+supplier. Within each cycle, fixing the order switches leaves a system
+of stock differences. At a vertex, any sequence of periods without an
+order touches a stock bound. This gives a short list of candidate
+levels. A future limit can bind even if there is no order in that
+period. Missing this case initially gave 58 instead of 57 in a
+four-period example. All 4,096 comparisons with enumeration over every
+stock level now agree.
+
+For each possible initial stock, the solver finds the cheapest path
+back to it. A running minimum prices all positive orders in one scan
+of the sorted levels. It reuses that cost when the supplier choices
+outside the cycle change. The search covers at most 16 shared fees,
+128 periods per cycle and 2²⁴ entries across the tables it visits.
+A quantity must scale to an integer by 2¹⁰ and a price by 2⁶⁰.
+All path costs use exact signed 128-bit arithmetic.
+
+The relaxation proves the original optimum only if its cheapest plan
+satisfies every original restriction at the same cost. The solver
+checks the physical limits exactly. Each accounting output appears
+in just one equality and can round once on export. The solver checks
+the whole point again at the tighter of the requested tolerance and
+1e-8. A failed check, an unsupported coefficient or an interrupted
+search leaves the problem to the ordinary solver.
+
+We compared `c7983e0` with `c30398e`. The [public results](results/repair/cyclic-public.tsv)
+cover `neos-3627168-kasai` in five layouts with five pairs each.
+Both axes used the original order, reverse or seeds 193604, 193605 and
+774428. Every new call proved 988,585.62 before branching. The largest
+residual, 1.07e-11, came from the variable cost total. The earlier solver
+reached the limit in all 50 calls. These are medians over each 25 pairs.
+
+| Limits | Earlier cost | Earlier bound | Earlier gap | Earlier time | New time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 753 nodes, 3 s | 1,013,327.20 | 954,979.75 | 5.75% | 1.399 s | 6.60 ms |
+| 1 s | 1,048,317.99 | 952,544.69 | 9.08% | 1.000 s | 6.60 ms |
+
+The [small models](results/repair/cyclic-inventory.tsv) have two cycles
+and three suppliers. We enumerated all stock levels in half units and
+checked all combinations of the two cycles. Three rounds and three
+orders give 216 paired trials per family and limit. The direct and
+billed cases encode the same schedules. The third family restricts
+the orders allowed in two successive periods.
+
+| One node | Optimal costs before → after | Proofs before → after |
+| --- | ---: | ---: |
+| Direct charges | 21 → 216 | 0 → 216 |
+| A combined bill | 45 → 216 | 0 → 216 |
+| Order limits | 51 → 156 | 0 → 144 |
+
+All 648 pairs improved or tied on both cost and bound. The extra order
+limits prevented 72 proofs at one node. At 500 nodes both builds proved
+all 648 costs. Total nodes fell from 7,674 to 1,023. The median paired
+time fell 95.75% on these small instances.
+
+```sh
+for suite in direct billed limited
+do
+  mise exec -- uv run --no-project scripts/check_cyclic_inventory.py \
+    "$before" "$after" --suite "$suite" --seed 274597 --count 24 \
+    --rounds 3 --orders original reverse 851146 --nodes 1 500
+done
+```
+
+Use the [fixed cap command](#repeating-a-fixed-cap) with
+`--names neos-3627168-kasai` for the first public comparison.
+For the second, specify `--node-limit 1000000000 --seconds 1`.
