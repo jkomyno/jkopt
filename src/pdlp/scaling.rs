@@ -216,14 +216,18 @@ impl Scaling {
         self.objective * price / row
     }
 
-    /// The boosted objective and row prices already occupy the restart buffer.
-    pub(super) fn scale_center(&self, objective: &mut [f64], dual: &mut [f64]) {
+    /// Scale the boosted restart vectors in their existing buffers.
+    pub(super) fn scale_center(&self, objective: &mut [f64], dual: &mut [f64], shift: &mut [f64]) {
         for (c, d) in objective.iter_mut().zip(&self.col) {
             *c = self.scaled_cost(*c, *d);
         }
 
         for (y, r) in dual.iter_mut().zip(&self.row) {
             *y = self.scaled_price(*y, *r);
+        }
+
+        for (value, r) in shift.iter_mut().zip(&self.row) {
+            *value *= self.bound * r;
         }
     }
 
@@ -630,7 +634,10 @@ mod tests {
         let mut prices = [0.5, -4.0];
         let objective = scaling.objective(costs.into_iter());
         let mut y = scaling.duals(prices.into_iter());
-        scaling.scale_center(&mut costs, &mut prices);
+        let mut shift = [-2., 4.];
+        let expected = scaling.rows(shift.into_iter());
+        scaling.scale_center(&mut costs, &mut prices, &mut shift);
+        assert_eq!(shift.as_slice(), expected.as_slice());
         assert_eq!(costs.as_slice(), objective.as_slice());
         assert_eq!(prices.as_slice(), y.as_slice());
 

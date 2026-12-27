@@ -542,7 +542,6 @@ struct Pdhg {
     exact_diagonal: bool,
     /// The quadratic weight of a split quadratic objective.
     split: Option<Box<split::QuadraticWeight>>,
-    cone_offsets: Vec<f64>,
     /// Boosts of the cones the engine iterates on.
     boosts: Vec<LorentzBoost>,
     /// How long scaling and loading the engine took.
@@ -1540,15 +1539,6 @@ impl Pdhg {
             return Ok(None);
         }
 
-        let mut cone_offsets = Vec::new();
-
-        if !problem.cones().is_empty() {
-            cone_offsets.resize(problem.num_rows(), 0.0);
-
-            for block in problem.cones() {
-                cone_offsets[block.rows()].copy_from_slice(block.offset());
-            }
-        }
         Ok(Some(Self {
             workspace: Workspace::default(),
             scaling,
@@ -1557,7 +1547,6 @@ impl Pdhg {
             quadratic_norm,
             exact_diagonal: diagonal.is_some(),
             split,
-            cone_offsets,
             boosts,
             setup: start.elapsed(),
             weight: PrimalWeight::INITIAL,
@@ -1810,7 +1799,7 @@ impl Pdhg {
                     problem,
                     center,
                     &candidate,
-                    &products,
+                    &mut products,
                     (&mut shifted_bounds, &mut correction_x, &mut correction_y),
                     refinement.as_mut(),
                 );
@@ -2278,7 +2267,7 @@ impl Pdhg {
         problem: &Problem,
         center: &mut Point,
         candidate: &Point,
-        products: &Products,
+        products: &mut Products,
         (shifted_bounds, objective, dual_center): (&mut Vec<f64>, &mut [f64], &mut [f64]),
         refinement: Option<&mut Box<dyn Engine>>,
     ) {
@@ -2330,15 +2319,26 @@ impl Pdhg {
 
         LorentzBoost::columns(&self.boosts, objective, true);
         LorentzBoost::rows(&self.boosts, dual_center, true);
-        self.scaling.scale_center(objective, dual_center);
 
-        let mut cone_shift: Vec<f64> = self
-            .cone_offsets
-            .iter()
-            .zip(&products.activity)
-            .map(|(b, ax)| b + ax)
-            .collect();
-        LorentzBoost::rows(&self.boosts, &mut cone_shift, false);
+        // The shifted bounds have consumed Ax. Its next use is after
+        // a fresh KKT evaluation, so store Ax + b in the same buffer.
+        let cone_shift = if problem.cones().is_empty() {
+            &mut [][..]
+        } else {
+            for block in problem.cones() {
+                for (value, b) in products.activity[block.rows()]
+                    .iter_mut()
+                    .zip(block.offset())
+                {
+                    *value += b;
+                }
+            }
+
+            LorentzBoost::rows(&self.boosts, &mut products.activity, false);
+            products.activity.as_mut_slice()
+        };
+        self.scaling
+            .scale_center(objective, dual_center, cone_shift);
 
         refinement.unwrap_or(&mut self.engine).recenter(&Centered {
             objective,
@@ -2347,7 +2347,7 @@ impl Pdhg {
             var_lower,
             var_upper,
             dual_center,
-            cone_shift: &self.scaling.rows(cone_shift.into_iter()),
+            cone_shift,
         });
     }
 
