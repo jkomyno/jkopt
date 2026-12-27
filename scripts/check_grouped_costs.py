@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Enumerate completions with whole or half-unit bounds on disjoint signed sums."""
+"""Enumerate whole or half-unit completions of signed sums and time lags."""
 
 from itertools import combinations
 from random import Random
@@ -18,18 +18,24 @@ class Case(NamedTuple):
     prices: list[int]
     # Sign, scaled lower side and four integer columns for a pair of bills.
     pairs: list[tuple[int, int, list[int]]]
+    lags: bool = False
 
 
 def generate(seed, suite):
     rng = Random(seed)
-    scale = 1 if suite == "whole" else 2
+    scale = 2 if suite.startswith("half") else 1
+    lags = suite.endswith("lags")
     switches = [rng.randrange(6) for _ in range(6)]
     prices = [rng.randint(1, 7) for _ in range(6)]
     pairs = [
-        (rng.choice([1, -1]), rng.randint(-scale, 2 * scale), rng.sample(range(6), 4))
+        (
+            -1 if lags else rng.choice([1, -1]),
+            rng.randint(-scale, 2 * scale),
+            rng.sample(range(6), 4),
+        )
         for _ in range(3)
     ]
-    return Case(scale, 2 + seed % 3, switches, prices, pairs)
+    return Case(scale, 2 + seed % 3, switches, prices, pairs, lags)
 
 
 def optimum(case):
@@ -59,12 +65,20 @@ def mps(case, order=None):
     for i, (sign, goal, cols) in enumerate(case.pairs):
         row = f"pair{i}"
         rows[row] = ("G", goal / case.scale)
+        # y0 - z >= goal and z - y1 >= 0 project to y0 - y1 >= goal.
+        # The unpriced event z is shared across two difference constraints.
+        second = row
+        if case.lags:
+            second = f"lag{i}"
+            rows[second] = ("G", 0)
+            columns[f"z{i}"] = {row: -1, second: 1}
         for k in range(2):
             j = 2 * i + k
             y, r = f"y{j}", f"load{j}"
             rows[r] = ("G", 2)
             bounds[y] = 4
-            columns[y] = {"obj": case.prices[j], r: 1, row: sign if k else 1}
+            pair = second if k else row
+            columns[y] = {"obj": case.prices[j], r: 1, pair: sign if k else 1}
             columns[f"x{cols[k * 2]}"][r] = 1 + 1 / case.scale
             columns[f"x{cols[k * 2 + 1]}"][r] = 1
     return binary_mps("pairs", rows, columns, bounds, order)
@@ -79,5 +93,5 @@ def panel(suite, seed, count):
 if __name__ == "__main__":
     from compare_known_milp import panel_options, run_panel
 
-    opts = panel_options(__doc__, ("whole", "half"), 174010)
+    opts = panel_options(__doc__, ("whole", "half", "lags", "half-lags"), 174010)
     run_panel(opts, panel, mps, lambda case: {"selected": case.need})

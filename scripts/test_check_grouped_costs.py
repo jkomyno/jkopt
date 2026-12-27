@@ -10,7 +10,7 @@ from test_compare_known_milp import KnownOptimum
 
 class GroupedCosts(KnownOptimum):
     def test_enumerated_sums_and_differences_match_highs(self):
-        for suite in ("whole", "half"):
+        for suite in ("whole", "half", "lags", "half-lags"):
             for seed in range(7170, 7176):
                 with self.subTest(suite=suite, seed=seed):
                     case = generate(seed, suite)
