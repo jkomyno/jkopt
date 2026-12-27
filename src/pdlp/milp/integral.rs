@@ -418,6 +418,69 @@ pub(super) enum CostStep {
     Global(f64),
 }
 
+// After fixing the integers, remove single-column rows as box bounds.
+// A matrix with at most two nonzeros of opposite signs in each column
+// (or each row) and all entries in {0, 1, -1} is totally unimodular.
+// Expand any square minor along a singleton. Without a singleton its
+// rows (or columns) sum to zero. An optimal completion therefore exists
+// on the same grid as the endpoints, even for unpriced intermediate flows.
+fn network_grid(
+    p: &Problem,
+    discrete: &[bool],
+    on_grid: &mut impl FnMut(f64) -> bool,
+    expired: &impl Fn() -> bool,
+) -> bool {
+    let rows = p.row_bounds();
+    let mut signs = vec![0_i8; discrete.len()];
+    let (mut by_row, mut by_column) = (true, true);
+
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(128) && expired() {
+            return false;
+        }
+        let (cols, values) = p.constraints().row(i);
+        let terms = cols
+            .iter()
+            .zip(values)
+            .filter_map(|(&j, &a)| (!discrete[j as usize]).then_some((j as usize, a)));
+        let mut pair = terms.clone();
+        let Some((_, first)) = pair.next() else {
+            continue;
+        };
+        if first.abs() != 1.
+            || !on_grid(rows.lower()[i])
+            || !on_grid(rows.upper()[i])
+            || !values.iter().copied().all(&mut *on_grid)
+        {
+            return false;
+        }
+        let Some((_, second)) = pair.next() else {
+            continue;
+        };
+        by_row &= first == -second && pair.next().is_none();
+
+        for (j, a) in terms {
+            if a.abs() != 1. {
+                return false;
+            }
+            match signs[j] {
+                0 => signs[j] = a as i8,
+                s if s == -(a as i8) => signs[j] = 2,
+                _ => by_column = false,
+            }
+        }
+        if !by_row && !by_column {
+            return false;
+        }
+    }
+
+    let vars = p.var_bounds();
+    discrete
+        .iter()
+        .enumerate()
+        .all(|(j, &integer)| integer || (on_grid(vars.lower()[j]) && on_grid(vars.upper()[j])))
+}
+
 // Fixing the integers leaves intervals, possibly linked by disjoint
 // signed sums with unit coefficients. In each sum, two off-grid entries
 // can move together until one reaches a grid point without raising cost.
@@ -504,10 +567,21 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
                 let j = j as usize;
 
                 if !discrete[j] {
-                    let (_, paired) = units.get_mut(&j)?;
-
-                    if v.abs() != 1. || (coupled && std::mem::replace(paired, true)) {
+                    if v.abs() != 1. {
                         return None;
+                    }
+                    match units.get_mut(&j) {
+                        Some((_, paired)) if !coupled || !*paired => *paired |= coupled,
+                        _ => {
+                            if !network_grid(p, discrete, &mut on_grid, expired) {
+                                return None;
+                            }
+                            // Mixed models have integral prices here. Use
+                            // their common step without assuming a total
+                            // from an equality already visited.
+                            let g = p.objective().iter().fold(0, |g, c| gcd(g, c.abs() as i64));
+                            return Some(CostStep::Global(g as f64 / if half { 2. } else { 1. }));
+                        }
                     }
                 }
             }
@@ -811,7 +885,74 @@ mod tests {
     }
 
     #[test]
-    fn only_disjoint_signed_sums_have_the_completion_step() {
+    fn integer_flows_also_allow_column_incidence_and_simple_gates() {
+        let grid = |reverse: bool, extra: bool| {
+            let mut rows = vec![
+                (0, 0, -12.),
+                (0, 1, 1.),
+                (1, 1, -1.),
+                (1, 2, -1.),
+                (1, 3, 1.),
+                (2, 1, if reverse { 1. } else { -1. }),
+                (2, 2, 1.),
+                (2, 3, -1.),
+            ];
+            if extra {
+                rows.extend([(3, 2, 1.), (3, 3, -1.)]);
+            }
+            let p = Problem::minimize(
+                vec![7., 4., 5., 8.],
+                Csr::from_triplets(4, 4, rows).unwrap(),
+                Bounds::new(vec![f64::NEG_INFINITY; 4], vec![0., 3., 1., 2.]).unwrap(),
+                Bounds::new(vec![0.; 4], vec![1., 12., 12., 12.]).unwrap(),
+            )
+            .unwrap();
+
+            objective_step(&p, &[true, false, false, false], &|| false)
+        };
+        assert_eq!(grid(true, false), Some(CostStep::Global(1.)));
+        assert_eq!(grid(false, false), None);
+        assert_eq!(grid(true, true), None);
+    }
+
+    #[test]
+    fn unpriced_events_can_join_differences_but_not_arbitrary_sums() {
+        let grid = |side: f64, sign: f64, price: f64, lower: f64, stop: bool| {
+            let p = Problem::minimize(
+                vec![6., -4., price, 2.],
+                Csr::from_triplets(
+                    3,
+                    4,
+                    [
+                        (0, 0, 3.),
+                        (0, 1, -1.),
+                        (0, 2, 1.),
+                        (1, 2, -1.),
+                        (1, 3, sign),
+                        (2, 1, 1.),
+                        (2, 3, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![side, 0., -3.], vec![f64::INFINITY; 3]).unwrap(),
+                Bounds::new(vec![0., 0., lower, 0.], vec![8.; 4]).unwrap(),
+            )
+            .unwrap();
+
+            objective_step(&p, &[true, false, false, false], &|| stop)
+        };
+        assert_eq!(grid(1., 1., 0., 0., false), Some(CostStep::Global(2.)));
+        assert_eq!(grid(1., 1., 8., 0., false), Some(CostStep::Global(2.)));
+        assert_eq!(grid(0.5, 1., 0., 0., false), Some(CostStep::Global(1.)));
+        assert_eq!(grid(1., 1., 0., 0.5, false), Some(CostStep::Global(1.)));
+        assert_eq!(grid(1., 1., 0., 0.25, false), None);
+        assert_eq!(grid(1., -1., 0., 0., false), None);
+        assert_eq!(grid(1., 2., 0., 0., false), None);
+        assert_eq!(grid(1., 1., 0., 0., true), None);
+    }
+
+    #[test]
+    fn signed_sums_require_disjoint_groups_or_network_incidence() {
         let grid = |extra: Vec<(usize, usize, f64)>, rhs, last| {
             let mut rows = vec![
                 (0, 0, 1.),
@@ -838,10 +979,11 @@ mod tests {
             Some(CostStep::Global(0.5))
         );
         assert_eq!(grid(vec![], -0.5, 1.), Some(CostStep::Global(0.5)));
-        // A shared variable, an unpriced term or a non-unit coefficient
-        // breaks the independent interval argument.
+        // The unpriced column occurs in only one coupled row. Adding
+        // both its sum and its difference permits half-integral vertices.
+        assert_eq!(grid(vec![], 0., 0.), Some(CostStep::Global(1.)));
+        assert_eq!(grid(vec![(3, 1, 1.), (3, 2, -1.)], 0., 0.), None);
         assert_eq!(grid(vec![(3, 1, 1.), (3, 3, -1.)], 0., 1.), None);
-        assert_eq!(grid(vec![], 0., 0.), None);
         assert_eq!(grid(vec![(3, 3, 2.)], 0., 1.), None);
         assert_eq!(grid(vec![], 0.25, 1.), None);
     }
