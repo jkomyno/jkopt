@@ -72,11 +72,10 @@ pub(super) struct ConicEngine<T> {
 
 impl<T: Real> ConicEngine<T> {
     pub(super) fn new(
-        matrix: &Csr<f64>,
-        quadratic: Option<&Csr<f64>>,
+        matrix: Csr<T>,
+        quadratic: Option<Csr<T>>,
         cones: &[SecondOrderCone],
     ) -> Self {
-        let matrix: Csr<T> = matrix.cast();
         let (rows, cols) = (matrix.nrows(), matrix.ncols());
         // The smooth step can have an averagedness constant above 1/2.
         // Anchor the map itself for QP. A pure SOCP still allows reflection.
@@ -84,7 +83,7 @@ impl<T: Real> ConicEngine<T> {
         Self {
             transpose: matrix.transpose(),
             matrix,
-            quadratic: quadratic.map(Csr::cast),
+            quadratic,
             cones: cones.iter().map(SecondOrderCone::rows).collect(),
             reflection,
             objective: Vec::new(),
@@ -815,7 +814,7 @@ mod tests {
         let matrix = Csr::from_triplets(3, 1, [(1, 0, 1.)]).unwrap();
         let cones = [SecondOrderCone::new(0, vec![1., 0., 0.]).unwrap()];
         let make = || {
-            let mut engine = ConicEngine::<f64>::new(&matrix, None, &cones);
+            let mut engine = ConicEngine::<f64>::new(matrix.clone(), None, &cones);
             engine.recenter(&Centered {
                 objective: &[-1.],
                 row_lower: &[f64::NEG_INFINITY; 3],
@@ -900,7 +899,7 @@ mod tests {
             // The first step leaves x at −1 with reflection or −1/2
             // with smooth curvature. The cone price stays interior.
             for (q, expected) in [(None, -1.0), (Some(&quadratic), -0.75)] {
-                let mut engine = ConicEngine::<T>::new(&matrix, q, &cones);
+                let mut engine = ConicEngine::<T>::new(matrix.clone(), q.map(Csr::cast), &cones);
                 let (mut dx, mut dy) = ([0.0], [0.0; 4]);
 
                 engine.recenter(&problem);
@@ -1041,7 +1040,7 @@ mod tests {
             SecondOrderCone::new(1, vec![0.; 3]).unwrap(),
             SecondOrderCone::new(4, vec![0.; 4]).unwrap(),
         ];
-        let mut engine = ConicEngine::<f64>::new(&a, None, &cones);
+        let mut engine = ConicEngine::<f64>::new(a, None, &cones);
         engine.recenter(&Centered {
             objective: &[-1.],
             row_lower: &[0.; 9],
@@ -1078,7 +1077,11 @@ mod tests {
             auxiliary: 0.0,
         };
 
-        let mut engine = ConicEngine::<f64>::new(&matrix, Some(&hessian), &[]);
+        let a = matrix.values().as_ptr();
+        let q = hessian.values().as_ptr();
+        let mut engine = ConicEngine::<f64>::new(matrix, Some(hessian), &[]);
+        assert_eq!(engine.matrix.values().as_ptr(), a);
+        assert_eq!(engine.quadratic.as_ref().unwrap().values().as_ptr(), q);
         engine.recenter(&Centered {
             objective: &[0.0; 2],
             row_lower: &[-1.0; 2],

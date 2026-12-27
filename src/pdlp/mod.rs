@@ -1493,15 +1493,13 @@ impl Pdhg {
                 Box::new(split::SplitEngine::new(matrix, q))
             }
             (true, Device::Cpu, Precision::F32) => Box::new(ConicEngine::<f32>::new(
-                &matrix,
-                quadratic.as_ref(),
+                matrix.cast(),
+                quadratic.as_ref().map(crate::Csr::cast),
                 problem.cones(),
             )),
-            (true, Device::Cpu, Precision::F64) => Box::new(ConicEngine::<f64>::new(
-                &matrix,
-                quadratic.as_ref(),
-                problem.cones(),
-            )),
+            (true, Device::Cpu, Precision::F64) => {
+                Box::new(ConicEngine::<f64>::new(matrix, quadratic, problem.cones()))
+            }
             (false, Device::Cpu, Precision::F32) => {
                 let engine = CpuEngine::<f32>::new(&matrix, settings.threads)?;
                 Box::new(match &diagonal {
@@ -1803,8 +1801,8 @@ impl Pdhg {
                         .quadratic()
                         .map(|q| self.scaling.quadratic(q, problem.sense().sign()));
                     refinement = Some(Box::new(ConicEngine::<f64>::new(
-                        &matrix,
-                        q.as_ref(),
+                        matrix,
+                        q,
                         problem.cones(),
                     )));
                 }
