@@ -61,6 +61,9 @@ class Progress(unittest.TestCase):
         timeout = point(status="TimeLimit", accepted="0", nodes="110")
         rows = [timeout, dict(timeout, nodes="61")]
         self.assertEqual(limits(rows), {"a": 48})
+        self.assertEqual(limits(rows, half=True), {"a": 24})
+        for nodes, expected in (("9", 3), ("1", 1)):
+            self.assertEqual(limits([dict(timeout, nodes=nodes)], half=True), {"a": expected})
         for change in (
             {"gap": ""},
             {"check": "bad"},
