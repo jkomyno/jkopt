@@ -550,3 +550,44 @@ with `--only qssp90 qssp180`, five rounds at 5 s for 1e-6 and three
 at 10 s for 1e-8. At 0.5 s add `nql90 nql180` and use five rounds at
 1e-6. The [control commands](plates.md) check the points after undoing
 each change of units.
+
+## Retrying an unfinished generator schedule
+
+The seven-hour projection ran out of queue space on `100_0_2_w` after
+46,611 branches. It had a valid bound and no schedule. Applying the same
+repair to partially assigned schedules did not lower the cost. Always
+projecting five hours helped this case but lost 1,413.71 on `100_0_4_w`.
+
+In `d7d3057` each projection gets a third of the remaining nodes. If
+the first one misses its target and returns no proposal, the solver tries
+five hours. Both bounds cover all schedules, so it can keep the higher
+one. The proposed switches can still leave hours uncovered. Only a
+schedule checked against the full input can replace the incumbent.
+
+The [paired calls](results/repair/commitment-retry.tsv) use `3104eb2`
+as the control. These are medians of five rounds on `100_0_2_w` with
+the same limit of 100,000 nodes and 1e-6 tolerance.
+
+| Ceiling | Nodes | Seconds | Cost | Lower bound | Open cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 s | 100,000 → 97,364 | 0.771 → 0.902 | 16,093,374.75 → 16,092,396.20 | 16,089,848.23 → 16,089,960.85 | 3,526.52 → 2,435.35 |
+| 5 s | 100,000 → 100,000 | 0.772 → 0.847 | 16,093,374.75 → 16,092,396.20 | 16,089,848.23 → 16,089,975.53 | 3,526.52 → 2,420.67 |
+
+All ten pairs improved both cost and bound. The median paired time
+at fixed work rose 9.66%. At one second all five new calls timed out
+during the search. Both builds returned feasible points within the
+deadline on all ten inputs, closed 40 of 50 numerical gaps and passed
+15 strict reference checks. The other nine costs and bounds matched.
+At 50 ms and separately at two nodes each build returned 50 feasible
+points on time and closed no gaps.
+
+We also tried packing the balance tables into one row per offer plus
+a shared base (`packed`). This fit 7,280 offers under the 8 MiB data
+limit. On `100_0_2_w` the extra price checks gained just 0.0155 on
+the bound and took 7.12% more instructions. We dropped the change.
+
+Use the [paired scheduling command](hillclimb.md#final-one-second-mixed-integer-cone-comparison)
+with the ten `_w` inputs. Run `normal` at 1 s, `short` at 0.05 s
+and `two` at 1 s with `--node-limit 2`. The `pilot` runs one round
+at 6 s. The `gaps` series runs five at 5 s on `100_0_2_w` and
+`100_0_4_w`. All except `two` use `--node-limit 100000`.

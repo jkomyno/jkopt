@@ -355,6 +355,10 @@ bounds have no Lean optimality proof.
   were feasible and on time. Median total solve time fell from
   11.41 to 8.30 s. Seventy-nine closures missed the published
   objective tolerance.
+  [Retrying an incomplete schedule](benchmarks/regressions.md#retrying-an-unfinished-generator-schedule)
+  cut the open cost on `100_0_2_w` from 3,526.52 to 2,420.67 at
+  100,000 nodes, taking 9.66% longer. At one second the new
+  median was 2,435.35. The other nine costs and bounds held.
 - [x] Test these reductions on unseen models and permuted columns. Include
   non-dominant service tiers, correlated risk columns and varying ramp
   limits. Check small cases by enumeration and preserve the general
