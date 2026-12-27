@@ -15,6 +15,8 @@ from itertools import product
 from random import Random
 from typing import NamedTuple
 
+from mps_order import ordered_names
+
 
 class Class(NamedTuple):
     initial: tuple[int, ...]
@@ -190,15 +192,7 @@ def mps(case, order=None):
             final = f"dispose{g}_{i}"
             limits[final] = limits[col]
             row(f"end{g}_{i}", "E", 0, {col: 1, final: -1})
-    rnames = list(rows)
-    names = list(cols)
-    if order == "reverse":
-        names.reverse()
-        rnames.reverse()
-    elif order not in (None, "original"):
-        rng = Random(int(order))
-        rng.shuffle(rnames)
-        rng.shuffle(names)
+    rnames, names = ordered_names(rows, cols, order)
     lines = ["NAME renewal", "ROWS", " N obj"]
     lines.extend(f" {rows[r][0]} {r}" for r in rnames)
     lines.extend(["COLUMNS", "    MK1 'MARKER' 'INTORG'"])

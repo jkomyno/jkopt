@@ -14,6 +14,8 @@ from itertools import pairwise, product
 from random import Random
 from typing import NamedTuple
 
+from mps_order import binary_mps
+
 UNIT = 64
 
 
@@ -108,7 +110,7 @@ def mps(p, order=None):
     scale = d * UNIT
     rows = {}
     columns = {}
-    bits = set()
+    bounds = {}
     for i, r in enumerate(p.parts):
         rows[f"share{i}"] = ("E", 0)
         rows[f"cap{i}"] = ("L", p.capacity[i])
@@ -118,41 +120,13 @@ def mps(p, order=None):
         rows[f"job{j}"] = ("E", 1)
         for i, v in enumerate(w):
             name = f"x{j}_{i}"
-            bits.add(name)
+            bounds[name] = None
             col = {f"job{j}": 1, f"cap{i}": 1}
             for h, r in enumerate(p.parts):
                 if v:
                     col[f"share{h}"] = v * (r - d * int(i == h)) / scale
             columns[name] = col
-    rnames = list(rows)
-    names = list(columns)
-    if order == "reverse":
-        names.reverse()
-        rnames.reverse()
-    elif order not in (None, "original"):
-        rng = Random(int(order))
-        rng.shuffle(rnames)
-        rng.shuffle(names)
-    lines = [
-        "NAME shares",
-        "ROWS",
-        " N obj",
-        *(f" {rows[r][0]} {r}" for r in rnames),
-        "COLUMNS",
-    ]
-    for name in names:
-        lines.extend(f"    {name} {k} {v}" for k, v in columns[name].items())
-    lines.extend(
-        [
-            "RHS",
-            *(f"    rhs {r} {rows[r][1]}" for r in rnames),
-            "BOUNDS",
-            *(f" BV bnd {name}" for name in names if name in bits),
-            "ENDATA",
-            "",
-        ]
-    )
-    return "\n".join(lines)
+    return binary_mps("shares", rows, columns, bounds, order)
 
 
 def panel(suite, seed, count):

@@ -8,6 +8,8 @@ from itertools import pairwise, permutations
 from random import Random
 from typing import NamedTuple
 
+from mps_order import binary_mps
+
 
 class Case(NamedTuple):
     jobs: int
@@ -64,25 +66,8 @@ def mps(case, order=None):
             cols[f"t{u}"][row] = 1
             cols[f"t{v}"][row] = -1
 
-    names, equations = list(cols), list(rows)
-    if order == "reverse":
-        names.reverse()
-        equations.reverse()
-    elif order not in (None, "original"):
-        rng = Random(int(order))
-        rng.shuffle(equations)
-        rng.shuffle(names)
-    lines = ["NAME sequence", "ROWS", " N obj"]
-    lines.extend(f" {rows[r][0]} {r}" for r in equations)
-    lines.append("COLUMNS")
-    for j in names:
-        lines.extend(f"    {j} {r} {v}" for r, v in cols[j].items())
-    lines.append("RHS")
-    lines.extend(f"    rhs {r} {rows[r][1]}" for r in equations)
-    lines.append("BOUNDS")
-    for j in names:
-        lines.append(f" BV bnd {j}" if j.startswith("x") else f" UP bnd {j} {n}")
-    return "\n".join([*lines, "ENDATA", ""])
+    bounds = {j: None if j.startswith("x") else n for j in cols}
+    return binary_mps("sequence", rows, cols, bounds, order)
 
 
 def panel(suite, seed, count):

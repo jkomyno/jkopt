@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 import numpy as np
 from generate_lots import Period
+from mps_order import ordered_names
 
 
 class Plan(NamedTuple):
@@ -128,15 +129,7 @@ def mps(plan, order=None):
         row("total", "E", 0, {"bill0": 1, "bill1": 1, "expense": -1})
         cols["expense"]["cost"] = 1
 
-    names = list(cols)
-    rnames = list(rows)
-    if order == "reverse":
-        names.reverse()
-        rnames.reverse()
-    elif order not in (None, "original"):
-        rng = Random(int(order))
-        rng.shuffle(rnames)
-        rng.shuffle(names)
+    rnames, names = ordered_names(rows, cols, order)
     lines = ["NAME production", "ROWS", " N cost"]
     lines.extend(f" {rows[r][0]} {r}" for r in rnames)
     lines.append("COLUMNS")

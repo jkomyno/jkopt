@@ -1,7 +1,38 @@
-"""Permute named MPS records without rewriting their decimal coefficients."""
+"""Order generated models and permute MPS records without changing their coefficients."""
 
 import random
 from itertools import chain, groupby
+
+
+def ordered_names(rows, columns, order):
+    """Use one random stream, shuffling rows first across all generated cases."""
+    equations, names = list(rows), list(columns)
+    if order == "reverse":
+        equations.reverse()
+        names.reverse()
+    elif order not in (None, "original"):
+        rng = random.Random(int(order))
+        rng.shuffle(equations)
+        rng.shuffle(names)
+    return equations, names
+
+
+def binary_mps(name, rows, columns, bounds, order):
+    """Render a nonnegative model. In bounds, None marks a bit and a number sets an upper limit."""
+    equations, names = ordered_names(rows, columns, order)
+    lines = [f"NAME {name}", "ROWS", " N obj"]
+    lines.extend(f" {rows[r][0]} {r}" for r in equations)
+    lines.append("COLUMNS")
+    for j in names:
+        lines.extend(f"    {j} {r} {v}" for r, v in columns[j].items())
+    lines.append("RHS")
+    lines.extend(f"    rhs {r} {rows[r][1]}" for r in equations)
+    lines.append("BOUNDS")
+    for j in names:
+        if j in bounds:
+            upper = bounds[j]
+            lines.append(f" BV bnd {j}" if upper is None else f" UP bnd {j} {upper}")
+    return "\n".join([*lines, "ENDATA", ""])
 
 
 def reorder_rows(source, target, order):
