@@ -28,9 +28,10 @@ agreed on acceptance for each model and build.
 
 Only `lots-64` cleared 1,000× in solver time among the cases both builds
 solved. Recognizing fixed-charge paths replaces tree search with exact
-dynamic programming. The release binary contains four-lane NEON
-`mla.4s` and `umin.4s` instructions in the inventory update. The measured
-gain includes the algorithm change. On `flugpl`, integer presolve and
+dynamic programming. The release binary in this study used four-lane
+NEON `mla.4s` and `umin.4s` instructions in the inventory update.
+The [current CPU path](lots.md#path-solver-limits) uses a moving minimum.
+The measured gain includes the algorithm change. On `flugpl`, integer presolve and
 branching cut the node count from 36,067 to nine.
 
 Three previously unresolved models now finish. Binary packing solves

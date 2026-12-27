@@ -250,6 +250,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   fresh inventory cases, one-node proofs rose from 375 to 1,440.
   The narrow controls gained no proofs and took 4.8 µs longer
   at the median.
+  [One moving minimum for all CPU widths](benchmarks/regressions.md#one-inventory-update-for-all-cpu-widths)
+  cut the narrow median from 18.00 to 15.13 µs in a new comparison.
+  Both builds solved all 2,880 calls exactly before branching.
   In [five paired rounds on all 72](benchmarks/hillclimb.md#all-72-compact-integer-models)
   strict acceptances rose from 26 to 30 in every round. No accepted
   case was lost. Median gap on 300 comparable pairs fell from 1.83%

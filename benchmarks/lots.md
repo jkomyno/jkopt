@@ -56,12 +56,15 @@ offset, must be below one billion.
 
 Native GPU paths allow inventory up to 127. The CPU allows at most
 4,194,304 cells in the table of periods by inventory levels. Its width
-is the largest carry capacity plus one. Above 128 levels, for demand `d`
-and ending stock `t`, a positive order needs previous stock `s` in
-`[d+t−capacity, d+t)`. A moving minimum of previous cost minus unit
-price times `s` finds the cheapest positive order. The alternative
-`s = d+t` avoids the setup charge. Advancing the window visits each
-stock at most once per period in each direction.
+is the largest carry capacity plus one. One additional row stores
+indices for a [moving minimum](regressions.md#one-inventory-update-for-all-cpu-widths).
+
+For demand `d` and ending stock `t`, a positive order requires previous
+stock `s` in `[d+t−capacity, d+t)`. The cheapest such order minimizes
+previous cost minus unit price times `s`. The alternative `s = d+t`
+avoids the setup charge. Each stock level enters and leaves the queue
+at most once per period. The CPU skips levels that even full production
+cannot reach.
 
 The CPU also recognizes a single path of 2 to 1,024 periods with
 cumulative balances. Each equality sums a growing prefix of production

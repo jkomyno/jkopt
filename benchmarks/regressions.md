@@ -685,3 +685,60 @@ The `depthN` series uses one round, `--node-limit N` and a six-second
 ceiling. Run `fixed` for all ten schedules at five seconds. For `gaps`
 use the two open schedules with `--column-order reverse`, `317601` and
 `317602` in separate runs.
+
+## One inventory update for all CPU widths
+
+The [earlier validation](hillclimb.md#inventory-proofs-before-branching)
+found 349 slower narrow controls in 360 pairs. We repeated that test
+on the same seeds using the old release binaries. The size of the
+penalty varied. Median solve times were 17.00 µs on `9461094`,
+16.29 µs on `4d1c61c` and 19.77 µs on `52abf6c`. The middle build
+was faster in this repeat. We used the last build as the immediate
+baseline for the new change.
+
+On the CPU, `3b7da4b` uses the [moving minimum](lots.md#path-solver-limits)
+at every width. For each stage it stops at the smaller of the storage
+limit and the most stock available after meeting demand. All earlier
+stock levels enter the queue at most once. A scratch row holds their
+indices. This removes a separate quadratic loop, a temporary array
+for opening inventory and an allocation for the queue.
+
+[Five paired rounds](results/repair/lot-pairs.tsv) used 24 seeds per
+family in three orders at each of two caps. All 5,760 CLI calls proved
+the independently enumerated cost before branching. The exported
+points had zero violation. Each cell below shows the median solver
+time in a new process. Parsing and process startup are outside that
+timer. The percentage is the median paired change at 100,000 nodes.
+
+| Inventory | One node, µs | 100,000 nodes, µs | Paired change | Faster pairs at 100,000 |
+| --- | ---: | ---: | ---: | ---: |
+| Narrow | 17.96 → 15.25 | 18.00 → 15.13 | −17.99% | 340/360 |
+| Wide | 29.29 → 22.52 | 29.23 → 21.98 | −24.61% | 354/360 |
+| Cumulative | 23.46 → 19.83 | 23.04 → 19.67 | −14.82% | 344/360 |
+| Cumulative and wide | 34.58 → 26.77 | 34.81 → 26.96 | −22.71% | 354/360 |
+
+To separate startup effects from repeated calls, we parsed each
+model once, called `solve_milp` three times to warm up, then timed
+250 calls with fresh settings at one node, 1 s and `1e-8`. Each
+call checked optimality, exact cost, bound and zero violation. Five
+rounds alternated the order of the two executables. Median paired
+time fell 12.17%, 31.23%, 10.56% and 30.77% in table order. At
+storage limit seven on narrow models it rose 0.11%. An earlier
+trial (`lotlinear`, 200 calls per group) simply applied the existing
+wide routine everywhere. It slowed the narrow cases by 8.40%.
+
+The file groups five rounds in order on each row. `solve_s` measures
+one CLI solve in seconds. `ns` measures nanoseconds per in-process
+call including assertions. The `measure` series compares `lot0`
+(`9461094`), `lot2` (`4d1c61c`) and `lotbase` (`52abf6c`).
+The `end` and `repeat-lotend` series compare `lotbase` and `lotend`
+(`3b7da4b`). For the CLI series, run the following command using
+the same single-threaded release builds as the compact MILP study.
+
+```sh
+for panel in narrow:619500 wide:619600 cumulative:619700 combined:619800; do
+  mise exec -- uv run --no-project scripts/check_lot_flows.py "$before" "$after" \
+    --suite "${panel%:*}" --seed "${panel#*:}" --count 24 \
+    --orders original reverse 942311 --nodes 1 100000 --rounds 5
+done
+```
