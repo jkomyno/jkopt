@@ -503,7 +503,7 @@ enum Backend {
 }
 
 /// A point in original units with multipliers in minimization form.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Point {
     x: Vec<f64>,
     y: Vec<f64>,
@@ -528,7 +528,7 @@ impl Point {
 struct Workspace {
     correction_x: Vec<f64>,
     correction_y: Vec<f64>,
-    displacement: Option<Point>,
+    displacement: Point,
     products: Products,
 }
 
@@ -1618,7 +1618,6 @@ impl Pdhg {
         // The candidate in original units, the engine's correction, and the
         // products `A x` and `Aᵀ y` at the candidate.
         let mut candidate = Point::zero(problem);
-        let mut shifted_bounds = Vec::new();
         // Take ownership across awaits. A cancelled future leaves an empty
         // workspace, which the next solve can safely grow from scratch.
         let Workspace {
@@ -1811,9 +1810,9 @@ impl Pdhg {
                 self.recenter(
                     problem,
                     center,
-                    &candidate,
+                    &mut candidate,
                     &mut products,
-                    (&mut shifted_bounds, &mut correction_x, &mut correction_y),
+                    (&mut displacement, &mut correction_x, &mut correction_y),
                     refinement.as_mut(),
                 );
                 epoch_error = None;
@@ -1999,7 +1998,7 @@ impl Pdhg {
                 && kkt.worst() > settings.tolerance
                 && !settings.expired(start)
             {
-                let step = displacement.get_or_insert_with(|| Point::zero(problem));
+                let step = &mut displacement;
                 let expired = || settings.expired(start);
                 let probe = |step: &mut Point| {
                     certificate::from_step(
@@ -2279,17 +2278,18 @@ impl Pdhg {
         &mut self,
         problem: &Problem,
         center: &mut Point,
-        candidate: &Point,
+        candidate: &mut Point,
         products: &mut Products,
-        (shifted_bounds, objective, dual_center): (&mut Vec<f64>, &mut [f64], &mut [f64]),
+        (displacement, objective, dual_center): (&mut Point, &mut [f64], &mut [f64]),
         refinement: Option<&mut Box<dyn Engine>>,
     ) {
-        let Point { x, y } = candidate;
+        // The new center owns the current point. Its old buffers and the
+        // next displacement are free until the engine reads a fresh step.
+        core::mem::swap(center, candidate);
+        let Point { x, y } = center;
         let sign = problem.sense().sign();
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
 
-        center.x.copy_from_slice(x);
-        center.y.copy_from_slice(y);
         let reduced_cost = problem
             .objective()
             .iter()
@@ -2307,20 +2307,17 @@ impl Pdhg {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)
         }
 
-        shifted_bounds.clear();
-        shifted_bounds.reserve_exact(2 * (x.len() + y.len()));
+        let (lower, upper) = (candidate, displacement);
 
-        for side in [rows.lower(), rows.upper()] {
-            shifted_bounds.extend(self.scaling.scaled_rows(shift(side, &products.activity)));
+        for (out, side) in [(&mut lower.y, rows.lower()), (&mut upper.y, rows.upper())] {
+            out.clear();
+            out.extend(self.scaling.scaled_rows(shift(side, &products.activity)));
         }
 
-        for side in [vars.lower(), vars.upper()] {
-            shifted_bounds.extend(self.scaling.scaled_vars(shift(side, x)));
+        for (out, side) in [(&mut lower.x, vars.lower()), (&mut upper.x, vars.upper())] {
+            out.clear();
+            out.extend(self.scaling.scaled_vars(shift(side, x)));
         }
-
-        let (row_lower, rest) = shifted_bounds.split_at(y.len());
-        let (row_upper, rest) = rest.split_at(y.len());
-        let (var_lower, var_upper) = rest.split_at(x.len());
 
         // A restart discards the previous corrections. The next engine
         // read will overwrite both buffers before they are used again.
@@ -2355,13 +2352,17 @@ impl Pdhg {
 
         refinement.unwrap_or(&mut self.engine).recenter(&Centered {
             objective,
-            row_lower,
-            row_upper,
-            var_lower,
-            var_upper,
+            row_lower: &lower.y,
+            row_upper: &upper.y,
+            var_lower: &lower.x,
+            var_upper: &upper.x,
             dual_center,
             cone_shift,
         });
+
+        // A deadline or device failure can precede the next engine read.
+        lower.x.copy_from_slice(x);
+        lower.y.copy_from_slice(y);
     }
 
     /// Boosts that balance every cone at `candidate`, or `None` when none
@@ -2824,7 +2825,12 @@ mod tests {
         };
 
         let working = core::mem::replace(engine, Box::new(Unplugged));
-        assert_eq!(solver.solve().status, Status::DeviceError);
+        let last = solver.center.clone();
+        let failed = solver.solve();
+        assert_eq!(failed.status, Status::DeviceError);
+        // The shifted bounds must never escape as a solution.
+        assert_eq!(failed.x, last.x);
+        assert_eq!(failed.y, last.y);
         assert!(solver.center.x.iter().all(|&x| x == 0.0));
         assert!(solver.center.y.iter().all(|&y| y == 0.0));
 
