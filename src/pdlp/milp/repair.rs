@@ -341,6 +341,19 @@ pub(super) fn choices(
     best
 }
 
+const FLIP_BITS: usize = 8;
+
+fn flip_budget(p: &Problem) -> usize {
+    let work = p.constraints().nnz() + p.num_vars() + p.num_rows();
+    (200_000 / work.max(1)).min(1 << FLIP_BITS)
+}
+
+fn fractional(ids: &[usize], x: &[f64]) -> impl Iterator<Item = usize> {
+    ids.iter()
+        .copied()
+        .filter(|&j| (x[j] - x[j].round()).abs() > 1e-6)
+}
+
 // The nearest integer in every column can violate a tight row. Try
 // all adjacent roundings of a small fractional root in the original box.
 pub(super) fn roundings(
@@ -350,16 +363,9 @@ pub(super) fn roundings(
     mut cutoff: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let choices = ids
-        .iter()
-        .copied()
-        .filter(|&j| (root[j] - root[j].round()).abs() > 1e-6)
-        .take(9)
-        .collect::<Vec<_>>();
-
+    let choices = fractional(ids, root).take(FLIP_BITS + 1).collect::<Vec<_>>();
     let trials = 1 << choices.len();
-    let work = p.constraints().nnz() + p.num_vars() + p.num_rows();
-    let batches = (200_000 / work).min(256) / trials;
+    let batches = flip_budget(p) / trials;
 
     if batches == 0 {
         return None;
@@ -435,14 +441,20 @@ pub(super) fn neighbors(
     let a = p.constraints();
     let b = p.row_bounds();
     let vars = p.var_bounds();
-    let width = ids.len().min(8);
+    let width = ids.len().min(FLIP_BITS);
     let trials = 1 << width;
 
-    if a.nnz() + n + p.num_rows() > 200_000 / trials
+    if trials > flip_budget(p)
         || lp.y.len() < p.num_rows()
         || !super::neighborhood::mixed_binary(p, ids)
         || stop()
     {
+        return None;
+    }
+
+    // With a feasible point in hand, leave the work to branching when
+    // the flip set cannot even fit all the fractional columns.
+    if cutoff.is_finite() && fractional(ids, &lp.x).nth(width).is_some() {
         return None;
     }
 
@@ -536,6 +548,30 @@ fn cost(p: &Problem, j: usize) -> f64 {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn a_partial_flip_search_is_reserved_for_finding_a_first_point() {
+        let p = Problem::minimize(
+            [vec![0.; 9], vec![1.]].concat(),
+            Csr::from_triplets(1, 10, (0..10).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::at_least(vec![4.5]).unwrap(),
+            Bounds::new(vec![0.; 10], vec![1.; 10]).unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<_> = (0..9).collect();
+        let mut lp = crate::Solver::new_simplex(&p, Settings::default())
+            .unwrap()
+            .solve();
+        lp.x[..9].fill(0.5);
+        lp.x[9] = 0.;
+        let first = neighbors(&p, &ids, &lp, f64::INFINITY, || false).unwrap();
+        assert_eq!(first.objective, 0.);
+        assert!(neighbors(&p, &ids, &lp, 1., || false).is_none());
+
+        lp.x[8] = 1.;
+        let point = neighbors(&p, &ids, &lp, 1., || false).unwrap();
+        assert_eq!(point.objective, 0.);
+    }
 
     #[test]
     fn rounding_reserves_capacity_for_required_choices() {
