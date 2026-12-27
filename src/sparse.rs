@@ -105,17 +105,20 @@ impl<T: Real> Csr<T> {
             return Err(SparseError::TooLarge);
         }
 
-        let mut sorted: Vec<(u32, u32, T)> = Vec::new();
+        let mut sorted = entries
+            .into_iter()
+            .map(|(row, col, value)| {
+                if row >= nrows || col >= ncols {
+                    return Err(SparseError::EntryOutOfRange { row, col });
+                }
 
-        for (row, col, value) in entries {
-            if row >= nrows || col >= ncols {
-                return Err(SparseError::EntryOutOfRange { row, col });
-            }
-            if !value.is_finite() {
-                return Err(SparseError::NonFiniteValue { row, col });
-            }
-            sorted.push((index(row), index(col), value));
-        }
+                if !value.is_finite() {
+                    return Err(SparseError::NonFiniteValue { row, col });
+                }
+
+                Ok((index(row), index(col), value))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         sorted.sort_unstable_by_key(|&(row, col, _)| (row, col));
 
@@ -448,6 +451,20 @@ mod tests {
         assert_eq!(a.row_ptr(), [0, 1, 2]);
         assert_eq!(a.col_idx(), [0, 1]);
         assert_eq!(a.values(), [1.0, 5.0]);
+    }
+
+    #[test]
+    fn triplet_validation_stops_at_the_first_invalid_entry() {
+        let entries = vec![(0, 0, 1.), (1, 0, f64::NAN), (2, 0, 3.)];
+        let mut iter = entries.into_iter();
+        assert_eq!(
+            Csr::from_triplets(2, 1, &mut iter).unwrap_err(),
+            SparseError::NonFiniteValue { row: 1, col: 0 }
+        );
+        assert_eq!(
+            Csr::from_triplets(2, 1, iter).unwrap_err(),
+            SparseError::EntryOutOfRange { row: 2, col: 0 }
+        );
     }
 
     #[test]
