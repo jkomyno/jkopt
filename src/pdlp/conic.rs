@@ -9,8 +9,8 @@ pub(super) mod epigraph;
 use core::ops::Range;
 
 use super::engine::{
-    Centered, DeviceFailure, DualSnapshot, Engine, Movement, Pending, Steps, TimedBatch, cast,
-    halpern_weight,
+    CenterVectors, Centered, DeviceFailure, DualSnapshot, Engine, Movement, Pending, Steps,
+    TimedBatch, halpern_weight,
 };
 use super::{Instant, Scaling, Settings};
 use crate::scalar::Dot;
@@ -53,13 +53,7 @@ pub(super) struct ConicEngine<T> {
     quadratic: Option<Csr<T>>,
     cones: Vec<Range<usize>>,
     reflection: T,
-    objective: Vec<T>,
-    row_lower: Vec<T>,
-    row_upper: Vec<T>,
-    var_lower: Vec<T>,
-    var_upper: Vec<T>,
-    dual_center: Vec<T>,
-    cone_shift: Vec<T>,
+    center: CenterVectors<Vec<T>>,
     x: Vec<T>,
     y: Vec<T>,
     extrapolated: Vec<T>,
@@ -86,13 +80,7 @@ impl<T: Real> ConicEngine<T> {
             quadratic,
             cones: cones.iter().map(SecondOrderCone::rows).collect(),
             reflection,
-            objective: Vec::new(),
-            row_lower: Vec::new(),
-            row_upper: Vec::new(),
-            var_lower: Vec::new(),
-            var_upper: Vec::new(),
-            dual_center: Vec::new(),
-            cone_shift: Vec::new(),
+            center: CenterVectors::default(),
             x: vec![T::ZERO; cols],
             y: vec![T::ZERO; rows],
             extrapolated: vec![T::ZERO; cols],
@@ -117,10 +105,11 @@ impl<T: Real> ConicEngine<T> {
                 .as_ref()
                 .map_or(T::ZERO, |q| q.row_dot(col, &self.x));
 
-            let gradient = self.objective[col] + curvature - self.transpose.row_dot(col, &self.y);
+            let gradient =
+                self.center.objective[col] + curvature - self.transpose.row_dot(col, &self.y);
             let proximal = (old - tau * gradient)
-                .max(self.var_lower[col])
-                .min(self.var_upper[col]);
+                .max(self.center.var_lower[col])
+                .min(self.center.var_upper[col]);
             self.candidate_x[col] = proximal;
             self.delta_x[col] = proximal - old;
             self.extrapolated[col] = two * proximal - old;
@@ -141,27 +130,29 @@ impl<T: Real> ConicEngine<T> {
                 for (i, value) in values.iter_mut().enumerate() {
                     let row = block.start + i;
                     let activity =
-                        self.matrix.row_dot(row, &self.extrapolated) + self.cone_shift[row];
-                    *value = self.y[row] + self.dual_center[row] - sigma * activity;
+                        self.matrix.row_dot(row, &self.extrapolated) + self.center.cone_shift[row];
+                    *value = self.y[row] + self.center.dual_center[row] - sigma * activity;
                 }
                 project_cone(&mut values);
 
                 for (i, value) in values.iter().enumerate() {
                     let row = block.start + i;
-                    self.candidate_y[row] = *value - self.dual_center[row];
+                    self.candidate_y[row] = *value - self.center.dual_center[row];
                 }
 
                 cursor = block.end;
                 continue;
             }
             for row in block.clone() {
-                let activity = self.matrix.row_dot(row, &self.extrapolated) + self.cone_shift[row];
-                self.candidate_y[row] = self.y[row] + self.dual_center[row] - sigma * activity;
+                let activity =
+                    self.matrix.row_dot(row, &self.extrapolated) + self.center.cone_shift[row];
+                self.candidate_y[row] =
+                    self.y[row] + self.center.dual_center[row] - sigma * activity;
             }
             project_cone(&mut self.candidate_y[block.clone()]);
 
             for row in block.clone() {
-                self.candidate_y[row] -= self.dual_center[row];
+                self.candidate_y[row] -= self.center.dual_center[row];
             }
             cursor = block.end;
         }
@@ -203,10 +194,12 @@ impl<T: Real> ConicEngine<T> {
 
     fn box_dual(&self, row: usize, sigma: T, inverse_sigma: T) -> T {
         let old = self.y[row];
-        let center = self.dual_center[row];
+        let center = self.center.dual_center[row];
         let activity = self.matrix.row_dot(row, &self.extrapolated);
         let target = activity - (center + old) * inverse_sigma;
-        let projected = target.max(self.row_lower[row]).min(self.row_upper[row]);
+        let projected = target
+            .max(self.center.row_lower[row])
+            .min(self.center.row_upper[row]);
 
         if projected == target {
             -center
@@ -218,13 +211,7 @@ impl<T: Real> ConicEngine<T> {
 
 impl<T: Real> Engine for ConicEngine<T> {
     fn recenter(&mut self, problem: &Centered<'_>) {
-        self.objective = cast(problem.objective);
-        self.row_lower = cast(problem.row_lower);
-        self.row_upper = cast(problem.row_upper);
-        self.var_lower = cast(problem.var_lower);
-        self.var_upper = cast(problem.var_upper);
-        self.dual_center = cast(problem.dual_center);
-        self.cone_shift = cast(problem.cone_shift);
+        self.center.load(problem);
         self.x.fill(T::ZERO);
         self.y.fill(T::ZERO);
         self.previous_y.set(None);

@@ -24,22 +24,56 @@ use super::SettingsError;
 use crate::scalar::Real;
 use crate::sparse::Csr;
 
-/// The scaled problem vectors relative to a center `(x̄, ȳ)`, in `f64`.
-pub(crate) struct Centered<'a> {
+/// The controller borrows binary64 slices. CPU engines keep the same
+/// vectors in their working precision for the duration of an epoch.
+pub(crate) type Centered<'a> = CenterVectors<&'a [f64]>;
+
+/// Scaled problem vectors relative to a center `(x̄, ȳ)`.
+#[derive(Default)]
+pub(crate) struct CenterVectors<V> {
     /// `c + Q x̄ − Aᵀȳ`.
-    pub(crate) objective: &'a [f64],
+    pub(crate) objective: V,
     /// Row bounds minus `A x̄`.
-    pub(crate) row_lower: &'a [f64],
-    pub(crate) row_upper: &'a [f64],
+    pub(crate) row_lower: V,
+    pub(crate) row_upper: V,
     /// Variable bounds minus `x̄`.
-    pub(crate) var_lower: &'a [f64],
-    pub(crate) var_upper: &'a [f64],
+    pub(crate) var_lower: V,
+    pub(crate) var_upper: V,
     /// `ȳ`. The engine may round it: it only decides which rows are
     /// inactive, and the rounding error of one recentering is removed by
     /// the next.
-    pub(crate) dual_center: &'a [f64],
+    pub(crate) dual_center: V,
     /// `A x̄ + b` on the cone rows, empty for a problem without cones.
-    pub(crate) cone_shift: &'a [f64],
+    pub(crate) cone_shift: V,
+}
+
+impl<T: Real> CenterVectors<Vec<T>> {
+    pub(super) fn with_capacity(rows: usize, cols: usize) -> Self {
+        Self {
+            objective: Vec::with_capacity(cols),
+            row_lower: Vec::with_capacity(rows),
+            row_upper: Vec::with_capacity(rows),
+            var_lower: Vec::with_capacity(cols),
+            var_upper: Vec::with_capacity(cols),
+            dual_center: Vec::with_capacity(rows),
+            cone_shift: Vec::new(),
+        }
+    }
+
+    pub(super) fn load(&mut self, data: &Centered<'_>) {
+        for (target, values) in [
+            (&mut self.objective, data.objective),
+            (&mut self.row_lower, data.row_lower),
+            (&mut self.row_upper, data.row_upper),
+            (&mut self.var_lower, data.var_lower),
+            (&mut self.var_upper, data.var_upper),
+            (&mut self.dual_center, data.dual_center),
+            (&mut self.cone_shift, data.cone_shift),
+        ] {
+            target.clear();
+            target.extend(values.iter().map(|&v| T::from_f64(v)));
+        }
+    }
 }
 
 /// Primal and dual step sizes `τ` and `σ`, and the step `β` of the
@@ -496,14 +530,9 @@ enum Workers {
 pub(crate) struct CpuEngine<T, M = Csr<T>> {
     matrix: M,
     transpose: M,
-    objective: Vec<T>,
+    center: CenterVectors<Vec<T>>,
     /// The diagonal of a separable quadratic objective, stepped exactly.
     curvature: Option<Vec<T>>,
-    row_lower: Vec<T>,
-    row_upper: Vec<T>,
-    var_lower: Vec<T>,
-    var_upper: Vec<T>,
-    dual_center: Vec<T>,
     x: Vec<T>,
     y: Vec<T>,
     candidate_x: Vec<T>,
@@ -580,13 +609,8 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
         Ok(Self {
             transpose,
             matrix,
-            objective: vec![T::ZERO; cols],
+            center: CenterVectors::with_capacity(rows, cols),
             curvature: None,
-            row_lower: vec![T::ZERO; rows],
-            row_upper: vec![T::ZERO; rows],
-            var_lower: vec![T::ZERO; cols],
-            var_upper: vec![T::ZERO; cols],
-            dual_center: vec![T::ZERO; rows],
             x: vec![T::ZERO; cols],
             y: vec![T::ZERO; rows],
             candidate_x: vec![T::ZERO; cols],
@@ -608,10 +632,10 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
         let primal = PrimalPass {
             transpose: &self.transpose,
             y: &self.y,
-            objective: &self.objective,
+            objective: &self.center.objective,
             curvature: self.curvature.as_deref(),
-            lower: &self.var_lower,
-            upper: &self.var_upper,
+            lower: &self.center.var_lower,
+            upper: &self.center.var_upper,
             tau: T::from_f64(steps.primal),
             weight,
             record,
@@ -662,9 +686,9 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             matrix: &self.matrix,
             reflected: &self.reflected,
             delta_x: &self.delta_x,
-            lower: &self.row_lower,
-            upper: &self.row_upper,
-            center: &self.dual_center,
+            lower: &self.center.row_lower,
+            upper: &self.center.row_upper,
+            center: &self.center.dual_center,
             sigma: T::from_f64(steps.dual),
             inv_sigma: T::from_f64(1.0 / steps.dual),
             weight,
@@ -744,12 +768,7 @@ impl<T: Real, M: RowProduct<T> + Send> CpuEngine<T, M> {
 
 impl<T: Real, M: RowProduct<T> + Send> Engine for CpuEngine<T, M> {
     fn recenter(&mut self, problem: &Centered<'_>) {
-        self.objective = cast(problem.objective);
-        self.row_lower = cast(problem.row_lower);
-        self.row_upper = cast(problem.row_upper);
-        self.var_lower = cast(problem.var_lower);
-        self.var_upper = cast(problem.var_upper);
-        self.dual_center = cast(problem.dual_center);
+        self.center.load(problem);
         self.x.fill(T::ZERO);
         self.y.fill(T::ZERO);
         self.previous_y.set(None);
@@ -930,6 +949,35 @@ mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
     use crate::pdlp::scaling::power_iteration;
+
+    #[test]
+    fn center_vectors_reuse_storage_and_replace_every_entry() {
+        let data = |v| Centered {
+            objective: v,
+            row_lower: v,
+            row_upper: v,
+            var_lower: v,
+            var_upper: v,
+            dual_center: v,
+            cone_shift: v,
+        };
+        let mut center = CenterVectors::<Vec<f32>>::default();
+        center.load(&data(&[0., 1., 2.]));
+        let first = center.objective.as_ptr();
+        center.load(&data(&[-1., 2., f64::INFINITY]));
+        assert_eq!(center.objective.as_ptr(), first);
+        for values in [
+            &center.objective,
+            &center.row_lower,
+            &center.row_upper,
+            &center.var_lower,
+            &center.var_upper,
+            &center.dual_center,
+            &center.cone_shift,
+        ] {
+            assert_eq!(values, &[-1_f32, 2., f32::INFINITY]);
+        }
+    }
 
     #[test]
     fn diagonal_qp_displacement_tracks_only_the_last_measured_step() {

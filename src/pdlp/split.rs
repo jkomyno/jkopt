@@ -27,8 +27,8 @@
 //! like the LP step does.
 
 use super::engine::{
-    Centered, DeviceFailure, DualPass, DualSnapshot, Engine, Movement, Pending, Steps,
-    halpern_weight,
+    CenterVectors, Centered, DeviceFailure, DualPass, DualSnapshot, Engine, Movement, Pending,
+    Steps, halpern_weight,
 };
 use super::scaling::norm;
 use crate::{Csr, Real};
@@ -64,12 +64,7 @@ pub(super) struct SplitEngine<T> {
     matrix: Csr<T>,
     transpose: Csr<T>,
     quadratic: Csr<T>,
-    objective: Vec<T>,
-    row_lower: Vec<T>,
-    row_upper: Vec<T>,
-    var_lower: Vec<T>,
-    var_upper: Vec<T>,
-    dual_center: Vec<T>,
+    center: CenterVectors<Vec<T>>,
     x: Vec<T>,
     y: Vec<T>,
     w: Vec<T>,
@@ -99,12 +94,7 @@ impl<T: Real> SplitEngine<T> {
             transpose: matrix.transpose(),
             matrix,
             quadratic,
-            objective: zeros(cols),
-            row_lower: zeros(rows),
-            row_upper: zeros(rows),
-            var_lower: zeros(cols),
-            var_upper: zeros(cols),
-            dual_center: zeros(rows),
+            center: CenterVectors::with_capacity(rows, cols),
             x: zeros(cols),
             y: zeros(rows),
             w: zeros(cols),
@@ -139,11 +129,11 @@ impl<T: Real> SplitEngine<T> {
 
         for (col, x) in self.x.iter_mut().enumerate() {
             let old = *x;
-            let gradient = self.objective[col] + self.q_offset[col] + self.qw[col]
+            let gradient = self.center.objective[col] + self.q_offset[col] + self.qw[col]
                 - self.transpose.row_dot(col, &self.y);
             let proximal = (old - tau * gradient)
-                .max(self.var_lower[col])
-                .min(self.var_upper[col]);
+                .max(self.center.var_lower[col])
+                .min(self.center.var_upper[col]);
 
             let delta = proximal - old;
             self.reflected[col] = proximal + delta;
@@ -187,9 +177,9 @@ impl<T: Real> SplitEngine<T> {
             matrix: &self.matrix,
             reflected: &self.reflected,
             delta_x: &self.delta_x,
-            lower: &self.row_lower,
-            upper: &self.row_upper,
-            center: &self.dual_center,
+            lower: &self.center.row_lower,
+            upper: &self.center.row_upper,
+            center: &self.center.dual_center,
             sigma: T::from_f64(steps.dual),
             inv_sigma: T::from_f64(1.0 / steps.dual),
             weight,
@@ -215,20 +205,7 @@ impl<T: Real> Engine for SplitEngine<T> {
             self.q_offset[col] += self.candidate_qw[col] - self.q_reflected[col];
         }
 
-        // A restart changes the center but preserves every dimension.
-        for (target, values) in [
-            (&mut self.objective, problem.objective),
-            (&mut self.row_lower, problem.row_lower),
-            (&mut self.row_upper, problem.row_upper),
-            (&mut self.var_lower, problem.var_lower),
-            (&mut self.var_upper, problem.var_upper),
-            (&mut self.dual_center, problem.dual_center),
-        ] {
-            debug_assert_eq!(target.len(), values.len());
-            for (slot, &v) in target.iter_mut().zip(values) {
-                *slot = T::from_f64(v);
-            }
-        }
+        self.center.load(problem);
 
         for values in [
             &mut self.x,
@@ -785,12 +762,12 @@ mod tests {
         let mut moving = SplitEngine::<f64>::new(matrix.clone(), quadratic.clone());
         let buffers = |engine: &SplitEngine<f64>| {
             [
-                &engine.objective,
-                &engine.var_lower,
-                &engine.var_upper,
-                &engine.row_lower,
-                &engine.row_upper,
-                &engine.dual_center,
+                &engine.center.objective,
+                &engine.center.var_lower,
+                &engine.center.var_upper,
+                &engine.center.row_lower,
+                &engine.center.row_upper,
+                &engine.center.dual_center,
             ]
             .map(|v| v.as_ptr())
         };
