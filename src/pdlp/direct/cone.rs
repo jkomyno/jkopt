@@ -569,9 +569,14 @@ fn trial(
     let mut products = kkt::Products::default();
     let mut finishing = false;
     let mut progress = ProjectionProgress::default();
+    let projected = oversized && copies.is_some();
+
+    // The projected factor already fits. Without a feasible origin to
+    // price, give it the same time reserve as a finishing Newton trial.
+    let extend = projected && !priceable_origin;
 
     for iteration in 0..64 {
-        let stop = |n| progress.exhausted(settings, start.elapsed(), n, finishing);
+        let stop = |n| progress.exhausted(settings, start.elapsed(), n, finishing || extend);
         let mut charge = || {
             if stop(*used) {
                 return None;
@@ -733,7 +738,7 @@ fn trial(
         }
         finishing = error < FINISHING_ERROR;
 
-        if oversized && copies.is_some() {
+        if projected {
             progress.observe(checkpoint, check.primal.max(check.dual), error);
         }
 
@@ -806,6 +811,12 @@ mod tests {
         };
 
         let mut progress = ProjectionProgress::default();
+        // A projected factor can use three quarters of the wall time
+        // before any checkpoint. It gets no extra iterations.
+        assert!(!stopped(&progress, 599, 18, true));
+        assert!(stopped(&progress, 600, 18, true));
+        assert!(stopped(&progress, 300, 32, true));
+
         progress.observe(true, 0.001, 0.25);
         progress.observe(false, 0.001, 0.09);
         assert!(stopped(&progress, 400, 18, false));
