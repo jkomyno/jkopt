@@ -8,10 +8,29 @@ import unittest
 from contextlib import redirect_stdout
 from fractions import Fraction
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from compare_known_milp import run_panel
+
+
+class KnownOptimum(unittest.TestCase):
+    def assert_highs_optimum(self, text, expected, *, places=7):
+        """Check the generated file with a second solver at zero relative gap."""
+        import highspy
+
+        with TemporaryDirectory() as work:
+            path = Path(work) / "instance.mps"
+            path.write_text(text)
+            solver = highspy.Highs()
+            solver.silent()
+            solver.setOptionValue("threads", 1)
+            solver.setOptionValue("mip_rel_gap", 0.0)
+            self.assertEqual(solver.readModel(str(path)), highspy.HighsStatus.kOk)
+            solver.run()
+            self.assertEqual(solver.getModelStatus(), highspy.HighsModelStatus.kOptimal)
+            self.assertAlmostEqual(solver.getObjectiveValue(), float(expected), places=places)
 
 
 class KnownPanel(unittest.TestCase):

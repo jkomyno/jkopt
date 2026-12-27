@@ -4,13 +4,12 @@
 # ///
 import unittest
 from fractions import Fraction
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from check_renewals import Case, Class, Period, generate, mps, optimum, shortage, transitions
+from test_compare_known_milp import KnownOptimum
 
 
-class RenewalChecks(unittest.TestCase):
+class RenewalChecks(KnownOptimum):
     def test_sell_retire_and_pay_setup_once(self):
         equipment = Class((2,), 6, (1, 2), (7, 5), 10, 4, 2)
         choices = {stock: (bill, cap) for stock, bill, cap in transitions(equipment, (2, 1))}
@@ -48,22 +47,10 @@ class RenewalChecks(unittest.TestCase):
             self.assertEqual(sorted(text.splitlines()), sorted(texts[0].splitlines()))
 
     def test_generated_optima_in_independent_mps_solver(self):
-        import highspy
-
-        with TemporaryDirectory() as work:
-            for i, key in enumerate(("original", "reverse", "33151")):
-                for suite in ("small", "longer", "capped"):
-                    case = generate(971501 + i, suite)
-                    path = Path(work) / "renewal.mps"
-                    path.write_text(mps(case, key))
-                    h = highspy.Highs()
-                    h.setOptionValue("output_flag", False)
-                    h.setOptionValue("threads", 1)
-                    h.setOptionValue("mip_rel_gap", 0.0)
-                    self.assertEqual(h.readModel(str(path)), highspy.HighsStatus.kOk)
-                    h.run()
-                    self.assertEqual(h.getModelStatus(), highspy.HighsModelStatus.kOptimal)
-                    self.assertAlmostEqual(h.getObjectiveValue(), float(optimum(case)), places=8)
+        for i, key in enumerate(("original", "reverse", "33151")):
+            for suite in ("small", "longer", "capped"):
+                case = generate(971501 + i, suite)
+                self.assert_highs_optimum(mps(case, key), optimum(case), places=8)
 
 
 if __name__ == "__main__":
