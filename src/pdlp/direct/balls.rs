@@ -900,7 +900,9 @@ pub(in crate::pdlp) fn solve(
             }
 
             if checkpoint {
-                next_check = iter + 4;
+                // A slow first factor can consume a third of the limit.
+                // Double the interval from one step up to the normal four.
+                next_check = iter + (iter + 1).min(4);
             }
 
             if checkpoint
