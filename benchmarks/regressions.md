@@ -811,3 +811,35 @@ for every series. Use the [fixed-work replay](#repeating-a-fixed-cap)
 for `mono-shared` and `mono-focus`, with the time limit in `limit_s`.
 For the 128-node series, use the same command with the selected
 model names and `--node-limit 128 --seconds 30 --rounds 3`.
+
+## Reusing endpoint choices across divisors
+
+Aggregated MIR scores several divisors against the same translated
+integers. `afd9acd` computes each distance, signed coefficient and
+right-side adjustment once. Flipping one endpoint updates just that
+entry. These estimates only rank the alternatives. Deriving the
+winning inequality still uses the original coefficient intervals.
+
+Against `27b1610`, all 42 pairs at 128 nodes and 30 s again matched
+on rounds, bounds, cost, node count and point violation. Each
+percentage below is the median of three paired changes in total time
+across the models in the row.
+
+| Series | Models | MIR time | Solve time |
+| --- | ---: | ---: | ---: |
+| `mirshifts-cuts` | 2 | −21.97% | −9.77% |
+| `mirshifts-test` | 12 | −3.50% | −0.02% |
+
+The [measurements](results/repair/root-cuts.tsv) include an earlier
+trial with the same arithmetic (`mirshift-cuts`). The final version
+sped up MIR in 34 of 42 pairs. One twelve-model round took 0.33%
+longer overall.
+
+`mirshifts-focus` compares with `3b7da4b`, before sharing the search.
+With caps of 753 and 1,292 nodes and deadlines of 1, 3, 4.5 and 6 s,
+gaps narrowed in 27 pairs, widened in eight and tied in five. The
+number of cut rounds still matters. At one second on
+`ran14x18-disj-8`, eight rounds instead of six lifted the median
+bound from 3,473.49 to 3,474.46 but raised cost from 4,213 to
+4,342. At three seconds cost fell from 5,718 to 5,163 while the
+bound slipped from 3,474.54 to 3,473.10.
