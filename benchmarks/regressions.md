@@ -591,3 +591,47 @@ with the ten `_w` inputs. Run `normal` at 1 s, `short` at 0.05 s
 and `two` at 1 s with `--node-limit 2`. The `pilot` runs one round
 at 6 s. The `gaps` series runs five at 5 s on `100_0_2_w` and
 `100_0_4_w`. All except `two` use `--node-limit 100000`.
+
+## Reusing hourly capacity costs
+
+An [instrumented pass](results/repair/commitment-lookups.tsv) on the ten
+schedules at 100,000 nodes found 64,855,549 supply curve queries.
+At the first peak 90.5% repeated the previous query against the same
+curve. Across all hours it was 63.0%. The final hour was reached only
+1,502,446 times. The probe counts estimate binary search depth using
+the bit length of the curve size. Timing runs omit these counters.
+
+The first change reuses the most recent hourly quote among siblings.
+The cache key is the lower endpoint of the remaining demand. Each
+child still pays its own spending and excess capacity charge, which
+uses the upper endpoint. The second change subtracts the output of a
+generator one peak at a time. Once the lower bound rules out an offer,
+the remaining subtractions can be skipped.
+
+[Five alternating rounds](results/repair/commitment-cost.tsv) per
+change used a five-second ceiling and the same 100,000-node cap. Both
+comparisons matched all 50 costs, bounds, residuals, statuses and node
+counts. Each build closed 40 gaps, passed 15 reference checks and
+stopped at the node limit ten times. The changes below are medians
+of the ratios of the ten-model sums in each round.
+
+| Change | Before | After | Median total seconds | Time | Instructions |
+| --- | --- | --- | ---: | ---: | ---: |
+| Reuse quotes | `d7d3057` | `6e4a124` | 5.387 → 5.264 | −2.30% | −0.97% |
+| Stop at the first rejection | `6e4a124` | `46933bf` | 5.312 → 5.185 | −1.91% | −4.37% |
+
+The total time fell in all ten rounds. Reusing quotes reduced the median
+paired time on `100_0_2_w` by 6.02%. Stopping early saved 9.44% on
+`50_0_4_w` and reduced instructions in all 50 pairs.
+
+At one second, one `100_0_1_w` timeout after adding the cache reduced
+numerical closures from 40 to 39 of 50. Both builds passed the strict
+check on 15. Five more pairs on that model all closed at 38,087 nodes.
+For the second change both builds closed 40 of 50 on time and kept
+15 strict matches. Each timed out once and reached the node cap
+nine times. Two bounds differed in round one, up 2.40 on `100_0_1_w`
+and down 0.85 on `100_0_2_w`. The other 48 matched.
+
+Use the [same commands](#retrying-an-unfinished-generator-schedule)
+for `pilot` and `normal`. Run `fixed` on all ten inputs with the
+5 s ceiling and `spot` on `100_0_1_w` and `100_0_2_w` at one second.
