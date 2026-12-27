@@ -238,14 +238,14 @@ impl SecondOrderCone {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
+    // A session owns its updates. Unchanged vectors and sparse operators
+    // are shared across clones, including at branch-and-bound nodes.
     sense: Sense,
-    objective: Vec<f64>,
+    objective: Arc<[f64]>,
     offset: f64,
-    // Sessions and feasibility phases replace costs and bounds but
-    // can share the immutable sparse operators of the original model.
     constraints: Arc<Csr<f64>>,
-    rows: Bounds,
-    vars: Bounds,
+    rows: Arc<Bounds>,
+    vars: Arc<Bounds>,
     quadratic: Option<Arc<Csr<f64>>>,
     // A session shares the cone offsets until an insertion. Plain LPs
     // and QPs need no allocation for an empty list.
@@ -390,11 +390,11 @@ impl Problem {
 
         Ok(Self {
             sense,
-            objective,
+            objective: objective.into(),
             offset: 0.0,
             constraints: Arc::new(constraints),
-            rows,
-            vars,
+            rows: Arc::new(rows),
+            vars: Arc::new(vars),
             quadratic: None,
             cones: None,
         })
@@ -615,7 +615,7 @@ impl Problem {
         if let Some(index) = objective.iter().position(|c| !c.is_finite()) {
             return Err(ProblemError::NonFiniteObjective { index: Some(index) });
         }
-        self.objective = objective;
+        self.objective = objective.into();
         Ok(())
     }
 
@@ -635,7 +635,7 @@ impl Problem {
             });
         }
         check_cone_bounds(self.cones(), &rows)?;
-        self.rows = rows;
+        self.rows = Arc::new(rows);
         Ok(())
     }
 
@@ -653,7 +653,13 @@ impl Problem {
                 found: vars.len(),
             });
         }
-        self.vars = vars;
+        // The first update detaches a session from its source. Tree
+        // nodes can then replace the bounds in the same allocation.
+        if let Some(current) = Arc::get_mut(&mut self.vars) {
+            *current = vars;
+        } else {
+            self.vars = Arc::new(vars);
+        }
         Ok(())
     }
 
@@ -737,6 +743,33 @@ mod tests {
 
     fn matrix() -> Csr<f64> {
         Csr::from_triplets(1, 2, [(0, 0, 1.0), (0, 1, 1.0)]).unwrap()
+    }
+
+    #[test]
+    fn cloned_problems_share_only_unchanged_vectors() {
+        let p = Problem::minimize(
+            vec![1., 2.],
+            matrix(),
+            Bounds::free(1),
+            Bounds::nonnegative(2),
+        )
+        .unwrap();
+        let mut branch = p.clone();
+        assert_eq!(p.objective().as_ptr(), branch.objective().as_ptr());
+        assert!(std::ptr::eq(p.row_bounds(), branch.row_bounds()));
+        assert!(std::ptr::eq(p.var_bounds(), branch.var_bounds()));
+        branch.set_var_bounds(Bounds::free(2)).unwrap();
+        assert!(std::ptr::eq(p.row_bounds(), branch.row_bounds()));
+        branch
+            .set_row_bounds(Bounds::equal_to(vec![3.]).unwrap())
+            .unwrap();
+        branch.set_objective(vec![2., 1.]).unwrap();
+        assert_eq!(p.var_bounds(), &Bounds::nonnegative(2));
+        assert_eq!(p.row_bounds(), &Bounds::free(1));
+        assert_eq!(p.objective(), [1., 2.]);
+        assert_eq!(branch.var_bounds(), &Bounds::free(2));
+        assert_eq!(branch.row_bounds().lower(), [3.]);
+        assert_eq!(branch.objective(), [2., 1.]);
     }
 
     #[test]
