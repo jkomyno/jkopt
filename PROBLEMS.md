@@ -257,8 +257,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   root loss. The median objective rose from 28 to 41 on `markshare2`.
   At [matched node limits](benchmarks/hillclimb.md#equal-node-counts-on-the-36-shared-timeouts)
   on the 36 shared timeouts, three median bounds weakened and five
-  improved. Median paired total time rose 2.78%. Investigate
-  `markshare2` and `mas74`, where median costs rose at equal caps.
+  improved. Median paired total time rose 2.78%.
+  [Two neighborhood changes](benchmarks/regressions.md#recovering-the-two-higher-costs)
+  cut `markshare2` from 41 to 25 and restored `mas74` to 11,801.19
+  at equal caps. The bound on reversed `mas76` weakened by up to
+  0.29. Test both costs and bounds at shorter deadlines and on new
+  orderings.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

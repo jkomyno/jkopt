@@ -20,7 +20,7 @@ For each change we used five alternating pairs per model, identical
 input bytes and tolerance 1e-8. Each fixed cap is 80% of the lowest
 node count in the [original ten calls per model](results/climb/mip-cumulative.tsv),
 rounded down. The three-second ceiling left time to finish every cap.
-Only `control` rows with `series=time` use a one-second limit instead.
+Rows with `series=time` use a one-second limit instead.
 Every reported point passed the original input checks. The largest
 violation in these measurements was 7.86e-10.
 
@@ -61,6 +61,41 @@ the selection of tied branches to a single maximum improved 10 costs
 but weakened 20 bounds in 35 pairs. Counting free binary literals
 instead of tracking their positions cost 0.16% more time at the
 median of 25 pairs. None of these alternatives was retained.
+
+## Recovering the two higher costs
+
+The relaxation-induced neighborhood search (RINS) fixes integer
+columns where the current LP and the incumbent agree. It usually
+doubles the interval between searches after a failed attempt. At
+`3e0bdc7`, a restriction solved optimally in presolve with zero
+nodes keeps its current interval. A missed search that uses the
+tree or runs out of budget still waits twice as long.
+
+On `markshare2` this lowered the cost from 38 to **25** in all
+five pairs at 78,700 nodes and in five more at one second. The
+first five took 6.5% longer at the median. In the second five the
+solver processed 6% fewer nodes. All 25 fixed-work bounds and the
+20 control costs held. Median paired time rose 0.37% across the 25.
+
+At `52a7ce7` both rounding heuristics share a work limit and a
+maximum of eight binary choices. When a point is already feasible
+and more than eight binaries are fractional, the solver lets the
+tree improve the point. It can still flip a subset to find a first
+point. This restored the previous full-budget result on `mas74`.
+
+| Input | Nodes | Median cost before → after | Median bound before → after |
+| --- | ---: | ---: | ---: |
+| `mas74` | 29,184 | 11,978.80 → **11,801.19** | 10,870.85 → **10,873.05** |
+| `mas74` | 14,592 | 12,101.89 → **11,801.19** | 10,799.58 → 10,788.06 |
+| `mas76` reversed | 32,134 | 40,005.05 → 40,005.05 | 39,329.74 → 39,329.45 |
+| `mas76` reversed | 16,067 | 40,005.05 → 40,005.05 | 39,242.48 → 39,242.25 |
+
+The [`flips` rows](results/repair/steps.tsv) include both caps for
+`mas74`, `mas76` and `markshare2`, each in original order, reversed
+and shuffled with seed 475831. In 90 pairs, ten costs improved and
+80 tied. Bounds improved in 15, tied in 60 and weakened in 15.
+The gap fell in 20 and grew in ten, all on reversed `mas76`.
+Time fell 0.32% at the median. These are development cases.
 
 ## Repeating a fixed cap
 
