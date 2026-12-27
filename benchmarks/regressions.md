@@ -445,3 +445,63 @@ panels plus Netlib. The latter uses `--netlib` on conflicts and
 `--panel netlib` on feasible LPs.
 The `netlib-wood` rows also use `--only woodw --tolerance 1e-8
 --seconds 12 --rounds 3`.
+
+## Keeping a checked point on large projections
+
+On a short deadline the projected Newton trial could end before
+it saved a point. The first few PDHG steps in the remaining time
+could have large row and cone violations. Moving the usual cutoff
+for the Newton trial from half to three quarters
+of the wall budget lets it use a factor it has already built. The
+change in `c11c2b0` applies only when substitution brings an oversized
+model within the factor limit and the origin is unavailable for
+equality pricing. The iteration reserve and acceptance tests are
+unchanged.
+
+The [independent checks](results/repair/cone-recovery.tsv) compare
+`7e54b52` with `c11c2b0`. The numbers are medians of the largest
+original-model error among linear feasibility, cone feasibility,
+dual residual and gap. The half-second experiment had five alternating
+pairs per model, the other short experiments had three. All 44 short
+plate calls timed out. The new build reduced the largest error in 18
+pairs and tied in four.
+
+| Limit | `db-plate-yield-line` | `db-plate-yield-line-fox` |
+| --- | ---: | ---: |
+| 0.25 s | 0.99918 → 0.99866 | 0.99881 → 0.99881 |
+| 0.50 s | 3.058 → 0.85684 | 0.99887 → 0.94581 |
+| 0.75 s | 13.063 → 0.40520 | 72.296 → 0.59358 |
+
+At half a second both new median linear errors were below 2e-10
+and the cone errors were zero. The remaining error in each case
+was the gap. Over all seven models, peak memory fell from 493.0 to
+425.2 MB. The regular plate took 5.9 ms longer at the median and
+used 30 MB more at the 0.25 s limit. Among the five other models,
+only `db-shear-wall` verified. Both builds passed all five rounds
+on it. The five other median errors tied. On `joint_FC_7` one pair
+improved and one worsened.
+
+At 12 seconds, both builds passed both plates with matching residuals
+in 36 and 62 iterations. Each took about 3.12 and 3.73 seconds,
+respectively. The longer solves still used the projected factor.
+
+### Alternatives checked on the same inputs
+
+In the `origin` experiment, PDHG could return its starting point
+when it improved the largest error and no individual error exceeded
+that of the last PDHG step. Automatic selection then preferred that
+point to a nearly feasible Newton point on the Fox plate. The largest
+error fell from 0.99887 to 0.99881 but the linear error grew from
+9.08e-9 to 0.999 in four pairs. We dropped this change.
+
+[Three screening trials](results/repair/cone-projection.tsv) use
+the solver's reported errors. Requiring projected setup to consume
+a quarter of the deadline (`longsetup`) helped the Fox plate alone.
+Extending only until the first original-model check (`checkfirst`) helped
+the regular plate alone. Allowing further steps (`checkfactor`)
+helped both. The independent checks above use this last rule.
+
+Run the paired `compare_cblib.py` command in the [pricing study](#spending-the-remaining-time-on-equality-prices)
+with `--only db-plate-yield-line db-plate-yield-line-fox` at the
+limits above. At half a second add `db-plane-strain-prism joint_FC_7
+qssp180 nql180 db-shear-wall` to the list. At 12 seconds use one round.

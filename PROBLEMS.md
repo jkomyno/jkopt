@@ -478,6 +478,11 @@ bounds have no Lean optimality proof.
   lowered median dual error from 0.0182 to 0.0152 across 25 pairs at
   half a second on the five `joint_FC` models. All still timed out.
   Both builds verified all five at 15 seconds.
+  [Giving projected Newton steps time to finish](benchmarks/regressions.md#keeping-a-checked-point-on-large-projections)
+  reduced the worst error on both yield-line models in 18 of 22
+  short pairs. Four tied. All 44 calls timed out. The half-second
+  median gaps still exceed 85%. Both plates verified in under
+  four seconds at the longer limit.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
