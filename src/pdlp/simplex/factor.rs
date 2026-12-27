@@ -305,7 +305,7 @@ impl Factor {
 
         // Above two thirds fill the values alone take less space than
         // indexed pairs. Only small unindexed directions pay for a scan.
-        let dense = (128..=1024).contains(&scan)
+        let dense = (1..=1024).contains(&scan)
             && direction.iter().filter(|v| v.abs() > 1e-13).count() * 3 > 2 * scan;
 
         let first = self.updates.rows.len();
@@ -931,14 +931,19 @@ mod tests {
 
     #[test]
     fn dense_and_indexed_exchanges_agree_in_both_directions() {
-        let n = 167;
+        for n in [7, 13, 24, 127, 128, 167] {
+            compare_exchanges(n);
+        }
+    }
+
+    fn compare_exchanges(n: usize) {
         let mut dense = Factor::default();
         let mut sparse = Factor::default();
         let all: Vec<_> = (0..n).collect();
         let mut d: Vec<_> = all.iter().map(|&i| (i % 19) as f64 / 23.).collect();
         d[6] = 1e-14;
 
-        for row in [4, 17, 3, 17] {
+        for row in [4, n - 2, 3, n - 2] {
             dense.update(row, &d, &[]);
             sparse.update(row, &d, &all);
         }
