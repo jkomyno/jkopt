@@ -1315,3 +1315,50 @@ done
 For the second and third samples, set `--count 48 --rounds 1` and
 use the first seed in each range. Replace `744011` with `834217`
 and `274531` respectively.
+
+## Scaling a partial load inside its disks
+
+The [first replay](#first-full-replay-after-the-fixes) left `nql180`
+with zero cone error and a worse gap. Its Newton trial stopped with
+room inside every disk. The balance equations are homogeneous, and
+the disk heads occur only in their cones and fixing equations. Scaling
+the load, free coordinates and tails together preserves every balance.
+Revision `0bacfaa` stops at the first tight disk or the estimated dual
+objective. It changes only the exported trial point, before checking
+the original residuals. The next Newton step is unchanged.
+
+The [grid comparison](results/repair/cone-loads.tsv) uses `c7983e0`
+as the control. With `--features direct,threads`, five pairs per
+model at 0.5 s and 1e-6 gave these results on `nql180`.
+
+| Trial | Median gap | Cone error | Tight iterations at 1e-8 |
+| --- | ---: | ---: | ---: |
+| Control | 0.22258 | 0 | 86 |
+| Halve initial smoothing on all large factors (`linkedhalf`) | 0.12913 | 0.0005483 | 94 |
+| Scale the saved load (`filldisk`) | 0.21559 | 0 | 86 |
+
+All five new gaps improved on both the control and the original
+0.22098 median at `1c9a633`. Both 180 grids still timed out. The
+five `qssp180` pairs kept the same residuals. At 35 s and 1e-8, the
+retained change matched all eight verified objectives, residuals and
+iteration counts in one pair per grid. We dropped the smoothing change
+because it increased cone error and required eight more iterations.
+
+The [transformed cases](results/repair/cone-load-controls.tsv) use the
+[plate commands](plates.md#replay) at tolerance 1e-8. At half a second,
+two row scalings and two radius changes on each 180 grid gave 20
+smaller gaps on `nql180` and 20 ties on `qssp180`. All 80 calls timed
+out. We swapped the binaries in even rounds and restored the original
+labels in the table.
+
+The 17 smaller and eight large independent controls still passed on
+both builds. Each build passed two of four new linked controls.
+At a quarter of the radius both solvers claimed an optimum, but
+the original-unit gap of 1.11e-8 missed tolerance. With row scales
+from 2⁻²⁰ to 2²⁰ both timed out at 35 s. The returned gap rose
+from 2.60e-5 to 2.65e-5 in that pair.
+
+Use the [eight-grid command](plates.md#replay) with `--counters` and
+the indicated binaries. For the shorter runs restrict it to `nql90
+nql180 qssp90 qssp180` and set `--time-limit 0.5 --tolerance 1e-6
+--rounds 5`.
