@@ -18,10 +18,13 @@ class Transport(KnownOptimum):
             optimum(case._replace(supply=(2, 3)))
 
     def test_enumeration_matches_highs_in_each_order(self):
-        for suite in ("setup", "freight", "blocked"):
+        for suite in ("setup", "freight", "blocked", "loose"):
             for seed in (1764, 1769):
                 case = generate(seed, suite)
                 expected = optimum(case)
+                if suite == "loose":
+                    self.assertEqual(expected, optimum(generate(seed, "setup")))
+                    self.assertNotIn(" UP bnd ", mps(case))
                 original = mps(case)
                 for order in ("original", "reverse", 73181):
                     text = mps(case, order)

@@ -17,6 +17,7 @@ class Case(NamedTuple):
     demand: tuple[int, ...]
     prices: dict[tuple[int, int], tuple[int, int]]
     blocked: bool
+    loose: bool = False
 
 
 def generate(seed, suite):
@@ -35,7 +36,7 @@ def generate(seed, suite):
         for i in range(len(supply))
         for j in range(n)
     }
-    return Case(supply, tuple(demand), prices, suite == "blocked")
+    return Case(supply, tuple(demand), prices, suite == "blocked", suite == "loose")
 
 
 def optimum(case):
@@ -75,12 +76,16 @@ def mps(case, order=None):
     cols, bounds = {}, {}
     for (i, j), (setup, rate) in case.prices.items():
         x, y, gate = (f"{prefix}{i}_{j}" for prefix in "xyg")
-        cap = min(case.supply[i], case.demand[j])
+        # The margins imply the smaller limit even when only total
+        # supply appears in the gate and the flow has no explicit cap.
+        cap = sum(case.supply) if case.loose else min(case.supply[i], case.demand[j])
         sign = 1 if (i + j) % 2 else -1
         rows[gate] = ("L" if sign == 1 else "G", 0)
         cols[x] = {"obj": setup, gate: -sign * cap}
         cols[y] = {"obj": rate, gate: sign, f"s{i}": 1, f"d{j}": 1}
-        bounds[x], bounds[y] = None, cap
+        bounds[x] = None
+        if not case.loose:
+            bounds[y] = cap
     if case.blocked:
         rows["block"] = ("L", 0)
         cols["x0_0"]["block"] = 1
@@ -96,5 +101,5 @@ def panel(suite, seed, count):
 if __name__ == "__main__":
     from compare_known_milp import panel_options, run_panel
 
-    opts = panel_options(__doc__, ("setup", "freight", "blocked"), 316800)
+    opts = panel_options(__doc__, ("setup", "freight", "blocked", "loose"), 316800)
     run_panel(opts, panel, mps, lambda p: {"suppliers": len(p.supply), "buyers": len(p.demand)})
