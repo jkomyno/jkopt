@@ -1173,3 +1173,60 @@ done
 Use the [fixed cap command](#repeating-a-fixed-cap) with
 `--names csched007 csched008 csched010` and each order above.
 Add `--node-limit 1000000000 --seconds 1` for the timed runs.
+
+## Unpriced choices and paid deliveries
+
+A delivery problem can have two decisions for each order. A free
+switch selects a route and a paid switch opens a lane. The original
+slope scaling heuristic skipped the whole problem if any switch
+was free. In `3fe6be6`, the private LP fixes the largest relaxed
+entry in each unpriced packing row. Overlapping rows must agree
+and cover all free switches. It then reweights the paid switches
+and checks a completed plan with the original costs and constraints.
+These choices never restrict the main search.
+
+A pilot lost the optimum on seed 862196 at 16 nodes. Trying a new
+route cost six LP calls and left an incumbent of 101. Local changes
+found the exact cost of 100. We now leave that work to local search
+when the estimated saving over the relaxation is smaller than the
+mean fee. The [small schedules](results/repair/route-choices.tsv)
+compare this version against `570d4bc`. On each schedule one supplier
+can deliver to either or both customers per period. At fixed switch
+values, the balance equations form a network with integral demands
+and capacities. We can enumerate integer shipments to obtain the
+optimum. HiGHS independently matched all 72 input and layout
+combinations in the first sample.
+
+Both builds agreed on all costs, bounds and node counts in 1,080
+pairs. They proved 0, 340 and 360 of 360 cases at 1, 16 and 500 nodes
+respectively. This includes three rounds with seeds 862190–862213
+and one round on a second sample of 48 seeds.
+
+The [public case](results/repair/route-public.tsv) is
+`neos-4954672-berkel`. Each row gives medians over five pairs
+in each of five layouts. Both axes used original order, reverse or
+seeds 435511, 470194 and 470195.
+
+| Limit | Earlier cost | New cost | Earlier bound | New bound | Earlier gap | New gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 772 nodes, 3 s | 3,326,404 | 3,092,851 | 1,715,857 | 1,730,230 | 48.37% | 44.51% |
+| 1 s | 3,430,310 | 3,185,502 | 1,695,735 | 1,696,415 | 51.18% | 48.07% |
+
+All 25 capped pairs improved on cost and bound. Median paired time
+rose 1.72%. At one second 21 costs and gaps improved and four worsened.
+Sixteen bounds improved and nine weakened. In original order the
+one-second median cost rose from 3,326,404 to 3,453,156. No call
+proved the optimum. The maximum point violation was 2.87e-11.
+
+```sh
+mise exec -- uv run --no-project scripts/check_backlogs.py \
+  "$before" "$after" --suite exclusive --seed 862190 --count 24 \
+  --rounds 3 --orders original reverse 744011 --nodes 1 16 500
+mise exec -- uv run --no-project scripts/check_backlogs.py \
+  "$before" "$after" --suite exclusive --seed 372804 --count 48 \
+  --rounds 1 --orders original reverse 834217 --nodes 1 16 500
+```
+
+Repeat the [fixed cap command](#repeating-a-fixed-cap) with
+`--names neos-4954672-berkel` for each layout. Add
+`--node-limit 1000000000 --seconds 1` to test the deadline.
