@@ -112,6 +112,29 @@ struct Int {
     upper: f64,
 }
 
+// Estimates for different divisors reuse the same endpoint translation.
+// Only the endpoint choice is used to derive the final cut.
+#[derive(Clone, Copy)]
+struct Shift {
+    upper: bool,
+    rhs: f64,
+    weight: f64,
+    distance: f64,
+}
+
+impl Int {
+    fn shift(&self, x: f64, upper: bool) -> Shift {
+        let a = self.coef.mid();
+        let bound = if upper { self.upper } else { self.lower };
+        Shift {
+            upper,
+            rhs: a * bound,
+            weight: if upper { -a } else { a },
+            distance: if upper { bound - x } else { x - bound }.max(0.),
+        }
+    }
+}
+
 struct Cont {
     col: usize,
     how: Substitute,
@@ -125,6 +148,45 @@ struct Base {
     rhs: Real,
     ints: Vec<Int>,
     conts: Vec<Cont>,
+}
+
+impl Base {
+    // Estimated efficacy of the cut for a divisor, in transformed space.
+    fn estimate(&self, shifts: &[Shift], delta: f64) -> Option<f64> {
+        let mut beta = self.rhs.mid();
+
+        for t in shifts {
+            beta -= t.rhs;
+        }
+        let b = beta / delta;
+        let f0 = b - b.floor();
+
+        if !(FRACTION.0..=FRACTION.1).contains(&f0) {
+            return None;
+        }
+
+        let mut violation = -b.floor();
+        let mut norm = 0.;
+
+        for t in shifts {
+            let a = t.weight / delta;
+            let g = a.floor() + (a - a.floor() - f0).max(0.) / (1. - f0);
+            violation += g * t.distance;
+            norm += g * g;
+        }
+
+        for c in &self.conts {
+            let a = c.coef.mid() / delta;
+
+            if a < 0. {
+                let g = a / (1. - f0);
+                violation += g * c.value;
+                norm += g * g;
+            }
+        }
+
+        (norm > 0.).then(|| violation / norm.sqrt())
+    }
 }
 
 struct Separator<'a> {
@@ -296,61 +358,18 @@ impl Separator<'_> {
         })
     }
 
-    // Distance of an integer from the endpoint it is complemented to.
-    fn offset(&self, t: &Int, up: bool) -> f64 {
-        if up {
-            t.upper - self.x[t.col]
-        } else {
-            self.x[t.col] - t.lower
-        }
-    }
-
-    // Estimated efficacy of the cut for a divisor, in transformed space.
-    fn estimate(&self, base: &Base, flips: &[bool], delta: f64) -> Option<f64> {
-        let mut beta = base.rhs.mid();
-
-        for (t, &up) in base.ints.iter().zip(flips) {
-            beta -= t.coef.mid() * if up { t.upper } else { t.lower };
-        }
-        let b = beta / delta;
-        let f0 = b - b.floor();
-
-        if !(FRACTION.0..=FRACTION.1).contains(&f0) {
-            return None;
-        }
-
-        let mut violation = -b.floor();
-        let mut norm = 0.;
-
-        for (t, &up) in base.ints.iter().zip(flips) {
-            let a = if up { -t.coef.mid() } else { t.coef.mid() } / delta;
-            let g = a.floor() + (a - a.floor() - f0).max(0.) / (1. - f0);
-            violation += g * self.offset(t, up).max(0.);
-            norm += g * g;
-        }
-
-        for c in &base.conts {
-            let a = c.coef.mid() / delta;
-
-            if a < 0. {
-                let g = a / (1. - f0);
-                violation += g * c.value;
-                norm += g * g;
-            }
-        }
-
-        (norm > 0.).then(|| violation / norm.sqrt())
-    }
-
     // Choose a divisor and complementation, then derive the cut.
     fn cut(&self) -> Option<Cut> {
         let base = self.base()?;
-        let mut flips: Vec<bool> = base
+        let mut shifts: Vec<Shift> = base
             .ints
             .iter()
             .map(|t| {
-                !t.lower.is_finite()
-                    || (t.upper.is_finite() && self.offset(t, true) < self.offset(t, false))
+                let x = self.x[t.col];
+                t.shift(
+                    x,
+                    !t.lower.is_finite() || (t.upper.is_finite() && t.upper - x < x - t.lower),
+                )
             })
             .collect();
 
@@ -358,11 +377,11 @@ impl Separator<'_> {
         let mut inner: Vec<(f64, usize)> = base
             .ints
             .iter()
-            .zip(&flips)
+            .zip(&shifts)
             .enumerate()
-            .filter_map(|(k, (t, &up))| {
-                let v = self.offset(t, up);
-                let a = t.coef.mid().abs();
+            .filter_map(|(k, (t, shift))| {
+                let v = shift.distance;
+                let a = shift.weight.abs();
 
                 (v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite())
                     .then_some((v, k))
@@ -372,7 +391,7 @@ impl Separator<'_> {
         let mut deltas: Vec<f64> = Vec::new();
 
         for &(_, k) in &inner {
-            let d = base.ints[k].coef.mid().abs();
+            let d = shifts[k].weight.abs();
 
             if deltas.len() < DIVISORS && !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * e) {
                 deltas.push(d);
@@ -381,13 +400,13 @@ impl Separator<'_> {
 
         let (mut score, first) = deltas
             .iter()
-            .filter_map(|&d| Some((self.estimate(&base, &flips, d)?, d)))
+            .filter_map(|&d| Some((base.estimate(&shifts, d)?, d)))
             .max_by(|a, b| a.0.total_cmp(&b.0))?;
 
         let mut delta = first;
 
         for k in [2., 4., 8.] {
-            if let Some(e) = self.estimate(&base, &flips, first / k)
+            if let Some(e) = base.estimate(&shifts, first / k)
                 && e > score
             {
                 (score, delta) = (e, first / k);
@@ -401,11 +420,12 @@ impl Separator<'_> {
                 continue;
             }
 
-            flips[k] = !flips[k];
+            let old = shifts[k];
+            shifts[k] = t.shift(self.x[t.col], !old.upper);
 
-            match self.estimate(&base, &flips, delta) {
+            match base.estimate(&shifts, delta) {
                 Some(e) if e > score => score = e,
-                _ => flips[k] = !flips[k],
+                _ => shifts[k] = old,
             }
         }
 
@@ -413,15 +433,16 @@ impl Separator<'_> {
             return None;
         }
 
-        self.derive(&base, &flips, delta)
+        self.derive(&base, &shifts, delta)
     }
 
     // Each step relaxes an inequality that holds for the exact data:
     // coefficients of nonnegative variables round down, right sides round up.
-    fn derive(&self, base: &Base, flips: &[bool], delta: f64) -> Option<Cut> {
+    fn derive(&self, base: &Base, shifts: &[Shift], delta: f64) -> Option<Cut> {
         let mut beta = base.rhs;
 
-        for (t, &up) in base.ints.iter().zip(flips) {
+        for (t, choice) in base.ints.iter().zip(shifts) {
+            let up = choice.upper;
             beta = beta.plus(t.coef.times(if up { t.upper } else { t.lower }).neg());
         }
         let b = quotient(beta.hi, delta).1;
@@ -436,7 +457,8 @@ impl Separator<'_> {
         let mut terms: Vec<(usize, Real)> = Vec::new();
         let mut rhs = Real::exact(floor);
 
-        for (t, &up) in base.ints.iter().zip(flips) {
+        for (t, choice) in base.ints.iter().zip(shifts) {
+            let up = choice.upper;
             let a = if up { -t.coef.hi } else { t.coef.lo };
             let q = quotient(a, delta).0;
             let f = sum(q, -q.floor()).0;
@@ -750,6 +772,28 @@ pub(super) fn candidates(
 mod tests {
     use super::*;
     use crate::{Bounds, Settings, Solver, Status};
+
+    #[test]
+    fn estimated_violation_tracks_the_complemented_endpoint() {
+        // With divisor 3, 3x <= 4.5 rounds to x <= 1 from either end.
+        let base = Base {
+            rhs: Real::exact(4.5),
+            ints: vec![Int {
+                col: 0,
+                coef: Real::exact(3.),
+                lower: -1.,
+                upper: 2.,
+            }],
+            conts: Vec::new(),
+        };
+
+        for upper in [false, true] {
+            let shift = base.ints[0].shift(1.25, upper);
+            assert_eq!(base.estimate(&[shift], 3.), Some(0.25));
+            // An integral translated right side offers no rounding.
+            assert_eq!(base.estimate(&[shift], 1.5), None);
+        }
+    }
 
     // Vertices of {(u, v) in box : lo_i <= a_i u + b_i v <= hi_i}. A linear
     // function attains its maximum over the bounded slice at one of them.
