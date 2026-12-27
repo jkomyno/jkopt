@@ -1811,6 +1811,12 @@ fn search(
         return Ok(result);
     };
 
+    let (node_step, global_step) = match cuts.objective_step {
+        Some(integral::CostStep::Node(s)) => (Some(s), None),
+        Some(integral::CostStep::Global(s)) => (None, Some(s)),
+        None => (None, None),
+    };
+
     if let Some(b) = super::face::binary_bound(original, integer_columns, expired) {
         bound = bound.max(b);
     }
@@ -2019,8 +2025,7 @@ fn search(
             true
         };
 
-        if let Some((lower, unit)) = multicover::trial(original, cuts.objective_step, &mut advance)
-        {
+        if let Some((lower, unit)) = multicover::trial(original, node_step, &mut advance) {
             bound = bound.max(lower);
 
             if let Some(seed) = &result.incumbent
@@ -2238,7 +2243,7 @@ fn search(
 
     // When all charges come from continuous totals, the LP can
     // underprice every integer completion. Round at each level.
-    let completion = cuts.objective_step.is_some()
+    let completion = node_step.is_some()
         && integer_columns
             .iter()
             .all(|&j| problem.objective()[j] == 0.);
@@ -2300,7 +2305,12 @@ fn search(
                 b.min(branch.bound)
             });
 
-        Some(queue.lower(open)).filter(|b| b.is_finite())
+        let lower = queue.lower(open);
+
+        lower.is_finite().then(|| match global_step {
+            Some(step) => prices::objective_cut(lower, sign * original.offset(), step).min(best),
+            None => lower,
+        })
     };
 
     let watched = settings.control.is_some();
@@ -2411,7 +2421,7 @@ fn search(
 
             if at_root
                 && !retried
-                && let Some(b) = prices::trial(original, &vars, cuts.objective_step, expired)
+                && let Some(b) = prices::trial(original, &vars, node_step, expired)
                 && b <= best
             {
                 bound = bound.max(b);
@@ -2502,7 +2512,7 @@ fn search(
             // Otherwise retain fractional bounds for ordering siblings.
             // The LP estimate only selects a rounding opportunity. The
             // independent box minimum supplies the bound.
-            let step = cuts.objective_step.filter(|&step| {
+            let step = node_step.filter(|&step| {
                 completion
                     || result.nodes == 1
                     || (learn && path.iter().all(|branch| branch.sibling.is_none()))
@@ -2851,7 +2861,7 @@ fn search(
                             branching::Limits {
                                 original,
                                 bound,
-                                objective_step: cuts.objective_step,
+                                objective_step: node_step,
                                 start,
                                 settings: &settings,
                                 nodes: node_limit,

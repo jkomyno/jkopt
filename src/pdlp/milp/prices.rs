@@ -22,7 +22,7 @@ pub(super) fn project(p: &Problem, prices: &mut [f64]) {
 // The box minimum rounds once to nearest. Its predecessor is a lower
 // enclosure, even when adding the offset rounded the minimum upwards.
 // Round down through every operation around the integer ceiling.
-fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
+pub(super) fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
     use super::rounding::{product, quotient, sum};
 
     let lower = sum(bound.next_down(), -offset).0;

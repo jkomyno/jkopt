@@ -409,15 +409,29 @@ fn opposing(
     Some(())
 }
 
-// Fixing the integer columns leaves an independent interval for each
-// priced continuous variable when every incident row has just that one
-// continuous term with a unit coefficient. Integral endpoints put the
-// cheapest completion on the same cost grid in every integer branch.
-fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -> Option<f64> {
-    let integral = |b: &Bounds, i: usize| {
-        [b.lower()[i], b.upper()[i]]
-            .into_iter()
-            .all(|v| v.is_infinite() || v.fract() == 0.)
+// Leave fractional LP bounds available for sibling ordering when
+// pricing coupled sums or half units. These steps improve the global
+// bound without changing the branch order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CostStep {
+    Node(f64),
+    Global(f64),
+}
+
+// Fixing the integers leaves intervals, possibly linked by disjoint
+// signed sums with unit coefficients. In each sum, two off-grid entries
+// can move together until one reaches a grid point without raising cost.
+// A final off-grid entry can move to a box or sum endpoint. Thus some
+// cheapest completion uses only whole or half units.
+fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -> Option<CostStep> {
+    let mut half = false;
+    let mut on_grid = |v: f64| {
+        if v.fract().abs() == 0.5 {
+            half = true;
+            true
+        } else {
+            v.is_infinite() || v.fract() == 0.
+        }
     };
 
     // A power of two preserves the binary64 coefficients exactly. As in
@@ -440,6 +454,7 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
         scale = (1_u64 << 20) as f64;
     }
 
+    let mut grouped = false;
     let mut step = 0;
     const MAX: f64 = (1_u64 << 51) as f64;
     let mut units = BTreeMap::new();
@@ -456,8 +471,8 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
 
         if discrete[j] {
             step = gcd(step, c.abs() as i64);
-        } else if integral(p.var_bounds(), j) {
-            units.insert(j, 1);
+        } else if on_grid(p.var_bounds().lower()[j]) && on_grid(p.var_bounds().upper()[j]) {
+            units.insert(j, (1, false));
         } else {
             return None;
         }
@@ -476,22 +491,34 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
                 continue;
             };
 
-            if values[k].abs() != 1.
-                || !integral(p.row_bounds(), i)
-                || values.iter().any(|a| a.fract() != 0.)
-                || cols.iter().any(|&j| j != cols[k] && !discrete[j as usize])
-            {
+            let rhs = p.row_bounds().lower()[i];
+            let upper = p.row_bounds().upper()[i];
+
+            if !on_grid(rhs) || !on_grid(upper) || !values.iter().copied().all(&mut on_grid) {
                 return None;
+            }
+
+            let coupled = cols.iter().any(|&j| j != cols[k] && !discrete[j as usize]);
+
+            for (&j, &v) in cols.iter().zip(values) {
+                let j = j as usize;
+                if !discrete[j] {
+                    let (_, paired) = units.get_mut(&j)?;
+
+                    if v.abs() != 1. || (coupled && std::mem::replace(paired, true)) {
+                        return None;
+                    }
+                }
             }
 
             // In an equality, the total is a multiple of the gcd of
             // the right side and the integer terms. One such row is
             // enough, even when other rows also constrain this total.
-            let rhs = p.row_bounds().lower()[i];
-
-            if rhs == p.row_bounds().upper()[i]
+            if !coupled
+                && rhs == upper
+                && rhs.fract() == 0.
                 && rhs.abs() <= MAX
-                && values.iter().all(|v| v.abs() <= MAX)
+                && values.iter().all(|v| v.abs() <= MAX && v.fract() == 0.)
             {
                 let unit = values[..k]
                     .iter()
@@ -501,24 +528,33 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
                 let j = cols[k] as usize;
 
                 if unit as f64 * p.objective()[j].abs() <= MAX {
-                    let current = units.get_mut(&j)?;
+                    let (current, _) = units.get_mut(&j)?;
                     *current = unit.max(*current);
                 }
             }
         }
 
-        for (j, unit) in units {
+        for (j, (unit, paired)) in units {
+            grouped |= paired;
             step = gcd(step, unit * p.objective()[j].abs() as i64);
         }
     }
 
-    (step > 0).then_some(step as f64 / scale)
+    if half {
+        scale *= 2.;
+    }
+    let value = step as f64 / scale;
+    (step > 0).then_some(if grouped || half {
+        CostStep::Global(value)
+    } else {
+        CostStep::Node(value)
+    })
 }
 
 pub(super) struct Cuts {
     pub rows: Bounds,
     pub matrix: Option<Csr<f64>>,
-    pub objective_step: Option<f64>,
+    pub objective_step: Option<CostStep>,
     // A short, sorted list only for columns whose interior has holes.
     domains: Vec<(usize, Vec<f64>)>,
 }
@@ -761,12 +797,52 @@ mod tests {
             objective_step(&p, &[true, true, false], &|| false)
         };
 
-        assert_eq!(grid(-5., -5., -2., 0.), Some(10.));
-        assert_eq!(grid(0., 0., 2., 15.), Some(5.));
-        assert_eq!(grid(1., 1., 2., 0.), Some(2.));
-        assert_eq!(grid(-5., 5., 2., 0.), Some(2.));
-        assert_eq!(grid(0., 0., 2_f64.powi(51), 0.), Some(2_f64.powi(51)));
-        assert_eq!(grid(0.5, 0.5, 2., 0.), None);
+        assert_eq!(grid(-5., -5., -2., 0.), Some(CostStep::Node(10.)));
+        assert_eq!(grid(0., 0., 2., 15.), Some(CostStep::Node(5.)));
+        assert_eq!(grid(1., 1., 2., 0.), Some(CostStep::Node(2.)));
+        assert_eq!(grid(-5., 5., 2., 0.), Some(CostStep::Node(2.)));
+        assert_eq!(
+            grid(0., 0., 2_f64.powi(51), 0.),
+            Some(CostStep::Node(2_f64.powi(51)))
+        );
+        assert_eq!(grid(0.5, 0.5, 2., 0.), Some(CostStep::Global(1.)));
+        assert_eq!(grid(0.25, 0.25, 2., 0.), None);
+    }
+
+    #[test]
+    fn only_disjoint_signed_sums_have_the_completion_step() {
+        let grid = |extra: Vec<(usize, usize, f64)>, rhs, last| {
+            let mut rows = vec![
+                (0, 0, 1.),
+                (0, 1, -1.),
+                (1, 0, 1.),
+                (1, 2, -1.),
+                (2, 1, 1.),
+                (2, 2, 1.),
+            ];
+            rows.extend(extra);
+            let p = Problem::minimize(
+                vec![0., 2., last, 3.],
+                Csr::from_triplets(4, 4, rows).unwrap(),
+                Bounds::new(vec![rhs, 0., 1., 0.], vec![f64::INFINITY; 4]).unwrap(),
+                Bounds::new(vec![0.; 4], vec![1., 3., 3., 3.]).unwrap(),
+            )
+            .unwrap();
+            objective_step(&p, &[true, false, false, false], &|| false)
+        };
+
+        assert_eq!(grid(vec![], 0., 1.), Some(CostStep::Global(1.)));
+        assert_eq!(
+            grid(vec![(3, 0, 0.5), (3, 3, 1.)], 0., -3.),
+            Some(CostStep::Global(0.5))
+        );
+        assert_eq!(grid(vec![], -0.5, 1.), Some(CostStep::Global(0.5)));
+        // A shared variable, an unpriced term or a non-unit coefficient
+        // breaks the independent interval argument.
+        assert_eq!(grid(vec![(3, 1, 1.), (3, 3, -1.)], 0., 1.), None);
+        assert_eq!(grid(vec![], 0., 0.), None);
+        assert_eq!(grid(vec![(3, 3, 2.)], 0., 1.), None);
+        assert_eq!(grid(vec![], 0.25, 1.), None);
     }
 
     #[test]
