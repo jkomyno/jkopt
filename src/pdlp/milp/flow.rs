@@ -86,16 +86,24 @@ fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u
     let (col, val) = problem.constraints().row(i);
     let rows = problem.row_bounds();
 
-    if rows.lower()[i] != f64::NEG_INFINITY || rows.upper()[i] != 0. || col.len() != 2 {
+    // Both x - M z <= 0 and M z - x >= 0 impose the same capacity.
+    // A finite opposite side would add a second restriction.
+    let sign = match (rows.lower()[i], rows.upper()[i]) {
+        (f64::NEG_INFINITY, 0.) => 1.,
+        (0., f64::INFINITY) => -1.,
+        _ => return None,
+    };
+
+    if col.len() != 2 {
         return None;
     }
     let b = usize::from(binary[col[1] as usize]);
     let (y, x) = (col[b] as usize, col[1 - b] as usize);
 
-    if !binary[y] || binary[x] || val[1 - b] != 1. {
+    if !binary[y] || binary[x] || val[1 - b] != sign {
         return None;
     }
-    let cap = small(-val[b])?.min(small(problem.var_bounds().upper()[x])?);
+    let cap = small(-sign * val[b])?.min(small(problem.var_bounds().upper()[x])?);
     Some((x, y, cap))
 }
 

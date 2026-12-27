@@ -102,3 +102,28 @@ fn independent_gpu_paths_handle_partial_lanes_and_infeasibility() {
         check(Device::Wgpu, count, stock, demand);
     }
 }
+
+#[test]
+fn reversed_setup_rows_keep_both_sides_of_a_ranged_gate() {
+    // Demand fixes production at two. Opening the lane leaves 3 - 2 = 1.
+    for (upper, status) in [
+        (f64::INFINITY, MilpStatus::Optimal),
+        (0.5, MilpStatus::Infeasible),
+    ] {
+        let p = Problem::minimize(
+            vec![5., 2.],
+            Csr::from_triplets(2, 2, [(0, 0, 3.), (0, 1, -1.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![0., 2.], vec![upper, 2.]).unwrap(),
+            Bounds::new(vec![0., 0.], vec![1., 3.]).unwrap(),
+        )
+        .unwrap();
+        let r = solve_milp(&p, &[0], Settings::default(), 100).unwrap();
+        assert_eq!(r.status, status);
+
+        if upper.is_infinite() {
+            assert_eq!(r.method, MilpMethod::FixedChargeFlow(Device::Cpu));
+            assert_eq!(r.nodes, 0);
+            assert_eq!(r.incumbent.unwrap().objective, 9.);
+        }
+    }
+}
