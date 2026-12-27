@@ -418,20 +418,63 @@ pub(super) enum CostStep {
     Global(f64),
 }
 
-// After fixing the integers, remove single-column rows as box bounds.
-// A matrix with at most two nonzeros of opposite signs in each column
-// (or each row) and all entries in {0, 1, -1} is totally unimodular.
-// Expand any square minor along a singleton. Without a singleton its
-// rows (or columns) sum to zero. An optimal completion therefore exists
-// on the same grid as the endpoints, even for unpriced intermediate flows.
+// Each pair imposes a relative sign on two rows (or two columns).
+// The parent link records whether to negate on the way to the root.
+// Halving a path combines those two sign changes.
+struct Signs(Vec<(usize, bool)>);
+
+impl Signs {
+    fn new(n: usize) -> Self {
+        Self((0..n).map(|j| (j, false)).collect())
+    }
+
+    fn root(&mut self, mut j: usize) -> (usize, bool) {
+        let mut flip = false;
+        while self.0[j].0 != j {
+            let (k, a) = self.0[j];
+            let (root, b) = self.0[k];
+            self.0[j] = (root, a ^ b);
+            flip ^= a ^ b;
+            j = root;
+        }
+        (j, flip)
+    }
+
+    fn join(&mut self, j: usize, k: usize, opposite: bool) -> bool {
+        let (j, left) = self.root(j);
+        let (k, right) = self.root(k);
+        let flip = opposite ^ left ^ right;
+        if j == k {
+            return !flip;
+        }
+        self.0[j.max(k)] = (j.min(k), flip);
+        true
+    }
+}
+
+// Fix the integers and absorb single-column rows into the bounds.
+// Negating whole rows or columns preserves absolute determinants.
+// Make the two entries of each paired column opposite by signing rows.
+// Expand square minors along any column with at most one entry. If
+// none exists the rows sum to zero. The same proof holds transposed,
+// so some optimum uses the endpoint grid even for unpriced flows.
 fn network_grid(
     p: &Problem,
     discrete: &[bool],
     on_grid: &mut impl FnMut(f64) -> bool,
     expired: &impl Fn() -> bool,
 ) -> bool {
+    #[derive(Clone, Copy)]
+    enum Column {
+        Empty,
+        Once(usize, bool),
+        Paired,
+    }
+
     let rows = p.row_bounds();
-    let mut signs = vec![0_i8; discrete.len()];
+    let mut columns = vec![Column::Empty; discrete.len()];
+    let mut row_signs = Signs::new(p.num_rows());
+    let mut col_signs = Signs::new(discrete.len());
     let (mut by_row, mut by_column) = (true, true);
 
     for i in 0..p.num_rows() {
@@ -444,7 +487,7 @@ fn network_grid(
             .zip(values)
             .filter_map(|(&j, &a)| (!discrete[j as usize]).then_some((j as usize, a)));
         let mut pair = terms.clone();
-        let Some((_, first)) = pair.next() else {
+        let Some((j, first)) = pair.next() else {
             continue;
         };
         if first.abs() != 1.
@@ -454,19 +497,25 @@ fn network_grid(
         {
             return false;
         }
-        let Some((_, second)) = pair.next() else {
+        let Some((k, second)) = pair.next() else {
             continue;
         };
-        by_row &= first == -second && pair.next().is_none();
+        by_row = by_row && pair.next().is_none() && col_signs.join(j, k, first == second);
 
         for (j, a) in terms {
             if a.abs() != 1. {
                 return false;
             }
-            match signs[j] {
-                0 => signs[j] = a as i8,
-                s if s == -(a as i8) => signs[j] = 2,
-                _ => by_column = false,
+            if by_column {
+                let positive = a > 0.;
+                match columns[j] {
+                    Column::Empty => columns[j] = Column::Once(i, positive),
+                    Column::Once(k, b) => {
+                        by_column = row_signs.join(i, k, b == positive);
+                        columns[j] = Column::Paired;
+                    }
+                    Column::Paired => by_column = false,
+                }
             }
         }
         if !by_row && !by_column {
@@ -952,6 +1001,37 @@ mod tests {
     }
 
     #[test]
+    fn row_and_column_reflections_preserve_the_incidence_grid() {
+        // A triangle with a fourth edge in parallel. Every vertex of
+        // the continuous polytope stays integral under these reflections.
+        for transposed in [false, true] {
+            for signs in 0..128 {
+                for broken in [false, true] {
+                    let (m, n) = if transposed { (4, 3) } else { (3, 4) };
+                    let mut entries = Vec::new();
+                    for (k, (u, v)) in [(0, 1), (1, 2), (2, 0), (0, 1)].into_iter().enumerate() {
+                        for i in [u, v] {
+                            let flip = (signs >> i ^ signs >> (k + 3)) & 1 != 0;
+                            let positive = (i == u) ^ flip ^ (broken && k == 3 && i == u);
+                            let (row, col) = if transposed { (k, i) } else { (i, k) };
+                            entries.push((row, col, if positive { 1. } else { -1. }));
+                        }
+                    }
+                    let p = Problem::minimize(
+                        vec![3.; n],
+                        Csr::from_triplets(m, n, entries).unwrap(),
+                        Bounds::new(vec![0.; m], vec![1.; m]).unwrap(),
+                        Bounds::new(vec![0.; n], vec![2.; n]).unwrap(),
+                    )
+                    .unwrap();
+                    let expected = (!broken).then_some(CostStep::Global(3.));
+                    assert_eq!(objective_step(&p, &vec![false; n], &|| false), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn signed_sums_require_disjoint_groups_or_network_incidence() {
         let grid = |extra: Vec<(usize, usize, f64)>, rhs, last| {
             let mut rows = vec![
@@ -983,7 +1063,12 @@ mod tests {
         // both its sum and its difference permits half-integral vertices.
         assert_eq!(grid(vec![], 0., 0.), Some(CostStep::Global(1.)));
         assert_eq!(grid(vec![(3, 1, 1.), (3, 2, -1.)], 0., 0.), None);
-        assert_eq!(grid(vec![(3, 1, 1.), (3, 3, -1.)], 0., 1.), None);
+        // A difference against a third column leaves a path. Flipping
+        // column 2 makes the only sum into another difference.
+        assert_eq!(
+            grid(vec![(3, 1, 1.), (3, 3, -1.)], 0., 1.),
+            Some(CostStep::Global(1.))
+        );
         assert_eq!(grid(vec![(3, 3, 2.)], 0., 1.), None);
         assert_eq!(grid(vec![], 0.25, 1.), None);
     }
