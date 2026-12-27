@@ -6,6 +6,7 @@ use crate::{Bounds, Csr, Problem, Sense};
 
 mod aggregate;
 mod cover;
+mod demand;
 mod flow;
 mod implied;
 mod periodic;
@@ -434,6 +435,11 @@ pub(super) fn separate(
 
     if !stop() {
         candidates.extend(flow::candidates(p, &integer[..n], x, rows, &stop));
+    }
+
+    // Keep the first choice of cuts when rounding already made progress.
+    if cuts.is_empty() && !stop() {
+        candidates.extend(demand::candidates(p, &integer[..n], x, rows, &stop));
     }
 
     // Many similar two-column cuts can crowd out useful MIR cuts.
