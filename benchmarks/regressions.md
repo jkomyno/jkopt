@@ -742,3 +742,72 @@ for panel in narrow:619500 wide:619600 cumulative:619700 combined:619800; do
     --orders original reverse 942311 --nodes 1 100000 --rounds 5
 done
 ```
+
+## Sharing the MILP search code
+
+The release CLI contained three copies of the branch-and-bound search.
+The main solver reports progress and the two nested searches discard
+it. Passing the callback by reference (`155be14`) let the compiler
+emit one copy for all three callers. On this Mac, `nm` showed three
+`milp::search` bodies before and one after. File size fell from
+9,164,112 bytes to 7,014,192, down 23.46%. This comparison used the
+same release profile and features.
+
+A [four-build rotation](results/repair/lot-release.tsv) put the
+narrow control in context. In 360 cases at 100,000 nodes, medians
+were 18.36 µs on `lot0`, 20.31 µs on `lotbase`, 16.79 µs on `lotend`
+and 16.21 µs with the shared function (`monosolve`). The last build
+beat the first in 343 pairs and `lotend` in 273. Every result was
+exact. These are the same [narrow controls](#one-inventory-update-for-all-cpu-widths)
+with all four executables in the listed order.
+
+All 90 [four- to 128-period examples](results/repair/lot-horizons.tsv)
+matched the original costs at one node. Five rounds rotated the last
+three builds on the six [input hashes](lots.tsv). Against `lotbase`
+the shared version won 29 of 30 comparisons. On the [300-period model](results/repair/lot-public-pairs.tsv)
+all 100 calls proved 45,592 with zero violation. Using the
+[earlier five orders](hillclimb.md#inventory-proofs-before-branching)
+and one second per call, the moving minimum reduced paired median
+time 12.89% across 25 pairs. Sharing the search added 1.51% in
+another 25 pairs.
+
+The [36 fixed node limits](results/repair/root-cuts.tsv) tell a
+different part of the story. In `mono-shared`, median time fell on
+33 models. The sum fell in all five rounds, by 0.51% at the median.
+Costs matched in 179 of 180 pairs and bounds matched in 177. The
+exceptions were two weaker bounds on `neos-3627168-kasai` and a
+higher cost and weaker bound on `ran14x18-disj-8`. In all three
+cases the shared version completed one fewer round of mixed-integer
+rounding (MIR). Both builds spent up to a fifth of the three-second
+limit on root work.
+
+Keeping the same caps at 1, 4.5 and 6 s (`mono-focus`) gave eight
+cost improvements and six losses across 30 pairs. Bounds improved
+in 16 and weakened in four. The `mono-cuts` control used 128 nodes
+and 30 s to let both builds finish the same 29 and 18 cut rounds.
+All six costs and bounds matched. Paired median cut time rose
+4.06% and 3.04% respectively.
+
+## Rounding only the active coefficients
+
+MIR subtracts the contribution of the chosen endpoints from the
+right side before rounding. Fixed terms still count here. After the
+translation their distance from the endpoint is zero. `27b1610`
+remembers the column indices of the remaining terms, skipping zeros
+and fixed terms in the integer division loop. It retains the exact
+substitution of row activities.
+
+We repeated `mono-cuts` as `mirsparse-cuts`. A second panel
+(`mirsparse-test`) used the next twelve models ranked by median
+time in MIR in `mono-shared`. All 42 pairs at 128 nodes and 30 s
+matched on cut rounds, root and final bounds, cost, node count and
+point violation. MIR time fell in 41 of 42 pairs. Median paired
+changes in the sum of MIR times were −4.21% on the two models
+and −5.31% on the twelve. Total solve time fell by 1.93% and 0.44%
+respectively. The twelve-model total rose by 0.10% in one round.
+
+The [raw results](results/repair/root-cuts.tsv) give both revisions
+for every series. Use the [fixed-work replay](#repeating-a-fixed-cap)
+for `mono-shared` and `mono-focus`, with the time limit in `limit_s`.
+For the 128-node series, use the same command with the selected
+model names and `--node-limit 128 --seconds 30 --rounds 3`.
