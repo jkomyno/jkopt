@@ -264,9 +264,11 @@ setup plus solve time. Each row uses its own baseline.
 | Reuse row activities for scaled cone offsets, `c3cd1a8` | 32 steps | −4.11 MB | −0.04% |
 | Reserve space for the exact number of row activities, `c41f7d5` | 32 steps | −2.15 MB | +0.01% |
 | Pack triplets while validating them, `d50ad51` | 32 steps | −23.63 MB | +0.15% |
+| Reuse the transpose from norm estimation, `ea0c78f` | 32 steps | +0.07 MB | −0.59% |
+| Reuse points for shifted bounds, `7e54b52` | 32 steps | −13.40 MB | −0.01% |
 
-We also compared [70 full exports](results/repair/cone-exports.tsv)
-across the last seven revisions in the table. All seven exported the
+We also compared [90 full exports](results/repair/cone-exports.tsv)
+across the last nine revisions in the table. All nine exported the
 same primal and dual vectors after 32 steps for each combination
 of model and precision. Each digest covers the `--point` file after
 its timing line. These checks cover both `f32` and `f64` iterations.
@@ -296,6 +298,92 @@ in an otherwise identical harness. Pass each serialized input from
 `--precision f64`. Repeat with `--point` and both precisions for
 the export checks. Use `--method auto --time-limit .5` with the
 original iteration limit to repeat the five-model timed comparison.
+
+Each restart now moves the last checked iterate into the center.
+The previous center and the buffer for the next displacement can
+temporarily hold shifted lower and upper bounds. The solver restores
+the candidate before the next step so an interrupted solve can
+still report the last point. On the fixed run the largest peak fell
+from 403.3 to 382.9 MB. The median time change was less than 0.02%.
+
+Streaming endpoint norms in `norms` and `endpoints` also saved
+memory, but increased instruction counts on seven integer controls.
+Reusing a quadratic workspace (`scratch`) saved less than reusing
+the displacement. Dropping the fallback engine before returning
+the retained iterate (`dropengine`) left the peak unchanged.
+
+The `buffers` and `recenter` rows test two equivalent ways of writing
+the shifted bounds. Both preceded the change to equality pricing.
+On the final `reused-auto` run, after pricing changed, median paired
+peak RSS fell 5.21 MB. The largest peak rose from 474.4 to 493.2 MB
+as the Fox plate reached a later step. The two builds solved the
+shear wall five times each. All other calls timed out.
+
+### Building the projected rows
+
+The scalar and expanded substitution paths now share a compensated
+row builder. It sorts and combines substituted coefficients in one
+row at a time. This removes a second implementation that held and
+sorted all the triplets at once.
+
+The [isolated comparison](results/repair/cone-assembly.tsv) stopped
+after projection in `ea0c78f` (`fullbatch`) and `eae0085` (`rowsbatch`).
+Elapsed time covers only projection. Process counters include input
+parsing. All five pairs per model matched in dimensions,
+nonzeros and sum of coefficients. These checks are a screen for
+changes in the reduced matrix. The full solves below also check
+points in original coordinates.
+
+| Model | Median projection time | Median peak RSS |
+| --- | ---: | ---: |
+| `db-plate-yield-line` | 13.59 → 10.06 ms | 192.9 → 173.2 MB |
+| `db-plate-yield-line-fox` | 27.50 → 12.06 ms | 228.9 → 203.0 MB |
+
+The half-second runs in `merge-auto` reached different stages of
+fallback. The maximum over five models fell from 510.1 to 509.1 MB
+while the median on the regular plate rose by 12 MB.
+
+### Spending the remaining time on equality prices
+
+At a feasible origin with zero gap, homogeneous equality prices
+can reduce the dual error while leaving the primal point unchanged.
+In `62888d9`, conjugate gradients can use a second batch if the
+preconditioned residual fell during the first and remains above
+its relative target. Pricing shares the Newton trial cutoff at
+three quarters of the wall budget. It can use at most half of
+the iteration budget. The original model still determines whether
+the price is an improvement and whether it meets tolerance.
+
+[Five alternating pairs](results/repair/cone-prices.tsv) on each
+of the five `joint_FC` models below compared `eae0085` with
+`62888d9` at half a second and 1e-6. All 50 calls timed out with
+zero primal error and zero gap. All 25 dual errors fell. The
+median went from 0.018202 to 0.015222. Peak process memory fell
+from 504.7 to 417.2 MB and median elapsed time from 514.4 to
+502.0 ms. Both builds passed 20 of 30 [generated controls](results/repair/cone-chains.tsv)
+at 1e-8. Each pair had identical worst errors. The two cases with
+mixed free columns timed out in all five rounds.
+
+With `7e54b52` as the second build, repeat the first command below
+at 15 seconds and one round. Both builds passed all five in 5.03
+to 5.64 s. Three additional pairs on `joint_FC_5` at 7.5 seconds
+passed in all six calls. Every pair matched in iteration count and
+worst error. The median time on these three pairs went from 5.219 to
+5.240 s. These longer calls still use the full projected factor.
+Their peak resident memory was about 531 MB on either build.
+
+Run the `cblib` release harnesses with `direct,threads` using one CPU
+thread. Here `before` is `eae0085` and `after` is `62888d9`.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_cblib.py \
+  --method auto --jkopt-pair "$before" "$after" --time-limit .5 \
+  --tolerance 1e-6 --rounds 5 --counters \
+  --only joint_FC_5 joint_FC_7 joint_FC_8 joint_FC_9 joint_FC_12
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$before" "$after" --chains --rounds 5 --time-limit .5 \
+  --tolerance 1e-8 --counters
+```
 
 ## Starting phase one with smaller row errors
 

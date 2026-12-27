@@ -471,6 +471,13 @@ bounds have no Lean optimality proof.
   fell from 18 to zero. Peak RSS rose from 497 to 578 MB. Of
   50 shared timeouts, 45 had a lower worst residual or gap and
   one `qssp180` run got worse.
+  [Reusing buffers](benchmarks/regressions.md#separating-setup-from-solver-progress)
+  reduced peak RSS over five inputs at 32 steps from 403.3 to
+  382.9 MB. Full exports matched across nine revisions at both
+  precisions. [More equality pricing](benchmarks/regressions.md#spending-the-remaining-time-on-equality-prices)
+  lowered median dual error from 0.0182 to 0.0152 across 25 pairs at
+  half a second on the five `joint_FC` models. All still timed out.
+  Both builds verified all five at 15 seconds.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
