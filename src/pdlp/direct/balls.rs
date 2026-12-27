@@ -817,7 +817,7 @@ pub(in crate::pdlp) fn solve(
     } else if linked {
         (0.5, 0.001)
     } else if large {
-        (0.1, 0.1)
+        (0.1, 0.2)
     } else {
         (0.1, 0.035)
     };
