@@ -87,7 +87,15 @@ fn homogeneous_prices(
     let mut point = Point::zero(p);
     let mut completed = false;
 
-    'steps: for _ in 0..rows.len().min(settings.check_every as usize) {
+    // Allow a second batch while the preconditioned residual is
+    // decreasing. Check the original problem before accepting a price.
+    let batch = settings.check_every as usize;
+    let initial = rho;
+    'steps: for k in 0..rows.len().min(batch.saturating_mul(2)) {
+        if k == batch && (rho >= initial || rho <= settings.tolerance.powi(2) * initial) {
+            break;
+        }
+
         if *used >= settings.iteration_limit / 2 || stop() {
             break;
         }
@@ -205,16 +213,11 @@ pub(in crate::pdlp) fn solve_with_origin(
         return point;
     }
 
-    let limit = settings.time_limit?;
-    let elapsed = start.elapsed();
-
-    if trial_exhausted(settings, elapsed, *used, true) {
-        return None;
-    }
-
-    let cutoff = elapsed + (limit - elapsed) / 2;
+    // Check the shared time reserve during sweeps. The iteration cap is
+    // checked between steps so the last charged step can finish.
+    let before = *used;
     let point = homogeneous_prices(p, settings, used, || {
-        settings.cancelled() || start.elapsed() >= cutoff
+        trial_exhausted(settings, start.elapsed(), before, true)
     })?;
 
     if settings.expired(start) {
@@ -367,7 +370,8 @@ mod tests {
 
         for k in 1..n {
             let settings = Settings {
-                check_every: k as u32,
+                iteration_limit: 2 * k as u64,
+                check_every: k.div_ceil(2) as u32,
                 ..Settings::default()
             };
 
@@ -384,6 +388,17 @@ mod tests {
             assert_eq!(check.primal, 0.);
             assert_eq!(check.gap, 0.);
             assert!((check.dual - 0.5 / ((k + 1) as f64).sqrt()).abs() < 1e-14);
+        }
+
+        let mut settings = Settings {
+            check_every: 2,
+            ..Settings::default()
+        };
+        for (tolerance, steps) in [(1e-6, 4), (0.5, 2)] {
+            settings.tolerance = tolerance;
+            let mut used = 0;
+            homogeneous_prices(&p, &settings, &mut used, || false).unwrap();
+            assert_eq!(used, steps);
         }
     }
 }
