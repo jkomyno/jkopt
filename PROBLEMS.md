@@ -263,6 +263,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   at equal caps. The bound on reversed `mas76` weakened by up to
   0.29. Test both costs and bounds at shorter deadlines and on new
   orderings.
+  [Ordered assignment presolve](benchmarks/regressions.md#ordered-assignments)
+  closed `neos-5140963-mincio` at 14,393 on all 30 calls after its
+  one-second cost had risen to 14,412. On 40 generated cases,
+  one-node closures rose from 330 to 600 of 600. Controls allowing
+  a cheaper separate cycle held at 195/300.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by

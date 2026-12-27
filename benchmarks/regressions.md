@@ -97,6 +97,71 @@ and shuffled with seed 475831. In 90 pairs, ten costs improved and
 The gap fell in 20 and grew in ten, all on reversed `mas76`.
 Time fell 0.32% at the median. These are development cases.
 
+## Ordered assignments
+
+For an assignment with an order variable for each job, selecting a
+transition can require the next job's position to increase strictly.
+The resulting assignment can only contain a cycle through the dummy
+start and end. Every feasible solution then visits all jobs in one
+sequence. Presolve minimizes the cost of each subset by its last job.
+It reads the unit equalities and the order inequalities from the
+matrix. Missing transitions are allowed. The table covers at most
+16 jobs and uses at most 8 MiB.
+
+The costs and offset must be integers small enough to add exactly.
+The best sequence supplies a bound even if the input has additional
+constraints. The solver reports an optimum only if the lifted point
+attains that bound and passes the original constraints. Otherwise
+it continues with ordinary MILP search.
+
+Changing how the solver rounded an intermediate bound had raised
+the cost on `neos-5140963-mincio` from 14,410 to 14,412 at 21,050
+nodes. Keeping fractional probe bounds restored 14,410 in one trial
+but raised the cost on two other layouts. We rejected that change.
+
+The [ordered assignment comparison](results/repair/mincio.tsv)
+uses five pairs per layout at that cap and five original-order pairs
+at one second. The new presolve found **14,393** with an equal bound
+and zero point violation on all 30 calls. The previous build proved
+none. At the node cap on the original input, median solver time fell
+from 700 ms to 0.308 ms. The latter is solver time inside the CLI
+and excludes process launch, input and external verification.
+
+### Enumeration controls
+
+The [generated comparison](results/repair/ordered.tsv) uses 20 cases
+per row, each with four to eight jobs, signed prices and three orders.
+Each order has five alternating pairs with a one-node limit and a
+one-second ceiling. Build 0 is `52a7ce7` and build 1 adds the ordered
+assignment presolve in `49fff7a`. The checker enumerates every job permutation and
+checks the exported points against the original input.
+
+| Family | Optimal before | Optimal after | Median solve before → after |
+| --- | ---: | ---: | ---: |
+| All transitions | 150/300 | 300/300 | 762 → 37 µs |
+| Missing transitions | 180/300 | 300/300 | 640 → 37 µs |
+| Separate cycle allowed | 195/300 | 195/300 | 616 → 631 µs |
+
+For the last family, two order inequalities allow a pair of jobs
+to form a cheaper cycle of their own. The checker also enumerates
+all permutations of the remaining jobs. The presolve declined all
+300 cases. Every cost and bound matched the previous build.
+All 1,800 calls returned checked points. All 480 unfinished calls
+reached the node limit.
+
+```sh
+for family in dense sparse split
+do
+  mise exec -- uv run --no-project scripts/check_ordered_assignments.py \
+    "$before" "$after" --suite "$family" --seed 753900 --count 20 \
+    --orders original reverse 113793 --rounds 5 --nodes 1
+done
+```
+
+Repeat the fixed-cap command below with `--names neos-5140963-mincio`
+and each order in `reverse 475831 901071 901072`, plus one run without
+`--order`.
+
 ## Repeating a fixed cap
 
 Build the CLI from each revision with
