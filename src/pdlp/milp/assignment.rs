@@ -248,7 +248,7 @@ impl Model {
     }
 }
 
-fn bits(mut mask: usize) -> impl Iterator<Item = usize> {
+pub(super) fn bits(mut mask: usize) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {
         if mask == 0 {
             return None;
