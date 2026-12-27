@@ -17,7 +17,7 @@ pub(super) struct Copies {
     pub(super) problem: Problem,
     pub(super) point: Point,
     mapping: Projection,
-    transpose: Csr<f64>,
+    transpose: Option<Csr<f64>>,
 }
 
 struct Projection {
@@ -249,11 +249,11 @@ impl Copies {
             point: Point::zero(&problem),
             problem,
             mapping,
-            transpose: a.transpose(),
+            transpose: None,
         })
     }
 
-    pub(super) fn recover(&self, p: &Problem, point: &mut Point) {
+    pub(super) fn recover(&mut self, p: &Problem, point: &mut Point) {
         for (&j, &v) in self.mapping.columns.iter().zip(&self.point.x) {
             point.x[j] = v;
         }
@@ -276,6 +276,12 @@ impl Copies {
                 / coefficient;
         }
 
+        // A projected factor can exceed the fill or time budget before
+        // producing a point. Only recovery needs the original columns.
+        let transpose = self
+            .transpose
+            .get_or_insert_with(|| p.constraints().transpose());
+
         // Each eliminated column has zero cost and no independent bound.
         // In reverse dependency order its own price is the last unknown
         // in the stationarity equation Aᵀ y = c.
@@ -285,15 +291,15 @@ impl Copies {
             coefficient,
         } in self.mapping.pivots.iter().rev()
         {
-            point.y[row] = -self.transpose.compensated_row_dot(column, &point.y) / coefficient;
+            point.y[row] = -transpose.compensated_row_dot(column, &point.y) / coefficient;
         }
 
         // A nonnegative variable with a separate upper row retains its
         // lower price in the reduced cost. Put only its negative part
         // back on the row, once all equality prices have been restored.
         for &(i, j) in &self.mapping.upper_rows {
-            let price = p.sense().sign() * p.objective()[j]
-                - self.transpose.compensated_row_dot(j, &point.y);
+            let price =
+                p.sense().sign() * p.objective()[j] - transpose.compensated_row_dot(j, &point.y);
             point.y[i] = price.min(0.);
         }
     }
@@ -367,7 +373,17 @@ mod tests {
         .unwrap();
 
         let mut point = Point::zero(&p);
+        assert!(copies.transpose.is_none());
         copies.recover(&p, &mut point);
+        let prices = point.y.clone();
+        let storage = copies.transpose.as_ref().unwrap().values().as_ptr();
+        point.clear();
+        copies.recover(&p, &mut point);
+        assert_eq!(
+            copies.transpose.as_ref().unwrap().values().as_ptr(),
+            storage
+        );
+        assert_eq!(point.y, prices);
 
         let check = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
         assert!(check.worst() <= settings.tolerance);
