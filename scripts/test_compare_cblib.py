@@ -95,7 +95,8 @@ class CblibTest(unittest.TestCase):
 
     def test_large_plate_controls_cover_both_structures_and_preserve_timeouts(self):
         for panel, names, limit in (("large", ("qssp90", "qssp180"), 10),
-                                    ("linked", ("nql180",), 35)):
+                                    ("linked", ("nql180",), 35),
+                                    ("partial", ("nql180", "qssp180"), 0.5)):
             with self.subTest(panel=panel):
                 self.check_plate_controls(panel, names, limit)
 

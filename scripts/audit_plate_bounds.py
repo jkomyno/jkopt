@@ -339,6 +339,7 @@ CONTROL_PANELS = {
     "small": (("nql30", "nql60", "nql90", "qssp30", "qssp60"), 2.),
     "large": (("qssp90", "qssp180"), 10.),
     "linked": (("nql180",), 35.),
+    "partial": (("nql180", "qssp180"), 0.5),
 }
 
 

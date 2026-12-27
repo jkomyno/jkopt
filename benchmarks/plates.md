@@ -184,6 +184,14 @@ match the exact half units, so rounding them would repeat the original.
 mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --linked-controls "$before"
 ```
 
+To compare the points retained on timeout, apply the same changes to
+both 180 grids with a half-second limit. Compare primal, cone and dual
+errors as well as the objective gap. Keep every timeout in the count.
+
+```sh
+mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --partial-controls "$before"
+```
+
 For heap traces save the first result of `compare_cblib.jkopt_input`
 for each model as a text file. Pass those paths to
 `mise exec -- python3 scripts/netlib_heap.py "$before" "$after" --cblib --only`.
