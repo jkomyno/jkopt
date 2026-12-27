@@ -1,9 +1,47 @@
-//! Replace binary implications by stronger bounds on an entire family
-//! of mutually exclusive triggers.
+//! Binary implications in nonnegative rows and packing constraints.
 
 use super::{Bounds, Problem};
 use crate::Csr;
 use std::collections::BTreeMap;
+
+// A zero right side and a single negative term give
+// sum(a_j x_j) <= M z. Each positive term needs the switch.
+// Explicit zero coefficients impose no such restriction.
+pub(super) fn gated_columns<'a>(
+    p: &'a Problem,
+    integer: &[bool],
+    i: usize,
+) -> Option<(usize, impl Iterator<Item = usize> + 'a)> {
+    let rows = p.row_bounds();
+    let sign = if rows.upper()[i] == 0. {
+        1.
+    } else if rows.lower()[i] == 0. {
+        -1.
+    } else {
+        return None;
+    };
+    let (cols, values) = p.constraints().row(i);
+    let bounds = p.var_bounds();
+    let mut gate = None;
+    for (&j, &a) in cols.iter().zip(values) {
+        let j = j as usize;
+        if bounds.lower()[j] < 0. {
+            return None;
+        }
+        if sign * a < 0. && gate.replace(j).is_some() {
+            return None;
+        }
+    }
+    let z = gate?;
+    if !integer[z] || bounds.lower()[z] != 0. || bounds.upper()[z] != 1. {
+        return None;
+    }
+    let active = cols
+        .iter()
+        .zip(values)
+        .filter_map(move |(&j, &a)| (sign * a > 0.).then_some(j as usize));
+    Some((z, active))
+}
 
 // Each z in a packing row can imply several x. If all triggers in S
 // imply x and at most one can be active, sum(S) <= x. Conversely each
@@ -122,6 +160,46 @@ pub(super) fn aggregate(p: &Problem, integers: &[usize]) -> Option<Problem> {
 mod tests {
     use super::*;
     use crate::Settings;
+
+    #[test]
+    fn only_a_single_binary_can_control_the_positive_terms() {
+        let p = Problem::minimize(
+            vec![0.; 5],
+            Csr::from_raw_parts(
+                5,
+                5,
+                vec![0, 4, 7, 10, 12, 14],
+                vec![0, 1, 2, 3, 0, 1, 2, 0, 1, 2, 0, 4, 0, 1],
+                vec![
+                    -7., 2., 3., 0., 7., -2., -3., -7., -2., 3., -7., 1., -7., 1.,
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![
+                    f64::NEG_INFINITY,
+                    0.,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![0., f64::INFINITY, 0., 0., 1.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0., 0., 0., 0., -1.], vec![1.; 5]).unwrap(),
+        )
+        .unwrap();
+        let mask = [true, false, false, false, false];
+        for i in [0, 1] {
+            let (z, terms) = gated_columns(&p, &mask, i).unwrap();
+            assert_eq!(z, 0);
+            assert_eq!(terms.collect::<Vec<_>>(), [1, 2]);
+        }
+        for i in [2, 3, 4] {
+            assert!(gated_columns(&p, &mask, i).is_none());
+        }
+        assert!(gated_columns(&p, &[false; 5], 0).is_none());
+    }
 
     #[test]
     fn shared_triggers_tighten_only_the_relaxation() {

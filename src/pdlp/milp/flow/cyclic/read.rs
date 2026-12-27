@@ -1,5 +1,6 @@
 //! Read a relaxation. Every discarded condition is checked on the lift.
 
+use super::super::super::links::gated_columns;
 use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, levels};
 
 pub(super) fn scaled(v: f64, scale: f64, bits: u32) -> Option<i128> {
@@ -15,35 +16,11 @@ fn amount(v: f64) -> Option<u32> {
 // inequality sum(a_j x_j) <= M z we need only that the terms are
 // nonnegative and M > 0. The lift will check the actual capacity.
 fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<Vec<usize>> {
-    let rows = p.row_bounds();
     let mut switches = vec![vec![]; p.num_vars()];
     for i in 0..p.num_rows() {
-        let sign = if rows.upper()[i] == 0. {
-            1.
-        } else if rows.lower()[i] == 0. {
-            -1.
-        } else {
-            continue;
-        };
-        let (cols, coefficients) = p.constraints().row(i);
-        let mut negative = cols
-            .iter()
-            .zip(coefficients)
-            .filter_map(|(&j, &a)| (sign * a < 0.).then_some(j as usize));
-        let Some(gate) = negative.next() else {
-            continue;
-        };
-        if !binary[gate]
-            || negative.next().is_some()
-            || cols
-                .iter()
-                .any(|&j| p.var_bounds().lower()[j as usize] < 0.)
-        {
-            continue;
-        }
-        for (&j, &a) in cols.iter().zip(coefficients) {
-            if order[j as usize] && sign * a > 0. {
-                switches[j as usize].push(gate);
+        if let Some((gate, columns)) = gated_columns(p, binary, i) {
+            for j in columns.filter(|&j| order[j]) {
+                switches[j].push(gate);
             }
         }
     }
