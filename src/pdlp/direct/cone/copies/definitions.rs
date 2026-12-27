@@ -248,12 +248,11 @@ fn expand(
 // Substitution already visits rows in order. Sort only the current row,
 // sum duplicates with compensation and store no exact zeros. Count every
 // raw product against the work limit, including ones that cancel.
-fn assemble(
+pub(super) fn assemble<'a>(
     a: &Csr<f64>,
     rows: &[usize],
     columns: usize,
-    ranges: &[Range<usize>],
-    expansion: &[(usize, f64)],
+    expression: impl Fn(usize) -> &'a [(usize, f64)],
     expired: &impl Fn() -> bool,
 ) -> Option<Csr<f64>> {
     let capacity = a.nnz().min(MAX_COEFFICIENTS);
@@ -275,7 +274,7 @@ fn assemble(
         terms.clear();
 
         for (&j, &v) in ids.iter().zip(coefficients) {
-            let expression = &expansion[ranges[j as usize].clone()];
+            let expression = expression(j as usize);
             products += expression.len();
 
             if products > MAX_COEFFICIENTS {
@@ -396,7 +395,13 @@ impl Copies {
             return None;
         }
 
-        let matrix = assemble(a, &rows, columns.len(), &ranges, &expansion, &expired)?;
+        let matrix = assemble(
+            a,
+            &rows,
+            columns.len(),
+            |j| &expansion[ranges[j].clone()],
+            &expired,
+        )?;
         let mut lower = Vec::with_capacity(columns.len());
         let mut upper = Vec::with_capacity(columns.len());
         let mut norm = 0_f64;
@@ -721,12 +726,12 @@ mod tests {
         )
         .unwrap();
 
-        let ranges = [0..1, 1..2, 2..3, 3..4];
         let expansion = [(1, 1.), (1, 1.), (1, 1.), (0, 1.)];
-        let matrix = assemble(&a, &[0, 1, 2], 2, &ranges, &expansion, &|| false).unwrap();
+        let expression = |j| core::slice::from_ref(&expansion[j]);
+        let matrix = assemble(&a, &[0, 1, 2], 2, expression, &|| false).unwrap();
         assert_eq!(matrix.row(0), (&[0, 1][..], &[5., 1.][..]));
         assert!(matrix.row(1).0.is_empty());
         assert_eq!(matrix.row(2), (&[1][..], &[-2.][..]));
-        assert!(assemble(&a, &[3], 2, &ranges, &expansion, &|| false).is_none());
+        assert!(assemble(&a, &[3], 2, expression, &|| false).is_none());
     }
 }

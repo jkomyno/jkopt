@@ -101,19 +101,18 @@ impl Copies {
 
         let mut removed = vec![false; m];
 
-        let mut index = vec![0; n];
-
-        let mut scale = vec![1_f64; n];
+        let mut terms = vec![(0, 1_f64); n];
 
         let mut bias = vec![0_f64; n];
 
         for (j, info) in define.into_iter().enumerate() {
             if let Some((i, k, u, v)) = info {
-                index[j] = index[k];
-                scale[j] = -(u / v) * scale[k];
+                let (column, factor) = terms[k];
+                let scale = -(u / v) * factor;
+                terms[j] = (column, scale);
                 bias[j] = (-u).mul_add(bias[k], bounds.lower()[i]) / v;
 
-                if !scale[j].is_normal() || !bias[j].is_finite() {
+                if !scale.is_normal() || !bias[j].is_finite() {
                     return None;
                 }
 
@@ -124,7 +123,7 @@ impl Copies {
                     coefficient: v,
                 });
             } else {
-                index[j] = columns.len();
+                terms[j].0 = columns.len();
                 columns.push(j);
             }
         }
@@ -137,21 +136,13 @@ impl Copies {
         }
 
         let rows: Vec<_> = (0..m).filter(|&i| !removed[i]).collect();
-        let index = &index;
-        let scale = &scale;
-        let entries = rows.iter().enumerate().flat_map(|(i, &source)| {
-            let (js, vs) = a.row(source);
-            js.iter().zip(vs).map(move |(&j, &v)| {
-                let j = j as usize;
-                (i, index[j], v * scale[j])
-            })
-        });
-
-        if expired() {
-            return None;
-        }
-
-        let matrix = Csr::from_triplets(rows.len(), columns.len(), entries).ok()?;
+        let matrix = definitions::assemble(
+            a,
+            &rows,
+            columns.len(),
+            |j| core::slice::from_ref(&terms[j]),
+            &expired,
+        )?;
         let vars = Bounds::free(columns.len());
         let mapping = Projection {
             columns,
@@ -359,6 +350,10 @@ mod tests {
     fn affine_copies_restore_the_original_prices_across_a_chain() {
         let p = model(0.);
         let (reduced, mut copies) = Copies::reduce(&p, || false).unwrap();
+        // The two affine copies coincide. Their difference cancels
+        // and their sum contributes just one coefficient.
+        assert_eq!(reduced.constraints().row(0), (&[0][..], &[-2.][..]));
+        assert!(reduced.constraints().row(1).0.is_empty());
         let settings = Settings {
             tolerance: 1e-8,
             ..Settings::default()
