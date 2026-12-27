@@ -152,6 +152,36 @@ pub(super) enum Scaling {
 // Short rows rarely recover the setup and slice checks in price().
 const MIN_RUN: usize = 12;
 
+enum PricingRows {
+    Dense(Vec<f64>),
+    Sparse(Vec<(usize, usize)>),
+}
+
+impl PricingRows {
+    fn new(rows: &Csr<f64>) -> Self {
+        // A short, nearly full pricing matrix can update an entire
+        // slice per row. Limit the extra storage to 512 KiB.
+        let (m, n) = (rows.nrows(), rows.ncols());
+        let size = n.saturating_mul(m);
+
+        if n >= MIN_RUN && size <= 65_536 && rows.nnz() > size / 2 {
+            let mut dense = vec![0.; size];
+
+            for (i, dst) in dense.chunks_exact_mut(n).enumerate() {
+                let (indices, entries) = rows.row(i);
+
+                for (&j, &v) in indices.iter().zip(entries) {
+                    dst[j as usize] = v;
+                }
+            }
+
+            return Self::Dense(dense);
+        }
+
+        Self::Sparse(pricing_runs(rows))
+    }
+}
+
 // Row structure is fixed across all descendants. The longest span of
 // adjacent columns can update one slice, in the same order as CSR.
 fn pricing_runs(rows: &Csr<f64>) -> Vec<(usize, usize)> {
@@ -182,7 +212,7 @@ fn pricing_runs(rows: &Csr<f64>) -> Vec<(usize, usize)> {
 pub(super) struct Simplex {
     rows: Csr<f64>,
     columns: Csr<f64>,
-    runs: Vec<(usize, usize)>,
+    pricing_rows: PricingRows,
     factor: Box<Factor>,
     weights: Vec<f64>,
     scale: Vec<f64>,
@@ -788,7 +818,7 @@ impl Simplex {
         let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
         rows.scale(&row_scale, &scale[..n]);
         let mut simplex = Self {
-            runs: pricing_runs(&rows),
+            pricing_rows: PricingRows::new(&rows),
             columns: rows.transpose(),
             rows,
             factor: Box::default(),
@@ -1046,13 +1076,29 @@ impl Simplex {
     fn price(&self, prices: &mut [f64]) {
         let (structural, activity) = prices.split_at_mut(self.rows.ncols());
 
+        let runs = match &self.pricing_rows {
+            PricingRows::Sparse(runs) => runs.as_slice(),
+            PricingRows::Dense(entries) if activity.iter().all(|v| v.is_finite()) => {
+                for (&value, row) in activity.iter().zip(entries.chunks_exact(structural.len())) {
+                    if value != 0. {
+                        for (dst, &a) in structural.iter_mut().zip(row) {
+                            *dst += value * a;
+                        }
+                    }
+                }
+                return;
+            }
+            // An absent coefficient must never multiply an infinite price.
+            PricingRows::Dense(_) => &[],
+        };
+
         for (i, &value) in activity.iter().enumerate() {
             if value != 0.0 {
                 let (indices, entries) = self.rows.row(i);
 
                 let mut end = 0;
 
-                if let Some(&(start, len)) = self.runs.get(i)
+                if let Some(&(start, len)) = runs.get(i)
                     && len >= MIN_RUN
                 {
                     end = start + len;
@@ -2929,6 +2975,43 @@ mod tests {
     use crate::Bounds;
 
     #[test]
+    fn padded_pricing_matches_sparse_rows_including_missing_terms() {
+        let n = 29;
+        let m = 7;
+        let a = Csr::from_triplets(
+            m,
+            n,
+            (0..m).flat_map(|i| {
+                (0..n)
+                    .filter(move |&j| (j + i) % 4 != 0)
+                    .map(move |j| (i, j, (i + 2 * j + 1) as f64 / 7.))
+            }),
+        )
+        .unwrap();
+
+        let p = Problem::minimize(
+            vec![1.; n],
+            a,
+            Bounds::at_least(vec![0.; m]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let dense = Simplex::new(&p).unwrap();
+        let mut sparse = Simplex::new(&p).unwrap();
+        sparse.pricing_rows = PricingRows::Sparse(vec![]);
+        assert!(matches!(dense.pricing_rows, PricingRows::Dense(_)));
+
+        for first in [0., -1e-10, 3.25, f64::INFINITY] {
+            let mut prices = vec![0.25; n];
+            prices.extend([first, 0., -0.5, 1., 1e5, -0.1, 0.]);
+            let mut expected = prices.clone();
+            sparse.price(&mut expected);
+            dense.price(&mut prices);
+            assert_eq!(prices, expected);
+        }
+    }
+
+    #[test]
     fn expired_budget_stops_before_refining_a_retained_basis() {
         // 49 * (1 / 49) rounds just below 1. The basis is optimal at
         // ordinary tolerances, but a stricter check needs refinement.
@@ -3318,7 +3401,7 @@ mod tests {
         .unwrap();
         let mut reused = Simplex::unscaled(&p).unwrap();
         let mut fresh = Simplex::unscaled(&p).unwrap();
-        fresh.runs.clear();
+        fresh.pricing_rows = PricingRows::Sparse(vec![]);
 
         for (k, limit) in [1, 0, 1000, 2, 1000].into_iter().enumerate() {
             p.set_objective((0..n).map(|j| 1. + ((j + 3 * k) % 19) as f64).collect())
