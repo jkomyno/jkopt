@@ -138,6 +138,11 @@ Run the cells, then press **Play** or drag the slider to inspect a particular so
 
 Iterative solves run in `f32` or `f64`, keep the iterate in `f64`, and always check residuals in `f64` on the original problem. Asking for an unavailable device returns an error instead of falling back silently. See [docs/architecture.md](docs/architecture.md) for device crossover guidance and browser WebGPU builds.
 
+The two Swift files run standalone Metal benchmarks for
+[assignment auctions](benchmarks/speed.md#gpu-assignment) and
+[sparse feasibility checks](benchmarks/repair-locality.md#metal-screening-experiment).
+You can build and run jkopt, including its `wgpu` backend, without Swift.
+
 ## Solver benchmarks
 
 In the [354-model study](benchmarks/sampling.md), jkopt passed all 91 LPs,
