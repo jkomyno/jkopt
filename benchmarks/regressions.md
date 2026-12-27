@@ -1230,3 +1230,88 @@ mise exec -- uv run --no-project scripts/check_backlogs.py \
 Repeat the [fixed cap command](#repeating-a-fixed-cap) with
 `--names neos-4954672-berkel` for each layout. Add
 `--node-limit 1000000000 --seconds 1` to test the deadline.
+
+## Covering demand over several periods
+
+Each balance says that deliveries plus the ending backlog cover
+the new demand and the previous backlog. In an interval starting
+at `s`, let `D(i)` denote cumulative demand through period `i`.
+Replace a delivery in period `i` by `D(i) z` if switch `z` must
+be on to make the delivery. Keep just the last such charge to a
+shared switch. Sum these charges, the unreplaced deliveries and
+the final backlog. The sum must cover demand over the interval.
+
+To see why, take the last charged switch that is on. Its coefficient
+covers all demand through that period. From there to the end every
+replaced delivery is zero, so adding the remaining balances proves the
+claim. If none are on, add all the balances. This also covers partial
+shipments and customers served by several suppliers.
+
+Revision `8b036a9` tests one balance and each adjacent pair after
+generic rounding stalls. It keeps an idle delivery when using the
+switch would add a larger term. Active deliveries use their switches.
+A [pilot with four periods](results/repair/demand-long.tsv) and the smaller term on every delivery
+cut the median gap to 33.96% at 772 nodes, but took 76.93% longer.
+A single period saved LP iterations but made three of five fixed
+costs higher. The two-period version reduced the extra time to 19.27%
+with a median gap of 35.33%. We also dropped a switch elimination
+that lost 61 first-node points on the small schedules.
+
+On [`neos-4954672-berkel`](results/repair/demand-public.tsv) we used
+the [same five layouts](#unpriced-choices-and-paid-deliveries) and five
+alternating pairs per layout. The table compares both route pricing
+and the demand cuts with `570d4bc`. Entries are separate medians.
+
+| Limit | Earlier cost | New cost | Earlier bound | New bound | Earlier gap | New gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 772 nodes, 3 s | 3,326,404 | 3,085,978 | 1,715,857 | 1,978,596 | 48.37% | 35.33% |
+| 1 s | 3,517,619 | 3,004,124 | 1,697,859 | 1,970,022 | 51.83% | 33.56% |
+
+All 50 bounds and gaps improved. All 25 fixed costs and 24 of 25
+timed costs fell. In original order at one second the cost fell
+from 3,326,404 to 3,004,124 and the bound rose from 1,741,550 to
+1,995,824. The catalog gives 2,612,710. No call closed the gap.
+The largest point violation was 1.03e-10.
+
+A [second comparison](results/repair/demand-cuts.tsv) starts at
+`3fe6be6` to isolate the cuts. At 772 nodes 15 costs rose and ten
+fell. Median paired time rose 15.70%. Under the one-second limit
+23 costs fell and two rose. All 50 bounds and gaps improved. The
+original-order median cost at one second fell from 3,453,156 to
+3,004,124.
+
+The [small controls](results/repair/demand-schedules.tsv) compare
+`570d4bc` and `8b036a9`. Each period has one supplier, two shared
+suppliers or two mutually exclusive routes. Dynamic programming and
+HiGHS agreed on all 1,080 combinations of input and order. The first
+sample used three paired rounds. The other two used one each.
+
+| Seed range | Pairs per cap | Earlier proofs at 16 nodes | New proofs | Earlier nodes at 500 | New nodes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 862190–862213 | 648 | 597 | 612 | 4,560 | 4,110 |
+| 372804–372851 | 432 | 399 | 410 | 3,338 | 3,227 |
+| 750643–750690 | 432 | 409 | 407 | 3,080 | 2,951 |
+
+First-node costs and bounds agreed in all 1,512 pairs. Each build
+found 946 feasible points and hit the exact cost 445 times. At
+16 nodes, 55 bounds improved and ten weakened. Seven costs rose
+and seven fell. There were 33 new proofs and nine lost proofs.
+The final sample was added after selecting the cuts. It lost two
+proofs overall, even though its total bound shortfall fell from
+52.88 to 43.75. Both builds proved every case by 500 nodes. The
+cumulative node count fell from 10,978 to 10,288.
+
+Repeat the [public tests](#repeating-a-fixed-cap) with the model,
+orders and time limits above. To reproduce the first sample, run
+
+```sh
+for suite in single shared exclusive; do
+  mise exec -- uv run --no-project scripts/check_backlogs.py \
+    "$before" "$after" --suite "$suite" --seed 862190 --count 24 \
+    --rounds 3 --orders original reverse 744011 --nodes 1 16 500
+done
+```
+
+For the second and third samples, set `--count 48 --rounds 1` and
+use the first seed in each range. Replace `744011` with `834217`
+and `274531` respectively.
