@@ -458,7 +458,7 @@ fn trial(
     // a bounded expansion of homogeneous definitions may still fit.
     let stop = || expired(*used, false);
     let oversized = p.num_vars().saturating_add(p.num_rows()) > MAX_SYSTEM;
-    let mut copies = if oversized && let Some(scalar) = Copies::reduce(p, stop) {
+    let mut reduction = if oversized && let Some(scalar) = Copies::reduce(p, stop) {
         Some(scalar)
     } else {
         Copies::condense(p, stop)
@@ -470,11 +470,11 @@ fn trial(
 
     // Substitution can cancel every occurrence of a free column.
     // In that case the reduced model has no scaling for that variable.
-    let reduced = copies.as_ref().and_then(|c| Model::new(&c.problem));
+    let reduced = reduction.as_ref().and_then(|(q, _)| Model::new(q));
     let (mut model, matrix) = if let Some(system) = reduced {
         system
     } else {
-        copies = None;
+        reduction = None;
 
         if expired(*used, false) {
             return None;
@@ -483,14 +483,23 @@ fn trial(
         Model::new(p)?
     };
 
-    let q = copies.as_ref().map_or(p, |c| &c.problem);
-
     if expired(*used, false) {
         return None;
     }
 
+    let q = reduction.as_ref().map_or(p, |(q, _)| q);
     let n = q.num_vars();
     let offset = q.offset();
+    let cost: Vec<_> = q
+        .objective()
+        .iter()
+        .zip(&model.scales)
+        .map(|(c, d)| q.sense().sign() * c / d)
+        .collect();
+
+    // The Newton matrix now owns the scaled coefficients. Release
+    // the reduced model before allocating the symbolic factor.
+    let mut copies = reduction.map(|(_, copies)| copies);
     let m = model.axes.len();
     let linear = model.linear.clone();
     let cone_len = linear.end;
@@ -560,12 +569,6 @@ fn trial(
     let mut products = kkt::Products::default();
     let mut finishing = false;
     let mut progress = ProjectionProgress::default();
-    let cost: Vec<_> = q
-        .objective()
-        .iter()
-        .zip(&model.scales)
-        .map(|(c, d)| q.sense().sign() * c / d)
-        .collect();
 
     for iteration in 0..64 {
         let stop = |n| progress.exhausted(settings, start.elapsed(), n, finishing);

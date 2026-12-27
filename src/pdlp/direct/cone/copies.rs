@@ -14,7 +14,6 @@ struct Pivot {
 }
 
 pub(super) struct Copies {
-    pub(super) problem: Problem,
     pub(super) point: Point,
     mapping: Projection,
     transpose: Option<Csr<f64>>,
@@ -29,7 +28,7 @@ struct Projection {
 }
 
 impl Copies {
-    pub(super) fn reduce(p: &Problem, expired: impl Fn() -> bool) -> Option<Self> {
+    pub(super) fn reduce(p: &Problem, expired: impl Fn() -> bool) -> Option<(Problem, Self)> {
         let n = p.num_vars();
         let m = p.num_rows();
         let a = p.constraints();
@@ -172,7 +171,7 @@ impl Copies {
         vars: Bounds,
         bias: Option<&[f64]>,
         expired: impl Fn() -> bool,
-    ) -> Option<Self> {
+    ) -> Option<(Problem, Self)> {
         if expired() {
             return None;
         }
@@ -245,12 +244,15 @@ impl Copies {
             .with_offset(scale * p.offset())
             .ok()?;
 
-        Some(Self {
-            point: Point::zero(&problem),
+        let point = Point::zero(&problem);
+        Some((
             problem,
-            mapping,
-            transpose: None,
-        })
+            Self {
+                point,
+                mapping,
+                transpose: None,
+            },
+        ))
     }
 
     pub(super) fn recover(&mut self, p: &Problem, point: &mut Point) {
@@ -356,21 +358,14 @@ mod tests {
     #[test]
     fn affine_copies_restore_the_original_prices_across_a_chain() {
         let p = model(0.);
-        let mut copies = Copies::reduce(&p, || false).unwrap();
+        let (reduced, mut copies) = Copies::reduce(&p, || false).unwrap();
         let settings = Settings {
             tolerance: 1e-8,
             ..Settings::default()
         };
 
         let mut used = 0;
-        copies.point = solve(
-            &copies.problem,
-            &settings,
-            Instant::now(),
-            &mut used,
-            &mut None,
-        )
-        .unwrap();
+        copies.point = solve(&reduced, &settings, Instant::now(), &mut used, &mut None).unwrap();
 
         let mut point = Point::zero(&p);
         assert!(copies.transpose.is_none());
@@ -415,9 +410,9 @@ mod tests {
         .with_offset(2.)
         .unwrap();
         assert!(Copies::reduce(&p, || true).is_none());
-        let copies = Copies::reduce(&p, || false).unwrap();
-        assert_eq!(copies.problem.objective(), [-1.]);
-        assert_eq!(copies.problem.offset(), -2.);
+        let (reduced, _) = Copies::reduce(&p, || false).unwrap();
+        assert_eq!(reduced.objective(), [-1.]);
+        assert_eq!(reduced.offset(), -2.);
         let mut upper = vec![f64::INFINITY; 4];
         upper[1] = 1.;
         let bounds = Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap();

@@ -320,11 +320,15 @@ impl Copies {
     pub(in crate::pdlp::direct::cone) fn condense(
         p: &Problem,
         expired: impl Fn() -> bool,
-    ) -> Option<Self> {
+    ) -> Option<(Problem, Self)> {
         Self::condense_to(p, MAX_SYSTEM, expired)
     }
 
-    fn condense_to(p: &Problem, limit: usize, expired: impl Fn() -> bool) -> Option<Self> {
+    fn condense_to(
+        p: &Problem,
+        limit: usize,
+        expired: impl Fn() -> bool,
+    ) -> Option<(Problem, Self)> {
         let n = p.num_vars();
         let m = p.num_rows();
         let a = p.constraints();
@@ -550,16 +554,9 @@ mod tests {
     }
 
     fn solve_projection(p: &Problem, limit: usize, settings: &Settings) -> Point {
-        let mut copies = Copies::condense_to(p, limit, || false).unwrap();
+        let (reduced, mut copies) = Copies::condense_to(p, limit, || false).unwrap();
         let mut used = 0;
-        copies.point = solve(
-            &copies.problem,
-            settings,
-            Instant::now(),
-            &mut used,
-            &mut None,
-        )
-        .unwrap();
+        copies.point = solve(&reduced, settings, Instant::now(), &mut used, &mut None).unwrap();
 
         let mut point = Point::zero(p);
         copies.recover(p, &mut point);
