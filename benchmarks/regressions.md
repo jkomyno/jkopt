@@ -1125,3 +1125,51 @@ done
 Use the [fixed cap command](#repeating-a-fixed-cap) with
 `--names neos-3627168-kasai` for the first public comparison.
 For the second, specify `--node-limit 1000000000 --seconds 1`.
+
+## Cost bounds for flows and time differences
+
+After fixing the integer variables, some schedules have constraints
+on differences of start times. Some flow problems have the same
+structure after transposition. If each row or each column has at
+most one +1 and one −1, the continuous matrix is totally unimodular.
+Single-variable rows can go into the box. If the remaining limits
+are whole or half units, there is an optimal completion on that grid
+whenever the optimum is finite. An unpriced intermediate event is
+allowed. This argument rounds the global bound and leaves pricing
+and branching inside the tree unchanged.
+
+The [enumerated schedules](results/repair/lag-costs.tsv) compare
+`c30398e` with `570d4bc`. After one node, 279 of 432 bounds improved
+and 153 tied. The total shortfall from the exact costs fell from
+1,153.29 to 1,048.50. Both builds returned 69 points and 60 proofs.
+With a limit of 500 nodes each proved all 432 optima in 1,743 nodes.
+
+In the [public comparison](results/repair/lag-public.tsv), both axes
+used original order, reverse or seed 435216. At fixed node counts
+all 45 costs matched and 30 bounds improved. These are medians
+over five pairs in the original order.
+
+| Model | Nodes | Cost | Earlier bound | New bound |
+| --- | ---: | ---: | ---: | ---: |
+| `csched007` | 920 | 407 | 290.2731 | 291 |
+| `csched008` | 1,401 | 173 | 171 | 171 |
+| `csched010` | 950 | 491 | 355.5237 | 356 |
+
+At one second, 30 bounds improved and 15 tied. One cost fell, two
+rose and 42 matched. The reversed `csched007` median cost rose from
+398 to 399. Gaps narrowed in 28 pairs, widened in two and tied in
+15. Every call reached its limit. The largest point violation across
+the 90 pairs was 5.26e-13.
+
+```sh
+for suite in lags half-lags
+do
+  mise exec -- uv run --no-project scripts/check_grouped_costs.py \
+    "$before" "$after" --suite "$suite" --seed 717801 --count 24 \
+    --rounds 3 --orders original reverse 736251 --nodes 1 500
+done
+```
+
+Use the [fixed cap command](#repeating-a-fixed-cap) with
+`--names csched007 csched008 csched010` and each order above.
+Add `--node-limit 1000000000 --seconds 1` for the timed runs.
