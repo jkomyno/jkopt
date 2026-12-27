@@ -441,7 +441,8 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
     }
 
     let mut step = 0;
-    let mut mixed = false;
+    const MAX: f64 = (1_u64 << 51) as f64;
+    let mut units = BTreeMap::new();
 
     for (j, &price) in p.objective().iter().enumerate() {
         let c = price * scale;
@@ -449,22 +450,20 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
         if c == 0. {
             continue;
         }
-        if c.fract() != 0. || c.abs() > (1_u64 << 51) as f64 {
+        if c.fract() != 0. || c.abs() > MAX {
             return None;
         }
 
-        if !discrete[j] {
-            if !integral(p.var_bounds(), j) {
-                return None;
-            }
-
-            mixed = true;
+        if discrete[j] {
+            step = gcd(step, c.abs() as i64);
+        } else if integral(p.var_bounds(), j) {
+            units.insert(j, 1);
+        } else {
+            return None;
         }
-
-        step = gcd(step, c.abs() as i64);
     }
 
-    if mixed {
+    if !units.is_empty() {
         for i in 0..p.num_rows() {
             if i % 128 == 0 && expired() {
                 return None;
@@ -484,6 +483,30 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
             {
                 return None;
             }
+
+            // In an equality, the total is a multiple of the gcd of
+            // the right side and the integer terms. One such row is
+            // enough, even when other rows also constrain this total.
+            let rhs = p.row_bounds().lower()[i];
+            if rhs == p.row_bounds().upper()[i]
+                && rhs.abs() <= MAX
+                && values.iter().all(|v| v.abs() <= MAX)
+            {
+                let unit = values[..k]
+                    .iter()
+                    .chain(&values[k + 1..])
+                    .fold(rhs.abs() as i64, |g, v| gcd(g, v.abs() as i64));
+
+                let j = cols[k] as usize;
+                if unit as f64 * p.objective()[j].abs() <= MAX {
+                    let current = units.get_mut(&j)?;
+                    *current = unit.max(*current);
+                }
+            }
+        }
+
+        for (j, unit) in units {
+            step = gcd(step, unit * p.objective()[j].abs() as i64);
         }
     }
 
@@ -721,6 +744,28 @@ impl Cuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn priced_totals_share_the_discrete_cost_grid() {
+        let grid = |rhs: f64, upper: f64, rate: f64, fixed: f64| {
+            let p = Problem::minimize(
+                vec![fixed, 0., rate],
+                Csr::from_triplets(1, 3, [(0, 0, 10.), (0, 1, -15.), (0, 2, -1.)]).unwrap(),
+                Bounds::new(vec![rhs], vec![upper]).unwrap(),
+                Bounds::new(vec![0., 0., -100.], vec![2., 2., 100.]).unwrap(),
+            )
+            .unwrap();
+
+            objective_step(&p, &[true, true, false], &|| false)
+        };
+
+        assert_eq!(grid(-5., -5., -2., 0.), Some(10.));
+        assert_eq!(grid(0., 0., 2., 15.), Some(5.));
+        assert_eq!(grid(1., 1., 2., 0.), Some(2.));
+        assert_eq!(grid(-5., 5., 2., 0.), Some(2.));
+        assert_eq!(grid(0., 0., 2_f64.powi(51), 0.), Some(2_f64.powi(51)));
+        assert_eq!(grid(0.5, 0.5, 2., 0.), None);
+    }
 
     #[test]
     fn bounded_remainders_preserve_signed_integer_slices() {

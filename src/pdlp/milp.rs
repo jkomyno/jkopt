@@ -2235,6 +2235,13 @@ fn search(
         && integer_columns.len() == original.num_vars()
         && lo.iter().zip(&hi).any(|(l, h)| h - l > 1.);
 
+    // When all charges come from continuous totals, the LP can
+    // underprice every integer completion. Round at each level.
+    let completion = cuts.objective_step.is_some()
+        && integer_columns
+            .iter()
+            .all(|&j| problem.objective()[j] == 0.);
+
     let mut brancher =
         branching::Brancher::new(if learn { problem.num_vars() } else { 0 }, threads)?;
 
@@ -2486,11 +2493,12 @@ fn search(
             retried = false;
             let node = solver.problem();
 
-            // The extra outward-rounded pass pays for itself at the root
-            // or when the next objective multiple could close a child.
-            // The LP estimate only selects the check, never the bound.
+            // Otherwise retain fractional bounds for ordering siblings.
+            // The LP estimate only selects a rounding opportunity. The
+            // independent box minimum supplies the bound.
             let step = cuts.objective_step.filter(|&step| {
-                result.nodes == 1
+                completion
+                    || result.nodes == 1
                     || (learn && path.iter().all(|branch| branch.sibling.is_none()))
                     || (best.is_finite() && best - sign * lp.objective <= step)
             });

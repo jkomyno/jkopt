@@ -2021,6 +2021,31 @@ fn interrupted_root_certifies_only_the_rows_already_priced() {
 }
 
 #[test]
+fn continuous_invoice_preserves_the_order_size_multiple() {
+    // At most 2.5 lots fit. The total is a continuous variable, but
+    // each whole lot adds exactly five to the invoice.
+    for (sign, build) in [
+        (1., Problem::maximize as fn(_, _, _, _) -> _),
+        (-1., Problem::minimize),
+    ] {
+        let p = build(
+            vec![0., 0., sign],
+            Csr::from_triplets(2, 3, [(0, 0, 5.), (0, 2, -1.), (1, 0, 2.), (1, 1, 1.)]).unwrap(),
+            Bounds::new(vec![0., f64::NEG_INFINITY], vec![0., 5.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![4., 1., 20.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-0.25)
+        .unwrap();
+
+        let answer =
+            solve_milp_with_hint(&p, &[0], Settings::default(), 1, Some(&[2., 0., 10.])).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal, "{answer:?}");
+        assert_eq!(answer.best_bound, Some(10. * sign - 0.25));
+    }
+}
+
+#[test]
 fn objective_cut_uses_cost_gcd_and_excludes_the_offset() {
     // A continuous slack prevents row rounding. The LP maximizes at
     // x=2.25, but the objective before the offset must be a multiple of 6.
