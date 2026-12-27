@@ -217,3 +217,72 @@ For an independent check, we enumerated 48 small mixed models. All
 one-node points attained their known minima, 16 with a matching
 bound. Every model closed within 2,500 nodes. The total stayed at
 547 nodes over the 48 full solves in all five rounds.
+
+## Cone solver memory
+
+The [memory trials](results/repair/cone-steps.tsv) pair five inputs
+in alternating order for five rounds. Each comparison has 25 pairs.
+These are process peaks in decimal MB from `/usr/bin/time -l`,
+including parsing. They include the input text throughout each solve.
+The earlier [half-second comparison](hillclimb.md#final-half-second-cone-comparison)
+found a peak of 578.4 MB across 41 models, up from 497.2 MB.
+
+On the five inputs here, automatic selection at half a second used
+**601.6 MB before and 540.5 MB after** the storage changes. These
+are the `storage-auto` rows for `e0a0a96` and `c3cd1a8`. The median
+difference across pairs was −54.33 MB. Both builds reported five
+optima on the shear wall and timed out on the other 20 calls.
+This comparison uses solver-reported errors to screen changes.
+It does not establish feasibility of the timed-out points.
+
+| Model | Median peak before | Median peak after |
+| --- | ---: | ---: |
+| `db-plate-yield-line-fox` | 601.5 MB | 540.4 MB |
+| `joint_FC_7` | 590.5 MB | 536.2 MB |
+| `db-plate-yield-line` | 488.3 MB | 433.3 MB |
+| `qssp180` | 397.8 MB | 372.2 MB |
+| `db-shear-wall` | 56.1 MB | 54.0 MB |
+
+### Separating setup from solver progress
+
+A faster setup can leave time for another step, increasing peak
+memory when that step allocates a workspace. To measure that effect
+we also capped PDHG at zero or 32 steps on the same inputs.
+The zero-step run used a one-microsecond solve limit after setup.
+The 32-step run used a five-second ceiling. Every call reached its
+intended step count. The time column is the median paired change in
+setup plus solve time. Each row uses its own baseline.
+
+| Change | Check | Median paired peak change | Median paired time change |
+| --- | --- | ---: | ---: |
+| Move scaled matrices into the CPU engine, `aa4da0b` | Setup | −16.20 MB | −0.30% |
+| Defer transpose until point recovery, `6dd5f53` | Automatic, 0.5 s | −3.44 MB | +0.04% |
+| Release the projected model before factorization, `dbd5fd0` | Automatic, 0.5 s | −1.93 MB | +0.06% |
+| Share cone offsets across sessions, `a73ea7f` | 32 steps | −4.21 MB | +0.97% |
+| Share model vectors, `929eb6b` | 32 steps | −16.02 MB | −0.73% |
+| Use one restart layout for three CPU engines, `b5bb706` | 32 steps | −0.38 MB | −0.87% |
+| Reuse row activities for scaled cone offsets, `c3cd1a8` | 32 steps | −4.11 MB | −0.04% |
+
+We also compared [50 full exports](results/repair/cone-exports.tsv)
+across the last five revisions in the table. All five exported the
+same primal and dual vectors after 32 steps for each combination
+of model and precision. Each digest covers the `--point` file after
+its timing line. These checks cover both `f32` and `f64` iterations.
+The timing data above use `f64`.
+
+Removing the transpose entirely saved 7.47 MB at the median of
+the 32-step pairs. Instruction counts rose on all five inputs.
+Applying the same idea in power iteration added instructions during
+setup and gave little memory back. Both experiments were discarded.
+Several timed runs overlapped with unrelated CPU work. The
+`scatterstep-auto` pair, for example, passed the shear wall only
+twice per build. All these observations remain in the table.
+
+Build each `cblib` release harness with `--features direct,threads`.
+For the fixed-work trials we set `Settings::iteration_limit` to 32
+in an otherwise identical harness. Pass each serialized input from
+`scripts/compare_cblib.py` to the harness with `--method pdhg`,
+`--time-limit 5`, `--tolerance 1e-6`, `--device cpu` and
+`--precision f64`. Repeat with `--point` and both precisions for
+the export checks. Use `--method auto --time-limit .5` with the
+original iteration limit to repeat the five-model timed comparison.
