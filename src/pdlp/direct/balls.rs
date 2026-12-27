@@ -460,6 +460,39 @@ impl System {
             point.y[i] = (y[k] + d[k]) * self.balance_scale[k];
         }
     }
+
+    // The balance equations are homogeneous and contain no fixed heads.
+    // Scaling the load, free columns and tails together preserves them.
+    // Stop at the first tight ball or the estimated dual objective.
+    fn expand_load(&self, x: &mut [f64], limit: f64) {
+        if !limit.is_finite() || limit <= 1. {
+            return;
+        }
+        let mut largest = 0_f64;
+        for b in &self.balls {
+            let mut norm = 0.;
+            for &j in &b.tail {
+                if j == usize::MAX {
+                    break;
+                }
+                norm += (x[j] / b.radius).powi(2);
+            }
+            if norm >= 1. {
+                return;
+            }
+            largest = largest.max(norm);
+        }
+
+        let factor = limit.min((1. - 4. * f64::EPSILON) / largest.sqrt());
+        if factor > 1. && x.iter().all(|v| v.abs() <= f64::MAX / factor) {
+            for v in x.iter_mut() {
+                *v *= factor;
+            }
+            for b in &self.balls {
+                x[b.head] = b.radius;
+            }
+        }
+    }
 }
 
 // For r = sqrt(µ² + sᵀs), the gradient of r - µ log(µ+r) is
@@ -893,6 +926,9 @@ pub(in crate::pdlp) fn solve(
             || (step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale)
         {
             sys.recover(&y, &d, gamma, mu, &mut point);
+            if checkpoint && !finishing && gamma > 0. {
+                sys.expand_load(&mut point.x, price / gamma);
+            }
             let result = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
             if result.worst() <= settings.tolerance && !settings.expired(start) {
@@ -999,20 +1035,49 @@ mod tests {
 
     #[test]
     fn retained_trial_reports_original_model_errors() {
-        let p = disk(false);
+        let p = two_disks();
         let settings = Settings {
             tolerance: 1e-10,
+            iteration_limit: 2,
             time_limit: Some(std::time::Duration::from_secs(30)),
             ..Settings::default()
         };
 
         let mut partial = None;
         let start = Instant::now() - std::time::Duration::from_secs(11);
-        let _ = solve(&p, &settings, start, &mut 0, &mut partial);
+        assert!(solve(&p, &settings, start, &mut 0, &mut partial).is_none());
         let (point, check) = partial.unwrap();
         let actual = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        assert!(actual.worst() > settings.tolerance);
         assert_eq!(actual.worst(), check.worst());
         assert_eq!(actual.primal_objective, check.primal_objective);
+
+        // A single disk can reach its optimum on the same first trial.
+        let p = disk(false);
+        let (point, check) = solve(&p, &settings, start, &mut 0, &mut None).unwrap();
+        let actual = kkt::evaluate(&p, &point.x, &point.y, &mut kkt::Products::default());
+        assert_eq!(check.worst(), actual.worst());
+        assert!(actual.worst() <= settings.tolerance);
+        assert!((point.x[3] - 5.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn a_partial_load_can_grow_while_the_fixed_radius_and_balances_stay_put() {
+        let p = disk(true);
+        let sys = System::read(&p, || false).unwrap();
+        let mut x = [1., 0.3, 0.4, 2.5, 0.9];
+        sys.expand_load(&mut x, 1.5);
+        assert_eq!(x[3], 3.75);
+        sys.expand_load(&mut x, 2.);
+        assert_eq!(x[0], 1.);
+        assert!(x[1].hypot(x[2]) <= 1.);
+        assert!((x[3] - 5.).abs() < 1e-13);
+        for i in [4, 5] {
+            assert!(p.constraints().row_dot(i, &x).abs() < 1e-14);
+        }
+        let previous = x;
+        sys.expand_load(&mut x, 0.75);
+        assert_eq!(x, previous);
     }
 
     #[test]
@@ -1092,10 +1157,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn separate_radii_scale_both_tails_and_prices() {
+    fn two_disks() -> Problem {
         // Maximize the sum of the first coordinates of two disks.
-        let mut p = Problem::maximize(
+        Problem::maximize(
             vec![0., 0., 0., 0., 0., 0., 1.],
             Csr::from_triplets(
                 9,
@@ -1127,8 +1191,12 @@ mod tests {
             SecondOrderCone::new(0, vec![0.; 3]).unwrap(),
             SecondOrderCone::new(3, vec![0.; 3]).unwrap(),
         ])
-        .unwrap();
+        .unwrap()
+    }
 
+    #[test]
+    fn separate_radii_scale_both_tails_and_prices() {
+        let mut p = two_disks();
         let settings = Settings {
             tolerance: 1e-9,
             ..Settings::default()
