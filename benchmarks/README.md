@@ -31,6 +31,13 @@ across different input orders.
 
 From the repository root, run `mise trust` once in a fresh clone.
 
+To recount strict passes on the three saved panels, run
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/climb --fail-on-loss`.
+The report pairs the original input order by model and round. It checks
+for missing or duplicate trials and exits with status 1 if the new
+build fails any trial that the baseline passed. The underlying
+runners check solutions. This command reads their recorded decisions.
+
 | Goal | Command |
 | --- | --- |
 | [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |
