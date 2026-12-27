@@ -999,6 +999,18 @@ impl MilpSolution {
         }
     }
 
+    // Keep the method, any earlier incumbent time and the work spent
+    // proving optimality before entering the main tree.
+    fn presolved(mut self, point: Incumbent, elapsed: Duration) -> Self {
+        self.status = MilpStatus::Optimal;
+        self.best_bound = Some(point.objective);
+        self.gap = Some(0.);
+        self.incumbent = Some(point);
+        self.first_incumbent_time.get_or_insert(elapsed);
+        self.solve_time = elapsed;
+        self
+    }
+
     fn presolve_timeout(mut self, sign: f64, bound: f64, elapsed: Duration) -> Self {
         self.status = MilpStatus::TimeLimit;
         self.solve_time = elapsed;
@@ -1205,13 +1217,7 @@ fn search(
         && let Some(point) = indicator::trial(p, integer_columns, gates, expired)
         && point.violation == 0.
     {
-        result.status = Optimal;
-        result.best_bound = Some(point.objective);
-        result.gap = Some(0.);
-        result.incumbent = Some(point);
-        result.solve_time = start.elapsed();
-        result.first_incumbent_time = Some(result.solve_time);
-        return Ok(result);
+        return Ok(result.presolved(point, start.elapsed()));
     }
 
     let ordered = if original_search && indicators.is_none() {
@@ -1258,13 +1264,7 @@ fn search(
                 point
             })
     {
-        result.status = Optimal;
-        result.best_bound = Some(point.objective);
-        result.gap = Some(0.);
-        result.incumbent = Some(point);
-        result.solve_time = start.elapsed();
-        result.first_incumbent_time = Some(result.solve_time);
-        return Ok(result);
+        return Ok(result.presolved(point, start.elapsed()));
     }
 
     // Path covers are necessary conditions. Report a projected optimum
@@ -1280,13 +1280,7 @@ fn search(
         };
 
         if let Some(point) = projection.small_solution(expired).and_then(lift) {
-            result.status = Optimal;
-            result.best_bound = Some(point.objective);
-            result.gap = Some(0.);
-            result.incumbent = Some(point);
-            result.solve_time = start.elapsed();
-            result.first_incumbent_time = Some(result.solve_time);
-            return Ok(result);
+            return Ok(result.presolved(point, start.elapsed()));
         }
 
         let ids = (0..integer_columns.len()).collect::<Vec<_>>();
@@ -1388,14 +1382,8 @@ fn search(
                 .map(|point| (MilpMethod::Presolve, point))
         })
     {
-        result.first_incumbent_time = Some(start.elapsed());
         result.method = method;
-        result.best_bound = Some(point.objective);
-        result.gap = Some(0.);
-        result.incumbent = Some(point);
-        result.status = MilpStatus::Optimal;
-        result.solve_time = start.elapsed();
-        return Ok(result);
+        return Ok(result.presolved(point, start.elapsed()));
     }
 
     let mut first = None;
@@ -1407,16 +1395,13 @@ fn search(
         result.first_incumbent_time = first;
 
         if complete {
-            result.status = Optimal;
-            result.best_bound = Some(point.objective);
-            result.gap = Some(0.);
-        } else {
-            // All accepted placement and interaction costs are nonnegative.
-            result.best_bound = Some(problem.offset());
-            result.gap = Some((point.objective - problem.offset()) / point.objective.abs().max(1.));
-            result.status = TimeLimit;
+            return Ok(result.presolved(point, start.elapsed()));
         }
 
+        // All accepted placement and interaction costs are nonnegative.
+        result.best_bound = Some(problem.offset());
+        result.gap = Some((point.objective - problem.offset()) / point.objective.abs().max(1.));
+        result.status = TimeLimit;
         result.incumbent = Some(point);
         result.solve_time = start.elapsed();
         return Ok(result);
@@ -1649,12 +1634,7 @@ fn search(
         result.first_incumbent_time = first;
 
         if proven {
-            result.status = Optimal;
-            result.best_bound = Some(point.objective);
-            result.gap = Some(0.);
-            result.incumbent = Some(point);
-            result.solve_time = start.elapsed();
-            return Ok(result);
+            return Ok(result.presolved(point, start.elapsed()));
         }
         result.incumbent = Some(point);
     }
@@ -1698,14 +1678,11 @@ fn search(
                 tolerance,
             );
 
-            if let Some(point) = &result.incumbent {
-                result.status = Optimal;
-                result.first_incumbent_time = Some(start.elapsed());
-                result.best_bound = Some(point.objective);
-                result.gap = Some(0.);
-            } else {
-                result.status = NumericalError;
+            if let Some(point) = result.incumbent.take() {
+                return Ok(result.presolved(point, start.elapsed()));
             }
+
+            result.status = NumericalError;
             result.solve_time = start.elapsed();
             return Ok(result);
         }
