@@ -852,8 +852,33 @@ impl Fleet {
         work: &mut Work<'_>,
         proposal: &mut Vec<u64>,
     ) -> Option<f64> {
-        self.capacity_graph(prices, startup_price, target, work, PROJECTED)?
-            .solve(target, work, Pass::Projected(proposal))
+        // A wide cover may exhaust its queue before reaching a leaf.
+        // Leave most nodes for the full search. If there is no proposal,
+        // try half the full set of peaks and keep both valid bounds.
+        let mut lower = None::<f64>;
+
+        for count in [PROJECTED, PEAKS / 2] {
+            let Some(graph) = self.capacity_graph(prices, startup_price, target, work, count)
+            else {
+                break;
+            };
+            let mut trial = Work {
+                limit: work.nodes + (work.limit - work.nodes).div_ceil(3),
+                ..*work
+            };
+
+            let result = graph.solve(target, &mut trial, Pass::Projected(proposal));
+            work.nodes = trial.nodes;
+
+            if let Some(bound) = result {
+                lower = Some(lower.map_or(bound, |b| b.max(bound)));
+                if bound >= target || !proposal.is_empty() {
+                    break;
+                }
+            }
+        }
+
+        lower
     }
 
     fn capacity_graph(
@@ -1963,5 +1988,50 @@ mod tests {
             assert!(lower <= a + b, "{x:?} + {y:?}, {lower} > {}", a + b);
         }
         assert!(work.nodes > 0);
+    }
+
+    #[test]
+    fn smaller_projection_finds_a_candidate_and_keeps_the_stronger_bound() {
+        let fleet = Fleet {
+            units: (0..3)
+                .map(|_| {
+                    let mut unit = generator(7, false, 0);
+                    unit.fixed = 30.;
+                    unit
+                })
+                .collect(),
+            demand: vec![1.; 7],
+        };
+        let prices = [5.5, 6., 7., 8., 7., 6., 5.25];
+        let mut work = Work {
+            nodes: 0,
+            limit: 31,
+            stop: &|| false,
+        };
+        let mut proposal = Vec::new();
+
+        // The seven-hour search would need 32 nodes. Its first 11
+        // give a stronger bound than the five-hour search (150.25).
+        // The latter needs seven more nodes to propose a single run.
+        let lower = fleet
+            .capacity_bound(&prices, 10., 750., &mut work, &mut proposal)
+            .unwrap();
+
+        assert!((lower - 160.824579124579).abs() < 1e-9);
+        assert_eq!((work.nodes, work.limit), (18, 31));
+        proposal.sort_unstable();
+        assert_eq!(proposal, [0, 0, 0b11111]);
+        // A projected solution need not cover the omitted hours.
+        assert!(!fleet.covers_loads(&proposal));
+
+        work.limit = work.nodes;
+        proposal.clear();
+        assert!(
+            fleet
+                .capacity_bound(&prices, 10., 750., &mut work, &mut proposal)
+                .is_none()
+        );
+        assert!(proposal.is_empty());
+        assert_eq!(work.nodes, 18);
     }
 }
