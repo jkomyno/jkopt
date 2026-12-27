@@ -948,3 +948,54 @@ shuffled with seeds 435511, 470194 and 470195. Use the
 [fixed-cap command](#repeating-a-fixed-cap) with `--names ran14x18-disj-8`,
 the listed seconds and `--node-limit` of 1, 1000000000, 1000000000
 and 1292 respectively. Supply `--order` for each permutation.
+
+## Cost bounds for disjoint groups
+
+Once the integer variables are fixed, each priced continuous variable
+may have its own interval and belong to at most one signed sum. Every
+continuous coefficient must be +1 or −1. With integral endpoints, a
+finite minimum has a completion on whole units. Two fractional terms
+in a sum can move together while preserving it, choosing a direction
+that does not increase cost. When one fractional term remains it can
+move to an endpoint of its box or of the sum. The same argument works
+after doubling half-unit endpoints. Overlapping sums, unpriced
+continuous terms in a priced row and other denominators disable the
+rule.
+
+`fc64ab3` uses the resulting cost spacing to round the global bound
+conservatively. The [first trial](results/repair/grouped-public.tsv)
+also rounded the LP bounds used for ordering siblings. At 7,527 nodes
+on `graphdraw-domain`, this weakened three of five bounds. Reversing
+both axes raised the cost from 29,820 to 30,183. Keeping fractional
+bounds for ordering preserved the original cost on all five
+layouts at that cap.
+
+The final `gridcost` comparison against `54fbc6d` used five pairs in
+each of the original, reversed and three shuffled orders (485723,
+101213 and 817263). All 100 costs matched. The first node gave the
+same bound in 25 pairs. Both 3,763 and 7,527 nodes gave stronger
+bounds in all 25 pairs each. At one second, 22 bounds improved and
+three weakened. Each layout's median improved. In original order it
+rose from 12,786.93 to 12,787.50. All calls still hit their limits.
+
+The [enumerated models](results/repair/grouped-costs.tsv) use six
+binary switches and three independent pairs of quantities. Each pair
+has a sum or difference constraint. HiGHS independently matched all
+144 combinations of model and order in the final series.
+
+```sh
+for suite in whole half
+do
+  mise exec -- uv run --no-project scripts/check_grouped_costs.py \
+    "$before" "$after" --suite "$suite" --seed 291642 --count 24 \
+    --rounds 3 --orders original reverse 103891 --nodes 1 500
+done
+```
+
+At one node, 225 bounds improved and 207 tied. The sum of differences
+between the enumerated optima and lower bounds fell from 734.753 to
+657. Both builds proved 96 of 432 results. At 500 nodes each proved
+432 of 432, spending 1,254 nodes in total. The `outer-cases` and
+`near` trials used seeds 174010–174033, one pair and shuffle seed
+321053. Both improved 51 bounds in 144 one-node comparisons. Adding
+a rounding check near the incumbent saved no nodes, so we omitted it.
