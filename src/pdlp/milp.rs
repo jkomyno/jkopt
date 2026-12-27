@@ -361,50 +361,51 @@ fn candidate_on_rows(
     }
 
     let vars = problem.var_bounds();
-    // Outside its bounds a column can satisfy a row only through the
-    // violation, which a large coefficient multiplies. As in the KKT
-    // measure, check the rows at the projection onto the bounds too.
-    let projected: Option<Vec<f64>> = x
-        .iter()
-        .zip(vars.lower().iter().zip(vars.upper()))
-        .any(|(v, (l, u))| v < l || v > u)
-        .then(|| {
-            x.iter()
-                .zip(vars.lower().iter().zip(vars.upper()))
-                .map(|(v, (&l, &u))| v.clamp(l, u))
-                .collect()
-        });
-
     let mut violation = 0.0_f64;
-    let mut check = |distance: f64, scale: f64| {
-        violation = violation.max(distance);
-        distance <= tolerance * scale
-    };
 
-    if !x
-        .iter()
-        .enumerate()
-        .all(|(j, &v)| check((v - v.clamp(vars.lower()[j], vars.upper()[j])).abs(), 1.0))
-        || ![Some(&x), projected.as_ref()]
-            .into_iter()
-            .flatten()
-            .all(|point| {
-                (0..problem.num_rows()).all(|i| {
-                    check(
-                        row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]),
-                        problem
-                            .constraints()
-                            .row(i)
-                            .1
-                            .iter()
-                            .fold(0.0_f64, |m, a| m.max(a.abs()))
-                            .min(1.0),
-                    )
-                })
-            })
-    {
-        return None;
+    for (j, &v) in x.iter().enumerate() {
+        let distance = (v - v.clamp(vars.lower()[j], vars.upper()[j])).abs();
+
+        if !distance.is_finite() || distance > tolerance {
+            return None;
+        }
+        violation = violation.max(distance);
     }
+
+    // A small box violation can satisfy a row with a large coefficient.
+    // In that case also check the projection onto the box.
+    let projected: Option<Vec<_>> = (violation > 0.).then(|| {
+        x.iter()
+            .zip(vars.lower().iter().zip(vars.upper()))
+            .map(|(v, (&l, &u))| v.clamp(l, u))
+            .collect()
+    });
+
+    for point in std::iter::once(&x).chain(&projected) {
+        for i in 0..problem.num_rows() {
+            let distance = row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]);
+
+            if distance == 0. {
+                continue;
+            }
+
+            // Scaling can only tighten the tolerance. Only a small,
+            // nonzero residual needs a second pass over the coefficients.
+            if !distance.is_finite() || distance > tolerance {
+                return None;
+            }
+
+            let (_, values) = problem.constraints().row(i);
+            let scale = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+
+            if distance > tolerance * scale {
+                return None;
+            }
+
+            violation = violation.max(distance);
+        }
+    }
+
     let objective = point_objective(problem, &x);
     objective.is_finite().then_some(Incumbent {
         x,
@@ -3346,6 +3347,28 @@ mod tests {
             assert!(candidate(&p, vec![1., sign * 2e-8], &[0], 1e-8).is_none());
             let point = candidate(&p, vec![1., sign * 5e-9], &[0], 1e-8).unwrap();
             assert_eq!(point.violation, 5e-9);
+        }
+    }
+
+    #[test]
+    fn small_row_coefficients_tighten_only_the_row_tolerance() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 0.125)]).unwrap(),
+            Bounds::at_most(vec![0.]).unwrap(),
+            Bounds::new(vec![0.], vec![1.]).unwrap(),
+        )
+        .unwrap();
+
+        // The unscaled residual is below tolerance in both cases.
+        assert!(candidate(&p, vec![2e-8], &[], 1e-8).is_none());
+        let point = candidate(&p, vec![8e-9], &[], 1e-8).unwrap();
+        assert_eq!(point.violation, 1e-9);
+        let point = candidate(&p, vec![-8e-9], &[], 1e-8).unwrap();
+        assert_eq!(point.violation, 8e-9);
+
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(candidate(&p, vec![v], &[], 1e-8).is_none());
         }
     }
 
