@@ -646,6 +646,14 @@ impl Problem {
     /// Returns [`ProblemError::DimensionMismatch`] when `vars` does not have
     /// one entry per variable. The problem is unchanged on error.
     pub fn set_var_bounds(&mut self, vars: Bounds) -> Result<(), ProblemError> {
+        self.replace_var_bounds(vars).map(drop)
+    }
+
+    /// Return the old storage for the next LP when no other session uses it.
+    pub(crate) fn replace_var_bounds(
+        &mut self,
+        vars: Bounds,
+    ) -> Result<(Vec<f64>, Vec<f64>), ProblemError> {
         if vars.len() != self.num_vars() {
             return Err(ProblemError::DimensionMismatch {
                 what: "variable bounds",
@@ -656,11 +664,12 @@ impl Problem {
         // The first update detaches a session from its source. Tree
         // nodes can then replace the bounds in the same allocation.
         if let Some(current) = Arc::get_mut(&mut self.vars) {
-            *current = vars;
+            let Bounds { lower, upper } = std::mem::replace(current, vars);
+            Ok((lower, upper))
         } else {
             self.vars = Arc::new(vars);
+            Ok((Vec::new(), Vec::new()))
         }
-        Ok(())
     }
 
     /// Evaluates `½xᵀQx + cᵀx + c₀`.
@@ -758,8 +767,17 @@ mod tests {
         assert_eq!(p.objective().as_ptr(), branch.objective().as_ptr());
         assert!(std::ptr::eq(p.row_bounds(), branch.row_bounds()));
         assert!(std::ptr::eq(p.var_bounds(), branch.var_bounds()));
-        branch.set_var_bounds(Bounds::free(2)).unwrap();
+        let (lo, hi) = branch.replace_var_bounds(Bounds::free(2)).unwrap();
+        assert!(lo.is_empty() && hi.is_empty());
         assert!(std::ptr::eq(p.row_bounds(), branch.row_bounds()));
+        let detached = std::ptr::from_ref(branch.var_bounds());
+        let storage = branch.var_bounds().lower().as_ptr();
+        let (lo, hi) = branch.replace_var_bounds(Bounds::nonnegative(2)).unwrap();
+        assert_eq!(storage, lo.as_ptr());
+        assert_eq!(lo, [f64::NEG_INFINITY; 2]);
+        assert_eq!(hi, [f64::INFINITY; 2]);
+        assert_eq!(std::ptr::from_ref(branch.var_bounds()), detached);
+        branch.set_var_bounds(Bounds::free(2)).unwrap();
         branch
             .set_row_bounds(Bounds::equal_to(vec![3.]).unwrap())
             .unwrap();

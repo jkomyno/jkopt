@@ -2285,6 +2285,7 @@ fn search(
     let watched = settings.control.is_some();
     let observer = settings.control.as_ref().filter(|_| main_tree);
     let mut at_root = true;
+    let (mut lower, mut upper) = (Vec::new(), Vec::new());
     let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
     // Give the tree time to close easy schedules. On short deadlines
@@ -2328,7 +2329,8 @@ fn search(
 
             // Propagate only on the LP copy. A parked sibling must
             // never inherit a fixing justified by this path.
-            let (mut lower, mut upper) = (lo.clone(), hi.clone());
+            lower.clone_from(&lo);
+            upper.clone_from(&hi);
 
             if !path.is_empty()
                 && (conflicts
@@ -2411,8 +2413,11 @@ fn search(
             } else {
                 (vars, None)
             };
-            solver
-                .set_var_bounds(vars)
+            // All node relaxations use simplex. Refill the previous LP
+            // vectors on the next branch, leaving this LP intact.
+            (lower, upper) = solver
+                .problem
+                .replace_var_bounds(vars)
                 .expect("same number of variables");
 
             if let Some(seed) = root_start.take()
