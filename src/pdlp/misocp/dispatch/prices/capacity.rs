@@ -513,29 +513,34 @@ struct Cover {
     target: f64,
 }
 
+// Consecutive offers often leave the same demand at a peak. Keep
+// the last query per hour only while the remaining units are fixed.
+type Quotes = [Option<(f64, f64)>; PEAKS];
+
 impl Cover {
-    fn price(&self, state: &mut State) {
-        let projected = self.projected(state);
-
-        // Only the unadjusted projection can receive another balance
-        // correction. An inherited bound may already include one.
-        state.pending = self.balance.as_ref().map(|_| projected);
-        state.lower = state.lower.max(projected);
-    }
-
-    fn projected(&self, state: &State) -> f64 {
+    fn price(&self, state: &mut State, quotes: &mut Quotes) {
         let mut lower = state.spent;
 
         // The smaller residual load relaxes the cover. Subtract the
         // larger one to round the excess-capacity charge downward.
-        for j in 0..PEAKS {
-            let cost = self.suffix[state.unit][j].cost(state.low[j]);
+        for (j, quote) in quotes.iter_mut().enumerate() {
+            let demand = state.low[j];
+            let cost = if let Some((q, c)) = *quote
+                && q == demand
+            {
+                c
+            } else {
+                let c = self.suffix[state.unit][j].cost(demand);
+                *quote = Some((demand, c));
+                c
+            };
 
             // Unpriced hours only test whether the remaining units
             // can supply the residual demand.
             if self.prices[j] == 0. {
                 if cost == f64::INFINITY {
-                    return self.target;
+                    lower = self.target;
+                    break;
                 }
 
                 continue;
@@ -549,7 +554,11 @@ impl Cover {
                 break;
             }
         }
-        lower
+
+        // Only the unadjusted projection can receive another balance
+        // correction. An inherited bound may already include one.
+        state.pending = self.balance.as_ref().map(|_| lower);
+        state.lower = state.lower.max(lower);
     }
 
     // Bound the charges that remain after removing one unit's
@@ -567,6 +576,8 @@ impl Cover {
             .map(|_| Restriction::default())
             .collect();
 
+        let mut quotes = Quotes::default();
+
         for unit in &self.units {
             let base = unit.offers[0].capacity;
             let cost = &mut costs[unit.index];
@@ -578,7 +589,7 @@ impl Cover {
                 }
 
                 let q = offer.capacity;
-                let state = State {
+                let mut state = State {
                     pending: None,
                     choice: Choice::default(),
                     unit: 0,
@@ -592,7 +603,8 @@ impl Cover {
                     lower: floor,
                 };
 
-                let lower = self.projected(&state).max(floor);
+                self.price(&mut state, &mut quotes);
+                let lower = state.lower;
                 cost.minimum = cost.minimum.min(lower);
                 cost.by_capacity.insert(q.map(f64::to_bits), lower);
             }
@@ -636,7 +648,7 @@ impl Cover {
             spent: floor,
             lower: floor,
         };
-        self.price(&mut root);
+        self.price(&mut root, &mut Quotes::default());
         let mut queue = BinaryHeap::from([root]);
 
         let mut answer = self.target;
@@ -737,6 +749,7 @@ impl Cover {
             }
 
             let choices = &self.units[node.unit];
+            let mut quotes = Quotes::default();
 
             for (k, offer) in choices.offers.iter().enumerate() {
                 let spent = (node.spent + offer.reduced).next_down();
@@ -758,7 +771,7 @@ impl Cover {
                     spent,
                     lower: node.lower,
                 };
-                self.price(&mut child);
+                self.price(&mut child, &mut quotes);
 
                 if child.lower < answer && queue.len() == MAX_STATES {
                     // The preliminary cover leaves time for primal
@@ -2033,5 +2046,47 @@ mod tests {
         );
         assert!(proposal.is_empty());
         assert_eq!(work.nodes, 18);
+    }
+
+    #[test]
+    fn repeated_demand_reuses_only_the_capacity_cost() {
+        use super::{Cover, Curve, Quotes, State};
+        let prices = std::array::from_fn(|j| if j == 0 { 1. } else { 0. });
+        let cover = Cover {
+            units: Vec::new(),
+            balance: None,
+            prices,
+            target: 20.,
+            suffix: vec![std::array::from_fn(|_| {
+                Curve(Box::new([(4., 9.), (2., 3.)]))
+            })],
+        };
+        let mut quotes = Quotes::default();
+
+        // The lower endpoint selects a step on the supply curve.
+        // The upper endpoint and prior spending still vary by offer.
+        for (low, high, spent, expected) in [
+            (3., 3., 0., 6.),
+            (3., 4., 2., 7.),
+            (2., 2., 2., 3.),
+            (5., 5., 0., 20.),
+        ] {
+            let mut state = State {
+                pending: None,
+                choice: Default::default(),
+                unit: 0,
+                low: [low; PEAKS],
+                high: [high; PEAKS],
+                spent,
+                lower: spent,
+            };
+            cover.price(&mut state, &mut quotes);
+
+            if expected == cover.target {
+                assert!(state.lower >= expected);
+            } else {
+                assert!((state.lower - expected).abs() < 1e-12);
+            }
+        }
     }
 }
