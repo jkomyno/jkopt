@@ -196,25 +196,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   from exact quarter prices. Both `gen-ip` controls still hit the cap.
   Test other price distributions and keep mixed-model rounding separate.
 - [ ] **Find feasible points earlier.** The [one-second study](benchmarks/choices.md)
-  found points on 30 of 88 difficult development inputs and proved two
-  results. All three gains came from one scheduling family. Test whether
-  the repair generalizes to other mixed models on fresh inputs.
-  [32 new signed assignments](benchmarks/results/speed/assign.tsv) passed
-  on both builds. On [16 mixed models](benchmarks/results/problems/mixed.tsv)
-  with nonconstant objectives the first node found 16 feasible points,
-  eight optimal by enumeration and zero proved. Test larger cases
-  where an empty assignment is infeasible. A [32-model extension](benchmarks/hillclimb.md#repair-at-the-first-node)
-  now requires at least ten selections. On the combined 48, the first
-  node reached 48 optimal objectives, up from 26, with 16 proofs.
-  Both versions found 48 feasible points. [Periodic timetables](benchmarks/hillclimb.md#periodic-timetables)
-  gained five points on `timtab2` in five one-second trials, up from zero.
-  All 30 fresh schedule pairs found points on both builds, with median
-  first point time down from 37.50 to 6.42 ms. On development seed 829
-  it rose from 42.9 to 72.4 ms. On two [equipment renewal models](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives),
-  one-second coverage rose from 30 to 50 points with 50 proofs.
-  Five comparable points arrived later. On 96 fresh renewal models
-  the first node proved 1,440 of 1,440 costs, up from 20 across
-  three orders and five rounds. Test other mixed families.
+  found a point on only 30 of 88 difficult inputs and proved two.
+  Compare time to the first checked point on new mixed models.
+  Count how often the first node reaches the known cost and how often
+  the bound proves it. Keep the [32 signed assignments](benchmarks/results/speed/assign.tsv)
+  as a control.
+
+  | Family | Progress | Remaining issue |
+  | --- | --- | --- |
+  | [Mixed assignments](benchmarks/hillclimb.md#repair-at-the-first-node) | The first node reached 48 of 48 optimal costs, up from 26. | Only 16 had matching bounds. |
+  | [Timetables](benchmarks/hillclimb.md#periodic-timetables) | First points on 30 fresh pairs arrived in 6.42 ms at the median, down from 37.50 ms. | Seed 829 took 72.4 ms, up from 42.9 ms. |
+  | [Equipment renewal](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives) | The first node proved all 1,440 costs across 96 fresh models, up from 20. | Five comparable points arrived later on public inputs. |
+  | [Fixed-charge shipping](benchmarks/regressions.md#choosing-lanes-for-fixed-charge-shipments) | First-node optimal costs rose from 288 to 540 of 648. | Only 18 were proved. First-node time rose 3.02% at the paired median. |
 - [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
   Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
   comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
