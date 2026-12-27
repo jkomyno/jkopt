@@ -1057,6 +1057,38 @@ impl Simplex {
         self.status.split_at(self.status.len() - self.basic.len())
     }
 
+    // For a fresh slack basis with a zero objective, either endpoint
+    // keeps every reduced cost zero. Choose the smaller sum of squared
+    // row violations in the coordinates used to price pivots.
+    pub(super) fn start_phase_one(&mut self, problem: &Problem, x: &[f64]) {
+        let n = problem.num_vars();
+        let rows = problem.row_bounds();
+        let error = |v: &[f64]| -> f64 {
+            self.scale[n..]
+                .iter()
+                .enumerate()
+                .map(|(i, scale)| {
+                    let b = problem.constraints().row_dot(i, v);
+                    let r = b - b.clamp(rows.lower()[i], rows.upper()[i]);
+                    (r / scale).powi(2)
+                })
+                .sum()
+        };
+        let mut point: Vec<_> = intervals(problem)
+            .zip(&self.status[..n])
+            .map(|(b, &side)| b.endpoint(side))
+            .collect();
+        let cold = error(&point);
+
+        for ((v, &value), b) in point.iter_mut().zip(x).zip(intervals(problem)) {
+            *v = b.endpoint(b.nearest(value));
+        }
+
+        if error(&point) < cold {
+            self.warm_start(problem, x);
+        }
+    }
+
     pub(super) fn warm_start(&mut self, problem: &Problem, x: &[f64]) {
         self.cold = false;
 
@@ -2974,6 +3006,31 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn zero_cost_start_compares_violations_in_scaled_rows() {
+        // With x=0 the scaled errors are (1, 1, 0). At x=1 they are
+        // (0, 0, 1), even though the last row has the largest units.
+        let mut p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(3, 1, [(0, 0, 1.), (1, 0, 1.), (2, 0, 1024.)]).unwrap(),
+            Bounds::equal_to(vec![1., 1., 0.]).unwrap(),
+            Bounds::new(vec![0.], vec![1.]).unwrap(),
+        )
+        .unwrap();
+
+        let start = |p: &Problem| {
+            let mut simplex = Simplex::new(p).unwrap();
+            simplex.start_phase_one(p, &[0.9]);
+            simplex.status[0]
+        };
+        assert_eq!(start(&p), Upper);
+        p.set_row_bounds(Bounds::equal_to(vec![0., 0., 1024.]).unwrap())
+            .unwrap();
+        assert_eq!(start(&p), Lower);
+        p.set_row_bounds(Bounds::free(3)).unwrap();
+        assert_eq!(start(&p), Lower);
+    }
 
     #[test]
     fn padded_pricing_matches_sparse_rows_including_missing_terms() {

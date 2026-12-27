@@ -1930,7 +1930,7 @@ fn phase_one_proof(
         && phase.num_rows() > phase.num_vars()
         && let Some(x) = point
     {
-        simplex.warm_start(&phase, x);
+        simplex.start_phase_one(&phase, x);
     }
     let result = simplex.solve_after(&phase, &budget, start, *iterations);
     *iterations = result.iterations;
