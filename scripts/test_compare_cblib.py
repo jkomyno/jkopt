@@ -93,6 +93,22 @@ class CblibTest(unittest.TestCase):
         with self.assertRaises(cbf.Unsupported):
             cbf.read(CBF.replace("QR 3\n\nCON", "EXP 3\n\nCON"))
 
+    def test_large_plate_controls_cover_both_sizes_and_preserve_timeouts(self):
+        output = io.StringIO()
+        timeout = ("TimeLimit", False, 10.1, None, None)
+        with patch.object(plates.cb, "load", return_value=self.model), \
+                patch.object(plates.cb, "run_jkopt", return_value=timeout) as run:
+            plates.controls((Path("a"), Path("b")), csv.writer(output), large=True)
+        self.assertTrue(all(call.args[2].time_limit == 10 for call in run.call_args_list))
+        rows = list(csv.DictReader(io.StringIO(output.getvalue())))
+        self.assertCountEqual(
+            [(r["model"], r["change"], r["solver"]) for r in rows],
+            [(name, change, solver) for name in ("qssp90", "qssp180")
+             for change in ("scale_8", "scale_20", "radius_0.25", "radius_3")
+             for solver in ("before", "after")],
+        )
+        self.assertTrue(all(r["status"] == "TimeLimit" and r["verified"] == "False" for r in rows))
+
     def check(self, name, flip=False):
         status, ok, seconds, x, y = solve(name, self.model, 1e-9, 10.0)
         return score(self.model, CASE, (status, ok, seconds, x, -y if flip else y), OPTIONS)

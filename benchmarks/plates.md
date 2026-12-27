@@ -167,6 +167,15 @@ mise exec -- uv run scripts/compare_cblib.py --method auto --jkopt-pair "$before
 mise exec -- uv run scripts/compare_cblib.py --solvers clarabel ecos scs --time-limit 5 --tolerance 1e-8 --only nql30 nql60 nql90 qssp30 qssp60 qssp90
 ```
 
+To exercise large independent factors, apply two row scalings and
+two radius changes to each of `qssp90` and `qssp180`. This extra
+suite uses a ten-second limit per solve and tolerance 1e-8. It
+checks each exported point after undoing the change of units.
+
+```sh
+mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --large-controls "$before"
+```
+
 For heap traces save the first result of `compare_cblib.jkopt_input`
 for each model as a text file. Pass those paths to
 `mise exec -- python3 scripts/netlib_heap.py "$before" "$after" --cblib --only`.
