@@ -222,3 +222,47 @@ mise exec -- python3 scripts/report_miplib_progress.py orion \
   original.tsv reverse.tsv 741607.tsv --combine > combined.tsv
 mise exec -- python3 scripts/report_miplib_progress.py orion combined.tsv
 ```
+
+### Matched node limits for the two weaker bounds
+
+The [160 calls](results/repair/frozen-nodes.tsv) compare jkopt at
+`1c9a633` and `570d4bc` on the same host and all three layouts.
+For each model and layout we took the ten historical one-second node
+counts. We used 80% of the smallest count and the median count,
+rounding down. Each cell below covers five pairs that reached the
+stated limit. All 12 median costs matched. The table shows the change
+in median bound in the minimization direction.
+
+| Model | Layout | Node limits | Lower cap | Higher cap |
+| --- | --- | ---: | ---: | ---: |
+| `k16x240b` | Original | 1,425 and 1,813 | +0.354 | +0.812 |
+| `k16x240b` | Reverse | 1,565 and 2,078 | +0.864 | +0.617 |
+| `k16x240b` | Seed 741607 | 1,536 and 1,938 | +0.985 | +0.267 |
+| `neos-4736745-arroux` | Original | 558 and 770 | 0 | 0 |
+| `neos-4736745-arroux` | Reverse | 652 and 829 | +6,725,752 | 0 |
+| `neos-4736745-arroux` | Seed 741607 | 571 and 721 | 0 | 0 |
+
+Across the 60 pairs, costs improved once, tied 58 times and worsened
+once. Bounds improved 34 times, tied 23 times and weakened three
+times. The [cost grid for flows](regressions.md#cost-bounds-for-flows-and-time-differences)
+explains the median rounding on `k16x240b`. The larger gain on
+`arroux` depends on how many cut rounds fit in the root time budget.
+
+All 120 initial calls used a three-second ceiling. On the reversed
+and shuffled `arroux` models, all 40 calls ran 19 cut rounds and
+timed out at 20 nodes. For those four comparisons we repeated the
+test with a 1.4-second ceiling. All 40 new calls completed their
+node budgets with nine or ten cut rounds. The table uses these
+repeats. The file retains both series. No call proved optimality.
+
+Run the following once for each layout and again with `--median`.
+For the second series use `--seconds 1.4` and omit `k16x240b`.
+
+```sh
+mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
+  "$before" "$after" benchmarks/results/climb/orion-local.tsv \
+  --panel orion --names k16x240b neos-4736745-arroux --seconds 3
+```
+
+Omit the order flag for the original layout. Use `--order reverse`
+or `--order 741607` for the other two.
