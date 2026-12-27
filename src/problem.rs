@@ -247,7 +247,9 @@ pub struct Problem {
     rows: Bounds,
     vars: Bounds,
     quadratic: Option<Arc<Csr<f64>>>,
-    cones: Vec<SecondOrderCone>,
+    // A session shares the cone offsets until an insertion. Plain LPs
+    // and QPs need no allocation for an empty list.
+    cones: Option<Arc<Vec<SecondOrderCone>>>,
 }
 
 /// Why a problem could not be built.
@@ -394,7 +396,7 @@ impl Problem {
             rows,
             vars,
             quadratic: None,
-            cones: Vec::new(),
+            cones: None,
         })
     }
 
@@ -475,7 +477,7 @@ impl Problem {
     pub fn with_cones(mut self, mut cones: Vec<SecondOrderCone>) -> Result<Self, ProblemError> {
         cones.sort_unstable_by_key(|cone| cone.first_row);
         check_cone_bounds(&cones, &self.rows)?;
-        self.cones = cones;
+        self.cones = (!cones.is_empty()).then(|| Arc::new(cones));
         Ok(self)
     }
 
@@ -498,20 +500,15 @@ impl Problem {
     /// if the block overlaps an existing cone or extends outside free rows.
     pub fn add_cone(&mut self, cone: SecondOrderCone) -> Result<(), ProblemError> {
         check_cone_bounds(std::slice::from_ref(&cone), &self.rows)?;
-        let i = self
-            .cones
-            .partition_point(|c| c.rows().end <= cone.first_row);
+        let cones = self.cones();
+        let i = cones.partition_point(|c| c.rows().end <= cone.first_row);
 
-        if self
-            .cones
-            .get(i)
-            .is_some_and(|c| c.first_row < cone.rows().end)
-        {
+        if cones.get(i).is_some_and(|c| c.first_row < cone.rows().end) {
             return Err(ProblemError::InvalidCone {
                 first_row: cone.first_row,
             });
         }
-        self.cones.insert(i, cone);
+        Arc::make_mut(self.cones.get_or_insert_with(Arc::default)).insert(i, cone);
         Ok(())
     }
 
@@ -524,7 +521,7 @@ impl Problem {
     /// Affine second-order cone blocks in constraint row order.
     #[must_use]
     pub fn cones(&self) -> &[SecondOrderCone] {
-        &self.cones
+        self.cones.as_deref().map_or(&[], Vec::as_slice)
     }
 
     /// Sets the constant term added to the objective value.
@@ -637,7 +634,7 @@ impl Problem {
                 found: rows.len(),
             });
         }
-        check_cone_bounds(&self.cones, &rows)?;
+        check_cone_bounds(self.cones(), &rows)?;
         self.rows = rows;
         Ok(())
     }
@@ -728,6 +725,13 @@ mod tests {
         for i in [0, 1, 3, 5, 7] {
             assert!(p.add_cone(cone(i)).is_err());
         }
+        let mut copy = p.clone();
+        assert_eq!(p.cones().as_ptr(), copy.cones().as_ptr());
+        assert!(copy.add_cone(cone(1)).is_err());
+        assert_eq!(p.cones().as_ptr(), copy.cones().as_ptr());
+        copy.add_cone(cone(4)).unwrap();
+        assert_eq!(copy.cones(), &[cone(0), cone(2), cone(4), cone(6)]);
+        assert!(copy.with_cones(Vec::new()).unwrap().cones().is_empty());
         assert_eq!(p.cones(), &[cone(0), cone(2), cone(6)]);
     }
 
