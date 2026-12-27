@@ -34,7 +34,6 @@ fn round(
 
     for (j, c) in coefficients.iter_mut().enumerate() {
         if *c == 0 {
-            ends.push((0, 1));
             continue;
         }
 
@@ -57,10 +56,11 @@ fn round(
 
         if l == u {
             *c = 0;
+            continue;
         }
 
         *c *= s;
-        ends.push((b, s));
+        ends.push((j, b, s));
     }
 
     let r = rhs.rem_euclid(d);
@@ -70,7 +70,9 @@ fn round(
     }
     rhs = rhs.div_euclid(d) * (d - r);
 
-    for (j, (a, (b, s))) in coefficients.iter_mut().zip(ends).enumerate() {
+    // Zero and fixed terms have no distance left to round.
+    for (j, b, s) in ends {
+        let a = &mut coefficients[j];
         let value = if integer[j] {
             a.div_euclid(d) * (d - r) + (a.rem_euclid(d) - r).max(0)
         } else {
@@ -449,6 +451,31 @@ pub(super) fn separate(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Settings, Status};
+
+    #[test]
+    fn rounding_skips_absent_columns_and_accounts_for_fixed_terms() {
+        let p = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(1, 4, [(0, 1, 1.)]).unwrap(),
+            Bounds::new(vec![0.], vec![10.]).unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY, 1.],
+                vec![f64::INFINITY, 10., f64::INFINITY, 1.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Both the column and its row activity represent 2x + 1 <= 16.
+        // Translating from the upper endpoint and rounding gives x <= 7.
+        let integer = [false, true, false, true, true];
+        let x = [0., 7.5, 0., 1.];
+
+        for row in [vec![0, 2, 0, 1], vec![0, 0, 0, 1, 2]] {
+            let cut = round(&p, &integer, &x, row, 16, 2);
+            assert_eq!(cut, Some(((vec![1], vec![1.]), 7.)));
+        }
+    }
 
     #[test]
     fn linked_period_counts_impose_a_minimum_wait_before_branching() {
