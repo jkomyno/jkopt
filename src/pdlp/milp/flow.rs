@@ -3,6 +3,9 @@
 //! An integral optimal flow exists even when production and stock are continuous.
 
 mod cumulative;
+mod transport;
+
+pub(super) use transport::shipments;
 
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
 

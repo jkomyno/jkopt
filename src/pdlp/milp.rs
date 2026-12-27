@@ -1976,6 +1976,26 @@ fn search(
         result.incumbent = Some(point);
     }
 
+    if main_tree
+        && indicators.is_none()
+        && let Some(point) = flow::shipments(
+            original,
+            integer_columns,
+            solver.settings.tolerance,
+            dive_stop,
+        )
+        && sign * point.objective >= bound
+        && result
+            .incumbent
+            .as_ref()
+            .is_none_or(|old| sign * point.objective < sign * old.objective)
+    {
+        result
+            .first_incumbent_time
+            .get_or_insert_with(|| start.elapsed());
+        result.incumbent = Some(point);
+    }
+
     if !nested
         && let Some(seed) = &result.incumbent
         && sign * seed.objective > bound
