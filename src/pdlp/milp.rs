@@ -1254,6 +1254,14 @@ fn search(
         && let Some(point) = distance::solve(problem, integer_columns, expired)
             .or_else(|| allocation::solve(problem, integer_columns, expired))
             .or_else(|| {
+                flow::cyclic_inventory(problem, integer_columns, settings.tolerance, || {
+                    settings.cancelled()
+                        || settings
+                            .time_limit
+                            .is_some_and(|t| start.elapsed() >= t / 4)
+                })
+            })
+            .or_else(|| {
                 // Only recognized fixed-charge models run this search. Give
                 // difficult schedules a short burst while reserving at least
                 // a third of the deadline for the general solver.

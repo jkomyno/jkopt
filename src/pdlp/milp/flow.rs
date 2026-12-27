@@ -1,10 +1,12 @@
-//! Fixed-charge production on disjoint paths. For fixed binary switches
+//! Fixed-charge production on paths and cycles. For fixed binary switches
 //! the remaining problem is a network flow with integral bounds and supply.
 //! An integral optimal flow exists even when production and stock are continuous.
 
 mod cumulative;
+mod cyclic;
 mod transport;
 
+pub(super) use cyclic::solve as cyclic_inventory;
 pub(super) use transport::shipments;
 
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
