@@ -1365,10 +1365,7 @@ fn search(
         .map(|point| (MilpMethod::BinaryPacking, point))
         .or_else(|| {
             capacity::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            parity::solve(problem, integer_columns, expired)
+                .or_else(|| parity::solve(problem, integer_columns, expired))
                 .or_else(|| pool::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))
         })
@@ -1378,34 +1375,13 @@ fn search(
         })
         .or_else(|| {
             cuboids::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            league::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            graceful::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            precedence::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            margins::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            width::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            threshold::solve(problem, integer_columns, expired)
-                .map(|point| (MilpMethod::Presolve, point))
-        })
-        .or_else(|| {
-            blocks::solve(problem, integer_columns, expired)
+                .or_else(|| league::solve(problem, integer_columns, expired))
+                .or_else(|| graceful::solve(problem, integer_columns, expired))
+                .or_else(|| precedence::solve(problem, integer_columns, expired))
+                .or_else(|| margins::solve(problem, integer_columns, expired))
+                .or_else(|| width::solve(problem, integer_columns, expired))
+                .or_else(|| threshold::solve(problem, integer_columns, expired))
+                .or_else(|| blocks::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))
         })
     {
