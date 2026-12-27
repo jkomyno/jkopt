@@ -518,12 +518,19 @@ struct Cover {
 type Quotes = [Option<(f64, f64)>; PEAKS];
 
 impl Cover {
-    fn price(&self, state: &mut State, quotes: &mut Quotes) {
+    fn price(&self, state: &mut State, quotes: &mut Quotes, offer: Option<&Offer>) {
         let mut lower = state.spent;
 
         // The smaller residual load relaxes the cover. Subtract the
         // larger one to round the excess-capacity charge downward.
         for (j, quote) in quotes.iter_mut().enumerate() {
+            // Stop updating the residuals as soon as the offer is
+            // pruned. Only surviving children need every hour.
+            if let Some(bid) = offer {
+                state.low[j] = (state.low[j] - bid.capacity[j]).next_down();
+                state.high[j] = (state.high[j] - bid.capacity[j]).next_up();
+            }
+
             let demand = state.low[j];
             let cost = if let Some((q, c)) = *quote
                 && q == demand
@@ -603,7 +610,7 @@ impl Cover {
                     lower: floor,
                 };
 
-                self.price(&mut state, &mut quotes);
+                self.price(&mut state, &mut quotes, None);
                 let lower = state.lower;
                 cost.minimum = cost.minimum.min(lower);
                 cost.by_capacity.insert(q.map(f64::to_bits), lower);
@@ -648,7 +655,7 @@ impl Cover {
             spent: floor,
             lower: floor,
         };
-        self.price(&mut root, &mut Quotes::default());
+        self.price(&mut root, &mut Quotes::default(), None);
         let mut queue = BinaryHeap::from([root]);
 
         let mut answer = self.target;
@@ -766,12 +773,12 @@ impl Cover {
                         offer: k as u32,
                     },
                     unit: node.unit + 1,
-                    low: std::array::from_fn(|j| (node.low[j] - offer.capacity[j]).next_down()),
-                    high: std::array::from_fn(|j| (node.high[j] - offer.capacity[j]).next_up()),
+                    low: node.low,
+                    high: node.high,
                     spent,
                     lower: node.lower,
                 };
-                self.price(&mut child, &mut quotes);
+                self.price(&mut child, &mut quotes, Some(offer));
 
                 if child.lower < answer && queue.len() == MAX_STATES {
                     // The preliminary cover leaves time for primal
@@ -2050,7 +2057,7 @@ mod tests {
 
     #[test]
     fn repeated_demand_reuses_only_the_capacity_cost() {
-        use super::{Cover, Curve, Quotes, State};
+        use super::{Cover, Curve, Offer, Quotes, State};
         let prices = std::array::from_fn(|j| if j == 0 { 1. } else { 0. });
         let cover = Cover {
             units: Vec::new(),
@@ -2062,6 +2069,10 @@ mod tests {
             })],
         };
         let mut quotes = Quotes::default();
+        let offer = Offer {
+            capacity: [1.; PEAKS],
+            ..Offer::default()
+        };
 
         // The lower endpoint selects a step on the supply curve.
         // The upper endpoint and prior spending still vary by offer.
@@ -2075,17 +2086,19 @@ mod tests {
                 pending: None,
                 choice: Default::default(),
                 unit: 0,
-                low: [low; PEAKS],
-                high: [high; PEAKS],
+                low: [low + 1.; PEAKS],
+                high: [high + 1.; PEAKS],
                 spent,
                 lower: spent,
             };
-            cover.price(&mut state, &mut quotes);
+            cover.price(&mut state, &mut quotes, Some(&offer));
 
             if expected == cover.target {
                 assert!(state.lower >= expected);
             } else {
                 assert!((state.lower - expected).abs() < 1e-12);
+                assert_eq!(state.low, [low.next_down(); PEAKS]);
+                assert_eq!(state.high, [high.next_up(); PEAKS]);
             }
         }
     }
