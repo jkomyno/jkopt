@@ -18,6 +18,19 @@ mise exec -- cargo bench --locked --bench maros --features direct -- --method di
 mise exec -- cargo bench --locked --bench maros --features direct -- --method hybrid
 ```
 
+To replay a timed PDHG result, pass its iteration count and allow
+enough time to reach that count. Check that the status is
+`IterationLimit` and the count matches. An earlier convergence or
+deadline gives a different comparison. For example, this command saves
+both the primal and dual vectors at a limit observed on `qscsd8`.
+
+```sh
+points=$(mktemp -d)
+mise exec -- cargo bench --locked --bench maros --features direct,threads -- \
+  --only qscsd8 --max-nnz 2300000 --method pdhg --tolerance 1e-6 \
+  --iteration-limit 24084 --time-limit 5 --points "$points"
+```
+
 The hybrid run gives direct ADMM one tenth of the solve budget and starts
 PDHG on any miss with the remaining budget. Both attempts count toward the
 reported time. Both use the same `f64` optimality checks, with the quadratic

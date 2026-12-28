@@ -165,6 +165,9 @@ fn options() -> Result<Options, String> {
             "--tolerance" => {
                 options.settings.tolerance = value.parse().map_err(|error| bad(&error))?;
             }
+            "--iteration-limit" => {
+                options.settings.iteration_limit = value.parse().map_err(|error| bad(&error))?;
+            }
             "--check-every" => {
                 options.settings.check_every = value.parse().map_err(|error| bad(&error))?;
             }
