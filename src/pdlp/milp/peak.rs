@@ -202,6 +202,49 @@ fn witness(
     place(jobs, room, x, &mut budget, &stop).then_some(())
 }
 
+const TRIES: usize = 16_384;
+
+// If the interval search budget covers every placement, visit each one
+// once. Extra restrictions can only raise this lower bound. Never
+// report a partial enumeration as the relaxed optimum.
+fn enumerate(
+    groups: &[Vec<usize>],
+    loads: &[(Vec<usize>, usize)],
+    stop: &impl Fn() -> bool,
+) -> Option<(usize, Vec<usize>)> {
+    let count = groups
+        .iter()
+        .try_fold(1_usize, |n, g| n.checked_mul(g.len()))?;
+    if count > TRIES {
+        return None;
+    }
+
+    let mut best = usize::MAX;
+    let mut selected = vec![0; groups.len()];
+    let mut plan = vec![0; groups.len()];
+    'plan: for mut code in 0..count {
+        if stop() {
+            return None;
+        }
+        for (j, g) in selected.iter_mut().zip(groups) {
+            *j = g[code % g.len()];
+            code /= g.len();
+        }
+
+        let mut peak = 0;
+        for (row, fixed) in loads {
+            peak = peak.max(fixed + selected.iter().map(|&j| row[j]).sum::<usize>());
+            if peak >= best {
+                continue 'plan;
+            }
+        }
+        best = peak;
+        plan.copy_from_slice(&selected);
+    }
+
+    Some((best, plan))
+}
+
 pub(super) fn evaluate(
     p: &Problem,
     ids: &[usize],
@@ -274,7 +317,19 @@ pub(super) fn evaluate(
         }
     }
 
-    if groups.is_empty() || groups.len() > 64 || loads.len() > 256 {
+    if groups.is_empty() || groups.len() > 64 || loads.is_empty() || loads.len() > 256 {
+        return None;
+    }
+
+    if let Some((peak, plan)) = enumerate(&groups, &loads, &stop) {
+        let mut x = vec![0.; n];
+        for j in plan {
+            x[j] = 1.;
+        }
+        x[h] = peak as f64;
+        return Some((peak as f64, candidate(p, x, ids, 0.)));
+    }
+    if stop() {
         return None;
     }
 
@@ -309,6 +364,42 @@ pub(super) fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_scans_price_fixed_and_varying_loads_and_discard_partial_bounds() {
+        let groups = [vec![0, 1], vec![2, 3]];
+        let rows = [(vec![2, 0, 0, 3], 1), (vec![0, 4, 5, 0], 0)];
+        let calls = std::cell::Cell::new(0);
+        let stopped = || {
+            calls.set(calls.get() + 1);
+            calls.get() == 3
+        };
+        assert_eq!(enumerate(&groups, &rows, &stopped), None);
+        assert_eq!(enumerate(&groups, &rows, &|| false), Some((4, vec![1, 3])));
+
+        let wide = vec![vec![0, 1]; 64];
+        assert_eq!(enumerate(&wide, &rows, &|| false), None);
+    }
+
+    #[test]
+    fn one_load_row_needs_no_pair_bound() {
+        use crate::{Bounds, Csr};
+        let p = Problem::minimize(
+            vec![0., 0., 1.],
+            Csr::from_triplets(
+                2,
+                3,
+                [(0, 0, 1.), (0, 1, 1.), (1, 0, 4.), (1, 1, 2.), (1, 2, -1.)],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., f64::NEG_INFINITY], vec![1., -3.]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        let (bound, point) = evaluate(&p, &[0, 1], || false).unwrap();
+        assert_eq!(bound, 5.);
+        assert_eq!(point.unwrap().x, [0., 1., 5.]);
+    }
 
     #[test]
     fn fixed_loads_and_integer_choices_are_both_required() {

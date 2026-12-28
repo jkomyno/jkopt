@@ -168,7 +168,7 @@ fn schedule(
 
     let mut selected = vec![0; jobs.len()];
 
-    for step in 0..16_384 {
+    for step in 0..super::TRIES as i64 {
         if stop() {
             break;
         }
@@ -410,6 +410,38 @@ mod tests {
         let mut impossible = vec![(vec![0, 2, 3], 0), (vec![1, 0, 3], 0), (vec![1, 2, 0], 0)];
         reorder(&mut impossible, &|| false).unwrap();
         assert!((0..3).any(|j| read(&[j], &impossible).is_none()));
+    }
+
+    #[test]
+    fn small_search_can_prove_the_peak_when_loads_change_inside_a_slot() {
+        let entries = [
+            (0, 0, 1.),
+            (0, 1, 1.),
+            (1, 2, 1.),
+            (1, 3, 1.),
+            (2, 0, 2.),
+            (2, 3, 3.),
+            (3, 1, 4.),
+            (3, 2, 5.),
+        ]
+        .into_iter()
+        .chain((2..68).map(|i| (i, 4, -1.)))
+        .chain((4..68).flat_map(|i| (0..4).map(move |j| (i, j, 1.))));
+        let mut lower = vec![f64::NEG_INFINITY; 68];
+        let mut upper = vec![0.; 68];
+        lower[..2].fill(1.);
+        upper[..2].fill(1.);
+        upper[2] = -1.;
+        let problem = Problem::minimize(
+            vec![0., 0., 0., 0., 1.],
+            Csr::from_triplets(68, 5, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::nonnegative(5),
+        )
+        .unwrap();
+        let (bound, point) = super::super::evaluate(&problem, &[0, 1, 2, 3], || false).unwrap();
+        assert_eq!(bound, 4.);
+        assert_eq!(point.unwrap().x, [0., 1., 0., 1., 4.]);
     }
 
     #[test]
