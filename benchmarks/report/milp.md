@@ -28,7 +28,7 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 0/1 | 1000 ms | 1.00× | - | - | - | - | - | - | - |
+| jkopt/cpu-f64 0.1.5+a03515f | 0/1 | 1000 ms | 1.00× | - | - | - | - | - | - | - |
 | highs/default 1.16.1 | 0/1 | 1000 ms | 1.00× | - | 0 · 0 · 0 | - | - | - | - | - |
 | scip/default 6.3.0 | 0/1 | 1000 ms | 1.00× | - | 0 · 0 · 0 | - | - | - | - | - |
 
@@ -101,9 +101,9 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/5 | 520 ms | 1.00× | - | - | 0 | 0 | 0 | 16.5 | 5 |
-| highs/default 1.16.1 | 1/5 | 743 ms | 1.43× | 25.88× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
-| scip/default 6.3.0 | 1/5 | 748 ms | 1.44× | 75.41× (1) | 1 · 0 · 0 | - | - | - | - | 205 |
+| jkopt/cpu-f64 0.1.5+a03515f | 2/5 | 519 ms | 1.00× | - | - | 0 | 0 | 0 | 16.5 | 5 |
+| highs/default 1.16.1 | 1/5 | 743 ms | 1.43× | 23.56× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
+| scip/default 6.3.0 | 1/5 | 747 ms | 1.44× | 65.39× (1) | 1 · 0 · 0 | - | - | - | - | 205 |
 
 | Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -121,10 +121,10 @@ Bold marks the fastest solved configuration.
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
 | bienst2 | 54.59999999999996 optimal | late | late | late |
-| flugplinf | infeasible | **258 µs** | 6.69 ms | 19.5 ms |
+| flugplinf | infeasible | **277 µs** | 6.53 ms | 18.1 ms |
 | neos-2626858-aoos | infeasible | late | late | late |
 | neos-480878 | 492.5144492879 optimal | late | late | late |
-| prod1 | -56 optimal | **12.5 ms** | late | late |
+| prod1 | -56 optimal | **12 ms** | late | late |
 
 #### Relative error to the known optimum
 
@@ -143,7 +143,7 @@ Bold marks the fastest solved configuration.
 | bienst2 | 54.59999999999996 optimal | 60.4 (late) | 56.75 (late) | 150 (late) |
 | flugplinf | infeasible | - | - | - |
 | neos-2626858-aoos | infeasible | - (late) | - (late) | - (late) |
-| neos-480878 | 492.5144492879 optimal | 523.5940801514381 (late) | 496.60747013194583 (late) | 500.2492603455809 (late) |
+| neos-480878 | 492.5144492879 optimal | 496.5129348164702 (late) | 496.60747013194583 (late) | 500.2492603455809 (late) |
 | prod1 | -56 optimal | -56 | -56 (late) | -54 (late) |
 
 #### Signed improvement over best known (positive is better)
@@ -163,18 +163,18 @@ Bold marks the fastest solved configuration.
 | bienst2 | 54.59999999999996 optimal | 15.584272112759185 (late) | 16.058534432326436 (late) | 37.763799072782625 (late) |
 | flugplinf | infeasible | - | - | - |
 | neos-2626858-aoos | infeasible | 6.664477019531696 (late) | 10.059483160367765 (late) | 25.0010518 (late) |
-| neos-480878 | 492.5144492879 optimal | 480.32084414987713 (late) | 481.04754617700723 (late) | 480.8301186051635 (late) |
-| prod1 | -56 optimal | -56 | -67 (late) | -72.6310229221162 (late) |
+| neos-480878 | 492.5144492879 optimal | 480.3791396881755 (late) | 481.04754617700723 (late) | 480.896185406697 (late) |
+| prod1 | -56 optimal | -56 | -67 (late) | -71.50678612545046 (late) |
 
 #### First incumbent time
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| bienst2 | 54.59999999999996 optimal | 191 ms (late) | — (late) | — (late) |
+| bienst2 | 54.59999999999996 optimal | 186 ms (late) | — (late) | — (late) |
 | flugplinf | infeasible | — | — | — |
 | neos-2626858-aoos | infeasible | — (late) | — (late) | — (late) |
-| neos-480878 | 492.5144492879 optimal | 199 ms (late) | — (late) | — (late) |
-| prod1 | -56 optimal | 12.5 ms | — (late) | — (late) |
+| neos-480878 | 492.5144492879 optimal | 192 ms (late) | — (late) | — (late) |
+| prod1 | -56 optimal | 12 ms | — (late) | — (late) |
 
 #### Final MIP gap
 
@@ -183,8 +183,8 @@ Bold marks the fastest solved configuration.
 | bienst2 | 54.59999999999996 optimal | 7.4e-1 (late) | 7.2e-1 (late) | 7.5e-1 (late) |
 | flugplinf | infeasible | - | - | - |
 | neos-2626858-aoos | infeasible | - (late) | - (late) | - (late) |
-| neos-480878 | 492.5144492879 optimal | 8.3e-2 (late) | 3.1e-2 (late) | 3.9e-2 (late) |
-| prod1 | -56 optimal | 0 | 2.0e-1 (late) | 3.5e-1 (late) |
+| neos-480878 | 492.5144492879 optimal | 3.2e-2 (late) | 3.1e-2 (late) | 3.9e-2 (late) |
+| prod1 | -56 optimal | 0 | 2.0e-1 (late) | 3.2e-1 (late) |
 
 #### Primal residual
 
@@ -210,35 +210,35 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 3/11 | 656 ms | 1.00× | - | - | 0 | 0 | 0 | 0 | 0 |
-| highs/default 1.16.1 | 1/11 | 890 ms | 1.36× | 545× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
-| scip/default 6.3.0 | 1/11 | 918 ms | 1.40× | 1,918× (1) | 1 · 0 · 0 | - | - | - | - | 428 |
+| jkopt/cpu-f64 0.1.5+a03515f | 4/11 | 555 ms | 1.00× | - | - | 1.2e-16 | 0 | 5.3e-12 | 0 | 0 |
+| highs/default 1.16.1 | 1/11 | 889 ms | 1.60× | 465× (1) | 1 · 0 · 0 | - | - | - | - | 1 |
+| scip/default 6.3.0 | 1/11 | 916 ms | 1.65× | 1,633× (1) | 1 · 0 · 0 | - | - | - | - | 428 |
 
 | Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 | 1 | 1 | 3 | 2 | 0 | 8 |
+| jkopt/cpu-f64 | 2 | 2 | 4 | 2 | 0 | 7 |
 | highs/default | 0 | 0 | 1 | 1 | 0 | 10 |
 | scip/default | 0 | 0 | 1 | 1 | 0 | 10 |
 
 | Against | Objective | Bound | Gap |
 | --- | ---: | ---: | ---: |
-| highs/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
-| scip/default | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) | 0 · 0 · 0 (1 / 0) |
+| highs/default | 0 · 0 · 0 (2 / 0) | 0 · 0 · 0 (2 / 0) | 0 · 0 · 0 (2 / 0) |
+| scip/default | 0 · 0 · 0 (2 / 0) | 0 · 0 · 0 (2 / 0) | 0 · 0 · 0 (2 / 0) |
 
 #### Solve time (median over trials)
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
 | csched007 | 350.9999999999955 optimal | late | late | late |
-| exp-1-500-5-5 | 65887 optimal | **298 µs** | late | late |
-| fhnw-binpack4-4 | infeasible | **196 µs** | late | late |
+| exp-1-500-5-5 | 65887 optimal | **302 µs** | late | late |
+| fhnw-binpack4-4 | infeasible | **217 µs** | late | late |
 | graphdraw-domain | 19685.99997550038 optimal | late | late | late |
 | ic97_potential | 3941.99993090225 optimal | late | late | late |
 | markshare2 | 1 optimal | late | late | late |
-| neos-3627168-kasai | 988585.6199999998 optimal | late | late | late |
+| neos-3627168-kasai | 988585.6199999998 optimal | **6.37 ms** | late | late |
 | neos-4338804-snowy | 1471 optimal | late | late | late |
 | neos-860300 | 3200.999999999998 optimal | late | late | late |
-| neos859080 | infeasible | **136 µs** | 74.1 ms | 261 ms |
+| neos859080 | infeasible | **151 µs** | 70 ms | 246 ms |
 | timtab1 | 764771.99999978 optimal | late | late | late |
 
 #### Relative error to the known optimum
@@ -251,7 +251,7 @@ Bold marks the fastest solved configuration.
 | graphdraw-domain | 19685.99997550038 optimal | late | late | late |
 | ic97_potential | 3941.99993090225 optimal | late | late | late |
 | markshare2 | 1 optimal | late | late | late |
-| neos-3627168-kasai | 988585.6199999998 optimal | late | late | late |
+| neos-3627168-kasai | 988585.6199999998 optimal | 2.4e-16 | late | late |
 | neos-4338804-snowy | 1471 optimal | late | late | late |
 | neos-860300 | 3200.999999999998 optimal | late | late | late |
 | neos859080 | infeasible | - | - | - |
@@ -261,17 +261,17 @@ Bold marks the fastest solved configuration.
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| csched007 | 350.9999999999955 optimal | 397.99999999999943 (late) | - (late) | - (late) |
+| csched007 | 350.9999999999955 optimal | 362 (late) | - (late) | - (late) |
 | exp-1-500-5-5 | 65887 optimal | 65887 | 65886.99999999999 (late) | 98637 (late) |
 | fhnw-binpack4-4 | infeasible | - | - (late) | - (late) |
 | graphdraw-domain | 19685.99997550038 optimal | 29220.999999999956 (late) | 27087.000000000073 (late) | 27939 (late) |
 | ic97_potential | 3941.99993090225 optimal | 4064 (late) | - (late) | 4108 (late) |
-| markshare2 | 1 optimal | 27.99999999999999 (late) | 52.99999999999968 (late) | 62.99999999999818 (late) |
-| neos-3627168-kasai | 988585.6199999998 optimal | 1035508.42 (late) | 992559.73 (late) | 1052224.099080259 (late) |
-| neos-4338804-snowy | 1471 optimal | 4282.999999999969 (late) | 1654 (late) | 2204.0000000000036 (late) |
+| markshare2 | 1 optimal | 24.99999999999998 (late) | 52.99999999999968 (late) | 62.99999999999818 (late) |
+| neos-3627168-kasai | 988585.6199999998 optimal | 988585.62 | 990280.6799999999 (late) | 1052224.099080259 (late) |
+| neos-4338804-snowy | 1471 optimal | 4282.999999999969 (late) | 1641 (late) | 1988.0000000000127 (late) |
 | neos-860300 | 3200.999999999998 optimal | 3657 (late) | - (late) | - (late) |
 | neos859080 | infeasible | - | - | - |
-| timtab1 | 764771.99999978 optimal | - (late) | 865128.9999998298 (late) | 1031053.9999996712 (late) |
+| timtab1 | 764771.99999978 optimal | 859556.9999998399 (late) | 865128.9999998298 (late) | 1031053.9999996712 (late) |
 
 #### Signed improvement over best known (positive is better)
 
@@ -283,7 +283,7 @@ Bold marks the fastest solved configuration.
 | graphdraw-domain | 19685.99997550038 optimal | - (late) | - (late) | - (late) |
 | ic97_potential | 3941.99993090225 optimal | - (late) | - (late) | - (late) |
 | markshare2 | 1 optimal | - (late) | - (late) | - (late) |
-| neos-3627168-kasai | 988585.6199999998 optimal | - (late) | - (late) | - (late) |
+| neos-3627168-kasai | 988585.6199999998 optimal | - | - (late) | - (late) |
 | neos-4338804-snowy | 1471 optimal | - (late) | - (late) | - (late) |
 | neos-860300 | 3200.999999999998 optimal | - (late) | - (late) | - (late) |
 | neos859080 | infeasible | - | - | - |
@@ -293,49 +293,49 @@ Bold marks the fastest solved configuration.
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| csched007 | 350.9999999999955 optimal | 290.54694379654075 (late) | 299 (late) | 303.10579633910584 (late) |
-| exp-1-500-5-5 | 65887 optimal | 65887 | 65280.89605423968 (late) | 65609.14666496238 (late) |
+| csched007 | 350.9999999999955 optimal | 293 (late) | 299 (late) | 303.14901688500504 (late) |
+| exp-1-500-5-5 | 65887 optimal | 65887 | 65433.883120675164 (late) | 65775.71357319337 (late) |
 | fhnw-binpack4-4 | infeasible | - | 0 (late) | 0 (late) |
-| graphdraw-domain | 19685.99997550038 optimal | 12785.479171842648 (late) | 13015.466466762155 (late) | 12946.145857073598 (late) |
-| ic97_potential | 3941.99993090225 optimal | 3868 (late) | 3902.2786480504 (late) | 3884.5575757575757 (late) |
+| graphdraw-domain | 19685.99997550038 optimal | 12790 (late) | 13015.466466762155 (late) | 12946.145857073598 (late) |
+| ic97_potential | 3941.99993090225 optimal | 3868 (late) | 3902.2786480504 (late) | 3885.072456709957 (late) |
 | markshare2 | 1 optimal | 0 (late) | 0 (late) | 0 (late) |
-| neos-3627168-kasai | 988585.6199999998 optimal | 952353.7114181292 (late) | 968965.985736448 (late) | 958792.9199973268 (late) |
+| neos-3627168-kasai | 988585.6199999998 optimal | 988585.62 | 968965.985736448 (late) | 959371.8204725222 (late) |
 | neos-4338804-snowy | 1471 optimal | 1447 (late) | 1447 (late) | 1447.0000000000005 (late) |
-| neos-860300 | 3200.999999999998 optimal | 2117.5273727118824 (late) | - (late) | - (late) |
+| neos-860300 | 3200.999999999998 optimal | 2118 (late) | - (late) | - (late) |
 | neos859080 | infeasible | - | - | - |
-| timtab1 | 764771.99999978 optimal | 474926.24934388296 (late) | 598613.4546311391 (late) | 465530.4594935924 (late) |
+| timtab1 | 764771.99999978 optimal | 681099.0811227108 (late) | 598613.4546311391 (late) | 465530.4594935924 (late) |
 
 #### First incumbent time
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| csched007 | 350.9999999999955 optimal | 208 ms (late) | — (late) | — (late) |
-| exp-1-500-5-5 | 65887 optimal | 169 µs | — (late) | — (late) |
+| csched007 | 350.9999999999955 optimal | 101 ms (late) | — (late) | — (late) |
+| exp-1-500-5-5 | 65887 optimal | 170 µs | — (late) | — (late) |
 | fhnw-binpack4-4 | infeasible | — | — (late) | — (late) |
-| graphdraw-domain | 19685.99997550038 optimal | 486 µs (late) | — (late) | — (late) |
-| ic97_potential | 3941.99993090225 optimal | 1.39 ms (late) | — (late) | — (late) |
-| markshare2 | 1 optimal | 108 µs (late) | — (late) | — (late) |
-| neos-3627168-kasai | 988585.6199999998 optimal | 502 ms (late) | — (late) | — (late) |
-| neos-4338804-snowy | 1471 optimal | 163 ms (late) | — (late) | — (late) |
-| neos-860300 | 3200.999999999998 optimal | 15.1 ms (late) | — (late) | — (late) |
+| graphdraw-domain | 19685.99997550038 optimal | 503 µs (late) | — (late) | — (late) |
+| ic97_potential | 3941.99993090225 optimal | 1.34 ms (late) | — (late) | — (late) |
+| markshare2 | 1 optimal | 125 µs (late) | — (late) | — (late) |
+| neos-3627168-kasai | 988585.6199999998 optimal | 6.37 ms | — (late) | — (late) |
+| neos-4338804-snowy | 1471 optimal | 160 ms (late) | — (late) | — (late) |
+| neos-860300 | 3200.999999999998 optimal | 14.7 ms (late) | — (late) | — (late) |
 | neos859080 | infeasible | — | — | — |
-| timtab1 | 764771.99999978 optimal | — (late) | — (late) | — (late) |
+| timtab1 | 764771.99999978 optimal | 6.96 ms (late) | — (late) | — (late) |
 
 #### Final MIP gap
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| csched007 | 350.9999999999955 optimal | 2.7e-1 (late) | - (late) | - (late) |
-| exp-1-500-5-5 | 65887 optimal | 0 | 9.2e-3 (late) | 3.3e-1 (late) |
+| csched007 | 350.9999999999955 optimal | 1.9e-1 (late) | - (late) | - (late) |
+| exp-1-500-5-5 | 65887 optimal | 0 | 6.9e-3 (late) | 3.3e-1 (late) |
 | fhnw-binpack4-4 | infeasible | - | - (late) | - (late) |
 | graphdraw-domain | 19685.99997550038 optimal | 5.6e-1 (late) | 5.2e-1 (late) | 5.4e-1 (late) |
 | ic97_potential | 3941.99993090225 optimal | 4.8e-2 (late) | - (late) | 5.4e-2 (late) |
 | markshare2 | 1 optimal | 1.0e+0 (late) | 1.0e+0 (late) | 1.0e+0 (late) |
-| neos-3627168-kasai | 988585.6199999998 optimal | 8.0e-2 (late) | 2.4e-2 (late) | 8.9e-2 (late) |
-| neos-4338804-snowy | 1471 optimal | 6.6e-1 (late) | 1.3e-1 (late) | 3.4e-1 (late) |
+| neos-3627168-kasai | 988585.6199999998 optimal | 0 | 2.2e-2 (late) | 8.8e-2 (late) |
+| neos-4338804-snowy | 1471 optimal | 6.6e-1 (late) | 1.2e-1 (late) | 2.7e-1 (late) |
 | neos-860300 | 3200.999999999998 optimal | 4.2e-1 (late) | - (late) | - (late) |
 | neos859080 | infeasible | - | - | - |
-| timtab1 | 764771.99999978 optimal | - (late) | 3.1e-1 (late) | 5.5e-1 (late) |
+| timtab1 | 764771.99999978 optimal | 2.1e-1 (late) | 3.1e-1 (late) | 5.5e-1 (late) |
 
 #### Primal residual
 
@@ -347,7 +347,7 @@ Bold marks the fastest solved configuration.
 | graphdraw-domain | 19685.99997550038 optimal | late | late | late |
 | ic97_potential | 3941.99993090225 optimal | late | late | late |
 | markshare2 | 1 optimal | late | late | late |
-| neos-3627168-kasai | 988585.6199999998 optimal | late | late | late |
+| neos-3627168-kasai | 988585.6199999998 optimal | 1.1e-11 | late | late |
 | neos-4338804-snowy | 1471 optimal | late | late | late |
 | neos-860300 | 3200.999999999998 optimal | late | late | late |
 | neos859080 | infeasible | - | - | - |
@@ -363,7 +363,7 @@ Bold marks the fastest solved configuration.
 | graphdraw-domain | 19685.99997550038 optimal | late | late | late |
 | ic97_potential | 3941.99993090225 optimal | late | late | late |
 | markshare2 | 1 optimal | late | late | late |
-| neos-3627168-kasai | 988585.6199999998 optimal | late | late | late |
+| neos-3627168-kasai | 988585.6199999998 optimal | 0 | late | late |
 | neos-4338804-snowy | 1471 optimal | late | late | late |
 | neos-860300 | 3200.999999999998 optimal | late | late | late |
 | neos859080 | infeasible | 0 | 1 | 428 |
@@ -373,9 +373,9 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/3 | 266 ms | 1.00× | - | - | 0 | 0 | 0 | 387 | 1.5 |
-| highs/default 1.16.1 | 3/3 | 225 ms | 0.85× | 6.52× (2) | 1 · 0 · 1 | 1.1e-15 | 0 | 1.9e-10 | - | 1 |
-| scip/default 6.3.0 | 2/3 | 371 ms | 1.40× | 5.93× (2) | 1 · 0 · 1 | 0 | 0 | 1.3e-15 | - | 0.5 |
+| jkopt/cpu-f64 0.1.5+a03515f | 2/3 | 266 ms | 1.00× | - | - | 0 | 0 | 0 | 387 | 1.5 |
+| highs/default 1.16.1 | 3/3 | 216 ms | 0.81× | 6.55× (2) | 1 · 0 · 1 | 1.1e-15 | 0 | 1.9e-10 | - | 1 |
+| scip/default 6.3.0 | 2/3 | 365 ms | 1.37× | 5.95× (2) | 1 · 0 · 1 | 0 | 0 | 1.3e-15 | - | 0.5 |
 
 | Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -392,9 +392,9 @@ Bold marks the fastest solved configuration.
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| dell | infeasible | 13.2 ms | **1.82 ms** | 2.06 ms |
-| neos-3610040-iskar | 37 optimal | **1.27 ms** | 391 ms | 286 ms |
-| qnet1 | 16029.69268099998 optimal | late | **319 ms** | late |
+| dell | infeasible | 12.8 ms | **1.71 ms** | 1.97 ms |
+| neos-3610040-iskar | 37 optimal | **1.17 ms** | 376 ms | 270 ms |
+| qnet1 | 16029.69268099998 optimal | late | **304 ms** | late |
 
 #### Relative error to the known optimum
 
@@ -426,15 +426,15 @@ Bold marks the fastest solved configuration.
 | --- | ---: | ---: | ---: | ---: |
 | dell | infeasible | - | - | - |
 | neos-3610040-iskar | 37 optimal | 37 | 36.99999999999995 | 37 |
-| qnet1 | 16029.69268099998 optimal | 15877.65524857362 (late) | 16029.692680999995 | 16029.692680999999 (late) |
+| qnet1 | 16029.69268099998 optimal | 15893.064020834778 (late) | 16029.692680999995 | 16029.692680999999 (late) |
 
 #### First incumbent time
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
 | dell | infeasible | — | — | — |
-| neos-3610040-iskar | 37 optimal | 1.26 ms | — | — |
-| qnet1 | 16029.69268099998 optimal | 550 µs (late) | — | — (late) |
+| neos-3610040-iskar | 37 optimal | 1.17 ms | — | — |
+| qnet1 | 16029.69268099998 optimal | 568 µs (late) | — | — (late) |
 
 #### Final MIP gap
 
@@ -442,7 +442,7 @@ Bold marks the fastest solved configuration.
 | --- | ---: | ---: | ---: | ---: |
 | dell | infeasible | - | - | - |
 | neos-3610040-iskar | 37 optimal | 0 | 0 | 0 |
-| qnet1 | 16029.69268099998 optimal | 1.4e-2 (late) | 0 | 3.0e-2 (late) |
+| qnet1 | 16029.69268099998 optimal | 1.3e-2 (late) | 0 | 3.0e-2 (late) |
 
 #### Primal residual
 
@@ -464,8 +464,8 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median MIP gap | Median primal residual | Median iterations | Median nodes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 2/4 | 414 ms | 1.00× | - | - | 0 | 0 | 0 | 0 | 0 |
-| highs/default 1.16.1 | 2/4 | 668 ms | 1.61× | 1,174× (2) | 2 · 0 · 0 | 1.4e-16 | 0 | 5.2e-14 | - | 158 |
+| jkopt/cpu-f64 0.1.5+a03515f | 2/4 | 414 ms | 1.00× | - | - | 0 | 0 | 0 | 0 | 0 |
+| highs/default 1.16.1 | 2/4 | 657 ms | 1.59× | 1,036× (2) | 2 · 0 · 0 | 1.4e-16 | 0 | 5.2e-14 | - | 158 |
 | scip/default 6.3.0 | 0/4 | 1000 ms | 2.41× | - | 0 · 0 · 0 | - | - | - | - | - |
 
 | Solver | Gap closed | Valid points | Reference matches | Of which infeasible | Proofs replayed | Late returns |
@@ -483,10 +483,10 @@ Bold marks the fastest solved configuration.
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| mik-250-20-75-5 | -51532 optimal | **182 µs** | 893 ms | late |
+| mik-250-20-75-5 | -51532 optimal | **183 µs** | 847 ms | late |
 | neos-1430701 | -77.00000000000182 optimal | late | late | late |
 | neos-2656603-coxs | infeasible | late | late | late |
-| neos-3135526-osun | infeasible | **81.4 µs** | 22.8 ms | late |
+| neos-3135526-osun | infeasible | **92.7 µs** | 21.6 ms | late |
 
 #### Relative error to the known optimum
 
@@ -528,8 +528,8 @@ Bold marks the fastest solved configuration.
 
 | Instance | Reference | jkopt/cpu-f64 | highs/default | scip/default |
 | --- | ---: | ---: | ---: | ---: |
-| mik-250-20-75-5 | -51532 optimal | 180 µs | — | — (late) |
-| neos-1430701 | -77.00000000000182 optimal | 40.1 ms (late) | — (late) | — (late) |
+| mik-250-20-75-5 | -51532 optimal | 181 µs | — | — (late) |
+| neos-1430701 | -77.00000000000182 optimal | 37.5 ms (late) | — (late) | — (late) |
 | neos-2656603-coxs | infeasible | — (late) | — (late) | — (late) |
 | neos-3135526-osun | infeasible | — | — | — (late) |
 

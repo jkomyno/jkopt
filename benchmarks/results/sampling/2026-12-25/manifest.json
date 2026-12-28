@@ -1,0 +1,1026 @@
+{
+  "schema": 2,
+  "run": "20261225134413311-sample",
+  "created": "2026-12-25T13:44:13.310Z",
+  "profile": "sample",
+  "git": {
+    "rev": "ece0fa258b4f8988f36b1b94acccad778f741454",
+    "dirty": true,
+    "diff": "7526850730626385279"
+  },
+  "machine": {
+    "os": "darwin 27.3.0",
+    "arch": "arm64",
+    "cpu": "Apple M5 Pro",
+    "cores": 15,
+    "memory_gib": 48,
+    "gpu": "Apple M5 Pro"
+  },
+  "solvers": {
+    "jkopt": "0.1.4+ece0fa2",
+    "highs": "1.16.1",
+    "piqp": "0.8.2",
+    "osqp": "1.1.3",
+    "clarabel": "0.11.1",
+    "scs": "3.3.2",
+    "scip": "6.3.0"
+  },
+  "config": {
+    "suites": [
+      "netlib",
+      "maros",
+      "cblib",
+      "miplib",
+      "holdout",
+      "unseen",
+      "transfer",
+      "difficult"
+    ],
+    "solvers": [
+      {
+        "solver": "jkopt",
+        "variant": "cpu-f64",
+        "families": [
+          "lp",
+          "qp",
+          "socp",
+          "milp"
+        ]
+      },
+      {
+        "solver": "highs",
+        "variant": "ipm",
+        "families": [
+          "lp"
+        ]
+      },
+      {
+        "solver": "highs",
+        "variant": "simplex",
+        "families": [
+          "lp"
+        ]
+      },
+      {
+        "solver": "piqp",
+        "variant": "default",
+        "families": [
+          "qp"
+        ],
+        "with": [
+          "piqp==0.8.2"
+        ]
+      },
+      {
+        "solver": "osqp",
+        "variant": "default",
+        "families": [
+          "qp"
+        ]
+      },
+      {
+        "solver": "clarabel",
+        "variant": "default",
+        "families": [
+          "socp"
+        ]
+      },
+      {
+        "solver": "scs",
+        "variant": "default",
+        "families": [
+          "socp"
+        ],
+        "with": [
+          "scs==3.3.2"
+        ]
+      },
+      {
+        "solver": "highs",
+        "variant": "default",
+        "families": [
+          "milp"
+        ]
+      },
+      {
+        "solver": "scip",
+        "variant": "default",
+        "families": [
+          "milp"
+        ],
+        "with": [
+          "pyscipopt==6.3.0"
+        ]
+      }
+    ],
+    "trials": 1,
+    "tolerances": {
+      "lp": [
+        1e-8
+      ],
+      "qp": [
+        0.000001
+      ],
+      "socp": [
+        0.000001
+      ],
+      "milp": [
+        1e-8
+      ]
+    },
+    "limits_s": {
+      "lp": [
+        3
+      ],
+      "qp": [
+        1.8
+      ],
+      "socp": [
+        1
+      ],
+      "milp": [
+        1
+      ]
+    },
+    "tier": "sample",
+    "description": "24 models per family plus the small NLP suite (CPU)",
+    "modal": false,
+    "sampling": {
+      "seed": "published",
+      "includeNlp": true,
+      "models": [
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "kb2",
+          "stratum": "nnz1",
+          "population": 16,
+          "count": 4,
+          "weight": 4
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "sc105",
+          "stratum": "nnz1",
+          "population": 16,
+          "count": 4,
+          "weight": 4
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "scagr7",
+          "stratum": "nnz1",
+          "population": 16,
+          "count": 4,
+          "weight": 4
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "lotfi",
+          "stratum": "nnz1",
+          "population": 16,
+          "count": 4,
+          "weight": 4
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "gfrd-pnc",
+          "stratum": "nnz2",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "e226",
+          "stratum": "nnz2",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "scorpion",
+          "stratum": "nnz2",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "capri",
+          "stratum": "nnz2",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "standgub",
+          "stratum": "nnz3",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "shell",
+          "stratum": "nnz3",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "standmps",
+          "stratum": "nnz3",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "degen2",
+          "stratum": "nnz3",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "grow15",
+          "stratum": "nnz4",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "perold",
+          "stratum": "nnz4",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "pilot4",
+          "stratum": "nnz4",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "ship08s",
+          "stratum": "nnz4",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "fit1d",
+          "stratum": "nnz5",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "grow22",
+          "stratum": "nnz5",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "stocfor2",
+          "stratum": "nnz5",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "ship12l",
+          "stratum": "nnz5",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "fit2p",
+          "stratum": "nnz6",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "d6cube",
+          "stratum": "nnz6",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "fit2d",
+          "stratum": "nnz6",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "lp",
+          "suite": "netlib",
+          "instance": "woodw",
+          "stratum": "nnz6",
+          "population": 15,
+          "count": 4,
+          "weight": 3.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qsc205",
+          "stratum": "nnz1",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "hs35mod",
+          "stratum": "nnz1",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "hs21",
+          "stratum": "nnz1",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "zecevic2",
+          "stratum": "nnz1",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qpcboei2",
+          "stratum": "nnz2",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "dualc2",
+          "stratum": "nnz2",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qshare1b",
+          "stratum": "nnz2",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qbandm",
+          "stratum": "nnz2",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qscsd6",
+          "stratum": "nnz3",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qscfxm1",
+          "stratum": "nnz3",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qscfxm2",
+          "stratum": "nnz3",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qscsd1",
+          "stratum": "nnz3",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "cvxqp2_m",
+          "stratum": "nnz4",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "laser",
+          "stratum": "nnz4",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "values",
+          "stratum": "nnz4",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "aug3d",
+          "stratum": "nnz4",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "liswet5",
+          "stratum": "nnz5",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "liswet7",
+          "stratum": "nnz5",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "liswet12",
+          "stratum": "nnz5",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "liswet6",
+          "stratum": "nnz5",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "boyd1",
+          "stratum": "nnz6",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "ubh1",
+          "stratum": "nnz6",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "dtoc3",
+          "stratum": "nnz6",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "qp",
+          "suite": "maros",
+          "instance": "qship08l",
+          "stratum": "nnz6",
+          "population": 23,
+          "count": 4,
+          "weight": 5.75
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sambal",
+          "stratum": "other",
+          "population": 3,
+          "count": 2,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "strictmin_2D_43_dual",
+          "stratum": "other",
+          "population": 3,
+          "count": 2,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-10000-3",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-1000-1",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-1000-2",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-1000-3",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-10000-2",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "chainsing-50000-2",
+          "stratum": "chainsing",
+          "population": 9,
+          "count": 6,
+          "weight": 1.5
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "nql90",
+          "stratum": "nql",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "nql30",
+          "stratum": "nql",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sched_100_50_scaled",
+          "stratum": "sched",
+          "population": 8,
+          "count": 5,
+          "weight": 1.6
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sched_50_50_scaled",
+          "stratum": "sched",
+          "population": 8,
+          "count": 5,
+          "weight": 1.6
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sched_100_50_orig",
+          "stratum": "sched",
+          "population": 8,
+          "count": 5,
+          "weight": 1.6
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sched_100_100_orig",
+          "stratum": "sched",
+          "population": 8,
+          "count": 5,
+          "weight": 1.6
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "sched_100_100_scaled",
+          "stratum": "sched",
+          "population": 8,
+          "count": 5,
+          "weight": 1.6
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "qssp30",
+          "stratum": "qssp",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "qssp60",
+          "stratum": "qssp",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "db-plane-strain-prism",
+          "stratum": "db",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "db-shear-wall",
+          "stratum": "db",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "nb_L2_bessel",
+          "stratum": "nb",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "nb_L1",
+          "stratum": "nb",
+          "population": 4,
+          "count": 2,
+          "weight": 2
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "joint_FC_9",
+          "stratum": "joint",
+          "population": 5,
+          "count": 3,
+          "weight": 1.6666666666666667
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "joint_FC_7",
+          "stratum": "joint",
+          "population": 5,
+          "count": 3,
+          "weight": 1.6666666666666667
+        },
+        {
+          "family": "socp",
+          "suite": "cblib",
+          "instance": "joint_FC_12",
+          "stratum": "joint",
+          "population": 5,
+          "count": 3,
+          "weight": 1.6666666666666667
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "exp-1-500-5-5",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "neos-860300",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "timtab1",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "markshare2",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "neos-3627168-kasai",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "graphdraw-domain",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "csched007",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "ic97_potential",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "neos-4338804-snowy",
+          "stratum": "miplib-opt",
+          "population": 36,
+          "count": 9,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "neos859080",
+          "stratum": "miplib-inf",
+          "population": 2,
+          "count": 2,
+          "weight": 1
+        },
+        {
+          "family": "milp",
+          "suite": "miplib",
+          "instance": "fhnw-binpack4-4",
+          "stratum": "miplib-inf",
+          "population": 2,
+          "count": 2,
+          "weight": 1
+        },
+        {
+          "family": "milp",
+          "suite": "holdout",
+          "instance": "neos-480878",
+          "stratum": "holdout-opt",
+          "population": 12,
+          "count": 3,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "holdout",
+          "instance": "prod1",
+          "stratum": "holdout-opt",
+          "population": 12,
+          "count": 3,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "holdout",
+          "instance": "bienst2",
+          "stratum": "holdout-opt",
+          "population": 12,
+          "count": 3,
+          "weight": 4
+        },
+        {
+          "family": "milp",
+          "suite": "holdout",
+          "instance": "neos-2626858-aoos",
+          "stratum": "holdout-inf",
+          "population": 3,
+          "count": 2,
+          "weight": 1.5
+        },
+        {
+          "family": "milp",
+          "suite": "holdout",
+          "instance": "flugplinf",
+          "stratum": "holdout-inf",
+          "population": 3,
+          "count": 2,
+          "weight": 1.5
+        },
+        {
+          "family": "milp",
+          "suite": "unseen",
+          "instance": "neos-2656603-coxs",
+          "stratum": "unseen-inf",
+          "population": 2,
+          "count": 2,
+          "weight": 1
+        },
+        {
+          "family": "milp",
+          "suite": "unseen",
+          "instance": "neos-3135526-osun",
+          "stratum": "unseen-inf",
+          "population": 2,
+          "count": 2,
+          "weight": 1
+        },
+        {
+          "family": "milp",
+          "suite": "unseen",
+          "instance": "neos-1430701",
+          "stratum": "unseen-opt",
+          "population": 6,
+          "count": 2,
+          "weight": 3
+        },
+        {
+          "family": "milp",
+          "suite": "unseen",
+          "instance": "mik-250-20-75-5",
+          "stratum": "unseen-opt",
+          "population": 6,
+          "count": 2,
+          "weight": 3
+        },
+        {
+          "family": "milp",
+          "suite": "transfer",
+          "instance": "neos-3610040-iskar",
+          "stratum": "transfer-opt",
+          "population": 9,
+          "count": 2,
+          "weight": 4.5
+        },
+        {
+          "family": "milp",
+          "suite": "transfer",
+          "instance": "qnet1",
+          "stratum": "transfer-opt",
+          "population": 9,
+          "count": 2,
+          "weight": 4.5
+        },
+        {
+          "family": "milp",
+          "suite": "transfer",
+          "instance": "dell",
+          "stratum": "transfer-inf",
+          "population": 1,
+          "count": 1,
+          "weight": 1
+        },
+        {
+          "family": "milp",
+          "suite": "difficult",
+          "instance": "pb-market-split8-70-4",
+          "stratum": "difficult-opt",
+          "population": 1,
+          "count": 1,
+          "weight": 1
+        }
+      ]
+    },
+    "scheduledByFamily": {
+      "lp": 72,
+      "qp": 72,
+      "socp": 72,
+      "milp": 72
+    },
+    "schedule": "5598547241966379039"
+  }
+}

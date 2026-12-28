@@ -1,12 +1,12 @@
 {
   "schema": 2,
-  "run": "20261225134413311-sample",
-  "created": "2026-12-25T13:44:13.310Z",
+  "run": "20261228133217364-sample",
+  "created": "2026-12-28T13:32:17.363Z",
   "profile": "sample",
   "git": {
-    "rev": "ece0fa258b4f8988f36b1b94acccad778f741454",
+    "rev": "a03515f10b269f7bcdd310cb94ce321a42b90632",
     "dirty": true,
-    "diff": "7526850730626385279"
+    "diff": "8397437073819570601"
   },
   "machine": {
     "os": "darwin 27.3.0",
@@ -17,7 +17,7 @@
     "gpu": "Apple M5 Pro"
   },
   "solvers": {
-    "jkopt": "0.1.4+ece0fa2",
+    "jkopt": "0.1.5+a03515f",
     "highs": "1.16.1",
     "piqp": "0.8.2",
     "osqp": "1.1.3",

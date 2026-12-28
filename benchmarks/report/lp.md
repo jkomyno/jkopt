@@ -28,38 +28,38 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 24/24 | 5.06 ms | 1.00× | - | - | 1.5e-16 | 6.6e-17 | 9.4e-15 | 8.5e-17 | 318 |
-| highs/simplex 1.16.1 | 22/24 | 19.9 ms | 3.93× | 2.49× (22) | 22 · 0 · 0 | 0 | 6.1e-17 | 1.1e-15 | 1.7e-16 | 297 |
-| highs/ipm 1.16.1 | 23/24 | 20.5 ms | 4.06× | 4.75× (23) | 23 · 0 · 0 | 0 | 0 | 1.0e-15 | 2.0e-16 | 25 |
+| jkopt/cpu-f64 0.1.5+a03515f | 24/24 | 4.98 ms | 1.00× | - | - | 1.5e-16 | 6.6e-17 | 9.4e-15 | 8.5e-17 | 318 |
+| highs/simplex 1.16.1 | 22/24 | 19.8 ms | 3.98× | 2.53× (22) | 22 · 0 · 0 | 0 | 6.1e-17 | 1.1e-15 | 1.7e-16 | 297 |
+| highs/ipm 1.16.1 | 23/24 | 20.4 ms | 4.10× | 4.84× (23) | 23 · 0 · 0 | 0 | 0 | 1.0e-15 | 2.0e-16 | 25 |
 
 #### Solve time (median over trials)
 
 | Instance | Reference | jkopt/cpu-f64 | highs/simplex | highs/ipm |
 | --- | ---: | ---: | ---: | ---: |
-| capri | 2,690 | **749 µs** | 1.52 ms | 4.17 ms |
-| d6cube | 315.49167 | **10.4 ms** | 45.2 ms | 114 ms |
-| degen2 | -1435.178 | **3.37 ms** | 6 ms | 10.6 ms |
-| e226 | -11.638929 | **1.34 ms** | 3.1 ms | 5.8 ms |
-| fit1d | -9146.3781 | **1.42 ms** | 4.35 ms | 14.6 ms |
-| fit2d | -68464.293 | **16.6 ms** | 55.7 ms | 127 ms |
-| fit2p | 68,464 | **71.6 ms** | 411 ms | 145 ms |
-| gfrd-pnc | 6,902,236 | **1.26 ms** | 2.41 ms | 5.67 ms |
-| grow15 | -106870940 | **6.36 ms** | optimal (unchecked) | 16.7 ms |
-| grow22 | -160834340 | **13.8 ms** | optimal (unchecked) | optimal (unchecked) |
-| kb2 | -1749.9001 | **166 µs** | 364 µs | 939 µs |
-| lotfi | -25.264706 | **359 µs** | 1.01 ms | 2.51 ms |
-| perold | -9380.7553 | **15.6 ms** | 24 ms | 34.9 ms |
-| pilot4 | -2581.1393 | **8.5 ms** | 13.5 ms | 21.6 ms |
-| sc105 | -52.202061 | **327 µs** | 460 µs | 934 µs |
-| scagr7 | -2331389.8 | **301 µs** | 754 µs | 1.33 ms |
-| scorpion | 1,878 | **474 µs** | 1.1 ms | 1.47 ms |
-| shell | 1,208,825,346 | **1.23 ms** | 4.56 ms | 8.43 ms |
-| ship08s | 1,920,098 | **1.33 ms** | 3.36 ms | 6.65 ms |
-| ship12l | 1,470,188 | **4.91 ms** | 9.46 ms | 19.2 ms |
-| standgub | 1,258 | **201 µs** | 1.59 ms | 3.63 ms |
-| standmps | 1,406 | **578 µs** | 1.82 ms | 6.8 ms |
-| stocfor2 | -39024.409 | **8.82 ms** | 10.7 ms | 21.1 ms |
-| woodw | 1.3044763 | **13.8 ms** | 25.9 ms | 55.1 ms |
+| capri | 2,690 | **733 µs** | 1.6 ms | 4.36 ms |
+| d6cube | 315.49167 | **10.2 ms** | 44.7 ms | 112 ms |
+| degen2 | -1435.178 | **3.29 ms** | 5.82 ms | 10.5 ms |
+| e226 | -11.638929 | **1.39 ms** | 3.15 ms | 6.23 ms |
+| fit1d | -9146.3781 | **1.06 ms** | 4.6 ms | 14.2 ms |
+| fit2d | -68464.293 | **16.5 ms** | 55.3 ms | 126 ms |
+| fit2p | 68,464 | **70.9 ms** | 405 ms | 144 ms |
+| gfrd-pnc | 6,902,236 | **1.18 ms** | 2.41 ms | 5.51 ms |
+| grow15 | -106870940 | **6.2 ms** | optimal (unchecked) | 16.8 ms |
+| grow22 | -160834340 | **13.4 ms** | optimal (unchecked) | optimal (unchecked) |
+| kb2 | -1749.9001 | **177 µs** | 379 µs | 1.02 ms |
+| lotfi | -25.264706 | **376 µs** | 1.04 ms | 2.53 ms |
+| perold | -9380.7553 | **15.1 ms** | 23.8 ms | 34.8 ms |
+| pilot4 | -2581.1393 | **8.36 ms** | 13.4 ms | 20.8 ms |
+| sc105 | -52.202061 | **324 µs** | 467 µs | 923 µs |
+| scagr7 | -2331389.8 | **293 µs** | 729 µs | 1.36 ms |
+| scorpion | 1,878 | **476 µs** | 1 ms | 1.42 ms |
+| shell | 1,208,825,346 | **1.26 ms** | 4.42 ms | 8.33 ms |
+| ship08s | 1,920,098 | **1.35 ms** | 3.32 ms | 6.57 ms |
+| ship12l | 1,470,188 | **5 ms** | 9.29 ms | 19 ms |
+| standgub | 1,258 | **197 µs** | 1.58 ms | 3.44 ms |
+| standmps | 1,406 | **534 µs** | 1.78 ms | 6.58 ms |
+| stocfor2 | -39024.409 | **8.84 ms** | 10.5 ms | 20.9 ms |
+| woodw | 1.3044763 | **13.5 ms** | 25.7 ms | 55.7 ms |
 
 #### Relative error to the known optimum
 

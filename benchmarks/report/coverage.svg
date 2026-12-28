@@ -34,29 +34,29 @@
 <text x="745" y="246" fill="#4659a3">37.5%</text>
 <text x="20" y="298">SOCP</text><text x="90" y="298">Clarabel</text>
 <rect x="235" y="280" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="280" width="304.39" height="11" fill="#007566"/>
-<text x="660" y="298" fill="#007566">78.0%</text>
+<rect x="235" y="280" width="323.41" height="11" fill="#007566"/>
+<text x="660" y="298" fill="#007566">82.9%</text>
 <rect x="235" y="295" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="295" width="172.17" height="11" fill="#4659a3"/>
 <text x="745" y="298" fill="#4659a3">44.1%</text>
 <text x="20" y="350">SOCP</text><text x="90" y="350">SCS</text>
 <rect x="235" y="332" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="332" width="304.39" height="11" fill="#007566"/>
-<text x="660" y="350" fill="#007566">78.0%</text>
+<rect x="235" y="332" width="323.41" height="11" fill="#007566"/>
+<text x="660" y="350" fill="#007566">82.9%</text>
 <rect x="235" y="347" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="347" width="100.83" height="11" fill="#4659a3"/>
 <text x="745" y="350" fill="#4659a3">25.9%</text>
 <text x="20" y="402">MILP</text><text x="90" y="402">HiGHS</text>
 <rect x="235" y="384" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="384" width="113.75" height="11" fill="#007566"/>
-<text x="660" y="402" fill="#007566">29.2%</text>
+<rect x="235" y="384" width="135.42" height="11" fill="#007566"/>
+<text x="660" y="402" fill="#007566">34.7%</text>
 <rect x="235" y="399" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="399" width="89.38" height="11" fill="#4659a3"/>
 <text x="745" y="402" fill="#4659a3">22.9%</text>
 <text x="20" y="454">MILP</text><text x="90" y="454">SCIP</text>
 <rect x="235" y="436" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="436" width="113.75" height="11" fill="#007566"/>
-<text x="660" y="454" fill="#007566">29.2%</text>
+<rect x="235" y="436" width="135.42" height="11" fill="#007566"/>
+<text x="660" y="454" fill="#007566">34.7%</text>
 <rect x="235" y="451" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="451" width="43.33" height="11" fill="#4659a3"/>
 <text x="745" y="454" fill="#4659a3">11.1%</text>

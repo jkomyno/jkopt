@@ -28,38 +28,38 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.4+ece0fa2 | 19/24 | 43.5 ms | 1.00× | - | - | 3.9e-8 | 1.1e-10 | 1.5e-16 | 3.0e-15 | 15 |
-| clarabel/default 0.11.1 | 11/24 | 400 ms | 9.20× | 20.57× (10) | 10 · 0 · 0 | 5.2e-7 | 4.1e-8 | 1.1e-8 | 1.8e-9 | 15 |
-| scs/default 3.3.2 | 7/24 | 480 ms | 11.05× | 61.13× (7) | 7 · 0 · 0 | 3.8e-8 | 5.2e-9 | 3.9e-9 | 9.0e-9 | 275 |
+| jkopt/cpu-f64 0.1.5+a03515f | 20/24 | 39.5 ms | 1.00× | - | - | 3.9e-8 | 2.6e-10 | 1.9e-16 | 3.1e-15 | 15 |
+| clarabel/default 0.11.1 | 11/24 | 395 ms | 10.02× | 18.05× (11) | 11 · 0 · 0 | 5.2e-7 | 4.1e-8 | 1.1e-8 | 1.8e-9 | 15 |
+| scs/default 3.3.2 | 7/24 | 479 ms | 12.14× | 65.61× (7) | 7 · 0 · 0 | 3.8e-8 | 5.2e-9 | 3.9e-9 | 9.0e-9 | 275 |
 
 #### Solve time (median over trials)
 
 | Instance | Reference | jkopt/cpu-f64 | clarabel/default | scs/default |
 | --- | ---: | ---: | ---: | ---: |
-| chainsing-1000-1 | 30.180157 | **744 µs** | 33.1 ms | 46.9 ms |
-| chainsing-1000-2 | 30.180158 | **579 µs** | 51.6 ms | 63.7 ms |
-| chainsing-1000-3 | 30.180157 | **423 µs** | 36.2 ms | 28.4 ms |
-| chainsing-10000-2 | 302.61069 | **5.86 ms** | 528 ms | 647 ms |
-| chainsing-10000-3 | 302.61067 | **4.15 ms** | 427 ms | 467 ms |
-| chainsing-50000-2 | 1,513 | **29.7 ms** | late | late |
+| chainsing-1000-1 | 30.180157 | **693 µs** | 33.5 ms | 47.7 ms |
+| chainsing-1000-2 | 30.180158 | **531 µs** | 53.9 ms | 63 ms |
+| chainsing-1000-3 | 30.180157 | **366 µs** | 36.1 ms | 28.3 ms |
+| chainsing-10000-2 | 302.61069 | **5.33 ms** | 519 ms | 630 ms |
+| chainsing-10000-3 | 302.61067 | **3.62 ms** | 428 ms | 460 ms |
+| chainsing-50000-2 | 1,513 | **26.5 ms** | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | **817 ms** | late |
+| db-shear-wall | - | **282 ms** | 800 ms | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
-| nb_L1 | -13.012261 | **67.3 ms** | 186 ms | late |
-| nb_L2_bessel | -0.10256951 | **49 ms** | 144 ms | optimal (unchecked) |
-| nql30 | -0.94602405 | **3.11 ms** | optimal (unchecked) | late |
-| nql90 | -0.93135651 | **31.9 ms** | optimal (unchecked) | late |
-| qssp30 | -6.4966588 | **24.1 ms** | optimal (unchecked) | optimal (unchecked) |
-| qssp60 | -6.5626901 | **80.7 ms** | optimal (unchecked) | late |
-| sambal | - | **57.5 µs** | 226 µs | 980 µs |
-| sched_100_100_orig | 717,368 | **9.6 ms** | optimal (unchecked) | late |
-| sched_100_100_scaled | 27.330786 | **9.19 ms** | optimal (unchecked) | late |
-| sched_100_50_orig | 181,890 | **7.28 ms** | optimal (unchecked) | late |
-| sched_100_50_scaled | 67.165031 | **7.27 ms** | optimal (unchecked) | optimal (unchecked) |
-| sched_50_50_scaled | 7.8520384 | **1.46 ms** | 54.2 ms | 47 ms |
-| strictmin_2D_43_dual | - | **257 ms** | 933 ms | late |
+| nb_L1 | -13.012261 | **60.8 ms** | 177 ms | late |
+| nb_L2_bessel | -0.10256951 | **45 ms** | 134 ms | optimal (unchecked) |
+| nql30 | -0.94602405 | **2.97 ms** | optimal (unchecked) | late |
+| nql90 | -0.93135651 | **30.4 ms** | optimal (unchecked) | late |
+| qssp30 | -6.4966588 | **22.4 ms** | optimal (unchecked) | optimal (unchecked) |
+| qssp60 | -6.5626901 | **76.1 ms** | optimal (unchecked) | late |
+| sambal | - | **59.8 µs** | 222 µs | 965 µs |
+| sched_100_100_orig | 717,368 | **9.14 ms** | optimal (unchecked) | late |
+| sched_100_100_scaled | 27.330786 | **8.79 ms** | optimal (unchecked) | late |
+| sched_100_50_orig | 181,890 | **6.95 ms** | optimal (unchecked) | late |
+| sched_100_50_scaled | 67.165031 | **6.88 ms** | optimal (unchecked) | optimal (unchecked) |
+| sched_50_50_scaled | 7.8520384 | **1.35 ms** | 51.6 ms | 46 ms |
+| strictmin_2D_43_dual | - | **245 ms** | 827 ms | late |
 
 #### Relative error to the known optimum
 
@@ -72,7 +72,7 @@ Bold marks the fastest solved configuration.
 | chainsing-10000-3 | 302.61067 | 3.0e-8 | 3.8e-7 | 1.6e-7 |
 | chainsing-50000-2 | 1,513 | 4.3e-8 | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | - | late |
+| db-shear-wall | - | - | - | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
@@ -101,7 +101,7 @@ Bold marks the fastest solved configuration.
 | chainsing-10000-3 | 302.61067 | 7.4e-14 | 2.2e-8 | 6.8e-9 |
 | chainsing-50000-2 | 1,513 | 2.7e-13 | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | 2.3e-7 | late |
+| db-shear-wall | - | 8.5e-7 | 2.3e-7 | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
@@ -130,7 +130,7 @@ Bold marks the fastest solved configuration.
 | chainsing-10000-3 | 302.61067 | 2.3e-16 | 1.8e-8 | 1.7e-8 |
 | chainsing-50000-2 | 1,513 | 2.7e-17 | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | 5.0e-14 | late |
+| db-shear-wall | - | 6.2e-13 | 5.0e-14 | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
@@ -159,7 +159,7 @@ Bold marks the fastest solved configuration.
 | chainsing-10000-3 | 302.61067 | 2.1e-14 | 3.4e-14 | 8.7e-8 |
 | chainsing-50000-2 | 1,513 | 1.4e-16 | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | 3.3e-9 | late |
+| db-shear-wall | - | 2.7e-8 | 3.3e-9 | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
@@ -188,7 +188,7 @@ Bold marks the fastest solved configuration.
 | chainsing-10000-3 | 302.61067 | 7 | 16 | 275 |
 | chainsing-50000-2 | 1,513 | 7 | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | late | 46 | late |
+| db-shear-wall | - | 57 | 46 | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |

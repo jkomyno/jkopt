@@ -23,6 +23,29 @@ mise run bench -- --profile panel
 
 [Latest sample report](report/README.md) · [Runner and resume options](../bench/README.md) · [Panel members](panel.tsv)
 
+## December 28 sample
+
+The [new run](results/sampling/run/) used the same 108 inputs,
+solver order, deadlines and competitor versions as the
+[December 25 run](results/sampling/2026-12-25/). On one M5 Pro
+CPU thread, `a03515f` passed 90 of 108 cases, up from 88. Every
+earlier pass held. The only local edits at measurement time were
+in `PROBLEMS.md` and `uv.lock`. The adapter used its pinned dependencies.
+
+| Family | Previous passes | New passes | Limit per model |
+| --- | ---: | ---: | ---: |
+| LP | 24/24 | 24/24 | 3 s |
+| QP | 24/24 | 24/24 | 1.8 s |
+| SOCP | 19/24 | 20/24 | 1 s |
+| MILP | 9/24 | 10/24 | 1 s |
+| Small NLP | 12/12 | 12/12 | 2 s |
+
+These are unweighted counts from one trial per solver and input.
+The [report](report/README.md) also estimates pass rates using stratum
+weights. The new passes were `db-shear-wall` and `neos-3627168-kasai`.
+All 18 misses were timeouts. The following full-panel results and
+sampling calibration still describe the earlier build.
+
 ## Results across the panel
 
 On 25 December 2026, we measured one trial per eligible solver on an Apple
