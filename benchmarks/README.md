@@ -32,7 +32,7 @@ and QP controls](regressions.md#linear-and-quadratic-controls).
 From the repository root, run `mise trust` once in a fresh clone.
 
 To recount strict passes on the three saved panels, run
-`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/sixth --fail-on-loss`.
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair --fail-on-loss`.
 The report pairs the original input order by model and round. It checks
 for missing or duplicate trials and compares pass flags with deadlines,
 solver decisions and recorded cone errors. The runners check the full
@@ -69,9 +69,9 @@ separate. To review the latest replay, run
 
 ```sh
 mise exec -- python3 scripts/report_miplib_progress.py compact \
-  benchmarks/results/repair/sixth/mip-cumulative.tsv --medians
+  benchmarks/results/repair/mip-cumulative.tsv --medians
 mise exec -- python3 scripts/report_miplib_progress.py orion \
-  benchmarks/results/repair/sixth/orion-local.tsv --medians
+  benchmarks/results/repair/orion-local.tsv --medians
 ```
 
 | Goal | Command |

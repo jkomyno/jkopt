@@ -177,7 +177,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   on every metric, including comparisons under row and column permutations.
   On [12 frozen inputs](benchmarks/orion.md#local-check-on-the-frozen-inputs)
   the first two local builds tied at 20/60 passes per order. The
-  [latest local comparison](benchmarks/results/repair/sixth/orion-local.tsv)
+  [latest local comparison](benchmarks/results/repair/orion-local.tsv)
   reached 25/60 in all three orders after solving [the freight case](benchmarks/freight.md).
   That case and [`iis-glass-cov`](benchmarks/covers.md) now inform
   development. Freeze new cases for a same-host comparison. Recheck [sensitive bounds at matched node counts](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds).
@@ -219,11 +219,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   The [latest replay](benchmarks/regressions.md#integer-costs-and-bounds-at-one-second)
   verified 33 of 72 within one second, up from 26. Keep all 36 timeouts
   and three reference rejections in the denominator. At the [36 fixed
-  node limits](benchmarks/results/repair/sixth/mip-nodes.tsv), costs improved
+  node limits](benchmarks/results/repair/mip-nodes.tsv), costs improved
   in 60 of 180 pairs, bounds and gaps in 80, with all other values tied.
   Three proofs finished before branching. Compare the other 33
-  separately. Two one-second bounds on `neos17` fell while the
-  median held. Both builds tied in all five pairs at 2,698 nodes.
+  separately. At one second, the latest five pairs on `neos17`
+  kept or improved each comparable bound. The previous run had
+  [two weaker bounds](benchmarks/regressions.md#sixth-full-replay).
 
   [Neighborhood fixes](benchmarks/regressions.md#recovering-the-two-higher-costs)
   cut the cost on `markshare2` from 41 to 25 against an earlier 28,

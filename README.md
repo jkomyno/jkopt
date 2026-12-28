@@ -151,28 +151,31 @@ The builds alternated on one Apple M5 Pro CPU thread. The counts
 below held in each of the five rounds. They include timeouts and
 rejected answers in the denominator.
 
-| Family | Time limit | `1c9a633` | `77aab08` |
+| Family | Time limit | `1c9a633` | `4dc4c76` |
 | --- | ---: | ---: | ---: |
-| [Mixed integer](benchmarks/results/repair/sixth/mip-cumulative.tsv) | 1 s | 26/72 | 33/72 |
-| [Continuous cones](benchmarks/results/repair/sixth/cone-final.tsv) | 0.5 s | 30/41 | 31/41 |
-| [Mixed-integer cones](benchmarks/results/repair/sixth/misocp-final.tsv) | 1 s | 26/47 | 29/47 |
+| [Mixed integer](benchmarks/results/repair/mip-cumulative.tsv) | 1 s | 26/72 | 33/72 |
+| [Continuous cones](benchmarks/results/repair/cone-final.tsv) | 0.5 s | 30/41 | 31/41 |
+| [Mixed-integer cones](benchmarks/results/repair/misocp-final.tsv) | 1 s | 26/47 | 29/47 |
 
-At [fixed node limits](benchmarks/results/repair/sixth/mip-nodes.tsv), 60
+At [fixed node limits](benchmarks/results/repair/mip-nodes.tsv), 60
 of 180 pairs improved the objective and 80 improved the bound and gap.
-All other values tied. Median paired time fell 11.01% across all
-36 models and 1.34% on the 33 with equal node counts.
-At one second, [two `neos17` bounds weakened](benchmarks/regressions.md#integer-costs-and-bounds-at-one-second).
-Their median held. The compact panel includes development cases.
+All other values tied. Median paired time fell 11.16% across all
+36 models and 1.50% on the 33 with equal node counts.
+At one second, [all 17 previously weaker medians improved](benchmarks/regressions.md#integer-costs-and-bounds-at-one-second).
+The compact panel includes development cases. Individual timings
+vary. At 950 nodes, `csched010` took 49% longer and improved its
+cost from 491 to 436.
 
 Of 45 mixed-integer cone gaps closed numerically per round, 16 costs
 missed the published tolerance. Two power schedules reached the node limit.
 
-In [separate LP and QP checks](benchmarks/regressions.md#sixth-full-replay),
+In [separate LP and QP checks](benchmarks/regressions.md#linear-and-quadratic-controls),
 both builds passed all 91 LPs and 138 QPs at 1e-8 in every round.
 The QP check measures optimality residuals. Against the archived costs,
 46 QPs differed by more than the reference tolerance on both builds.
-[Subsequent QP changes](benchmarks/quadratic-setup.md) kept all
-1,671,971 exported LP and QP coordinates unchanged.
+Median paired times fell 5.58% for LPs and 3.79% for QPs.
+The [QP changes since `77aab08`](benchmarks/quadratic-setup.md)
+preserved all 1,671,971 exported LP and QP coordinates.
 
 ### Earlier comparison with other solvers
 
