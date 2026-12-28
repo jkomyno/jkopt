@@ -9,6 +9,7 @@ mod cover;
 mod demand;
 mod flow;
 mod implied;
+mod lots;
 mod periodic;
 
 pub(super) type Cut = ((Vec<u32>, Vec<f64>), f64);
@@ -428,6 +429,9 @@ pub(super) fn separate(
     }
 
     let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+    if !stop() {
+        candidates.extend(lots::candidates(p, &integer[..n], x, rows, &stop));
+    }
 
     if !stop() {
         candidates.extend(periodic::candidates(p, &integer[..n], x, rows, &stop));
