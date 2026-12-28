@@ -22,6 +22,18 @@ struct Link {
     row: usize,
 }
 
+impl Link {
+    // The eliminated coordinate occurs in just this defining row.
+    // Forward values and both derivatives use only the remaining terms.
+    fn terms<'a>(&'a self, a: &'a Csr<f64>) -> impl Iterator<Item = (usize, f64)> + 'a {
+        let (cols, values) = a.row(self.row);
+        cols.iter().zip(values).filter_map(|(&j, &v)| {
+            let j = j as usize;
+            (j != self.column).then_some((j, v))
+        })
+    }
+}
+
 struct Reduction {
     losses: Vec<Loss>,
     links: Vec<Link>,
@@ -190,8 +202,11 @@ impl Reduction {
             let mut sum = 0.;
 
             for link in &self.links[loss.tails.clone()] {
-                x[link.column] = 0.;
-                let v = p.constraints().row_dot(link.row, x) - p.row_bounds().lower()[link.row];
+                let v = link
+                    .terms(p.constraints())
+                    .map(|(j, a)| a * x[j])
+                    .sum::<f64>()
+                    - p.row_bounds().lower()[link.row];
                 x[link.column] = v;
                 sum += v * v;
             }
@@ -222,7 +237,7 @@ impl Reduction {
             let shared = curvature != 0. && tails.len() > 1;
 
             if shared && partial.is_empty() {
-                partial.resize(x.len(), 0.);
+                partial.resize(g.len(), 0.);
             }
 
             for link in tails {
@@ -234,14 +249,12 @@ impl Reduction {
                     price / loss.scale + curvature * d * d
                 };
 
-                let (indices, coefficients) = a.row(link.row);
-
-                for (&col, &v) in indices.iter().zip(coefficients) {
-                    g[col as usize] += slope * v;
-                    h[col as usize] += weight * v * v;
+                for (col, v) in link.terms(a) {
+                    g[col] += slope * v;
+                    h[col] += weight * v * v;
 
                     if shared {
-                        partial[col as usize] += d * v;
+                        partial[col] += d * v;
                     }
                 }
             }
@@ -251,9 +264,9 @@ impl Reduction {
             // they may reinforce or cancel. Take each sum only once.
             if shared {
                 for link in tails {
-                    for &col in a.row(link.row).0 {
-                        let dt = core::mem::take(&mut partial[col as usize]);
-                        h[col as usize] += curvature * dt * dt;
+                    for (col, _) in link.terms(a) {
+                        let dt = core::mem::take(&mut partial[col]);
+                        h[col] += curvature * dt * dt;
                     }
                 }
             }
@@ -307,9 +320,19 @@ pub(in crate::pdlp) fn solve(
         return affine(p, settings, start, used);
     }
     let reduction = Reduction::new(p)?;
+    // The defining rows use only free variables and the values of other
+    // losses. Trailing cone coordinates need no Newton workspace.
+    let width = reduction
+        .variables
+        .last()
+        .copied()
+        .into_iter()
+        .chain(reduction.losses.iter().map(|l| l.value))
+        .max()
+        .map_or(0, |j| j + 1);
     let mut point = Point::zero(p);
-    let mut lo = p.var_bounds().lower().to_vec();
-    let mut hi = p.var_bounds().upper().to_vec();
+    let mut lo = p.var_bounds().lower()[..width].to_vec();
+    let mut hi = p.var_bounds().upper()[..width].to_vec();
     let rows = p.row_bounds();
 
     for &(i, j, v) in &reduction.bounds {
@@ -325,7 +348,7 @@ pub(in crate::pdlp) fn solve(
         point.x[j] = 0_f64.clamp(lo[j], hi[j]);
     }
 
-    let mut g = vec![0.; p.num_vars()];
+    let mut g = vec![0.; width];
     let mut h = g.clone();
     let mut partial = Vec::new();
 
@@ -523,6 +546,48 @@ mod tests {
     use super::*;
     use crate::{Bounds, SecondOrderCone, Solver, Status};
     use core::f64::consts::FRAC_1_SQRT_2 as K;
+
+    #[test]
+    fn interleaved_cone_coordinate_keeps_both_neighbors_and_the_last_price() {
+        // max -t with t >= (x + y)^2, x >= 1 and y >= 2.
+        // In the third equality the eliminated column lies between x and y.
+        let inf = f64::INFINITY;
+        let p = Problem::maximize(
+            vec![0., 0., 0., 0., 0., -1.],
+            Csr::from_triplets(
+                6,
+                6,
+                [
+                    (0, 1, -1.),
+                    (1, 2, -1.),
+                    (1, 5, 1.),
+                    (2, 0, 1.),
+                    (2, 3, -1.),
+                    (2, 4, 1.),
+                    (3, 1, K),
+                    (3, 2, K),
+                    (4, 1, K),
+                    (4, 2, -K),
+                    (5, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![-0.5, 0., 0., -inf, -inf, -inf],
+                vec![-0.5, 0., 0., inf, inf, inf],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., -inf, -inf, -inf, 2., -inf], vec![inf; 6]).unwrap(),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(3, vec![0.; 3]).unwrap()])
+        .unwrap();
+        let mut used = 0;
+        let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
+        assert_eq!(point.x, [1., 0.5, 9., 3., 2., 9.]);
+        let mut products = crate::pdlp::kkt::Products::default();
+        assert!(crate::pdlp::kkt::evaluate(&p, &point.x, &point.y, &mut products).worst() < 1e-14);
+    }
 
     #[test]
     fn nested_squares_price_the_final_residuals_and_reject_shared_coordinates() {
