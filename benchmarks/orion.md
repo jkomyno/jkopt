@@ -286,3 +286,12 @@ mise exec -- uv run scripts/check_miplib_nodes.py "$before" "$after" \
   benchmarks/results/climb/orion-local.tsv --panel orion \
   --names iis-glass-cov --node-limit 49 --seconds 3 --rounds 5
 ```
+
+## Variable freight rates on the shuffled network
+
+The [third replay](regressions.md#third-full-replay) improved the
+one-second cost on `k16x240b` with shuffle 741607 but lowered the
+median bound from 7,775.28 to 7,771. We used this case for development.
+The [new freight calculation](freight.md) closed the gap at 11,393
+in all 75 comparisons across three orders and five limits. The
+original manifest and earlier measurements remain unchanged.
