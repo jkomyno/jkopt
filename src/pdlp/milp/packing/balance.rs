@@ -3,8 +3,8 @@
 //! impossible, every feasible allocation costs at least the cheapest
 //! slack, since an integral load leaves an integral shortfall.
 //!
-//! The search follows Wassermann, *Solving the Market Split Problem
-//! with Lattice Enumeration*, https://arxiv.org/abs/2508.08702.
+//! The search follows Wassermann, [Solving the Market Split Problem
+//! with Lattice Enumeration](https://arxiv.org/abs/2508.08702).
 //! Recheck the exclusion tests using integer customer prices.
 
 mod frame;
