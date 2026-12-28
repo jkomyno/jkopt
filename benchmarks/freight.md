@@ -127,3 +127,41 @@ for suite in loose tight; do
   done
 done
 ```
+
+## Sharing the partition loop
+
+The single-source tree and the forest calculations now use one
+[partition iterator](../src/pdlp/milp/network.rs). Pinning the highest
+bit of the set on one side covers each unordered split exactly once.
+In `5afd536` the left masks increase. The tree keeps the last equal-cost
+split and the forest takes the first. This preserves the previous
+choices when two routings have the same price but different arc loads.
+
+The [public comparisons](results/repair/network-splits.tsv) use
+`1356023` as the baseline. Both directions kept all 45 tree proofs
+on `p200x1188c` (15,078) and all 27 forest proofs on `k16x240b`
+(11,393). At one node, median paired time changed as follows.
+
+| Order of left masks | Tree | Forest |
+| --- | ---: | ---: |
+| Descending trial | +0.51% | +0.43% |
+| Ascending, `5afd536` | +0.63% | −1.42% |
+
+On the 1,728 generated pairs, both versions matched the baseline
+costs, bounds, statuses, node counts and residuals exactly. The
+[generated table](results/repair/priced-networks.tsv) records those
+common results under suffix 1. Its final four timing columns give
+the additional pairs for the descending and ascending traversals.
+Both use the same starting positions as the first comparison.
+At 500 nodes median paired time fell by 2.71% and 5.60% respectively.
+
+Repeat the generated commands and one-node public command with
+`1356023` and `5afd536`. Use nine rounds for both public models.
+For `p200x1188c` run the following command first in the original order
+and then with `--row-order` set to `reverse`, `908724`, `421819` and
+`677286`. This command changes only the rows.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_miplib_root.py \
+  "$before" "$after" --names p200x1188c --seconds 1 --repeat 9
+```
