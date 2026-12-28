@@ -50,7 +50,7 @@ impl Network {
             || !(2..=10_000).contains(&n)
             || !(2..=2048).contains(&m)
             || p.num_vars() != 2 * n
-            || p.constraints().nnz() != 4 * n
+            || !(4 * n..=5 * n).contains(&p.constraints().nnz())
             || p.var_bounds().lower().iter().any(|&x| x != 0.)
         {
             return None;
@@ -70,10 +70,21 @@ impl Network {
         let mut first = vec![None; 2 * n];
         let mut second = vec![None; 2 * n];
         let mut link = vec![None; 2 * n];
+        let mut closed = vec![false; 2 * n];
         let rows = p.row_bounds();
 
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
+            // A one-sided row may close a lane without eliminating
+            // the switch. Leave its columns at zero in the full point.
+            if let [j] = js
+                && binary[*j as usize]
+                && ((vs[0] > 0. && rows.upper()[i] == 0.) || (vs[0] < 0. && rows.lower()[i] == 0.))
+            {
+                closed[*j as usize] = true;
+                continue;
+            }
+
             if rows.lower()[i] == rows.upper()[i] {
                 let node = balance.len();
                 if node >= m {
@@ -116,7 +127,8 @@ impl Network {
                 *b = -*b;
             }
         }
-        if balance.len() != m || balance.iter().sum::<i64>() != 0 {
+        let m = balance.len();
+        if m < 2 || balance.iter().sum::<i64>() != 0 {
             return None;
         }
         let mut incoming = vec![vec![]; m];
@@ -135,8 +147,10 @@ impl Network {
                 };
                 let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
-                incoming[to].push(arcs.len());
-                outgoing[from].push(arcs.len());
+                if !closed[z] {
+                    incoming[to].push(arcs.len());
+                    outgoing[from].push(arcs.len());
+                }
                 arcs.push(Arc {
                     from,
                     to,
@@ -758,7 +772,7 @@ mod tests {
 
     // Two suppliers and two buyers. After the first lane carries a
     // units the other three must carry 3-a, 2-a and a respectively.
-    fn shipping(signs: u8, conflict: bool) -> (Problem, Vec<usize>) {
+    fn shipping(signs: u8, conflict: bool, block: Option<f64>) -> (Problem, Vec<usize>) {
         let edges = [(0, 2), (0, 3), (1, 2), (1, 3)];
         let mut lower = vec![-3., -2., 2., 3.];
         let mut upper = lower.clone();
@@ -784,6 +798,11 @@ mod tests {
                 *value = -*value;
             }
         }
+        if let Some(coeff) = block {
+            entries.push((8, 4, coeff));
+            lower.push(if coeff > 0. { f64::NEG_INFINITY } else { 0. });
+            upper.push(if coeff > 0. { 0. } else { f64::INFINITY });
+        }
         let p = Problem::minimize(
             vec![1., 5., 4., 0., 2., 3., 7., 5.],
             Csr::from_triplets(lower.len(), 8, entries).unwrap(),
@@ -797,15 +816,27 @@ mod tests {
     #[test]
     fn reorienting_either_margin_or_gate_preserves_the_shipping_proof() {
         for signs in 0..=u8::MAX {
-            let (p, ids) = shipping(signs, false);
+            let (p, ids) = shipping(signs, false, None);
             let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
             assert_eq!(bound, Some(17.));
             assert_eq!(point.objective, 17.);
             assert_eq!(&point.x[..4], &[2., 1., 0., 2.]);
             assert_eq!(point.violation, 0.);
         }
-        let (p, ids) = shipping(3, true);
+        let (p, ids) = shipping(3, true, None);
         assert!(Network::read(&p, &ids).is_none());
+    }
+
+    #[test]
+    fn closed_switches_leave_no_shipping_lane_in_the_relaxation() {
+        for coeff in [-1., 1.] {
+            let (p, ids) = shipping(3, false, Some(coeff));
+            let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
+            assert_eq!(bound, Some(33.));
+            assert_eq!(point.objective, 33.);
+            assert_eq!(point.violation, 0.);
+            assert_eq!(&point.x[..4], &[0., 3., 2., 0.]);
+        }
     }
 
     #[test]
