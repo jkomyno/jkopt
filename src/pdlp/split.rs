@@ -77,9 +77,8 @@ pub(super) struct SplitEngine<T> {
     candidate_y: Vec<T>,
     candidate_w: Vec<T>,
     candidate_qw: Vec<T>,
-    /// `2x⁺ − x` and `Q (2x⁺ − x)`.
+    /// `2x⁺ − x`, the reflected primal step.
     reflected: Vec<T>,
-    q_reflected: Vec<T>,
     delta_x: Vec<T>,
     previous_y: DualSnapshot<T>,
     inner: u32,
@@ -106,7 +105,6 @@ impl<T: Real> SplitEngine<T> {
             candidate_w: zeros(cols),
             candidate_qw: zeros(cols),
             reflected: zeros(cols),
-            q_reflected: zeros(cols),
             delta_x: zeros(cols),
             previous_y: DualSnapshot::default(),
             inner: 0,
@@ -149,16 +147,14 @@ impl<T: Real> SplitEngine<T> {
             }
         }
 
-        self.quadratic
-            .mul_vec(&self.reflected, &mut self.q_reflected);
-
         for col in 0..self.w.len() {
             // The auxiliary step on the full variable `w̄ + w`, written for
             // the correction: `w̄ = x̄ + o` and the full `2x⁺ − x` is
             // `x̄ + reflected`, so `x̄` cancels.
             let (w, qw) = (self.w[col], self.qw[col]);
             let next = shrink * (w + beta * (self.reflected[col] - self.offset[col]));
-            let q_next = shrink * (qw + beta * (self.q_reflected[col] - self.q_offset[col]));
+            let q_next = shrink
+                * (qw + beta * (self.quadratic.row_dot(col, &self.reflected) - self.q_offset[col]));
             self.w[col] = weight * (two * next - w);
             self.qw[col] = weight * (two * q_next - qw);
 
@@ -197,14 +193,12 @@ impl<T: Real> Engine for SplitEngine<T> {
     fn recenter(&mut self, problem: &Centered<'_>) {
         // The controller moves `x̄` to the candidate, so the auxiliary center
         // follows to the candidate `w` when its offset absorbs the difference.
-        self.quadratic
-            .mul_vec(&self.candidate_x, &mut self.q_reflected);
-
         self.center.load(problem);
 
         for col in 0..self.offset.len() {
             self.offset[col] += self.candidate_w[col] - self.candidate_x[col];
-            self.q_offset[col] += self.candidate_qw[col] - self.q_reflected[col];
+            self.q_offset[col] +=
+                self.candidate_qw[col] - self.quadratic.row_dot(col, &self.candidate_x);
             // The offset stays fixed until the next restart. Add Q o
             // once, in the same precision and order as the primal step.
             self.center.objective[col] += self.q_offset[col];
