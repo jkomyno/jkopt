@@ -14,11 +14,14 @@ fn entries(p: &Problem, i: usize) -> impl Iterator<Item = (usize, f64)> {
 // Read either sign of sum(positive terms) - c y <= 0.
 fn limit(p: &Problem, i: usize) -> Option<(usize, f64, f64)> {
     let b = p.row_bounds();
+
     for (sign, rhs) in [(1., b.upper()[i]), (-1., b.lower()[i])] {
         if rhs != 0. {
             continue;
         }
+
         let mut neg = entries(p, i).filter(|&(_, v)| v * sign < 0.);
+
         if let Some((j, v)) = neg.next()
             && neg.next().is_none()
         {
@@ -41,7 +44,9 @@ impl Model {
         {
             return None;
         }
+
         let z = p.objective().iter().position(|&v| v != 0.)?;
+
         if p.objective()[z] != 1. || p.objective()[z + 1..].iter().any(|&v| v != 0.) {
             return None;
         }
@@ -64,17 +69,21 @@ impl Model {
             .collect();
 
         let n = degrees.len() / 2;
+
         if !(3..=N).contains(&n) || degrees.len() != 2 * n {
             return None;
         }
         let mut pairs = degrees::pairs(p, &degrees)?;
+
         if degrees.iter().any(|&i| a.row(i).0.len() != n - 1) {
             return None;
         }
+
         for send in 0..2 {
             let whole = |pair: &[usize; 2]| entries(p, pair[send]).all(|(j, _)| integer[j]);
             pairs.sort_by_key(|pair| !whole(pair));
             let fixed = pairs.iter().take_while(|pair| whole(pair)).count();
+
             if fixed == 0 || fixed * (n - 1) != ids.len() {
                 continue;
             }
@@ -87,10 +96,13 @@ impl Model {
                 edge: [[usize::MAX; N]; N],
                 demand: [[0; N]; N],
             };
+
             let mut endpoint = vec![None; p.num_vars()];
+
             for (s, pair) in pairs.iter().enumerate() {
                 model.out[s] = b.lower()[pair[send]] as u8;
                 model.incoming[s] = b.lower()[pair[1 - send]] as u8;
+
                 for (j, _) in entries(p, pair[send]) {
                     endpoint[j] = Some((s, n));
                 }
@@ -125,8 +137,11 @@ impl Model {
     ) -> Option<()> {
         let n = self.n;
         let a = p.constraints();
+
         let mut loads = vec![false; p.num_vars()];
+
         let mut gates = vec![None; p.num_vars()];
+
         for i in 0..p.num_rows() {
             if a.row(i).0.len() != 2 {
                 continue;
@@ -134,16 +149,21 @@ impl Model {
             let Some((j, c, sign)) = limit(p, i) else {
                 continue;
             };
+
             let (k, v) = entries(p, i).find(|&(q, _)| q != j)?;
+
             if j == peak && v * sign == c {
                 loads[k] = true;
             }
+
             if endpoint[j].is_some() && v * sign > 0. {
                 gates[k] = Some(j);
             }
         }
         let mut flow = vec![None; p.num_vars()];
+
         let mut covered = vec![false; p.num_vars()];
+
         for i in 0..p.num_rows() {
             if a.row(i).0.len() != n {
                 continue;
@@ -151,12 +171,16 @@ impl Model {
             let Some((j, c, sign)) = limit(p, i) else {
                 continue;
             };
+
             if !loads[j] {
                 continue;
             }
+
             let mut link = None;
+
             for (k, v) in entries(p, i).filter(|&(k, _)| k != j) {
                 let x = gates[k]?;
+
                 if sign * v != c
                     || link.replace(x).is_some_and(|prior| prior != x)
                     || flow[k].replace(endpoint[x]?).is_some()
@@ -164,10 +188,12 @@ impl Model {
                     return None;
                 }
             }
+
             if std::mem::replace(&mut covered[link?], true) {
                 return None;
             }
         }
+
         if covered.iter().filter(|&&b| b).count() != n * (n - 1) {
             return None;
         }
@@ -175,10 +201,14 @@ impl Model {
         // One commodity per source. At each other vertex, all incoming
         // links carry its traffic. Only a return to the source is absent.
         let mut seen = [[false; N]; N];
+
         let mut received = vec![false; p.num_vars()];
+
         let mut owner = vec![None; p.num_vars()];
+
         for i in 0..p.num_rows() {
             let b = p.row_bounds();
+
             if b.lower()[i] != b.upper()[i]
                 || a.row(i).0.len() != 2 * n - 3
                 || !entries(p, i).all(|(j, _)| flow[j].is_some())
@@ -191,17 +221,21 @@ impl Model {
             } else {
                 -1.
             };
+
             if !(0.0..=1e6).contains(&(sign * rhs)) || rhs.fract() != 0. {
                 return None;
             }
+
             let mut vtx = None;
             let (mut into, mut out) = (0u16, 0u16);
+
             for (j, w) in entries(p, i) {
                 let (s, t) = flow[j]?;
                 let local = if w == sign {
                     if std::mem::replace(&mut received[j], true) {
                         return None;
                     }
+
                     into |= 1 << s;
                     t
                 } else if w == -sign {
@@ -210,25 +244,31 @@ impl Model {
                 } else {
                     return None;
                 };
+
                 if vtx.replace(local).is_some_and(|prev| prev != local) {
                     return None;
                 }
             }
+
             let t = vtx?;
+
             if into.count_ones() as usize != n - 1 || out.count_ones() as usize != n - 2 {
                 return None;
             }
             let s = (into ^ out).trailing_zeros() as usize;
+
             if std::mem::replace(&mut seen[s][t], true) {
                 return None;
             }
             self.demand[s][t] = (sign * rhs) as u32;
+
             for (j, _) in entries(p, i) {
                 if owner[j].replace(s).is_some_and(|k| k != s) {
                     return None;
                 }
             }
         }
+
         (seen.iter().flatten().filter(|&&v| v).count() == n * (n - 1)).then_some(())
     }
 }

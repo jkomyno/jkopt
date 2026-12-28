@@ -53,14 +53,17 @@ impl Distances {
             let prev = set & (set - 1);
             let s = set.trailing_zeros() as usize;
             targets[set] = targets[prev] | (255u64 << (8 * s));
+
             for (t, row) in outside[..n].iter_mut().enumerate() {
                 row[set] = row[prev] - model.demand[s][t];
             }
         }
+
         let cuts = (1..(1 << model.fixed))
             .rev()
             .map(|set| (set as u64 * LOW) & !targets[set])
             .collect();
+
         Self { outside, cuts, n }
     }
 
@@ -69,23 +72,29 @@ impl Distances {
         // containing k gains all the predecessors of k. The scalar is
         // one byte wide, so the product has no carry between vertices.
         let mut free = graph & !paid;
+
         for k in 0..self.n {
             free |= ((free >> k) & LOW) * u64::from(origins(free, k));
         }
+
         // At most n(n-1) demands of 10^6 and n-1 steps per path.
         // The unscaled volume fits in u32, the scaled one in 44 bits.
         let mut volume = 0u32;
+
         for (t, outside) in self.outside[..self.n].iter().enumerate() {
             volume += outside[origins(free, t) as usize];
         }
         if volume == 0 {
             return 0;
         }
+
         let count = paid.count_ones();
+
         if count == 0 {
             return u64::MAX;
         }
         let scale = SCALE / u64::from(count);
+
         if u64::from(volume) * scale >= cutoff {
             return cutoff;
         }
@@ -94,9 +103,11 @@ impl Distances {
         // unreached. A shortest simple path uses at most n-1 arcs.
         for (t, outside) in self.outside[..self.n].iter().enumerate() {
             let mut seen = origins(free, t);
+
             while outside[seen as usize] != 0 {
                 let mut next = seen;
                 let mut open = seen;
+
                 while open != 0 {
                     next |= origins(graph, open.trailing_zeros() as usize);
                     open &= open - 1;
@@ -105,6 +116,7 @@ impl Distances {
                     return u64::MAX;
                 }
                 open = next & !seen;
+
                 while open != 0 {
                     next |= origins(free, open.trailing_zeros() as usize);
                     open &= open - 1;
@@ -139,6 +151,7 @@ impl Search<'_> {
         let mut g = selected | DIAGONAL;
         let other =
             u64::from((u8::MAX >> (N - self.model.n)) & !((1u16 << self.model.fixed) - 1) as u8);
+
         for (t, &incoming) in self.model.incoming[..self.model.n].iter().enumerate() {
             // A saturated destination can take no fractional incoming
             // links. Otherwise relax all the remaining choices to open.
@@ -151,6 +164,7 @@ impl Search<'_> {
 
     fn visit(&mut self, i: usize, selected: u64, remaining: u64) -> Option<()> {
         self.left = self.left.checked_sub(1)?;
+
         if self.left.is_multiple_of(1024) && (self.stop)() {
             return None;
         }
@@ -162,6 +176,7 @@ impl Search<'_> {
 
             for &cut in &self.distances.cuts {
                 score = score.max(self.distances.price(graph, selected & cut, cutoff));
+
                 if score >= cutoff {
                     return Some(());
                 }
@@ -180,9 +195,11 @@ impl Search<'_> {
         let count = self.model.n - i - 1;
         let later = (LOW >> (8 * (N - self.model.n))) & !(LOW >> (8 * (N - 1 - i)));
         let available = (count as u64) * LOW - later;
+
         for k in 0..self.choices[i].len() {
             let targets = self.choices[i][k];
             let left = remaining.wrapping_sub(targets);
+
             if (left | available.wrapping_sub(left)) & HIGH == 0 {
                 self.visit(i + 1, selected | (targets << i), left)?;
             }
@@ -200,6 +217,7 @@ impl Model {
                 if i >= self.fixed {
                     return Vec::new();
                 }
+
                 (1u16..1 << self.n)
                     .filter(|&s| s & (1 << i) == 0 && s.count_ones() == u32::from(self.out[i]))
                     .map(|s| {
@@ -216,12 +234,15 @@ impl Model {
         // this high. Reprice the survivors with arbitrary link subsets.
         let cutoff = search.threshold();
         let mut survivors = Vec::with_capacity(search.pool.len());
+
         while let Some((mut score, selected)) = search.pool.pop() {
             if stop() {
                 return None;
             }
+
             let graph = search.graph(selected);
             let mut mask = selected;
+
             while mask != 0 && score < cutoff {
                 score = score.max(search.distances.price(graph, mask, cutoff));
                 mask = (mask - 1) & selected;
@@ -237,6 +258,7 @@ impl Model {
     fn fix(&self, p: &Problem, selected: u64) -> Option<Problem> {
         let mut low = p.var_bounds().lower().to_vec();
         let mut high = p.var_bounds().upper().to_vec();
+
         for (s, edges) in self.edge[..self.fixed].iter().enumerate() {
             for (t, &j) in edges[..self.n].iter().enumerate() {
                 if s == t {
@@ -247,6 +269,7 @@ impl Model {
                 high[j] = high[j].min(v);
             }
         }
+
         let mut node = p.clone();
         node.set_var_bounds(Bounds::new(low, high).ok()?).ok()?;
         Some(node)
@@ -273,8 +296,10 @@ pub(super) fn trial(
     let (cutoff, choices) = model.designs(&stop)?;
     let mut bound = lower(cutoff);
     let mut best: Option<Incumbent> = None;
+
     for (i, (score, selected)) in choices.into_iter().enumerate() {
         let mut estimate = lower(score);
+
         if i >= 12
             || stop()
             || best.as_ref().is_some_and(|point| {
@@ -284,7 +309,9 @@ pub(super) fn trial(
             bound = bound.min(estimate);
             break;
         }
+
         let mut lp = model.fix(p, selected)?;
+
         if let presolve::Reduction::Tightened(vars) = presolve::propagate(&lp, None, &stop) {
             lp.set_var_bounds(vars).ok()?;
         }
@@ -294,12 +321,14 @@ pub(super) fn trial(
             bound = bound.min(estimate);
             break;
         };
+
         if solution.y.len() == q.num_rows()
             && let Some(b) = certificate::lower_bound(q, q.var_bounds(), &solution.y)
                 .or_else(|| certificate::repair_prices(q, q.var_bounds(), &solution.y))
         {
             estimate = estimate.max(b);
         }
+
         if solution.x.len() == q.num_vars()
             && let Some(point) = candidate(p, small.expand(solution.x), ids, tol)
             && best
@@ -311,8 +340,10 @@ pub(super) fn trial(
             }
             best = Some(point);
         }
+
         bound = bound.min(estimate);
     }
+
     let best = best?;
     Some((best, bound))
 }

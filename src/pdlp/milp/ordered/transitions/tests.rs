@@ -9,6 +9,7 @@ fn fee(u: usize, v: usize, t: usize, seed: usize) -> i64 {
 fn enumerate(n: usize, horizon: usize, seed: usize, u: usize, left: usize, time: usize) -> i64 {
     let sign = if seed % 2 == 1 { -1 } else { 1 };
     let mut best = i64::MAX;
+
     for t in time..horizon - left.count_ones() as usize {
         if left == 0 {
             let extra = if seed >= 2 { (2 * t + 3) as i64 } else { 0 };
@@ -28,6 +29,7 @@ fn enumerate(n: usize, horizon: usize, seed: usize, u: usize, left: usize, time:
 fn schedule(n: usize, horizon: usize, seed: usize) -> (Problem, Vec<usize>) {
     let mut cost = Vec::new();
     let mut triplets = Vec::new();
+
     let mut lo = vec![1.; 2 * n];
     let mut hi = lo.clone();
     let mut links = Vec::new();
@@ -49,6 +51,7 @@ fn schedule(n: usize, horizon: usize, seed: usize) -> (Problem, Vec<usize>) {
         for t in 0..horizon - 1 {
             let sign = if (i + t) % 2 == 1 { -1. } else { 1. };
             let row = lo.len();
+
             for (j, &(u, v, time)) in links.iter().enumerate() {
                 if v == i && time == t {
                     triplets.push((row, j, sign));
@@ -56,14 +59,19 @@ fn schedule(n: usize, horizon: usize, seed: usize) -> (Problem, Vec<usize>) {
                     triplets.push((row, j, -sign));
                 }
             }
+
             lo.push(if sign > 0. { f64::NEG_INFINITY } else { 0. });
             hi.push(if sign > 0. { 0. } else { f64::INFINITY });
         }
     }
+
     let ids = (0..cost.len()).collect();
+
     let mut upper = vec![1.; cost.len()];
+
     if seed >= 2 {
         let row = lo.len();
+
         for (j, &(_, v, t)) in links.iter().enumerate() {
             if v == 0 {
                 triplets.push((row, j, (2 * t) as f64));

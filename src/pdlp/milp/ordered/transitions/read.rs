@@ -26,6 +26,7 @@ impl Lift {
 fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
     let small = |a: f64| a.fract() == 0. && a.abs() <= (1 << 23) as f64;
     let sign = p.sense().sign();
+
     if !small(p.offset()) {
         return None;
     }
@@ -39,7 +40,9 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
     let Some(j) = binary.iter().position(|&b| !b) else {
         return Some(Lift { scalar: None });
     };
+
     let b = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if b.lower()[i] != b.upper()[i] || !small(b.lower()[i]) {
             continue;
@@ -49,13 +52,16 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
             continue;
         };
         let unit = values[at];
+
         if unit.abs() != 1. || !values.iter().copied().all(small) {
             continue;
         }
         let multiplier = (unit * p.objective()[j] * sign) as i64;
+
         for (&k, &v) in cols.iter().zip(values) {
             arcs[k as usize].cost -= multiplier * v as i64;
         }
+
         return Some(Lift {
             scalar: Some((j, i, unit)),
         });
@@ -70,23 +76,28 @@ fn vertices(p: &Problem, binary: &[bool]) -> Option<Vec<[usize; 2]>> {
     let b = p.row_bounds();
     let a = p.constraints();
     let mut rows = Vec::new();
+
     for i in 0..p.num_rows() {
         if b.lower()[i] != 1. || b.upper()[i] != 1. {
             continue;
         }
         let (cols, values) = a.row(i);
+
         if cols.len() >= 2
             && values.iter().all(|&v| v == 1.)
             && cols.iter().all(|&j| binary[j as usize])
         {
             rows.push(i);
+
             if rows.len() > 64 {
                 return None;
             }
         }
     }
+
     rows.sort_unstable_by_key(|&i| std::cmp::Reverse(a.row(i).0.len()));
     let mut maximal = Vec::new();
+
     for i in rows {
         if !maximal.iter().any(|&r| {
             let row = a.row(r).0;
@@ -95,9 +106,11 @@ fn vertices(p: &Problem, binary: &[bool]) -> Option<Vec<[usize; 2]>> {
             maximal.push(i);
         }
     }
+
     if maximal.len() > 32 {
         return None;
     }
+
     degrees::pairs(p, &maximal)
 }
 
@@ -109,9 +122,12 @@ pub(super) fn tour(
 ) -> Option<(Tour, Lift)> {
     let pairs = vertices(p, binary)?;
     let a = p.constraints();
+
     let mut arcs = vec![Arc::default(); p.num_vars()];
     let lift = prices(p, binary, &mut arcs)?;
+
     let mut index = vec![0; p.num_vars()];
+
     for (v, &[out, into]) in pairs.iter().enumerate() {
         for (pos, &j) in a.row(out).0.iter().enumerate() {
             arcs[j as usize].from = v;
@@ -121,17 +137,22 @@ pub(super) fn tour(
             arcs[j as usize].to = v;
         }
     }
+
     // Every binary column must participate in both partitions.
     if ids.iter().any(|&j| arcs[j].from == arcs[j].to) {
         return None;
     }
+
     let outgoing = |v: usize| a.row(pairs[v][0]).0;
     let incoming = |v: usize| a.row(pairs[v][1]).0;
     let count: usize = ids.iter().map(|&j| outgoing(arcs[j].to).len()).sum();
+
     if count > 1_000_000 {
         return None;
     }
+
     let mut words = 0;
+
     for &j in ids {
         arcs[j].begin = words;
         words += outgoing(arcs[j].to).len().div_ceil(64);
@@ -147,8 +168,10 @@ pub(super) fn tour(
     // a selection in M. If M lies within one adjacent degree row,
     // the predecessor or successor of j must be in M.
     let b = p.row_bounds();
+
     let mut stamp = vec![0; p.num_vars()];
     let mut work = 5_000_000usize;
+
     for i in 0..p.num_rows() {
         if i.is_multiple_of(128) && stop() {
             return None;
@@ -160,10 +183,13 @@ pub(super) fn tour(
         } else {
             continue;
         };
+
         let (cols, values) = a.row(i);
+
         if !values.iter().all(|v| v.abs() == 1.) || cols.iter().any(|&j| !binary[j as usize]) {
             continue;
         }
+
         let mut starts = u32::MAX;
         let mut ends = u32::MAX;
         let terms = || {
@@ -171,6 +197,7 @@ pub(super) fn tour(
                 .zip(values)
                 .map(|(&j, &v)| (j as usize, v * sign))
         };
+
         for (k, v) in terms() {
             if v < 0. {
                 stamp[k] = i + 1;
@@ -182,10 +209,13 @@ pub(super) fn tour(
             if v <= 0. {
                 continue;
             }
+
             let arc = arcs[j];
+
             if starts == 1 << arc.to || starts == u32::MAX {
                 let allowed = outgoing(arc.to);
                 work = work.checked_sub(allowed.len())?;
+
                 for &k in allowed {
                     if stamp[k as usize] != i + 1 {
                         exclude(j, k as usize);
@@ -195,8 +225,10 @@ pub(super) fn tour(
             if ends == 1 << arc.from || ends == u32::MAX {
                 let prev = incoming(arc.from);
                 work = work.checked_sub(prev.len())?;
+
                 for &k in prev {
                     let k = k as usize;
+
                     if stamp[k] != i + 1 {
                         exclude(k, j);
                     }
@@ -204,10 +236,12 @@ pub(super) fn tour(
             }
         }
     }
+
     // Intern the blocked sets before materializing successor lists.
     // Different arrival times or origins often allow identical transfers.
     let mut classes = std::collections::HashMap::with_capacity(ids.len());
     let mut size = 0;
+
     for &j in ids {
         let arc = &mut arcs[j];
         let mask = &blocked[arc.begin..arc.end];
@@ -220,8 +254,11 @@ pub(super) fn tour(
             (begin, size, group)
         });
     }
+
     let groups = classes.len();
+
     let mut next = vec![0; size];
+
     for ((to, mask), (mut pos, _, _)) in classes {
         for (i, &j) in outgoing(to).iter().enumerate() {
             if mask[i / 64] & (1 << (i % 64)) == 0 {

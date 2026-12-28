@@ -29,11 +29,14 @@ fn network(n: usize, whole: usize, degree: usize, missing_gate: bool) -> (Proble
 
             let x = upper.len();
             let load = x + 1;
+
             if u < whole {
                 integers.push(x);
             }
+
             upper.extend([1., f64::INFINITY]);
             terms.extend([(u, x, 1.), (n + v, x, 1.)]);
+
             let sum = lo.len();
             terms.extend([(sum, load, -1.), (sum + 1, 0, 1.), (sum + 1, load, -1.)]);
             lo.extend([0., 0.]);
@@ -47,6 +50,7 @@ fn network(n: usize, whole: usize, degree: usize, missing_gate: bool) -> (Proble
                 let flow = upper.len();
                 upper.push(f64::INFINITY);
                 terms.extend([(sum, flow, 1.), (rows[v], flow, 1.)]);
+
                 if u != s {
                     terms.push((rows[u], flow, -1.));
                 }
@@ -68,6 +72,7 @@ fn network(n: usize, whole: usize, degree: usize, missing_gate: bool) -> (Proble
         Bounds::new(vec![0.; upper.len()], upper).unwrap(),
     )
     .unwrap();
+
     (problem, integers)
 }
 
@@ -131,18 +136,23 @@ fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
             }),
         };
         let distances = Distances::new(&model);
+
         for _ in 0..128 {
             let mut cost = [[100; N]; N];
             let mut graph = DIAGONAL;
             let mut paid = 0u64;
+
             for (s, row) in cost.iter_mut().enumerate().take(n) {
                 row[s] = 0;
+
                 for (t, v) in row.iter_mut().enumerate().take(n) {
                     let pick = next() >> 61;
+
                     if s != t && pick <= 3 {
                         let bit = 1 << (8 * t + s);
                         graph |= bit;
                         *v = 0;
+
                         if pick != 0 && paid.count_ones() < LINKS {
                             paid |= bit;
                             *v = 1;
@@ -157,7 +167,9 @@ fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
                     }
                 }
             }
+
             let mut volume = 0u64;
+
             for (s, row) in cost.iter().enumerate().take(n) {
                 for (t, &v) in row.iter().enumerate().take(n) {
                     if v == 100 && model.demand[s][t] != 0 {

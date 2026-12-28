@@ -40,12 +40,14 @@ impl Tour {
         // An unrestricted transfer point is a good place to break a
         // cycle. Always check the full acyclicity condition below.
         let mut counts = [[0usize; 3]; 16];
+
         for &j in ids {
             let arc = self.arcs[j];
             counts[arc.from][0] += 1;
             counts[arc.to][1] += 1;
             counts[arc.to][2] += arc.end - arc.begin;
         }
+
         let mut roots: [usize; 16] = std::array::from_fn(|i| i);
         roots[..self.n].sort_unstable_by_key(|&v| {
             let [a, b, allowed] = counts[v];
@@ -58,6 +60,7 @@ impl Tour {
             }
 
             degree.fill(0);
+
             for &j in ids {
                 if self.arcs[j].to != root {
                     for &k in self.after(j) {
@@ -68,11 +71,14 @@ impl Tour {
 
             open.extend(ids.iter().copied().filter(|&j| degree[j] == 0));
             let mut count = 0;
+
             while let Some(j) = open.pop() {
                 count += 1;
+
                 if self.arcs[j].to != root {
                     for &k in self.after(j) {
                         degree[k as usize] -= 1;
+
                         if degree[k as usize] == 0 {
                             open.push(k as usize);
                         }
@@ -96,6 +102,7 @@ impl Tour {
             // When there are few ties it is cheaper to keep each arc
             // separate and exclude its origin as well as its destination.
             let mut edges = 0;
+
             for &j in ids {
                 self.arcs[j].group = j;
                 edges += self.after(j).len();
@@ -127,6 +134,7 @@ impl Search<'_> {
     /// 'left' still to visit after j. The root is implicit.
     fn price(&mut self, j: usize, left: usize) -> Option<i64> {
         let arc = self.tour.arcs[j];
+
         if arc.to == self.root {
             return Some(if left == 0 { arc.cost } else { INF });
         }
@@ -137,9 +145,12 @@ impl Search<'_> {
         } else {
             omit(omit(left, arc.from.max(arc.to)), arc.from.min(arc.to))
         };
+
         let slot = arc.group * self.width + mask;
+
         if self.table[slot] == i64::MIN {
             self.work += 1;
+
             if self.work.is_multiple_of(256) && (self.stop)() {
                 return None;
             }
@@ -152,11 +163,14 @@ impl Search<'_> {
     fn choose(&mut self, j: usize, left: usize) -> Option<(i64, usize)> {
         let arc = self.tour.arcs[j];
         let mut best = (INF, 0);
+
         for i in arc.begin..arc.end {
             let k = self.tour.next[i] as usize;
             let v = self.tour.arcs[k].to;
+
             if (v == self.root && left == 0) || left & (1 << v) != 0 {
                 let cost = self.price(k, left & !(1 << v))?;
+
                 if cost < best.0 {
                     best = (cost, k);
                 }
@@ -168,24 +182,31 @@ impl Search<'_> {
     fn minimum(&mut self, ids: &[usize]) -> Option<(i64, Vec<f64>)> {
         let mut best = (INF, 0);
         let full = (1 << self.root) - 1;
+
         for &j in ids {
             let arc = self.tour.arcs[j];
+
             if arc.from == self.root {
                 let cost = self.price(j, full ^ (1 << arc.to))?;
+
                 if cost < best.0 {
                     best = (cost, j);
                 }
             }
         }
         let (cost, mut j) = best;
+
         if cost == INF {
             return None;
         }
+
         let mut x = vec![0.; self.tour.arcs.len()];
         let mut left = full;
+
         loop {
             x[j] = 1.;
             let v = self.tour.arcs[j].to;
+
             if v == self.root {
                 break;
             }
@@ -218,6 +239,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             v
         }
     };
+
     for &j in ids {
         let arc = &mut tour.arcs[j];
         arc.from = renumber(arc.from);
@@ -225,9 +247,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     }
     let (width, groups, edges) = tour.layout(ids);
     let entries = groups * width;
+
     if entries > 1_000_000 || edges > 50_000_000 / width {
         return None;
     }
+
     let mut search = Search {
         tour,
         root,
@@ -239,6 +263,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let (price, mut x) = search.minimum(ids)?;
     let constant = lift.expand(p, &mut x);
     let optimum = p.offset() + constant + p.sense().sign() * price as f64;
+
     candidate(p, x, ids, 0.).filter(|point| point.objective == optimum)
 }
 
