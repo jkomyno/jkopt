@@ -204,45 +204,93 @@ fn witness(
 
 const TRIES: usize = 16_384;
 
-// If the interval search budget covers every placement, visit each one
-// once. Extra restrictions can only raise this lower bound. Never
-// report a partial enumeration as the relaxed optimum.
+// Charge a job's unavoidable load to every plan up front. The
+// remaining increments are nonnegative, so a partial peak that
+// already reaches the incumbent rules out all of its completions.
+struct Scan {
+    extra: Vec<Vec<(usize, usize)>>,
+    load: Vec<usize>,
+    selected: Vec<usize>,
+    plan: Vec<usize>,
+    best: usize,
+    left: usize,
+}
+
+impl Scan {
+    fn visit(
+        &mut self,
+        groups: &[Vec<usize>],
+        peak: usize,
+        stop: &impl Fn() -> bool,
+    ) -> Option<()> {
+        let (choices, rest) = groups.split_last()?;
+        for &j in choices {
+            if stop() {
+                return None;
+            }
+            self.selected[rest.len()] = j;
+            let mut next = peak;
+            for &(i, w) in &self.extra[j] {
+                self.load[i] += w;
+                next = next.max(self.load[i]);
+            }
+            if next < self.best && !rest.is_empty() {
+                self.visit(rest, next, stop)?;
+            } else {
+                self.left = self.left.checked_sub(1)?;
+                if next < self.best {
+                    self.best = next;
+                    self.plan.copy_from_slice(&self.selected);
+                }
+            }
+            for &(i, w) in &self.extra[j] {
+                self.load[i] -= w;
+            }
+        }
+        Some(())
+    }
+}
+
 fn enumerate(
     groups: &[Vec<usize>],
     loads: &[(Vec<usize>, usize)],
     stop: &impl Fn() -> bool,
 ) -> Option<(usize, Vec<usize>)> {
+    // At most one extra choice group beyond the exhaustive budget.
+    // Never report a partial enumeration as the relaxed optimum.
     let count = groups
         .iter()
         .try_fold(1_usize, |n, g| n.checked_mul(g.len()))?;
-    if count > TRIES {
+    if count > TRIES * groups.iter().map(Vec::len).max()? {
         return None;
     }
 
-    let mut best = usize::MAX;
-    let mut selected = vec![0; groups.len()];
-    let mut plan = vec![0; groups.len()];
-    'plan: for mut code in 0..count {
-        if stop() {
-            return None;
-        }
-        for (j, g) in selected.iter_mut().zip(groups) {
-            *j = g[code % g.len()];
-            code /= g.len();
-        }
-
-        let mut peak = 0;
-        for (row, fixed) in loads {
-            peak = peak.max(fixed + selected.iter().map(|&j| row[j]).sum::<usize>());
-            if peak >= best {
-                continue 'plan;
+    let mut extra = vec![vec![]; loads.first()?.0.len()];
+    let mut load = Vec::with_capacity(loads.len());
+    for (i, (row, fixed)) in loads.iter().enumerate() {
+        let mut base = *fixed;
+        for g in groups {
+            let least = g.iter().map(|&j| row[j]).min()?;
+            base += least;
+            for &j in g {
+                if row[j] > least {
+                    extra[j].push((i, row[j] - least));
+                }
             }
         }
-        best = peak;
-        plan.copy_from_slice(&selected);
+        load.push(base);
     }
-
-    Some((best, plan))
+    let peak = *load.iter().max()?;
+    let mut scan = Scan {
+        extra,
+        load,
+        selected: vec![0; groups.len()],
+        plan: vec![0; groups.len()],
+        best: usize::MAX,
+        left: TRIES,
+    };
+    scan.visit(groups, peak, stop)?;
+    Some((scan.best, scan.plan))
 }
 
 pub(super) fn evaluate(
@@ -379,6 +427,64 @@ mod tests {
 
         let wide = vec![vec![0, 1]; 64];
         assert_eq!(enumerate(&wide, &rows, &|| false), None);
+    }
+
+    #[test]
+    fn pruning_can_cover_more_plans_than_the_leaf_budget() {
+        let groups: Vec<Vec<usize>> = (0..9).map(|i| (3 * i..3 * i + 3).collect()).collect();
+        let loads = [([3, 1, 2].repeat(9), 4)];
+        let best: Vec<_> = (0..9).map(|i| 3 * i + 1).collect();
+        assert_eq!(enumerate(&groups, &loads, &|| false), Some((13, best)));
+
+        // Until the last choice the partial peak stays zero. All
+        // 19,683 leaves would be needed to certify the value one.
+        let mut a = vec![0; 27];
+        let mut b = a.clone();
+        a[0] = 1;
+        b[1] = 1;
+        b[2] = 1;
+        assert_eq!(enumerate(&groups, &[(a, 0), (b, 0)], &|| false), None);
+    }
+
+    #[test]
+    fn pruned_peaks_match_small_dense_and_sparse_plans() {
+        let groups: Vec<Vec<usize>> = (0..5).map(|i| (3 * i..3 * i + 3).collect()).collect();
+        let mut draw = super::super::random_index(61878);
+        for case in 0..96 {
+            let loads: Vec<_> = (0..=case % 11)
+                .map(|_| {
+                    let row: Vec<_> = (0..15)
+                        .map(|_| draw(32).saturating_sub(case % 32))
+                        .collect();
+                    (row, draw(12))
+                })
+                .collect();
+            let peak = |plan: &[usize]| {
+                loads
+                    .iter()
+                    .map(|(row, fixed)| *fixed + plan.iter().map(|&j| row[j]).sum::<usize>())
+                    .max()
+                    .unwrap()
+            };
+            let best = (0..3_usize.pow(5))
+                .map(|mut code| {
+                    let plan: Vec<_> = groups
+                        .iter()
+                        .map(|g| {
+                            let j = g[code % 3];
+                            code /= 3;
+                            j
+                        })
+                        .collect();
+                    peak(&plan)
+                })
+                .min()
+                .unwrap();
+            let (value, plan) = enumerate(&groups, &loads, &|| false).unwrap();
+            assert_eq!(value, best);
+            assert_eq!(peak(&plan), best);
+            assert!(plan.iter().zip(&groups).all(|(j, g)| g.contains(j)));
+        }
     }
 
     #[test]
