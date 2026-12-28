@@ -2,6 +2,7 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
+from report_miplib_progress import PANEL_ORDERS, manifest, median_report
 from report_solver_pairs import (
     BENCH, ROUNDS, equal_nodes, fixed_nodes, main, mip, node_counts, pairs, panels,
 )
@@ -13,6 +14,7 @@ REPLAYS = (
     "repair/fourth",
     "repair/fifth",
     "repair/sixth",
+    "repair",
 )
 
 
@@ -129,6 +131,36 @@ class Coverage(unittest.TestCase):
                 after = {key for key, (_, passed) in outcomes.items() if passed}
                 self.assertEqual((previous | before) - after, set())
                 previous = after
+
+    def test_replay_repairs_earlier_cost_and_bound_losses(self):
+        def changes(panel, filename, folder):
+            rows = mip.read(BENCH / "results" / folder / filename)
+            return {
+                (r["order"], r["name"], r["metric"]): r["change"]
+                for r in median_report(rows, manifest(panel), PANEL_ORDERS[panel], ROUNDS)
+            }
+
+        for panel, filename, recovered in (
+            ("compact", "mip-cumulative.tsv", {"win": 17}),
+            ("orion", "orion-local.tsv", {"win": 4, "tie": 1}),
+        ):
+            with self.subTest(panel=panel):
+                previous_losses = {
+                    key
+                    for folder in ("climb", *REPLAYS[:-1])
+                    for key, result in changes(panel, filename, folder).items()
+                    if key[2] != "gap" and result == "loss"
+                }
+                current = changes(panel, filename, REPLAYS[-1])
+                self.assertNotIn("loss", current.values())
+                self.assertEqual(Counter(current[k] for k in previous_losses), recovered)
+                # Rejected estimates stay visible even when all comparable medians hold.
+                missing = {k for k, result in current.items() if result == "baseline-only"}
+                expected = {
+                    ("original", "neos-3754480-nidda", metric)
+                    for metric in ("objective", "bound", "gap")
+                }
+                self.assertEqual(missing, expected if panel == "compact" else set())
 
     def test_historical_counts_exclude_extra_schedule_permutations(self):
         counts = Counter()
