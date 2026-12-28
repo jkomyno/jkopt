@@ -600,6 +600,12 @@ impl Solver {
     /// objective with at least 64 iterations available can try eliminating
     /// square epigraphs, reducing conic assignments or solving disjoint
     /// diagonal ellipsoids whose centers satisfy the variable bounds.
+    /// Single precision can also eliminate linked square epigraphs on
+    /// one CPU thread with the same budget. Its Newton iterations store
+    /// the matrix and variables in `f32`. The solver recovers eliminated
+    /// variables and prices in `f64` and checks the original problem.
+    /// For tolerances below `f32::EPSILON`, one more `f32` correction
+    /// can use the residual at this point. It costs one iteration.
     /// Each pass over the active axes counts as one iteration. For constant
     /// objectives with `d + 2` leading equalities, right side `(1,1,0,…)`,
     /// and identity Lorentz blocks of size `d + 1`, a weighted FISTA trial
@@ -632,7 +638,12 @@ impl Solver {
         if problem.cones().is_empty() {
             return Err(SettingsError::ProblemMismatch);
         }
-        if single_cpu_f64(&settings)
+        let narrow_square = settings.device == Device::Cpu
+            && settings.threads == 1
+            && settings.precision == Precision::F32
+            && super::conic::epigraph::rotated_columns(problem.constraints(), &problem.cones()[0])
+                .is_some();
+        if (single_cpu_f64(&settings) || narrow_square)
             && problem.quadratic().is_none()
             && settings.iteration_limit >= 64
         {
@@ -673,6 +684,24 @@ impl Solver {
         let mut iterations = 0;
 
         let (p, settings) = (&self.problem, &self.settings);
+
+        if settings.precision == Precision::F32 {
+            if let Some(point) = super::conic::epigraph::solve(p, settings, start, &mut iterations)
+                && let Some(result) = self.accept_cone(&point, iterations, start)
+            {
+                self.center = point;
+                return result;
+            }
+            return self
+                .pdhg_fallback(
+                    start,
+                    iterations,
+                    initial,
+                    #[cfg(feature = "direct")]
+                    None,
+                )
+                .await;
+        }
 
         if let Some(proof) = super::conic::ellipsoids::separate(p, settings, start, &mut iterations)
         {

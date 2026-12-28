@@ -5,7 +5,7 @@
 
 use super::super::{Instant, Point, Problem, Settings};
 use super::exhausted;
-use crate::Csr;
+use crate::{Csr, Precision, Real, SecondOrderCone};
 use core::ops::Range;
 
 struct Loss {
@@ -25,7 +25,7 @@ struct Link {
 impl Link {
     // The eliminated coordinate occurs in just this defining row.
     // Forward values and both derivatives use only the remaining terms.
-    fn terms<'a>(&'a self, a: &'a Csr<f64>) -> impl Iterator<Item = (usize, f64)> + 'a {
+    fn terms<'a, T: Real>(&'a self, a: &'a Csr<T>) -> impl Iterator<Item = (usize, T)> + 'a {
         let (cols, values) = a.row(self.row);
         cols.iter().zip(values).filter_map(|(&j, &v)| {
             let j = j as usize;
@@ -39,6 +39,26 @@ struct Reduction {
     links: Vec<Link>,
     variables: Vec<usize>,
     bounds: Vec<(usize, usize, f64)>,
+}
+
+// Check the rotation before allocating any workspace for the reduction.
+pub(in crate::pdlp) fn rotated_columns(a: &Csr<f64>, cone: &SecondOrderCone) -> Option<(u32, u32)> {
+    let head = cone.rows().start;
+    let (cols, values) = a.row(head);
+    let (&[left, right], &[k, l]) = (cols, values) else {
+        return None;
+    };
+
+    if cone.rows().len() < 3
+        || (k - core::f64::consts::FRAC_1_SQRT_2).abs() > f64::EPSILON
+        || k != l
+        || a.row(head + 1) != (cols, &[k, -k][..])
+        || cone.offset().iter().any(|&v| v != 0.)
+    {
+        return None;
+    }
+
+    Some((left, right))
 }
 
 impl Reduction {
@@ -92,20 +112,7 @@ impl Reduction {
         for cone in p.cones() {
             let block = cone.rows();
             let head = block.start;
-            let (cols, values) = a.row(head);
-            let (&[left, right], &[k, l]) = (cols, values) else {
-                return None;
-            };
-
-            if block.len() < 3
-                || (k - core::f64::consts::FRAC_1_SQRT_2).abs() > f64::EPSILON
-                || k != l
-                || a.row(head + 1) != (cols, &[k, -k][..])
-                || cone.offset().iter().any(|&v| v != 0.)
-            {
-                return None;
-            }
-
+            let (left, right) = rotated_columns(a, cone)?;
             let defining = defining.get_or_insert_with(|| Self::defining_rows(p, &mut used));
 
             // Each cone coordinate has a defining row a'x - z = b.
@@ -196,57 +203,61 @@ impl Reduction {
         })
     }
 
-    fn forward(&self, p: &Problem, x: &mut [f64]) {
+    fn forward<T: Real>(&self, p: &Problem, a: &Csr<T>, x: &mut [T]) {
         for loss in &self.losses {
-            x[self.links[loss.fixed].column] = loss.scale;
-            let mut sum = 0.;
+            let scale = T::from_f64(loss.scale);
+            x[self.links[loss.fixed].column] = scale;
+            let mut sum = T::ZERO;
 
             for link in &self.links[loss.tails.clone()] {
-                let v = link
-                    .terms(p.constraints())
-                    .map(|(j, a)| a * x[j])
-                    .sum::<f64>()
-                    - p.row_bounds().lower()[link.row];
+                let v = link.terms(a).fold(T::ZERO, |sum, (j, v)| sum + v * x[j])
+                    - T::from_f64(p.row_bounds().lower()[link.row]);
                 x[link.column] = v;
                 sum += v * v;
             }
-            let output = 0.5 * sum / loss.scale;
+            let output = T::from_f64(0.5) * sum / scale;
             x[self.links[loss.output].column] = output;
             x[loss.value] = output;
         }
     }
 
-    fn reverse(
+    fn derivatives<T: Real>(
         &self,
-        a: &Csr<f64>,
-        point: &mut Point,
-        g: &mut [f64],
-        h: &mut [f64],
-        partial: &mut Vec<f64>,
+        p: &Problem,
+        a: &Csr<T>,
+        (x, y): (&mut [T], &mut [f64]),
+        g: &mut [T],
+        h: &mut [T],
+        partial: &mut Vec<T>,
     ) {
-        let Point { x, y } = point;
+        self.forward(p, a, x);
+        h.fill(T::ZERO);
+        for (v, c) in g.iter_mut().zip(p.objective()) {
+            *v = T::from_f64(p.sense().sign() * c);
+        }
 
         for loss in self.losses.iter().rev() {
             // For t = ||r||²/(2s), the tail multiplier is -g_t r/s.
             // Propagate the diagonal Hessian approximation through t.
+            let scale = T::from_f64(loss.scale);
             let price = g[loss.value];
             let curvature = h[loss.value];
-            y[self.links[loss.output].row] = price;
+            y[self.links[loss.output].row] = price.to_f64();
 
             let tails = &self.links[loss.tails.clone()];
-            let shared = curvature != 0. && tails.len() > 1;
+            let shared = curvature != T::ZERO && tails.len() > 1;
 
             if shared && partial.is_empty() {
-                partial.resize(g.len(), 0.);
+                partial.resize(g.len(), T::ZERO);
             }
 
             for link in tails {
-                let d = x[link.column] / loss.scale;
+                let d = x[link.column] / scale;
                 let slope = price * d;
                 let weight = if shared {
-                    price / loss.scale
+                    price / scale
                 } else {
-                    price / loss.scale + curvature * d * d
+                    price / scale + curvature * d * d
                 };
 
                 for (col, v) in link.terms(a) {
@@ -273,10 +284,11 @@ impl Reduction {
         }
     }
 
-    // Intermediate steps need only the derivatives. Recover the cone
-    // and equality multipliers once, using the final propagated prices.
-    fn recover(&self, a: &Csr<f64>, point: &mut Point) {
+    // Recover cone, equality and active bound multipliers just once
+    // from the final propagated prices.
+    fn recover(&self, p: &Problem, point: &mut Point, g: &mut [f64]) {
         let Point { x, y } = point;
+        let a = p.constraints();
 
         for loss in &self.losses {
             let head = loss.cone;
@@ -298,6 +310,21 @@ impl Reduction {
                 y[link.row] = -slope;
             }
         }
+
+        let rows = p.row_bounds();
+        for &(i, j, v) in &self.bounds {
+            let price = g[j] / v;
+            let side = if price > 0. {
+                rows.lower()[i]
+            } else {
+                rows.upper()[i]
+            };
+
+            if x[j] == side / v {
+                y[i] = price;
+                g[j] = 0.;
+            }
+        }
     }
 }
 
@@ -313,13 +340,36 @@ pub(in crate::pdlp) fn solve(
         return None;
     }
     #[cfg(feature = "direct")]
-    if let &[s, offset, _] = p.cones().first()?.offset()
+    if settings.precision == Precision::F64
+        && let &[s, offset, _] = p.cones().first()?.offset()
         && s > 0.
         && s == offset
     {
         return affine(p, settings, start, used);
     }
     let reduction = Reduction::new(p)?;
+    if settings.precision == Precision::F32 {
+        diagonal(
+            p,
+            &p.constraints().cast::<f32>(),
+            &reduction,
+            settings,
+            start,
+            used,
+        )
+    } else {
+        diagonal(p, p.constraints(), &reduction, settings, start, used)
+    }
+}
+
+fn diagonal<T: Real>(
+    p: &Problem,
+    a: &Csr<T>,
+    reduction: &Reduction,
+    settings: &Settings,
+    start: Instant,
+    used: &mut u64,
+) -> Option<Point> {
     // The defining rows use only free variables and the values of other
     // losses. Trailing cone coordinates need no Newton workspace.
     let width = reduction
@@ -330,7 +380,8 @@ pub(in crate::pdlp) fn solve(
         .chain(reduction.losses.iter().map(|l| l.value))
         .max()
         .map_or(0, |j| j + 1);
-    let mut point = Point::zero(p);
+    let mut x = vec![T::ZERO; p.num_vars()];
+    let mut y = vec![0.; p.num_rows()];
     let mut lo = p.var_bounds().lower()[..width].to_vec();
     let mut hi = p.var_bounds().upper()[..width].to_vec();
     let rows = p.row_bounds();
@@ -345,12 +396,20 @@ pub(in crate::pdlp) fn solve(
         }
     }
     for &j in &reduction.variables {
-        point.x[j] = 0_f64.clamp(lo[j], hi[j]);
+        x[j] = T::from_f64(0_f64.clamp(lo[j], hi[j]));
     }
 
-    let mut g = vec![0.; width];
+    let mut g = vec![T::ZERO; width];
     let mut h = g.clone();
     let mut partial = Vec::new();
+
+    // A last-bit oscillation in a reduced variable need not prevent
+    // reconstruction. The original KKT check still decides acceptance.
+    let resolution = if T::PRECISION == Precision::F32 {
+        T::from_f64(f64::from(f32::EPSILON))
+    } else {
+        T::from_f64(1e-14)
+    };
 
     // A diagonal step can cycle on coupled residuals. Cap the trial
     // and let PDHG take over if the coordinates fail to settle.
@@ -362,44 +421,74 @@ pub(in crate::pdlp) fn solve(
         *used += 1;
         settings.report(*used);
 
-        reduction.forward(p, &mut point.x);
-        h.fill(0.);
-
-        for (v, c) in g.iter_mut().zip(p.objective()) {
-            *v = p.sense().sign() * c;
-        }
-        reduction.reverse(p.constraints(), &mut point, &mut g, &mut h, &mut partial);
+        reduction.derivatives(p, a, (&mut x, &mut y), &mut g, &mut h, &mut partial);
 
         let mut changed = false;
 
         for &j in &reduction.variables {
-            if h[j] > 0. {
-                let value = (point.x[j] - g[j] / h[j]).clamp(lo[j], hi[j]);
+            if !g[j].is_finite() || !h[j].is_finite() {
+                return None;
+            }
+            if h[j] > T::ZERO {
+                let value = T::from_f64((x[j] - g[j] / h[j]).to_f64().clamp(lo[j], hi[j]));
 
-                if (value - point.x[j]).abs() > 1e-14 * (1. + value.abs()) {
-                    point.x[j] = value;
+                if (value - x[j]).abs() > resolution * (T::ONE + value.abs()) {
+                    x[j] = value;
                     changed = true;
                 }
             }
         }
-        if !changed {
-            reduction.recover(p.constraints(), &mut point);
+        if changed {
+            continue;
+        }
 
-            for &(i, j, v) in &reduction.bounds {
-                let price = g[j] / v;
-                let side = if price > 0. {
-                    rows.lower()[i]
-                } else {
-                    rows.upper()[i]
-                };
-
-                if point.x[j] == side / v {
-                    point.y[i] = price;
-                    g[j] = 0.;
+        let mut point = Point {
+            x: x.into_iter().map(Real::to_f64).collect(),
+            y,
+        };
+        let mut g: Vec<f64> = g.into_iter().map(Real::to_f64).collect();
+        if T::PRECISION == Precision::F32 {
+            // Recover active bounds in their original units before
+            // reconstructing eliminated variables and their prices.
+            for &j in &reduction.variables {
+                if point.x[j] == T::from_f64(lo[j]).to_f64() {
+                    point.x[j] = lo[j];
+                } else if point.x[j] == T::from_f64(hi[j]).to_f64() {
+                    point.x[j] = hi[j];
                 }
             }
-            return Some(point);
+            let mut curvature = vec![0.; width];
+            let evaluate = |point: &mut Point, g: &mut [f64], curvature: &mut [f64]| {
+                reduction.derivatives(
+                    p,
+                    p.constraints(),
+                    (&mut point.x, &mut point.y),
+                    g,
+                    curvature,
+                    &mut Vec::new(),
+                );
+            };
+            evaluate(&mut point, &mut g, &mut curvature);
+            // At a target below the storage resolution, compute the
+            // residual in the original coordinates and solve once for
+            // a single-precision correction around the recovered point.
+            if settings.tolerance < resolution.to_f64() && !exhausted(settings, start, *used) {
+                *used += 1;
+                settings.report(*used);
+                for &j in &reduction.variables {
+                    if curvature[j] > 0. {
+                        let step = T::from_f64(g[j]) / T::from_f64(curvature[j]);
+                        if step.is_finite() {
+                            point.x[j] = (point.x[j] - step.to_f64()).clamp(lo[j], hi[j]);
+                        }
+                    }
+                }
+                evaluate(&mut point, &mut g, &mut curvature);
+            }
         }
+
+        reduction.recover(p, &mut point, &mut g);
+        return Some(point);
     }
     None
 }
@@ -544,7 +633,7 @@ fn affine(p: &Problem, settings: &Settings, start: Instant, used: &mut u64) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bounds, SecondOrderCone, Solver, Status};
+    use crate::{Bounds, Solver, Status};
     use core::f64::consts::FRAC_1_SQRT_2 as K;
 
     #[test]
@@ -671,65 +760,113 @@ mod tests {
         assert!(Reduction::new(&make(5, -0.25)).is_none());
     }
 
-    #[test]
-    fn linked_square_recovers_duals_and_rejects_an_invalid_trial() {
-        // min t, with t >= (x+1)^2, x >= 1. The output is first,
-        // so recovery must reverse the sign on the rotated coordinate.
+    // Minimize t >= (x + shift)^2, with x and t bounded below.
+    // The output comes first in the cone, so its rotated price changes sign.
+    fn linked_square(lower: f64, shift: f64, floor: f64) -> Problem {
         let inf = f64::INFINITY;
-        let problem = |lower| {
-            Problem::minimize(
-                vec![1., 0., 0., 0., 0.],
-                Csr::from_triplets(
-                    7,
-                    5,
-                    [
-                        (0, 0, 1.),
-                        (0, 2, -1.),
-                        (1, 3, -1.),
-                        (2, 1, 1.),
-                        (2, 4, -1.),
-                        (3, 1, 1.),
-                        (4, 2, K),
-                        (4, 3, K),
-                        (5, 2, K),
-                        (5, 3, -K),
-                        (6, 4, 1.),
-                    ],
-                )
-                .unwrap(),
-                Bounds::new(
-                    vec![0., -0.5, -1., 1., -inf, -inf, -inf],
-                    vec![0., -0.5, -1., inf, inf, inf, inf],
-                )
-                .unwrap(),
-                Bounds::new(vec![lower, -inf, -inf, -inf, -inf], vec![inf; 5]).unwrap(),
+        Problem::minimize(
+            vec![1., 0., 0., 0., 0.],
+            Csr::from_triplets(
+                7,
+                5,
+                [
+                    (0, 0, 1.),
+                    (0, 2, -1.),
+                    (1, 3, -1.),
+                    (2, 1, 1.),
+                    (2, 4, -1.),
+                    (3, 1, 1.),
+                    (4, 2, K),
+                    (4, 3, K),
+                    (5, 2, K),
+                    (5, 3, -K),
+                    (6, 4, 1.),
+                ],
             )
-            .unwrap()
-            .with_cones(vec![SecondOrderCone::new(4, vec![0.; 3]).unwrap()])
-            .unwrap()
-        };
+            .unwrap(),
+            Bounds::new(
+                vec![0., -0.5, -shift, floor, -inf, -inf, -inf],
+                vec![0., -0.5, -shift, inf, inf, inf, inf],
+            )
+            .unwrap(),
+            Bounds::new(vec![lower, -inf, -inf, -inf, -inf], vec![inf; 5]).unwrap(),
+        )
+        .unwrap()
+        .with_cones(vec![SecondOrderCone::new(4, vec![0.; 3]).unwrap()])
+        .unwrap()
+    }
 
+    #[test]
+    fn narrow_newton_keeps_free_coordinates_narrow_and_recovers_active_limits() {
+        let inf = f64::INFINITY;
         let settings = Settings {
-            tolerance: 1e-9,
+            precision: Precision::F32,
+            tolerance: 1e-6,
             ..Settings::default()
         };
+        let solve = |floor| {
+            let p = linked_square(-inf, 1.1, floor);
+            let result = Solver::new_socp(&p, settings.clone()).unwrap().solve();
+            assert_eq!(result.status, Status::Optimal);
+            assert!(result.iterations <= 2);
+            result
+        };
+        let free = solve(-inf);
+        assert_eq!(free.x[1], f64::from(-1.1_f32));
+        assert_eq!(free.x[4], free.x[1] + 1.1);
+        let active = solve(1.1);
+        assert_eq!(active.x[1], 1.1);
+        assert_eq!(active.y[3], 4.4);
+    }
 
-        let p = problem(-inf);
-        let mut solver = Solver::new_socp(&p, settings.clone()).unwrap();
-        let solution = solver.solve();
-        assert_eq!(solution.status, Status::Optimal);
-        assert_eq!(solution.objective, 4.);
-        assert_eq!(solution.y[3], 4.);
-        assert_eq!(solution.iterations, 1);
-        assert_eq!(solver.solve().iterations, 0);
+    #[test]
+    fn narrow_correction_consumes_a_step_and_respects_the_reserved_budget() {
+        let p = linked_square(f64::NEG_INFINITY, 1.1, f64::NEG_INFINITY);
+        let trial = |iteration_limit| {
+            let settings = Settings {
+                precision: Precision::F32,
+                tolerance: 1e-10,
+                iteration_limit,
+                ..Settings::default()
+            };
+            let mut used = 0;
+            let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
+            (used, point.x[1])
+        };
+        // The narrow optimum is rounded. Only the longer trial can
+        // afford to correct the remaining error in the original units.
+        assert_eq!(trial(4), (2, f64::from(-1.1_f32)));
+        let (steps, x) = trial(6);
+        assert_eq!(steps, 3);
+        assert!((x + 1.1).abs() < 1e-14);
+    }
 
-        // A separate bound on the epigraph makes the trial infeasible.
-        // Original-unit verification must discard it and resume PDHG.
-        let p = problem(5.);
-        let solution = Solver::new_socp(&p, settings).unwrap().solve();
-        assert_eq!(solution.status, Status::Optimal);
-        assert!(solution.iterations > 1);
-        assert!((solution.objective - 5.).abs() < 1e-7);
+    #[test]
+    fn linked_square_recovers_duals_and_rejects_an_invalid_trial() {
+        for (precision, tolerance) in [(Precision::F64, 1e-9), (Precision::F32, 1e-6)] {
+            let settings = Settings {
+                precision,
+                tolerance,
+                ..Settings::default()
+            };
+
+            let p = linked_square(f64::NEG_INFINITY, 1., 1.);
+            let mut solver = Solver::new_socp(&p, settings.clone()).unwrap();
+            let solution = solver.solve();
+            assert_eq!(solution.status, Status::Optimal);
+            assert_eq!(solution.objective, 4.);
+            assert_eq!(solution.y[3], 4.);
+            assert_eq!(solution.iterations, 1, "{precision}");
+            assert_eq!(solver.solve().iterations, 0);
+
+            // A separate bound on the epigraph makes the trial infeasible.
+            // Original-unit verification must discard it and resume PDHG.
+            let p = linked_square(5., 1., 1.);
+            let solution = Solver::new_socp(&p, settings).unwrap().solve();
+            assert_eq!(solution.status, Status::Optimal);
+            assert!(solution.iterations > 1);
+            assert!((solution.objective - 5.).abs() < 10. * tolerance);
+        }
     }
 
     #[cfg(feature = "direct")]
