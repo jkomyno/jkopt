@@ -1,4 +1,4 @@
-use super::{Model, Stock, cumulative, dominates, trial};
+use super::{Model, Outcome, Stock, cumulative, dominates, trial};
 use crate::{Bounds, Csr, Problem};
 
 const DAYS: usize = 3;
@@ -154,10 +154,11 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
         let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
         let expected = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
         positive += usize::from(expected > 0.);
-        let (point, bound) = trial(&p, &ids, 1e-9, |_| false, || {}).unwrap();
+        let Some(Outcome::Schedule(point, bound)) = trial(&p, &ids, 1e-9, |_| false, || {}) else {
+            panic!("expected a schedule");
+        };
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected);
-        let bound = bound.unwrap();
         assert!(bound <= expected && expected - bound < 1e-12);
     }
     assert!(positive > 0);
@@ -267,7 +268,7 @@ fn interruption_keeps_only_a_checked_point_and_a_full_prefix_bound() {
             }
             calls.get() > 0
         };
-        let (point, lower) = super::search(
+        let Some(Outcome::Schedule(point, lower)) = super::search(
             &p,
             &ids,
             1e-9,
@@ -275,15 +276,16 @@ fn interruption_keeps_only_a_checked_point_and_a_full_prefix_bound() {
             stop,
             || calls.set(calls.get() + 1),
             1,
-        )
-        .unwrap();
+        ) else {
+            panic!("expected an incumbent");
+        };
 
         let exact = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
         assert_eq!(calls.get(), 1);
-        assert!(lower.unwrap() <= exact);
+        assert!(lower <= exact);
         assert!(point.objective >= exact);
         assert_eq!(point.violation, 0.);
-        interrupted += usize::from(observed.get() && point.objective > lower.unwrap());
+        interrupted += usize::from(observed.get() && point.objective > lower);
     }
     assert!(interrupted > 0);
 }
@@ -306,4 +308,40 @@ fn rejected_purchases_still_count_toward_cancellation() {
     };
     assert!(frontier.buy(0, 0., 0, Stock::default()).is_none());
     assert!(frontier.labels.is_empty());
+}
+
+#[test]
+fn an_empty_complete_period_proves_infeasibility_but_a_cutoff_does_not() {
+    for allowance in [7., 8.] {
+        let mut p = fixture(2, false);
+        let ids = (0..p.num_vars()).collect::<Vec<_>>();
+        let mut upper = p.var_bounds().upper().to_vec();
+
+        // No new first-class stock can survive until the last day.
+        upper[14] = 0.;
+        upper[28] = 0.;
+        upper[28 + 6] = allowance;
+        p.set_var_bounds(Bounds::new(vec![0.; p.num_vars()], upper).unwrap())
+            .unwrap();
+
+        let probes = std::cell::Cell::new(0);
+        let stop = |_| {
+            probes.set(probes.get() + 1);
+            probes.get() == DAYS
+        };
+        assert!(trial(&p, &ids, 0., stop, || panic!("incomplete")).is_none());
+
+        let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+        if allowance < 8. {
+            assert!(matches!(
+                trial(&p, &ids, 0., |_| false, || {}),
+                Some(Outcome::Infeasible)
+            ));
+            assert_eq!(result.status, crate::MilpStatus::Infeasible);
+            assert_eq!(result.nodes, 0);
+            assert!(result.incumbent.is_none());
+        } else {
+            assert_eq!(result.incumbent.unwrap().violation, 0.);
+        }
+    }
 }

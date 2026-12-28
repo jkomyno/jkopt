@@ -404,13 +404,13 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         Some(())
     }
 
-    fn finish(mut self) -> Option<Vec<Label>> {
+    fn finish(mut self) -> Vec<Label> {
         self.labels.sort_unstable_by(|a, b| {
             a.cost
                 .total_cmp(&b.cost)
                 .then_with(|| b.counts.cmp(&a.counts))
         });
-        (!self.labels.is_empty()).then_some(self.labels)
+        self.labels
     }
 }
 
@@ -448,7 +448,7 @@ impl Period {
             search.advance(i, &prev[i])?;
         }
 
-        search.finish()
+        Some(search.finish())
     }
 }
 
@@ -466,13 +466,18 @@ fn sequence(levels: &[Vec<Label>]) -> Vec<Stock> {
     path
 }
 
+pub(super) enum Outcome {
+    Infeasible,
+    Schedule(Incumbent, f64),
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     tol: f64,
     stop: impl Fn(bool) -> bool,
     first: impl FnMut(),
-) -> Option<(Incumbent, Option<f64>)> {
+) -> Option<Outcome> {
     if stop(false) {
         return None;
     }
@@ -489,7 +494,7 @@ fn search(
     stop: impl Fn(bool) -> bool,
     mut first: impl FnMut(),
     width: usize,
-) -> Option<(Incumbent, Option<f64>)> {
+) -> Option<Outcome> {
     let mut levels = vec![vec![Label {
         stock: model.start,
         parent: 0,
@@ -525,6 +530,9 @@ fn search(
                 let Some(next) = step.next(levels.last()?, width, || stop(false)) else {
                     break;
                 };
+                if next.is_empty() {
+                    break;
+                }
                 levels.push(next);
             }
             if levels.len() == model.periods.len() + 1 {
@@ -539,7 +547,13 @@ fn search(
         };
         // Shortages have nonnegative prices. Only complete levels
         // can raise the lower bound, including on interruption.
-        bound = next[0].cost;
+        let Some(cheapest) = next.first() else {
+            // Every parent was explored and even the relaxed stock
+            // model ran out of schedules. A truncated pass or a work
+            // limit above must never yield this conclusion.
+            return (!incumbent).then_some(Outcome::Infeasible);
+        };
+        bound = cheapest.cost;
         levels.push(next);
     }
     if levels.len() == model.periods.len() + 1 {
@@ -548,7 +562,7 @@ fn search(
 
     best.map(|p| {
         let lower = bound.min(p.objective);
-        (p, Some(lower))
+        Outcome::Schedule(p, lower)
     })
 }
 

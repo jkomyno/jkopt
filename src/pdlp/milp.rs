@@ -1478,6 +1478,34 @@ fn search(
             model.ranked(cut, start, &settings, node_limit, &mut result, &report);
         }
         true
+    } else if original_search
+        && indicators.is_none()
+        && problem.num_vars() == integer_columns.len()
+        && let Some(outcome) = renewal::trial(
+            problem,
+            integer_columns,
+            settings.tolerance.min(1e-8),
+            |incumbent| {
+                // Reserve three quarters for ordinary search until
+                // the equipment model produces a checked schedule.
+                expired()
+                    || settings.time_limit.is_some_and(|t| {
+                        let budget = if incumbent { t - t / 4 } else { t / 4 };
+                        start.elapsed() >= budget
+                    })
+            },
+            || first = Some(start.elapsed()),
+        )
+    {
+        let renewal::Outcome::Schedule(point, lower) = outcome else {
+            result.status = Infeasible;
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        };
+        result.incumbent = Some(point);
+        result.first_incumbent_time = first;
+        result.best_bound = Some(lower);
+        true
     } else {
         false
     };
@@ -1529,26 +1557,6 @@ fn search(
             .or_else(|| {
                 if !original_search || indicators.is_some() {
                     return None;
-                }
-
-                if problem.num_vars() == integer_columns.len()
-                    && let Some(result) = renewal::trial(
-                        problem,
-                        integer_columns,
-                        settings.tolerance.min(1e-8),
-                        |incumbent| {
-                            // Reserve three quarters for ordinary search until
-                            // the equipment model produces a checked schedule.
-                            expired()
-                                || settings.time_limit.is_some_and(|t| {
-                                    let budget = if incumbent { t - t / 4 } else { t / 4 };
-                                    start.elapsed() >= budget
-                                })
-                        },
-                        || first = Some(start.elapsed()),
-                    )
-                {
-                    return Some(result);
                 }
 
                 proportional::trial(
