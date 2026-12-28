@@ -26,6 +26,7 @@ mod conflict;
 mod congestion;
 mod cover;
 mod cuboids;
+mod degrees;
 mod discount;
 mod disjoint;
 mod disjunction;

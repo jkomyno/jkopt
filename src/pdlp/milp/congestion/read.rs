@@ -2,7 +2,7 @@
 //! Match each flow to a capacity row, a link and its conservation
 //! equations. No information is taken from model names or ordering.
 
-use super::super::{binary_mask, integral::Signs};
+use super::super::{binary_mask, degrees};
 use super::{LINKS, Model, N, Problem};
 use crate::Sense;
 
@@ -67,33 +67,14 @@ impl Model {
         if !(3..=N).contains(&n) || degrees.len() != 2 * n {
             return None;
         }
-        let mut rows = vec![[usize::MAX; 2]; p.num_vars()];
-        let mut signs = Signs::new(2 * n);
-        for (r, &i) in degrees.iter().enumerate() {
-            if a.row(i).0.len() != n - 1 {
-                return None;
-            }
-            for (j, _) in entries(p, i) {
-                let [k, h] = rows[j];
-                if k == usize::MAX {
-                    rows[j][0] = r;
-                } else if h == usize::MAX && signs.join(k, r, true) {
-                    rows[j][1] = r;
-                } else {
-                    return None;
-                }
-            }
+        let mut pairs = degrees::pairs(p, &degrees)?;
+        if degrees.iter().any(|&i| a.row(i).0.len() != n - 1) {
+            return None;
         }
-        let sides: Vec<_> = (0..2 * n).map(|i| signs.root(i).1).collect();
-        for send in [false, true] {
-            let mut origins: Vec<_> = (0..2 * n).filter(|&r| sides[r] == send).collect();
-            let destinations: Vec<_> = (0..2 * n).filter(|&r| sides[r] != send).collect();
-            if origins.len() != n || destinations.len() != n {
-                continue;
-            }
-            let whole = |r: usize| entries(p, degrees[r]).all(|(j, _)| integer[j]);
-            origins.sort_by_key(|&r| !whole(r));
-            let fixed = origins.iter().take_while(|&&r| whole(r)).count();
+        for send in 0..2 {
+            let whole = |pair: &[usize; 2]| entries(p, pair[send]).all(|(j, _)| integer[j]);
+            pairs.sort_by_key(|pair| !whole(pair));
+            let fixed = pairs.iter().take_while(|pair| whole(pair)).count();
             if fixed == 0 || fixed * (n - 1) != ids.len() {
                 continue;
             }
@@ -107,27 +88,18 @@ impl Model {
                 demand: [[0; N]; N],
             };
             let mut endpoint = vec![None; p.num_vars()];
-            let mut used = 0;
-            for (s, &r) in origins.iter().enumerate() {
-                model.out[s] = b.lower()[degrees[r]] as u8;
-                // The only absent arc is the loop.
-                let h = *destinations
-                    .iter()
-                    .find(|&&h| entries(p, degrees[r]).all(|(j, _)| !rows[j].contains(&h)))?;
-                if used & (1 << h) != 0 {
-                    return None;
+            for (s, pair) in pairs.iter().enumerate() {
+                model.out[s] = b.lower()[pair[send]] as u8;
+                model.incoming[s] = b.lower()[pair[1 - send]] as u8;
+                for (j, _) in entries(p, pair[send]) {
+                    endpoint[j] = Some((s, n));
                 }
-                used |= 1 << h;
-                model.incoming[s] = b.lower()[degrees[h]] as u8;
-                for (j, _) in entries(p, degrees[h]) {
-                    let [a, b] = rows[j];
-                    let from = if a == h { b } else { a };
-                    let t = origins.iter().position(|&i| i == from)?;
-                    if t == s || model.edge[t][s] != usize::MAX {
-                        return None;
-                    }
-                    model.edge[t][s] = j;
-                    endpoint[j] = Some((t, s));
+            }
+            for (t, pair) in pairs.iter().enumerate() {
+                for (j, _) in entries(p, pair[1 - send]) {
+                    let (s, _) = endpoint[j]?;
+                    model.edge[s][t] = j;
+                    endpoint[j] = Some((s, t));
                 }
             }
 
