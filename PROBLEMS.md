@@ -234,6 +234,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   At 16 nodes four more proofs raised the count to 1,433. All 1,512
   closed by 500 nodes. Target the 79 remaining gaps at 16 nodes.
 
+  [Exchanging start times](benchmarks/regressions.md#trading-start-times-between-jobs)
+  improved 49 costs, tied 25 and worsened one in 75 one-second pairs.
+  Ten bounds weakened. Keep both checks on shuffled schedules.
+  [Repricing continuous delays](benchmarks/regressions.md#pricing-the-continuous-part-of-a-feasible-projection)
+  recovered the optimum of 35 on a schedule previously priced above
+  190,000. Of 432 fresh controls, only two had first-node proofs.
+
+  [Checking all eight packing capacities together](benchmarks/regressions.md#checking-capacity-in-both-halves-of-a-packing)
+  saved 11.15% at 78,700 nodes on `markshare2`. At one second extra
+  nodes left the gap unchanged on all five orders. Try improving the
+  lower bound with the same node limits.
+
   | Unfinished work | Evidence to preserve |
   | --- | --- |
   | Tighten first-node bounds on mixed models | [48 enumerated inputs](benchmarks/hillclimb.md#integral-overtime-costs) have 16 proofs at the first node and 48 by 2,500 nodes. |
@@ -382,6 +394,13 @@ bounds have no Lean optimality proof.
   solves per round and test both accuracy and peak memory.
   [Reusing buffers](benchmarks/regressions.md#separating-setup-from-solver-progress)
   kept full point exports identical across nine revisions in both precisions.
+
+  [Linked cone coordinates](benchmarks/regressions.md#derivatives-of-linked-cone-coordinates)
+  now use less temporary storage on chains with trailing auxiliary
+  variables. All nine binary64 time medians fell against both controls.
+  Binary32 uses PDHG and still missed the deadline on eight of nine
+  models. Separate setup, iteration speed and final accuracy when
+  measuring that path.
 
   | Unfinished family | Next check |
   | --- | --- |
