@@ -4,6 +4,8 @@
 //! through the dummy job. Thus every feasible selection visits all jobs
 //! in a single sequence. Extra constraints are checked when lifting it.
 
+mod transitions;
+
 use super::{Incumbent, Problem, assignment::bits, candidate};
 
 #[derive(Clone, Copy)]
@@ -138,6 +140,10 @@ fn assignments(p: &Problem, ids: &[usize], jobs: &[usize]) -> Option<Vec<Vec<Edg
 
 pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let n = p.num_vars().checked_sub(ids.len())?;
+
+    if n <= 1 {
+        return transitions::solve(p, ids, stop);
+    }
 
     // At most 16 * 2^16 entries (8 MiB) and 17 selected costs plus
     // the offset. All partial sums of these integers are exact in f64.
