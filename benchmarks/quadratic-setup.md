@@ -281,3 +281,37 @@ Use the same automatic harnesses and limits as in the full comparison.
 Run each once per model per round with `--only` and `--points`. Take
 the first line of the output point file as elapsed seconds and compare
 the SHA-256 digest of the remaining lines.
+
+## Reusing PDHG buffers
+
+At `d08f2a7` the solver converts each candidate back to original units
+in place. On restart, the old Hessian product can hold the shifted
+cost. Without cones the old row activities can also hold the price
+shift. Cones still need both arrays at once.
+
+Against `4dc4c76` this saved two allocations in both
+[setup plus solve](results/repair/qp/buffer-setup.tsv) and the
+[solve alone](results/repair/qp/buffer-solve.tsv). The table includes
+setup. Both runs took 844 and 830 iterations respectively.
+
+| Model | Allocations before | After | Peak live bytes before | After |
+| --- | ---: | ---: | ---: | ---: |
+| `cvxqp1_s` | 130 | 128 | 53,732 | 52,532 |
+| `cvxqp2_m` | 161 | 159 | 464,016 | 454,016 |
+
+Five paired rounds in automatic mode kept all 455
+[LP passes](results/repair/qp/buffer-netlib.tsv) and 690
+[QP passes](results/repair/qp/buffer-maros.tsv). The same 46 QPs
+missed the cost reference in every round. All 1,671,971 exported
+coordinates matched the [earlier digests](results/repair/qp/points.tsv).
+Median paired total time changed by −0.30% and −0.10% respectively.
+The evidence for this change is the lower allocation count.
+
+We also compared [full cone iterates](results/repair/qp/buffer-cones.tsv)
+on nine chains and six other models in both precisions. We set the
+`cblib` harness iteration limit to 128, used CPU PDHG with tolerance
+1e-6 and allowed 20 seconds. The 30 pairs matched in status, residuals,
+objective and every exported coordinate. Each digest excludes the
+elapsed time on the first line. The [network checks](results/repair/qp/buffer-networks.tsv)
+at seed 370767 passed all 960 calls. The two builds agreed on every
+result field apart from elapsed time.
