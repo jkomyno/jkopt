@@ -86,6 +86,37 @@ pub(super) fn mixed_binary(p: &Problem, ids: &[usize]) -> bool {
             .all(|&j| vars.lower()[j] == 0. && vars.upper()[j] == 1.)
 }
 
+// Keep disjoint equations with a positive integral quota. Columns in
+// skipped rows remain available for the next candidate group.
+fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize>)>> {
+    let mut available = super::binary_mask(p.var_bounds(), integers)?;
+    let mut groups = Vec::new();
+
+    for (i, &b) in p.row_bounds().lower().iter().enumerate() {
+        if b != p.row_bounds().upper()[i] || b.fract() != 0. || b < 1. {
+            continue;
+        }
+        let (cols, a) = p.constraints().row(i);
+
+        if b >= cols.len() as f64
+            || a.iter().any(|&v| v != 1.)
+            || cols.iter().any(|&j| !available[j as usize])
+        {
+            continue;
+        }
+
+        let mut ids = Vec::new();
+
+        for &j in cols {
+            available[j as usize] = false;
+            ids.push(j as usize);
+        }
+        groups.push((b as usize, ids));
+    }
+
+    (!groups.is_empty()).then_some(groups)
+}
+
 pub(super) fn run(
     p: &Problem,
     integers: &[usize],
@@ -473,40 +504,7 @@ impl Search<'_, '_> {
     // on or off. Rank each disjoint set and keep exactly its quota.
     fn quotas(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
         let p = self.p;
-        let mut available = vec![false; p.num_vars()];
-
-        for &j in self.integers {
-            available[j] = true;
-        }
-
-        let mut groups = Vec::new();
-
-        for (i, &b) in p.row_bounds().lower().iter().enumerate() {
-            if b != p.row_bounds().upper()[i] || b.fract() != 0. || b < 1. {
-                continue;
-            }
-            let (cols, a) = p.constraints().row(i);
-
-            if b >= cols.len() as f64
-                || a.iter().any(|&v| v != 1.)
-                || cols.iter().any(|&j| !available[j as usize])
-            {
-                continue;
-            }
-
-            let mut ids = Vec::new();
-
-            for &j in cols {
-                available[j as usize] = false;
-                ids.push(j as usize);
-            }
-            groups.push((b as usize, ids));
-        }
-
-        if groups.is_empty() {
-            return None;
-        }
-
+        let mut groups = quota_groups(p, self.integers)?;
         let start = Instant::now();
 
         let limits = solver.settings.clone();
@@ -952,6 +950,37 @@ mod tests {
             assert_eq!(p.var_bounds().lower(), &[0.; 6]);
             assert_eq!(p.var_bounds().upper(), &[1.; 6]);
         }
+    }
+
+    #[test]
+    fn quotas_keep_partial_groups_disjoint() {
+        let p = Problem::minimize(
+            vec![0.; 7],
+            Csr::from_triplets(
+                4,
+                7,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (1, 1, 1.),
+                    (1, 2, 1.),
+                    (2, 2, 1.),
+                    (2, 3, 1.),
+                    (2, 4, 1.),
+                    (3, 5, 1.),
+                    (3, 6, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![1., 1., 2., 1.]).unwrap(),
+            Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+        )
+        .unwrap();
+        // The second row overlaps the first. Its other switch is
+        // still available to the third row. Column six is continuous.
+        let groups = quota_groups(&p, &[0, 1, 2, 3, 4, 5]).unwrap();
+        assert_eq!(groups, [(1, vec![0, 1]), (2, vec![2, 3, 4])]);
+        assert!(quota_groups(&p, &[0, 2, 4, 5]).is_none());
     }
 
     #[test]
