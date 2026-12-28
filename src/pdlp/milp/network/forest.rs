@@ -178,4 +178,85 @@ impl Network {
 
         Some((x, u64::from(best)))
     }
+
+    // When the cheapest forest overloads a lane, keep the rounded
+    // capacities. For fixed switches the incidence matrix and integral
+    // limits admit an integral optimum. Every assignment off a spanning
+    // tree fixes all its remaining flows, from the leaves to the root.
+    pub(super) fn capacitated(&self, stop: &impl Fn() -> bool) -> Option<(Vec<f64>, u64)> {
+        let n = self.balance.len();
+        if self.arcs.len() > 32 {
+            return None;
+        }
+        let mut tree = Vec::with_capacity(n - 1);
+        let mut seen = vec![false; n];
+        let mut stack = vec![0usize];
+        seen[0] = true;
+
+        while let Some(v) = stack.pop() {
+            for &k in self.incoming[v].iter().chain(&self.outgoing[v]) {
+                let arc = &self.arcs[k];
+                let child = if v == arc.from { arc.to } else { arc.from };
+                if !std::mem::replace(&mut seen[child], true) {
+                    stack.push(child);
+                    tree.push((k, child));
+                }
+            }
+        }
+        if tree.len() != n - 1 {
+            return None;
+        }
+        let mut order = Vec::with_capacity(self.arcs.len());
+        let mut count = 1;
+        for (k, a) in self.arcs.iter().enumerate() {
+            if !tree.iter().any(|&(i, _)| i == k) {
+                count *= a.capacity + 1;
+                if count > 16_384 {
+                    return None;
+                }
+                order.push((k, None));
+            }
+        }
+        order.extend(tree.into_iter().rev().map(|(k, child)| (k, Some(child))));
+        // At most 32 arcs, with fees, rates and capacities at most
+        // 10^6. Every possible total is exact in binary64.
+        let mut need = self.balance.clone();
+        let mut x = vec![0.; self.arcs.len() * 2];
+        let mut best = Vec::new();
+        let mut price = u64::MAX;
+        'plan: for mut code in 0..count {
+            if stop() {
+                return None;
+            }
+            need.copy_from_slice(&self.balance);
+            let mut cost = 0;
+            for &(k, child) in &order {
+                let a = &self.arcs[k];
+                let q = if let Some(v) = child {
+                    let flow = if a.to == v { need[v] } else { -need[v] };
+                    if flow < 0 || flow as u64 > a.capacity {
+                        continue 'plan;
+                    }
+                    flow as u64
+                } else {
+                    let q = code % (a.capacity + 1);
+                    code /= a.capacity + 1;
+                    q
+                };
+                need[a.from] += q as i64;
+                need[a.to] -= q as i64;
+                x[a.flow] = q as f64;
+                x[a.switch] = f64::from(q > 0);
+                if q > 0 {
+                    cost += a.cost + a.rate * q;
+                }
+            }
+            debug_assert!(need.iter().all(|&b| b == 0));
+            if cost < price {
+                price = cost;
+                best.clone_from(&x);
+            }
+        }
+        (price != u64::MAX).then_some((best, price))
+    }
 }

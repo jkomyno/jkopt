@@ -14,6 +14,7 @@ struct Arc {
     switch: usize,
     cost: u64,
     rate: u64,
+    capacity: u64,
 }
 
 struct Network {
@@ -110,14 +111,20 @@ impl Network {
                     }
                 }
             } else {
-                // Capacity is relaxed. Only the implication from a
-                // positive flow to its private switch is needed.
+                // Each positive flow activates a private switch.
+                // Keep its capacity in case the cheapest forest is infeasible.
                 if js.len() != 2 || vs.iter().any(|&a| small(a).is_none()) {
                     return None;
                 }
                 let (z, mut flows) = gated_columns(p, &binary, i)?;
                 let j = flows.next()?;
-                if binary[j] || link[j].replace(z).is_some() || link[z].replace(j).is_some() {
+                let k = usize::from(js[0] as usize != j);
+                // Rounding the limit outwards preserves a relaxation.
+                let cap = (vs[1 - k].abs() as u64).div_ceil(vs[k].abs() as u64);
+                if binary[j]
+                    || link[j].replace((z, cap)).is_some()
+                    || link[z].replace((j, cap)).is_some()
+                {
                     return None;
                 }
             }
@@ -139,7 +146,7 @@ impl Network {
         for j in 0..2 * n {
             if !binary[j] {
                 let (u, positive) = first[j]?;
-                let (v, z) = (second[j]?, link[j]?);
+                let (v, (z, cap)) = (second[j]?, link[j]?);
                 let (from, to) = if positive ^ signs.root(u).1 {
                     (v, u)
                 } else {
@@ -158,6 +165,11 @@ impl Network {
                     switch: z,
                     cost: p.objective()[z] as u64,
                     rate,
+                    capacity: if closed[z] {
+                        0
+                    } else {
+                        cap.min(p.var_bounds().upper()[j].ceil() as u64)
+                    },
                 });
             }
         }
@@ -581,22 +593,16 @@ pub(super) fn trial(
     found: impl FnOnce(),
 ) -> Option<(Incumbent, Option<f64>)> {
     let graph = Network::read(p, ids)?;
-    let priced = graph.arcs.iter().any(|a| a.rate != 0);
-    let relaxed = if priced {
-        graph.forest(remaining, &stop)
-    } else {
-        graph.tree(&stop)
+    let check = |(x, lower): (Vec<f64>, u64)| {
+        let point = candidate(p, x, ids, 0.)?;
+        (!stop()).then_some((point, Some(p.offset() + lower as f64)))
     };
-
-    if let Some((x, lower)) = relaxed
-        && let Some(point) = candidate(p, x, ids, 0.)
-        && !stop()
-    {
-        return Some((point, Some(p.offset() + lower as f64)));
+    if graph.arcs.iter().any(|a| a.rate != 0) {
+        let relaxed = graph.forest(remaining, &stop)?;
+        return check(relaxed).or_else(|| graph.capacitated(&stop).and_then(check));
     }
-
-    if priced {
-        return None;
+    if let Some(solution) = graph.tree(&stop).and_then(check) {
+        return Some(solution);
     }
 
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
@@ -876,16 +882,59 @@ mod tests {
             p.set_objective(cost).unwrap();
             let solve = || trial(&p, &ids, || false, None, || {});
 
-            if capacity == 2. {
-                assert!(solve().is_none());
+            let (point, bound) = solve().unwrap();
+            let expected = if capacity == 2. {
+                // Both switches must open to deliver all three units.
+                assert_eq!(&point.x[..2], &[2., 1.]);
+                6.
             } else {
-                let (point, bound) = solve().unwrap();
-                assert_eq!(point.objective, -2.);
-                assert_eq!(bound, Some(-2.));
-                assert!(trial(&p, &ids, || true, None, || {}).is_none());
-                assert!(trial(&p, &ids, || false, Some(Duration::ZERO), || {}).is_none());
-            }
+                assert_eq!(&point.x[..2], &[3., 0.]);
+                -2.
+            };
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected);
+            assert_eq!(bound, Some(expected));
+            assert!(trial(&p, &ids, || true, None, || {}).is_none());
+            assert!(trial(&p, &ids, || false, Some(Duration::ZERO), || {}).is_none());
         }
+    }
+
+    #[test]
+    fn rounded_capacity_cannot_certify_an_overloaded_lane() {
+        let edges = [(0, 1, 1), (0, 1, 4)];
+        let (mut p, ids) = instance(&edges, &[-3, 3], 3.);
+        p.set_var_bounds(Bounds::new(vec![0.; 4], vec![1.5, 1.5, 1., 1.]).unwrap())
+            .unwrap();
+        p.set_objective(vec![1., 2., 1., 4.]).unwrap();
+        // Splitting the load evenly is feasible. Rounding the capacities
+        // outwards gives a cheaper plan that violates the original gates.
+        assert!(trial(&p, &ids, || false, None, || {}).is_none());
+    }
+
+    #[test]
+    fn interruption_during_flow_enumeration_discards_the_partial_minimum() {
+        let (p, ids) = instance(&[(0, 1, 1), (0, 1, 2)], &[-2, 2], 2.);
+        let g = Network::read(&p, &ids).unwrap();
+        let checks = std::cell::Cell::new(0);
+        assert!(
+            g.capacitated(&|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 1
+            })
+            .is_none()
+        );
+        assert_eq!(checks.get(), 2);
+    }
+
+    #[test]
+    fn excessive_or_disconnected_flow_choices_fall_back() {
+        let edges = [(0, 1, 1), (0, 1, 2), (0, 1, 3)];
+        let (p, ids) = instance(&edges, &[-1, 1], 128.);
+        let g = Network::read(&p, &ids).unwrap();
+        assert!(g.capacitated(&|| false).is_none());
+        let (p, ids) = instance(&edges, &[-1, 1, 0], 2.);
+        let g = Network::read(&p, &ids).unwrap();
+        assert!(g.capacitated(&|| false).is_none());
     }
 
     #[test]
@@ -910,7 +959,7 @@ mod tests {
     fn priced_forests_match_all_small_flows() {
         let mut next = super::super::random_index(5131);
 
-        for case in 0..128 {
+        for case in 0_u64..128 {
             let arcs = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (2, 1), (1, 3)];
             let edges = arcs.map(|(u, v)| (u, v, next(21) as u64));
             let rates = arcs.map(|_| next(11) as u64);
@@ -922,14 +971,18 @@ mod tests {
             }
 
             let mut best = u64::MAX;
+            let mut limited = u64::MAX;
+            let limits: [u64; 7] = std::array::from_fn(|j| 1 + ((case >> j) & 1_u64));
 
             for mut code in 0..3_u64.pow(edges.len() as u32) {
                 let mut net = [0; 4];
                 let mut cost = 0;
 
-                for (&(u, v, fee), &rate) in edges.iter().zip(&rates) {
+                let mut fits = true;
+                for ((&(u, v, fee), &rate), cap) in edges.iter().zip(&rates).zip(limits) {
                     let x = code % 3;
                     code /= 3;
+                    fits &= x <= cap;
 
                     if x > 0 {
                         cost += fee + rate * x;
@@ -939,6 +992,9 @@ mod tests {
                 }
                 if net == demand {
                     best = best.min(cost);
+                    if fits {
+                        limited = limited.min(cost);
+                    }
                 }
             }
 
@@ -951,6 +1007,21 @@ mod tests {
             let point = candidate(&p, x, &ids, 0.).unwrap();
             assert_eq!(bound, best, "network {case}");
             assert_eq!(point.objective, best as f64 - 7.);
+
+            let mut hi = limits.map(|u| u as f64).to_vec();
+            hi.resize(p.num_vars(), 1.);
+            p.set_var_bounds(Bounds::new(vec![0.; p.num_vars()], hi).unwrap())
+                .unwrap();
+            let graph = Network::read(&p, &ids).unwrap();
+            let result = graph.capacitated(&|| false);
+            if limited == u64::MAX {
+                assert!(result.is_none());
+            } else {
+                let (x, bound) = result.unwrap();
+                assert_eq!(bound, limited, "bounded network {case}");
+                let point = candidate(&p, x, &ids, 0.).unwrap();
+                assert_eq!(point.objective, limited as f64 - 7.);
+            }
         }
     }
 
