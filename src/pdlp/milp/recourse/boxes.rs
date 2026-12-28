@@ -1,0 +1,235 @@
+//! Continuous split volumes live in closed intervals. Bisecting retains
+//! the shared endpoint and covers every real volume, including fractions
+//! with no exact fixed-point representation.
+
+use super::support::Plan;
+use super::{Kink, Model, Prices, SPLITS};
+
+pub(super) const SCALE: i64 = 1 << 28;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Region {
+    pub lo: [i64; SPLITS],
+    pub hi: [i64; SPLITS],
+}
+
+#[derive(Clone, Copy, Default)]
+struct Form {
+    base: i64,
+    slope: [i64; SPLITS],
+}
+
+impl Form {
+    fn new(model: &Model, plan: &Plan, end: usize, coef: &[i64]) -> Self {
+        let mut f = Self::default();
+        for (d, &j) in model.demands[..end].iter().zip(&plan.anchor) {
+            f.base += d.amount * coef[j];
+        }
+        for (slot, s) in f.slope.iter_mut().zip(&plan.shifts[..plan.len]) {
+            *slot = coef[s.route] - coef[plan.anchor[s.group]];
+        }
+        f
+    }
+
+    fn add(mut self, other: Self, w: i64) -> Self {
+        if w != 0 {
+            self.base += other.base * w;
+            for (a, b) in self.slope.iter_mut().zip(other.slope) {
+                *a += b * w;
+            }
+        }
+        self
+    }
+
+    fn raw_range(self, domain: Region) -> (i128, i128) {
+        let mut lo = self.base as i128 * SCALE as i128;
+        let mut hi = lo;
+        for (i, s) in self.slope.into_iter().enumerate() {
+            if s == 0 {
+                continue;
+            }
+            let (a, b) = if s > 0 {
+                (domain.lo[i], domain.hi[i])
+            } else {
+                (domain.hi[i], domain.lo[i])
+            };
+            lo += s as i128 * a as i128;
+            hi += s as i128 * b as i128;
+        }
+        (lo, hi)
+    }
+
+    fn range(self, domain: Region) -> (i64, i64) {
+        let (lo, hi) = self.raw_range(domain);
+        ((lo >> 28) as i64, -((-hi) >> 28) as i64)
+    }
+}
+
+struct Branch {
+    j: usize,
+    rate: Form,
+    limits: usize,
+    charges: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Workspace {
+    linear: Form,
+    limits: Vec<Form>,
+    charges: Vec<(Form, usize)>,
+    branches: Vec<Branch>,
+    ends: Vec<usize>,
+    pub selected: [usize; 32],
+    pub calls: usize,
+}
+
+impl Workspace {
+    // Precompute the small affine forms in the split volumes, without
+    // constructing a new LP for any choice of supports or responses.
+    pub fn prepare(
+        &mut self,
+        model: &Model,
+        prices: &Prices,
+        plan: &Plan,
+        full: bool,
+    ) -> Option<Region> {
+        self.limits.clear();
+        self.charges.clear();
+        self.branches.clear();
+        self.ends.clear();
+        let mut domain = Region::default();
+        self.linear = Form {
+            base: plan.excess,
+            ..Form::default()
+        };
+        for (t, s) in plan.shifts[..plan.len].iter().enumerate() {
+            domain.hi[t] = model.demands[s.group].amount * SCALE;
+            self.linear.slope[t] = prices.unit[s.route] - prices.unit[plan.anchor[s.group]];
+        }
+        let end = if full {
+            model.demands.len()
+        } else {
+            model.feeding
+        };
+        let form = |a: &[i64]| Form::new(model, plan, end, a);
+        for r in &model.responses {
+            let volume = form(&r.takes);
+            let start = self.branches.len();
+            'branch: for &j in &r.branches {
+                let initial = self.limits.len();
+                let with_branch = |a: &[i64]| form(a).add(volume, a[j]);
+                for row in &r.limits {
+                    let mut line = with_branch(&row.load);
+                    line.base -= row.capacity;
+                    let (l, h) = line.raw_range(domain);
+                    if l > 0 {
+                        self.limits.truncate(initial);
+                        continue 'branch;
+                    }
+                    if h > 0 {
+                        self.limits.push(line);
+                    }
+                }
+                let mut rate = Form::default().add(volume, prices.unit[j]);
+                if full {
+                    for &z in &r.charges {
+                        let kink = &prices.kinks[z];
+                        let line = with_branch(&kink.slope);
+                        let (lo, hi) = line.range(domain);
+                        if lo == hi {
+                            rate.base += kink.residual(lo, hi);
+                        } else if kink.residual(lo, lo) != 0 || kink.residual(hi, hi) != 0 {
+                            self.charges.push((line, z));
+                        }
+                    }
+                }
+                self.branches.push(Branch {
+                    j,
+                    rate,
+                    limits: self.limits.len(),
+                    charges: self.charges.len(),
+                });
+            }
+            if self.branches.len() == start {
+                return None;
+            }
+            self.ends.push(self.branches.len());
+        }
+        Some(domain)
+    }
+
+    pub fn cutpoints(&self, domain: Region, points: &mut Vec<i64>) {
+        points.clear();
+        points.extend([0, domain.hi[0]]);
+        for line in &self.limits {
+            if line.slope[0] != 0 {
+                let v = -(line.base as i128 * SCALE as i128) / line.slope[0] as i128;
+                if v >= 0 && v <= domain.hi[0] as i128 {
+                    points.push(v as i64);
+                }
+            }
+        }
+        points.sort_unstable();
+        points.dedup();
+    }
+
+    fn lower(&mut self, kinks: &[Kink], domain: Region, cut: i64) -> i64 {
+        self.calls += 1;
+        let mut cost = self.linear.range(domain).0;
+        let (mut li, mut ci, mut first) = (0, 0, 0);
+        for (k, &end) in self.ends.iter().enumerate() {
+            if cost >= cut {
+                return cut;
+            }
+            let mut best = cut - cost;
+            for b in &self.branches[first..end] {
+                let limits = &self.limits[li..b.limits];
+                let charges = &self.charges[ci..b.charges];
+                li = b.limits;
+                ci = b.charges;
+                let mut value = b.rate.range(domain).0.max(0);
+                if value >= best || limits.iter().any(|line| line.raw_range(domain).0 > 0) {
+                    continue;
+                }
+                for &(line, i) in charges {
+                    let (lo, hi) = line.range(domain);
+                    value += kinks[i].residual(lo, hi);
+                }
+                if value < best {
+                    best = value;
+                    self.selected[k] = b.j;
+                }
+            }
+            first = end;
+            cost += best;
+        }
+        cost
+    }
+
+    pub fn point(&mut self, kinks: &[Kink], x: i64, cut: i64) -> i64 {
+        let mut pt = Region::default();
+        pt.lo[0] = x;
+        pt.hi[0] = x;
+        self.lower(kinks, pt, cut)
+    }
+
+    pub fn refine(&mut self, kinks: &[Kink], domain: Region, cut: i64, budget: usize) -> i64 {
+        let bound = self.lower(kinks, domain, cut);
+        if bound >= cut || self.calls >= budget {
+            return bound;
+        }
+        let i = (0..SPLITS)
+            .max_by_key(|&j| domain.hi[j] - domain.lo[j])
+            .unwrap();
+        let mid = (domain.lo[i] + domain.hi[i]) / 2;
+        if mid == domain.lo[i] {
+            return bound;
+        }
+        let mut left = domain;
+        left.hi[i] = mid;
+        let mut right = domain;
+        right.lo[i] = mid;
+        let a = self.refine(kinks, left, cut, budget);
+        self.refine(kinks, right, a, budget).min(a)
+    }
+}

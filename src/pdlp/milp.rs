@@ -77,6 +77,7 @@ mod propagator;
 mod proportional;
 mod pump;
 mod quota;
+mod recourse;
 mod reduce;
 mod renewal;
 mod repair;
@@ -1520,6 +1521,16 @@ fn search(
             || first = Some(start.elapsed()),
             |lp| project_prices(lp, &settings, start, node_limit, &mut result),
         )
+        .or_else(|| {
+            recourse::trial(
+                problem,
+                integer_columns,
+                settings.tolerance.min(1e-8),
+                || fraction_expired(2),
+                || first = Some(start.elapsed()),
+                |lp| project_prices(lp, &settings, start, node_limit, &mut result),
+            )
+        })
         && lower.is_finite()
         && lower <= point.objective + settings.tolerance * point.objective.abs().max(1.)
     {

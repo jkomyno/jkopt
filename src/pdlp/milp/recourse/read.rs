@@ -1,0 +1,280 @@
+//! Recover disjoint demand and response equations before relaxing any
+//! side constraints. All positive-cost free variables need a lower face.
+
+use super::super::binary_mask;
+use super::{Charge, Demand, GROUPS, Limit, Model, Problem, Response, rounding};
+use crate::Sense;
+
+pub(super) fn entries(p: &Problem, i: usize) -> impl Iterator<Item = (usize, f64)> {
+    let (js, vs) = p.constraints().row(i);
+    js.iter().zip(vs).map(|(&j, &v)| (j as usize, v))
+}
+
+pub(super) fn rhs(p: &Problem, (i, sign): (usize, f64)) -> f64 {
+    if sign > 0. {
+        p.row_bounds().lower()[i]
+    } else {
+        -p.row_bounds().upper()[i]
+    }
+}
+
+fn capacity(v: f64) -> Option<i64> {
+    let scaled = v * 256.;
+    ((0.0..=1e9).contains(&scaled) && scaled.fract() == 0.).then_some(scaled as i64)
+}
+
+fn response(takes: Vec<i64>, branches: Vec<usize>) -> Response {
+    Response {
+        takes,
+        branches,
+        limits: Vec::new(),
+        charges: Vec::new(),
+    }
+}
+
+impl Model {
+    pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        let n = p.num_vars();
+        let lo = p.var_bounds().lower();
+        let c = p.objective();
+        if ids.is_empty()
+            || ids.len() > 512
+            || n < 2 * ids.len() + 1
+            || n > 1536
+            || p.num_rows() > 4096
+            || p.constraints().nnz() > 300_000
+            || p.sense() != Sense::Minimize
+            || c.iter().any(|&v| v < 0.)
+        {
+            return None;
+        }
+        let binary = binary_mask(p.var_bounds(), ids)?;
+        let rows = p.row_bounds();
+        let mut gate = vec![n; n];
+        let mut claimed = vec![false; n];
+        for i in 0..p.num_rows() {
+            if p.constraints().row(i).0.len() != 2 {
+                continue;
+            }
+            for (s, b) in [(1., rows.upper()[i]), (-1., rows.lower()[i])] {
+                if b != 0. {
+                    continue;
+                }
+                let Some((j, _)) =
+                    entries(p, i).find(|&(j, v)| !binary[j] && lo[j] >= 0. && v * s > 0.)
+                else {
+                    continue;
+                };
+                if let Some((k, _)) = entries(p, i).find(|&(k, v)| binary[k] && v * s < 0.) {
+                    if gate[j] == k {
+                        continue;
+                    }
+                    if gate[j] != n || claimed[k] {
+                        return None;
+                    }
+                    claimed[k] = true;
+                    gate[j] = k;
+                }
+            }
+        }
+        if ids.iter().any(|&j| !claimed[j]) {
+            return None;
+        }
+
+        let mut demands = Vec::new();
+        // The last column (one past the original variables) always
+        // carries zero. It groups rows independent of branch decisions.
+        let mut responses = vec![response(vec![0; n + 1], vec![n])];
+        let mut branch = vec![0; n];
+        let mut primary = vec![false; n];
+        let mut switches = Vec::new();
+        let mut conflicts = vec![vec![]; n];
+
+        for i in 0..p.num_rows() {
+            let b = rows.lower()[i];
+            let h = rows.upper()[i];
+            if entries(p, i).all(|(j, _)| binary[j]) {
+                let sign = if b < 0. && b.is_finite() { -1. } else { 1. };
+                let cap = if sign < 0. { -b } else { h };
+                if !cap.is_finite() || !entries(p, i).all(|(_, v)| v * sign > 0.) {
+                    continue;
+                }
+                if cap == 1. && entries(p, i).all(|(_, v)| v * sign == 1.) {
+                    switches.push(i);
+                }
+                if p.constraints().row(i).0.len() <= 48 {
+                    for (j, a) in entries(p, i) {
+                        for (k, v) in entries(p, i) {
+                            if j != k && rounding::sum(sign * a, sign * v).0 > cap {
+                                conflicts[j].push(k);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
+                continue;
+            }
+            if b != 0. && entries(p, i).all(|(_, v)| v.signum() == b.signum()) {
+                if b.abs() > 65536. || b.fract() != 0. {
+                    return None;
+                }
+                let mut routes = Vec::new();
+                for (j, _) in entries(p, i) {
+                    if primary[j] || c[gate[j]] <= 0. {
+                        return None;
+                    }
+                    primary[j] = true;
+                    routes.push(j);
+                }
+                demands.push(Demand {
+                    amount: b.abs() as i64,
+                    routes,
+                });
+            } else if b == 0. {
+                let mut takes = vec![0; n + 1];
+                let mut branches = Vec::new();
+                let mut direction = None;
+                for (j, v) in entries(p, i) {
+                    let s = if c[gate[j]] > 0. {
+                        takes[j] = 1;
+                        -v
+                    } else {
+                        if branch[j] != 0 {
+                            return None;
+                        }
+                        branch[j] = responses.len();
+                        branches.push(j);
+                        v
+                    };
+                    if direction.replace(s).is_some_and(|old| old != s) {
+                        return None;
+                    }
+                }
+                if branches.is_empty() || takes.iter().all(|&v| v == 0) {
+                    return None;
+                }
+                responses.push(response(takes, branches));
+            }
+        }
+        if !(2..=GROUPS).contains(&demands.len())
+            || !(2..=32).contains(&responses.len())
+            || demands.iter().map(|d| d.amount).sum::<i64>() > 65536
+            || (0..n).any(|j| gate[j] != n && !primary[j] && branch[j] == 0)
+        {
+            return None;
+        }
+        for r in responses.iter().skip(1) {
+            // At most one open gate forces every positive response
+            // onto one branch. For zero flow any branch represents it.
+            if (0..n).any(|j| r.takes[j] != 0 && !primary[j])
+                || !switches.iter().any(|&i| {
+                    let cols = p.constraints().row(i).0;
+                    r.branches.iter().all(|&j| cols.contains(&(gate[j] as u32)))
+                })
+            {
+                return None;
+            }
+        }
+        let feeds = |d: &Demand| {
+            d.routes
+                .iter()
+                .any(|&j| responses.iter().any(|r| r.takes[j] != 0))
+        };
+        demands.sort_unstable_by_key(|d| (!feeds(d), d.routes.len()));
+        let feeding = demands.iter().take_while(|d| feeds(d)).count();
+        if feeding == 0 || feeding == demands.len() {
+            return None;
+        }
+
+        // Keep only inequalities with a single response group. The
+        // dropped constraints still have to pass the primal check.
+        let mut owners = vec![0; n];
+        let mut faces = vec![vec![]; n];
+        for i in 0..p.num_rows() {
+            let mut k = 0;
+            let mut z = None;
+            let mut sign = None;
+            let mut valid = true;
+            for (j, v) in entries(p, i) {
+                if gate[j] == n {
+                    if binary[j] || z.replace((j, v)).is_some() {
+                        valid = false;
+                        break;
+                    }
+                    continue;
+                }
+                if branch[j] != 0 {
+                    if k != 0 && k != branch[j] {
+                        valid = false;
+                        break;
+                    }
+                    k = branch[j];
+                }
+                if sign.replace(v.signum()).is_some_and(|s| s != v.signum()) {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid {
+                continue;
+            }
+            let Some(s) = sign else {
+                continue;
+            };
+            let b = if s > 0. {
+                rows.upper()[i]
+            } else {
+                -rows.lower()[i]
+            };
+            if !b.is_finite() {
+                continue;
+            }
+            if let Some((j, v)) = z {
+                if v == -s && c[j] > 0. && (owners[j] == 0 || k == 0 || owners[j] == k) {
+                    owners[j] = owners[j].max(k);
+                    faces[j].push((i, -s));
+                }
+            } else if let Some(cap) = capacity(b) {
+                let mut load = vec![0; n + 1];
+                for (j, v) in entries(p, i) {
+                    load[j] = capacity(v * s)?;
+                }
+                responses[k].limits.push(Limit {
+                    load,
+                    capacity: cap,
+                });
+            }
+        }
+        let mut charges = vec![];
+        for (j, mut planes) in faces.into_iter().enumerate() {
+            if planes.is_empty() {
+                if lo[j] < 0. && c[j] != 0. {
+                    return None;
+                }
+                continue;
+            }
+            if planes.len() < 2 || charges.len() >= 256 {
+                return None;
+            }
+            planes.sort_unstable_by(|&a, &b| rhs(p, b).total_cmp(&rhs(p, a)));
+            responses[owners[j]].charges.push(charges.len());
+            charges.push(Charge {
+                col: j,
+                faces: planes,
+            });
+        }
+        if charges.is_empty() {
+            return None;
+        }
+        Some(Self {
+            demands,
+            feeding,
+            responses,
+            charges,
+            gate,
+            conflicts,
+        })
+    }
+}

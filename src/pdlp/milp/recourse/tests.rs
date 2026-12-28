@@ -1,0 +1,97 @@
+use super::*;
+use crate::{Csr, MilpStatus, Settings, solve_milp};
+
+const IDS: &[usize] = &[6, 7, 8, 9, 10, 11];
+
+fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
+    // Primary routes 0/1 carry six units. Two other units use routes
+    // 2/3. The four flows share a tariff with a response to route 0.
+    let inf = f64::INFINITY;
+    let mut lo = vec![];
+    let mut hi = vec![];
+    let mut matrix = vec![];
+    let mut row = |a: f64, b: f64, terms: &[(usize, f64)]| {
+        let i = lo.len();
+        lo.push(if sign > 0. { a } else { -b });
+        hi.push(if sign > 0. { b } else { -a });
+        for &(j, v) in terms {
+            matrix.push((i, j, sign * v));
+        }
+    };
+    for j in 0..6 {
+        row(-inf, 0., &[(j, 1.), (j + 6, -10.)]);
+    }
+    row(6., 6., &[(0, 1.), (1, 1.)]);
+    row(2., 2., &[(2, 1.), (3, 1.)]);
+    row(0., 0., &[(0, -1.), (4, 1.), (5, 1.)]);
+    row(1., if exclusive { 1. } else { 2. }, &[(10, 1.), (11, 1.)]);
+    row(-inf, 2. * limit, &[(0, 2.)]);
+    for (s, k) in [(0.125, 0.), (0.5, -1.), (1., -4.)] {
+        row(k, inf, &[(0, -s), (2, -s), (4, -s), (12, 1.)]);
+    }
+    let mut lower = vec![0.; 13];
+    lower[12] = -inf;
+    let mut upper = vec![inf; 13];
+    upper[6..12].fill(1.);
+    Problem::minimize(
+        vec![0., 4., 0., 2., 0., 3., 1., 2., 2., 16., 0., 0., 1.],
+        Csr::from_triplets(lo.len(), 13, matrix).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-0.75)
+    .unwrap()
+}
+
+// Moving a unit to the first primary saves four, with at most
+// two units of incremental load. The other routes can save at
+// most one per unit in tariffs but charge two or three per unit.
+fn optimum(x: f64) -> f64 {
+    let v = 2. * x + 2.;
+    -0.75 + 5. + 4. * (6. - x) + (v / 8.).max(v / 2. - 1.).max(v - 4.)
+}
+
+#[test]
+fn continuous_splits_close_under_arbitrary_prices_and_both_row_signs() {
+    for s in [-1., 1.] {
+        for k in 6..=21 {
+            let x = k as f64 / 4.;
+            let p = instance(x, s, true);
+            for tilt in [-3., 0., 0.183, 0.75, 1., 2.] {
+                let model = Model::read(&p, IDS).unwrap();
+                let prices = model.prices(&p, &[tilt]).unwrap();
+                let (point, bound) = model
+                    .search(&p, IDS, 1e-8, &prices, || false, || {})
+                    .unwrap_or_else(|| panic!("sign={s} x={x} tilt={tilt}"));
+                let target = optimum(x);
+                assert_eq!(point.x[0], x);
+                assert_eq!(point.objective, target);
+                assert!(bound <= target && target - bound <= 1e-8 * target);
+            }
+        }
+    }
+}
+
+#[test]
+fn response_must_be_exclusive_and_work_must_finish() {
+    assert!(Model::read(&instance(2.5, 1., false), IDS).is_none());
+    let p = instance(2.5, -1., true);
+    let model = Model::read(&p, IDS).unwrap();
+    assert!(model.prices(&p, &[f64::NAN]).is_none());
+    assert!(model.prices(&p, &[]).is_none());
+    let prices = model.prices(&p, &[0.1]).unwrap();
+    assert!(
+        model
+            .search(&p, IDS, 1e-8, &prices, || true, || panic!())
+            .is_none()
+    );
+    let settings = Settings {
+        tolerance: 1e-8,
+        ..Settings::default()
+    };
+    let result = solve_milp(&p, IDS, settings, 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, optimum(2.5));
+    assert!(result.best_bound.unwrap() <= optimum(2.5));
+}
