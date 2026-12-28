@@ -1906,3 +1906,78 @@ all came from `chainsing-50000-1`. The new code reached steps 62–63
 instead of 57–61. The median objective gap rose from 0.00619 to 0.01175,
 despite lower median primal and dual errors. The nominal limit applies
 to the solve. The largest elapsed time including setup was 0.912 s.
+
+## Single precision on linked square losses
+
+Each rotated cone here represents a squared loss, with separate
+equalities defining its arguments. `7f01015` lets the automatic solver
+eliminate the linked coordinates in binary32 on one CPU thread.
+The reduced Newton steps keep the matrix and iterates in the requested
+precision. On return, we restore the original active bounds, recompute
+the eliminated coordinates and recover their prices in binary64.
+The solver checks the full original problem before accepting the point.
+A failed trial leaves the remaining budget for PDHG.
+
+A separate [deadline check](results/repair/cone-deadlines.tsv) compares
+`a48d306` with `26bcb99`. If verification finishes late, the solver keeps
+the point and returns `TimeLimit`. All 45 double-precision chain pairs
+met their deadlines with identical residuals and reference errors.
+
+### Results on two families of losses
+
+We paired `26bcb99` with `7f01015` over five alternating rounds.
+The public set contains nine `chainsing` models. The generated set
+has 36 models with 4, 32 or 256 projections onto half-lines and
+closed-form costs and prices. It swaps the two rotated coordinates, alternates active and
+free targets, and tests both signs of one-sided bounds. We verified
+the reference points before solving. The limits were 0.5 s per public
+model and 0.05 s per generated model. Time includes setup. Each time
+in the table is the median of five round totals.
+
+| Panel | Bits | Tolerance | Verified | Round time (ms) | New maximum residual |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [CBLIB](results/repair/chain-newton-f32.tsv) | 32 | 1e-6 | 5/45 → 45/45 | 5,042.475 → 101.131 | 4.60e-07 |
+| [CBLIB](results/repair/chain-newton-f64.tsv) | 64 | 1e-6 | 45/45 → 45/45 | 100.764 → 98.090 | 1.17e-12 |
+| [CBLIB](results/repair/chain-newton-tight-f32.tsv) | 32 | 1e-8 | 15/45 → 45/45 | 4,303.869 → 106.671 | 1.17e-12 |
+| [Generated](results/repair/square-controls-f32.tsv) | 32 | 1e-6 | 150/180 → 180/180 | 699.932 → 1.462 | 9.95e-08 |
+| [Generated](results/repair/square-controls-f64.tsv) | 64 | 1e-6 | 180/180 → 180/180 | 1.422 → 1.408 | 2.87e-16 |
+| [Generated](results/repair/square-controls-tight-f32.tsv) | 32 | 1e-8 | 180/180 → 180/180 | 430.906 → 1.557 | 4.37e-15 |
+| [Generated](results/repair/square-controls-tight-f64.tsv) | 64 | 1e-8 | 180/180 → 180/180 | 1.418 → 1.420 | 2.87e-16 |
+
+The public check uses the original KKT residuals and any certified
+objective interval. It reports the difference from a rounded archive
+value separately. At 1e-8, 30 of the 45 new binary32 costs differ
+from that value by more than 1e-8 relative, at most 4.31e-8. At
+1e-6 all 45 met both tests. The generated cases require the analytic
+cost as well as the residual checks. The binary64 results had identical
+errors on all 405 pairs. On the tighter generated panel their median
+round took 0.002 ms longer.
+
+At 1e-6, median binary32 time on `chainsing-50000-1` fell from 719.24
+to 36.28 ms. Across all nine public models the highest peak process
+memory fell from 396.9 to 252.2 MB. Each of the 45 binary32 pairs
+had a lower maximum residual. These timings apply to the recognized
+structure and include the earlier timeouts.
+
+An early version lost three generated binary32 passes at 1e-8. At
+that tolerance, rounding a free coordinate to binary32 can leave a
+residual above the target. For a requested accuracy finer than
+`f32::EPSILON`, we now solve for one binary32 correction using
+the residual at the reconstructed point. The correction consumes
+an iteration and respects the budget reserved for PDHG. Bypassing
+the trial at that precision also kept all 180 generated passes, but
+took 429 ms per round in the pilot.
+
+### Repeating the square checks
+
+Use the [CBLIB commands](hillclimb.md#final-half-second-cone-comparison)
+with `--only` followed by the nine chain names and the indicated
+precision and tolerance. To repeat the generated checks, run the
+command below for each combination in the table. On systems without
+the macOS process counters, omit `--counters`.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_affine_socp.py \
+  "$before" "$after" --squares --precision f32 --rounds 5 \
+  --time-limit .05 --tolerance 1e-6 --counters
+```

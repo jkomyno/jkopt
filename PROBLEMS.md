@@ -398,9 +398,11 @@ bounds have no Lean optimality proof.
   [Linked cone coordinates](benchmarks/regressions.md#derivatives-of-linked-cone-coordinates)
   now use less temporary storage on chains with trailing auxiliary
   variables. All nine binary64 time medians fell against both controls.
-  Binary32 uses PDHG and still missed the deadline on eight of nine
-  models. Separate setup, iteration speed and final accuracy when
-  measuring that path.
+  [Single-precision Newton steps](benchmarks/regressions.md#single-precision-on-linked-square-losses)
+  raised binary32 passes from 5 to 45 of 45 at 1e-6 and 0.5 s.
+  All 180 generated cases passed at both 1e-6 and 1e-8. Test
+  overlapping residuals and active limits on the loss variables.
+  A rejected reduction must still leave time for PDHG.
 
   | Unfinished family | Next check |
   | --- | --- |
