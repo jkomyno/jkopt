@@ -12,11 +12,13 @@ struct Eta {
 
 impl Eta {
     fn solve(&self, x: &mut [f64]) {
-        let t = x[self.row];
+        let mut t = x[self.row];
 
         if t != 0.0 {
-            let t = t / self.diagonal;
-            x[self.row] = t;
+            if self.diagonal != 1. {
+                t /= self.diagonal;
+                x[self.row] = t;
+            }
 
             for &(i, v) in &self.entries {
                 x[i] -= t * v;
