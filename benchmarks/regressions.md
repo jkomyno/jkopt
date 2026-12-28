@@ -1521,3 +1521,46 @@ after the change. The two remaining power schedules reached the node
 limit in all five rounds. Median round time fell from 11.170 to 7.112 s.
 Across the four input orders every one of the 200 power-schedule pairs
 had a cheaper point, a stronger bound and a smaller gap.
+
+## Linear and quadratic controls
+
+The LP and QP harnesses read back the exported points and recompute
+primal error, dual error and the gap at 1e-8. These controls are
+separate from the 800 pairs above. The builds use the solver code at
+`1c9a633` and `cff2f1c`. The LP runner alternates builds by round and
+the QP runner rotates them by round and model. All runs used one CPU
+thread and the automatic method.
+
+| Panel | Limit | Verified before → after | Median round time before → after | Median paired change |
+| --- | ---: | ---: | ---: | ---: |
+| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.735 → 2.595 s | −5.46% |
+| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.880 → 1.834 s | −2.44% |
+
+Every LP also matched its reference objective at 1e-8. On `dfl001`
+the gap grew from 1.32e-12 to 2.50e-11 and the reference error from
+1.86e-13 to 4.96e-12. Its primal error fell from 1.58e-14 to 8.20e-15.
+The other 450 pairs matched on all four errors. See the [reordered
+LP controls](hillclimb.md#price-corrections-on-reordered-lps).
+
+Every QP pair matched on all three residuals, the reference error
+and the iteration count. The QP verification rule checks the exported
+point, timing and solver status. Against the separate 1e-8 reference
+test, 46 of 138 QP costs disagreed on **both** builds in every round.
+The largest relative difference was 90% on `liswet8`. The 690 KKT
+passes therefore include 230 reference misses per build.
+
+### Repeating the LP and QP checks
+
+Build `netlib` and `maros` once per revision in release mode
+with `direct,threads` and keep the two sets of executables separate.
+Set `before` and `after` to the directories with those binaries.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=1
+mise exec -- uv run scripts/compare_netlib.py --tier 2 --solvers before auto \
+  --before-binary "$before/netlib" --auto-binary "$after/netlib" \
+  --time-limit 5 --tolerance 1e-8 --rounds 5 > netlib.tsv
+mise exec -- uv run scripts/compare_qp_splitting.py \
+  "before=$before/maros" "after=$after/maros" --method auto \
+  --tolerance 1e-8 --time-limit 2 --rounds 5 --jobs 1 > maros.tsv
+```
