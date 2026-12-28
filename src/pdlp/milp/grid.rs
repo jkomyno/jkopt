@@ -2,7 +2,7 @@
 //! Each axis of length L with separation d takes floor(L/d)+1 cells,
 //! including the upper endpoint. Coordinates may be continuous.
 
-use super::Problem;
+use super::{Problem, integral::Signs};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Point = Vec<u32>;
@@ -116,7 +116,37 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         }
     }
 
+    if groups.is_empty() || gates.iter().all(Option::is_none) {
+        return false;
+    }
+
+    // In a clique the coordinates of a point occur in the same separation
+    // groups. Use the first and last such groups to orient each axis, and
+    // connected components to distinguish even axes with equal lengths.
+    // Ties may hide a clique. Every edge still needs a real disjunction.
+    let mut axes = Signs::new(n);
+    let mut incident = vec![(usize::MAX, 0); n];
+
+    for (i, &cols) in groups.iter().enumerate() {
+        if i % 256 == 0 && stop() {
+            return false;
+        }
+
+        for &j in cols {
+            if let Some((x, y, _)) = gates[j as usize] {
+                axes.join(x as usize, y as usize, false);
+
+                for k in [x, y] {
+                    let range = &mut incident[k as usize];
+                    range.0 = range.0.min(i);
+                    range.1 = i;
+                }
+            }
+        }
+    }
+
     let mut graphs = BTreeMap::<Grid, Graph>::new();
+    let mut directions = Vec::new();
 
     // At least one gate in each group is zero. Its row then enforces
     // y - x >= d. Ignore directions impossible even at box extremes.
@@ -125,7 +155,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
             return false;
         }
 
-        let mut axes = BTreeSet::new();
+        directions.clear();
 
         for &j in cols {
             let Some((x, y, d)) = gates[j as usize] else {
@@ -136,17 +166,22 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
             };
 
             if h - l >= d {
-                axes.insert((x.min(y), x.max(y), d));
+                let key = |k: u32| (incident[k as usize], k);
+                let (x, y) = if key(x) < key(y) { (x, y) } else { (y, x) };
+                directions.push((axes.root(x as usize).0, d, x, y));
             }
         }
-        if axes.is_empty() {
+        if directions.is_empty() {
             return true;
         }
 
-        let mut grid = Vec::new();
-        let (mut a, mut b) = (Vec::new(), Vec::new());
+        directions.sort_unstable();
+        directions.dedup();
+        let count = directions.len();
+        let mut grid = Vec::with_capacity(count);
+        let (mut a, mut b) = (Vec::with_capacity(count), Vec::with_capacity(count));
 
-        for (x, y, d) in axes {
+        for &(_, d, x, y) in &directions {
             let (i, j) = (x as usize, y as usize);
 
             if lo[i] != lo[j] || hi[i] != hi[j] || hi[i] < lo[i] {
@@ -180,7 +215,17 @@ mod tests {
 
     #[test]
     fn separated_points_include_the_upper_boundary_and_need_every_pair() {
-        for (n, missing) in [(9, false), (10, false), (10, true)] {
+        for (n, missing, reverse) in [
+            (9, false, false),
+            (10, false, false),
+            (10, true, false),
+            (9, false, true),
+            (10, false, true),
+            (10, true, true),
+        ] {
+            // Interleave axes and reverse only the second coordinate order.
+            let x = |i| if reverse { 2 * i } else { i };
+            let y = |i| if reverse { 2 * (n - i) - 1 } else { n + i };
             let mut entries = Vec::new();
             let mut lo = Vec::new();
             let mut hi = Vec::new();
@@ -188,8 +233,8 @@ mod tests {
             let mut point = vec![0.; 2 * n];
 
             for i in 0..n {
-                point[i] = (i % 3) as f64;
-                point[n + i] = (i / 3 % 3) as f64;
+                point[x(i)] = (i % 3) as f64;
+                point[y(i)] = (i / 3 % 3) as f64;
 
                 for j in 0..i {
                     if missing && i == 9 && j == 0 {
@@ -200,7 +245,7 @@ mod tests {
                     lo.push(f64::NEG_INFINITY);
                     hi.push(3.);
 
-                    for (x, y) in [(i, j), (j, i), (n + i, n + j), (n + j, n + i)] {
+                    for (x, y) in [(x(i), x(j)), (x(j), x(i)), (y(i), y(j)), (y(j), y(i))] {
                         let r = lo.len();
                         let z = point.len();
                         point.push(f64::from(point[x] - point[y] < 1.));
