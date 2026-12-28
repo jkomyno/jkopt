@@ -1,4 +1,4 @@
-"""Rotate fresh MILP workers against exact optima and the original MPS rows."""
+"""Rotate fresh MILP workers against reference optima and the original MPS rows."""
 
 import argparse
 import csv
@@ -64,18 +64,20 @@ RESULT_FIELDS = (
 )
 
 
-def run_panel(opts, cases, mps, dimensions):
+def run_panel(opts, cases, mps, dimensions, *, reference_field="exact"):
     from compare_miplib import solve_checked
 
     builds = [p.resolve() for p in opts.binaries]
     errors = 0
     out = None
-    for seed, case, exact in cases(opts.suite, opts.seed, opts.count):
+    columns = list(RESULT_FIELDS)
+    columns[columns.index("exact")] = reference_field
+    for seed, case, value in cases(opts.suite, opts.seed, opts.count):
         fields = dimensions(case)
         if out is None:
             out = csv.DictWriter(
                 sys.stdout,
-                ("suite", "seed", *fields, *RESULT_FIELDS),
+                ("suite", "seed", *fields, *columns),
                 delimiter="\t",
                 lineterminator="\n",
                 restval="-",
@@ -84,7 +86,7 @@ def run_panel(opts, cases, mps, dimensions):
             out.writeheader()
         reference = {
             "status": "opt",
-            "objective": format(float(exact), ".17g"),
+            "objective": format(float(value), ".17g"),
             "original": mps(case),
         }
         for label in opts.orders:
@@ -115,9 +117,9 @@ def run_panel(opts, cases, mps, dimensions):
                                 round=repeat + 1,
                                 position=pos + 1,
                                 build=index,
-                                exact=str(exact),
                                 check=result["check"] or "-",
                             )
+                            result[reference_field] = str(value)
                             out.writerow(result)
                             sys.stdout.flush()
     if errors:
