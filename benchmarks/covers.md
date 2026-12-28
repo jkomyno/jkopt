@@ -141,7 +141,7 @@ all 45 pairs between `63c29e5` and `c59716c` matched in cost, bound
 and gap. The cost was 21 throughout. Bounds were 15 at five nodes
 and 16 at 49 nodes and one second.
 
-## Above the table limit
+## Above the original table limit
 
 [Wider covers](results/repair/cover-wide.tsv) check the same search
 without a subset table. They have 21 to 23 choices with unit prices
@@ -163,6 +163,48 @@ The second group gained two proofs and lost one at five nodes.
 On weighted seed 586589 in reverse order, both builds reached 21
 but the bound fell from 21 to 20. All 162 pairs finished with the
 exact answer within 500 nodes.
+
+## One bit per selection
+
+`6c165f0` packs the 64 possible selections of the first six sets into
+one word. Each word belongs to one selection of the remaining sets.
+Within a word the bits are ordered by price, with ties broken by mask.
+A demand rules out a bit if both parts of the selection miss it. As
+before, we propagate each miss to subsets. The first unmarked bit is
+the cheapest feasible way to complete that word. Scanning the words
+in Gray code order changes only one purchase price at each step.
+The solver checks the cheapest point in the original problem and
+returns no proof if the scan is interrupted.
+
+The table still uses at most 4 MiB. A second limit allows 32 bytes
+per input nonzero, up from 16, so sparse inputs can skip the scan.
+At 23 sets the table needs 1 MiB. At 25 sets it reaches the limit.
+The [unit checks](../src/pdlp/milp/set_cover.rs) compare price and
+tie-breaking against all selections on 144 small inputs. An
+[integration test](../tests/milp.rs) covers 21 choices with
+expensive sets on both sides of the split.
+
+In the [trials](results/repair/cover-packed.tsv), `pack-one`
+compares `c59716c` with a pilot that summed the selected prices in
+each word. At one node it cut median paired solve time 94.69% on 162
+wider cases (`quick`) and 18.55% on 162 smaller ones (`light`).
+`pack-two` compares this pilot with the Gray code scan. On the same
+two groups time fell another 23.78% and rose 0.71% respectively. Both
+versions proved the same optima.
+
+The `pack-last` groups compare `c59716c` with `6c165f0`. All
+1,944 new calls proved the exact cost before branching, including
+the earlier loss on reversed seed 586589. Every point had zero
+violation. The timings are median paired changes in solve time and
+exclude reading the file.
+
+| Group | Pairs per cap | Earlier proofs at one node | Earlier nodes at 500 | Time at 1 / 500 |
+| --- | ---: | ---: | ---: | ---: |
+| `seed` | 162 | 72 | 1,158 | −95.90% / −96.94% |
+| `wide` | 108 | 48 | 980 | −95.97% / −97.29% |
+| `fresh` | 162 | 66 | 996 | −96.09% / −97.34% |
+| `small` | 162 | 162 | 0 | −17.70% / −16.24% |
+| `former` | 162 | 162 | 0 | −16.82% / −17.49% |
 
 ## Reproduction
 
@@ -202,3 +244,19 @@ with `--seed 864585 --count 9 --orders original reverse 961253`
 and another with `--seed 586575 --count 18 --orders original reverse 726341`.
 To reproduce the earlier `widepilot` on the first group, change
 the size test on the randomly drawn masks from 7–11 to 5–9 inclusive.
+
+For `pack-last` compare `c59716c` with `6c165f0`. Use the same price
+suites and the following options. Run all three caps on the wide
+groups and `--nodes 1 500` on the small ones.
+
+| Group | Suites | Seed | Count | Shuffle | Rounds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `seed` | wide | 864585 | 9 | 961253 | 3 |
+| `wide` | wide | 586575 | 18 | 726341 | 1 |
+| `fresh` | wide | 981570 | 27 | 348495 | 1 |
+| `small` | small | 936270 | 9 | 142713 | 3 |
+| `former` | small | 482430 | 27 | 435275 | 1 |
+
+The `quick` and `light` pilots used the `seed` and `small` rows
+respectively at one node. Each layout group includes the original
+order, its reversal and the listed shuffle.

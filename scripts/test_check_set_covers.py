@@ -21,7 +21,7 @@ class SetCovers(KnownOptimum):
         for seed in range(936270, 936279):
             self.check_orders(seed, "")
 
-    def test_covers_above_the_subset_limit(self):
+    def test_covers_with_twenty_one_to_twenty_three_choices(self):
         for seed in range(936270, 936273):
             self.check_orders(seed, "wide-")
 
