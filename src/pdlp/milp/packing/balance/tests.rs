@@ -6,15 +6,21 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
     let m = 1 + draw(4);
     let n = m + 3 + draw(6);
     let mut a = vec![vec![0_i32; n]; m];
+
     let mut rhs = vec![0; m];
+
     let mut prices = vec![0.; n];
+
     let mut upper = vec![1.; n];
     let planted = draw(1 << n);
+
     for (i, row) in a.iter_mut().enumerate() {
         row[i] = 1;
+
         for v in &mut row[m..] {
             *v = draw(13) as i32 - 5;
         }
+
         rhs[i] = row
             .iter()
             .enumerate()
@@ -22,19 +28,25 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
             .map(|(_, &v)| v)
             .sum();
     }
+
     if !mirror {
         let min = draw(m);
+
         for i in 0..m {
             prices.push(if i == min { 1. } else { 1. + draw(4) as f64 });
             upper.push(f64::INFINITY);
         }
+
         if !seed.is_multiple_of(3) {
             rhs[min] += 1;
         }
     }
+
     let mut best = f64::INFINITY;
+
     'assignment: for mask in 0..1 << n {
         let mut cost = 0.;
+
         for (i, row) in a.iter().enumerate() {
             let used: i32 = row
                 .iter()
@@ -42,7 +54,9 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
                 .filter(|(j, _)| mask >> j & 1 != 0)
                 .map(|(_, &v)| v)
                 .sum();
+
             let missing = rhs[i] - used;
+
             if missing < 0 || (mirror && missing != 0) {
                 continue 'assignment;
             }
@@ -50,11 +64,14 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
                 cost += f64::from(missing) * prices[n + i];
             }
         }
+
         best = best.min(cost);
     }
+
     let mut entries = Vec::new();
     let mut lo = Vec::new();
     let mut hi = Vec::new();
+
     for (i, row) in a.iter().enumerate() {
         let sign = if draw(2) == 0 { -1. } else { 1. };
         let signs = if mirror {
@@ -62,8 +79,10 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
         } else {
             vec![sign]
         };
+
         for s in signs {
             let k = lo.len();
+
             for (j, &v) in row.iter().enumerate() {
                 if v != 0 {
                     entries.push((k, j, s * f64::from(v)));
@@ -72,6 +91,7 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
             if !mirror {
                 entries.push((k, n + i, s));
             }
+
             lo.push(s * f64::from(rhs[i]));
             hi.push(if mirror {
                 f64::INFINITY
@@ -80,7 +100,9 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
             });
         }
     }
+
     let mut ids: Vec<_> = (0..n).rev().collect();
+
     if mirror {
         // A priced indicator forced to zero by its own row.
         ids.push(n);
@@ -103,18 +125,21 @@ fn sample(seed: u64, mirror: bool) -> (Problem, Vec<usize>, Option<f64>) {
         Bounds::new(vec![0.; size], upper).unwrap(),
     )
     .unwrap();
+
     (problem, ids, best.is_finite().then_some(best))
 }
 
 #[test]
 fn signed_balances_match_all_binary_assignments() {
     let mut positive = 0;
+
     for seed in 1..=384 {
         for mirror in [false, true] {
             let (p, ids, best) = sample(7919 * seed, mirror);
             let model = Allocation::read(&p, &ids).unwrap();
             let mask = balanced(&model, &p, &|| false).unwrap();
             let mut shortfall = 0.;
+
             for r in &model.rows {
                 let delivered: i32 = r.a[..model.n]
                     .iter()
@@ -122,6 +147,7 @@ fn signed_balances_match_all_binary_assignments() {
                     .filter(|(j, _)| mask >> j & 1 != 0)
                     .map(|(_, &v)| v)
                     .sum();
+
                 if let Some(j) = r.slack {
                     assert!(r.rhs >= delivered);
                     shortfall += f64::from(r.rhs - delivered) * p.objective()[j];
@@ -161,6 +187,7 @@ fn incomplete_search_never_justifies_a_positive_shortfall() {
 #[test]
 fn reject_unpaired_inequalities_and_fractional_loads() {
     let bounds = Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap();
+
     for (v, hi) in [(0.5, 1.), (1., f64::INFINITY)] {
         let p = Problem::minimize(
             vec![0.; 3],

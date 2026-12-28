@@ -159,6 +159,7 @@ fn project(
             ] {
                 let (y, start) = if sign > 0. { (*a, *b) } else { (*b, *a) };
                 let y = y as usize;
+
                 if offset.is_finite()
                     && p.sense().sign() * p.objective()[y] == 1.
                     && let Some(r) = forms[start as usize]

@@ -88,9 +88,11 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         {
             let j = *j as usize;
             let (l, h) = if *scale > 0. { (l, h) } else { (h, l) };
+
             if l.is_finite() {
                 lo[j] = lo[j].max(quotient(l, *scale).0);
             }
+
             if h.is_finite() {
                 hi[j] = hi[j].min(quotient(h, *scale).1);
             }
@@ -102,6 +104,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
             // At least one switch must be zero even if the implied
             // cardinality limit rounds up.
             let side = if a[0] > 0. { h } else { l };
+
             if side.is_finite() && quotient(side, a[0]).1 < cols.len() as f64 {
                 groups.push(cols);
             }
@@ -279,6 +282,7 @@ mod tests {
 
             let mut upper = vec![1.; point.len()];
             upper[..2 * n].fill(2.);
+
             if rescale {
                 // The singleton bounds, cardinalities and distances may
                 // use different units and opposite inequality signs.
@@ -288,18 +292,23 @@ mod tests {
                     hi.push(2.);
                     *bound = 4.;
                 }
+
                 let scale = |i: usize| [3., -7., 0.5, -0.25, 1.][i % 5];
+
                 for (i, _, value) in &mut entries {
                     *value *= scale(*i);
                 }
+
                 for (i, (l, h)) in lo.iter_mut().zip(&mut hi).enumerate() {
                     *l *= scale(i);
                     *h *= scale(i);
+
                     if scale(i) < 0. {
                         std::mem::swap(l, h);
                     }
                 }
             }
+
             let p = Problem::minimize(
                 vec![0.; point.len()],
                 Csr::from_triplets(lo.len(), point.len(), entries).unwrap(),

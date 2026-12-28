@@ -180,9 +180,11 @@ fn a_new_stock_of_one_is_distinct_from_its_setup_flag() {
     let p = fixture(5, false);
     let mut a = p.constraints().clone();
     assert_eq!(a.row(0).0, &[0, 1]);
+
     for v in a.row_mut(0).1 {
         *v = -*v;
     }
+
     let mut upper = p.var_bounds().upper().to_vec();
     upper[1] = 1.;
     let q = Problem::minimize(

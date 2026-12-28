@@ -44,12 +44,14 @@ fn fixed(p: &Problem, ids: &[usize]) -> Vec<bool> {
         .zip(vars.upper())
         .map(|(&l, &h)| l == 0. && h == 0.)
         .collect();
+
     for i in 0..p.num_rows() {
         let ([j], [v]) = p.constraints().row(i) else {
             continue;
         };
         let j = *j as usize;
         let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+
         if lo <= 0.
             && hi >= 0.
             && (*v < lo || *v > hi)
@@ -77,7 +79,9 @@ impl Allocation {
         let bounds = p.row_bounds();
         let c = p.objective();
         let mut items = Vec::with_capacity(ids.len());
+
         let mut index = vec![None; p.num_vars()];
+
         for &j in ids {
             if !fixed[j] {
                 if c[j] != 0. || vars.lower()[j] != 0. || vars.upper()[j] != 1. {
@@ -88,22 +92,28 @@ impl Allocation {
             }
         }
         let n = items.len();
+
         if !(2..=MAX).contains(&n) {
             return None;
         }
+
         for j in 0..p.num_vars() {
             if !fixed[j] && index[j].is_none() && (vars.lower()[j] != 0. || c[j] <= 0.) {
                 return None;
             }
         }
+
         let mut demands: Vec<(Demand, u8)> = Vec::new();
+
         for i in 0..p.num_rows() {
             let (cols, vs) = p.constraints().row(i);
             let mut a = [0; MAX];
             let mut slack = None;
             let mut sign = 1;
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if fixed[j] {
                     continue;
                 }
@@ -115,9 +125,11 @@ impl Allocation {
                     sign = v as i32;
                 }
             }
+
             if slack.is_none() && a[..n].iter().all(|&x| x == 0) {
                 continue;
             }
+
             let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
             let (value, mut sides) = if lo == hi {
                 (lo, 3)
@@ -128,15 +140,19 @@ impl Allocation {
             } else {
                 return None;
             };
+
             let rhs = integer(value)?;
+
             // Represent opposing inequalities as the same signed row.
             if slack.is_none() && (rhs < 0 || (rhs == 0 && *a.iter().find(|&&x| x != 0)? < 0)) {
                 sign = -1;
             }
+
             if sign < 0 {
                 for v in &mut a[..n] {
                     *v = -*v;
                 }
+
                 sides = (sides >> 1) | ((sides & 1) << 1);
             }
             let row = Demand {
@@ -144,12 +160,14 @@ impl Allocation {
                 rhs: sign * rhs,
                 slack,
             };
+
             if let Some((_, mask)) = demands.iter_mut().find(|(r, _)| *r == row) {
                 *mask |= sides;
             } else {
                 demands.push((row, sides));
             }
         }
+
         if demands.is_empty()
             || (n > small::MAX_ITEMS && demands.len() >= n)
             || demands.len() > ROWS
@@ -157,7 +175,9 @@ impl Allocation {
         {
             return None;
         }
+
         let mut rows: Vec<_> = demands.into_iter().map(|(r, _)| r).collect();
+
         if rows
             .iter()
             .enumerate()
@@ -165,6 +185,7 @@ impl Allocation {
         {
             return None;
         }
+
         // Stable physical roles under file reordering. Start with
         // customers serving the greatest aggregate demand.
         rows.sort_unstable_by_key(|r| {
@@ -175,15 +196,19 @@ impl Allocation {
         let mut order = std::array::from_fn::<_, MAX, _>(|i| i);
         order[..n].sort_unstable_by_key(|&j| {
             let mut col = [0_i32; ROWS];
+
             for (v, r) in col.iter_mut().zip(&rows) {
                 *v = r.a[j];
             }
             (Reverse(col.iter().sum::<i32>()), col)
         });
+
         for r in &mut rows {
             r.a = order.map(|j| r.a[j]);
         }
+
         let items = order[..n].iter().map(|&j| items[j]).collect();
+
         Some(Self { rows, n, items })
     }
 }
@@ -194,6 +219,7 @@ fn balanced(model: &Allocation, p: &Problem, stop: &impl Fn() -> bool) -> Option
     let min = model.rows.iter().map(cost).fold(f64::INFINITY, f64::min);
     let cheapest =
         (0..model.rows.len()).filter(|&i| min.is_finite() && cost(&model.rows[i]) == min);
+
     search::attempt(model, &frame, cheapest, stop)
 }
 
@@ -205,16 +231,20 @@ pub(in crate::pdlp::milp) fn solve(
     if stop() {
         return None;
     }
+
     let model = Allocation::read(p, ids)?;
     let mask = if model.n <= small::MAX_ITEMS {
         small::minimize(&model, p, &stop)?
     } else {
         balanced(&model, p, &stop)?
     };
+
     let mut x = vec![0.; p.num_vars()];
+
     for (i, &j) in model.items.iter().enumerate() {
         x[j] = ((mask >> i) & 1) as f64;
     }
+
     for r in &model.rows {
         if let Some(j) = r.slack {
             let load: i32 = r.a[..model.n]
@@ -226,6 +256,7 @@ pub(in crate::pdlp::milp) fn solve(
             x[j] = f64::from(r.rhs - load);
         }
     }
+
     candidate(p, x, ids, 0.)
 }
 

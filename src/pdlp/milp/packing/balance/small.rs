@@ -4,6 +4,7 @@
 use super::{Allocation, Problem, ROWS, integer};
 
 pub(super) const MAX_ITEMS: usize = 20;
+
 type Loads = [i32; ROWS];
 
 struct Search<'a> {
@@ -21,12 +22,16 @@ struct Search<'a> {
 impl Search<'_> {
     fn visit(&mut self, j: usize, remaining: Loads, mask: u128) -> Option<()> {
         self.visits += 1;
+
         if self.visits.is_multiple_of(1024) && (self.stop)() {
             return None;
         }
+
         let mut cost = 0;
+
         for (i, &r) in remaining[..self.model.rows.len()].iter().enumerate() {
             let need = r - self.high[j][i];
+
             if need > self.upper[i] || r < self.low[j][i] {
                 return Some(());
             }
@@ -40,11 +45,14 @@ impl Search<'_> {
             self.assignment = Some(mask);
             return Some(());
         }
+
         let mut take = remaining;
+
         for (v, r) in take.iter_mut().zip(&self.model.rows) {
             *v -= r.a[j];
         }
         self.visit(j + 1, take, mask | (1 << j))?;
+
         if self.best > 0 {
             self.visit(j + 1, remaining, mask)?;
         }
@@ -64,13 +72,17 @@ pub(super) fn minimize(model: &Allocation, p: &Problem, stop: &dyn Fn() -> bool)
         visits: 0,
         stop,
     };
+
     let mut totals = [0; ROWS];
+
     for (i, r) in model.rows.iter().enumerate() {
         totals[i] = r.rhs;
+
         if let Some(k) = r.slack {
             visit.price[i] = integer(p.objective()[k])?;
             visit.upper[i] = p.var_bounds().upper()[k] as i32;
         }
+
         for j in (0..model.n).rev() {
             visit.low[j][i] = visit.low[j + 1][i] + r.a[j].min(0);
             visit.high[j][i] = visit.high[j + 1][i] + r.a[j].max(0);

@@ -176,6 +176,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             } else {
                 (-1., -rows.lower()[i])
             };
+
             (v[k] != 0.
                 && rhs.is_finite()
                 && cols
@@ -184,7 +185,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             .then_some((i, factor, rhs))
         })?;
         slack.push(upper(rhs)?);
+
         let (cols, values) = a.row(i);
+
         for (&j, &v) in cols.iter().zip(values) {
             if j as usize != gate {
                 weights[j as usize][k] = upper(-factor * v)?;

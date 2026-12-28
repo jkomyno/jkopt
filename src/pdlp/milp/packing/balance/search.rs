@@ -7,12 +7,14 @@
 //! assignment must satisfy v.y <= sum |v_j|.
 
 use super::{Allocation, MAX, frame::Frame};
+
 // Each accepted price is at most 12*SCALE in magnitude. Even
 // summing MAX products at each of MAX levels fits signed i64.
 // The rounded inverse can use all of i32. The checked limits on
 // p (2^20) and k (2^14) also keep the residual sums below 2^59.
 const SCALE: i64 = 1 << 22;
 const _: () = assert!(MAX <= 80 && SCALE <= 1 << 22);
+
 type Vector = [f64; MAX];
 type Signed = [i64; MAX];
 
@@ -33,44 +35,57 @@ impl Axes {
     fn new(frame: &Frame, n: usize) -> Option<Self> {
         let d = frame.steps.len();
         let mut unit = vec![[0.; MAX]; d];
+
         let mut projection = vec![[0.; MAX]; d];
+
         let mut inverse = vec![[0.; MAX]; d];
+
         for (i, k) in frame.steps.iter().enumerate() {
             let mut u = [0.; MAX];
+
             for (v, &y) in u.iter_mut().zip(k) {
                 *v = f64::from(y);
             }
+
             for (j, b) in unit[..i].iter().enumerate() {
                 let c = u[..n].iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
                 projection[i][j] = c;
+
                 for (v, &x) in u[..n].iter_mut().zip(b) {
                     *v -= c * x;
                 }
             }
+
             let z = u.iter().map(|x| x * x).sum::<f64>().sqrt();
+
             if !z.is_finite() || z < 1e-8 {
                 return None;
             }
             projection[i][i] = z;
+
             for x in &mut u {
                 *x /= z;
             }
             unit[i] = u;
         }
+
         // Approximate left inverse of the columns k_i. This will
         // supply a certified bound on the integer coordinates.
         for i in (0..d).rev() {
             let mut v = unit[i];
+
             for j in i + 1..d {
                 for (x, &y) in v[..n].iter_mut().zip(&inverse[j]) {
                     *x -= projection[j][i] * y;
                 }
             }
+
             for x in &mut v {
                 *x /= projection[i][i];
             }
             inverse[i] = v;
         }
+
         Some(Self {
             unit,
             projection,
@@ -86,26 +101,33 @@ impl Axes {
     ) -> Option<[i32; MAX]> {
         let n = problem.n;
         let mut p = [-1_i64; MAX];
+
         for (i, r) in problem.rows.iter().enumerate() {
             let b = i64::from(r.rhs) - i64::from(drop == Some(i));
+
             for (x, &v) in p[..n].iter_mut().zip(&frame.start[i]) {
                 *x = (*x).checked_add((2 * b).checked_mul(i64::from(v))?)?;
             }
         }
+
         for (i, k) in frame.steps.iter().enumerate().rev() {
             let z = p[..n]
                 .iter()
                 .zip(&self.unit[i])
                 .map(|(&x, &y)| x as f64 * y)
                 .sum::<f64>();
+
             let amount = (z / (2. * self.projection[i][i])).round() as i64;
+
             for (x, &v) in p[..n].iter_mut().zip(k) {
                 *x = (*x).checked_sub(amount.checked_mul(2 * i64::from(v))?)?;
             }
         }
+
         if p.iter().any(|&v| v.unsigned_abs() > 1 << 20) {
             return None;
         }
+
         Some(p.map(|x| x as i32))
     }
 
@@ -114,18 +136,22 @@ impl Axes {
         // is the largest coordinate M, then 2*(S-error)*M is at
         // most sum |r| + |r.p|. Recheck all residuals exactly.
         let mut limit = 0;
+
         for (i, dual) in self.inverse.iter().enumerate() {
             let r = dual.map(|v| (v * SCALE as f64).round() as i32);
             let mut err = 0;
+
             for (j, k) in frame.steps.iter().enumerate() {
                 err += (dot(&r, k) - if i == j { SCALE } else { 0 }).abs();
             }
             if err >= SCALE {
                 return None;
             }
+
             let amount = dot(&r, p).abs() + r.iter().map(|&x| i64::from(x).abs()).sum::<i64>();
             limit = limit.max(amount / (2 * (SCALE - err)));
         }
+
         (limit <= 1024).then_some(limit)
     }
 }
@@ -163,25 +189,33 @@ impl<'a> Plan<'a> {
         let base = axes.center(frame, problem, drop)?;
         let limit = axes.limit(frame, &base)?;
         let mut rows = Vec::with_capacity(frame.steps.len());
+
         for (i, u) in axes.unit.iter().enumerate() {
             let weights = u.map(|x| (x * SCALE as f64).round() as i32);
+
             if weights.iter().any(|&v| i64::from(v).abs() > SCALE) {
                 return None;
             }
+
             let mut delta = [0; MAX];
             let mut error = 0;
+
             for (j, k) in frame.steps.iter().enumerate() {
                 let a = 2 * dot(&weights, k);
+
                 if j < i {
                     error += limit * a.abs();
                 } else {
                     delta[j] = i32::try_from(a).ok()?;
                 }
             }
+
             let width = weights.iter().map(|&x| i64::from(x).abs()).sum::<i64>() + error;
+
             if width > 12 * SCALE || delta[i] <= 0 {
                 return None;
             }
+
             let initial = dot(&weights, &base);
             rows.push(Row {
                 weights,
@@ -191,6 +225,7 @@ impl<'a> Plan<'a> {
                 initial,
             });
         }
+
         Some(Self {
             base,
             rows,
@@ -202,8 +237,10 @@ impl<'a> Plan<'a> {
 
     fn point(&self, coordinates: &[i32; MAX]) -> Option<u128> {
         let mut mask = 0;
+
         for j in 0..self.n {
             let mut y = i64::from(self.base[j]);
+
             for (&z, k) in coordinates.iter().zip(&self.frame.steps) {
                 y += 2 * i64::from(z) * i64::from(k[j]);
             }
@@ -237,10 +274,13 @@ impl Search<'_> {
                     .map_or(Outcome::Exhausted, Outcome::Found),
             );
         }
+
         self.visits += 1;
+
         if self.visits.is_multiple_of(4096) && (self.visits >= 8_000_000 || (self.stop)()) {
             return None;
         }
+
         let i = depth - 1;
         let r = &p.rows[i];
         let d = p.rows.len();
@@ -251,6 +291,7 @@ impl Search<'_> {
         let mid = (-base).div_euclid(step);
         let mut down = hi.min(mid);
         let mut up = lo.max(mid + 1);
+
         while down >= lo || up <= hi {
             let high = down < lo || (up <= hi && 2 * base + step * (down + up) <= 0);
             let z = if high {
@@ -260,14 +301,17 @@ impl Search<'_> {
                 down -= 1;
                 down + 1
             };
+
             let price = base + step * z;
             let rhs = required + price.abs() * (price.abs() - r.error);
             let (left, right) = self.dual.split_at_mut(depth);
             let mut sum = 0;
+
             for ((x, &y), &q) in left[i][..p.n].iter_mut().zip(&right[0]).zip(&r.weights) {
                 *x = y + i64::from(q) * price;
                 sum += x.abs();
             }
+
             if rhs > sum {
                 // Keep this multiplier for any point farther out on
                 // the same side. Its contribution can only increase.
@@ -278,6 +322,7 @@ impl Search<'_> {
                 }
             } else {
                 self.moves[i] = z as i32;
+
                 if let found @ Outcome::Found(_) = self.visit(p, i, rhs)? {
                     return Some(found);
                 }
@@ -308,11 +353,14 @@ pub(super) fn attempt(
         visits: 0,
         stop,
     };
+
     for drop in std::iter::once(None).chain(cheapest.map(Some)) {
         if stop() {
             return None;
         }
+
         let q = Plan::new(frame, p, &axes, drop)?;
+
         if let Outcome::Found(mask) = search.visit(&q, q.rows.len(), 0)? {
             return Some(mask);
         }

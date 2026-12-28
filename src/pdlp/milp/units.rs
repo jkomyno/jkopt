@@ -11,15 +11,19 @@ use super::{
 fn shift(values: &[f64]) -> i32 {
     let mut common = i32::MAX;
     let mut atom = i32::MAX;
+
     for &v in values {
         let bits = v.abs().to_bits();
         let exp = (bits >> 52) as i32 - 1023;
+
         if exp == -1023 {
             return 0;
         }
+
         let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
         let unit = exp - 52 + mantissa.trailing_zeros() as i32;
         common = common.min(unit);
+
         if unit == exp {
             atom = atom.min(exp);
         }
@@ -40,16 +44,20 @@ fn flip(a: &[f64], lo: f64, hi: f64) -> bool {
     if a.is_empty() {
         return false;
     }
+
     let positives = a.iter().filter(|&&v| v > 0.).count();
+
     if positives == 0 || positives == a.len() {
         return positives == 0;
     }
+
     if lo != hi {
         return !hi.is_finite() && lo.is_finite();
     }
     if lo != 0. {
         return lo < 0.;
     }
+
     let negatives = a.len() - positives;
     positives > negatives || (positives == negatives && a[0] < 0.)
 }
@@ -61,7 +69,9 @@ fn scale(a: &[f64], lo: f64, hi: f64) -> f64 {
             .copied()
             .chain([lo, hi])
             .all(|v| v * factor / factor == v);
+
     let factor = if safe { factor } else { 1. };
+
     if flip(a, lo, hi) { -factor } else { factor }
 }
 
@@ -71,6 +81,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let m = a.nrows();
     let mut rows = Vec::with_capacity(m);
     let mut changed = false;
+
     for i in 0..m {
         if i % 256 == 0 && stop() {
             return None;
@@ -83,6 +94,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let sides = |(i, scale): (usize, f64)| {
         let l = bounds.lower()[i] * scale;
         let h = bounds.upper()[i] * scale;
+
         if scale > 0. { (l, h) } else { (h, l) }
     };
 
@@ -93,6 +105,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         let (j, v) = right;
         let (x, b) = a.row(i);
         let (y, c) = a.row(j);
+
         x.cmp(y)
             .then_with(|| sides(left).partial_cmp(&sides(right)).unwrap())
             .then_with(|| {
@@ -104,9 +117,11 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     };
     rows.sort_unstable_by(|x, y| compare(x, y).then(x.0.cmp(&y.0)));
     rows.dedup_by(|x, y| compare(x, y).is_eq());
+
     if !changed && rows.len() == m || stop() {
         return None;
     }
+
     rows.sort_unstable_by_key(|r| r.0);
 
     let nnz = rows.iter().map(|r| a.row(r.0).0.len()).sum();
@@ -115,14 +130,18 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let mut ptr = Vec::with_capacity(rows.len() + 1);
     let mut cols = Vec::with_capacity(nnz);
     let mut values = Vec::with_capacity(nnz);
+
     ptr.push(0);
+
     for &(i, factor) in &rows {
         if lo.len() % 256 == 0 && stop() {
             return None;
         }
+
         let (l, h) = sides((i, factor));
         lo.push(l);
         hi.push(h);
+
         let (indices, input) = a.row(i);
         cols.extend_from_slice(indices);
         values.extend(input.iter().map(|v| v * factor));
@@ -144,6 +163,7 @@ pub(super) fn trial(
     let Some(normal) = restore(problem, || settings.expired(start)) else {
         return Ok(None);
     };
+
     let setup = start.elapsed();
     let mut trial = settings.clone();
     trial.iteration_limit -= prior.iterations;
@@ -178,13 +198,16 @@ pub(super) fn merge(
 ) -> bool {
     result.nodes += trial.nodes;
     result.iterations += trial.iterations;
+
     if trial.status == MilpStatus::Infeasible && result.incumbent.is_none() {
         result.status = MilpStatus::Infeasible;
         return true;
     }
+
     let Some(point) = &trial.incumbent else {
         return false;
     };
+
     if result
         .incumbent
         .as_ref()
@@ -192,15 +215,19 @@ pub(super) fn merge(
     {
         return false;
     }
+
     trial.first_incumbent_time = result.first_incumbent_time.or(trial.first_incumbent_time);
+
     if trial.status == MilpStatus::Optimal {
         trial.nodes = result.nodes;
         trial.iterations = result.iterations;
         *result = trial;
         return true;
     }
+
     result.incumbent = trial.incumbent;
     result.first_incumbent_time = trial.first_incumbent_time;
+
     if let Some(b) = trial.best_bound {
         *bound = bound.max(sign * b);
     }
@@ -211,6 +238,7 @@ pub(super) fn merge(
 mod tests {
     use super::*;
     use crate::Csr;
+
     #[test]
     fn only_identical_scaled_rows_collapse() {
         let special = 2.0_f64.next_up();
@@ -285,6 +313,7 @@ mod tests {
         };
         let mut r = result(9., 1);
         let mut bound = -12.;
+
         for (price, best) in [(7., 9.), (10., 10.)] {
             let mut trial = result(price, 2);
             trial.best_bound = Some(11.);
@@ -299,6 +328,7 @@ mod tests {
         assert_eq!(r.first_incumbent_time, Some(Duration::from_millis(1)));
         assert_eq!((r.nodes, r.iterations), (8, 44));
     }
+
     #[test]
     fn units_preserve_every_exact_coefficient_and_skip_lossy_scaling() {
         let tiny = f64::from_bits(1);
