@@ -1399,3 +1399,50 @@ between known optima and lower bounds fell from 277.26 to 250.
 All four zero gaps now report `Optimal`. The separate 48 mixed
 controls kept 16 first-node proofs and all 48 final proofs in
 547 nodes over the panel.
+
+## Checking linked disk loads in both units
+
+Two [transformed grids](#scaling-a-partial-load-inside-its-disks)
+exposed different failures. With row multipliers from 2⁻²⁰ to 2²⁰,
+the regularization in the two diagonal blocks left too much error
+in individual rows. More refinement solves did not clear it.
+Revision `f0f27ff` reduced the diagonal shift from 1e-6 to 1e-7.
+The transformed `nql180` passed in 2.43 s after the control reached
+its 35 s limit. On the original grid the gap at 86 steps rose from
+5.49e-9 to 5.67e-9. Both passed.
+
+On disks with one quarter of the original radius, the absolute
+term in the gap denominator made convergence easier. The solver
+met its tolerance on that input but missed it after rescaling.
+Revision `4b1aea9` also checks the gap in units of the largest
+radius. For a radius `r` below one and the sum `s` of the absolute
+primal and dual objectives, the multiplier is `(1 + s) / (r + s)`.
+The original residual checks still apply. The test uses a single
+linked disk of radius 1/64. Before the change its gap rose from
+3.55e-9 to 1.42e-8 on conversion to a unit disk.
+
+| `nql180` change | Before | Smaller shift | Both gap checks |
+| --- | ---: | ---: | ---: |
+| Rows up to 2⁸ | 5.49e-9 | 5.67e-9 | 5.67e-9 |
+| Rows up to 2²⁰ | 2.54e-5, timeout | 5.67e-9 | 5.67e-9 |
+| Radius × 0.25 | 1.11e-8, rejected | 1.13e-8, rejected | 5.67e-9 |
+| Radius × 3 | 5.49e-9 | 5.67e-9 | 5.67e-9 |
+
+The table shows the largest error after mapping the points back
+to the original grid. The [grid runs](results/repair/cone-scaling.tsv)
+and [transformed runs](results/repair/cone-scaling-controls.tsv)
+compare `0bacfaa` with `f0f27ff` (`tightridge`), then `f0f27ff`
+with `4b1aea9` (`unitgap`). Use the [grid replay commands](plates.md#replay)
+with the two builds in each pair. The short comparison used five
+alternating rounds on the 90 and 180 grids at 0.5 s and 1e-6.
+The eight original grids and all transformed checks used 1e-8
+at their stated longer limits. The partial controls used 0.5 s
+and 1e-8 for five rounds.
+
+Each build passed all eight original grids at 1e-8 and all 25 other
+transformed controls. The smaller shift increased the largest error on
+three smaller controls, still within tolerance. It reduced the largest
+error in all 20 partial `nql180` pairs. The additional gap check left
+the measured residuals unchanged outside the quarter-radius case.
+That solve took 2.44 s compared with 2.35 s for the rejected point.
+Neither change closed a 180 grid in half a second.
