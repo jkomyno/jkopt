@@ -1837,8 +1837,10 @@ fn search(
         return Ok(result);
     };
 
+    // A cost step valid for each integer assignment also applies
+    // to the full frontier. Coupled costs only justify the latter.
     let (node_step, global_step) = match cuts.objective_step {
-        Some(integral::CostStep::Node(s)) => (Some(s), None),
+        Some(integral::CostStep::Node(s)) => (Some(s), Some(s)),
         Some(integral::CostStep::Global(s)) => (None, Some(s)),
         None => (None, None),
     };

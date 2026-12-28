@@ -1841,7 +1841,8 @@ fn partition_cuts_close_nine_triangles_in_one_reoptimization() {
     let solve = |budget| solve_milp(&p, &integers, Settings::default(), budget).unwrap();
     let root = solve(1);
     assert_eq!(root.status, MilpStatus::NodeLimit);
-    assert!(root.best_bound.unwrap() < 1.);
+    // The fractional bound just below one now rounds to the first paid singleton.
+    assert_eq!(root.best_bound, Some(1.));
     let interrupted = solve_milp(
         &p,
         &integers,
@@ -2090,6 +2091,39 @@ fn dyadic_prices_round_the_root_bound_before_adding_the_offset() {
         assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
         assert_eq!(result.incumbent.unwrap().objective, expected);
         assert_eq!(result.best_bound, Some(expected));
+    }
+}
+
+#[test]
+fn the_open_siblings_share_the_price_grid_at_a_node_limit() {
+    // The last two items earn the optimal profit of 48. After two nodes
+    // the weakest LP still allows 62.4. All profits are multiples of six,
+    // so the unfinished search can already exclude a profit above 60.
+    for (sign, build) in [
+        (1., Problem::minimize as fn(_, _, _, _) -> _),
+        (-1., Problem::maximize),
+    ] {
+        let rows = [[9., 8., 10., 1.], [3., 8., 3., 1.]];
+        let entries = rows
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, row)| row.into_iter().enumerate().map(move |(j, v)| (i, j, v)));
+        let p = build(
+            [3., 10., 4., 4.].map(|v| -6. * sign * v).to_vec(),
+            Csr::from_triplets(2, 4, entries).unwrap(),
+            Bounds::at_most(vec![14., 7.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.125)
+        .unwrap();
+        let capped = solve_milp(&p, &[0, 1, 2, 3], Settings::default(), 2).unwrap();
+        let lower = sign * (capped.best_bound.unwrap() - 0.125);
+        assert!((-60.0..=-48.0).contains(&lower), "{capped:?}");
+
+        let full = solve_milp(&p, &[0, 1, 2, 3], Settings::default(), 64).unwrap();
+        assert_eq!(full.status, MilpStatus::Optimal, "{full:?}");
+        assert_eq!(full.best_bound, Some(0.125 - 48. * sign));
     }
 }
 
