@@ -19,13 +19,29 @@ class Case(NamedTuple):
 
 def generate(seed, suite):
     rng = Random(seed)
-    n = 14 + seed % 3
+    wide = suite.startswith("wide-")
+    n = (21 if wide else 14) + seed % 3
     # Retain short rows alongside longer alternatives. A planted cover
     # keeps the exact check small, but cheaper covers are allowed.
     cover = sum(1 << j for j in rng.sample(range(n), 3 + seed // 3 % 3))
-    masks = [v for v in range(1, 1 << n) if v & cover and 5 <= v.bit_count() <= 9]
-    rows = rng.sample(masks, 4100 + seed % 100)
-    costs = (1,) * n if suite == "unit" else tuple(rng.randint(1, 7) for _ in range(n))
+    count = 4100 + seed % 100
+    if wide:
+        # Draw distinct masks directly without listing millions of subsets.
+        choices = {}
+        while len(choices) < count:
+            v = rng.getrandbits(n)
+            if v & cover and 7 <= v.bit_count() <= 11:
+                choices[v] = None
+        rows = list(choices)
+    else:
+        masks = [v for v in range(1, 1 << n) if v & cover and 5 <= v.bit_count() <= 9]
+        rows = rng.sample(masks, count)
+    costs = (1,) * n
+    if suite.endswith("weighted"):
+        # Keep the largest possible cost ratio small on the wider panel
+        # so the oracle can still rule out large subsets by their size.
+        low, high = (4, 6) if wide else (1, 7)
+        costs = tuple(rng.randint(low, high) for _ in range(n))
     return Case(costs, tuple(rows))
 
 
@@ -61,5 +77,5 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("unit", "weighted"), 936270)
+    opts = panel_options(__doc__, ("unit", "weighted", "wide-unit", "wide-weighted"), 936270)
     run_panel(opts, panel, mps, lambda case: {"sets": len(case.costs), "rows": len(case.rows)})

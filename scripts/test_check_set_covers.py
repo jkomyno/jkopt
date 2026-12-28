@@ -19,14 +19,21 @@ class SetCovers(KnownOptimum):
 
     def test_generated_covers_in_all_orders(self):
         for seed in range(936270, 936279):
-            unit, weighted = (generate(seed, label) for label in ("unit", "weighted"))
-            self.assertEqual(unit.rows, weighted.rows)
-            self.assertEqual(len(set(unit.rows)), len(unit.rows))
-            self.assertGreaterEqual(optimum(weighted), optimum(unit))
-            for case in (unit, weighted):
-                best = optimum(case)
-                for order in ("original", "reverse", 142713):
-                    self.assert_highs_optimum(mps(case, order), best)
+            self.check_orders(seed, "")
+
+    def test_covers_above_the_subset_limit(self):
+        for seed in range(936270, 936273):
+            self.check_orders(seed, "wide-")
+
+    def check_orders(self, seed, prefix):
+        unit, weighted = (generate(seed, prefix + k) for k in ("unit", "weighted"))
+        self.assertEqual(unit.rows, weighted.rows)
+        self.assertEqual(len(set(unit.rows)), len(unit.rows))
+        self.assertGreaterEqual(optimum(weighted), optimum(unit))
+        for case in (unit, weighted):
+            best = optimum(case)
+            for order in ("original", "reverse", 142713):
+                self.assert_highs_optimum(mps(case, order), best)
 
 
 if __name__ == "__main__":
