@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import compare_miplib as miplib
+from check_timetables import fares, models
 
 MODEL = """NAME clock
 ROWS
@@ -24,6 +25,38 @@ ENDATA
 
 
 class TimetableTest(unittest.TestCase):
+    def test_fare_changes_preserve_feasibility_and_leave_offsets_alone(self):
+        source = MODEL.replace("obj 1 start 1", "start 1 obj 10000").replace(
+            "RHS\n", "    extra obj 0 start -2\nRHS\n    rhs obj 10000\n"
+        )
+        result = fares(source, 90731, 0.12)
+        self.assertEqual(result, fares(source, 90731, 0.12))
+        line = next(s for s in result.splitlines() if s.startswith("    phase"))
+        value = int(line.split()[-1])
+        self.assertTrue(8800 <= value <= 11200)
+        self.assertNotEqual(value, 10000)
+        self.assertEqual(
+            result.replace(f"phase start 1 obj {value}", "phase start 1 obj 10000"),
+            source,
+        )
+
+    def test_prices_do_not_inherit_the_old_optimum(self):
+        with patch("check_timetables.cached", return_value=({}, MODEL)):
+            cases = list(models("prices"))
+        self.assertEqual(len(cases), 12)
+        self.assertTrue(
+            all(r["status"] == "best" and not r["objective"] for r, _ in cases)
+        )
+
+    def test_new_networks_have_a_planted_upper_bound_per_seed(self):
+        group = list(models("generated", 293813))
+        self.assertEqual(len({r["name"] for r, _ in group}), 30)
+        self.assertTrue(
+            all(r["status"] == "best" and int(r["objective"]) >= 0 for r, _ in group)
+        )
+        self.assertEqual(group[0], next(models("generated", 293813)))
+        self.assertNotEqual(group[0][1], next(models("generated", 293814))[1])
+
     def check_run(self, result, *, original=MODEL, export=True):
         reference = {"status": "opt", "objective": "1", "original": original}
         with TemporaryDirectory() as tmp:

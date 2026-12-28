@@ -366,13 +366,13 @@ def run_local(binary, path, nodes, point, *, counters=False):
     )
 
 
-def solve_checked(binary, path, reference, nodes, point):
+def solve_checked(binary, path, reference, nodes, point, *, counters=False):
     """Run a one-second minimization and check the exported point in original units.
 
     Use a fresh solution path in a temporary directory for each call. If the
     solver saw permuted rows or columns, pass the original MPS in the reference.
     """
-    result = run_local(binary, path, nodes, point)
+    result = run_local(binary, path, nodes, point, counters=counters)
     error = audit(reference, result)
     if "objective" in result:
         try:
