@@ -23,6 +23,7 @@ mod capacity;
 mod cardinality;
 mod chains;
 mod conflict;
+mod congestion;
 mod cover;
 mod cuboids;
 mod discount;
@@ -1446,6 +1447,7 @@ fn search(
     let mut bound = f64::NEG_INFINITY;
 
     let mut gate_cut = None;
+    let mut routed = false;
     let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
         true
@@ -1506,6 +1508,25 @@ fn search(
         result.first_incumbent_time = first;
         result.best_bound = Some(lower);
         true
+    } else if original_search
+        && indicators.is_none()
+        && !expired()
+        && let Some((point, lower)) = congestion::trial(
+            problem,
+            integer_columns,
+            settings.tolerance.min(1e-8),
+            || fraction_expired(2),
+            || first = Some(start.elapsed()),
+            |lp| project_prices(lp, &settings, start, node_limit, &mut result),
+        )
+        && lower.is_finite()
+        && lower <= point.objective + settings.tolerance * point.objective.abs().max(1.)
+    {
+        result.best_bound = Some(lower.min(point.objective));
+        result.first_incumbent_time = first;
+        result.incumbent = Some(point);
+        routed = true;
+        true
     } else {
         false
     };
@@ -1515,7 +1536,7 @@ fn search(
         let done = result.incumbent.as_ref().is_some_and(|point| {
             let cost = sign * point.objective;
             cost == bound
-                || (gate_cut.is_some()
+                || ((gate_cut.is_some() || routed)
                     && cost >= bound
                     && cost - bound <= settings.tolerance * cost.abs().max(1.))
         });
