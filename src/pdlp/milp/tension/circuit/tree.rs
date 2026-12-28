@@ -197,6 +197,18 @@ pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> 
         component: std::array::from_fn(|i| (i / 2) as u8),
     };
     let mut tree = initial.connect(&work, &mut 4096, stop)?;
+    // Independent components can shift their clocks freely. Identify
+    // one vertex in each with a common origin, preserving all paths.
+    let root = tree.vertex[0] as usize;
+
+    for i in 1..width {
+        let v = tree.vertex[2 * i] as usize;
+
+        if tree.component[v] != tree.component[root] {
+            tree.join(root, v);
+        }
+    }
+
     let mut index = [u8::MAX; 2 * LIMIT];
     let mut count = 0;
 

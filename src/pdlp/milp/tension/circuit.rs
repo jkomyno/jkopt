@@ -119,7 +119,7 @@ impl Graph {
 
         let peak = cost.iter().copied().fold(0., f64::max);
 
-        if peak == 0. || used.contains(&0) {
+        if peak == 0. || ids.iter().any(|&j| used[j] != 1) {
             return None;
         }
 
@@ -163,7 +163,10 @@ impl Graph {
             {
                 return None;
             }
-            if !selected[j] {
+            // A duration outside every circuit has a nonnegative
+            // price and lower bound zero. Keep it at zero in the
+            // relaxation and recheck all omitted inequalities later.
+            if !selected[j] && used[j] != 0 {
                 index[j] = tree.len();
                 tree.push(j);
             }

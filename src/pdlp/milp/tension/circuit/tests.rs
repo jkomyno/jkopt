@@ -80,6 +80,50 @@ fn free_links_remain_disjunctive_after_fixing_priced_tree_windings() {
 }
 
 #[test]
+fn independent_event_groups_share_an_origin_and_ignore_unused_durations() {
+    let mut checked = 0;
+
+    for seed in 0..96 {
+        let (p, cost) = model(seed, 0);
+
+        if !cost.is_finite() {
+            continue;
+        }
+        let mut entries = Vec::new();
+
+        for i in 0..4 {
+            let (cols, values) = p.constraints().row(i);
+
+            for (&j, &v) in cols.iter().zip(values) {
+                entries.push((i, j as usize, v));
+                entries.push((i + 4, j as usize + 11, v));
+            }
+        }
+        let mut prices = p.objective().repeat(2);
+        let mut lo = p.var_bounds().lower().repeat(2);
+        let mut hi = p.var_bounds().upper().repeat(2);
+        prices.push(2.);
+        lo.push(0.);
+        hi.push(1.);
+        let q = Problem::minimize(
+            prices,
+            Csr::from_triplets(8, 23, entries).unwrap(),
+            Bounds::equal_to(p.row_bounds().lower().repeat(2)).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap();
+        let ids = [7, 8, 9, 10, 18, 19, 20, 21];
+        let graph = Graph::read(&q, &ids, &|| false).unwrap();
+        let time = graph.polish(&[0; LIMIT], &|| false).unwrap();
+        let point = graph.point(&q, &ids, &time, 0.).unwrap();
+        assert_eq!(point.x[22], 0.);
+        assert_eq!(point.objective, 2. * cost);
+        checked += 1;
+    }
+    assert!(checked > 40);
+}
+
+#[test]
 fn reject_inconsistent_periods_and_cancellation() {
     let (p, _) = model(2, 1);
     let ids = [7, 8, 9, 10];
