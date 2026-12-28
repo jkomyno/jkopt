@@ -10,7 +10,8 @@ const FAR: i32 = 1 << 26;
 
 struct Relation {
     gate: Gate,
-    cost: [i64; MAX_PERIOD],
+    // At most 2048 events at weight 8192, each below 64 steps.
+    cost: [i32; MAX_PERIOD],
     origin: i32,
     span: i32,
 }
@@ -35,7 +36,7 @@ impl Relation {
     }
 
     fn price(&self, v: i32) -> i64 {
-        self.cost[v.rem_euclid(self.gate.period) as usize]
+        i64::from(self.cost[v.rem_euclid(self.gate.period) as usize])
     }
 
     // Test the actual retained residues. A cost that jumps across a
@@ -53,7 +54,7 @@ impl Relation {
             let r = v.rem_euclid(self.gate.period);
             if self.gate.allowed >> r & 1 == 0 {
                 holes = true;
-            } else if self.cost[r as usize] != start + slope * i64::from(v - lo) {
+            } else if i64::from(self.cost[r as usize]) != start + slope * i64::from(v - lo) {
                 return None;
             }
         }
@@ -200,8 +201,8 @@ impl Model {
         stop: &dyn Fn() -> bool,
     ) -> Option<(Lift, Coordinates)> {
         let (n, coords) = self.coordinates(columns)?;
-        let mut index = vec![usize::MAX; n * n];
-        let mut relations = Vec::new();
+        let mut index = vec![u16::MAX; n * n];
+        let mut relations = Vec::with_capacity(self.events.len());
         let mut offset = 0;
         let period = self.period;
         for e in &self.events {
@@ -218,8 +219,8 @@ impl Model {
             }
             let (i, j, sign) = if a < b { (a, b, 1) } else { (b, a, -1) };
             let k = &mut index[i * n + j];
-            if *k == usize::MAX {
-                *k = relations.len();
+            if *k == u16::MAX {
+                *k = relations.len() as u16;
                 relations.push(Relation {
                     gate: Gate {
                         a: i,
@@ -232,16 +233,17 @@ impl Model {
                     span: period,
                 });
             }
-            let r = &mut relations[*k];
+            let r = &mut relations[usize::from(*k)];
             for t in 0..period {
                 let step = delta(sign * t);
                 if step > e.hi - e.lo {
                     r.gate.allowed &= !(1_u64 << t);
                 } else {
-                    r.cost[t as usize] += e.weight * i64::from(step);
+                    r.cost[t as usize] += e.weight as i32 * step;
                 }
             }
         }
+        drop(index);
         for r in &mut relations {
             r.window()?;
         }

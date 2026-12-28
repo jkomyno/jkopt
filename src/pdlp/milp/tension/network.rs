@@ -85,8 +85,21 @@ impl Search<'_> {
         self.queue.clear();
         self.dist[..self.n].fill(limit);
         self.dist[start] = 0;
-        self.queue.push(Reverse((0, start)));
-        while let Some(Reverse((d, u))) = self.queue.pop() {
+        // Tight arcs often span most of the graph. Drain the current
+        // distance layer directly. Each vertex enters it at most once.
+        let mut tight = [0; N];
+        tight[0] = start;
+        let mut count = 1;
+        loop {
+            let (d, u) = if count > 0 {
+                count -= 1;
+                let u = tight[count];
+                (self.dist[u], u)
+            } else if let Some(Reverse(pair)) = self.queue.pop() {
+                pair
+            } else {
+                break;
+            };
             if self.dist[u] != d {
                 continue;
             }
@@ -105,7 +118,12 @@ impl Search<'_> {
                     if next < self.dist[arc.to] {
                         self.dist[arc.to] = next;
                         self.parent[arc.to] = k;
-                        self.queue.push(Reverse((next, arc.to)));
+                        if reduced == 0 {
+                            tight[count] = arc.to;
+                            count += 1;
+                        } else {
+                            self.queue.push(Reverse((next, arc.to)));
+                        }
                     }
                 }
                 k = arc.next;
