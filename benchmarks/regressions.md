@@ -2328,3 +2328,59 @@ All 15 later calls beat the earlier full bound in less than the
 earlier full time. At each equal limit the later median was still
 12 to 14 ms slower. To repeat these measurements use `--names misc07`
 and the listed node counts in the preceding command.
+
+## Sixth full replay
+
+At `77aab08` the [compact panel](results/repair/sixth/mip-cumulative.tsv)
+again gained seven passes per round against `1c9a633`, rising from
+26 to 33 of 72. All 17 cost and bound medians that had regressed in
+the original comparison or an earlier replay now improved. Of 60
+comparable costs and gaps, 16 costs fell and 25 gaps narrowed.
+Twenty-five of 63 bounds rose. The remaining medians tied. Only
+two individual comparisons weakened, both on `neos17`. In rounds
+two and four it reached nine and five fewer nodes. Both gaps widened
+by less than 0.00008. At 2,698 nodes, all five pairs tied.
+
+The [start-time changes](starts.md) cut the original-order median
+cost from 398 to 362 on `csched007` and from 486 to 436 on
+`csched010`. On the latter, the bound rose from 356.31 to 358.
+At [fixed caps](results/repair/sixth/mip-nodes.tsv), median total
+time fell from 28.9297 to 25.7458 s. The median paired change was
+−11.01% across all 36 models and −1.34% on the 33 with identical node
+counts. All five totals fell both ways. At 950 nodes `csched010` took
+50.0% longer, with a better cost and bound. Across the 180 pairs,
+60 costs fell, 80 bounds rose and 80 gaps narrowed. All other
+comparisons tied.
+
+The [separate panel](results/repair/sixth/orion-local.tsv) kept the
+15 new proofs on `k16x240b`, with 25 passes out of 60 in each order.
+Every comparable cost, bound and gap tied or improved. [Long set
+covers](covers.md) recovered the previous loss on `iis-glass-cov`.
+In the original order its median bound rose from 14.04777 to 16,
+its cost fell from 25 to 21 and its gap fell from 43.81% to 23.81%.
+
+The [cone replay](results/repair/sixth/cone-final.tsv) retained all
+150 passes and added five on `db-shear-wall`. The median round fell
+from 7.145 to 6.583 s. Among 50 common timeouts, the largest residual
+fell in 45 pairs and tied in five. The five successful `qssp90` gaps
+rose by 2.25e-15, staying below 2.51e-9. Peak resident memory fell
+from 495.1 to 425.1 MB. On [eight memory controls](results/repair/sixth/cone-memory.tsv)
+it fell from 601.7 MB at `e0a0a96` to 417.1 MB.
+
+Both builds found feasible points on all 235 original-order
+[mixed-integer cone trials](results/repair/sixth/misocp-final.tsv).
+Per round, numerical closures rose from 37 to 45 of 47 and reference
+passes rose from 26 to 29. Two schedules again hit the node limit.
+Median round time fell from 11.129 to 6.960 s. All 200 power
+schedule pairs across four orders had cheaper points, stronger
+bounds and narrower gaps.
+
+On [91 LPs](results/repair/sixth/netlib.tsv) and
+[138 QPs](results/repair/sixth/maros.tsv), every KKT check passed.
+All 2,290 records matched the previous four comparisons apart from
+timings. Total times fell in all five pairs on both panels, with a
+median paired change of −4.23% on LPs and −2.63% on QPs. Individual
+medians rose on 71 LPs and 42 QPs. On the LPs the median increase
+among slower cases was 26 µs. Four rose by over a millisecond.
+All three large `cvxqp` models and `liswet1` through `liswet11`
+ran slower than the baseline in each of the last five comparisons.
