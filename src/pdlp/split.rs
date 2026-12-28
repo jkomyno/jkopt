@@ -28,7 +28,7 @@
 
 use super::engine::{
     CenterVectors, Centered, DeviceFailure, DualPass, DualSnapshot, Engine, Movement, Pending,
-    Steps, halpern_weight,
+    Steps, copy_to_f64, halpern_weight,
 };
 use super::scaling::norm;
 use crate::{Csr, Real};
@@ -238,21 +238,14 @@ impl<T: Real> Engine for SplitEngine<T> {
     fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
         let movement = self.step::<true>(steps, record);
 
-        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
-            *out = value.to_f64();
-        }
+        copy_to_f64(&self.candidate_x, x);
 
         Some(movement)
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
-        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
-            *out = value.to_f64();
-        }
-
-        for (out, value) in y.iter_mut().zip(&self.candidate_y) {
-            *out = value.to_f64();
-        }
+        copy_to_f64(&self.candidate_x, x);
+        copy_to_f64(&self.candidate_y, y);
     }
 
     fn read_displacement(&self, dx: &mut [f64], dy: &mut [f64]) -> bool {

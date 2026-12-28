@@ -270,9 +270,7 @@ impl<T: Real> DualSnapshot<T> {
             return false;
         }
 
-        for (out, delta) in dx.iter_mut().zip(delta_x) {
-            *out = delta.to_f64();
-        }
+        copy_to_f64(delta_x, dx);
 
         for (out, (&proximal, &old)) in dy.iter_mut().zip(candidate_y.iter().zip(&self.values)) {
             *out = (proximal - old).to_f64();
@@ -551,6 +549,12 @@ pub(super) fn cast<T: Real>(values: &[f64]) -> Vec<T> {
     values.iter().map(|&v| T::from_f64(v)).collect()
 }
 
+pub(super) fn copy_to_f64<T: Real>(from: &[T], to: &mut [f64]) {
+    for (&value, output) in from.iter().zip(to) {
+        *output = value.to_f64();
+    }
+}
+
 impl<T: Real> CpuEngine<T> {
     /// Loads the scaled matrix, to iterate on `threads >= 1` threads. The
     /// engine is unusable until the first [`recenter`](Engine::recenter)
@@ -789,21 +793,14 @@ impl<T: Real, M: RowProduct<T> + Send> Engine for CpuEngine<T, M> {
     fn observed_step(&mut self, steps: Steps, record: bool, x: &mut [f64]) -> Option<Movement> {
         let movement = self.batch::<true>(steps, 1, record);
 
-        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
-            *out = value.to_f64();
-        }
+        copy_to_f64(&self.candidate_x, x);
 
         Some(movement)
     }
 
     fn read_candidate(&self, x: &mut [f64], y: &mut [f64]) {
-        for (out, value) in x.iter_mut().zip(&self.candidate_x) {
-            *out = value.to_f64();
-        }
-
-        for (out, value) in y.iter_mut().zip(&self.candidate_y) {
-            *out = value.to_f64();
-        }
+        copy_to_f64(&self.candidate_x, x);
+        copy_to_f64(&self.candidate_y, y);
     }
 
     fn read_displacement(&self, dx: &mut [f64], dy: &mut [f64]) -> bool {
