@@ -2,9 +2,12 @@
 
 import argparse
 import csv
+import math
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
+from check_miplib_nodes import limits
 from report_miplib_progress import BENCH, WORKERS, groups, manifest, mip
 
 ROUNDS = 5
@@ -42,14 +45,14 @@ def check_cone_score(row, *, mixed):
             raise ValueError(f"inconsistent {field} for {row['name']} round {row['round']}")
 
 
-def pairs(rows, names, workers, worker, flag):
+def paired_rows(rows, names, workers, worker):
     """Keep failures in the denominator and compare the same trial on both builds."""
     data = {}
     for row in rows:
         key = row["name"], int(row["round"]), row[worker]
         if key in data:
             raise ValueError(f"duplicate trial {key}")
-        data[key] = flag_value(row, flag)
+        data[key] = row
     results = {}
     for name in names:
         for trial in range(1, ROUNDS + 1):
@@ -60,6 +63,11 @@ def pairs(rows, names, workers, worker, flag):
     if data:
         raise ValueError(f"unexpected trial {next(iter(data))}")
     return results
+
+
+def pairs(rows, names, workers, worker, flag):
+    return {key: tuple(flag_value(row, flag) for row in pair)
+            for key, pair in paired_rows(rows, names, workers, worker).items()}
 
 
 def panels(folder):
@@ -95,10 +103,86 @@ def panels(folder):
     yield "MISOCP", pairs(rows, mixed, builds, "build", "accepted")
 
 
+def fixed_nodes(rows, source):
+    """Check all paired replays against the original shared timeout counts."""
+    cases = manifest("compact")
+    [(_, timed)] = groups(source, cases, ["original"], ROUNDS)
+    caps = limits(timed)
+    if not caps or {r["name"] for r in rows} != caps.keys():
+        raise ValueError("expected every shared timeout in the node replay")
+    selected = {name: cases[name] for name in caps}
+    seconds = float(rows[0]["limit_s"])
+    [(_, data)] = groups(rows, selected, ["original"], ROUNDS, seconds=seconds)
+    for row in data:
+        name = row["name"]
+        cap = caps[name]
+        count = int(row["nodes"])
+        finished = row["status"] == "Optimal" and 0 <= count <= cap
+        stopped = row["status"] == "NodeLimit" and count == cap
+        if not (int(row["node_limit"]) == cap and (finished or stopped) and mip.on_time(row)):
+            raise ValueError(f"unfinished or mismatched node replay for {name}")
+        if row["sense"] not in ("min", "max") or not mip.usable(row, "bound"):
+            raise ValueError(f"unchecked bound in node replay for {name}")
+        if row["objective"]:
+            cost, bound = float(row["objective"]), float(row["bound"])
+            gap = (cost - bound) / max(1., abs(cost))
+            if row["sense"] == "max":
+                gap = -gap
+            if not mip.usable(row, "gap") or not math.isclose(float(row["gap"]), gap, abs_tol=1e-14):
+                raise ValueError(f"inconsistent gap for {name}")
+        elif row["gap"] or finished:
+            raise ValueError(f"missing point for {name}")
+    return list(paired_rows(data, caps, WORKERS, "solver").values())
+
+
+def node_counts(replays, field):
+    counts = Counter()
+    for before, after in replays:
+        if before["sense"] != after["sense"]:
+            raise ValueError("inconsistent objective senses")
+        if before[field] and after[field]:
+            counts[mip.verdict(after, before, field)] += 1
+        elif before[field] or after[field]:
+            counts["lost" if before[field] else "new"] += 1
+        else:
+            counts["missing"] += 1
+    return counts
+
+
+def equal_nodes(replays):
+    """Omit a model from all rounds if either build closed it before the cap."""
+    early = {row["name"] for pair in replays for row in pair
+             if int(row["nodes"]) < int(row["node_limit"])}
+    return [pair for pair in replays if pair[0]["name"] not in early]
+
+
+def report_nodes(replays):
+    lost = sum(int(a["accepted"]) > int(b["accepted"]) for a, b in replays)
+    print(f"Fixed node limits ({len(replays)} pairs, {lost} lost passes)")
+    for field in ("objective", "bound", "gap"):
+        counts = node_counts(replays, field)
+        print(f"  {field}", *(f"{k}={v}" for k, v in sorted(counts.items())))
+        lost += counts["loss"] + counts["lost"]
+    for label, results in (("all", replays), ("equal nodes", equal_nodes(replays))):
+        if not results:
+            continue
+        totals = [[0.] * ROUNDS for _ in WORKERS]
+        for pair in results:
+            for times, row in zip(totals, pair, strict=True):
+                times[int(row["round"]) - 1] += float(row["solve_s"])
+        a, b = totals
+        change = f"{median(y / x - 1 for x, y in zip(a, b)):+.2%}" if all(a) else "n/a"
+        print(f"  {label} ({len(results) // ROUNDS} models), median totals "
+              f"{median(a):.4f} s and {median(b):.4f} s, median paired change {change}")
+    return bool(lost)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="directory with the three paired result tables")
-    parser.add_argument("--fail-on-loss", action="store_true", help="exit 1 for any lost pass")
+    parser.add_argument("--node-source", type=Path, help="compact sweep that set the mip-nodes.tsv limits")
+    parser.add_argument("--fail-on-loss", action="store_true",
+                        help="fail on a lost pass or a worse cost, bound or gap in a requested node replay")
     args = parser.parse_args(argv)
     total = Counter()
     for label, trials in panels(args.folder):
@@ -114,7 +198,11 @@ def main(argv=None):
     both = total[True, True]
     lost, gained = total[True, False], total[False, True]
     print(f"{total.total()} pairs, {both + lost} before, {both + gained} after, {lost} losses")
-    return int(args.fail_on_loss and lost > 0)
+    node_loss = False
+    if args.node_source:
+        rows = mip.read(args.folder / "mip-nodes.tsv")
+        node_loss = report_nodes(fixed_nodes(rows, mip.read(args.node_source)))
+    return int(args.fail_on_loss and (lost > 0 or node_loss))
 
 
 if __name__ == "__main__":

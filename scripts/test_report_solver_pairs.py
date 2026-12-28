@@ -2,7 +2,9 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
-from report_solver_pairs import BENCH, ROUNDS, main, mip, pairs, panels
+from report_solver_pairs import (
+    BENCH, ROUNDS, equal_nodes, fixed_nodes, main, mip, node_counts, pairs, panels,
+)
 
 
 class Coverage(unittest.TestCase):
@@ -63,6 +65,46 @@ class Coverage(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "inconsistent"),
             ):
                 list(panels(folder))
+
+    def test_compare_capped_work_and_early_proofs_separately(self):
+        base = BENCH / "results"
+        source = mip.read(base / "climb/mip-cumulative.tsv")
+        for folder, expected, equal in (("repair/first", 4, 35), ("repair/second", 0, 34)):
+            rows = mip.read(base / folder / "mip-nodes.tsv")
+            with self.subTest(folder=folder):
+                results = fixed_nodes(rows, source)
+                self.assertEqual(len(results), 180)
+                self.assertEqual(node_counts(results, "bound")["loss"], expected)
+                self.assertEqual(len(equal_nodes(results)), equal * ROUNDS)
+        self.assertEqual(node_counts(results, "objective"), {"win": 50, "tie": 130})
+        self.assertEqual(node_counts(results, "gap"), {"win": 75, "tie": 105})
+
+    def test_missing_point_is_visible_even_when_the_bound_is_usable(self):
+        base = BENCH / "results/climb"
+        rows = fixed_nodes(mip.read(base / "mip-nodes.tsv"), mip.read(base / "mip-cumulative.tsv"))
+        self.assertEqual(node_counts(rows, "bound").total(), 180)
+        self.assertEqual(node_counts(rows, "objective")["new"], 1)
+        self.assertEqual(node_counts(rows, "gap")["new"], 1)
+
+    def test_reject_incomplete_or_corrupted_node_checks(self):
+        base = BENCH / "results"
+        source = mip.read(base / "climb/mip-cumulative.tsv")
+        rows = mip.read(base / "repair/second/mip-nodes.tsv")
+        for change in ({"node_limit": "1"}, {"nodes": "1"}, {"status": "TimeLimit"},
+                       {"limit_s": "4"}, {"gap": ".5"}, {"sense": "max"},
+                       {"position": "2"}, {"solve_s": "4"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                fixed_nodes([dict(rows[0], **change), *rows[1:]], source)
+        with self.assertRaises(ValueError):
+            fixed_nodes(rows[:-1], source)
+
+    def test_node_loss_can_fail_a_recount_even_when_no_strict_pass_was_lost(self):
+        base = BENCH / "results"
+        source = str(base / "climb/mip-cumulative.tsv")
+        for folder, expected in (("repair/first", 1), ("repair/second", 0)):
+            with self.subTest(folder=folder), patch("builtins.print"):
+                self.assertEqual(main([str(base / folder), "--node-source", source,
+                                       "--fail-on-loss"]), expected)
 
     def test_historical_counts_exclude_extra_schedule_permutations(self):
         counts = Counter()

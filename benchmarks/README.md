@@ -39,6 +39,14 @@ solver decisions and recorded cone errors. The runners check the full
 solution vectors. The report exits with status 1 if the new build
 fails any trial that the baseline passed.
 
+Add `--node-source benchmarks/results/climb/mip-cumulative.tsv` to
+check the fixed-node comparison too. The report rebuilds the caps
+from the shared timeouts, checks the recorded violations and gaps, and
+shows time with and without models that closed early. With this
+option, `--fail-on-loss` also flags a lost point or proof, a worse
+cost, a weaker bound or a wider gap in any capped pair. Timing
+changes are reported separately.
+
 | Goal | Command |
 | --- | --- |
 | [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |

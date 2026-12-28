@@ -156,9 +156,11 @@ def events(row):
         raise ValueError("checked objective lacks a point audit")
 
 
-def groups(rows, cases, orders, rounds):
+def groups(rows, cases, orders, rounds, *, seconds=1):
     if rounds < 1:
         raise ValueError("expected at least one round")
+    if not 0 < seconds < math.inf:
+        raise ValueError("expected a positive, finite solve limit")
     wall_limits = {float(row["wall_limit_s"]) for row in rows}
     if len(wall_limits) != 1 or not 0 < wall_limits.pop() < math.inf:
         raise ValueError(
@@ -169,7 +171,7 @@ def groups(rows, cases, orders, rounds):
         if (
             row["row_order"] != row["column_order"]
             or row["manifest"] != cases[row["name"]]["manifest"]
-            or float(row["limit_s"]) != 1
+            or float(row["limit_s"]) != seconds
         ):
             raise ValueError("unexpected order, input archive or time limit")
         events(row)
