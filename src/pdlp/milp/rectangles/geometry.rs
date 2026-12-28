@@ -29,11 +29,14 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
     } else {
         (-1., -bounds.upper()[row])
     };
+
     let mut distance = integer(rhs)?;
     let (mut from, mut to) = (None, None);
+
     for (&j, &a) in cols.iter().zip(values) {
         let j = j as usize;
         let v = sign * a;
+
         if Some(j) == switch {
             if v >= 0. {
                 return None;
@@ -57,6 +60,7 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
 pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[u32; M]> {
     let (cols, a) = p.constraints().row(i);
     let b = p.row_bounds();
+
     if (b.lower()[i] == 1. && a.iter().all(|&x| x == 1.))
         || (b.upper()[i] == -1. && a.iter().all(|&x| x == -1.))
     {
@@ -104,6 +108,7 @@ impl Spatial {
         let width = u8::try_from(e.distance).ok().filter(|&v| v > 0)?;
         agree(&mut self.columns[i].width, width)?;
         let (a, b) = (self.columns[i].component, self.columns[j].component);
+
         if a != b {
             for c in &mut self.columns {
                 if c.component == b {
@@ -123,8 +128,10 @@ impl Spatial {
         let mut sizes = [None; 2];
         let mut origin = [None; 2];
         let b = p.var_bounds();
+
         for (j, c) in self.columns.iter().enumerate() {
             let owner = c.owners;
+
             if owner == u32::MAX {
                 continue;
             }
@@ -139,10 +146,13 @@ impl Spatial {
             claim(job, side, j)?;
             let low = integer(b.lower()[j])?;
             let high = integer(b.upper()[j])?;
+
             agree(&mut origin[side], low)?;
+
             let width = i32::from(c.width?);
             agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
         }
+
         Some(([sizes[0]?, sizes[1]?], [origin[0]?, origin[1]?]))
     }
 }

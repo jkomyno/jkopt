@@ -6,10 +6,13 @@ fn example(seed: usize) -> Layout {
     let n = 4 + seed % 2;
     let mut draw = random_index(seed as u64 + 14137);
     let mut axes: [Axis; 2] = Default::default();
+
     for axis in &mut axes {
         axis.width[0] = 3 + draw(3) as i32;
+
         for i in 1..n {
             axis.width[i] = 1 + draw(3) as i32;
+
             for j in 0..i {
                 let w = if seed.is_multiple_of(9) && j == 0 {
                     0
@@ -29,16 +32,21 @@ fn exhaustive(layout: &Layout) -> Option<i64> {
         if total >= *best {
             return;
         }
+
         if i == g.n {
             *best = total;
             return;
         }
+
         let [a, b] = &g.axes;
+
         for x in 0..=a.width[0] - a.width[i] {
             pos[0][i] = x;
+
             'next: for y in 0..=b.width[0] - b.width[i] {
                 pos[1][i] = y;
                 let mut value = total;
+
                 for j in 0..i {
                     if j != 0
                         && (0..2).all(|k| {
@@ -57,6 +65,7 @@ fn exhaustive(layout: &Layout) -> Option<i64> {
             }
         }
     }
+
     let mut best = i64::MAX;
     visit(layout, &mut [[0; K]; 2], 1, 0, &mut best);
     (best != i64::MAX).then_some(best)
@@ -65,6 +74,7 @@ fn exhaustive(layout: &Layout) -> Option<i64> {
 #[test]
 fn odd_and_even_sides_and_directional_costs_agree_with_enumeration() {
     let mut feasible = 0;
+
     for seed in 0..256 {
         let layout = example(seed);
         let exact = exhaustive(&layout);
@@ -86,8 +96,10 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
         cost.push(c);
         cost.len() - 1
     };
+
     let mut q = [[None; K]; 2];
     let origin = [-3, 6];
+
     for (k, a) in g.axes.iter().enumerate() {
         for i in 1..g.n {
             q[k][i] = Some(add_col(
@@ -97,6 +109,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
             ));
         }
     }
+
     let (mut lo, mut hi, mut matrix) = (vec![], vec![], vec![]);
     let mut row = |rhs: f64, terms: &[(usize, f64)]| {
         let i = lo.len();
@@ -105,9 +118,11 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
         hi.push(if s < 0. { -rhs } else { f64::INFINITY });
         matrix.extend(terms.iter().map(|&(j, a)| (i, j, s * a)));
     };
+
     for i in 1..g.n {
         for j in 1..i {
             let mut group = vec![];
+
             for (k, axis) in g.axes.iter().enumerate() {
                 for (u, v) in [(i, j), (j, i)] {
                     let z = add_col(0., 0., 1.);
@@ -121,7 +136,9 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
             row(1., &group);
         }
     }
+
     let mut corrupt = wrong;
+
     for (k, a) in g.axes.iter().enumerate() {
         for i in 1..g.n {
             for j in 0..i {
@@ -131,8 +148,10 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
                 let d = add_col(a.weight[i][j] as f64, 0., f64::INFINITY);
                 let rhs = f64::from(a.width[i] - a.width[j]) / 2.
                     - if j == 0 { f64::from(origin[k]) } else { 0. };
+
                 for s in [-1., 1.] {
                     let mut terms = vec![(d, 1.), (q[k][i].unwrap(), -s)];
+
                     if let Some(t) = q[k][j] {
                         terms.push((t, s));
                     }
@@ -142,6 +161,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
             }
         }
     }
+
     let ids = (0..2 * (g.n - 1) * (g.n - 1)).collect();
     let n = cost.len();
     let p = Problem::minimize(
@@ -161,6 +181,7 @@ fn both_distance_signs_and_a_valid_lift_are_required() {
         let Some(expected) = exhaustive(&layout) else {
             continue;
         };
+
         let (p, ids) = encode(&layout, seed, false);
         assert!(trial(&p, &ids, &|| true).is_none());
         let point = trial(&p, &ids, &|| false).unwrap_or_else(|| panic!("seed {seed}"));

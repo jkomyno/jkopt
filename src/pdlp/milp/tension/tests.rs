@@ -10,7 +10,9 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
         draw(period as usize) as i32,
         draw(period as usize) as i32,
     ];
+
     let mut events = vec![];
+
     for j in 1..4 {
         let (a, b) = if draw(2) == 0 { (0, j) } else { (j, 0) };
         let base = time[b] - time[a] + period;
@@ -30,6 +32,7 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
 
     // Fix the common shift and enumerate every phase of each leaf.
     let mut optimum = i32::MAX;
+
     'assignment: for code in 0..period.pow(3) {
         let x = [
             0,
@@ -37,9 +40,12 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
             code / period % period,
             code / period / period,
         ];
+
         let mut cost = 0;
+
         for &(a, b, l, h, w) in &events {
             let value = l + (x[b] - x[a] - l).rem_euclid(period);
+
             if value > h {
                 continue 'assignment;
             }
@@ -51,9 +57,11 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
 
     let mut objective = vec![0.; 4];
     let mut low = vec![0.; 4];
+
     let mut high = vec![f64::from(period - 1); 4];
     let (mut lo, mut hi, mut matrix) = (vec![], vec![], vec![]);
     let inf = f64::INFINITY;
+
     for (a, b, l, h, w) in events {
         let j = objective.len();
         objective[a] -= f64::from(w);
@@ -67,7 +75,9 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
             lo.push(l);
             hi.push(h);
         };
+
         let (l, h) = (f64::from(l), f64::from(h));
+
         match draw(3) {
             0 => row(l, h, 1.),
             1 => row(-h, -l, -1.),
@@ -77,6 +87,7 @@ fn generate(seed: usize, alter_cost: bool) -> (Problem, Vec<usize>, f64) {
             }
         }
     }
+
     if alter_cost {
         objective[0] += 0.125;
     }
@@ -122,6 +133,7 @@ fn adjacent_legal_differences_cross_the_period_boundary() {
             period,
             allowed: (1_u64 << (period - 1)) | (1_u64 << (period / 2)),
         };
+
         for v in -130..=130 {
             let legal = |k: &i32| gate.allowed >> k.rem_euclid(period) & 1 != 0;
             let lo = (v - period..=v).rev().find(legal).unwrap();

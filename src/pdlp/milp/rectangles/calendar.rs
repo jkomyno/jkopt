@@ -46,7 +46,9 @@ impl Calendar<'_> {
             starts: self.starts,
             conflicts: [0; N],
         };
+
         let jobs = &self.floor.jobs;
+
         for (i, a) in jobs.iter().enumerate() {
             for (j, b) in jobs[..i].iter().enumerate() {
                 if self.starts[i] < self.starts[j] + b.duration
@@ -56,15 +58,20 @@ impl Calendar<'_> {
                 }
             }
         }
+
         if self.plans.iter().any(|old| old.dominates(&plan)) {
             return;
         }
+
         self.plans.retain(|old| !plan.dominates(old));
+
         if self.plans.len() == BATCH {
             self.plans.pop();
         }
+
         let k = self.plans.partition_point(|p| p.delay <= delay);
         self.plans.insert(k, plan);
+
         // Keep the cutoff even when a later schedule replaces several
         // earlier ones. Every omitted plan either has a cheaper subset
         // of conflicts here or costs at least this much. We only need
@@ -79,6 +86,7 @@ impl Calendar<'_> {
             return Some(());
         }
         self.visits += 1;
+
         if self.visits > 500_000 || (self.visits % 512 == 1 && (self.stop)()) {
             return None;
         }
@@ -88,6 +96,7 @@ impl Calendar<'_> {
             let j = self.order[k];
             let job = self.floor.jobs[j];
             let choose = e.choose ^ bit;
+
             if job.area() <= e.free {
                 self.starts[j] = e.now;
                 self.visit(Event {
@@ -112,12 +121,15 @@ impl Calendar<'_> {
         // next release. Recompute free area only at the release itself.
         let mut next = u16::MAX;
         let mut release = 0;
+
         for (k, &j) in self.order[..self.floor.jobs.len()].iter().enumerate() {
             if e.wait >> k & 1 != 0 {
                 continue;
             }
+
             let job = self.floor.jobs[j];
             let end = self.starts[j] + job.duration;
+
             if end > e.now {
                 match end.cmp(&next) {
                     Ordering::Less => {
@@ -132,7 +144,9 @@ impl Calendar<'_> {
         if next == u16::MAX {
             return Some(());
         }
+
         debug_assert!(e.free + release <= self.area);
+
         self.visit(Event {
             now: next,
             free: e.free + release,

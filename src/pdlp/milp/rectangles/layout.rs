@@ -27,14 +27,18 @@ impl Axis {
         let span = self.width[0];
         let x = std::array::from_fn(|i| (span - self.width[i]) / 2);
         let mut net = Network::new(n, x, 2 * n * n, stop);
+
         for i in 1..n {
             net.push(0, i, span - self.width[i], i64::MAX)?;
             net.push(i, 0, 0, i64::MAX)?;
+
             for j in 0..i {
                 let w = self.weight[i][j];
+
                 if w == 0 {
                     continue;
                 }
+
                 // On an integer difference d, |2d-k| is the constant
                 // hi-lo plus twice the distance to [lo,hi]. The
                 // initial centered positions lie in every such interval.
@@ -47,6 +51,7 @@ impl Axis {
                 net.push(j, i, -lo, 2 * w)?;
             }
         }
+
         Some(net)
     }
 }
@@ -65,6 +70,7 @@ impl Search<'_> {
         let [x, y] = &self.costs;
         let mut selected = None;
         let mut score = None;
+
         for i in 1..self.layout.n {
             for j in 1..i {
                 let overlap = |axis: &Axis, net: &Network<'_, K>| {
@@ -72,6 +78,7 @@ impl Search<'_> {
                     (net.x[i] + s[i] - net.x[j]).min(net.x[j] + s[j] - net.x[i])
                 };
                 let extent = overlap(a, x).min(overlap(b, y));
+
                 if extent <= 0 {
                     continue;
                 }
@@ -82,17 +89,20 @@ impl Search<'_> {
                     self.degree[i] + self.degree[j] + a.weight[i][j] + b.weight[i][j],
                     extent,
                 );
+
                 if score.is_none_or(|old| rank > old) {
                     selected = Some((i, j));
                     score = Some(rank);
                 }
             }
         }
+
         selected
     }
 
     fn visit(&mut self, oriented: u8) -> Option<()> {
         let value = self.costs[0].bound + self.costs[1].bound;
+
         if value >= self.best {
             return Some(());
         }
@@ -103,6 +113,7 @@ impl Search<'_> {
         };
         let first = usize::from(self.costs[0].bound > self.costs[1].bound);
         let original = self.costs[first].save();
+
         for axis in [first, 1 - first] {
             if axis != first {
                 // Both of these hold at the relaxed optimum. Requiring
@@ -115,15 +126,18 @@ impl Search<'_> {
             let s = &self.layout.axes[axis].width;
             let x = &self.costs[axis].x;
             let mut directions = [(i, j), (j, i)];
+
             if 2 * x[i] + s[i] > 2 * x[j] + s[j] {
                 directions.reverse();
             }
             for (u, v) in directions {
                 let cutoff = self.best - self.costs[1 - axis].bound;
+
                 if self.costs[axis].enforce(v, u, -s[u], cutoff)? {
                     self.visit(oriented | 1 << axis)?;
                 }
                 self.costs[axis].restore(mark);
+
                 // The first orientation on an axis can be reflected.
                 // All previous conditions there only require overlap.
                 if oriented >> axis & 1 == 0 || self.best == value {
@@ -151,9 +165,11 @@ impl Layout {
             best: i64::MAX,
             positions: [[0; K]; 2],
         };
+
         if stop() {
             return None;
         }
+
         search.visit(0)?;
         (search.best != i64::MAX).then_some((search.best, search.positions))
     }

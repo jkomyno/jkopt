@@ -50,6 +50,7 @@ impl Gate {
     // adjacent legal differences on its two sides.
     fn gap(&self, v: i32) -> Option<(i32, i32)> {
         let r = v.rem_euclid(self.period);
+
         if self.allowed >> r & 1 != 0 {
             return None;
         }
@@ -59,6 +60,7 @@ impl Gate {
     fn next(&self, v: i32) -> i32 {
         let r = v.rem_euclid(self.period);
         let suffix = self.allowed >> r;
+
         if suffix != 0 {
             v + suffix.trailing_zeros() as i32
         } else {
@@ -69,6 +71,7 @@ impl Gate {
     fn previous(&self, v: i32) -> i32 {
         let r = v.rem_euclid(self.period);
         let prefix = self.allowed << (63 - r);
+
         if prefix != 0 {
             v - prefix.leading_zeros() as i32
         } else {
@@ -80,6 +83,7 @@ impl Gate {
 impl Model {
     fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
+
         if ids.is_empty()
             || n <= ids.len()
             || ids.len() > 2048
@@ -94,6 +98,7 @@ impl Model {
         }
         let mut index = vec![None; n];
         let mut arcs = Vec::with_capacity(ids.len());
+
         for &j in ids {
             index[j] = Some(arcs.len());
             arcs.push(Event {
@@ -105,17 +110,23 @@ impl Model {
                 weight: 0,
             });
         }
+
         let mut period = 0;
         let rows = p.row_bounds();
+
         for i in 0..p.num_rows() {
             let (cols, vs) = p.constraints().row(i);
+
             if cols.len() != 3 {
                 return None;
             }
+
             let mut lap = None;
             let (mut a, mut b) = (n, n);
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if let Some(k) = index[j] {
                     if !(2.0..=MAX_PERIOD as f64).contains(&v.abs())
                         || v.fract() != 0.
@@ -136,6 +147,7 @@ impl Model {
             if a == n || b == n {
                 return None;
             }
+
             let (k, s) = lap?;
             let (lo, hi) = if s > 0. {
                 (rows.lower()[i], rows.upper()[i])
@@ -143,16 +155,20 @@ impl Model {
                 std::mem::swap(&mut a, &mut b);
                 (-rows.upper()[i], -rows.lower()[i])
             };
+
             let edge = &mut arcs[k];
+
             if edge.a != n && (edge.a != a || edge.b != b) {
                 return None;
             }
             edge.a = a;
             edge.b = b;
             let integer = |v: f64| (v.abs() <= 1_000_000. && v.fract() == 0.).then_some(v as i32);
+
             if lo.is_finite() {
                 edge.lo = edge.lo.max(integer(lo)?);
             }
+
             if hi.is_finite() {
                 edge.hi = edge.hi.min(integer(hi)?);
             }
@@ -161,9 +177,11 @@ impl Model {
         // Match every potential coefficient to the weighted incidence
         // vector. This is what makes a common phase shift cost neutral.
         let mut balance = vec![0_i64; n];
+
         for e in &mut arcs {
             let c = p.objective()[e.lap];
             let weight = c / period as f64;
+
             if e.a == n
                 || e.lo == i32::MIN
                 || e.hi == i32::MAX
@@ -179,9 +197,11 @@ impl Model {
             balance[e.a] -= e.weight;
             balance[e.b] += e.weight;
         }
+
         if (0..n).any(|j| index[j].is_none() && balance[j] as f64 != p.objective()[j]) {
             return None;
         }
+
         Some(Self {
             period,
             events: arcs,
@@ -201,6 +221,7 @@ impl Search<'_> {
         if self.network.bound >= self.cost {
             return Some(());
         }
+
         if depth >= N {
             return None;
         }
@@ -208,17 +229,22 @@ impl Search<'_> {
         // integer difference into disjoint lower and upper alternatives.
         for g in self.gates {
             let delta = self.network.x[g.b] - self.network.x[g.a];
+
             if let Some((lo, hi)) = g.gap(delta) {
                 let mut children = [(g.a, g.b, lo), (g.b, g.a, -hi)];
+
                 if delta - lo > hi - delta {
                     children.reverse();
                 }
+
                 let mark = self.network.save();
+
                 for (a, b, w) in children {
                     if self.network.enforce(a, b, w, self.cost)? {
                         self.visit(depth + 1)?;
                     }
                     self.network.restore(mark);
+
                     if self.cost == self.network.bound {
                         break;
                     }
@@ -235,6 +261,7 @@ impl Search<'_> {
 fn minimize(model: &Lift, stop: &dyn Fn() -> bool) -> Option<(i64, [i32; N])> {
     let n = model.gradient.len();
     let mut network = Network::new(n, model.initial, 2 * model.intervals.len() + N, stop);
+
     for &(a, b, l, h) in &model.intervals {
         network.push(a, b, h, i64::MAX)?;
         network.push(b, a, -l, i64::MAX)?;
@@ -254,7 +281,9 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let model = Model::read(p, ids)?;
     let (lift, coordinates) = model.lift(p.num_vars(), &stop)?;
     let (cost, phases) = minimize(&lift, &stop)?;
+
     let mut x = vec![0.; p.num_vars()];
+
     for (j, &(i, d)) in coordinates.iter().enumerate() {
         if i != usize::MAX {
             x[j] = (phases[i] + d).rem_euclid(model.period) as f64;

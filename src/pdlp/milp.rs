@@ -1424,6 +1424,7 @@ fn search(
                     if !original_search || indicators.is_some() {
                         return None;
                     }
+
                     tension::trial(problem, integer_columns, || fraction_expired(2)).or_else(|| {
                         rectangles::trial(problem, integer_columns, || fraction_expired(2))
                     })

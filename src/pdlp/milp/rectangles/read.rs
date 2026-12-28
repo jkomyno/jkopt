@@ -40,6 +40,7 @@ pub(super) struct Model {
 impl Model {
     pub(super) fn parse(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
+
         if !(30..=4 * N + 3 * N * (N - 1)).contains(&n)
             || p.num_rows() > 8192
             || ids.len() < 18
@@ -48,8 +49,10 @@ impl Model {
         {
             return None;
         }
+
         let count = p.objective().iter().filter(|&&w| w != 0.).count();
         let pairs = count * count.saturating_sub(1) / 2;
+
         if !(3..=N).contains(&count)
             || n != 4 * count + 6 * pairs
             || p.num_rows() < count + 7 * pairs
@@ -57,25 +60,31 @@ impl Model {
             return None;
         }
         let b = p.var_bounds();
+
         let mut role = vec![Role::Unknown; n];
+
         for &j in ids {
             if b.lower()[j] == 0. && b.upper()[j] == 1. {
                 role[j] = Role::Binary;
             }
         }
+
         // Every switch has one difference row and each job one
         // duration row. The remainder includes repeated choices.
         let mut choices = Vec::with_capacity(p.num_rows() - count - 6 * pairs);
         let mut jobs = Vec::with_capacity(count);
         let mut release = None;
         let mut base = 0;
+
         for i in 0..p.num_rows() {
             let (cols, _) = p.constraints().row(i);
+
             match cols.len() {
                 2 => {
                     let e = difference(p, i, None)?;
                     let (u, v) = (e.from, e.to);
                     let weight = integer(p.objective()[v])?;
+
                     if p.objective()[u] != 0.
                         || weight <= 0
                         || e.distance < 0
@@ -101,11 +110,14 @@ impl Model {
                 3 => {}
                 6 => {
                     let group = choice::<6>(p, i)?;
+
                     for z in group {
                         let kind = &mut role[z as usize];
+
                         if !matches!(kind, Role::Binary | Role::Switch) {
                             return None;
                         }
+
                         *kind = Role::Switch;
                     }
                     choices.push(group);
@@ -113,18 +125,23 @@ impl Model {
                 _ => return None,
             }
         }
+
         if jobs.len() != count || role.iter().filter(|&&s| s == Role::Switch).count() != 6 * pairs {
             return None;
         }
+
         let mut edges = vec![None; n];
+
         for i in 0..p.num_rows() {
             let (cols, _) = p.constraints().row(i);
+
             if cols.len() == 3 {
                 let mut selected = cols
                     .iter()
                     .map(|&j| j as usize)
                     .filter(|&j| role[j] == Role::Switch);
                 let z = selected.next()?;
+
                 if selected.next().is_some() || edges[z].is_some() {
                     return None;
                 }
@@ -134,15 +151,19 @@ impl Model {
 
         let mut space = Spatial::new(n);
         let mut seen = [0u32; N];
+
         for group in &choices {
             let mut pair = None;
             let mut directions = 0u32;
+
             for &z in group {
                 let e = edges[z as usize]?;
+
                 if let Role::Finish(i) = role[e.from] {
                     let Role::Start(j) = role[e.to] else {
                         return None;
                     };
+
                     if i == j || e.distance < 0 {
                         return None;
                     }
@@ -152,13 +173,16 @@ impl Model {
                 }
             }
             let pair = pair?;
+
             if directions != pair {
                 return None;
             }
             let i = pair.trailing_zeros() as usize;
             seen[i] |= pair & !(1 << i);
+
             for &z in group {
                 let e = edges[z as usize]?;
+
                 if !matches!(role[e.from], Role::Finish(_)) {
                     if ![e.from, e.to]
                         .iter()
@@ -170,11 +194,14 @@ impl Model {
                 }
             }
         }
+
         if seen.iter().map(|v| v.count_ones() as usize).sum::<usize>() != pairs {
             return None;
         }
+
         let (mut size, mut origin) =
             space.assign(p, |i, k, j| agree(&mut jobs[i].coordinates[k], j))?;
+
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
         for e in edges.iter().flatten() {
@@ -185,7 +212,9 @@ impl Model {
                 return None;
             }
         }
+
         let mut total = [0u32; 2];
+
         for job in &jobs {
             for (k, v) in total.iter_mut().enumerate() {
                 *v += u32::from(space.width(job.coordinates[k]?)?);
@@ -194,13 +223,17 @@ impl Model {
         if total[0] * u32::from(size[1]) < total[1] * u32::from(size[0]) {
             size.swap(0, 1);
             origin.swap(0, 1);
+
             for job in &mut jobs {
                 job.coordinates.swap(0, 1);
             }
         }
+
         let mut records = Vec::with_capacity(count);
+
         for job in jobs {
             let duration = u16::try_from(job.span + job.gap?).ok()?;
+
             if !(1..=2048).contains(&duration) {
                 return None;
             }
@@ -214,6 +247,7 @@ impl Model {
             };
             records.push((item, job));
         }
+
         records.sort_unstable_by_key(|(j, _)| Reverse((j.area(), j.size, j.duration, j.weight)));
         let (items, jobs) = records.into_iter().unzip();
         let floor = Floor { size, jobs: items };
@@ -230,9 +264,11 @@ impl Model {
 
     pub(super) fn expand(&self, plan: &Plan, pos: [[u8; N]; 2]) -> Option<Vec<f64>> {
         let mut x = vec![0.; self.edges.len()];
+
         for (i, job) in self.jobs.iter().enumerate() {
             x[job.start] = f64::from(self.release) + f64::from(plan.starts[i]);
             x[job.finish] = x[job.start] + f64::from(job.span);
+
             for (k, axis) in pos.iter().enumerate() {
                 x[job.coordinates[k]?] = f64::from(self.origin[k]) + f64::from(axis[i]);
             }

@@ -66,6 +66,7 @@ impl<'a, const K: usize> Network<'a, K> {
     // go through `enforce`, which also repairs the dual optimum.
     pub(super) fn push(&mut self, a: usize, b: usize, w: i32, capacity: i64) -> Option<usize> {
         let k = self.bounds.len();
+
         if k + 1 >= usize::from(NONE) || a == b || capacity < 0 {
             return None;
         }
@@ -99,10 +100,13 @@ impl<'a, const K: usize> Network<'a, K> {
     // an update. Finite reverse capacities record cancellable flow.
     fn transfer(&mut self, k: usize, amount: i64) -> Option<()> {
         let c = &mut self.bounds[k].capacity;
+
         if *c != i64::MAX {
             *c -= amount;
         }
+
         let rev = &mut self.bounds[k ^ 1].capacity;
+
         if *rev != i64::MAX {
             *rev = rev.checked_add(amount).filter(|&v| v < i64::MAX)?;
         }
@@ -135,6 +139,7 @@ impl<'a, const K: usize> Network<'a, K> {
         goal: impl Fn(usize) -> bool,
     ) -> Option<Option<usize>> {
         self.paths += 1;
+
         if self.paths > 1_000_000 || (self.paths % 128 == 1 && (self.stop)()) {
             return None;
         }
@@ -146,6 +151,7 @@ impl<'a, const K: usize> Network<'a, K> {
         let mut tight = [0; K];
         tight[0] = start;
         let mut count = 1;
+
         loop {
             let (d, u) = if count > 0 {
                 count -= 1;
@@ -156,6 +162,7 @@ impl<'a, const K: usize> Network<'a, K> {
             } else {
                 break;
             };
+
             if self.dist[u] != d {
                 continue;
             }
@@ -163,19 +170,24 @@ impl<'a, const K: usize> Network<'a, K> {
                 return Some(Some(u));
             }
             let mut cursor = self.first[u];
+
             while cursor != NONE {
                 let k = usize::from(cursor);
                 let arc = self.bounds[k];
+
                 if arc.capacity > 0 {
                     let v = usize::from(arc.to);
                     let reduced = arc.length + self.x[u] - self.x[v];
+
                     if reduced < 0 {
                         return None;
                     }
                     let next = d + reduced;
+
                     if next < self.dist[v] {
                         self.dist[v] = next;
                         self.parent[v] = k;
+
                         if reduced == 0 {
                             tight[count] = v;
                             count += 1;
@@ -184,6 +196,7 @@ impl<'a, const K: usize> Network<'a, K> {
                         }
                     }
                 }
+
                 cursor = arc.next;
             }
         }
@@ -194,6 +207,7 @@ impl<'a, const K: usize> Network<'a, K> {
         // Preserve the root phase. Tree intervals then bound every
         // potential independently of the number of augmentations.
         let origin = self.dist[0].min(radius);
+
         for (x, &d) in self.x[..self.n].iter_mut().zip(&self.dist) {
             *x += d.min(radius) - origin;
         }
@@ -201,6 +215,7 @@ impl<'a, const K: usize> Network<'a, K> {
 
     fn capacity(&self, from: usize, mut to: usize) -> i64 {
         let mut amount = i64::MAX;
+
         while to != from {
             let k = self.parent[to];
             amount = amount.min(self.bounds[k].capacity);
@@ -221,6 +236,7 @@ impl<'a, const K: usize> Network<'a, K> {
 
     pub(super) fn initialize(&mut self, gradient: &[i64], offset: i64) -> Option<()> {
         let mut remaining = gradient.to_vec();
+
         for a in 0..self.n {
             while remaining[a] > 0 {
                 let b = self.path(a, INF, |j| remaining[j] < 0)??;
@@ -232,9 +248,11 @@ impl<'a, const K: usize> Network<'a, K> {
                 remaining[b] += amount;
             }
         }
+
         if remaining.iter().any(|&v| v != 0) {
             return None;
         }
+
         self.bound = offset
             + gradient
                 .iter()
@@ -250,6 +268,7 @@ impl<'a, const K: usize> Network<'a, K> {
     pub(super) fn enforce(&mut self, a: usize, b: usize, w: i32, cutoff: i64) -> Option<bool> {
         let arc = self.push(a, b, w, i64::MAX)?;
         let mut violation = self.x[b] - self.x[a] - w;
+
         while violation > 0 {
             if self.path(b, violation, |j| j == a)?.is_none() {
                 self.shift(violation);
@@ -257,11 +276,13 @@ impl<'a, const K: usize> Network<'a, K> {
             }
             let amount = self.capacity(b, a);
             violation -= self.dist[a];
+
             if amount == i64::MAX {
                 return Some(false);
             }
             let gain = amount.checked_mul(i64::from(violation))?;
             self.bound = self.bound.checked_add(gain)?;
+
             if self.bound >= cutoff {
                 return Some(false);
             }
@@ -281,13 +302,17 @@ mod tests {
     #[test]
     fn asymmetric_penalties_and_repeated_restores_match_grid_search() {
         let mut draw = random_index(387011);
+
         for _ in 0..96 {
             let mut network = Network::new(4, [0; 4], 32, &|| false);
+
             for j in 1..4 {
                 network.push(0, j, 4, i64::MAX).unwrap();
                 network.push(j, 0, 0, i64::MAX).unwrap();
             }
+
             let mut costs = vec![];
+
             for a in 0..4 {
                 for b in 0..4 {
                     if a != b {
@@ -298,16 +323,20 @@ mod tests {
                     }
                 }
             }
+
             let cost = |x: [i32; 4]| {
                 costs
                     .iter()
                     .map(|&(i, j, b, c)| c * i64::from((x[j] - x[i] - b).max(0)))
                     .sum::<i64>()
             };
+
             let root = network.save();
+
             for _ in 0..8 {
                 network.restore(root);
                 let mut limits = vec![];
+
                 for _ in 0..6 {
                     let i = draw(4);
                     let j = (i + 1 + draw(3)) % 4;
@@ -318,7 +347,9 @@ mod tests {
                         .filter(|x| limits.iter().all(|&(i, j, w)| x[j] - x[i] <= w))
                         .map(cost)
                         .min();
+
                     let mark = network.save();
+
                     if let Some(value) = best
                         && value > network.bound
                     {
@@ -327,9 +358,11 @@ mod tests {
                     }
                     let ok = network.enforce(i, j, b, i64::MAX).unwrap();
                     assert_eq!(ok.then_some(network.bound), best);
+
                     if !ok {
                         break;
                     }
+
                     assert_eq!(Some(cost(network.x)), best);
                     assert!(
                         limits

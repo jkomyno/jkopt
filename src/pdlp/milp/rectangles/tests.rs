@@ -8,10 +8,12 @@ fn exhaustive(f: &Floor) -> i64 {
         if cost >= *best {
             return;
         }
+
         if path.len() == f.jobs.len() {
             *best = cost;
             return;
         }
+
         for (i, a) in f.jobs.iter().enumerate() {
             if path.iter().any(|&(j, _, _)| i == j) {
                 continue;
@@ -19,8 +21,10 @@ fn exhaustive(f: &Floor) -> i64 {
             for x in 0..=f.size[0] - a.size[0] {
                 for y in 0..=f.size[1] - a.size[1] {
                     let mut start = 0;
+
                     for &(j, [u, v], end) in path.iter() {
                         let b = f.jobs[j];
+
                         if x < u + b.size[0]
                             && u < x + a.size[0]
                             && y < v + b.size[1]
@@ -36,6 +40,7 @@ fn exhaustive(f: &Floor) -> i64 {
             }
         }
     }
+
     let mut best = i64::MAX;
     visit(f, &mut vec![], 0, &mut best);
     best
@@ -59,8 +64,11 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
     let n = f.jobs.len();
     let m = 4 * n + 3 * n * (n - 1);
     let mut ids: Vec<_> = (4 * n..m).collect();
+
     let mut cost = vec![0.; m];
+
     let mut lower = vec![0.; m];
+
     let mut upper = vec![1.; m];
     let (mut lo, mut hi, mut matrix) = (vec![], vec![], vec![]);
     let mut add = |rhs: f64, terms: &[(usize, f64)]| {
@@ -70,9 +78,11 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
         hi.push(if s > 0. { f64::INFINITY } else { -rhs });
         matrix.extend(terms.iter().map(|&(j, a)| (row, j, s * a)));
     };
+
     let release = (seed % 3) as i64;
     let gap = (seed % 2) as i64;
     let mut base = 0;
+
     for (i, a) in f.jobs.iter().enumerate() {
         let k = 4 * i;
         let span = i64::from(a.duration) - gap;
@@ -82,10 +92,12 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
         upper[k + 1] = f64::INFINITY;
         cost[k + 1] = a.weight as f64;
         add(span as f64, &[(k, -1.), (k + 1, 1.)]);
+
         for r in 0..2 {
             let j = k + 2 + r;
             lower[j] = r as f64 - 1.;
             upper[j] = lower[j] + f64::from(f.size[r] - a.size[r]);
+
             if seed.is_multiple_of(3) {
                 ids.push(j);
             }
@@ -93,14 +105,17 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
     }
 
     let mut z = 4 * n;
+
     for i in 0..n {
         for j in 0..i {
             let mut group = vec![];
+
             for (u, v) in [(i, j), (j, i)] {
                 let k = 4 * u;
                 let b = 4 * v;
                 let [w, h] = f.jobs[u].size;
                 let delta = if wrong && z == 4 * n { 1. } else { 0. };
+
                 for (from, to, d) in [
                     (k + 1, b, gap as f64),
                     (k + 2, b + 2, f64::from(w) + delta),
@@ -112,11 +127,13 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
                 }
             }
             add(1., &group);
+
             if seed % 3 == 1 {
                 add(1., &group);
             }
         }
     }
+
     let p = Problem::minimize(
         cost,
         Csr::from_triplets(lo.len(), m, matrix).unwrap(),
