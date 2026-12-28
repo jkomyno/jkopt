@@ -44,6 +44,14 @@ class StartChoices(KnownOptimum):
         self.assertEqual(optimum(Case(jobs, 1, "balances")), 3)
         self.assertEqual(optimum(Case(jobs, 1, "peak")), 2)
 
+    def test_full_windows_on_one_machine(self):
+        for seed in range(792, 795):
+            case = generate(seed, "machine")
+            self.assertGreater(sum(len(j.starts) - 1 for j in case.jobs), 256)
+            expected = optimum(case)
+            for order in ("original", "reverse", 541832):
+                self.assert_highs_optimum(mps(case, order), expected)
+
     def test_no_choice_can_fit(self):
         jobs = (Job(2, 1, 0, (1,)), Job(3, 1, 0, (2,)))
         with self.assertRaises(ValueError):

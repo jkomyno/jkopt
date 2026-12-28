@@ -4,6 +4,7 @@
 # ///
 """Enumerate start choices under shared capacity and individual or peak delays."""
 
+from functools import cache
 from itertools import product
 from random import Random
 from typing import NamedTuple
@@ -42,6 +43,15 @@ def generate(seed, suite):
         return Case(tuple(jobs), shift.limit, suite)
 
     rng = Random(seed)
+    if suite == "machine":
+        lengths = [rng.randint(3, 5) for _ in range(11 + seed % 3)]
+        horizon = sum(lengths)
+        jobs = tuple(
+            Job(length, 1, rng.randint(1, horizon // 2), tuple(range(1, horizon - length + 2)))
+            for length in lengths
+        )
+        return Case(jobs, 1, suite)
+
     lengths = [rng.randint(1, 3) for _ in range(5 + seed % 3)]
     horizon = sum(lengths)
     jobs = []
@@ -58,6 +68,21 @@ def generate(seed, suite):
 
 
 def optimum(case):
+    if case.suite == "machine":
+        # Each job can use every start that fits. The durations fill
+        # the horizon, so every feasible plan is a permutation.
+        @cache
+        def remaining(mask, first):
+            if not mask:
+                return 0
+            return min(
+                max(0, first - job.due) + remaining(mask ^ (1 << k), first + job.duration)
+                for k, job in enumerate(case.jobs)
+                if mask & (1 << k)
+            )
+
+        return remaining((1 << len(case.jobs)) - 1, 1)
+
     # No load crosses a gap between disjoint job windows. This also
     # works when a shift itself splits into smaller independent pieces.
     jobs = sorted(case.jobs, key=lambda job: min(job.starts))
@@ -124,5 +149,6 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("balances", "direct", "peak", "shifts", "long"), 527031)
+    suites = ("balances", "direct", "peak", "shifts", "long", "machine")
+    opts = panel_options(__doc__, suites, 527031)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})
