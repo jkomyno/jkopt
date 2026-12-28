@@ -314,37 +314,46 @@ impl Assignment {
 
         let mut changed = false;
 
-        for (k, (_, choices)) in groups.iter().enumerate() {
-            if !spend(choices.len()) {
-                return changed;
-            }
-
-            let old = self.selected[k];
-
-            for &j in choices {
-                if cost[j] >= cost[old] {
-                    continue;
-                }
-                if !spend(
-                    groups.len() + self.columns.row(old).0.len() + self.columns.row(j).0.len(),
-                ) {
+        // A later exchange can release a slot needed by an earlier
+        // job. Each move strictly lowers delay and shares the original
+        // work budget, including rescans of the same choices.
+        loop {
+            let mut moved = false;
+            for (k, (_, choices)) in groups.iter().enumerate() {
+                if !spend(choices.len()) {
                     return changed;
                 }
 
-                self.select(k, j);
+                let old = self.selected[k];
 
-                if let Some(i) = self.blocked(old, j)
-                    && !self.make_room(groups, cost, i, (old, j), &mut spend)
-                {
-                    self.select(k, old);
-                    continue;
+                for &j in choices {
+                    if cost[j] >= cost[old] {
+                        continue;
+                    }
+                    if !spend(
+                        groups.len() + self.columns.row(old).0.len() + self.columns.row(j).0.len(),
+                    ) {
+                        return changed;
+                    }
+
+                    self.select(k, j);
+
+                    if let Some(i) = self.blocked(old, j)
+                        && !self.make_room(groups, cost, i, (old, j), &mut spend)
+                    {
+                        self.select(k, old);
+                        continue;
+                    }
+
+                    changed = true;
+                    moved = true;
+                    break;
                 }
-
-                changed = true;
-                break;
+            }
+            if !moved {
+                return changed;
             }
         }
-        changed
     }
 
     pub(super) fn guide(
@@ -855,6 +864,29 @@ mod tests {
             assert_eq!(jobs.selected, [1, 3]);
             assert_eq!(jobs.rows[0].value, sign);
         }
+    }
+
+    #[test]
+    fn a_later_exchange_can_free_a_slot_for_an_earlier_job() {
+        // A needs B's slot and B needs C's. The first pass can
+        // move B and C together. The next one can then move A.
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3]), (1, vec![4, 5])];
+        let mut jobs = two_jobs(1., 1.);
+        jobs.columns =
+            Csr::from_triplets(6, 2, [(1, 0, 1.), (2, 0, 1.), (3, 1, 1.), (4, 1, 1.)]).unwrap();
+        jobs.rows.push(Row {
+            variable: 0,
+            offset: 0.,
+            lo: 0.,
+            hi: 1.,
+            value: 1.,
+            weight: 1.,
+            price: None,
+        });
+        jobs.selected = vec![0, 2, 4];
+        let cost = [1., 0., 2., 0., 5., 0.];
+        assert!(jobs.exchange(&groups, &cost, &|| false, 1000));
+        assert_eq!(jobs.selected, [1, 3, 5]);
     }
 
     #[test]
