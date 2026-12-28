@@ -5,7 +5,7 @@
 
 use super::{
     Bounds, Instant, MilpError, MilpSolution, MilpStatus, Origin, Problem, Progress, Settings,
-    candidate, search, with_rows,
+    candidate, search,
 };
 
 fn shift(values: &[f64]) -> i32 {
@@ -148,7 +148,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         ptr.push(cols.len() as u32);
     }
     let a = crate::Csr::from_raw_parts(rows.len(), a.ncols(), ptr, cols, values).ok()?;
-    with_rows(p, a, Bounds::new(lo, hi).ok()?)
+    p.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
 pub(super) fn trial(

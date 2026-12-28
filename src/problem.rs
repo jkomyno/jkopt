@@ -619,6 +619,23 @@ impl Problem {
         Ok(())
     }
 
+    // Root cuts change only the linear rows. Preserve the objective,
+    // offset, sense and variable bounds without cloning their storage.
+    pub(crate) fn with_linear_rows(&self, constraints: Csr<f64>, rows: Bounds) -> Option<Self> {
+        if self.quadratic.is_some()
+            || !self.cones().is_empty()
+            || constraints.ncols() != self.num_vars()
+            || constraints.nrows() != rows.len()
+        {
+            return None;
+        }
+        Some(Self {
+            constraints: Arc::new(constraints),
+            rows: Arc::new(rows),
+            ..self.clone()
+        })
+    }
+
     /// Replaces the bounds on `A x`.
     ///
     /// # Errors
@@ -789,6 +806,31 @@ mod tests {
         assert_eq!(branch.var_bounds(), &Bounds::free(2));
         assert_eq!(branch.row_bounds().lower(), [3.]);
         assert_eq!(branch.objective(), [2., 1.]);
+    }
+
+    #[test]
+    fn revised_linear_rows_share_unchanged_columns() {
+        let p = Problem::maximize(
+            vec![1., 2.],
+            matrix(),
+            Bounds::free(1),
+            Bounds::nonnegative(2),
+        )
+        .unwrap()
+        .with_offset(-3.)
+        .unwrap();
+        let other = matrix().transpose();
+        assert!(p.with_linear_rows(other, Bounds::free(2)).is_none());
+        assert!(p.with_linear_rows(matrix(), Bounds::free(2)).is_none());
+        let next = p
+            .with_linear_rows(matrix(), Bounds::equal_to(vec![3.]).unwrap())
+            .unwrap();
+        assert_eq!(next.sense(), p.sense());
+        assert_eq!(next.offset(), p.offset());
+        assert_eq!(p.objective().as_ptr(), next.objective().as_ptr());
+        assert!(std::ptr::eq(p.var_bounds(), next.var_bounds()));
+        assert_eq!(p.row_bounds(), &Bounds::free(1));
+        assert_eq!(next.row_bounds().lower(), [3.]);
     }
 
     #[test]

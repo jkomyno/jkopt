@@ -463,7 +463,7 @@ fn ordered_packing(p: &Problem, integers: &[usize]) -> Option<Problem> {
         a.values().to_vec(),
     )
     .ok()?;
-    with_rows(p, matrix, b.clone())
+    p.with_linear_rows(matrix, b.clone())
 }
 
 // Reduce dominant integer weights before simplex scaling. Otherwise
@@ -527,23 +527,7 @@ fn equilibrate(problem: &Problem, ids: &[usize]) -> Option<Problem> {
     }
 
     let (a, lo, hi) = changed?;
-    with_rows(problem, a, Bounds::new(lo, hi).ok()?)
-}
-
-fn with_rows(problem: &Problem, a: crate::Csr<f64>, rows: Bounds) -> Option<Problem> {
-    let build = match problem.sense() {
-        crate::Sense::Minimize => Problem::minimize,
-        crate::Sense::Maximize => Problem::maximize,
-    };
-    build(
-        problem.objective().to_vec(),
-        a,
-        rows,
-        problem.var_bounds().clone(),
-    )
-    .ok()?
-    .with_offset(problem.offset())
-    .ok()
+    problem.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
 // A root cut round either appends basic activities or drops basic
@@ -555,7 +539,7 @@ fn revise_rows(
     rows: Bounds,
     keep: Option<&[bool]>,
 ) -> Option<()> {
-    let problem = with_rows(solver.problem(), matrix, rows)?;
+    let problem = solver.problem().with_linear_rows(matrix, rows)?;
     auto::validate_lp(&problem, &solver.settings).ok()?;
     let old = std::mem::replace(&mut solver.backend, super::Backend::Auto);
     let super::Backend::Simplex(simplex) = old else {
@@ -2021,7 +2005,9 @@ fn search(
     }
 
     let projected = cuts.matrix.take().map(|a| {
-        with_rows(problem, a, cuts.rows.clone()).expect("same dimensions and finite coefficients")
+        problem
+            .with_linear_rows(a, cuts.rows.clone())
+            .expect("same dimensions and finite coefficients")
     });
 
     let problem = projected.as_ref().unwrap_or(problem);
