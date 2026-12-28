@@ -6,11 +6,12 @@ use super::boxes::{SCALE, Workspace};
 use super::prices::ticks;
 use super::read::{entries, rhs};
 use super::support::{Plan, Supports};
-use super::{Incumbent, Kink, Model, Prices, Problem, Q, candidate};
+use super::{GROUPS, Incumbent, Kink, Model, Prices, Problem, Q, candidate};
 
 struct Margin<'a> {
     kink: &'a Kink,
-    ceiling: i64,
+    // Add these load intervals for every group without a chosen support.
+    suffix: [(i64, i64); GROUPS + 1],
 }
 
 impl Model {
@@ -27,13 +28,11 @@ impl Model {
             .iter()
             .map(|d| d.amount)
             .sum::<i64>();
-        let mut margins = Vec::new();
+        let mut margins = Vec::with_capacity(prices.kinks.len());
+        let mut terms = Vec::with_capacity(routes.len());
         for kink in &prices.kinks {
-            let terms: Vec<_> = routes
-                .iter()
-                .copied()
-                .filter(|&j| kink.slope[j] != 0)
-                .collect();
+            terms.clear();
+            terms.extend(routes.iter().copied().filter(|&j| kink.slope[j] != 0));
             let mut ceiling = 2 * total * terms.iter().map(|&j| kink.slope[j]).max().unwrap_or(0);
             'cap: for row in self.responses.iter().flat_map(|r| &r.limits) {
                 let mut upper = 0;
@@ -50,30 +49,40 @@ impl Model {
                 }
                 ceiling = upper;
             }
-            margins.push(Margin { kink, ceiling });
+            let mut suffix = [(0, ceiling); GROUPS + 1];
+            for i in (self.feeding..self.demands.len()).rev() {
+                let d = &self.demands[i];
+                let lo = d.routes.iter().map(|&j| kink.slope[j]).min().unwrap();
+                let hi = d.routes.iter().map(|&j| kink.slope[j]).max().unwrap();
+                suffix[i] = (
+                    suffix[i + 1].0 + d.amount * lo,
+                    suffix[i + 1].1 + d.amount * hi,
+                );
+            }
+            margins.push(Margin { kink, suffix });
         }
         margins.sort_unstable_by_key(|m| std::cmp::Reverse(m.kink.fraction));
         margins
     }
 
-    fn penalty(&self, plan: &Plan, margins: &[Margin<'_>], cut: i64) -> i64 {
+    fn penalty(&self, plan: &Plan, end: usize, margins: &[Margin<'_>], cut: i64) -> i64 {
         let mut score = plan.excess;
         for m in margins {
             let a = &m.kink.slope;
-            let mut lo = 0;
-            let mut hi = m.ceiling;
-            for (i, d) in self.demands.iter().enumerate().skip(self.feeding) {
-                let mut l = a[plan.anchor[i]];
-                let mut h = l;
-                for s in &plan.shifts[..plan.len] {
-                    if s.group == i {
-                        l = l.min(a[s.route]);
-                        h = h.max(a[s.route]);
-                    }
-                }
-                lo += l * d.amount;
-                hi += h * d.amount;
+            // Bound every paid shift independently over its full range.
+            let assigned = self.demands[self.feeding..end]
+                .iter()
+                .zip(&plan.anchor[self.feeding..end])
+                .map(|(d, &j)| d.amount * a[j])
+                .sum::<i64>();
+            let (mut lo, mut hi) = m.suffix[end];
+            for s in &plan.shifts[..plan.len] {
+                let delta = self.demands[s.group].amount * (a[s.route] - a[plan.anchor[s.group]]);
+                lo += delta.min(0);
+                hi += delta.max(0);
             }
+            lo += assigned;
+            hi += assigned;
             score += m.kink.residual(lo, hi);
             if score >= cut {
                 break;
@@ -129,6 +138,13 @@ impl Model {
         for d in &mut self.demands {
             d.routes.sort_unstable_by_key(|&j| prices.unit[j]);
         }
+        self.demands[self.feeding..].sort_unstable_by_key(|d| std::cmp::Reverse(d.amount));
+        let min_fee = self
+            .demands
+            .iter()
+            .flat_map(|d| &d.routes)
+            .map(|&j| prices.fee[j])
+            .min()?;
         let max_fee = prices.fee.iter().copied().max()?;
         let limit = 2 * max_fee;
         let mut work = Workspace::default();
@@ -141,6 +157,7 @@ impl Model {
             end: self.feeding,
             limit,
             truncate: Some(1),
+            min_fee,
             stop: &stop,
         };
         feeding.visit(0, &mut |plan| {
@@ -166,25 +183,14 @@ impl Model {
             ..feeding
         };
         let margins = self.margins(prices);
-        let mut choices = vec![];
-        ordinary.visit(self.feeding, &mut |tail| {
-            let cost = self.penalty(tail, &margins, limit);
-            if cost < limit {
-                if choices.len() >= 24_576 {
-                    return None;
-                }
-                choices.push((cost, *tail));
-            }
-            Some(())
-        })?;
-        choices.sort_unstable_by_key(|&(cost, _)| cost);
         let mut gap = limit;
         let mut incumbent = None;
-        for (cost, tail) in choices {
-            if best + cost >= gap || stop() {
-                break;
+        ordinary.visit(self.feeding, &mut |tail| {
+            let cost = self.penalty(tail, self.demands.len(), &margins, gap - best);
+            if best + cost >= gap {
+                return Some(());
             }
-            let plan = head.join(&tail, self.feeding)?;
+            let plan = head.join(tail, self.feeding)?;
             if work.prepare(&self, prices, &plan, true).is_some()
                 && work.point(&prices.kinks, t, gap) < gap
                 && let Some(point) =
@@ -199,7 +205,8 @@ impl Model {
                     incumbent = Some(point);
                 }
             }
-        }
+            Some(())
+        })?;
         let point = incumbent?;
         let threshold = ticks(point.objective - 0.5 * tol * point.objective.abs().max(1.))?;
         let gap = threshold - prices.lower;
@@ -228,8 +235,11 @@ impl Model {
                 truncate: None,
                 ..ordinary
             };
-            others.visit(self.feeding, &mut |tail| {
-                let b = self.penalty(tail, &margins, gap - least);
+            let skip = |plan: &Plan, end: usize| {
+                end > self.feeding && self.penalty(plan, end, &margins, gap - least) >= gap - least
+            };
+            others.filtered(self.feeding, skip, &mut |tail| {
+                let b = self.penalty(tail, self.demands.len(), &margins, gap - least);
                 for (price, head) in &kept {
                     if b + price >= gap {
                         break;

@@ -36,12 +36,22 @@ pub(super) struct Supports<'a> {
     pub end: usize,
     pub limit: i64,
     pub truncate: Option<usize>,
+    pub min_fee: i64,
     pub stop: &'a dyn Fn() -> bool,
 }
 
 impl Supports<'_> {
     pub fn visit(&self, start: usize, f: &mut impl FnMut(&Plan) -> Option<()>) -> Option<()> {
-        self.walk(&mut Plan::default(), start, 0, &mut 0, f)
+        self.filtered(start, |_, _| false, f)
+    }
+
+    pub fn filtered(
+        &self,
+        start: usize,
+        skip: impl Fn(&Plan, usize) -> bool,
+        f: &mut impl FnMut(&Plan) -> Option<()>,
+    ) -> Option<()> {
+        self.walk(&mut Plan::default(), start, 0, &mut 0, &skip, f)
     }
 
     fn walk(
@@ -50,20 +60,23 @@ impl Supports<'_> {
         i: usize,
         first: usize,
         steps: &mut usize,
+        skip: &impl Fn(&Plan, usize) -> bool,
         f: &mut impl FnMut(&Plan) -> Option<()>,
     ) -> Option<()> {
         *steps += 1;
-        if *steps > 4_000_000 || (*steps & 1023 == 0 && (self.stop)()) {
+        if *steps > 4_000_000 || ((*steps - 1) & 127 == 0 && (self.stop)()) {
             return None;
         }
         if i == self.end {
             return f(plan);
         }
         if first > 0 {
-            self.walk(plan, i + 1, 0, steps, f)?;
-            if self.truncate == Some(plan.len) {
+            self.walk(plan, i + 1, 0, steps, skip, f)?;
+            if self.truncate == Some(plan.len) || plan.excess + self.min_fee >= self.limit {
                 return Some(());
             }
+        } else if skip(plan, i) {
+            return Some(());
         }
         let choices = &self.model.demands[i].routes;
         for (u, &j) in choices.iter().enumerate().skip(first) {
@@ -91,7 +104,7 @@ impl Supports<'_> {
                 plan.len += 1;
             }
             plan.excess += cost;
-            self.walk(plan, i, u + 1, steps, f)?;
+            self.walk(plan, i, u + 1, steps, skip, f)?;
             plan.excess -= cost;
             plan.len -= usize::from(first != 0);
         }
