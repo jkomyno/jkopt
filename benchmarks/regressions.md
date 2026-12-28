@@ -134,7 +134,9 @@ from 79.90% to 80.04% after 847 and 959 nodes. The costs tied.
 The root bounds already differed after cuts. Over all five pairs
 the median bound improved on the shuffle and tied in reverse.
 
-The public cases have informed development. An independent
+[Holding the number of cut rounds fixed](#matching-cut-rounds-and-node-counts-on-arroux)
+removed both differences at matched node counts. The public cases
+have informed development. An independent
 [Orion comparison](orion.md) still needs fresh inputs.
 
 The table counts models whose **median worsened** relative to the
@@ -154,6 +156,47 @@ lists incomplete sets and the number of checked rounds on each side.
 | [Fifth](#fifth-full-replay) | 0 | 0 | 0 | 0 | 1 | 1 |
 | [Sixth](#sixth-full-replay) | 0 | 0 | 0 | 0 | 0 | 0 |
 | Latest | 0 | 0 | 0 | 0 | 0 | 0 |
+
+### Matching cut rounds and node counts on arroux
+
+The [170 additional calls](results/repair/cut-limits.tsv) used the
+four node counts around the two weaker one-second bounds. Each
+limit had five alternating pairs per setting. Costs matched throughout.
+Root separation can use a fifth of the time limit. Raising the time
+allowance can change the number of cuts and the subsequent search.
+
+| Time allowance | Root cut rounds | Calls reaching the node cap | Better / tied / worse bounds |
+| --- | ---: | ---: | ---: |
+| 3 s | 19 | 0/40 | 0 / 19 / 1 |
+| 3 s, repeated at 821 | 19 | 0/10 | 0 / 5 / 0 |
+| 1.4 s | 9–11 | 27/40 | 13 / 7 / 0 |
+| 3 s, fixed at four rounds | 4 | 40/40 | 0 / 20 / 0 |
+| 3 s, fixed at five rounds | 5 | 40/40 | 0 / 20 / 0 |
+
+The first three rows used `1c9a633` and `4dc4c76`. In the first two
+rows all calls timed out at 20 nodes. One reverse-order gap in the
+first row rose from 69.44% to 69.52%. At 1.4 s both builds reached
+the cap in 11 pairs. The counts include every pair even when one
+or both builds timed out. Gap comparisons agreed with the bound
+comparisons throughout.
+
+For the last two rows we capped `mir::Rounds::new` in diagnostic
+builds of both revisions. The `+cap4` and `+cap5` suffixes identify
+the only change, limiting the initial number of enabled rounds to
+four or five. Each call reached both requested limits. Both builds
+returned the bounds below at both node counts within each order.
+These controls isolate the search with the same cut budget. They
+leave the two original timed losses in the comparison.
+
+| Input order | Node limits | Four rounds | Five rounds |
+| --- | --- | ---: | ---: |
+| Shuffle 741607 | 821 and 908 | 98,564,125.00 | 100,954,790.34 |
+| Reverse | 847 and 959 | 101,370,493.94 | 103,714,780.92 |
+
+To repeat, use the [node comparison](#repeating-a-fixed-cap)
+with `benchmarks/results/climb/orion-local.tsv`, `--panel orion`,
+`--names neos-4736745-arroux`, `--order 741607` or `--order reverse`,
+and the matching `--seconds` and `--node-limit` values above.
 
 ### Cone checks and peak memory
 
