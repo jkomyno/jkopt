@@ -1659,3 +1659,102 @@ on the solver code at `cff2f1c` and `662ad52`. All 455 LP pairs and
 error and the pass decision. Every QP iteration count matched too.
 The median changes in round time were +0.012% for LP and −0.017%
 for QP.
+
+## Trading start times between jobs
+
+The [second replay](#second-full-replay) raised the one-second median
+cost of `csched007` from 398 to 400. A job that could start earlier
+may first need a different job to release its slot. In `b56f495`
+a single pass tries a cheaper start after following the root LP.
+If a capacity row blocks it, the solver tries moving another job
+using that capacity. Total delay must fall and every affected
+projected row must still pass. The pass shares the
+original work allowance and skips models that charge for a shared
+peak. An LP with the switches fixed checks the completed assignment.
+The solver keeps the better of this point and the first checked one.
+
+We compared `662ad52` and `b56f495` on [three public schedules](results/repair/start-times.tsv).
+Each ran for five alternating pairs in the original order, in reverse
+and with permutations 435216, 240060 and 735249 of both axes. With
+[the original node caps](#repeating-a-fixed-cap) every call used its
+full allowance. Costs and gaps fell in 50 pairs and tied in 25.
+The 65 tied bounds include all original orders. Two shuffled cases
+lost one bound unit in all five pairs each. The median paired time
+change was −0.07%.
+
+At one second, 49 costs and gaps fell, 25 tied and one rose. All
+150 solves timed out. The original `csched007` reached 396 in all
+five runs. The previous build reached 400 four times and 395 once.
+The bound strengthened in five pairs and weakened in ten.
+
+| Original order | Node cap | Median cost at cap | Median cost at 1 s | Median bound at 1 s |
+| --- | ---: | ---: | ---: | ---: |
+| `csched007` | 920 | 407 → 397 | 400 → 396 | 291 |
+| `csched008` | 1,401 | 173 | 173 | 171 |
+| `csched010` | 950 | 491 → 479 | 486 → 476 | 357 → 356 |
+
+The [small comparison](results/repair/start-choices.tsv) enumerates all
+combinations of four starts per job for five to seven jobs. A sequential
+assignment guarantees feasibility. Each suite uses the same jobs,
+with capacity modeled through changes in load or direct sums,
+and a separate suite minimizes peak delay. Each limit has 648
+pairs across 24 seeds, three formulations, three layouts and
+three rounds. HiGHS independently checked the generator in tests.
+
+| Node limit | Optimum costs per build | Proofs per build | Total nodes per build |
+| ---: | ---: | ---: | ---: |
+| 1 | 147 | 6 | 648 |
+| 16 | 510 | 438 | 6,324 |
+| 500 | 648 | 648 | 15,924 |
+
+The two builds matched every bound. Four interrupted pairs on
+`balances` seed 527051 had different costs. Two rose at one node,
+and one fell and one rose at 16 nodes. Both builds sometimes assigned
+very large delays to a feasible schedule. The reversed input returned
+a cost above 190,000 at the first node, against an optimum of 35.
+The [completion check](#pricing-the-continuous-part-of-a-feasible-projection)
+below isolates this issue.
+
+Repeat the public runs with the [matched-node command](#repeating-a-fixed-cap)
+and `--names csched007 csched008 csched010`. For one second add
+`--seconds 1 --node-limit 1000000000`. Repeat the generated checks with
+
+```sh
+for suite in balances direct peak; do
+  mise exec -- uv run scripts/check_start_choices.py "$before" "$after" \
+    --suite "$suite" --seed 527031 --count 24 --rounds 3 \
+    --orders original reverse 297114 --nodes 1 16 500 > "starts-$suite.tsv"
+done
+```
+
+## Pricing the continuous part of a feasible projection
+
+The feasibility pump projects onto a nearby integer assignment.
+The projection objective leaves continuous delays unpriced. On
+the seven-job input above, the first checked assignment paid
+roughly 30,000 for each delay. The original rows really do allow it.
+
+In `a9b226d`, when a priced continuous coordinate can improve
+inside its bounds, the pump fixes the integers and uses its existing
+LP allowance to minimize the original cost. The first feasible point
+and its timestamp survive an interruption or a failed check. Without
+continuous columns the pump checks the assignment once without copying
+the point. Unit tests cover both objective directions and a zero
+iteration allowance.
+
+The [paired checks](results/repair/start-completions.tsv) compare
+the solver at `b56f495` and `a9b226d`. On the [same generated
+schedules](#trading-start-times-between-jobs), all 12 affected costs
+reached 35, the exhaustive optimum. The worst first-node cost on
+the reversed input fell from 211,206.68 to 35. Every other cost
+and every bound matched. Proof counts held and total nodes at the
+500-node cap fell from 15,924 to 15,912. Median paired solve time
+rose 0.53% at that cap.
+
+On a fresh 48 seeds, one additional first-node cost reached the
+optimum of 10, down from 10.7989. All remaining costs and all bounds
+matched. At 500 nodes both solvers proved 432/432 optima. Total nodes
+fell from 10,974 to 10,973 and the median paired solve time rose 0.56%.
+To repeat, use the same commands with `--seed 604987 --count 48
+--rounds 1 --orders original reverse 834092`. In the combined file,
+build 0 is the earlier solver and build 1 adds the LP check.
