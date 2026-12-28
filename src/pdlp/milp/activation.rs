@@ -274,6 +274,7 @@ impl<'a> Packing<'a> {
         ids: &[usize],
         mut x: Vec<f64>,
         bound: Option<f64>,
+        budgets: &[usize],
         stop: &impl Fn() -> bool,
     ) -> Vec<f64> {
         let p = self.p;
@@ -320,7 +321,8 @@ impl<'a> Packing<'a> {
         let mut previous = x.clone();
         let runs = (40_000_000 / self.columns.nnz()).min(16_384);
 
-        for _ in 0..runs {
+        let mut work = runs * ids.len();
+        while work > 0 {
             if stop() || bound == Some(sign * price * best) {
                 break;
             }
@@ -341,6 +343,23 @@ impl<'a> Packing<'a> {
                     x[z] = 0.;
                 }
             }
+            // After removals, every closed budget can be skipped.
+            // Quantities only increase until the next removal.
+            if !budgets.is_empty() {
+                order.clear();
+                for &r in budgets {
+                    if slack[r] > 0. {
+                        order.extend(
+                            p.constraints()
+                                .row(r)
+                                .0
+                                .iter()
+                                .map(|&j| self.switch[j as usize]),
+                        );
+                    }
+                }
+            }
+            work = work.saturating_sub(order.len().max(ids.len() / 8).max(1));
             for i in 1..order.len() {
                 order.swap(i, next(i + 1));
             }
@@ -514,8 +533,11 @@ pub(super) fn trial(
 ) -> Option<(super::Incumbent, Option<f64>)> {
     let packing = Packing::read(p, ids)?;
     let mut bound = packing.bound();
-    if let Some(price) = bound::certify(&packing, ids, &stop) {
-        bound = Some(bound.map_or(price, |b| b.max(price)));
+    let priced = bound::certify(&packing, ids, &stop);
+    let mut budgets = &[][..];
+    if let Some((price, rows)) = &priced {
+        bound = Some(bound.map_or(*price, |b| b.max(*price)));
+        budgets = rows;
     }
     let sign = p.sense().sign();
     let mut best = packing
@@ -527,7 +549,7 @@ pub(super) fn trial(
         .is_none_or(|point| Some(sign * point.objective) != bound)
         && let Some(point) = super::candidate(
             p,
-            packing.repack(ids, packing.greedy(ids, &stop), bound, &stop),
+            packing.repack(ids, packing.greedy(ids, &stop), bound, budgets, &stop),
             ids,
             0.,
         )

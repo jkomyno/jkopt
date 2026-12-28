@@ -351,7 +351,11 @@ impl Prices {
     }
 }
 
-pub(super) fn certify(pack: &Packing<'_>, ids: &[usize], stop: &impl Fn() -> bool) -> Option<f64> {
+pub(super) fn certify(
+    pack: &Packing<'_>,
+    ids: &[usize],
+    stop: &impl Fn() -> bool,
+) -> Option<(f64, Vec<usize>)> {
     let p = pack.p;
     let sign = p.sense().sign();
     let rhs = p.row_bounds().upper();
@@ -455,7 +459,10 @@ pub(super) fn certify(pack: &Packing<'_>, ids: &[usize], stop: &impl Fn() -> boo
     )?;
     // At most 1024 products, budgets and rewards <= 10^6. The
     // integer weighted sums and final objective fit exactly in f64.
-    Some(-reward * (budgets.len() as f64 * unit - saving as f64))
+    Some((
+        -reward * (budgets.len() as f64 * unit - saving as f64),
+        budgets,
+    ))
 }
 
 #[cfg(test)]
@@ -510,7 +517,7 @@ mod tests {
             let p = example(unit, cap, [true; 2], reward);
             let pack = Packing::read(&p, &ids).unwrap();
             let exact = -2. * f64::from(cap) * reward;
-            assert_eq!(certify(&pack, &ids, &|| false), Some(exact));
+            assert_eq!(certify(&pack, &ids, &|| false).map(|p| p.0), Some(exact));
             assert!(certify(&pack, &ids, &|| true).is_none());
             let mut x = vec![0.; 16];
             for j in 0..2 {
