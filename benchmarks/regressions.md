@@ -1446,3 +1446,33 @@ error in all 20 partial `nql180` pairs. The additional gap check left
 the measured residuals unchanged outside the quarter-radius case.
 That solve took 2.44 s compared with 2.35 s for the rejected point.
 Neither change closed a 180 grid in half a second.
+
+### Repeating the checks on new row scalings
+
+The [replay](results/repair/cone-replay.tsv) compares `0bacfaa` with
+`7aab939`. It checks each change of units on both the input submitted
+to the solver and the point restored to the original coordinates.
+The earlier row-scaling script checked only the restored point.
+Run `--linked-controls`, `--controls` and `--large-controls` from the
+[replay instructions](plates.md#replay) with `--scale-seed` set to
+42, 936047 and 380572 in turn. Reverse the build order on the
+second run. The latter two seeds were chosen after both fixes.
+
+The linked grid passed 6/12 calls before and 12/12 after. Every
+set of row multipliers with exponents up to 20 caused a timeout
+before the fixes. Each quarter-radius replay also failed the
+original gap check. The other 75 calls per build passed. Only
+the row multipliers vary with the seed. The radius and rounding
+cases repeat. These are correctness checks, with other CPU work
+running during part of the comparison.
+
+### Sharing CPU candidate conversion
+
+The three CPU engines now share the conversion into the caller's
+binary64 slices. This replaced ten loops and removed 17 lines.
+For the [point comparisons](results/repair/cpu-exports.tsv) we used
+the [32-step procedure](#separating-setup-from-solver-progress)
+with a 15 s ceiling. Each of five inputs ran in binary32 and binary64
+on `4b1aea9` (`unitgap`) and `7aab939` (`aftercopy`). All 20 calls
+reached the iteration limit. All ten pairs matched byte for byte
+over the full primal and dual vectors, excluding the timing header.
