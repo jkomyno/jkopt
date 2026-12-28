@@ -56,7 +56,7 @@ def search(case, cutoff):
                     c.purchase,
                     c.fixed,
                     c.limit,
-                    c.capacity,
+                    c.outputs(),
                     max(period.demand, period.minimum)
                     if allowance is None
                     else allowance,
@@ -64,7 +64,10 @@ def search(case, cutoff):
                     period.maximum if g else period.minimum,
                 )
             )
-        states, _, _ = advance(classes, period.budget, period.demand, states, cutoff)
+        states, _, _ = advance(
+            classes, period.budget, period.demand, states, cutoff,
+            tuple(not c.profile for c in case.classes),
+        )
     return min(states.values(), default=None)
 
 
@@ -107,8 +110,15 @@ class RenewalProof(unittest.TestCase):
             }
             self.assertEqual(undominated(states), expected)
 
+    def test_age_sensitive_cap_preserves_an_older_inventory(self):
+        young = ((0, 0), (1, 0))
+        old = ((0, 0), (0, 1))
+        states = {young: 0, old: 1}
+        self.assertEqual(undominated(states), {young: 0})
+        self.assertEqual(undominated(states, (True, False)), states)
+
     def test_every_false_cutoff_leaves_a_cheaper_schedule(self):
-        for suite in ("small", "longer", "capped"):
+        for suite in ("small", "longer", "capped", "ageing"):
             for seed in range(971501, 971505):
                 with self.subTest(suite=suite, seed=seed):
                     case = generate(seed, suite)

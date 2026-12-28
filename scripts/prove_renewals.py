@@ -1,7 +1,8 @@
-"""Prove the two archived renewal optima under decimal and binary64 inputs.
+"""Check archived renewal optima and infeasibility with decimal and binary64 inputs.
 
-Check the exported integer vector against every row. Then search a relaxation
-for a strictly cheaper schedule, enumerating every affordable pair of purchases.
+For an optimum, check the exported integer vector against every row and
+exclude every strictly cheaper schedule. For infeasibility, rule out even
+cost-free schedules. Enumerate every affordable pair of purchases.
 The relaxation keeps the initial inventory limits and drops later limits on
 retention and resale. Consequently, surplus units can always be sold.
 """
@@ -23,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = {
     "crna": ("miplib", "neos-2657525-crna"),
     "brda": ("transfer", "neos-2652786-brda"),
+    "aoos": ("holdout", "neos-2626858-aoos"),
+    "coxs": ("unseen", "neos-2656603-coxs"),
 }
 
 
@@ -36,7 +39,7 @@ class Model(NamedTuple):
 
 
 def parse(case):
-    """Read the fixed MPS layout of the two digest-checked minimization inputs."""
+    """Read the fixed MPS layout of the digest-checked minimization inputs."""
     group, name = DATA[case]
     with (ROOT / "benchmarks" / f"{group}.tsv").open() as fp:
         record = next(
@@ -126,7 +129,7 @@ class Equipment(NamedTuple):
     unit: int
     setup: int
     limit: int
-    capacity: int
+    capacity: tuple
     shortage: int
     fee: int
     demand: int
@@ -184,8 +187,7 @@ def period(data, t, reader, price):
             require(total.pop(j) == q)
         (shortage,) = (j for j in row if j in price)
         require(row.pop(shortage) == 1)
-        (capacity,) = set(row.values())
-        require(capacity.is_integer() and capacity > 0)
+        require(all(v.is_integer() and v > 0 for v in row.values()))
         items = active(g, t)
         require(len(items) == 7)
         maintenance = tuple(map(pay, items))
@@ -238,7 +240,7 @@ def period(data, t, reader, price):
                 unit,
                 setup,
                 limit,
-                int(capacity),
+                tuple(int(row[j]) for j in items),
                 bounds[shortage][1],
                 price.pop(shortage),
                 integer(r),
@@ -248,11 +250,12 @@ def period(data, t, reader, price):
     return classes, int(budget * scale), integer(16 + t)
 
 
-def undominated(states):
+def undominated(states, prefix=(True, True)):
     """Match units of either class from youngest to oldest at no higher cost.
 
     A younger unit has at least the resale value and no greater maintenance
-    cost at every later age. A match can reproduce every future decision.
+    cost at every later age. Where changing service can break a future
+    load limit, demand each specific age instead.
     """
 
     # Sort low cost first and larger cumulative counts first on ties.
@@ -260,7 +263,8 @@ def undominated(states):
     # at least q units up to this age.
     def key(item):
         (u, v), paid = item
-        a, b = tuple(accumulate(u)), tuple(accumulate(v))
+        a = tuple(accumulate(u)) if prefix[0] else u
+        b = tuple(accumulate(v)) if prefix[1] else v
         return -paid, (a[-1], b[-1], *a[:-1], *b[:-1])
 
     if not states:
@@ -285,7 +289,7 @@ def undominated(states):
     return out
 
 
-def advance(classes, budget, needed, current, target):
+def advance(classes, budget, needed, current, target, prefix):
     a, b = classes
 
     @cache
@@ -302,9 +306,9 @@ def advance(classes, budget, needed, current, target):
                 q * (o + m)
                 for q, o, m in zip(hold, c.credit[:-1], c.maintenance[1:], strict=True)
             )
-            held = sum(hold)
+            held = sum(q * v for q, v in zip(hold, c.capacity[1:], strict=True))
             for buy in range(c.limit + 1):
-                units = (held + buy) * c.capacity
+                units = held + buy * c.capacity[0]
                 if g and units > c.demand:
                     break
                 if not g and units + c.shortage < c.demand:
@@ -340,27 +344,35 @@ def advance(classes, budget, needed, current, target):
                 cost = paid + fee(one, two)
                 if cost < target and cost < out.get((m, n), target):
                     out[m, n] = cost
-    return undominated(out), accepted, len(out)
+    return undominated(out, prefix), accepted, len(out)
 
 
 def prove(data, reader, incumbent):
-    """Exclude every schedule that costs strictly less than the feasible incumbent."""
+    """Exclude any better schedule, or all schedules if no point is supplied."""
     fees = {j: reader(v) for j, v in data.coeff[data.cost].items()}
     require(min(fees.values()) >= 0)
-    scale = math.lcm(incumbent.denominator, *(x.denominator for x in fees.values()))
-    prices = {j: int(a * scale) for j, a in fees.items()}
+    if incumbent is None:
+        prices = dict.fromkeys(fees, 0)
+        target = 1
+    else:
+        scale = math.lcm(incumbent.denominator, *(x.denominator for x in fees.values()))
+        prices = {j: int(a * scale) for j, a in fees.items()}
+        target = int(scale * incumbent)
+    periods = [period(data, t, reader, prices) for t in range(15)]
+    # Only switch to a younger unit when it can cover at least as
+    # much minimum load, or exactly as much capped load, for all ages.
+    prefix = (
+        all(sorted(a.capacity, reverse=True) == list(a.capacity) for (a, _), _, _ in periods),
+        all(len(set(b.capacity)) == 1 for (_, b), _, _ in periods),
+    )
+    states = {tuple(group.initial for group in periods[0][0]): 0}
     trace = []
-    for t in range(15):
-        classes, limit, demand = period(data, t, reader, prices)
+    for classes, limit, demand in periods:
         require(classes[0].shortage == 1)
-        if not t:
-            states = {tuple(group.initial for group in classes): 0}
-        states, visits, reached = advance(
-            classes, limit, demand, states, int(scale * incumbent)
-        )
+        states, visits, reached = advance(classes, limit, demand, states, target, prefix)
         trace.append((visits, reached, len(states)))
     if states:
-        raise ValueError("the relaxation admits a cheaper schedule")
+        raise ValueError("the relaxation admits a schedule below the cutoff")
     return trace
 
 
@@ -386,7 +398,12 @@ def main():
         default=ROOT / "benchmarks/results/climb/renewal-points",
         help="directory containing crna.tsv and brda.tsv from jkopt solve --solution",
     )
-    parser.add_argument("--case", choices=tuple(DATA), action="append")
+    parser.add_argument(
+        "--case",
+        choices=tuple(DATA),
+        action="append",
+        help="repeat to select multiple cases (default crna and brda)",
+    )
     args = parser.parse_args()
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(
@@ -402,20 +419,22 @@ def main():
             "retained",
         ]
     )
-    for name in args.case or DATA:
+    for name in args.case or ("crna", "brda"):
         data = parse(name)
-        values = point((args.points / f"{name}.tsv").read_text().splitlines())
+        values = None
+        if name in ("crna", "brda"):
+            values = point((args.points / f"{name}.tsv").read_text().splitlines())
         for kind, reader in [("decimal", Q), ("binary64", binary64)]:
-            obj = score(data, values, reader)
+            obj = score(data, values, reader) if values is not None else None
             trace = prove(data, reader, obj)
             writer.writerow(
                 [
                     data.name,
                     kind,
-                    len(values),
+                    len(data.bounds),
                     len(data.rows) - 1,
-                    str(obj),
-                    float(obj),
+                    str(obj) if obj is not None else "infeasible",
+                    float(obj) if obj is not None else "",
                     *(
                         ",".join(map(str, series))
                         for series in zip(*trace, strict=True)
