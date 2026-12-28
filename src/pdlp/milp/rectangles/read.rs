@@ -14,6 +14,15 @@ struct Separation {
     distance: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Unknown,
+    Binary,
+    Switch,
+    Start(u8),
+    Finish(u8),
+}
+
 struct Work {
     start: usize,
     finish: usize,
@@ -87,24 +96,28 @@ fn choice(p: &Problem, i: usize) -> Option<[u32; 6]> {
     }
 }
 
+struct Coordinate {
+    owners: u32,
+    component: u16,
+    width: Option<u8>,
+}
+
 struct Spatial {
-    owners: Vec<u32>,
-    components: Vec<usize>,
-    widths: Vec<Option<u8>>,
+    columns: Vec<Coordinate>,
 }
 
 impl Spatial {
     fn record(&mut self, e: Separation, pair: u32) -> Option<()> {
         let (i, j) = (e.from, e.to);
-        self.owners[i] &= pair;
-        self.owners[j] &= pair;
+        self.columns[i].owners &= pair;
+        self.columns[j].owners &= pair;
         let width = u8::try_from(e.distance).ok().filter(|&v| v > 0)?;
-        agree(&mut self.widths[i], width)?;
-        let (a, b) = (self.components[i], self.components[j]);
+        agree(&mut self.columns[i].width, width)?;
+        let (a, b) = (self.columns[i].component, self.columns[j].component);
         if a != b {
-            for c in &mut self.components {
-                if *c == b {
-                    *c = a;
+            for c in &mut self.columns {
+                if c.component == b {
+                    c.component = a;
                 }
             }
         }
@@ -116,7 +129,8 @@ impl Spatial {
         let mut sizes = [None; 2];
         let mut origin = [None; 2];
         let b = p.var_bounds();
-        for (j, &owner) in self.owners.iter().enumerate() {
+        for (j, c) in self.columns.iter().enumerate() {
+            let owner = c.owners;
             if owner == u32::MAX {
                 continue;
             }
@@ -126,13 +140,13 @@ impl Spatial {
             let job = &mut jobs[owner.trailing_zeros() as usize];
             let side = axes
                 .iter()
-                .position(|v| v.is_none_or(|x| x == self.components[j]))?;
-            axes[side] = Some(self.components[j]);
+                .position(|v| v.is_none_or(|x| x == self.columns[j].component))?;
+            axes[side] = Some(self.columns[j].component);
             agree(&mut job.coordinates[side], j)?;
             let low = integer(b.lower()[j])?;
             let high = integer(b.upper()[j])?;
             agree(&mut origin[side], low)?;
-            let width = i32::from(self.widths[j]?);
+            let width = i32::from(self.columns[j].width?);
             agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
         }
         Some(([sizes[0]?, sizes[1]?], [origin[0]?, origin[1]?]))
@@ -159,15 +173,16 @@ impl Model {
             return None;
         }
         let b = p.var_bounds();
-        let mut binary = vec![false; n];
+        let mut role = vec![Role::Unknown; n];
         for &j in ids {
-            binary[j] = b.lower()[j] == 0. && b.upper()[j] == 1.;
+            if b.lower()[j] == 0. && b.upper()[j] == 1. {
+                role[j] = Role::Binary;
+            }
         }
-        let mut choices = Vec::with_capacity(pairs);
-        let mut switches = vec![false; n];
+        // Every switch has one difference row and each job one
+        // duration row. The remainder includes repeated choices.
+        let mut choices = Vec::with_capacity(p.num_rows() - count - 6 * pairs);
         let mut jobs = Vec::with_capacity(count);
-        let mut finish = vec![None; n];
-        let mut start = vec![None; n];
         let mut release = None;
         let mut base = 0;
         for i in 0..p.num_rows() {
@@ -180,8 +195,8 @@ impl Model {
                     if p.objective()[u] != 0.
                         || weight <= 0
                         || e.distance < 0
-                        || start[u].is_some()
-                        || finish[v].is_some()
+                        || !matches!(role[u], Role::Unknown | Role::Binary)
+                        || !matches!(role[v], Role::Unknown | Role::Binary)
                         || jobs.len() >= count
                     {
                         return None;
@@ -189,8 +204,8 @@ impl Model {
                     let low = integer(b.lower()[u])?;
                     agree(&mut release, low)?;
                     base += i64::from(low + e.distance) * i64::from(weight);
-                    start[u] = Some(jobs.len());
-                    finish[v] = Some(jobs.len());
+                    role[u] = Role::Start(jobs.len() as u8);
+                    role[v] = Role::Finish(jobs.len() as u8);
                     jobs.push(Work {
                         start: u,
                         finish: v,
@@ -203,24 +218,28 @@ impl Model {
                 6 => {
                     let group = choice(p, i)?;
                     for z in group {
-                        if !binary[z as usize] {
+                        let kind = &mut role[z as usize];
+                        if !matches!(kind, Role::Binary | Role::Switch) {
                             return None;
                         }
-                        switches[z as usize] = true;
+                        *kind = Role::Switch;
                     }
                     choices.push(group);
                 }
                 _ => return None,
             }
         }
-        if jobs.len() != count || switches.iter().filter(|&&s| s).count() != 6 * pairs {
+        if jobs.len() != count || role.iter().filter(|&&s| s == Role::Switch).count() != 6 * pairs {
             return None;
         }
         let mut edges = vec![None; n];
         for i in 0..p.num_rows() {
             let (cols, _) = p.constraints().row(i);
             if cols.len() == 3 {
-                let mut selected = cols.iter().map(|&j| j as usize).filter(|&j| switches[j]);
+                let mut selected = cols
+                    .iter()
+                    .map(|&j| j as usize)
+                    .filter(|&j| role[j] == Role::Switch);
                 let z = selected.next()?;
                 if selected.next().is_some() || edges[z].is_some() {
                     return None;
@@ -230,9 +249,13 @@ impl Model {
         }
 
         let mut space = Spatial {
-            owners: vec![u32::MAX; n],
-            components: (0..n).collect(),
-            widths: vec![None; n],
+            columns: (0..n)
+                .map(|j| Coordinate {
+                    owners: u32::MAX,
+                    component: j as u16,
+                    width: None,
+                })
+                .collect(),
         };
         let mut seen = [0u32; N];
         for group in &choices {
@@ -240,12 +263,14 @@ impl Model {
             let mut directions = 0u32;
             for &z in group {
                 let e = edges[z as usize]?;
-                if let Some(i) = finish[e.from] {
-                    let j = start[e.to]?;
+                if let Role::Finish(i) = role[e.from] {
+                    let Role::Start(j) = role[e.to] else {
+                        return None;
+                    };
                     if i == j || e.distance < 0 {
                         return None;
                     }
-                    agree(&mut jobs[i].gap, e.distance)?;
+                    agree(&mut jobs[usize::from(i)].gap, e.distance)?;
                     agree(&mut pair, (1u32 << i) | (1 << j))?;
                     directions |= 1 << i;
                 }
@@ -258,7 +283,13 @@ impl Model {
             seen[i] |= pair & !(1 << i);
             for &z in group {
                 let e = edges[z as usize]?;
-                if finish[e.from].is_none() {
+                if !matches!(role[e.from], Role::Finish(_)) {
+                    if ![e.from, e.to]
+                        .iter()
+                        .all(|&j| matches!(role[j], Role::Unknown | Role::Binary))
+                    {
+                        return None;
+                    }
                     space.record(e, pair)?;
                 }
             }
@@ -270,17 +301,17 @@ impl Model {
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
         for e in edges.iter().flatten() {
-            if finish[e.from].is_some() {
+            if matches!(role[e.from], Role::Finish(_)) {
                 continue;
             }
-            if space.owners[e.from] == space.owners[e.to] {
+            if space.columns[e.from].owners == space.columns[e.to].owners {
                 return None;
             }
         }
         let mut total = [0u32; 2];
         for job in &jobs {
             for (k, v) in total.iter_mut().enumerate() {
-                *v += u32::from(space.widths[job.coordinates[k]?]?);
+                *v += u32::from(space.columns[job.coordinates[k]?].width?);
             }
         }
         if total[0] * u32::from(size[1]) < total[1] * u32::from(size[0]) {
@@ -298,8 +329,8 @@ impl Model {
             }
             let item = Job {
                 size: [
-                    space.widths[job.coordinates[0]?]?,
-                    space.widths[job.coordinates[1]?]?,
+                    space.columns[job.coordinates[0]?].width?,
+                    space.columns[job.coordinates[1]?].width?,
                 ],
                 duration,
                 weight: p.objective()[job.finish] as i64,
