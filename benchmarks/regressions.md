@@ -1547,21 +1547,23 @@ had a cheaper point, a stronger bound and a smaller gap.
 The LP and QP harnesses read back the exported points and recompute
 primal error, dual error and the gap at 1e-8. These controls are
 separate from the 800 pairs above. The builds use the solver code at
-`1c9a633` and `f015339`. The LP runner alternates builds by round and
+`1c9a633` and `5687162`. The LP runner alternates builds by round and
 the QP runner rotates them by round and model. All runs used one CPU
 thread and the automatic method.
 
 | Panel | Limit | Verified before → after | Median round time before → after | Median paired change |
 | --- | ---: | ---: | ---: | ---: |
-| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.735 → 2.584 s | −5.22% |
-| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.879 → 1.831 s | −2.43% |
+| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.663 → 2.547 s | −4.41% |
+| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.868 → 1.823 s | −2.16% |
 
-All five round totals fell on each panel relative to `1c9a633`.
-In all 2,290 records every field except timing matches the previous
-two comparisons. Those runs paired the same baseline with `cff2f1c`
-([LP](results/repair/second/netlib.tsv), [QP](results/repair/second/maros.tsv))
-and `2b0703c` ([LP](results/repair/third/netlib.tsv),
-[QP](results/repair/third/maros.tsv)).
+Relative to `1c9a633`, round totals fell in 5 of 5 LP rounds
+and 5 of 5 QP rounds. In all 2,290 records every field except
+timing matches the three previous comparisons. The earlier runs used
+the same baseline with `cff2f1c` ([LP](results/repair/second/netlib.tsv),
+[QP](results/repair/second/maros.tsv)), `2b0703c`
+([LP](results/repair/third/netlib.tsv), [QP](results/repair/third/maros.tsv))
+and `f015339` ([LP](results/repair/fourth/netlib.tsv),
+[QP](results/repair/fourth/maros.tsv)).
 
 Every LP also matched its reference objective at 1e-8. On `dfl001`
 the gap grew from 1.32e-12 to 2.50e-11 and the reference error from
@@ -1576,8 +1578,8 @@ test, 46 of 138 QP costs disagreed on **both** builds in every round.
 The largest relative difference was 90% on `liswet8`. The 690 KKT
 passes therefore include 230 reference misses per build.
 
-We also exported `liswet8` with all four builds at
-the same tolerance and time limit. Every coordinate and multiplier matched. The
+We exported `liswet8` with all five builds at the same tolerance and
+time limit. Every coordinate and multiplier matched. The
 [rational check](maros.md#full-automatic-qp-sweep) on each export
 gave 714.470059 ≤ optimum ≤ 714.470060 for the pinned file. The
 [manifest](maros.tsv) still lists 7144.7006.
