@@ -1362,3 +1362,40 @@ Use the [eight-grid command](plates.md#replay) with `--counters` and
 the indicated binaries. For the shorter runs restrict it to `nql90
 nql180 qssp90 qssp180` and set `--time-limit 0.5 --tolerance 1e-6
 --rounds 5`.
+
+## Reversed balances and the last allowed node
+
+Multiplying a balance by −1 used to hide a [network cost bound](#cost-bounds-for-flows-and-time-differences).
+Revision `558eb8f` records which rows need opposite signs to turn
+each continuous column into a flow. It also checks the transposed
+condition. It rejects conflicting signs. Tests cover 512 reflections,
+transposes and deliberate conflicts, including a pair of rows that
+can force a half-integral vertex.
+
+Four searches still reported `NodeLimit` with a zero gap. On a
+three-column example, the LP can earn 5 by scheduling 5/3 jobs.
+Whole jobs and either overtime shift give a best cost on a grid
+of 3 before adding the offset. A checked hint earns 3. Rounding
+the global bound therefore proves the hint after one node. Revision
+`d8aaa87` checks the entire frontier, including parked siblings,
+before charging another node when this is possible. It leaves local
+prices untouched for branch ordering. The test covers both senses.
+
+The [paired results](results/repair/signed-balances.tsv) use the
+[three delivery samples](#covering-demand-over-several-periods).
+The control is `0bacfaa`. The middle bound uses `558eb8f`, with
+identical costs, node counts, statuses and violations to the control.
+The final columns use `d8aaa87`. Repeated results were identical within
+each build. The table counts each row by its `rounds` field.
+
+| Node limit | Stronger bounds | Weaker bounds | Proofs before → after | Total nodes before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,278 | 0 | 0 → 0 | 1,512 → 1,512 |
+| 16 | 64 | 0 | 1,429 → 1,433 | 8,421 → 7,973 |
+| 500 | 0 | 0 | 1,512 → 1,512 | 10,288 → 9,784 |
+
+All costs agreed to 1e-8. At 16 nodes the sum of the differences
+between known optima and lower bounds fell from 277.26 to 250.
+All four zero gaps now report `Optimal`. The separate 48 mixed
+controls kept 16 first-node proofs and all 48 final proofs in
+547 nodes over the panel.
