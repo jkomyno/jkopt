@@ -1476,3 +1476,48 @@ with a 15 s ceiling. Each of five inputs ran in binary32 and binary64
 on `4b1aea9` (`unitgap`) and `7aab939` (`aftercopy`). All 20 calls
 reached the iteration limit. All ten pairs matched byte for byte
 over the full primal and dual vectors, excluding the timing header.
+
+## Second full replay
+
+At `cff2f1c`, five paired rounds against `1c9a633` gave 460/800
+strict passes, up from 410. Every baseline pass survived in its
+own round. This was the first replay to include both the shared
+supplier proof and the tighter disk checks. The hardware, limits
+and order changes match the [first replay](#first-full-replay-after-the-fixes).
+Recount the original orders with
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/second --fail-on-loss`.
+
+| Panel | Before | After | Remaining failures per round |
+| --- | ---: | ---: | --- |
+| [Compact MILP](results/repair/second/mip-cumulative.tsv) | 130/360 | 160/360 | 37 timeouts, 3 rejected bounds |
+| [Continuous cones](results/repair/second/cone-final.tsv) | 150/205 | 155/205 | 10 timeouts |
+| [Mixed-integer cones](results/repair/second/misocp-final.tsv) | 130/235 | 145/235 | 2 node limits, 16 reference mismatches |
+
+At one second all eleven earlier MILP bound losses became gains.
+Of 63 comparable median bounds, 24 improved and 39 tied.
+Of 60 median costs, 14 improved, 45 tied and one worsened.
+On `csched007` the cost rose from 398 to 400. Its bound rose
+from 290.55 to 291 but the gap grew from 27.00% to 27.25%.
+
+At the [36 node caps](results/repair/second/mip-nodes.tsv), costs
+improved in 50 pairs and tied in 130. Both bounds and gaps improved in
+75 pairs and tied in 105. The median round total fell from 28.645 to
+26.697 s, including two new proofs before branching. On just the 34
+inputs that both solvers ran to the same cap, the median paired change
+was **0.39% slower**. On the [separate panel](results/repair/second/orion-local.tsv)
+each build passed 20/60 trials in each order. The original order of
+`iis-glass-cov` and shuffled order of `k16x240b` had weaker median bounds.
+
+On the continuous panel, all 50 paired timeouts had a smaller (45)
+or identical (5) largest residual. Peak memory fell from 495.1 to
+424.9 MB. Against `e0a0a96` on the [eight memory controls](results/repair/second/cone-memory.tsv)
+the maximum fell from 613.4 to 417.0 MB. The median total on the full
+panel fell from 7.116 to 6.581 s. One chain, `chainsing-50000-3`,
+took 25.77 ms instead of 22.45 ms at the same seven iterations.
+
+All 235 mixed-integer cone points per build were feasible. The number
+of numerical closures rose from 185 to 225, with 80 reference misses
+after the change. The two remaining power schedules reached the node
+limit in all five rounds. Median round time fell from 11.170 to 7.112 s.
+Across the four input orders every one of the 200 power-schedule pairs
+had a cheaper point, a stronger bound and a smaller gap.
