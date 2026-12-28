@@ -182,8 +182,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   and timeouts in the denominator. A lead requires matched measurements
   on every metric, including comparisons under row and column permutations.
   On [12 frozen inputs](benchmarks/orion.md#local-check-on-the-frozen-inputs)
-  two local builds tied at 20/60 accepted in each of three layouts.
-  Bound comparisons favored the starting build ten to one. The
+  two local builds tied at 20/60 accepted in each layout. The earlier
+  comparison lost ten individual bounds and gained one. At [matched
+  node limits](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds)
+  the two affected models kept all 12 median costs. Seven median bounds
+  improved and five tied. Three individual bounds weakened. The
   same-host Orion comparison is still open.
 - [ ] **Improve short integer searches.** Limiting the impact of tiny
   fractional steps improved all five [100,000-node gaps](benchmarks/orion.md#branch-selection-experiment).
@@ -208,62 +211,47 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   | [Timetables](benchmarks/hillclimb.md#periodic-timetables) | First points on 30 fresh pairs arrived in 6.42 ms at the median, down from 37.50 ms. | Seed 829 took 72.4 ms, up from 42.9 ms. |
   | [Equipment renewal](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives) | The first node proved all 1,440 costs across 96 fresh models, up from 20. | Five comparable points arrived later on public inputs. |
   | [Fixed-charge shipping](benchmarks/regressions.md#choosing-lanes-for-fixed-charge-shipments) | First-node optimal costs rose from 288 to 540 of 648. | Only 18 were proved. First-node time rose 3.02% at the paired median. |
-- [ ] **Improve incumbent quality and bounds.** On [72 compact models](benchmarks/choices.md#four-solvers-on-72-compact-models),
-  Gurobi won 31 paired objective comparisons to jkopt's six and 35 bound
-  comparisons to 11. HiGHS and SCIP each won 27 bound comparisons.
-  Separate root relaxation quality from progress during search. Count
-  failed solves and timeouts. The [60-model replay](benchmarks/holdout.md)
-  now measures regressions because those models guided development.
-  The newer [72-model audit](benchmarks/solver-audit.md#mixed-integer-results)
-  accepted 25 results with 60 finite gaps. Twelve gaps improved and
-  fourteen worsened relative to the release. On the mixed panel, the
-  first node left 22 total objective excess and 75.57 total bound
-  shortfall. All 16 closed within 2,500 nodes. The [extended trial](benchmarks/hillclimb.md#integral-overtime-costs)
-  cut the shortfall across 48 cases from 136.59 to 118.64 and
-  total nodes from 877 to 618. [Periodic cuts and joint shifts](benchmarks/hillclimb.md#public-schedules-and-transfer)
-  reduced the mean of six fresh median gaps from 54.69% to 18.25%.
-  All 30 pairs have stronger bounds. All 60 calls still timed out.
-  Test the remaining families separately.
-  On `neos-3754480-nidda`, the [exact integral optimum](benchmarks/hillclimb.md#the-integral-optimum-of-neos-3754480-nidda)
-  exceeds the published objective by 1.984375. The archived point
-  has two fractional switches. Preserve the published score and
-  report the integer proof separately.
-  [Shared-product bounds](benchmarks/hillclimb.md#solving-shared-products-before-the-first-lp)
-  reached that integer optimum on 25/25 runs, up from zero. The
-  unchanged catalog check rejects all 25. On 119 new inputs with
-  three orders and five rounds, first-node closures rose from
-  315 to 1,785. One-node costs rose on two small families.
-  [Proportional assignments](benchmarks/hillclimb.md#assigning-jobs-to-proportional-loads)
-  closed `mad` in 25/25 runs, up from zero. The first point took
-  longer. On 96 new cases across three orders and five rounds,
-  one-node proofs rose from 90 to 1,440.
-  [Cumulative production](benchmarks/hillclimb.md#inventory-proofs-before-branching)
-  closed `supportcase20` in every one of 25 trials, up from zero.
-  The independent interval bound matches its 45,592 cost. On 96
-  fresh inventory cases, one-node proofs rose from 375 to 1,440.
-  The narrow controls gained no proofs and took 4.8 µs longer
-  at the median.
-  [One moving minimum for all CPU widths](benchmarks/regressions.md#one-inventory-update-for-all-cpu-widths)
-  cut the narrow median from 18.00 to 15.13 µs in a new comparison.
-  Both builds solved all 2,880 calls exactly before branching.
-  In [five paired rounds on all 72](benchmarks/hillclimb.md#all-72-compact-integer-models)
-  strict acceptances rose from 26 to 30 in every round. No accepted
-  case was lost. Median gap on 300 comparable pairs fell from 1.83%
-  to 1.26%. Eleven median final bounds weakened despite no median
-  root loss. The median objective rose from 28 to 41 on `markshare2`.
-  At [matched node limits](benchmarks/hillclimb.md#equal-node-counts-on-the-36-shared-timeouts)
-  on the 36 shared timeouts, three median bounds weakened and five
-  improved. Median paired total time rose 2.78%.
-  [Two neighborhood changes](benchmarks/regressions.md#recovering-the-two-higher-costs)
-  cut `markshare2` from 41 to 25 and restored `mas74` to 11,801.19
-  at equal caps. The bound on reversed `mas76` weakened by up to
-  0.29. Test both costs and bounds at shorter deadlines and on new
-  orderings.
-  [Ordered assignment presolve](benchmarks/regressions.md#ordered-assignments)
-  closed `neos-5140963-mincio` at 14,393 on all 30 calls after its
-  one-second cost had risen to 14,412. On 40 generated cases,
-  one-node closures rose from 330 to 600 of 600. Controls allowing
-  a cheaper separate cycle held at 195/300.
+- [ ] **Improve incumbent quality and bounds.** Compare first feasible
+  points, final costs and bounds at the same deadline and at the same
+  node count. Keep the [72-model panel](benchmarks/choices.md#four-solvers-on-72-compact-models)
+  as a regression suite. In the original study Gurobi won 31 paired
+  cost comparisons to six and 35 bound comparisons to 11. The
+  [earlier holdout](benchmarks/holdout.md) also informed development.
+  Test new inputs and permutations before generalizing.
+
+  The [December 26 comparison](benchmarks/hillclimb.md#all-72-compact-integer-models)
+  gained four strict passes per round, but eleven median bounds
+  weakened and the median cost on `markshare2` rose from 28 to 41.
+  At [equal node limits](benchmarks/regressions.md#recovering-the-two-higher-costs),
+  two neighborhood changes cut that cost to 25 and restored `mas74`
+  to 11,801.19. Reversing both axes on `mas76` weakened its bound by
+  up to 0.29. The [ordered assignment check](benchmarks/regressions.md#ordered-assignments)
+  closed `neos-5140963-mincio` at 14,393 on all 30 calls.
+
+  [Cyclic inventory pricing](benchmarks/regressions.md#cyclic-inventories-with-shared-suppliers)
+  closed `neos-3627168-kasai` in 50/50 calls. [Adjacent demand bounds](benchmarks/regressions.md#covering-demand-over-several-periods)
+  cut the one-second median gap on `neos-4954672-berkel` from 51.83%
+  to 33.56% across five orders. All 25 timed calls expired. At 772
+  nodes every cost fell, but paired time rose 19.27%. Compared with
+  route pricing alone, 15 of those costs rose. Compare against both builds.
+
+  [Signed network bounds](benchmarks/regressions.md#reversed-balances-and-the-last-allowed-node)
+  strengthened 1,278 of 1,512 first-node bounds on the delivery samples.
+  At 16 nodes four more proofs raised the count to 1,433. All 1,512
+  closed by 500 nodes. Target the 79 remaining gaps at 16 nodes.
+
+  | Unfinished work | Evidence to preserve |
+  | --- | --- |
+  | Tighten first-node bounds on mixed models | [48 enumerated inputs](benchmarks/hillclimb.md#integral-overtime-costs) have 16 proofs at the first node and 48 by 2,500 nodes. |
+  | Close gaps on periodic schedules | [All 30 new pairs](benchmarks/hillclimb.md#public-schedules-and-transfer) gained stronger bounds. All 60 calls still timed out. |
+  | Recover earlier feasible points | [Proportional assignments](benchmarks/hillclimb.md#assigning-jobs-to-proportional-loads) proved `mad` in 25/25 trials but the first point took longer. |
+  | Retain exact production costs | [Inventory checks](benchmarks/regressions.md#one-inventory-update-for-all-cpu-widths) proved all 2,880 costs per build before branching. Narrow cases fell from 18.00 to 15.13 µs. |
+
+  On `neos-3754480-nidda`, the [integer optimum](benchmarks/hillclimb.md#the-integral-optimum-of-neos-3754480-nidda)
+  exceeds the published objective by 1.984375. The archived point has
+  two fractional switches. [Shared-product bounds](benchmarks/hillclimb.md#solving-shared-products-before-the-first-lp)
+  reached that integer optimum in all 25 calls. Keep all 25 catalog
+  rejections separate from the proof.
 - [x] **Resolve the `supportcase26` audit discrepancy.** The
   [archived solution replay](benchmarks/milp-23.md#why-the-official-audit-fails)
   found a fractional switch. Rounding it leaves row `c477` short by
