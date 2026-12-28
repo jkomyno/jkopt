@@ -176,12 +176,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   and timeouts in the denominator. A lead requires matched measurements
   on every metric, including comparisons under row and column permutations.
   On [12 frozen inputs](benchmarks/orion.md#local-check-on-the-frozen-inputs)
-  two local builds tied at 20/60 accepted in each layout. The earlier
-  comparison lost ten individual bounds and gained one. At [matched
-  node limits](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds)
-  the two affected models kept all 12 median costs. Seven median bounds
-  improved and five tied. Three individual bounds weakened. The
-  same-host Orion comparison is still open.
+  the first two local builds tied at 20/60 passes per order. The
+  [matched limits](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds)
+  retained all 12 median costs, with seven stronger median bounds and
+  five ties. Three individual bounds weakened. The [freight case](benchmarks/orion.md#variable-freight-rates-on-the-shuffled-network)
+  now informs development. Freeze new cases for a same-host comparison.
 - [ ] **Improve short integer searches.** Limiting the impact of tiny
   fractional steps improved all five [100,000-node gaps](benchmarks/orion.md#branch-selection-experiment).
   Two gaps increased at 10,000 nodes and three bounds weakened at
@@ -205,6 +204,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   | [Timetables](benchmarks/hillclimb.md#periodic-timetables) | First points on 30 fresh pairs arrived in 6.42 ms at the median, down from 37.50 ms. | Seed 829 took 72.4 ms, up from 42.9 ms. |
   | [Equipment renewal](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives) | The first node proved all 1,440 costs across 96 fresh models, up from 20. | Five comparable points arrived later on public inputs. |
   | [Fixed-charge shipping](benchmarks/regressions.md#choosing-lanes-for-fixed-charge-shipments) | First-node optimal costs rose from 288 to 540 of 648. | Only 18 were proved. First-node time rose 3.02% at the paired median. |
+  | [Peak loads](benchmarks/peak-loads.md#skipping-plans-with-an-unavoidable-peak) | Pruning closed 1,692/1,692 first-node trials, up from 1,253. The 20-job `bppc4-08` closed at 53. | Test larger schedules where the scan exhausts its 16,384 branches. |
+  | [Freight with fixed and per-unit charges](benchmarks/freight.md#independent-checks-on-small-networks) | First-node proofs rose from 204 to 825 of 864. All 864 closed by 500 nodes. | Tight capacities still left 39 gaps at one node. The forest calculation covers at most 16 sites. |
+
 - [ ] **Improve incumbent quality and bounds.** Compare first feasible
   points, final costs and bounds at the same deadline and at the same
   node count. Keep the [72-model panel](benchmarks/choices.md#four-solvers-on-72-compact-models)
