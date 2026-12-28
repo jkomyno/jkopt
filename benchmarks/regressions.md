@@ -1796,3 +1796,61 @@ mise exec -- uv run scripts/check_packing_prices.py "$before" "$after" \
   --suite slacks --seed 872019 --count 48 --orders original reverse 561794 \
   --nodes 1 --rounds 3 > unused-capacity.tsv
 ```
+
+## Derivatives of linked cone coordinates
+
+The second full replay showed a timing loss on `chainsing-50000-3`
+despite the same seven Newton steps. Each cone coordinate has just
+one defining equality outside its cone. In `ee30e12`, the forward
+and reverse passes omit that coordinate when reading the remaining
+terms. Gradient, curvature and bound arrays now end at the last
+independent variable or loss value. Primal and dual outputs still
+cover the entire original problem.
+
+In [five paired rounds on nine chains](results/repair/chain-times.tsv),
+the median time fell on all nine models against each reference. Each
+pair used the same number of iterations and had identical independently
+checked residuals, objectives and reference errors. All 180 calls passed
+at 1e-6 in 0.5 seconds on one CPU thread in binary64.
+
+| Median setup and solve time | `1c9a633` → `ee30e12` | `662ad52` → `ee30e12` |
+| --- | ---: | ---: |
+| `chainsing-50000-1` | 37.13 → 34.29 ms | 35.73 → 33.93 ms |
+| `chainsing-50000-2` | 29.32 → 27.14 ms | 28.57 → 27.74 ms |
+| `chainsing-50000-3` | 21.66 → 19.10 ms | 25.81 → 19.54 ms |
+| All nine per round | 107.04 → 97.68 ms | 107.99 → 98.99 ms |
+
+The median paired changes in total time were −8.59% and −8.88%.
+Two individual calls were slower against the first reference and
+five against the second. Peak process memory fell from 294.9 to
+225.9 MB against the original build. Earlier changes already account
+for most of that saving. Against `662ad52` median peak memory rose
+1.38% on `chainsing-50000-2` and fell 2.88% on `chainsing-50000-3`.
+
+The [full export checks](results/repair/chain-exports.tsv) use
+`afbd969` (`chainbefore`) and `ee30e12` (`chainafter`). SHA-256 covers
+every coordinate after the leading time line. At a fixed cap of
+128 iterations, all 18 pairs matched byte for byte. The nine binary64
+pairs finished in seven iterations each. All nine binary32 pairs
+hit the cap. The single-threaded automatic Newton path requires
+binary64. Binary32 uses PDHG.
+
+In the single half-second export, every binary64 pair matched and
+eight binary32 pairs matched. The remaining binary32 pair stopped at
+different iterations on `chainsing-50000-1`. In [five more paired
+rounds](results/repair/chain-f32.tsv) only `chainsing-1000-1` passed,
+five times on each build. Both builds timed out on the other 40
+calls. The worst residual improved in eight of those pairs, held in
+25 and worsened in seven. On `chainsing-50000-1` the median rose
+from 0.00431 to 0.01586. A run reaching 57 steps instead of 56 can
+account for that difference. These trials also ran past the nominal
+time limit, by up to 427 ms including setup.
+
+Repeat the [continuous cone comparison](hillclimb.md#final-half-second-cone-comparison)
+with `--only` followed by the nine `chainsing` names in the table
+file, then with `--precision f32`. To repeat the fixed-work checks,
+set `settings.iteration_limit = 128` after constructing the default
+settings in a local copy of `benchmarks/harnesses/cblib.rs`. Use
+`--method auto --device cpu --tolerance 1e-6 --time-limit 15` and
+`--point` for the export. For the timed exports use the unmodified
+harness with `--time-limit 0.5`.
