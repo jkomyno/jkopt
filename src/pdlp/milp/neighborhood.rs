@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 
 mod project;
 
+pub(super) use project::small::solve as small_choices;
+
 /// LP calls in one pass of the regular and the sibling search together.
 pub(super) const CALLS: u32 = 32;
 const PUMP_LPS: usize = 24;

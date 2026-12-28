@@ -1,0 +1,232 @@
+//! Enumerate independent groups of alternative starts. Keep projected
+//! upper bounds and delay prices, then check the resulting lower bound
+//! against a feasible plan in the original model.
+
+use super::super::{Incumbent, candidate, quota_groups};
+use super::{Pricing, Problem, components, project, single_choices, update};
+
+// With unit pivots a substituted coefficient sums at most 20,000
+// products of integers bounded by 2^16. Even with the original side
+// the sum stays below 2^47, so every operation is exact in binary64.
+pub(super) const MAX: f64 = 65_536.;
+
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let sign = p.sense().sign();
+    let small = |v: f64| v.abs() <= MAX && v.fract() == 0.;
+    if ids.len() < 4
+        || ids.len() >= p.num_vars()
+        || p.num_vars() > 20_000
+        || p.num_rows() > 4096
+        || p.constraints().nnz() > 1_000_000
+        || !small(p.offset())
+        || stop()
+        || ids.iter().any(|&j| p.objective()[j] != 0.)
+        || p.objective()
+            .iter()
+            .enumerate()
+            .any(|(j, &c)| c != 0. && (sign * c != 1. || p.var_bounds().lower()[j] != 0.))
+        || !p.objective().iter().any(|&c| c != 0.)
+    {
+        return None;
+    }
+    let groups = quota_groups(p, ids)?;
+    if !single_choices(&groups, ids) || p.constraints().values().iter().any(|&a| !small(a)) {
+        return None;
+    }
+    for bounds in [p.row_bounds(), p.var_bounds()] {
+        if bounds
+            .lower()
+            .iter()
+            .chain(bounds.upper())
+            .any(|&v| v.is_finite() && !small(v))
+        {
+            return None;
+        }
+    }
+    let (mut rows, columns) = project(p, ids, true, &stop)?;
+    let prices = Pricing::read(p, &groups, &columns, &rows, &stop)?;
+    let parts = components(&groups, &columns, rows.len());
+    let mut budget = 1usize << 24;
+    let mut x = vec![0_f64; p.num_vars()];
+    let mut loads = vec![0.; rows.len()];
+    let mut touched = Vec::new();
+    let mut current = Vec::new();
+    let mut chosen = Vec::new();
+    let mut optimum = 0.;
+
+    // Disjoint components add their minimum costs, or share the
+    // maximum of their minimum peaks. Early exit abandons the proof.
+    for part in parts {
+        let cases = part
+            .iter()
+            .try_fold(1usize, |n, &k| n.checked_mul(groups[k].1.len()))?;
+        if cases > 16_384 || stop() {
+            return None;
+        }
+        budget = budget.checked_sub(cases)?;
+        let mut best = f64::INFINITY;
+
+        'plans: for mut plan in 0..cases {
+            if plan.is_multiple_of(256) && stop() {
+                return None;
+            }
+            for i in touched.drain(..) {
+                loads[i] = 0.;
+            }
+            current.clear();
+            let mut cost: f64 = 0.;
+            for &k in &part {
+                let choices = &groups[k].1;
+                let j = choices[plan % choices.len()];
+                plan /= choices.len();
+                cost = if prices.peak {
+                    cost.max(prices.cost[j])
+                } else {
+                    cost + prices.cost[j]
+                };
+                if cost >= best {
+                    continue 'plans;
+                }
+
+                let (rs, vs) = columns.row(j);
+                budget = budget.checked_sub(rs.len() + 1)?;
+                for (&i, &a) in rs.iter().zip(vs) {
+                    let i = i as usize;
+                    // Every projected coefficient is nonnegative. More
+                    // choices cannot undo an overload in this plan.
+                    if loads[i] == 0. {
+                        touched.push(i);
+                    }
+                    loads[i] += a;
+                    if loads[i] > rows[i].hi {
+                        continue 'plans;
+                    }
+                }
+                current.push(j);
+            }
+            best = cost;
+            chosen.clone_from(&current);
+            if best == 0. {
+                break;
+            }
+        }
+        if !best.is_finite() {
+            return None;
+        }
+        optimum = if prices.peak {
+            f64::max(optimum, best)
+        } else {
+            optimum + best
+        };
+        for (&k, &j) in part.iter().zip(&chosen) {
+            x[j] = 1.;
+            update(&columns, &mut rows, j, 1.);
+            let (y, _) = rows[prices.starts[k]].price?;
+            x[y] = x[y].max(prices.cost[j]);
+        }
+    }
+
+    for row in rows {
+        x[row.variable] = row.offset + row.value;
+    }
+    if stop() || x.iter().any(|&v| !small(v)) {
+        return None;
+    }
+    let point = candidate(p, x, ids, 0.)?;
+    (sign * (point.objective - p.offset()) == optimum && !stop()).then_some(point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    fn shifts(jobs: usize, maximize: bool, peak: bool, forbid: bool, start: f64) -> Problem {
+        // Each pair shares one early slot. The possible postponements
+        // cost two and three. Jobs in other pairs never overlap.
+        let n = jobs * 4 + jobs / 2;
+        let m = jobs * 3 + jobs / 2 + 1;
+        let mut a = Vec::new();
+        let mut lo = vec![0.; m];
+        let mut hi = vec![0.; m];
+        let mut upper = vec![5.; n];
+        let mut cost = vec![0.; n];
+
+        for k in 0..jobs {
+            let j = 2 * k;
+            let s = jobs * 2 + k;
+            let y = jobs * 3 + if peak { 0 } else { k };
+            let t = 3 * k;
+            let r = jobs * 3 + k / 2;
+            upper[j] = 1.;
+            upper[j + 1] = 1.;
+            cost[y] = if maximize { -1. } else { 1. };
+            lo[t] = 1.;
+            hi[t] = 1.;
+            lo[t + 2] = -1.;
+            hi[t + 2] = f64::INFINITY;
+            a.extend([
+                (t, j, 1.),
+                (t, j + 1, 1.),
+                (t + 1, s, 1.),
+                (t + 1, j, -1.),
+                (t + 1, j + 1, -start - (k % 2) as f64),
+                (t + 2, y, 1.),
+                (t + 2, s, -1.),
+                (r, j, 1.),
+            ]);
+            if k % 2 == 0 {
+                let slot = jobs * 4 + k / 2;
+                a.push((r, slot, -1.));
+                upper[slot] = 1.;
+            }
+        }
+        // An omitted inequality can exclude the cheapest plan.
+        a.push((m - 1, 1, 1.));
+        hi[m - 1] = if forbid { 0. } else { 1. };
+        let build = if maximize {
+            Problem::maximize
+        } else {
+            Problem::minimize
+        };
+        build(
+            cost,
+            Csr::from_triplets(m, n, a).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; n], upper).unwrap(),
+        )
+        .unwrap()
+        .with_offset(9.)
+        .unwrap()
+    }
+
+    #[test]
+    fn separate_shifts_share_a_peak_or_add_private_delays() {
+        let ids = (0..80).collect::<Vec<_>>();
+        for maximize in [false, true] {
+            for peak in [false, true] {
+                let p = shifts(40, maximize, peak, false, 3.);
+                let point = solve(&p, &ids, || false).unwrap();
+                let delay = if peak { 2. } else { 40. };
+                assert_eq!(point.objective, 9. + p.sense().sign() * delay);
+                assert_eq!(point.violation, 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn abandon_partial_or_unattainable_bounds() {
+        let ids = [0, 1, 2, 3];
+        let p = shifts(2, false, false, false, 3.);
+        assert!(solve(&p, &ids, || true).is_none());
+        assert!(solve(&p, &ids[..3], || false).is_none());
+        for v in [2.5, MAX + 1., -2.] {
+            assert!(solve(&shifts(2, false, false, false, v), &ids, || false).is_none());
+        }
+        assert!(solve(&shifts(2, false, false, true, 3.), &ids, || false).is_none());
+    }
+}

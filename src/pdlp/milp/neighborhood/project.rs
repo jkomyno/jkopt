@@ -3,7 +3,11 @@
 
 use super::{Csr, Problem};
 
+pub(super) mod small;
+
 struct Row {
+    variable: usize,
+    offset: f64,
     lo: f64,
     hi: f64,
     value: f64,
@@ -20,7 +24,12 @@ impl Row {
 // A resolved column is either a switch or one row of an affine map.
 // Append each new expression in row order. One transpose at the end
 // gives the swap loop a contiguous slice for each switch.
-fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Row>, Csr<f64>)> {
+fn project(
+    p: &Problem,
+    ids: &[usize],
+    exact: bool,
+    stop: &impl Fn() -> bool,
+) -> Option<(Vec<Row>, Csr<f64>)> {
     let n = p.num_vars();
     const SWITCH: usize = usize::MAX;
     let mut forms = vec![None; n];
@@ -30,8 +39,7 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
     }
 
     let b = p.row_bounds();
-    let mut rows = Vec::new();
-    let mut offsets = Vec::new();
+    let mut rows = Vec::<Row>::new();
     let mut ptr = vec![0u32];
     let mut indices = Vec::<u32>::new();
     let mut values = Vec::<f64>::new();
@@ -63,6 +71,9 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
                 continue;
             }
 
+            if exact && pivot.abs() != 1. {
+                return None;
+            }
             let j = col as usize;
             let mut offset = b.lower()[i];
 
@@ -75,7 +86,7 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
                 if r == SWITCH {
                     scratch[k as usize] -= a;
                 } else {
-                    offset -= a * offsets[r];
+                    offset -= a * rows[r].offset;
                     let range = ptr[r] as usize..ptr[r + 1] as usize;
                     budget = budget.checked_sub(range.len())?;
 
@@ -86,7 +97,7 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
             }
             offset /= pivot;
 
-            if !offset.is_finite() {
+            if !offset.is_finite() || (exact && offset.abs() > small::MAX) {
                 return None;
             }
 
@@ -95,6 +106,9 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
             for (k, entry) in scratch.iter_mut().enumerate() {
                 let v = std::mem::take(entry) / pivot;
 
+                if exact && !(0. ..=small::MAX).contains(&v) {
+                    return None;
+                }
                 if v != 0. {
                     indices.push(k as u32);
                     values.push(v);
@@ -105,8 +119,9 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
             }
             ptr.push(values.len() as u32);
             forms[j] = Some(rows.len());
-            offsets.push(offset);
             rows.push(Row {
+                variable: j,
+                offset,
                 lo: p.var_bounds().lower()[j] - offset,
                 hi: p.var_bounds().upper()[j] - offset,
                 value: 0.,
@@ -141,7 +156,7 @@ fn project(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<
                 && let Some(r) = forms[start as usize]
                 && r != SWITCH
             {
-                rows[r].price = Some((y, offsets[r] + p.row_bounds().lower()[i]));
+                rows[r].price = Some((y, rows[r].offset + p.row_bounds().lower()[i]));
             }
         }
     }
@@ -159,6 +174,28 @@ fn update(columns: &Csr<f64>, rows: &mut [Row], j: usize, sign: f64) {
     }
 }
 
+// Partition job indices without constructing the dense graph of
+// pairwise interactions in a busy time slot.
+fn components(groups: &[(usize, Vec<usize>)], columns: &Csr<f64>, m: usize) -> Vec<Vec<usize>> {
+    let mut links = super::super::integral::Signs::new(groups.len());
+    let mut owner = vec![None; m];
+    for (k, (_, ids)) in groups.iter().enumerate() {
+        for &j in ids {
+            for &i in columns.row(j).0 {
+                if let Some(other) = owner[i as usize].replace(k) {
+                    links.join(k, other, false);
+                }
+            }
+        }
+    }
+    let mut parts = vec![Vec::new(); groups.len()];
+    for k in 0..groups.len() {
+        parts[links.root(k).0].push(k);
+    }
+    parts.retain(|p| !p.is_empty());
+    parts
+}
+
 pub(super) struct Assignment {
     columns: Csr<f64>,
     rows: Vec<Row>,
@@ -171,22 +208,11 @@ impl Assignment {
     // A chain of exchanges can only involve jobs connected through
     // projected rows. Count all but the last choice in each group.
     pub(super) fn linked_alternatives(&self, groups: &[(usize, Vec<usize>)]) -> u64 {
-        let mut links = super::super::integral::Signs::new(groups.len());
-        let mut owner = vec![None; self.rows.len()];
-        for (k, (_, ids)) in groups.iter().enumerate() {
-            for &j in ids {
-                for &i in self.columns.row(j).0 {
-                    if let Some(other) = owner[i as usize].replace(k) {
-                        links.join(k, other, false);
-                    }
-                }
-            }
-        }
-        let mut sizes = vec![0; groups.len()];
-        for (k, (_, ids)) in groups.iter().enumerate() {
-            sizes[links.root(k).0] += (ids.len() - 1) as u64;
-        }
-        sizes.into_iter().max().unwrap_or(0)
+        components(groups, &self.columns, self.rows.len())
+            .iter()
+            .map(|part| part.iter().map(|&k| (groups[k].1.len() - 1) as u64).sum())
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn point(&self) -> Vec<f64> {
@@ -488,6 +514,10 @@ impl Pricing {
     }
 }
 
+fn single_choices(groups: &[(usize, Vec<usize>)], ids: &[usize]) -> bool {
+    groups.iter().all(|g| g.0 == 1) && groups.iter().map(|g| g.1.len()).sum::<usize>() == ids.len()
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -495,12 +525,10 @@ pub(super) fn trial(
     priced_only: bool,
     stop: impl Fn() -> bool,
 ) -> Option<Assignment> {
-    if groups.iter().any(|g| g.0 != 1)
-        || groups.iter().map(|g| g.1.len()).sum::<usize>() != ids.len()
-    {
+    if !single_choices(groups, ids) {
         return None;
     }
-    let (mut rows, columns) = project(p, ids, &stop)?;
+    let (mut rows, columns) = project(p, ids, false, &stop)?;
     let mut prices = Pricing::read(p, groups, &columns, &rows, &stop);
     let mut passes = 1;
     if priced_only {
@@ -728,6 +756,8 @@ mod tests {
         Assignment {
             columns: Csr::from_triplets(4, 1, [(0, 0, sign), (3, 0, sign)]).unwrap(),
             rows: vec![Row {
+                variable: 0,
+                offset: 0.,
                 lo: sign.min(0.),
                 hi: sign.max(0.),
                 value: sign,
@@ -745,6 +775,8 @@ mod tests {
             .into_iter()
             .enumerate()
             .map(|(i, offset)| Row {
+                variable: 0,
+                offset: 0.,
                 lo: 0.,
                 hi: 20.,
                 value: 0.,
@@ -774,6 +806,8 @@ mod tests {
         let mut jobs = two_jobs(1., 1.);
         let groups = [(1, vec![0, 1]), (1, vec![2, 3]), (1, vec![4, 5, 6])];
         jobs.rows.push(Row {
+            variable: 0,
+            offset: 0.,
             lo: 0.,
             hi: 1.,
             value: 0.,

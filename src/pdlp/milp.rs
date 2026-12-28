@@ -1408,6 +1408,9 @@ fn search(
                 .or_else(|| graceful::solve(problem, integer_columns, expired))
                 .or_else(|| precedence::solve(problem, integer_columns, expired))
                 .or_else(|| ordered::solve(problem, integer_columns, expired))
+                .or_else(|| {
+                    neighborhood::small_choices(problem, integer_columns, || fraction_expired(4))
+                })
                 .or_else(|| margins::solve(problem, integer_columns, expired))
                 .or_else(|| width::solve(problem, integer_columns, expired))
                 .or_else(|| threshold::solve(problem, integer_columns, expired))
