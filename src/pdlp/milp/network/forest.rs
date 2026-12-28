@@ -89,6 +89,20 @@ impl Network {
             }
         }
 
+        // A subset exchanges its entire imbalance with one parent.
+        // Without transshipment that parent only sends or only receives,
+        // so its own supply or demand must cover the exchange.
+        let transit = self
+            .incoming
+            .iter()
+            .zip(&self.outgoing)
+            .any(|(ins, outs)| !ins.is_empty() && !outs.is_empty());
+        let exchange = if transit {
+            i64::MIN..=i64::MAX
+        } else {
+            -*self.balance.iter().max()?..=-*self.balance.iter().min()?
+        };
+
         let mut table = vec![[INF; SITES]; count];
         table[0].fill(0);
         let mut net = vec![0; count];
@@ -99,6 +113,10 @@ impl Network {
             }
 
             net[set] = net[set & (set - 1)] + self.balance[set.trailing_zeros() as usize];
+            if !exchange.contains(&net[set]) {
+                continue;
+            }
+
             let mut row = [INF; SITES];
 
             for v in bits(((1 << n) - 1) ^ set) {

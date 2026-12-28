@@ -854,6 +854,18 @@ mod tests {
     }
 
     #[test]
+    fn a_transfer_can_exceed_every_individual_supply_and_demand() {
+        let edges = [(0, 2, 1), (1, 2, 1), (2, 3, 1), (3, 4, 1), (3, 5, 1)];
+        let (mut p, ids) = instance(&edges, &[-3, -3, 0, 0, 3, 3], 6.);
+        p.set_objective(vec![1.; 10]).unwrap();
+        let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
+        assert_eq!(&point.x[..5], &[3., 3., 6., 3., 3.]);
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 16.);
+        assert_eq!(bound, Some(point.objective));
+    }
+
+    #[test]
     fn priced_relaxation_must_respect_the_original_gate() {
         let edges = [(0, 1, 2), (0, 1, 7)];
 
