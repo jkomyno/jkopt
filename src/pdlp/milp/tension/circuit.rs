@@ -346,7 +346,7 @@ pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
     settings: &crate::Settings,
-    start: std::time::Instant,
+    start: crate::pdlp::Instant,
     nodes: u64,
     result: &mut crate::pdlp::milp::MilpSolution,
 ) -> bool {
