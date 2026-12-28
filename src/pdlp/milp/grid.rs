@@ -2,7 +2,7 @@
 //! Each axis of length L with separation d takes floor(L/d)+1 cells,
 //! including the upper endpoint. Coordinates may be continuous.
 
-use super::{Problem, integral::Signs};
+use super::{Problem, integral::Signs, rounding::quotient};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Point = Vec<u32>;
@@ -83,20 +83,29 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         let (cols, a) = p.constraints().row(i);
         let (l, h) = (rows.lower()[i], rows.upper()[i]);
 
-        if let ([j], [1.]) = (cols, a) {
+        if let ([j], [scale]) = (cols, a)
+            && *scale != 0.
+        {
             let j = *j as usize;
-            lo[j] = lo[j].max(l);
-            hi[j] = hi[j].min(h);
+            let (l, h) = if *scale > 0. { (l, h) } else { (h, l) };
+            if l.is_finite() {
+                lo[j] = lo[j].max(quotient(l, *scale).0);
+            }
+            if h.is_finite() {
+                hi[j] = hi[j].min(quotient(h, *scale).1);
+            }
         } else if (2..=12).contains(&cols.len())
-            && h < cols.len() as f64
             && cols.iter().all(|&j| binary[j as usize])
-            && a.iter().all(|&v| v == 1.)
+            && a[0] != 0.
+            && a.iter().all(|&v| v == a[0])
         {
-            groups.push(cols);
-        } else if cols.len() == 3
-            && l > 0.
-            && let Some(d) = small(l)
-        {
+            // At least one switch must be zero even if the implied
+            // cardinality limit rounds up.
+            let side = if a[0] > 0. { h } else { l };
+            if side.is_finite() && quotient(side, a[0]).1 < cols.len() as f64 {
+                groups.push(cols);
+            }
+        } else if cols.len() == 3 && (l > 0. || h < 0.) {
             let mut from = None;
             let mut to = None;
             let mut gate = None;
@@ -104,14 +113,20 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
             for (&j, &v) in cols.iter().zip(a) {
                 if binary[j as usize] {
                     gate = Some(j as usize);
-                } else if v == 1. {
-                    to = Some(j);
-                } else if v == -1. {
-                    from = Some(j);
+                } else if v > 0. {
+                    to = Some((j, v));
+                } else if v < 0. {
+                    from = Some((j, -v));
                 }
             }
-            if let (Some(j), Some(x), Some(y)) = (gate, from, to) {
-                gates[j] = Some((x, y, d));
+            // Drop the switch when it is off. Only a common multiplier
+            // on the coordinates gives a lower bound on their distance.
+            if let (Some(j), Some((x, vx)), Some((y, vy))) = (gate, from, to)
+                && vx == vy
+                && let Some(d) = small(quotient(l.max(-h), vx).0)
+                && d > 0
+            {
+                gates[j] = Some(if l > 0. { (x, y, d) } else { (y, x, d) });
             }
         }
     }
@@ -217,14 +232,17 @@ mod tests {
 
     #[test]
     fn separated_points_include_the_upper_boundary_and_need_every_pair() {
-        for (n, missing, reverse) in [
+        for ((n, missing, reverse), rescale) in [
             (9, false, false),
             (10, false, false),
             (10, true, false),
             (9, false, true),
             (10, false, true),
             (10, true, true),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|case| [(case, false), (case, true)])
+        {
             // Interleave axes and reverse only the second coordinate order.
             let x = |i| if reverse { 2 * i } else { i };
             let y = |i| if reverse { 2 * (n - i) - 1 } else { n + i };
@@ -261,6 +279,27 @@ mod tests {
 
             let mut upper = vec![1.; point.len()];
             upper[..2 * n].fill(2.);
+            if rescale {
+                // The singleton bounds, cardinalities and distances may
+                // use different units and opposite inequality signs.
+                for (j, bound) in upper.iter_mut().take(2 * n).enumerate() {
+                    entries.push((lo.len(), j, 1.));
+                    lo.push(0.);
+                    hi.push(2.);
+                    *bound = 4.;
+                }
+                let scale = |i: usize| [3., -7., 0.5, -0.25, 1.][i % 5];
+                for (i, _, value) in &mut entries {
+                    *value *= scale(*i);
+                }
+                for (i, (l, h)) in lo.iter_mut().zip(&mut hi).enumerate() {
+                    *l *= scale(i);
+                    *h *= scale(i);
+                    if scale(i) < 0. {
+                        std::mem::swap(l, h);
+                    }
+                }
+            }
             let p = Problem::minimize(
                 vec![0.; point.len()],
                 Csr::from_triplets(lo.len(), point.len(), entries).unwrap(),
