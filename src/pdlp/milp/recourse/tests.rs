@@ -4,6 +4,10 @@ use crate::{Csr, MilpStatus, Settings, solve_milp};
 const IDS: &[usize] = &[6, 7, 8, 9, 10, 11];
 
 fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
+    fixture(limit, sign, exclusive, false)
+}
+
+fn fixture(limit: f64, sign: f64, exclusive: bool, shared: bool) -> Problem {
     // Primary routes 0/1 carry six units. Two other units use routes
     // 2/3. The four flows share a tariff with a response to route 0.
     let inf = f64::INFINITY;
@@ -25,7 +29,11 @@ fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
     row(2., 2., &[(2, 1.), (3, 1.)]);
     row(0., 0., &[(0, -1.), (4, 1.), (5, 1.)]);
     row(1., if exclusive { 1. } else { 2. }, &[(10, 1.), (11, 1.)]);
-    row(-inf, 2. * limit, &[(0, 2.)]);
+    if shared {
+        row(-inf, 2. * limit + 2., &[(0, 2.), (2, 1.)]);
+    } else {
+        row(-inf, 2. * limit, &[(0, 2.)]);
+    }
     for (s, k) in [(0.125, 0.), (0.5, -1.), (1., -4.)] {
         row(k, inf, &[(0, -s), (2, -s), (4, -s), (12, 1.)]);
     }
@@ -137,4 +145,33 @@ fn keep_a_checked_point_when_the_proof_is_interrupted() {
     assert_eq!(point.objective, optimum(2.5));
     assert_eq!(bound, (prices.lower as f64 / Q).next_down());
     assert!(bound < point.objective - 1.);
+}
+
+#[test]
+fn shared_capacity_slack_can_disappear_when_a_later_demand_is_assigned() {
+    use super::support::{Plan, Split};
+    let p = fixture(2.5, 1., true, true);
+    let model = Model::read(&p, IDS).unwrap();
+    // Give the shared row a nonzero price. At x0=2.5 the unused
+    // capacity of two units is entirely taken by the second demand.
+    let mut dual = vec![0.; model.projection(&p).unwrap().num_vars()];
+    *dual.last_mut().unwrap() = 1.5;
+    let prices = model.prices(&p, &dual).unwrap();
+    assert!(prices.capacity[0].is_some());
+    let mut plan = Plan::default();
+    plan.anchor[0] = 0;
+    plan.anchor[1] = 2;
+    plan.shifts[0] = Split { group: 0, route: 1 };
+    plan.len = 1;
+    plan.excess = prices.excess[0] + prices.fee[1];
+    let mut work = boxes::Workspace::default();
+    for full in [false, true] {
+        work.prepare(&model, &prices, &plan, full).unwrap();
+        let lower = prices.lower + work.point(&prices.kinks, 7 * boxes::SCALE / 2, i64::MAX / 4);
+        assert!(
+            lower as f64 / Q <= optimum(2.5),
+            "full={full}: {}",
+            lower as f64 / Q
+        );
+    }
 }

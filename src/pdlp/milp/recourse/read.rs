@@ -236,7 +236,9 @@ impl Model {
                     owners[j] = owners[j].max(k);
                     faces[j].push((i, -s));
                 }
-            } else if let Some(cap) = capacity(b) {
+            } else if rows.lower()[i] != rows.upper()[i]
+                && let Some(cap) = capacity(b)
+            {
                 let mut load = vec![0; n + 1];
                 for (j, v) in entries(p, i) {
                     load[j] = capacity(v * s)?;

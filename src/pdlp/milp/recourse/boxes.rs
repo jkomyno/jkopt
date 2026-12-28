@@ -113,8 +113,17 @@ impl Workspace {
             model.feeding
         };
         let form = |a: &[i64]| Form::new(model, plan, end, a);
-        for r in &model.responses {
+        for (r, price) in model.responses.iter().zip(&prices.capacity) {
             let volume = form(&r.takes);
+            // Restore only provably unused capacity. On a partial plan
+            // first allow the largest load of every unassigned demand.
+            let unused = price.as_ref().map(|p| {
+                Form {
+                    base: if full { p.ceiling } else { p.partial },
+                    ..Form::default()
+                }
+                .add(form(&p.load), -1)
+            });
             // Only the coefficient of the selected response changes
             // between branches. Form the primary part just once.
             self.common.clear();
@@ -142,7 +151,8 @@ impl Workspace {
                         self.limits.push(line);
                     }
                 }
-                let mut rate = Form::default().add(volume, prices.unit[j]);
+                let weight = prices.unit[j] - price.as_ref().map_or(0, |p| p.load[j]);
+                let mut rate = unused.unwrap_or_default().add(volume, weight);
                 for (line, &z) in charges.iter().zip(&r.charges) {
                     let kink = &prices.kinks[z];
                     let line = line.add(volume, kink.slope[j]);

@@ -3,7 +3,7 @@
 //! Reprice all routes independently with downward-rounded coefficients.
 
 use super::read::{entries, rhs};
-use super::{Bounds, Kink, Model, Prices, Problem, Q, rounding};
+use super::{Bounds, Kink, Model, Prices, Problem, Q, Resource, rounding};
 use crate::Csr;
 
 const BITS: u32 = 40;
@@ -86,6 +86,17 @@ impl Model {
                 }
             }
         }
+        for row in self.responses.iter().flat_map(|r| &r.limits) {
+            let t = cost.len();
+            cost.push(row.capacity as f64 / 256.);
+            upper.push(f64::INFINITY);
+            for (j, &v) in row.load.iter().enumerate() {
+                if v != 0 {
+                    matrix.push((index[j], t, -f64::from(v) / 256.));
+                }
+            }
+        }
+        let m = cost.len();
         let b = Bounds::new(
             vec![f64::NEG_INFINITY; rows.len()],
             rows.iter().map(|&j| base[j]).collect(),
@@ -188,6 +199,49 @@ impl Model {
                 higher,
             });
         }
+        // A nonnegative price on load <= capacity adds a nonpositive
+        // cost to every feasible assignment. Round the price to ticks
+        // per scaled unit, then apply it to both sides exactly.
+        let mut capacity = Vec::with_capacity(self.responses.len());
+        let mut index = self.charges.len() + self.demands.len() + self.responses.len() - 1;
+        for r in &self.responses {
+            let mut active: Option<Resource> = None;
+            for row in &r.limits {
+                let v = theta.get(index).copied().unwrap_or(0.);
+                index += 1;
+                if !v.is_finite() {
+                    return None;
+                }
+                let price = ticks(v.max(0.) / 256.)?;
+                if price == 0 {
+                    continue;
+                }
+                let peak = i128::from(*row.load.iter().max()?);
+                magnitude += price as i128 * (row.capacity as i128 + 2 * total * peak);
+                if magnitude > MAX {
+                    return None;
+                }
+                let sum = active.get_or_insert_with(|| Resource {
+                    ceiling: 0,
+                    partial: 0,
+                    load: vec![0; n + 1],
+                });
+                sum.ceiling += price * row.capacity;
+                lower -= price * row.capacity;
+                for (j, &a) in row.load.iter().enumerate() {
+                    let premium = price * i64::from(a);
+                    unit[j] += premium;
+                    sum.load[j] += premium;
+                }
+            }
+            if let Some(price) = &mut active {
+                price.partial = price.ceiling;
+                for d in &self.demands[self.feeding..] {
+                    price.partial -= d.amount * d.routes.iter().map(|&j| price.load[j]).max()?;
+                }
+            }
+            capacity.push(active);
+        }
         // Every induced unit pays at least the cheapest response rate.
         // Charge that minimum to the primaries that induce the flow.
         for r in &self.responses[1..] {
@@ -211,6 +265,7 @@ impl Model {
             }
         }
         Some(Prices {
+            capacity,
             lower,
             unit,
             fee,

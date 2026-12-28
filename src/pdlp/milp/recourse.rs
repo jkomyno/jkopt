@@ -60,7 +60,14 @@ struct Kink {
     higher: Vec<(i64, i64)>,
 }
 
+struct Resource {
+    ceiling: i64,
+    partial: i64,
+    load: Vec<i64>,
+}
+
 struct Prices {
+    capacity: Vec<Option<Resource>>,
     lower: i64,
     fee: Vec<i64>,
     unit: Vec<i64>,
