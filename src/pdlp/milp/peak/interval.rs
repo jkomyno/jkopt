@@ -30,6 +30,62 @@ fn read(group: &[usize], loads: &[(Vec<usize>, usize)]) -> Option<Job> {
     })
 }
 
+// Charge each job its longest duration, even when some placements
+// cross fewer periods. The prefix differences are nonnegative period
+// prices. A longest path through the placements guarantees each span
+// costs at least its charge, with the smallest possible total price.
+fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
+    let n = fixed.len();
+    let mut edges = vec![vec![]; n];
+    let mut lengths = Vec::with_capacity(jobs.len());
+
+    for job in jobs {
+        let length = job.choices.iter().map(|(_, r)| r.len()).max().unwrap();
+        lengths.push(length);
+        for (_, r) in &job.choices {
+            edges[r.start].push((r.end, length));
+        }
+    }
+
+    let mut prefix = vec![0; n + 1];
+    for (i, row) in edges.iter().enumerate() {
+        prefix[i + 1] = prefix[i + 1].max(prefix[i]);
+        for &(end, length) in row {
+            prefix[end] = prefix[end].max(prefix[i] + length);
+        }
+    }
+
+    // Score each active job in whole units. Somewhere the score must
+    // reach the rounded average. Find the lightest subset reaching it.
+    let max = jobs.iter().map(|j| j.weight).max().unwrap();
+    let mut best = max;
+    let mut last = 0;
+    for k in 1..=16 {
+        let unit = max / k;
+        if unit == 0 || stop() {
+            break;
+        }
+        if unit == last {
+            continue;
+        }
+        last = unit;
+        let score = |j: &Job| (j.weight / unit) as usize;
+        let total: usize = jobs.iter().zip(&lengths).map(|(j, &d)| score(j) * d).sum();
+        let need = total.div_ceil(prefix[n]);
+        // At most 64 jobs with scores below 32.
+        let mut load = vec![i64::MAX; need + 1];
+        load[0] = 0;
+        for job in jobs {
+            let v = score(job);
+            for t in (1..=need).rev() {
+                load[t] = load[t].min(load[t.saturating_sub(v)].saturating_add(job.weight));
+            }
+        }
+        best = best.max(load[need]);
+    }
+    best + fixed.iter().min().unwrap()
+}
+
 // For any nonnegative prices, the cheapest placement of each job
 // bounds the total priced load from below. Integer prices keep the
 // numerator exact, including when a period has a fixed contribution.
@@ -39,7 +95,7 @@ fn price(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
 
     let mut prefix = vec![0_i64; n + 1];
     let mut load = fixed.to_vec();
-    let mut best = 0;
+    let mut best = overlap(jobs, fixed, stop);
     let mut average = 0.0_f64;
 
     for step in 1..=1024 {
@@ -239,6 +295,52 @@ mod tests {
     }
 
     #[test]
+    fn two_jobs_must_share_an_interval_even_when_one_is_shorter() {
+        let jobs = [4, 4, 5].map(|weight| Job {
+            weight,
+            choices: vec![(0, 0..1), (1, 1..3)],
+        });
+
+        // Fractional placements balance the two disjoint slots at 6.5.
+        // Every integral plan places at least two jobs on the same slot.
+        assert_eq!(price(&jobs, &[0; 3], &|| false), 8);
+        assert_eq!(price(&jobs, &[8; 3], &|| false), 16);
+    }
+
+    #[test]
+    fn overlap_bounds_hold_for_each_integral_schedule() {
+        let mut next = super::super::super::random_index(196501);
+        for trial in 0..1024 {
+            let periods = 3 + next(9);
+            let scale = [1, 17, 2114][trial % 3];
+            let fixed: Vec<_> = (0..periods).map(|_| next(16) as i64 * scale).collect();
+            let jobs: Vec<_> = (0..5)
+                .map(|_| Job {
+                    weight: (1 + next(31)) as i64 * scale,
+                    choices: (0..2)
+                        .map(|j| {
+                            let s = next(periods);
+                            (j, s..s + 1 + next(periods - s))
+                        })
+                        .collect(),
+                })
+                .collect();
+
+            let bound = overlap(&jobs, &fixed, &|| false);
+            for mask in 0_usize..32 {
+                let mut load = fixed.clone();
+                for (i, j) in jobs.iter().enumerate() {
+                    let span = &j.choices[(mask >> i) & 1].1;
+                    for v in &mut load[span.clone()] {
+                        *v += j.weight;
+                    }
+                }
+                assert!(bound <= *load.iter().max().unwrap(), "trial {trial}");
+            }
+        }
+    }
+
+    #[test]
     fn schedule_beyond_one_mask_with_fixed_demand() {
         let entries = [(0, 0, 1.), (0, 1, 1.)]
             .into_iter()
@@ -256,7 +358,7 @@ mod tests {
         )
         .unwrap();
         let (bound, point) = super::super::evaluate(&p, &[0, 1], || false).unwrap();
-        assert_eq!(bound, 3.);
+        assert_eq!(bound, 5.);
         assert_eq!(point.unwrap().objective, 5.);
     }
 }
