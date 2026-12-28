@@ -1696,6 +1696,18 @@ fn search(
         result.incumbent = Some(point);
     }
 
+    if original_search
+        && indicators.is_none()
+        && result.incumbent.is_none()
+        && let Some(point) =
+            tension::circuit::trial(problem, integer_columns, settings.tolerance, || {
+                fraction_expired(5)
+            })
+        && point.objective >= bound
+    {
+        result.set_incumbent(point, start);
+    }
+
     if let Some((p, gates)) = indicators
         && result.incumbent.is_none()
         && let Some((point, proven)) = indicator::project::trial(

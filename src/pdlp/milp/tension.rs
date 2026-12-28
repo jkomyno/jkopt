@@ -8,6 +8,7 @@
 //! back to actual laps and require equality with the proved lower bound
 //! and exact feasibility in the original problem.
 
+pub(super) mod circuit;
 mod lift;
 
 use super::{Incumbent, Problem, candidate, differences::Network};
