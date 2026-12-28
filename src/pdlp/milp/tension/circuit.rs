@@ -11,6 +11,7 @@ use crate::Sense;
 use tree::Path;
 
 const LIMIT: usize = 64;
+const PEAK_PRICE: i32 = 6000;
 type Phases = [i32; LIMIT];
 
 fn bits(mut word: u64) -> impl Iterator<Item = usize> {
@@ -140,6 +141,36 @@ impl Graph {
                 tree.push(j);
             }
         }
+        // Number edges by their role in the equations, so permuting
+        // rows or columns need not rearrange the proposed shifts.
+        let mut signature = vec![(0_usize, 0_i32); tree.len()];
+        for i in 0..m {
+            let (cols, vs) = p.constraints().row(i);
+            let rhs = rows.lower()[i].round() as i32;
+            for (&j, &v) in cols.iter().zip(vs) {
+                let j = j as usize;
+                if !selected[j] {
+                    let stamp = &mut signature[index[j]];
+                    stamp.0 += cols.len();
+                    stamp.1 += (v as i32 * rhs).rem_euclid(period);
+                }
+            }
+        }
+        let role = |j: usize| {
+            (
+                vars.upper()[j] as i32,
+                std::cmp::Reverse(used[j]),
+                signature[index[j]],
+            )
+        };
+        tree.sort_unstable_by(|&a, &b| {
+            role(a)
+                .cmp(&role(b))
+                .then_with(|| cost[b].total_cmp(&cost[a]))
+        });
+        for (i, &j) in tree.iter().enumerate() {
+            index[j] = i;
+        }
         let mut paths = Vec::with_capacity(m);
         for (i, &(k, s)) in private.iter().enumerate() {
             let (cols, vs) = p.constraints().row(i);
@@ -166,7 +197,9 @@ impl Graph {
             let price = if cost[column] == 0. {
                 0
             } else {
-                (cost[column] / peak * 6000.).round().max(1.) as i32
+                (cost[column] / peak * f64::from(PEAK_PRICE))
+                    .round()
+                    .max(1.) as i32
             };
             edges.push(Edge {
                 a,

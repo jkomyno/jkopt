@@ -233,39 +233,90 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
     let mut best = None;
     let mut value = i32::MAX;
     let mut remaining = 450_000_000_usize;
-    'restart: for k in 0..112 {
-        let seed = best.filter(|_| draw(4) != 0);
-        let mut x = seed.unwrap_or_else(|| std::array::from_fn(|_| draw(p) as i32));
-        let heat = if seed.is_some() {
-            [55000, 22000, 14000, 29000][k % 4]
-        } else {
-            75000
-        };
-        for r in 0..22 {
+    // Independent starts avoid repeatedly entering the same winding
+    // pattern. Anneal for seven sweeps, then settle with exact costs.
+    let heat = graph.period * super::PEAK_PRICE / 15;
+    for _ in 0..224 {
+        let mut x = std::array::from_fn(|_| draw(p) as i32);
+        for r in 0..10 {
             let work = LIMIT * search.terms.len();
             if stop() || work > remaining {
-                break 'restart;
+                return best;
             }
             remaining -= work;
             for k in (1..moves.len()).rev() {
                 moves.swap(k, draw(k + 1));
             }
-            let level = (r * LEVELS.len() / 19).min(LEVELS.len() - 1);
-            let temp = if r >= 19 {
+            let level = (r * (LEVELS.len() - 1) / 6).min(LEVELS.len() - 1);
+            let temp = if r >= 7 {
                 0
             } else {
-                heat * (22 - r as i32).pow(2) / 22_i32.pow(2)
+                heat * (10 - r as i32).pow(2) / 100
             };
             for cut in &moves {
                 search.move_set(&mut x, cut, level, temp, &mut draw);
             }
-            if let Some(v) = search.value(&x)
-                && v < value
-            {
-                value = v;
-                best = Some(x);
-            }
+        }
+        if let Some(v) = search.value(&x)
+            && v < value
+        {
+            value = v;
+            best = Some(x);
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_shift_directions_and_the_circular_envelope_match_direct_costs() {
+        let mut draw = random_index(73011);
+        for p in 2..=LIMIT {
+            let mut cost = std::array::from_fn(|_| {
+                if draw(4) == 0 {
+                    BLOCKED
+                } else {
+                    draw(100_000) as i32
+                }
+            });
+            cost[0] = 16;
+            let link = Link {
+                a: 0,
+                b: 1,
+                cost,
+                narrow: false,
+            };
+            let profile = profile(&link, p, LEVELS[0]);
+            for (i, &v) in profile.iter().enumerate() {
+                let best = (0..p)
+                    .map(|j| {
+                        let d = (i % p).abs_diff(j);
+                        cost[j] + LEVELS[0] * d.min(p - d) as i32
+                    })
+                    .min()
+                    .unwrap();
+                assert_eq!(v, best);
+            }
+            let mut engine = Search {
+                period: p as i32,
+                links: vec![link],
+                terms: vec![(0, false)],
+                tables: vec![profile],
+            };
+            for i in [0, 1] {
+                let mut x = std::array::from_fn(|_| draw(p) as i32);
+                engine.terms[0].1 = i == 0;
+                let cut = Shift {
+                    events: 1 << i,
+                    start: 0,
+                    end: 1,
+                };
+                engine.move_set(&mut x, &cut, 0, 0, &mut draw);
+                let delta = (x[1] - x[0]).rem_euclid(p as i32) as usize;
+                assert_eq!(profile[delta], *cost[..p].iter().min().unwrap());
+            }
+        }
+    }
 }

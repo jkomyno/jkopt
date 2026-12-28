@@ -172,6 +172,8 @@ pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> 
         (
             std::cmp::Reverse(bits(p.edges).map(|i| frequency[i]).sum::<usize>()),
             p.edges.count_ones(),
+            p.edges,
+            p.reversed.min(p.edges ^ p.reversed),
         )
     });
     let initial = Forest {
