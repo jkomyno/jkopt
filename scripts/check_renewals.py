@@ -15,6 +15,7 @@ from itertools import product
 from random import Random
 from typing import NamedTuple
 
+from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import ordered_names
 
 
@@ -206,10 +207,7 @@ def mps(case, order=None):
     return "\n".join(lines)
 
 
-def panel(suite, seed, count):
-    for k in range(seed, seed + count):
-        case = generate(k, suite)
-        yield k, case, optimum(case)
+panel = seeded_panel(generate, optimum)
 
 
 def dimensions(case):
@@ -218,7 +216,5 @@ def dimensions(case):
 
 
 if __name__ == "__main__":
-    from compare_known_milp import panel_options, run_panel
-
     opts = panel_options(__doc__, ("small", "longer", "capped"), 971501)
     run_panel(opts, panel, mps, dimensions)

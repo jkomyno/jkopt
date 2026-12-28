@@ -8,6 +8,7 @@ from math import inf
 from random import Random
 from typing import NamedTuple
 
+from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
 
@@ -104,14 +105,8 @@ def mps(periods, order=None):
     return binary_mps("backlogs", rows, cols, bounds, order)
 
 
-def panel(suite, seed, count):
-    for k in range(seed, seed + count):
-        periods = generate(k, suite)
-        yield k, periods, optimum(periods)
-
+panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    from compare_known_milp import panel_options, run_panel
-
     opts = panel_options(__doc__, ("single", "shared", "exclusive"), 386275)
     run_panel(opts, panel, mps, lambda periods: {"periods": len(periods)})

@@ -8,6 +8,7 @@ from random import Random
 from typing import NamedTuple
 
 import numpy as np
+from compare_known_milp import panel_options, run_panel, seeded_panel
 from generate_lots import Period
 from mps_order import ordered_names
 
@@ -143,10 +144,7 @@ def mps(plan, order=None):
     return "\n".join([*lines, "ENDATA", ""])
 
 
-def panel(suite, seed, count):
-    for k in range(seed, seed + count):
-        plan = generate(k, suite)
-        yield k, plan, optimum(plan)
+panel = seeded_panel(generate, optimum)
 
 
 def dimensions(plan):
@@ -159,8 +157,6 @@ def dimensions(plan):
 
 
 if __name__ == "__main__":
-    from compare_known_milp import panel_options, run_panel
-
     options = panel_options(
         __doc__, ("narrow", "wide", "cumulative", "combined"), 619201
     )

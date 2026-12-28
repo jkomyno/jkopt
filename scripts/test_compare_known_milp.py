@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from compare_known_milp import run_panel
+from compare_known_milp import run_panel, seeded_panel
 
 
 class KnownOptimum(unittest.TestCase):
@@ -37,6 +37,20 @@ class KnownOptimum(unittest.TestCase):
 
 
 class KnownPanel(unittest.TestCase):
+    def test_seeded_panel_prices_each_model_once_on_demand(self):
+        log = []
+
+        def generate(seed, suite):
+            log.append((seed, suite))
+            return seed + 1
+
+        panel = seeded_panel(generate, lambda x: Fraction(x, 3))
+        cases = panel("small", 6, 2)
+        self.assertEqual(next(cases), (6, 7, Fraction(7, 3)))
+        self.assertEqual(log, [(6, "small")])
+        self.assertEqual(list(cases), [(7, 8, Fraction(8, 3))])
+        self.assertEqual(log, [(6, "small"), (7, "small")])
+
     def run_models(self, check):
         def cases(suite, seed, count):
             yield seed, 7, Fraction(2, 3)
@@ -62,7 +76,7 @@ class KnownPanel(unittest.TestCase):
         )
         self.output = io.StringIO()
         with (
-            patch("compare_known_milp.solve_checked", worker),
+            patch("compare_miplib.solve_checked", worker),
             redirect_stdout(self.output),
         ):
             run_panel(options, cases, mps, lambda case: {"jobs": case})

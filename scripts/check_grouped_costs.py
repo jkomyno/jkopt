@@ -8,6 +8,7 @@ from itertools import combinations
 from random import Random
 from typing import NamedTuple
 
+from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
 
@@ -84,14 +85,8 @@ def mps(case, order=None):
     return binary_mps("pairs", rows, columns, bounds, order)
 
 
-def panel(suite, seed, count):
-    for k in range(seed, seed + count):
-        case = generate(k, suite)
-        yield k, case, optimum(case)
-
+panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    from compare_known_milp import panel_options, run_panel
-
     opts = panel_options(__doc__, ("whole", "half", "lags", "half-lags"), 174010)
     run_panel(opts, panel, mps, lambda case: {"selected": case.need})

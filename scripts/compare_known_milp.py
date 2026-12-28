@@ -6,7 +6,15 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from compare_miplib import solve_checked
+
+def seeded_panel(generate, optimum):
+    """Pair each generated instance with its exact optimum, one seed at a time."""
+    def panel(suite, seed, count):
+        for k in range(seed, seed + count):
+            case = generate(k, suite)
+            yield k, case, optimum(case)
+
+    return panel
 
 
 def panel_options(description, suites, seed):
@@ -57,6 +65,8 @@ RESULT_FIELDS = (
 
 
 def run_panel(opts, cases, mps, dimensions):
+    from compare_miplib import solve_checked
+
     builds = [p.resolve() for p in opts.binaries]
     errors = 0
     out = None
