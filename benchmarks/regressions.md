@@ -1758,3 +1758,41 @@ fell from 10,974 to 10,973 and the median paired solve time rose 0.56%.
 To repeat, use the same commands with `--seed 604987 --count 48
 --rounds 1 --orders original reverse 834092`. In the combined file,
 build 0 is the earlier solver and build 1 adds the LP check.
+
+## Checking capacity in both halves of a packing
+
+In `markshare2`, repeated neighborhood searches fix enough binary
+choices to solve a packing with at most eight resources. The solver
+lists feasible subsets of each half and looks for compatible pairs.
+The same check now handles both steps. Subtract the known feasible
+loads from capacity and test the proposed additions against the
+remainder. The fixed arrays have zeros in unused slots, so the code
+can compare all eight at once. The test puts a conflict in the last
+row, with one subset already using 65,535 units.
+
+The [enumerated trials](results/repair/unused-capacity.tsv) used
+`a9b226d` and `afbd969`. The 48 models each have ten binary choices
+and one to eight capacities. Feasible subsets pay a separate price
+for each unused unit. All 432 pairs proved the optimum before
+branching. Median solve times were 22.29 and 20.38 µs. The median
+paired change was −8.48%. Changing just the matching loop in a pilot
+added 1.53% on these small cases.
+
+On [five orders of `markshare2`](results/repair/packing-capacity.tsv),
+the median paired time change at 78,700 nodes was −11.15%. The
+original order fell from 765 to 669 ms. All 25 pairs kept their
+costs, bounds and gaps. All 25 timed pairs also tied on quality.
+With one second available the solver visited 6.71% to 11.83%
+more nodes per pair, a median gain of 9.46%. Every call still
+timed out.
+
+Use the [fixed cap commands](#repeating-a-fixed-cap) with `--names markshare2`
+in the original order, in reverse and with shuffles 475831, 772922
+and 536096. For the one-second runs add `--node-limit 1000000000
+--seconds 1`. For the enumerated checks run
+
+```sh
+mise exec -- uv run scripts/check_packing_prices.py "$before" "$after" \
+  --suite slacks --seed 872019 --count 48 --orders original reverse 561794 \
+  --nodes 1 --rounds 3 > unused-capacity.tsv
+```
