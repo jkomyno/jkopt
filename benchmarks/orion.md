@@ -295,3 +295,13 @@ median bound from 7,775.28 to 7,771. We used this case for development.
 The [new freight calculation](freight.md) closed the gap at 11,393
 in all 75 comparisons across three orders and five limits. The
 original manifest and earlier measurements remain unchanged.
+
+## Pricing both sides of a cover split
+
+The fifth replay had a weaker median bound on `iis-glass-cov` in the
+original order. This case also informed development. The
+[cover search](covers.md) reached a cost of 21 and a bound of 16 at
+one second in all 15 trials across the three orders. On the original
+layout the earlier median cost was 25 and the bound was 14. The
+gap fell from 44% to 23.81%. The cost matches the published value,
+but proving it remains open.
