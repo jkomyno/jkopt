@@ -37,6 +37,7 @@ impl Model {
         let n = p.num_vars();
         let lo = p.var_bounds().lower();
         let c = p.objective();
+
         if ids.is_empty()
             || ids.len() > 512
             || n < 2 * ids.len() + 1
@@ -50,21 +51,27 @@ impl Model {
         }
         let binary = binary_mask(p.var_bounds(), ids)?;
         let rows = p.row_bounds();
+
         let mut gate = vec![n; n];
+
         let mut claimed = vec![false; n];
+
         for i in 0..p.num_rows() {
             if p.constraints().row(i).0.len() != 2 {
                 continue;
             }
+
             for (s, b) in [(1., rows.upper()[i]), (-1., rows.lower()[i])] {
                 if b != 0. {
                     continue;
                 }
+
                 let Some((j, _)) =
                     entries(p, i).find(|&(j, v)| !binary[j] && lo[j] >= 0. && v * s > 0.)
                 else {
                     continue;
                 };
+
                 if let Some((k, _)) = entries(p, i).find(|&(k, v)| binary[k] && v * s < 0.) {
                     if gate[j] == k {
                         continue;
@@ -77,28 +84,36 @@ impl Model {
                 }
             }
         }
+
         if ids.iter().any(|&j| !claimed[j]) {
             return None;
         }
 
         let mut demands = Vec::new();
+
         // The last column (one past the original variables) always
         // carries zero. It groups rows independent of branch decisions.
         let mut responses = vec![response(vec![0; n + 1], vec![n])];
+
         let mut branch = vec![0; n];
+
         let mut primary = vec![false; n];
         let mut switches = Vec::new();
+
         let mut conflicts = vec![vec![]; n];
 
         for i in 0..p.num_rows() {
             let b = rows.lower()[i];
             let h = rows.upper()[i];
+
             if entries(p, i).all(|(j, _)| binary[j]) {
                 let sign = if b < 0. && b.is_finite() { -1. } else { 1. };
                 let cap = if sign < 0. { -b } else { h };
+
                 if !cap.is_finite() || !entries(p, i).all(|(_, v)| v * sign > 0.) {
                     continue;
                 }
+
                 if cap == 1. && entries(p, i).all(|(_, v)| v * sign == 1.) {
                     switches.push(i);
                 }
@@ -111,16 +126,21 @@ impl Model {
                         }
                     }
                 }
+
                 continue;
             }
+
             if b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
                 continue;
             }
+
             if b != 0. && entries(p, i).all(|(_, v)| v.signum() == b.signum()) {
                 if b.abs() > 65536. || b.fract() != 0. {
                     return None;
                 }
+
                 let mut routes = Vec::new();
+
                 for (j, _) in entries(p, i) {
                     if primary[j] || c[gate[j]] <= 0. {
                         return None;
@@ -136,6 +156,7 @@ impl Model {
                 let mut takes = vec![0; n + 1];
                 let mut branches = Vec::new();
                 let mut direction = None;
+
                 for (j, v) in entries(p, i) {
                     let s = if c[gate[j]] > 0. {
                         takes[j] = 1;
@@ -148,16 +169,19 @@ impl Model {
                         branches.push(j);
                         v
                     };
+
                     if direction.replace(s).is_some_and(|old| old != s) {
                         return None;
                     }
                 }
+
                 if branches.is_empty() || takes.iter().all(|&v| v == 0) {
                     return None;
                 }
                 responses.push(response(takes, branches));
             }
         }
+
         if !(2..=GROUPS).contains(&demands.len())
             || !(2..=32).contains(&responses.len())
             || demands.iter().map(|d| d.amount).sum::<i64>() > 65536
@@ -165,6 +189,7 @@ impl Model {
         {
             return None;
         }
+
         for r in responses.iter().skip(1) {
             // At most one open gate forces every positive response
             // onto one branch. For zero flow any branch represents it.
@@ -177,6 +202,7 @@ impl Model {
                 return None;
             }
         }
+
         let feeds = |d: &Demand| {
             d.routes
                 .iter()
@@ -184,6 +210,7 @@ impl Model {
         };
         demands.sort_unstable_by_key(|d| (!feeds(d), d.routes.len()));
         let feeding = demands.iter().take_while(|d| feeds(d)).count();
+
         if feeding == 0 || feeding == demands.len() {
             return None;
         }
@@ -191,19 +218,24 @@ impl Model {
         // Keep only inequalities with a single response group. The
         // dropped constraints still have to pass the primal check.
         let mut owners = vec![0; n];
+
         let mut faces = vec![vec![]; n];
+
         let mut load = vec![0; n + 1];
+
         for i in 0..p.num_rows() {
             let mut k = 0;
             let mut z = None;
             let mut sign = None;
             let mut valid = true;
+
             for (j, v) in entries(p, i) {
                 if gate[j] == n {
                     if binary[j] || z.replace((j, v)).is_some() {
                         valid = false;
                         break;
                     }
+
                     continue;
                 }
                 if branch[j] != 0 {
@@ -213,14 +245,17 @@ impl Model {
                     }
                     k = branch[j];
                 }
+
                 if sign.replace(v.signum()).is_some_and(|s| s != v.signum()) {
                     valid = false;
                     break;
                 }
             }
+
             if !valid {
                 continue;
             }
+
             let Some(s) = sign else {
                 continue;
             };
@@ -229,9 +264,11 @@ impl Model {
             } else {
                 -rows.lower()[i]
             };
+
             if !b.is_finite() {
                 continue;
             }
+
             if let Some((j, v)) = z {
                 if v == -s && c[j] > 0. && (owners[j] == 0 || k == 0 || owners[j] == k) {
                     owners[j] = owners[j].max(k);
@@ -241,15 +278,18 @@ impl Model {
                 && let Some(cap) = capacity(b)
             {
                 load.fill(0);
+
                 for (j, v) in entries(p, i) {
                     load[j] = capacity(v * s)?;
                 }
+
                 // Even if each demand chooses its heaviest route
                 // and the response its heaviest branch, some resources
                 // can never overflow. Drop them before building the LP.
                 let r = &responses[k];
                 let branch = r.branches.iter().map(|&j| i64::from(load[j])).max()?;
                 let mut peak = 0;
+
                 for d in &demands {
                     let rate = d
                         .routes
@@ -257,6 +297,7 @@ impl Model {
                         .map(|&j| i64::from(load[j]) + r.takes[j] * branch)
                         .max()?;
                     peak += d.amount * rate;
+
                     if peak > i64::from(cap) {
                         responses[k].limits.push(Limit {
                             load: load.clone(),
@@ -267,17 +308,21 @@ impl Model {
                 }
             }
         }
+
         let mut charges = vec![];
+
         for (j, mut planes) in faces.into_iter().enumerate() {
             if planes.is_empty() {
                 if lo[j] < 0. && c[j] != 0. {
                     return None;
                 }
+
                 continue;
             }
             if planes.len() < 2 || charges.len() >= 256 {
                 return None;
             }
+
             planes.sort_unstable_by(|&a, &b| rhs(p, b).total_cmp(&rhs(p, a)));
             responses[owners[j]].charges.push(charges.len());
             charges.push(Charge {
@@ -285,9 +330,11 @@ impl Model {
                 faces: planes,
             });
         }
+
         if charges.is_empty() {
             return None;
         }
+
         Some(Self {
             demands,
             feeding,

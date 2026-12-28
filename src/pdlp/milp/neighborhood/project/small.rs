@@ -73,6 +73,7 @@ pub(in crate::pdlp::milp) fn solve(
         if stop() {
             return None;
         }
+
         let mut best = f64::INFINITY;
         let cases = if count > 16_384 {
             (chosen, best) =

@@ -64,6 +64,7 @@ impl Supports<'_> {
         f: &mut impl FnMut(&Plan) -> Option<()>,
     ) -> Option<()> {
         *steps += 1;
+
         if *steps > 4_000_000 || ((*steps - 1) & 127 == 0 && (self.stop)()) {
             return None;
         }
@@ -72,27 +73,33 @@ impl Supports<'_> {
         }
         if first > 0 {
             self.walk(plan, i + 1, 0, steps, skip, f)?;
+
             if self.truncate == Some(plan.len) || plan.excess + self.min_fee >= self.limit {
                 return Some(());
             }
         } else if skip(plan, i) {
             return Some(());
         }
+
         let choices = &self.model.demands[i].routes;
+
         for (u, &j) in choices.iter().enumerate().skip(first) {
             let cost = if first == 0 {
                 self.prices.excess[j]
             } else {
                 self.prices.fee[j]
             };
+
             if plan.excess + cost >= self.limit {
                 continue;
             }
+
             if first == 0 {
                 plan.anchor[i] = j;
             } else {
                 let excluded = &self.model.conflicts[self.model.gate[j]];
                 let conflicts = |l| excluded.contains(&self.model.gate[l]);
+
                 if conflicts(plan.anchor[i])
                     || plan.shifts[..plan.len]
                         .iter()
@@ -100,9 +107,11 @@ impl Supports<'_> {
                 {
                     continue;
                 }
+
                 *plan.shifts.get_mut(plan.len)? = Split { group: i, route: j };
                 plan.len += 1;
             }
+
             plan.excess += cost;
             self.walk(plan, i, u + 1, steps, skip, f)?;
             plan.excess -= cost;

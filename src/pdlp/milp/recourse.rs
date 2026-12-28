@@ -85,9 +85,11 @@ pub(super) fn trial(
 ) -> Option<(Incumbent, f64)> {
     let model = Model::read(p, ids)?;
     let projection = model.projection(p)?;
+
     if stop() {
         return None;
     }
+
     let prices = model.prices(p, &solve(&projection)?.x)?;
     model.search(p, ids, tol, &prices, stop, found)
 }

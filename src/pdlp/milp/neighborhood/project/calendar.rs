@@ -59,19 +59,24 @@ impl Events {
         for (i, job) in model.jobs.iter().enumerate() {
             let bit = 1u64 << i;
             events.new[job.release] |= bit;
+
             for set in &mut events.due[job.latest..=n] {
                 *set |= bit;
             }
+
             for set in &mut events.arrived[job.release..=n] {
                 *set |= bit;
             }
+
             for set in &mut events.fits[job.load..=model.capacity] {
                 *set |= bit;
             }
+
             for end in &mut events.finish[..job.release] {
                 *end = (*end).min(job.release + job.duration);
             }
         }
+
         for t in (0..n).rev() {
             events.release[t] = if events.new[t + 1] != 0 {
                 t + 1
@@ -136,6 +141,7 @@ impl Search<'_> {
             }
             return Some(());
         }
+
         let t = state.time;
         let waiting = state.pending & self.events.arrived[t];
         let newly_possible = self.events.new[t] | !self.events.fits[state.previous];
@@ -143,11 +149,13 @@ impl Search<'_> {
         let mut next = self.events.release[t];
         let mut completion = self.events.finish[t];
         let mut freed = [self.model.horizon; CAPACITY + 1];
+
         // Collect the first releases of capacity from jobs in service.
         // No pending job needs more than the maximum individual load.
         if state.room < self.model.capacity {
             let mut quantity = 0;
             let load = self.max_load;
+
             for q in t + 1..=self.model.horizon {
                 if self.ending[q] != 0 {
                     if quantity == 0 {
@@ -157,27 +165,34 @@ impl Search<'_> {
                     let more = quantity + self.ending[q];
                     freed[quantity + 1..=more.min(load)].fill(q);
                     quantity = more;
+
                     if quantity >= load || state.room + quantity == self.model.capacity {
                         break;
                     }
                 }
             }
         }
+
         // Delayed starts require a completion. There can be none before
         // the first running job finishes, a new release finishes or a
         // job selected now finishes.
         let earliest =
             bits(eligible).fold(completion, |e, i| e.min(t + self.model.jobs[i].duration));
+
         let forced = waiting & self.events.due[earliest - 1];
+
         if forced & !eligible != 0 {
             return Some(());
         }
+
         let mut capacity = state.room;
         let mut fixed = state.cost;
         let mut lower = state.lower;
         let mut first = self.model.horizon;
+
         for i in bits(forced) {
             let job = self.model.jobs[i];
+
             if job.load > capacity {
                 return Some(());
             }
@@ -189,8 +204,10 @@ impl Search<'_> {
 
         let choices = (eligible ^ forced) & self.events.fits[capacity];
         let mut subset = choices;
+
         loop {
             self.budget = self.budget.checked_sub(1)?;
+
             if self.budget.is_multiple_of(8192) && (self.stop)() {
                 return None;
             }
@@ -202,18 +219,21 @@ impl Search<'_> {
             let mut estimate = lower;
             let mut left = subset;
             let limit = (self.ceiling - 1) * SCALE;
+
             while left != 0 {
                 let i = 63 - left.leading_zeros() as usize;
                 left ^= 1 << i;
                 let job = self.model.jobs[i];
                 used += job.load;
                 estimate += self.prices.cost[job.offset + t - job.release].0;
+
                 if used > capacity || estimate > limit {
                     // Every completion of this high-bit prefix has at
                     // least as much load and nonnegative extra price.
                     subset ^= left;
                     break;
                 }
+
                 finish = finish.min(t + job.duration);
                 cost += job.cost(t);
             }
@@ -224,9 +244,11 @@ impl Search<'_> {
                 let delayed = waiting ^ selected;
                 let free = (state.free | self.events.new[t]) & delayed & self.events.fits[room];
                 let mut bound = estimate;
+
                 for i in bits(delayed) {
                     let job = self.model.jobs[i];
                     let mut begin = finish.min(completion);
+
                     if job.load > room {
                         begin = begin.max(freed[job.load - room].min(finish));
                     }
@@ -255,12 +277,14 @@ impl Search<'_> {
                         lower: estimate,
                         free,
                     })?;
+
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
                         self.ending[t + job.duration] -= job.load;
                     }
                 }
             }
+
             if subset == 0 {
                 break;
             }
@@ -282,6 +306,7 @@ impl Calendar {
             lower: prices.lower,
             free: 0,
         };
+
         let maximum = self.jobs.iter().map(|j| j.cost(j.latest)).sum::<i32>();
         let mut search = Search {
             model: self,
@@ -299,12 +324,15 @@ impl Calendar {
 
         let step = (self.jobs.len() as i32 * 2).isqrt().max(1);
         let mut bound = (first.lower.max(0) + SCALE - 1) / SCALE;
+
         while bound <= maximum {
             search.ceiling = (bound + step).min(maximum + 1);
             search.visit(first)?;
+
             if search.found {
                 return Some((search.solution, search.ceiling));
             }
+
             bound = search.ceiling;
         }
         None
@@ -321,7 +349,9 @@ pub(super) fn choose(
 ) -> Option<(Vec<usize>, f64)> {
     let (model, options) = read::calendar(part, groups, columns, rows, prices)?;
     let (starts, price) = model.minimum(stop)?;
+
     let mut chosen = vec![0; part.len()];
+
     for (i, job) in model.jobs.iter().enumerate() {
         chosen[job.group] = options[job.offset + starts[i] - job.release];
     }

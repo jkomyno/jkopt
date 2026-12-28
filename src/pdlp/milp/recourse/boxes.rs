@@ -22,9 +22,11 @@ struct Form {
 impl Form {
     fn new<T: Into<i64> + Copy>(model: &Model, plan: &Plan, end: usize, coef: &[T]) -> Self {
         let mut f = Self::default();
+
         for (d, &j) in model.demands[..end].iter().zip(&plan.anchor) {
             f.base += d.amount * coef[j].into();
         }
+
         for (slot, s) in f.slope.iter_mut().zip(&plan.shifts[..plan.len]) {
             *slot = coef[s.route].into() - coef[plan.anchor[s.group]].into();
         }
@@ -34,16 +36,19 @@ impl Form {
     fn add(mut self, other: Self, w: i64) -> Self {
         if w != 0 {
             self.base += other.base * w;
+
             for (a, b) in self.slope.iter_mut().zip(other.slope) {
                 *a += b * w;
             }
         }
+
         self
     }
 
     fn raw_range(self, domain: Region) -> (i128, i128) {
         let mut lo = self.base as i128 * SCALE as i128;
         let mut hi = lo;
+
         for (i, s) in self.slope.into_iter().enumerate() {
             if s == 0 {
                 continue;
@@ -98,21 +103,26 @@ impl Workspace {
         self.charges.clear();
         self.branches.clear();
         self.ends.clear();
+
         let mut domain = Region::default();
         self.linear = Form {
             base: plan.excess,
             ..Form::default()
         };
+
         for (t, s) in plan.shifts[..plan.len].iter().enumerate() {
             domain.hi[t] = model.demands[s.group].amount * SCALE;
             self.linear.slope[t] = prices.unit[s.route] - prices.unit[plan.anchor[s.group]];
         }
+
         let end = if full {
             model.demands.len()
         } else {
             model.feeding
         };
+
         let form = |a: &[i64]| Form::new(model, plan, end, a);
+
         for (r, price) in model.responses.iter().zip(&prices.capacity) {
             let volume = form(&r.takes);
             // Restore only provably unused capacity. On a partial plan
@@ -132,17 +142,22 @@ impl Workspace {
                 line.base -= row.capacity;
                 line
             }));
+
             if full {
                 self.common
                     .extend(r.charges.iter().map(|&z| form(&prices.kinks[z].slope)));
             }
+
             let (limits, charges) = self.common.split_at(r.limits.len());
             let start = self.branches.len();
+
             'branch: for &j in &r.branches {
                 let initial = self.limits.len();
+
                 for (line, row) in limits.iter().zip(&r.limits) {
                     let line = line.add(volume, i64::from(row.load[j]));
                     let (l, h) = line.raw_range(domain);
+
                     if l > 0 {
                         self.limits.truncate(initial);
                         continue 'branch;
@@ -151,12 +166,15 @@ impl Workspace {
                         self.limits.push(line);
                     }
                 }
+
                 let weight = prices.unit[j] - price.as_ref().map_or(0, |p| p.load[j]);
                 let mut rate = unused.unwrap_or_default().add(volume, weight);
+
                 for (line, &z) in charges.iter().zip(&r.charges) {
                     let kink = &prices.kinks[z];
                     let line = line.add(volume, kink.slope[j]);
                     let (lo, hi) = line.range(domain);
+
                     if lo == hi {
                         rate.base += kink.residual(lo, hi);
                     } else if kink.residual(lo, lo) != 0 || kink.residual(hi, hi) != 0 {
@@ -170,11 +188,13 @@ impl Workspace {
                     charges: self.charges.len(),
                 });
             }
+
             if self.branches.len() == start {
                 return None;
             }
             self.ends.push(self.branches.len());
         }
+
         Some(domain)
     }
 
@@ -187,17 +207,20 @@ impl Workspace {
             if line.slope[0] != 0 {
                 let v =
                     ((rhs - line.base as f64) * SCALE as f64 / line.slope[0] as f64).floor() as i64;
+
                 if v >= 0 && v < domain.hi[0] {
                     points.extend([v, v + 1]);
                 }
             }
         };
+
         for line in &self.limits {
             add(line, 0.);
         }
         for (line, z) in &self.charges {
             let kink = &kinks[*z];
             add(line, kink.threshold as f64);
+
             for &(factor, offset) in &kink.higher {
                 add(
                     line,
@@ -205,6 +228,7 @@ impl Workspace {
                 );
             }
         }
+
         points.sort_unstable();
         points.dedup();
     }
@@ -213,17 +237,20 @@ impl Workspace {
         self.calls += 1;
         let mut cost = self.linear.range(domain).0;
         let (mut li, mut ci, mut first) = (0, 0, 0);
+
         for (k, &end) in self.ends.iter().enumerate() {
             if cost >= cut {
                 return cut;
             }
             let mut best = cut - cost;
+
             for b in &self.branches[first..end] {
                 let limits = &self.limits[li..b.limits];
                 let charges = &self.charges[ci..b.charges];
                 li = b.limits;
                 ci = b.charges;
                 let mut value = b.rate.range(domain).0.max(0);
+
                 if value >= best || limits.iter().any(|line| line.raw_range(domain).0 > 0) {
                     continue;
                 }
@@ -239,6 +266,7 @@ impl Workspace {
             first = end;
             cost += best;
         }
+
         cost
     }
 
@@ -251,13 +279,17 @@ impl Workspace {
 
     pub fn refine(&mut self, kinks: &[Kink], domain: Region, cut: i64, budget: usize) -> i64 {
         let bound = self.lower(kinks, domain, cut);
+
         if bound >= cut || self.calls >= budget {
             return bound;
         }
+
         let i = (0..SPLITS)
             .max_by_key(|&j| domain.hi[j] - domain.lo[j])
             .unwrap();
+
         let mid = (domain.lo[i] + domain.hi[i]) / 2;
+
         if mid == domain.lo[i] {
             return bound;
         }

@@ -18,29 +18,37 @@ fn fixture(limit: f64, sign: f64, exclusive: bool, shared: bool) -> Problem {
         let i = lo.len();
         lo.push(if sign > 0. { a } else { -b });
         hi.push(if sign > 0. { b } else { -a });
+
         for &(j, v) in terms {
             matrix.push((i, j, sign * v));
         }
     };
+
     for j in 0..6 {
         row(-inf, 0., &[(j, 1.), (j + 6, -10.)]);
     }
+
     row(6., 6., &[(0, 1.), (1, 1.)]);
     row(2., 2., &[(2, 1.), (3, 1.)]);
     row(0., 0., &[(0, -1.), (4, 1.), (5, 1.)]);
     row(1., if exclusive { 1. } else { 2. }, &[(10, 1.), (11, 1.)]);
+
     if shared {
         row(-inf, 2. * limit + 2., &[(0, 2.), (2, 1.)]);
     } else {
         row(-inf, 2. * limit, &[(0, 2.)]);
     }
+
     for (s, k) in [(0.125, 0.), (0.5, -1.), (1., -4.)] {
         row(k, inf, &[(0, -s), (2, -s), (4, -s), (12, 1.)]);
     }
+
     let mut lower = vec![0.; 13];
     lower[12] = -inf;
+
     let mut upper = vec![inf; 13];
     upper[6..12].fill(1.);
+
     Problem::minimize(
         vec![0., 4., 0., 2., 0., 3., 1., 2., 2., 16., 0., 0., 1.],
         Csr::from_triplets(lo.len(), 13, matrix).unwrap(),
@@ -66,12 +74,14 @@ fn continuous_splits_close_under_arbitrary_prices_and_both_row_signs() {
         for k in 6..=21 {
             let x = k as f64 / 4.;
             let p = instance(x, s, true);
+
             for tilt in [-3., 0., 0.183, 0.75, 1., 2.] {
                 let model = Model::read(&p, IDS).unwrap();
                 let prices = model.prices(&p, &[tilt]).unwrap();
                 let (point, bound) = model
                     .search(&p, IDS, 1e-8, &prices, || false, || {})
                     .unwrap_or_else(|| panic!("sign={s} x={x} tilt={tilt}"));
+
                 let target = optimum(x);
                 assert_eq!(point.x[0], x);
                 assert_eq!(point.objective, target);
@@ -165,6 +175,7 @@ fn shared_capacity_slack_can_disappear_when_a_later_demand_is_assigned() {
     plan.len = 1;
     plan.excess = prices.excess[0] + prices.fee[1];
     let mut work = boxes::Workspace::default();
+
     for full in [false, true] {
         work.prepare(&model, &prices, &plan, full).unwrap();
         let lower = prices.lower + work.point(&prices.kinks, 7 * boxes::SCALE / 2, i64::MAX / 4);
