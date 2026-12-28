@@ -166,7 +166,7 @@ impl Rins {
         .and_then(|point| {
             candidate(
                 p,
-                sub.expand(point.x),
+                sub.expand(&incumbent.x, point.x),
                 integers,
                 settings.tolerance.min(1e-8),
             )
@@ -274,8 +274,6 @@ struct Neighborhood {
     integers: Vec<usize>,
     /// The full column of each free column.
     columns: Vec<usize>,
-    /// The incumbent, which supplies the fixed values.
-    x: Vec<f64>,
 }
 
 impl Neighborhood {
@@ -372,14 +370,13 @@ impl Neighborhood {
                 problem,
                 integers,
                 columns,
-                x: x.clone(),
             },
             start,
         ))
     }
 
-    fn expand(&self, free: Vec<f64>) -> Vec<f64> {
-        let mut x = self.x.clone();
+    fn expand(&self, incumbent: &[f64], free: Vec<f64>) -> Vec<f64> {
+        let mut x = incumbent.to_vec();
 
         for (&j, v) in self.columns.iter().zip(free) {
             x[j] = v;
