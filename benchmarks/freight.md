@@ -165,3 +165,70 @@ and then with `--row-order` set to `reverse`, `908724`, `421819` and
 mise exec -- uv run --no-project scripts/compare_miplib_root.py \
   "$before" "$after" --names p200x1188c --seconds 1 --repeat 9
 ```
+
+## Orienting supply and demand rows
+
+A shipment can have a positive coefficient in both the supplier and
+buyer equations. Negating the supplier equation turns those entries
+into a directed arc. The [network reader](../src/pdlp/milp/network.rs)
+uses the same sign checks as the objective bound to orient connected
+rows consistently. Conflicting signs end the attempt. The switch
+inequality can also face either way. If a separate row forces the
+switch off, the route search excludes that arc and the reconstructed
+point keeps both columns at zero.
+
+For a network without transfer sites, a subset can exchange only as
+much as its single parent supplies or receives. Skipping larger
+imbalances recovered the time lost checking for closed lanes. A site
+with both incoming and outgoing arcs disables that shortcut. One
+test sends six units over a link between two hubs when no single
+supply or demand exceeds three.
+
+The [paired comparisons](results/repair/shipping-signs.tsv) use
+four suites with 24 inputs, three layouts and three rounds each.
+The table reports 864 first-node trials per build. Each time change
+compares the build with the previous row.
+
+| Suffix and revision | Change | Optimal costs | Proofs | Paired median time change |
+| --- | --- | ---: | ---: | ---: |
+| 0, `f015339` | Earlier solver | 591 | 27 | — |
+| 1, `ade14de` | Orient the balances and gates | 810 | 648 | −66.18% |
+| 2, `7b826dd` | Exclude closed lanes | 864 | 864 | +4.25% |
+| 3, `db59c04` | Skip impossible transfers | 864 | 864 | −7.49% |
+
+The [earlier study](regressions.md#choosing-lanes-for-fixed-charge-shipments)
+covered three of the suites. On those 648 trials `f015339` reached
+540 optimal costs and proved 27, up from 18 at `54fbc6d`. All 648
+now close before branching. The fourth suite, `loose`, replaces the
+individual lane limits with total supply. Across all four suites at
+100,000 nodes, every build proved every optimum. Total nodes fell
+from 34,626 to zero.
+
+On [72 new seeds](results/repair/shipping-fresh.tsv) the first-node
+comparison of `f015339` and `db59c04` improved 225 costs and 834
+bounds and lost none. Proofs rose from 30 to 864 of 864. Median paired
+time fell 69.28% at one node and 87.16% at 100,000. The generator
+independently enumerates the cheapest allocation for each buyer
+demand vector. Every returned plan from the new build had zero
+violation and matched that price. These small networks have at most
+ten sites. Binding capacities can still block a forest proof.
+
+The [two public controls](results/repair/shipping-public.tsv) above
+kept all 45 tree proofs and all 27 forest proofs. Paired median time
+rose 0.92% and 1.22%, respectively. On the 1,728 generated network
+pairs above, costs, bounds, statuses, nodes and residuals matched.
+
+Repeat the following for each adjacent pair of builds. Suffix `i`
+on `before`, `after` and `p` records times and the first build's
+execution position when comparing suffixes `i` and `i + 1`. For
+the new seeds use the first and last builds, seed 1383701, count
+72, one round and shuffle 1031917.
+
+```sh
+for suite in setup freight loose blocked
+do
+  mise exec -- uv run scripts/check_transport.py "$before" "$after" \
+    --suite "$suite" --seed 728031 --count 24 --rounds 3 \
+    --orders original reverse 544179 --nodes 1 100000
+done
+```
