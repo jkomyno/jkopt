@@ -1549,6 +1549,12 @@ test, 46 of 138 QP costs disagreed on **both** builds in every round.
 The largest relative difference was 90% on `liswet8`. The 690 KKT
 passes therefore include 230 reference misses per build.
 
+We exported `liswet8` again with each binary at the same tolerance
+and time limit. Every coordinate and multiplier matched. The
+[rational check](maros.md#full-automatic-qp-sweep) on each export
+gave 714.470059 ≤ optimum ≤ 714.470060 for the pinned file. The
+[manifest](maros.tsv) still lists 7144.7006.
+
 ### Repeating the LP and QP checks
 
 Build `netlib` and `maros` once per revision in release mode
@@ -1563,4 +1569,14 @@ mise exec -- uv run scripts/compare_netlib.py --tier 2 --solvers before auto \
 mise exec -- uv run scripts/compare_qp_splitting.py \
   "before=$before/maros" "after=$after/maros" --method auto \
   --tolerance 1e-8 --time-limit 2 --rounds 5 --jobs 1 > maros.tsv
+```
+
+To repeat the rational check for either binary, use
+
+```sh
+points=$(mktemp -d)
+"$after/maros" --only liswet8 --method auto --tolerance 1e-8 \
+  --time-limit 2 --points "$points"
+mise exec -- python3 scripts/bound_liswet.py \
+  .cache/benchmarks/maros/liswet8.qps "$points/liswet8.tsv"
 ```
