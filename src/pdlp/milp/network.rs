@@ -1,7 +1,9 @@
 //! Fixed-charge transshipment. Route demand on shared arcs and pack
 //! directed cuts against the activation costs using integer arithmetic.
 
-use super::{Incumbent, Problem, candidate};
+mod forest;
+
+use super::{Duration, Incumbent, Problem, candidate};
 use crate::Sense;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -11,6 +13,7 @@ struct Arc {
     flow: usize,
     switch: usize,
     cost: u64,
+    rate: u64,
 }
 
 struct Network {
@@ -104,9 +107,7 @@ impl Network {
             if !binary[j] {
                 let (from, to, z) = (from?, to?, link[j]?);
 
-                if p.objective()[j] != 0. {
-                    return None;
-                }
+                let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
                 incoming[to].push(arcs.len());
                 outgoing[from].push(arcs.len());
@@ -116,6 +117,7 @@ impl Network {
                     flow: j,
                     switch: z,
                     cost: p.objective()[z] as u64,
+                    rate,
                 });
             }
         }
@@ -540,14 +542,26 @@ pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
+    remaining: Option<Duration>,
     found: impl FnOnce(),
 ) -> Option<(Incumbent, Option<f64>)> {
     let graph = Network::read(p, ids)?;
 
-    if let Some((x, lower)) = graph.tree(&stop)
+    let priced = graph.arcs.iter().any(|a| a.rate != 0);
+    let relaxed = if priced {
+        graph.forest(remaining, &stop)
+    } else {
+        graph.tree(&stop)
+    };
+    if let Some((x, lower)) = relaxed
         && let Some(point) = candidate(p, x, ids, 0.)
+        && !stop()
     {
         return Some((point, Some(p.offset() + lower as f64)));
+    }
+
+    if priced {
+        return None;
     }
 
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
@@ -674,7 +688,7 @@ mod tests {
                 );
             }
 
-            let (point, bound) = trial(&p, &ids, || false, || {}).unwrap();
+            let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
             assert!(point.objective >= optimum as f64 - 7.);
             assert!(bound.unwrap() <= optimum as f64 - 7.);
             assert_eq!(point.violation, 0.);
@@ -711,17 +725,112 @@ mod tests {
     }
 
     #[test]
+    fn rates_can_favor_two_balanced_components() {
+        let edges = [(0, 1, 5), (1, 0, 3), (0, 3, 1), (2, 1, 1), (2, 3, 5)];
+        let (mut p, ids) = instance(&edges, &[-2, 2, -2, 2], 4.);
+        let mut cost = p.objective().to_vec();
+        cost[..5].copy_from_slice(&[1., 0., 10., 10., 1.]);
+        p.set_objective(cost).unwrap();
+        let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
+        assert_eq!(bound, Some(7.));
+        assert_eq!(point.objective, 7.);
+        assert_eq!(point.violation, 0.);
+        assert_eq!(&point.x[..5], &[2., 0., 0., 0., 2.]);
+    }
+
+    #[test]
+    fn priced_relaxation_must_respect_the_original_gate() {
+        let edges = [(0, 1, 2), (0, 1, 7)];
+        for capacity in [2., 3.] {
+            let (mut p, ids) = instance(&edges, &[-3, 3], capacity);
+            let mut cost = p.objective().to_vec();
+            cost[..2].copy_from_slice(&[1., 2.]);
+            p.set_objective(cost).unwrap();
+            let solve = || trial(&p, &ids, || false, None, || {});
+            if capacity == 2. {
+                assert!(solve().is_none());
+            } else {
+                let (point, bound) = solve().unwrap();
+                assert_eq!(point.objective, -2.);
+                assert_eq!(bound, Some(-2.));
+                assert!(trial(&p, &ids, || true, None, || {}).is_none());
+                assert!(trial(&p, &ids, || false, Some(Duration::ZERO), || {}).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn saturation_never_wraps_a_branch_or_split_to_a_cheaper_price() {
+        let edges = [(0, 1, 1), (0, 2, 2), (0, 1, 0)];
+        let (mut p, ids) = instance(&edges, &[-600_000, 300_000, 300_000], 600_000.);
+        let mut cost = p.objective().to_vec();
+        cost[..3].copy_from_slice(&[10_000., 10_000., 1_000_000.]);
+        p.set_objective(cost.clone()).unwrap();
+        assert!(trial(&p, &ids, || false, None, || {}).is_none());
+
+        // The costly parallel alternative and the split above overflow
+        // the table. A cheaper parallel arc still gives an exact total.
+        cost[2] = 1000.;
+        p.set_objective(cost).unwrap();
+        let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
+        assert_eq!(bound, Some(3_299_999_995.));
+        assert_eq!(point.objective, 3_299_999_995.);
+    }
+
+    #[test]
+    fn priced_forests_match_all_small_flows() {
+        let mut next = super::super::random_index(5131);
+        for case in 0..128 {
+            let arcs = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (2, 1), (1, 3)];
+            let edges = arcs.map(|(u, v)| (u, v, next(21) as u64));
+            let rates = arcs.map(|_| next(11) as u64);
+            let mut demand = [0; 4];
+            for _ in 0..2 {
+                demand[next(4)] -= 1;
+                demand[next(4)] += 1;
+            }
+            let mut best = u64::MAX;
+            for mut code in 0..3_u64.pow(edges.len() as u32) {
+                let mut net = [0; 4];
+                let mut cost = 0;
+                for (&(u, v, fee), &rate) in edges.iter().zip(&rates) {
+                    let x = code % 3;
+                    code /= 3;
+                    if x > 0 {
+                        cost += fee + rate * x;
+                        net[u] -= x as i64;
+                        net[v] += x as i64;
+                    }
+                }
+                if net == demand {
+                    best = best.min(cost);
+                }
+            }
+
+            let (mut p, ids) = instance(&edges, &demand, 2.);
+            let mut cost = p.objective().to_vec();
+            cost[..edges.len()].copy_from_slice(&rates.map(|rate| rate as f64));
+            p.set_objective(cost).unwrap();
+            let graph = Network::read(&p, &ids).unwrap();
+            let (x, bound) = graph.forest(None, &|| false).unwrap();
+            let point = candidate(&p, x, &ids, 0.).unwrap();
+            assert_eq!(bound, best, "network {case}");
+            assert_eq!(point.objective, best as f64 - 7.);
+        }
+    }
+
+    #[test]
     fn reroute_when_only_one_source_can_reach_the_last_sink() {
         let (p, ids) = instance(&[(0, 2, 1), (1, 2, 2), (0, 3, 3)], &[-1, -1, 1, 1], 1.);
-        let (point, _) = trial(&p, &ids, || false, || {}).unwrap();
+        let (point, _) = trial(&p, &ids, || false, None, || {}).unwrap();
         assert_eq!(point.x, [0., 1., 1., 0., 1., 1.]);
     }
 
     #[test]
     fn interrupted_or_over_capacity_routes_cannot_claim_optimality() {
         let (p, ids) = instance(&[(0, 1, 1), (1, 2, 1)], &[-2, 1, 1], 1.);
-        assert!(trial(&p, &ids, || false, || {}).is_none());
-        assert!(trial(&p, &ids, || true, || {}).is_none());
+        assert!(trial(&p, &ids, || false, None, || {}).is_none());
+        assert!(trial(&p, &ids, || true, None, || {}).is_none());
         assert!(Network::read(&p, &[2, 2]).is_none());
     }
 }

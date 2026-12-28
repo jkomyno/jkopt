@@ -1575,9 +1575,15 @@ fn search(
                 )
             })
             .or_else(|| {
-                network::trial(problem, integer_columns, expired, || {
-                    first = Some(start.elapsed())
-                })
+                network::trial(
+                    problem,
+                    integer_columns,
+                    expired,
+                    settings
+                        .time_limit
+                        .map(|t| t.saturating_sub(start.elapsed())),
+                    || first = Some(start.elapsed()),
+                )
             })
             .or_else(|| {
                 schedule::trial(problem, integer_columns, expired, || {
