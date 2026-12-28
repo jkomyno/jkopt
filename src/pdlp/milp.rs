@@ -89,6 +89,7 @@ mod set_cover;
 mod siblings;
 mod slices;
 mod spacing;
+mod tension;
 mod threshold;
 mod warm;
 mod width;
@@ -1417,6 +1418,12 @@ fn search(
                 .or_else(|| margins::solve(problem, integer_columns, expired))
                 .or_else(|| width::solve(problem, integer_columns, expired))
                 .or_else(|| threshold::solve(problem, integer_columns, expired))
+                .or_else(|| {
+                    if !original_search || indicators.is_some() {
+                        return None;
+                    }
+                    tension::trial(problem, integer_columns, || fraction_expired(2))
+                })
                 .or_else(|| blocks::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))
         })
