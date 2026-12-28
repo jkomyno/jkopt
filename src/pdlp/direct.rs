@@ -837,9 +837,13 @@ impl Direct {
         }
 
         if let Some(q) = &self.proximal {
-            for (j, rhs) in primal.iter_mut().enumerate() {
-                *rhs +=
-                    (self.diagonal[j] - PRIMAL_REGULARIZATION) * self.x[j] - q.row_dot(j, &self.x);
+            for (j, ((rhs, &d), &x)) in primal
+                .iter_mut()
+                .zip(&self.diagonal)
+                .zip(&self.x)
+                .enumerate()
+            {
+                *rhs += (d - PRIMAL_REGULARIZATION) * x - q.row_dot(j, &self.x);
             }
         }
 
@@ -849,13 +853,17 @@ impl Direct {
         self.factorization.solve_in_place(&mut self.rhs);
         let (primal, dual) = self.rhs.split_at(self.x.len());
 
-        for (j, split) in self.split[dual.len()..].iter_mut().enumerate() {
-            let d = self.var_scale[j] * split.scale;
-            let activity = d * primal[j];
+        // The projection needs only the solved step. Update x separately
+        // so that the dense relaxation reads and writes contiguous slices.
+        let bounds = &mut self.split[dual.len()..];
+        for ((split, &column), &step) in bounds.iter_mut().zip(&self.var_scale).zip(primal) {
+            let activity = column * split.scale * step;
             split.project(
                 split.z + RELAXATION * (activity - split.z) + split.lambda / split.penalty,
             );
-            self.x[j] += RELAXATION * (primal[j] - self.x[j]);
+        }
+        for (x, &step) in self.x.iter_mut().zip(primal) {
+            *x += RELAXATION * (step - *x);
         }
 
         for (split, step) in self.split.iter_mut().zip(dual) {
@@ -889,7 +897,11 @@ mod tests {
 
     #[test]
     fn coupled_box_majorization_preserves_original_curvature_and_prices() {
-        let n = 4096;
+        check_coupled_box(4096);
+        check_coupled_box(4098);
+    }
+
+    fn check_coupled_box(n: usize) {
         let q = Csr::from_triplets(
             n,
             n,
@@ -913,6 +925,7 @@ mod tests {
         .with_quadratic(q)
         .unwrap();
         let mut direct = Direct::new(&problem).unwrap();
+        assert!(direct.proximal.is_some());
         let mut center = crate::pdlp::Point::zero(&problem);
         let settings = Settings {
             tolerance: 1e-9,
