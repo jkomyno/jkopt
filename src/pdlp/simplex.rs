@@ -897,21 +897,32 @@ impl Simplex {
     // Both children inherit dual feasibility from the parent. Appending
     // rows also preserves it when the new activities start basic at zero
     // price. Refactor once, falling back to the identity on failure.
-    pub(super) fn restore_partition(&mut self, problem: &Problem, parent: &PartitionBasis) {
+    fn restore(
+        &mut self,
+        problem: &Problem,
+        basic: &[usize],
+        weights: &[f64],
+        rows: &[BasisStatus],
+        variables: Option<&[BasisStatus]>,
+    ) {
         let n = problem.num_vars();
-        let m = parent.basic.len();
-        self.basic[..m].copy_from_slice(&parent.basic);
-        self.weights[..m].copy_from_slice(&parent.weights);
+        let m = basic.len();
+        self.basic[..m].copy_from_slice(basic);
+        self.weights[..m].copy_from_slice(weights);
 
         for i in m..self.basic.len() {
             self.basic[i] = n + i;
             self.weights[i] = 1.;
         }
-        self.status[..n].fill(Lower);
-        self.status[n..n + m].copy_from_slice(&parent.sides);
-
-        for &j in &self.basic {
-            self.status[j] = Basic;
+        self.status[n..n + m].copy_from_slice(rows);
+        if let Some(sides) = variables {
+            self.status[..n].copy_from_slice(sides);
+            self.status[n + m..].fill(Basic);
+        } else {
+            self.status[..n].fill(Lower);
+            for &j in &self.basic {
+                self.status[j] = Basic;
+            }
         }
         self.cold = !self
             .factor
@@ -922,18 +933,34 @@ impl Simplex {
         }
     }
 
+    pub(super) fn restore_partition(&mut self, problem: &Problem, parent: &PartitionBasis) {
+        self.restore(problem, &parent.basic, &parent.weights, &parent.sides, None);
+    }
+
     pub(super) fn restore_branch(
         &mut self,
         problem: &Problem,
         basis: &PartitionBasis,
         sides: &[BasisStatus],
     ) {
-        self.restore_partition(problem, basis);
+        self.restore(
+            problem,
+            &basis.basic,
+            &basis.weights,
+            &basis.sides,
+            Some(sides),
+        );
+    }
 
-        if !self.cold {
-            let n = problem.num_vars();
-            self.status[..n].copy_from_slice(sides);
-        }
+    pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
+        let (variables, rows) = parent.basis();
+        self.restore(
+            problem,
+            &parent.basic,
+            &parent.weights,
+            rows,
+            Some(variables),
+        );
     }
 
     /// Heap bytes of [`Self::pack_basis`] for this LP.
@@ -999,10 +1026,6 @@ impl Simplex {
         if self.cold {
             self.reset(problem);
         }
-    }
-
-    pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
-        self.restore_branch(problem, &parent.partition_basis(), parent.basis().0);
     }
 
     /// Rebuild scaled rows after validation of the new LP. Only the
@@ -3517,6 +3540,33 @@ mod tests {
             assert_eq!(reused.status, fresh.status);
             assert_eq!(reused.basic, fresh.basic);
         }
+    }
+
+    #[test]
+    fn extending_a_live_basis_restores_upper_variables_and_appended_activities() {
+        let p = Problem::maximize(
+            vec![2., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1.5]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        let child = p
+            .with_linear_rows(
+                Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+                Bounds::at_most(vec![1.5, 0.25]).unwrap(),
+            )
+            .unwrap();
+        let settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let mut probe = Simplex::new(&child).unwrap();
+        assert_eq!(parent.solve(&p, &settings).x, [1., 0.5]);
+        assert_eq!(probe.solve(&child, &settings).x, [0.25, 1.]);
+        assert_eq!(probe.basis().1[1], Upper);
+        probe.extend_basis(&child, &parent);
+        assert_eq!(probe.basis().0, &[Upper, Basic]);
+        assert_eq!(probe.basis().1, &[Upper, Basic]);
+        assert_eq!(probe.solve(&child, &settings).x, [0.25, 1.]);
     }
 
     #[test]
