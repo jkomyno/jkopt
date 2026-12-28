@@ -550,6 +550,7 @@ fn revise_rows(
 ) -> Option<()> {
     let problem = solver.problem().with_linear_rows(matrix, rows)?;
     auto::validate_lp(&problem, &solver.settings).ok()?;
+
     let old = std::mem::replace(&mut solver.backend, super::Backend::Auto);
     let super::Backend::Simplex(simplex) = old else {
         solver.backend = old;

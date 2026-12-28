@@ -819,6 +819,7 @@ mod tests {
         .unwrap()
         .with_offset(-3.)
         .unwrap();
+
         let other = matrix().transpose();
         assert!(p.with_linear_rows(other, Bounds::free(2)).is_none());
         assert!(p.with_linear_rows(matrix(), Bounds::free(2)).is_none());

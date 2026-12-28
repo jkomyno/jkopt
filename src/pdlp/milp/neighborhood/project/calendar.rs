@@ -384,6 +384,7 @@ impl Calendar {
             let horizon = self.jobs.iter().map(|j| latest(j) + j.duration).max()?;
             reversed.horizon = horizon;
             reversed.jobs.clear();
+
             let mut offset = 0;
 
             for (group, job) in self.jobs.iter().enumerate() {
@@ -412,6 +413,7 @@ impl Calendar {
                 }
                 return Some((starts, peak));
             }
+
             budget = search.budget;
             scratch = search.prices.cost;
         }

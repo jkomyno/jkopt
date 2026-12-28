@@ -237,6 +237,7 @@ impl<T: Real> Csr<T> {
     /// Transposes the first `rows` rows without copying the trailing entries.
     pub(crate) fn transpose_prefix(&self, rows: usize) -> Self {
         let nnz = self.row_ptr[rows] as usize;
+
         let mut row_ptr = vec![0_u32; self.ncols + 1];
 
         for &col in &self.col_idx[..nnz] {

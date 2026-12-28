@@ -327,6 +327,7 @@ impl Brancher {
                     budget.objective_step,
                 )
             };
+
             let serial = || {
                 let mut workspace = None;
                 probes
@@ -686,6 +687,7 @@ mod tests {
                 value: lp.x[j],
                 up,
             };
+
             let run = |scratch: &mut Option<Simplex>| {
                 evaluate(
                     scratch,
@@ -705,6 +707,7 @@ mod tests {
             assert_eq!(reused.lower, fresh.lower);
             assert_eq!(reused.primal, fresh.primal);
         }
+
         assert_eq!(parent.basis(), (status.0.as_slice(), status.1.as_slice()));
     }
 

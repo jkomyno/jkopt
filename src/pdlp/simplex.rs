@@ -915,11 +915,13 @@ impl Simplex {
             self.weights[i] = 1.;
         }
         self.status[n..n + m].copy_from_slice(rows);
+
         if let Some(sides) = variables {
             self.status[..n].copy_from_slice(sides);
             self.status[n + m..].fill(Basic);
         } else {
             self.status[..n].fill(Lower);
+
             for &j in &self.basic {
                 self.status[j] = Basic;
             }
@@ -1038,9 +1040,11 @@ impl Simplex {
         } else {
             self.partition_basis()
         };
+
         let status = std::mem::take(&mut self.status);
         let factor = keep.is_none().then(|| std::mem::take(&mut self.factor));
         drop(self);
+
         let mut next = Self::new(problem).expect("validated LP dimensions");
 
         if let Some(factor) = factor {
@@ -1079,6 +1083,7 @@ impl Simplex {
         basis
             .sides
             .extend(rows.iter().zip(keep).filter(|(_, k)| **k).map(|(s, _)| *s));
+
         basis
     }
 
@@ -3551,12 +3556,14 @@ mod tests {
             Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
         )
         .unwrap();
+
         let child = p
             .with_linear_rows(
                 Csr::from_triplets(2, 2, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
                 Bounds::at_most(vec![1.5, 0.25]).unwrap(),
             )
             .unwrap();
+
         let settings = Settings::default();
         let mut parent = Simplex::new(&p).unwrap();
         let mut probe = Simplex::new(&child).unwrap();

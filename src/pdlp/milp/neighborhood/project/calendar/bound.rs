@@ -85,6 +85,7 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     // bound. Fix the total price and distribute it across periods to
     // expose overloads. Only interior cumulative prices can move.
     let feasibility = model.jobs.iter().all(|j| j.cost(j.latest) == 0);
+
     // Tiny feasibility checks visit fewer events than pricing
     // iterations. Zero prices leave the event proof unchanged.
     if feasibility && model.jobs.len() <= 8 {

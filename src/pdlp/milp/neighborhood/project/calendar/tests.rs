@@ -23,6 +23,7 @@ fn make(capacity: usize, jobs: &[(usize, usize, usize, usize, i32)]) -> Calendar
         })
         .collect();
     jobs.sort_by_key(|j| j.release);
+
     Calendar {
         jobs,
         capacity,
@@ -85,7 +86,6 @@ fn event_search_matches_arbitrary_slot_enumeration() {
     for trial in 0..128 {
         let capacity = 1 + sample(5);
         let mut jobs = Vec::new();
-
         let priced = trial >= 96;
         let count = if priced { 9 + sample(3) } else { 4 + sample(4) };
 
@@ -96,6 +96,7 @@ fn event_search_matches_arbitrary_slot_enumeration() {
             jobs.push((release, latest, 1 + sample(5), 1 + sample(capacity), due));
         }
         let model = make(capacity, &jobs);
+
         for peak in [false, true] {
             let mut room = vec![capacity; model.horizon];
             let expected = enumerate(&model.jobs, &mut room, peak);

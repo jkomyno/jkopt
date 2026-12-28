@@ -288,6 +288,7 @@ impl Separator<'_> {
 
     fn base(&self, base: &mut Base, ints: &mut Vec<(usize, Real)>) -> Option<()> {
         let mut rhs = self.rhs;
+
         ints.clear();
         base.conts.clear();
         base.ints.clear();
@@ -377,6 +378,7 @@ impl Separator<'_> {
             deltas,
         } = scratch;
         self.base(base, terms)?;
+
         shifts.clear();
         shifts.extend(base.ints.iter().map(|t| {
             let x = self.x[t.col];
@@ -470,7 +472,9 @@ impl Separator<'_> {
         }
         // Bounds on 1 - f0.
         let (low, high) = (sum(1., -f0.hi).0, sum(1., -f0.lo).1);
+
         terms.clear();
+
         let mut rhs = Real::exact(floor);
 
         for (t, choice) in base.ints.iter().zip(shifts) {

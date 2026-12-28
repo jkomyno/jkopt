@@ -34,6 +34,7 @@ fn round(
     ends: &mut Vec<(usize, i128, i128)>,
 ) -> Option<Cut> {
     let n = p.num_vars();
+
     ends.clear();
 
     for (j, c) in coefficients.iter_mut().enumerate() {
@@ -191,6 +192,7 @@ pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
 
     let p = solver.problem();
     let sides = simplex.basis().1;
+
     if !sides.get(rows..)?.contains(&BasisStatus::Basic) {
         return None;
     }
@@ -198,6 +200,7 @@ pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
     let a = p.constraints();
     let mut height = p.num_rows();
     let mut entries = a.nnz();
+
     let mut keep = vec![true; height];
 
     for (i, &side) in sides.iter().enumerate().skip(rows) {
@@ -386,6 +389,7 @@ fn rounded(
     fractional.sort_by(|&j, &k| distance(k).total_cmp(&distance(j)));
 
     let mut prices = Vec::new();
+
     for j in fractional.into_iter().take(16) {
         if stop() {
             return None;
@@ -397,6 +401,7 @@ fn rounded(
 
         coefficients.clear();
         coefficients.resize(n + m, 0);
+
         for (i, &v) in prices.iter().enumerate() {
             let q = (v * 4096.).round().clamp(-LIMIT, LIMIT) as i128;
 
@@ -540,6 +545,7 @@ mod tests {
         let x = [0., 7.5, 0., 1.];
 
         let mut ends = Vec::new();
+
         for mut row in [vec![0, 2, 0, 1], vec![0, 0, 0, 1, 2]] {
             let cut = round(&p, &integer, &x, &mut row, 16, 2, &mut ends);
             assert_eq!(cut, Some(((vec![1], vec![1.]), 7.)));
