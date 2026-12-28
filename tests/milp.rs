@@ -2809,6 +2809,7 @@ fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
 fn small_weighted_cover_eliminates_subsets_missing_a_demand() {
     let mut p = complete_cover(16, 5);
     p.set_objective((1..=16).map(f64::from).collect()).unwrap();
+
     let ids = (0..16).rev().collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
@@ -2828,10 +2829,12 @@ fn the_cheapest_cover_can_mix_both_parts_of_a_large_subset_mask() {
     // expensive columns straddle the split between packed and indexed bits.
     let mut p = complete_cover(21, 4);
     let mut prices = vec![1.; 21];
+
     for j in [0, 5, 20] {
         prices[j] = 2.;
     }
     p.set_objective(prices).unwrap();
+
     let ids = (0..21).collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
@@ -2839,6 +2842,7 @@ fn the_cheapest_cover_can_mix_both_parts_of_a_large_subset_mask() {
     let point = result.incumbent.unwrap();
     assert_eq!(point.violation, 0.);
     assert_eq!(point.objective, 18.);
+
     for (j, &v) in point.x.iter().enumerate() {
         assert_eq!(v, f64::from(![0, 5, 20].contains(&j)));
     }

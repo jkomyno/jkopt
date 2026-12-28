@@ -2239,6 +2239,7 @@ fn search(
         && !implied_upper
         && (16..=20_000).contains(&original.num_vars())
         && original.num_rows() <= 4096;
+
     let mut prepared = None;
     let mut choice_step = None;
     let mut root_hint = None;
@@ -2340,6 +2341,7 @@ fn search(
         }
 
         let mut deferred = None;
+
         if bound != f64::INFINITY && !dominated(bound, best) {
             if result.nodes >= node_limit {
                 break NodeLimit;
@@ -2697,11 +2699,13 @@ fn search(
                         let stop = || {
                             settings.cancelled() || deadline.is_some_and(|t| Instant::now() >= t)
                         };
+
                         // Prefer the projected assignment when it can be checked
                         // after separation. It never supplies a bound.
                         if neighborhoods && mixed && original.constraints().nnz() <= 1_000_000 {
                             let room = node_limit.saturating_sub(result.nodes).min(spendable);
                             prepared = neighborhood::prepare(original, integer_columns, room, stop);
+
                             if node_step.is_none()
                                 && prepared
                                     .as_ref()
@@ -3179,6 +3183,7 @@ fn search(
                             bound: second.1,
                         });
                         ((lo[j], hi[j]), bound) = first;
+
                         // A wide assignment can descend hundreds of levels
                         // before closing its first leaf. Revisit weaker
                         // branches early when only the global price has

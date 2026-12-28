@@ -128,6 +128,7 @@ impl Queue {
         // A saved basis keeps one basic index, weight and status per
         // row. Cap their combined row count even for tall systems.
         let limit = (1 << 20) / simplex.basis().1.len().max(1);
+
         if self.open.len() + 2 > limit.min(1024) || self.current.len() >= 64 {
             return false;
         }

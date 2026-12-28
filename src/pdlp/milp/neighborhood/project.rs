@@ -76,6 +76,7 @@ fn project(
             if exact && pivot.abs() != 1. {
                 return None;
             }
+
             let j = col as usize;
             let mut offset = b.lower()[i];
 
@@ -180,7 +181,9 @@ fn update(columns: &Csr<f64>, rows: &mut [Row], j: usize, sign: f64) {
 // pairwise interactions in a busy time slot.
 fn components(groups: &[(usize, Vec<usize>)], columns: &Csr<f64>, m: usize) -> Vec<Vec<usize>> {
     let mut links = super::super::integral::Signs::new(groups.len());
+
     let mut owner = vec![None; m];
+
     for (k, (_, ids)) in groups.iter().enumerate() {
         for &j in ids {
             for &i in columns.row(j).0 {
@@ -191,10 +194,13 @@ fn components(groups: &[(usize, Vec<usize>)], columns: &Csr<f64>, m: usize) -> V
         }
     }
     let mut parts = vec![Vec::new(); groups.len()];
+
     for k in 0..groups.len() {
         parts[links.root(k).0].push(k);
     }
+
     parts.retain(|p| !p.is_empty());
+
     parts
 }
 
@@ -264,6 +270,7 @@ impl Assignment {
                 continue;
             };
             let released = values[t];
+
             if active == new || (released > 0.) != excess {
                 continue;
             }
@@ -283,6 +290,7 @@ impl Assignment {
                 let (rs, vs) = self.columns.row(j);
                 let added = rs.binary_search(&i).map_or(0., |t| vs[t]);
                 let row = &self.rows[i as usize];
+
                 if row.error(row.value - released + added) > 1e-8 {
                     continue;
                 }
@@ -321,6 +329,7 @@ impl Assignment {
         // work budget, including rescans of the same choices.
         loop {
             let mut moved = false;
+
             for (k, (_, choices)) in groups.iter().enumerate() {
                 if !spend(choices.len()) {
                     return changed;
@@ -516,6 +525,7 @@ impl Pricing {
     // Order those jobs first, keeping starts aligned with their job.
     fn order(&mut self, groups: &mut [(usize, Vec<usize>)], rows: &[Row]) -> Option<()> {
         let mut jobs = Vec::with_capacity(groups.len());
+
         for (&i, group) in self.starts.iter().zip(groups.iter_mut()) {
             let offset = rows[i].price?.1;
             group
@@ -523,9 +533,11 @@ impl Pricing {
                 .sort_by(|&j, &k| self.cost[j].total_cmp(&self.cost[k]));
             jobs.push((offset, i, std::mem::take(group)));
         }
+
         jobs.sort_by(|(a, _, (_, x)), (b, _, (_, y))| {
             a.total_cmp(b).then_with(|| y.len().cmp(&x.len()))
         });
+
         for (k, (_, i, group)) in jobs.into_iter().enumerate() {
             groups[k] = group;
             self.starts[k] = i;
@@ -551,8 +563,10 @@ pub(super) fn trial(
     let (mut rows, columns) = project(p, ids, false, &stop)?;
     let mut prices = Pricing::read(p, groups, &columns, &rows, &stop);
     let mut passes = 1;
+
     if priced_only {
         let pricing = prices.as_mut()?;
+
         if !pricing.peak {
             pricing.order(groups, &rows)?;
             passes = 2;
@@ -564,11 +578,13 @@ pub(super) fn trial(
     let limits: Vec<_> = rows.iter().map(|r| r.hi).collect();
     let mut winner = None;
     let mut best = f64::INFINITY;
+
     for pass in 0..passes {
         if pass != 0 {
             if best == 0. || stop() {
                 break;
             }
+
             for row in &mut rows {
                 row.weight = 1.;
                 row.value = 0.;
@@ -633,6 +649,7 @@ fn repair(
     let mut winner = None;
     let mut best = f64::INFINITY;
     let mut budget = 20_000_000usize / passes;
+
     'repair: for step in 0..20_000 / passes {
         if stop() || budget == 0 {
             break;
@@ -801,11 +818,13 @@ mod tests {
                 price: Some((i, offset)),
             })
             .collect::<Vec<_>>();
+
         let mut pricing = Pricing {
             cost: vec![0., 0., 3., 1., 5., 4., 2.],
             starts: vec![1, 0, 2],
             peak: false,
         };
+
         let mut groups = [(1, vec![1, 0]), (1, vec![2, 3]), (1, vec![4, 5, 6])];
         pricing.order(&mut groups, &rows).unwrap();
 
@@ -862,6 +881,7 @@ mod tests {
     #[test]
     fn exchanges_skip_replacements_that_still_occupy_the_blocked_slot() {
         let groups = [(1, vec![0, 4, 5, 6, 1]), (1, vec![2, 3])];
+
         for sign in [1., -1.] {
             let mut jobs = two_jobs(sign, 1.);
             // Only start 1 frees the slot for the cheaper start 3.

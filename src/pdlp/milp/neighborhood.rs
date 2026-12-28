@@ -553,6 +553,7 @@ impl Search<'_, '_> {
             let assignment = project::trial(p, self.integers, &mut groups, false, stop);
             (groups, assignment)
         };
+
         if let Some(mut assignment) = assignment {
             let first = self.fixed_lp(solver, &assignment.point(), 0.5);
 
@@ -1117,6 +1118,7 @@ mod tests {
             assert!(prepare(&p, &ids, room, || true).is_none());
             assert!(prepare(&p, &ids[..3], room, || false).is_none());
             let plan = prepare(&p, &ids, room, || false).unwrap();
+
             for prepared in [None, Some(plan)] {
                 let mut calls = 0;
                 let point = run(

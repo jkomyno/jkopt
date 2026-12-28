@@ -17,6 +17,7 @@ pub(in crate::pdlp::milp) fn solve(
 ) -> Option<Incumbent> {
     let sign = p.sense().sign();
     let small = |v: f64| v.abs() <= MAX && v.fract() == 0.;
+
     if ids.len() < 4
         || ids.len() >= p.num_vars()
         || p.num_vars() > 20_000
@@ -34,9 +35,11 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
     let groups = quota_groups(p, ids)?;
+
     if !single_choices(&groups, ids) || p.constraints().values().iter().any(|&a| !small(a)) {
         return None;
     }
+
     for bounds in [p.row_bounds(), p.var_bounds()] {
         if bounds
             .lower()
@@ -51,7 +54,9 @@ pub(in crate::pdlp::milp) fn solve(
     let prices = Pricing::read(p, &groups, &columns, &rows, &stop)?;
     let parts = components(&groups, &columns, rows.len());
     let mut budget = 1usize << 24;
+
     let mut x = vec![0_f64; p.num_vars()];
+
     let mut loads = vec![0.; rows.len()];
     let mut touched = Vec::new();
     let mut current = Vec::new();
@@ -64,6 +69,7 @@ pub(in crate::pdlp::milp) fn solve(
         let cases = part
             .iter()
             .try_fold(1usize, |n, &k| n.checked_mul(groups[k].1.len()))?;
+
         if cases > 16_384 || stop() {
             return None;
         }
@@ -74,38 +80,48 @@ pub(in crate::pdlp::milp) fn solve(
             if plan.is_multiple_of(256) && stop() {
                 return None;
             }
+
             for i in touched.drain(..) {
                 loads[i] = 0.;
             }
+
             current.clear();
+
             let mut cost: f64 = 0.;
+
             for &k in &part {
                 let choices = &groups[k].1;
                 let j = choices[plan % choices.len()];
                 plan /= choices.len();
                 cost = prices.combine(cost, prices.cost[j]);
+
                 if cost >= best {
                     continue 'plans;
                 }
 
                 let (rs, vs) = columns.row(j);
                 budget = budget.checked_sub(rs.len() + 1)?;
+
                 for (&i, &a) in rs.iter().zip(vs) {
                     let i = i as usize;
+
                     // Every projected coefficient is nonnegative. More
                     // choices cannot undo an overload in this plan.
                     if loads[i] == 0. {
                         touched.push(i);
                     }
                     loads[i] += a;
+
                     if loads[i] > rows[i].hi {
                         continue 'plans;
                     }
                 }
+
                 current.push(j);
             }
             best = cost;
             chosen.clone_from(&current);
+
             if best == 0. {
                 break;
             }
@@ -114,6 +130,7 @@ pub(in crate::pdlp::milp) fn solve(
             return None;
         }
         optimum = prices.combine(optimum, best);
+
         for (&k, &j) in part.iter().zip(&chosen) {
             x[j] = 1.;
             update(&columns, &mut rows, j, 1.);
@@ -125,6 +142,7 @@ pub(in crate::pdlp::milp) fn solve(
     for row in rows {
         x[row.variable] = row.offset + row.value;
     }
+
     if stop() || x.iter().any(|&v| !small(v)) {
         return None;
     }
@@ -143,9 +161,13 @@ mod tests {
         let n = jobs * 4 + jobs / 2;
         let m = jobs * 3 + jobs / 2 + 1;
         let mut a = Vec::new();
+
         let mut lo = vec![0.; m];
+
         let mut hi = vec![0.; m];
+
         let mut upper = vec![5.; n];
+
         let mut cost = vec![0.; n];
 
         for k in 0..jobs {
@@ -171,6 +193,7 @@ mod tests {
                 (t + 2, s, -1.),
                 (r, j, 1.),
             ]);
+
             if k % 2 == 0 {
                 let slot = jobs * 4 + k / 2;
                 a.push((r, slot, -1.));
@@ -185,6 +208,7 @@ mod tests {
         } else {
             Problem::minimize
         };
+
         build(
             cost,
             Csr::from_triplets(m, n, a).unwrap(),
@@ -199,6 +223,7 @@ mod tests {
     #[test]
     fn separate_shifts_share_a_peak_or_add_private_delays() {
         let ids = (0..80).collect::<Vec<_>>();
+
         for maximize in [false, true] {
             for peak in [false, true] {
                 let p = shifts(40, maximize, peak, false, 3.);
@@ -216,9 +241,11 @@ mod tests {
         let p = shifts(2, false, false, false, 3.);
         assert!(solve(&p, &ids, || true).is_none());
         assert!(solve(&p, &ids[..3], || false).is_none());
+
         for v in [2.5, MAX + 1., -2.] {
             assert!(solve(&shifts(2, false, false, false, v), &ids, || false).is_none());
         }
+
         assert!(solve(&shifts(2, false, false, true, 3.), &ids, || false).is_none());
     }
 }

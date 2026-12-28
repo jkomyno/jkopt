@@ -26,6 +26,7 @@ fn price(p: &Problem, j: usize) -> Option<u32> {
 // One exclusion bit per selection, up to 4 MiB and 32 bytes per input nonzero.
 pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let n = p.num_vars();
+
     if n > 25
         || p.num_rows() <= n
         || 1usize << n.saturating_sub(6) > p.constraints().nnz().saturating_mul(4)
@@ -45,7 +46,9 @@ pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         .map(|mask| (sum(mask), mask))
         .collect::<Vec<_>>();
     low.sort_unstable();
+
     let mut subsets = [0u64; 64];
+
     for (mask, word) in subsets[..low.len()].iter_mut().enumerate() {
         for (k, &(_, choice)) in low.iter().enumerate() {
             if choice & !mask == 0 {
@@ -58,20 +61,26 @@ pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     // Mark the low subsets together, then propagate to the high ones.
     let full = (1usize << n) - 1;
     let mut excluded = vec![0u64; (full >> 6) + 1];
+
     for i in 0..p.num_rows() {
         if i % 1024 == 0 && stop() {
             return None;
         }
+
         let missed = demand(p, i)?.iter().fold(full, |s, &j| s & !(1 << j));
         excluded[missed >> 6] |= subsets[missed & 63];
     }
+
     for j in 6..n {
         if stop() {
             return None;
         }
+
         let bit = 1 << (j - 6);
+
         for block in excluded.chunks_exact_mut(2 * bit) {
             let (off, on) = block.split_at_mut(bit);
+
             for (a, b) in off.iter_mut().zip(on) {
                 *a |= *b;
             }
@@ -82,28 +91,35 @@ pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     // Charge just that purchase. All 25 prices sum to at most 250,000.
     let mut total = 0;
     let mut best = (u32::MAX, 0);
+
     for i in 0..excluded.len() {
         if i % 4096 == 0 && stop() {
             return None;
         }
         let high = i ^ (i >> 1);
+
         if i > 0 {
             let j = i.trailing_zeros() as usize;
+
             if high & (1 << j) == 0 {
                 total -= prices[6 + j];
             } else {
                 total += prices[6 + j];
             }
         }
+
         let k = excluded[high].trailing_ones() as usize;
+
         if let Some(&(c, choice)) = low.get(k) {
             best = best.min((total + c, (high << 6) | choice));
         }
     }
     let (cost, mask) = best;
+
     if stop() || cost == u32::MAX {
         return None;
     }
+
     let x = (0..n).map(|j| f64::from(mask & (1 << j) != 0)).collect();
     let point = candidate(p, x, ids, 0.)?;
     (point.objective == p.offset() + p.sense().sign() * f64::from(cost)).then_some(point)
@@ -150,8 +166,10 @@ impl Walk {
             }
 
             let cols = demand(p, i)?;
+
             for &j in cols {
                 let j = j as usize;
+
                 if sets[j].len() >= max_rows {
                     return None;
                 }
@@ -253,13 +271,16 @@ impl Walk {
     fn repair(&mut self, i: usize, skip: Option<usize>, t: usize) -> usize {
         let row = &self.rows[i];
         let mut scanned = row.len();
+
         // A long set can contain thousands of already covered rows.
         // Price every choice from the remaining demands in one pass.
         if !self.gains.is_empty() {
             self.gains.fill(0);
             scanned += self.gains.len();
+
             for &h in &self.missing {
                 scanned += self.rows[h].len();
+
                 for &j in &self.rows[h] {
                     self.gains[j as usize] += self.weight[h];
                 }
@@ -313,6 +334,7 @@ impl Walk {
                 }
             }
         }
+
         scanned
     }
 }
@@ -350,9 +372,11 @@ pub(super) fn long_sets(
     }
     let mut walk = Walk::read(p, usize::MAX)?;
     let longest = walk.sets.iter().map(Vec::len).max()?;
+
     if longest <= PRICED_ROWS_PER_SET {
         return None;
     }
+
     // A solution with k purchases has k(n-k) single exchanges, at
     // most floor(n^2/4). Limit the total visits to the longest set
     // and resets of the gain buffer to 2^24 entries each.
@@ -361,6 +385,7 @@ pub(super) fn long_sets(
     let steps = (n / 2)
         .saturating_mul(n - n / 2)
         .min((1 << 24) / longest.max(n));
+
     let target = bound - p.sense().sign() * p.offset();
     exchange(walk, p, ids, Some(target), steps, stop)
 }
@@ -483,6 +508,7 @@ mod tests {
 
         for cap in [1., 0.] {
             let mut lower = vec![1.; n + 1];
+
             let mut upper = vec![f64::INFINITY; n + 1];
             lower[n] = 0.;
             upper[n] = cap;
@@ -498,6 +524,7 @@ mod tests {
             assert!(long_sets(&p, &ids, 1., || true).is_none());
             assert!(long_sets(&p, &ids[..2], 1., || false).is_none());
             let point = long_sets(&p, &ids, 1., || false);
+
             if cap == 1. {
                 let point = point.unwrap();
                 assert_eq!(point.x, [0., 0., 1.]);
@@ -511,9 +538,11 @@ mod tests {
     #[test]
     fn packed_masks_match_direct_subset_pricing() {
         let mut pick = super::super::random_index(60827);
+
         for n in 1..=12 {
             let ids = (0..n).rev().collect::<Vec<_>>();
             let full = (1usize << n) - 1;
+
             for _ in 0..12 {
                 let costs = (0..n).map(|_| pick(9) + 1).collect::<Vec<_>>();
                 let rows = (0..2 * n + 1).map(|_| pick(full) + 1).collect::<Vec<_>>();
@@ -521,6 +550,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .flat_map(|(i, &r)| bits(r).map(move |j| (i, j, 1.)));
+
                 let p = Problem::minimize(
                     costs.iter().map(|&c| c as f64).collect(),
                     Csr::from_triplets(rows.len(), n, entries).unwrap(),
@@ -528,6 +558,7 @@ mod tests {
                     Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
                 )
                 .unwrap();
+
                 let (price, mask) = (0..=full)
                     .filter(|m| rows.iter().all(|r| r & m != 0))
                     .map(|m| {
@@ -541,8 +572,10 @@ mod tests {
                     })
                     .min()
                     .unwrap();
+
                 let point = small(&p, &ids, || false).unwrap();
                 assert_eq!(point.objective, price as f64);
+
                 for (j, &v) in point.x.iter().enumerate() {
                     assert_eq!(v, f64::from(mask & (1 << j) != 0));
                 }
@@ -560,6 +593,7 @@ mod tests {
             (0..4).flat_map(|i| [(i, i % 3, 1.), (i, (i + 1) % 3, 1.)]),
         )
         .unwrap();
+
         let problem = |cap| {
             Problem::maximize(
                 vec![-3., -4., -10.],
@@ -587,6 +621,7 @@ mod tests {
             })
             .is_none()
         );
+
         for v in [-0.5, -10001., 1.] {
             p.set_objective(vec![v, -4., -10.]).unwrap();
             assert!(small(&p, &ids, || false).is_none());
