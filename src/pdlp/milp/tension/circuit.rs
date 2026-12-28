@@ -37,6 +37,7 @@ struct Edge {
 }
 
 struct Chord {
+    row: usize,
     lap: usize,
     coefficient: f64,
     correction: f64,
@@ -51,9 +52,9 @@ struct Graph {
 
 impl Graph {
     fn read(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Self> {
-        let m = p.num_rows();
+        let m = ids.len();
         let size = p.num_vars();
-        if ids.len() != m
+        if p.num_rows() < m
             || !(1..=512).contains(&m)
             || p.sense() != Sense::Minimize
             || !(2 * m + 1..2 * m + LIMIT).contains(&size)
@@ -64,6 +65,15 @@ impl Graph {
         let rows = p.row_bounds();
         let vars = p.var_bounds();
         let cost = p.objective();
+        // Extra inequalities may constrain the real schedule. Omit
+        // them from the relaxation and require the lifted candidate
+        // to satisfy every original row, including those omitted here.
+        let equations: Vec<_> = (0..p.num_rows())
+            .filter(|&i| rows.lower()[i] == rows.upper()[i])
+            .collect();
+        if equations.len() != m {
+            return None;
+        }
         let mut lap = vec![false; size];
         let mut used = vec![0usize; size];
         let mut period = 0;
@@ -73,9 +83,9 @@ impl Graph {
             }
             lap[j] = true;
         }
-        for i in 0..m {
+        for &i in &equations {
             let rhs = rows.lower()[i];
-            if rows.upper()[i] != rhs || rhs.abs() > 1e6 || (rhs - rhs.round()).abs() > 1e-9 {
+            if rhs.abs() > 1e6 || (rhs - rhs.round()).abs() > 1e-9 {
                 return None;
             }
             let (cols, vs) = p.constraints().row(i);
@@ -107,7 +117,7 @@ impl Graph {
         let mut private = Vec::with_capacity(m);
         let mut chords = Vec::with_capacity(m);
 
-        for i in 0..m {
+        for &i in &equations {
             let (cols, vs) = p.constraints().row(i);
             let (&j, &v) = cols.iter().zip(vs).find(|&(&j, _)| lap[j as usize])?;
             let (&k, &s) = cols
@@ -121,6 +131,7 @@ impl Graph {
             selected[k as usize] = true;
             private.push((k as usize, s));
             chords.push(Chord {
+                row: i,
                 lap: j as usize,
                 coefficient: v,
                 correction: (rhs - rhs.round()) * s,
@@ -146,7 +157,7 @@ impl Graph {
         // Number edges by their role in the equations, so permuting
         // rows or columns need not rearrange the proposed shifts.
         let mut signature = vec![(0_usize, 0_i32); tree.len()];
-        for i in 0..m {
+        for &i in &equations {
             let (cols, vs) = p.constraints().row(i);
             let rhs = rows.lower()[i].round() as i32;
             for (&j, &v) in cols.iter().zip(vs) {
@@ -174,7 +185,7 @@ impl Graph {
             index[j] = i;
         }
         let mut paths = Vec::with_capacity(m);
-        for (i, &(k, s)) in private.iter().enumerate() {
+        for (&i, &(k, s)) in equations.iter().zip(&private) {
             let (cols, vs) = p.constraints().row(i);
             let mut path = Path::default();
             for (&j, &v) in cols.iter().zip(vs) {
@@ -220,7 +231,7 @@ impl Graph {
             add(
                 graph.chord(paths[i])?,
                 k,
-                -(s * rows.lower()[i]).round() as i32,
+                -(s * rows.lower()[chords[i].row]).round() as i32,
             );
         }
         Some(Self {
@@ -249,7 +260,7 @@ impl Graph {
         for (i, c) in self.chords.iter().enumerate() {
             let e = &self.edges[self.n - 1 + i];
             x[e.column] += c.correction;
-            x[c.lap] = ((p.row_bounds().lower()[i] - p.constraints().row_dot(i, &x))
+            x[c.lap] = ((p.row_bounds().lower()[c.row] - p.constraints().row_dot(c.row, &x))
                 / c.coefficient)
                 .round();
         }

@@ -88,3 +88,36 @@ fn a_signed_grid_candidate_passes_the_original_equations() {
     assert_eq!(point.violation, 0.);
     assert_eq!(point.objective, best);
 }
+
+#[test]
+fn interleaved_inequalities_are_checked_on_the_lifted_point() {
+    let ids = [7, 8, 9, 10];
+    let (p, best) = (0..128)
+        .map(|i| model(i, 0))
+        .find(|(_, b)| b.is_finite() && *b > 0.)
+        .unwrap();
+    let mut entries = vec![(1, 0, 1.)];
+    for i in 0..p.num_rows() {
+        let (cols, values) = p.constraints().row(i);
+        for (&j, &v) in cols.iter().zip(values) {
+            entries.push((i + usize::from(i > 0), j as usize, v));
+        }
+    }
+    for rhs in [p.var_bounds().upper()[0], -1.] {
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = lo.clone();
+        lo.insert(1, f64::NEG_INFINITY);
+        hi.insert(1, rhs);
+        let q = Problem::minimize(
+            p.objective().to_vec(),
+            Csr::from_triplets(5, 11, entries.clone()).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            p.var_bounds().clone(),
+        )
+        .unwrap();
+        let graph = Graph::read(&q, &ids, &|| false).unwrap();
+        let seed = graph.polish(&[0; LIMIT], &|| false).unwrap();
+        let point = graph.point(&q, &ids, &seed, 0.);
+        assert_eq!(point.map(|v| v.objective), (rhs >= 0.).then_some(best));
+    }
+}
