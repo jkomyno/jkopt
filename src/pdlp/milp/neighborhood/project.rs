@@ -163,6 +163,8 @@ pub(super) struct Assignment {
     columns: Csr<f64>,
     rows: Vec<Row>,
     selected: Vec<usize>,
+    // Individual delays can be traded. A shared peak cannot.
+    charges: Option<Vec<f64>>,
 }
 
 impl Assignment {
@@ -175,6 +177,112 @@ impl Assignment {
         x
     }
 
+    fn select(&mut self, k: usize, j: usize) {
+        let old = std::mem::replace(&mut self.selected[k], j);
+        update(&self.columns, &mut self.rows, old, -1.);
+        update(&self.columns, &mut self.rows, j, 1.);
+    }
+
+    fn blocked(&self, old: usize, new: usize) -> Option<u32> {
+        let (removed, _) = self.columns.row(old);
+        let (added, _) = self.columns.row(new);
+        removed.iter().chain(added).copied().find(|&i| {
+            let r = &self.rows[i as usize];
+            r.error(r.value) > 1e-8
+        })
+    }
+
+    // One job may need to give up a slot before another can move earlier.
+    // Only try contributors to the first newly violated row.
+    fn make_room(
+        &mut self,
+        groups: &[(usize, Vec<usize>)],
+        cost: &[f64],
+        i: u32,
+        (old, new): (usize, usize),
+        spend: &mut impl FnMut(usize) -> bool,
+    ) -> bool {
+        let saving = cost[old] - cost[new];
+        let row = &self.rows[i as usize];
+        let excess = row.value > row.hi;
+        let touched = self.columns.row(old).0.len() + self.columns.row(new).0.len();
+
+        for (k, (_, choices)) in groups.iter().enumerate() {
+            let active = self.selected[k];
+            let (rows, values) = self.columns.row(active);
+
+            if active == new
+                || !rows
+                    .binary_search(&i)
+                    .is_ok_and(|j| (values[j] > 0.) == excess)
+            {
+                continue;
+            }
+
+            if !spend(choices.len()) {
+                return false;
+            }
+            let work = touched + rows.len();
+            for &j in choices {
+                if active == j || cost[j] - cost[active] >= saving {
+                    continue;
+                }
+                if !spend(work + self.columns.row(j).0.len()) {
+                    return false;
+                }
+
+                self.select(k, j);
+                if self.blocked(old, new).is_none() && self.blocked(active, j).is_none() {
+                    return true;
+                }
+                self.select(k, active);
+            }
+        }
+        false
+    }
+
+    fn exchange(
+        &mut self,
+        groups: &[(usize, Vec<usize>)],
+        cost: &[f64],
+        stop: &impl Fn() -> bool,
+        mut budget: usize,
+    ) -> bool {
+        let mut spend = |work| {
+            budget = budget.saturating_sub(work);
+            budget > 0 && !stop()
+        };
+        let mut changed = false;
+
+        for (k, (_, choices)) in groups.iter().enumerate() {
+            if !spend(choices.len()) {
+                return changed;
+            }
+            let old = self.selected[k];
+            for &j in choices {
+                if cost[j] >= cost[old] {
+                    continue;
+                }
+                if !spend(
+                    groups.len() + self.columns.row(old).0.len() + self.columns.row(j).0.len(),
+                ) {
+                    return changed;
+                }
+
+                self.select(k, j);
+                if let Some(i) = self.blocked(old, j)
+                    && !self.make_room(groups, cost, i, (old, j), &mut spend)
+                {
+                    self.select(k, old);
+                    continue;
+                }
+                changed = true;
+                break;
+            }
+        }
+        changed
+    }
+
     pub(super) fn guide(
         &mut self,
         groups: &[(usize, Vec<usize>)],
@@ -185,6 +293,7 @@ impl Assignment {
             columns,
             rows,
             selected,
+            ..
         } = self;
 
         let mut changed = false;
@@ -240,7 +349,10 @@ impl Assignment {
             }
         }
 
-        changed
+        self.charges
+            .take()
+            .is_some_and(|cost| self.exchange(groups, &cost, &stop, budget))
+            || changed
     }
 }
 
@@ -398,6 +510,7 @@ pub(super) fn trial(
                     columns,
                     rows,
                     selected,
+                    charges: None,
                 });
             };
 
@@ -506,5 +619,66 @@ pub(super) fn trial(
         columns,
         rows,
         selected,
+        charges: prices.filter(|p| !p.peak).map(|p| p.cost),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_jobs(sign: f64, delay: f64) -> Assignment {
+        // Jobs A and B have two start choices each. The two cheapest
+        // choices (0 and 3) compete for the same unit of capacity.
+        Assignment {
+            columns: Csr::from_triplets(4, 1, [(0, 0, sign), (3, 0, sign)]).unwrap(),
+            rows: vec![Row {
+                lo: sign.min(0.),
+                hi: sign.max(0.),
+                value: sign,
+                weight: 1.,
+                price: None,
+            }],
+            selected: vec![0, 2],
+            charges: Some(vec![0., delay, 3., 0.]),
+        }
+    }
+
+    #[test]
+    fn move_a_job_only_if_the_other_saves_more_delay() {
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        let root = [1., 0., 1., 0.];
+
+        for sign in [1., -1.] {
+            let mut jobs = two_jobs(sign, 1.);
+            assert!(jobs.guide(&groups, &root, || false));
+            assert_eq!(jobs.selected, [1, 3]);
+            assert_eq!(jobs.rows[0].value, sign);
+
+            let mut tie = two_jobs(sign, 3.);
+            assert!(!tie.guide(&groups, &root, || false));
+            assert_eq!(tie.selected, [0, 2]);
+            assert_eq!(tie.rows[0].value, sign);
+        }
+    }
+
+    #[test]
+    fn exhausted_budget_undoes_the_first_half_of_an_exchange() {
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        let mut jobs = two_jobs(1., 1.);
+        let cost = jobs.charges.take().unwrap();
+
+        assert!(!jobs.exchange(&groups, &cost, &|| false, 9));
+        assert_eq!(jobs.selected, [0, 2]);
+        assert_eq!(jobs.rows[0].value, 1.);
+    }
+
+    #[test]
+    fn cancellation_keeps_the_checked_assignment() {
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        let mut jobs = two_jobs(1., 1.);
+        assert!(!jobs.guide(&groups, &[0.; 4], || true));
+        assert_eq!(jobs.selected, [0, 2]);
+        assert_eq!(jobs.rows[0].value, 1.);
+    }
 }
