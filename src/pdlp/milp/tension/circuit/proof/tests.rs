@@ -7,6 +7,7 @@ fn sample(seed: u64) -> Model {
     let period = 2 + draw(6) as i32;
     let mut edges = Vec::new();
     let phase: Vec<_> = (0..n).map(|_| draw(period as usize) as i32).collect();
+
     for j in 0..n + draw(6) + 1 {
         let a = if j < n { j } else { draw(n) };
         let b = if j < n {
@@ -14,6 +15,7 @@ fn sample(seed: u64) -> Model {
         } else {
             (a + 1 + draw(n - 1)) % n
         };
+
         let width = draw(period as usize) as i32;
         let origin = (phase[b] - phase[a] - draw(width as usize + 1) as i32).rem_euclid(period);
         edges.push(Edge {
@@ -31,14 +33,18 @@ fn sample(seed: u64) -> Model {
 fn enumerate(model: &Model, mut visit: impl FnMut(&Point, i64)) {
     let mut time = [0; LIMIT];
     let mut x = [0.; MAX];
+
     'next: for mut value in 0..model.period.pow((model.n - 1) as u32) {
         for t in &mut time[1..model.n] {
             *t = value % model.period;
             value /= model.period;
         }
+
         let mut cost = 0;
+
         for (i, e) in model.edges.iter().enumerate() {
             let d = (time[e.b] - time[e.a] - e.origin).rem_euclid(model.period);
+
             if d > e.width {
                 continue 'next;
             }
@@ -52,6 +58,7 @@ fn enumerate(model: &Model, mut visit: impl FnMut(&Point, i64)) {
 #[test]
 fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
     let mut cuts = 0;
+
     for seed in 1..=192 {
         let model = sample(seed * 157);
         let mut budget = Budget {
@@ -59,15 +66,18 @@ fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
             steps: 10000,
             stop: &|| false,
         };
+
         let mut lower = 0;
         let (rows, _) = closure::generate(&model, &mut budget, &mut lower).unwrap();
         cuts += rows.len() - 2 * model.edges.len();
         let mut feasible = false;
         enumerate(&model, |x, cost| {
             feasible = true;
+
             for row in &rows {
                 assert!(row.activity(x) >= f64::from(row.rhs));
             }
+
             assert!(lower <= cost);
         });
         assert!(feasible);
@@ -77,6 +87,7 @@ fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
 
 fn free_chords(seed: u64) -> Model {
     let mut model = sample(163 * seed);
+
     for e in &mut model.edges {
         if (e.column + seed as usize).is_multiple_of(3) || e.column > model.n {
             e.price = 0;
@@ -98,6 +109,7 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
     let mut removed = 0;
     let mut projected = 0;
     let mut nontrivial = 0;
+
     for seed in 1..=192 {
         let model = free_chords(seed);
         let mut budget = full();
@@ -111,11 +123,13 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
         assert_eq!(splits.len(), model.edges.len() + 1 - model.n);
         enumerate(&model, |x, cost| {
             let mut y = [0.; MAX];
+
             for (i, &v) in projection.index.iter().enumerate() {
                 if let Some(j) = v {
                     y[j] = x[i];
                 }
             }
+
             let compressed: i64 = small
                 .edges
                 .iter()
@@ -123,6 +137,7 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
                 .map(|(i, e)| i64::from(e.price) * y[i] as i64)
                 .sum();
             assert_eq!(cost, compressed);
+
             for row in &projection.rows {
                 let slack = row.activity(&y) as i64 - i64::from(row.rhs);
                 let stride = i64::from(row.stride(small));
@@ -130,6 +145,7 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
                 assert!(slack >= 0);
                 assert_eq!(slack % stride, 0);
             }
+
             for c in &splits {
                 let gap = (c.row.rhs - c.row.activity(&y) as i32).rem_euclid(model.period);
                 assert!(gap <= c.lag);
@@ -144,6 +160,7 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
 fn projected_branching_proves_only_attainable_lower_bounds() {
     let mut proven = 0;
     let mut nodes = 0;
+
     // Leave out walk cuts here so even small cases need branching.
     for seed in 1..=384 {
         let model = free_chords(seed);
@@ -151,6 +168,7 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
         let mut best = i64::MAX;
         enumerate(&model, |_, cost| best = best.min(cost));
         assert_ne!(best, i64::MAX);
+
         for target in [best, best + 1] {
             let mut budget = full();
             let mut lower = 0;
@@ -163,6 +181,7 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
             );
             nodes += full().nodes - budget.nodes;
             assert!(lower <= best, "seed {seed}, target {target}, lower {lower}");
+
             if result.is_some() {
                 assert_eq!(lower, target);
                 proven += 1;
@@ -184,6 +203,7 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
         .unwrap();
     let basis = Basis::new(&model);
     let rows = model.bounds();
+
     for mut budget in [
         Budget { nodes: 1, ..full() },
         Budget { steps: 0, ..full() },
@@ -205,6 +225,7 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
         );
         assert_eq!(lower, 0);
     }
+
     // A bogus high floating-point price cannot justify a cutoff.
     let mut basis = basis;
     basis.price.fill(1e8);

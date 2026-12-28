@@ -41,6 +41,7 @@ struct Paths {
 impl Paths {
     fn new(model: &Model) -> Self {
         let mut edges = Vec::with_capacity(4 * model.edges.len());
+
         for (column, e) in model.edges.iter().enumerate() {
             for (from, to, sign) in [(e.a, e.b, 1), (e.b, e.a, -1)] {
                 for (offset, side) in [(e.origin, 1), (e.origin + e.width, -1)] {
@@ -55,6 +56,7 @@ impl Paths {
                 }
             }
         }
+
         let n = model.n;
         Self {
             n,
@@ -72,20 +74,26 @@ impl Paths {
             if rows.len() >= room {
                 return;
             }
+
             let r = (-links.iter().map(|e| e.offset).sum::<i32>()).rem_euclid(model.period);
+
             if r == 0 {
                 return;
             }
             let mut row = Row::new(r);
+
             for e in links {
                 row.push(e.column, e.side).expect("short walk");
+
                 if e.side < 0 {
                     row.rhs -= model.edges[e.column].width;
                 }
             }
             rows.push(row.finish().expect("nonempty walk"));
         };
+
         let mut out = vec![Vec::new(); self.n];
+
         for e in &self.edges {
             if e.forward {
                 out[e.from].push(e);
@@ -119,9 +127,11 @@ impl Paths {
             length: f64::INFINITY,
             ..ZERO
         });
+
         for i in 0..n {
             d[i * n + i] = ZERO;
         }
+
         for (k, e) in self.edges.iter().enumerate() {
             let v = if e.side > 0 {
                 x[e.column]
@@ -129,9 +139,11 @@ impl Paths {
                 f64::from(model.edges[e.column].width) - x[e.column]
             }
             .max(0.);
+
             let (pos, neg) = if e.forward { (v, 0.) } else { (0., v) };
             let length = pos * f64::from(model.period - price) + neg * f64::from(price);
             let dst = &mut d[e.from * n + e.to];
+
             if length < dst.length {
                 *dst = Label {
                     length,
@@ -142,15 +154,18 @@ impl Paths {
                 };
             }
         }
+
         for k in 0..n {
             for i in 0..n {
                 let a = d[i * n + k];
+
                 if i == k || !a.length.is_finite() {
                     continue;
                 }
                 for j in 0..n {
                     let b = d[k * n + j];
                     let length = a.length + b.length;
+
                     if length < d[i * n + j].length - 1e-8 {
                         d[i * n + j] = Label {
                             length,
@@ -174,6 +189,7 @@ impl Paths {
         let mut len = 1;
         let mut shift = edge.offset;
         let mut i = edge.to;
+
         for end in [via, edge.from] {
             while i != end {
                 let k = self.labels[i * self.n + end].first;
@@ -186,20 +202,24 @@ impl Paths {
         }
 
         let r = (-shift).rem_euclid(model.period);
+
         if r == 0 {
             return None;
         }
         let mut rhs = r * (model.period - r);
         let mut coeff = [0; MAX];
+
         for &k in &walk[..len] {
             let e = self.edges[k];
             let w = if e.forward { model.period - r } else { r };
             coeff[e.column] += e.side * w;
+
             if e.side < 0 {
                 rhs -= w * model.edges[e.column].width;
             }
         }
         let mut row = Row::new(rhs);
+
         for (i, &v) in coeff[..model.edges.len()].iter().enumerate() {
             row.push(i, v)?;
         }
@@ -208,6 +228,7 @@ impl Paths {
 
     fn candidates(&self, model: &Model, x: &Point, out: &mut Vec<Row>) {
         let p = model.period;
+
         for (idx, e) in self.edges.iter().enumerate() {
             let v = if e.side > 0 {
                 x[e.column]
@@ -215,15 +236,18 @@ impl Paths {
                 f64::from(model.edges[e.column].width) - x[e.column]
             }
             .max(0.);
+
             let (pos, neg) = if e.forward { (v, 0.) } else { (0., v) };
             let mut most = 1e-5;
             let mut via = 0;
+
             for k in 0..self.n {
                 let a = self.labels[e.to * self.n + k];
                 let b = self.labels[k * self.n + e.from];
                 let r = (-e.offset - a.shift - b.shift).rem_euclid(p);
                 let gap = f64::from(p - r) * (f64::from(r) - pos - a.pos - b.pos)
                     - f64::from(r) * (neg + a.neg + b.neg);
+
                 if gap > most {
                     via = k;
                     most = gap;
@@ -248,38 +272,48 @@ pub(super) fn generate(
     let mut rows = model.bounds();
     let mut paths = Paths::new(model);
     paths.seed(model, &mut rows);
+
     let mut more = Vec::new();
     let mut prices = [0; 3];
     let mut active: Vec<usize> = (0..rows.len()).collect();
+
     for (i, w) in prices.iter_mut().enumerate() {
         *w = ((i as i32 + 1) * model.period / 6).max(1);
     }
+
     for round in 0..40 {
         basis.solve(model, &rows, &active, budget)?;
         *lower = (*lower).max(basis.certify(model, &rows));
+
         if round == 39 || budget.nodes == 0 {
             break;
         }
+
         more.clear();
+
         for (i, &price) in prices.iter().enumerate() {
             if i > 0 && price == prices[i - 1] {
                 continue;
             }
+
             if (budget.stop)() {
                 return None;
             }
+
             paths.shortest(model, &basis.x, price);
             paths.candidates(model, &basis.x, &mut more);
         }
         if more.is_empty() {
             break;
         }
+
         more.sort_unstable_by(|a, b| a.entries().cmp(b.entries()).then_with(|| b.rhs.cmp(&a.rhs)));
         more.dedup_by(|a, b| a.entries() == b.entries());
         more.sort_unstable_by(|a, b| b.violation(&basis.x).total_cmp(&a.violation(&basis.x)));
         // Retain the defining rows for dual checks. Scan only close
         // inequalities and the latest proposals at the next solve.
         active.clear();
+
         let limit = -f64::from(model.period) / 10.;
         active.extend(
             (0..rows.len())
@@ -289,5 +323,6 @@ pub(super) fn generate(
         rows.extend(more.iter().take(128).copied());
         active.extend(start..rows.len());
     }
+
     Some((rows, basis))
 }

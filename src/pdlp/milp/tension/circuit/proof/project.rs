@@ -26,11 +26,14 @@ fn spanning(model: &Model) -> [bool; MAX] {
     });
     let mut group = std::array::from_fn::<_, LIMIT, _>(|i| i);
     let mut tree = [false; MAX];
+
     for i in order {
         let e = &model.edges[i];
         let (a, b) = (group[e.a], group[e.b]);
+
         if a != b {
             tree[i] = true;
+
             for k in &mut group[..model.n] {
                 if *k == b {
                     *k = a;
@@ -38,6 +41,7 @@ fn spanning(model: &Model) -> [bool; MAX] {
             }
         }
     }
+
     tree
 }
 
@@ -52,13 +56,16 @@ fn unique(rows: &mut Vec<Row>) {
 fn combine(model: &Model, a: &Row, b: &Row, u: i64, v: i64) -> Option<Row> {
     let rhs = u * i64::from(a.rhs) + v * i64::from(b.rhs);
     let mut coeff = [0_i64; MAX];
+
     for (row, multiplier) in [(a, u), (b, v)] {
         for t in row.entries() {
             coeff[t.col as usize] += multiplier * i64::from(t.coeff);
         }
     }
+
     let mut divisor = rhs.abs();
     let mut low = 0;
+
     for (&c, e) in coeff.iter().zip(&model.edges) {
         if c != 0 {
             divisor = gcd(divisor, c.abs());
@@ -69,6 +76,7 @@ fn combine(model: &Model, a: &Row, b: &Row, u: i64, v: i64) -> Option<Row> {
         return None;
     }
     let mut out = Row::new((rhs / divisor).try_into().ok()?);
+
     for (i, &c) in coeff[..model.edges.len()].iter().enumerate() {
         if c != 0 {
             out.push(i, (c / divisor).try_into().ok()?)?;
@@ -81,20 +89,24 @@ fn closest(model: &Model, rows: &[Row], basis: &Basis) -> Vec<Row> {
     let n = model.edges.len();
     let first = n * 2;
     let mut selected = Vec::with_capacity(rows.len() - first);
+
     for r in &rows[first..] {
         if let Some(q) = combine(model, r, r, 1, 0) {
             selected.push(q);
         }
     }
     unique(&mut selected);
+
     // Keep the priced rows even if the last solve was ill conditioned.
     let mut active = Vec::with_capacity(n);
+
     for (&j, &price) in basis.tight[..n].iter().zip(&basis.price) {
         if j >= first && price > 1e-6 {
             active.push(rows[j]);
         }
     }
     let limit = 4 * n;
+
     if selected.len() > limit {
         selected.select_nth_unstable_by(limit, |a, b| {
             b.violation(&basis.x).total_cmp(&a.violation(&basis.x))
@@ -115,16 +127,20 @@ fn eliminate(
     let mut removed = [false; MAX];
     let mut pos = Vec::new();
     let mut neg = Vec::new();
+
     while rows.len() < 8192 {
         if (budget.stop)() {
             return None;
         }
+
         let mut count = [[0_usize; 2]; MAX];
+
         for row in rows.iter() {
             for t in row.entries() {
                 count[t.col as usize][usize::from(t.coeff < 0)] += 1;
             }
         }
+
         let pairs = |i: usize| count[i][0] * count[i][1];
         let Some(j) = (0..model.edges.len())
             .filter(|&j| !tree[j] && !removed[j] && model.edges[j].price == 0)
@@ -132,12 +148,14 @@ fn eliminate(
         else {
             break;
         };
+
         if pairs(j) > 3 * model.n {
             break;
         }
         removed[j] = true;
         pos.clear();
         neg.clear();
+
         for (i, row) in rows.iter().enumerate() {
             for t in row.entries() {
                 if t.col as usize == j {
@@ -154,6 +172,7 @@ fn eliminate(
                 }
             }
         }
+
         // Eliminate against the box as well, including one-sided links.
         rows.retain_mut(|r| {
             let Some(k) = r.entries().iter().position(|t| t.col as usize == j) else {
@@ -171,9 +190,11 @@ fn eliminate(
                 .iter()
                 .map(|t| i64::from(t.coeff.min(0)) * i64::from(model.edges[t.col as usize].width))
                 .sum();
+
             low < i64::from(rhs) && r.len > 0
         });
     }
+
     Some(removed)
 }
 
@@ -187,9 +208,11 @@ pub(super) fn reduce(
     // Release the full inverse and cut pool before saving any
     // descendant bases.
     drop(root);
+
     let removed = eliminate(model, &mut cuts, &tree, budget)?;
     let mut index = [None; MAX];
     let mut edges = Vec::with_capacity(model.edges.len());
+
     for (i, e) in model.edges.iter().enumerate() {
         if !removed[i] {
             index[i] = Some(edges.len());
@@ -205,13 +228,16 @@ pub(super) fn reduce(
         let Some(mut q) = combine(model, r, r, 1, 0) else {
             return false;
         };
+
         for t in &mut q.terms[..q.len as usize] {
             t.col = index[t.col as usize].expect("only retained terms") as u8;
         }
+
         *r = q;
         true
     });
     unique(&mut cuts);
+
     let mut rows = reduced.bounds();
     rows.extend(cuts);
     Some(Projection {

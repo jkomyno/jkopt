@@ -7,6 +7,7 @@ mod closure;
 mod project;
 mod search;
 mod split;
+
 use crate::pdlp::milp::integral::gcd;
 
 use super::{Edge, Graph, LIMIT, Problem};
@@ -15,6 +16,7 @@ use basis::Basis;
 
 const MAX: usize = u8::MAX as usize + 1;
 const TERMS: usize = 24;
+
 type Point = [f64; MAX];
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -42,6 +44,7 @@ impl Row {
             norm: 0.,
         }
     }
+
     fn push(&mut self, j: usize, a: i32) -> Option<()> {
         if a != 0 {
             *self.terms.get_mut(self.len as usize)? = Term {
@@ -52,13 +55,16 @@ impl Row {
         }
         Some(())
     }
+
     fn entries(&self) -> &[Term] {
         &self.terms[..self.len as usize]
     }
+
     fn finish(mut self) -> Option<Self> {
         if self.len == 0 {
             return None;
         }
+
         self.norm = 1.
             / self
                 .entries()
@@ -68,12 +74,14 @@ impl Row {
                 .sqrt();
         Some(self)
     }
+
     // A duration equals a difference of phases minus its origin
     // modulo P. Collect the coefficient of each phase. A common
     // divisor with the offset and period divides every possible slack.
     fn stride(&self, model: &Model) -> u8 {
         let mut net = [0_i64; LIMIT];
         let mut offset = i64::from(self.rhs);
+
         for term in self.entries() {
             let e = &model.edges[term.col as usize];
             let c = i64::from(term.coeff);
@@ -82,6 +90,7 @@ impl Row {
             offset += c * i64::from(e.origin);
         }
         let mut g = gcd(i64::from(model.period), offset.abs());
+
         for v in &net[..model.n] {
             if g == 1 {
                 break;
@@ -98,6 +107,7 @@ impl Row {
             .map(|t| x[t.col as usize] * f64::from(t.coeff))
             .sum()
     }
+
     #[inline]
     fn violation(&self, x: &Point) -> f64 {
         (f64::from(self.rhs) - self.activity(x)) * self.norm
@@ -118,6 +128,7 @@ impl Budget<'_> {
         self.nodes = self.nodes.checked_sub(1)?;
         Some(())
     }
+
     fn pivot(&mut self) -> Option<()> {
         if self.steps.is_multiple_of(64) && (self.stop)() {
             return None;
@@ -151,6 +162,7 @@ impl Scale {
             .chords
             .iter()
             .fold(0., |s, e| plus(s, e.correction.abs()));
+
         let mut best = None;
         let mut least = f64::INFINITY;
 
@@ -158,14 +170,17 @@ impl Scale {
             let d = f64::from(divisor);
             let mut prices = 0.;
             let mut error = 0.;
+
             for e in &graph.edges {
                 let c = p.objective()[e.column];
                 let w = (c * d).round();
+
                 if w > 1_000_000. {
                     return best;
                 }
                 prices += w;
                 let diff = c.mul_add(d, -w).abs();
+
                 if diff > 0. {
                     error = plus(error, (diff.next_up() * f64::from(e.width)).next_up());
                 }
@@ -178,6 +193,7 @@ impl Scale {
                     mass,
                     prices,
                 });
+
                 if error == 0. {
                     break;
                 }
@@ -185,9 +201,11 @@ impl Scale {
         }
         best
     }
+
     fn lower(&self, bound: i64) -> f64 {
         let d = f64::from(self.divisor);
         let b = bound as f64;
+
         if self.mass == 0. && self.error == 0. && bound % i64::from(self.divisor) == 0 {
             return b / d;
         }
@@ -205,10 +223,12 @@ struct Model {
 impl Model {
     fn new(graph: &Graph, p: &Problem, scale: &Scale) -> Self {
         let mut edges = graph.edges.clone();
+
         for e in &mut edges {
             e.origin = e.origin.rem_euclid(graph.period);
             e.price = (p.objective()[e.column] * f64::from(scale.divisor)).round() as i32;
         }
+
         edges.sort_unstable_by_key(|e| (e.a, e.b, e.origin, e.width, e.price));
         Self {
             n: graph.n,
@@ -219,6 +239,7 @@ impl Model {
 
     fn bounds(&self) -> Vec<Row> {
         let mut rows = Vec::with_capacity(2 * self.edges.len());
+
         for (i, e) in self.edges.iter().enumerate() {
             for (s, rhs) in [(1, 0), (-1, -e.width)] {
                 let mut row = Row::new(rhs);
@@ -250,7 +271,9 @@ pub(super) fn strengthen(
         steps: steps - result.iterations,
         stop,
     };
+
     let mut lower = 0;
+
     if let Some(root) = closure::generate(&model, &mut budget, &mut lower)
         && let Some(point) = &result.incumbent
     {
@@ -265,6 +288,7 @@ pub(super) fn strengthen(
     }
     result.nodes = nodes - budget.nodes;
     result.iterations = steps - budget.steps;
+
     if let Some(point) = &result.incumbent {
         result.best_bound = Some(scale.lower(lower).min(point.objective));
     }

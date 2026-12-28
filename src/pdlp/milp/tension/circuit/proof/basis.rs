@@ -24,10 +24,12 @@ impl Basis {
         let pitch = n.next_multiple_of(8);
         let mut inverse = vec![0.; n * pitch];
         let mut price = [0.; MAX];
+
         for (i, e) in model.edges.iter().enumerate() {
             inverse[i * pitch + i] = 1.;
             price[i] = f64::from(e.price);
         }
+
         Self {
             z: 0.,
             stride: [1; MAX],
@@ -55,24 +57,30 @@ impl Basis {
     // feasibility. Fixed rows are equalities and allow signed prices.
     fn bound(&self, model: &Model, rows: &[Row], ray: Option<(&Point, &Row)>) -> i128 {
         let mut cost = [0_i128; MAX];
+
         if ray.is_none() {
             for (i, e) in model.edges.iter().enumerate() {
                 cost[i] = SCALE * i128::from(e.price);
             }
         }
+
         let mut bound = 0_i128;
         let mut add = |r: &Row, y: i128| {
             bound += y * i128::from(r.rhs);
+
             for t in r.entries() {
                 cost[t.col as usize] -= y * i128::from(t.coeff);
             }
         };
+
         if let Some((_, r)) = ray {
             add(r, SCALE);
         }
+
         for i in 0..model.edges.len() {
             let price = ray.map_or(self.price[i], |(a, _)| -a[i]);
             let y = (price * SCALE as f64).round() as i64;
+
             if y > 0 || (y < 0 && self.stride[i] == 0) {
                 add(&rows[self.tight[i]], i128::from(y));
             }
@@ -99,15 +107,20 @@ impl Basis {
     pub(super) fn fix(&mut self, model: &Model, rows: &[Row], target: i64) {
         let gap = target as f64 - self.z;
         let mut threshold = None;
+
         for i in 0..model.edges.len() {
             let g = self.stride[i];
+
             if g == 0 || self.price[i] * f64::from(g) <= gap {
                 continue;
             }
+
             let need = *threshold.get_or_insert_with(|| {
                 i128::from(target - 1) * SCALE - self.bound(model, rows, None)
             });
+
             let y = (self.price[i] * SCALE as f64).round() as i64;
+
             if y > 0 && i128::from(y) * i128::from(g) > need {
                 self.stride[i] = 0;
             }
@@ -116,13 +129,16 @@ impl Basis {
 
     pub(super) fn direction(&self, r: &Row) -> Point {
         let mut a = [0.; MAX];
+
         for t in r.entries() {
             let i = t.col as usize * self.pitch;
             let row = &self.inverse[i..i + self.pitch];
+
             for (v, &b) in a.iter_mut().zip(row) {
                 *v += b * f64::from(t.coeff);
             }
         }
+
         a
     }
 
@@ -130,13 +146,16 @@ impl Basis {
     // compatible with dual feasibility up to numerical tolerances.
     pub(super) fn leaving(&self, a: &[f64]) -> Option<usize> {
         let mut ratio = f64::INFINITY;
+
         for ((&w, &s), &q) in self.price.iter().zip(&self.stride).zip(a) {
             if q > 1e-6 && s != 0 {
                 ratio = ratio.min((w.max(0.) + 1e-7) / q);
             }
         }
+
         let mut best = None;
         let mut largest = 1e-6;
+
         for (j, &q) in a.iter().enumerate() {
             if q > largest && self.stride[j] != 0 && self.price[j] <= ratio * q {
                 best = Some(j);
@@ -153,10 +172,12 @@ impl Basis {
         self.z += cost * dx;
         self.tight[k] = row;
         self.stride[k] = stride;
+
         for v in &mut a[..self.pitch] {
             *v *= -scale;
         }
         a[k] = scale - 1.;
+
         for (w, &v) in self.price.iter_mut().zip(&a[..self.pitch]) {
             *w += cost * v;
         }
@@ -165,16 +186,19 @@ impl Basis {
         // row updates. Most durations are unchanged by a sparse pivot.
         let mut list = [0_u8; MAX];
         let mut count = 0;
+
         for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
             let q = r[k];
             self.x[i] += q * dx;
             list[count] = i as u8;
             count += usize::from(q.abs() >= 1e-12);
         }
+
         for &i in &list[..count] {
             let begin = i as usize * self.pitch;
             let r = &mut self.inverse[begin..begin + self.pitch];
             let q = r[k];
+
             for (v, &s) in r.iter_mut().zip(&a[..self.pitch]) {
                 *v += s * q;
             }
@@ -189,13 +213,17 @@ impl Basis {
         budget: &mut Budget<'_>,
     ) -> Option<()> {
         budget.begin()?;
+
         let n = model.edges.len();
+
         for _ in 0..4096 {
             let mut most = 1e-6;
             let mut next = None;
+
             for &j in active {
                 let r = &rows[j];
                 let v = r.violation(&self.x);
+
                 if v > most {
                     most = v;
                     next = Some(j);
@@ -204,7 +232,9 @@ impl Basis {
             let Some(j) = next else {
                 return Some(());
             };
+
             budget.pivot()?;
+
             let a = self.direction(&rows[j]);
             let k = self.leaving(&a[..n])?;
             self.replace(a, most / rows[j].norm, j, rows[j].stride, k);

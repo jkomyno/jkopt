@@ -13,6 +13,7 @@ use tree::Path;
 
 const LIMIT: usize = 64;
 const PEAK_PRICE: i32 = 6000;
+
 type Phases = [i32; LIMIT];
 
 fn bits(mut word: u64) -> impl Iterator<Item = usize> {
@@ -54,6 +55,7 @@ impl Graph {
     fn read(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Self> {
         let m = ids.len();
         let size = p.num_vars();
+
         if p.num_rows() < m
             || !(1..=512).contains(&m)
             || p.sense() != Sense::Minimize
@@ -71,12 +73,16 @@ impl Graph {
         let equations: Vec<_> = (0..p.num_rows())
             .filter(|&i| rows.lower()[i] == rows.upper()[i])
             .collect();
+
         if equations.len() != m {
             return None;
         }
+
         let mut lap = vec![false; size];
+
         let mut used = vec![0usize; size];
         let mut period = 0;
+
         for &j in ids {
             if cost[j] != 0. {
                 return None;
@@ -85,13 +91,17 @@ impl Graph {
         }
         for &i in &equations {
             let rhs = rows.lower()[i];
+
             if rhs.abs() > 1e6 || (rhs - rhs.round()).abs() > 1e-9 {
                 return None;
             }
+
             let (cols, vs) = p.constraints().row(i);
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
                 used[j] += 1;
+
                 if lap[j] {
                     if used[j] != 1
                         || v.fract() != 0.
@@ -106,7 +116,9 @@ impl Graph {
                 }
             }
         }
+
         let peak = cost.iter().copied().fold(0., f64::max);
+
         if peak == 0. || used.contains(&0) {
             return None;
         }
@@ -127,6 +139,7 @@ impl Graph {
                 .max_by(|&(&a, _), &(&b, _)| {
                     vars.upper()[a as usize].total_cmp(&vars.upper()[b as usize])
                 })?;
+
             let rhs = rows.lower()[i];
             selected[k as usize] = true;
             private.push((k as usize, s));
@@ -140,6 +153,7 @@ impl Graph {
 
         let mut index = vec![usize::MAX; size];
         let mut tree = Vec::with_capacity(size - 2 * m);
+
         for j in 0..size {
             if !lap[j]
                 && (vars.lower()[j] != 0.
@@ -157,11 +171,14 @@ impl Graph {
         // Number edges by their role in the equations, so permuting
         // rows or columns need not rearrange the proposed shifts.
         let mut signature = vec![(0_usize, 0_i32); tree.len()];
+
         for &i in &equations {
             let (cols, vs) = p.constraints().row(i);
             let rhs = rows.lower()[i].round() as i32;
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if !selected[j] {
                     let stamp = &mut signature[index[j]];
                     stamp.0 += cols.len();
@@ -169,6 +186,7 @@ impl Graph {
                 }
             }
         }
+
         let role = |j: usize| {
             (
                 vars.upper()[j] as i32,
@@ -181,20 +199,26 @@ impl Graph {
                 .cmp(&role(b))
                 .then_with(|| cost[b].total_cmp(&cost[a]))
         });
+
         for (i, &j) in tree.iter().enumerate() {
             index[j] = i;
         }
+
         let mut paths = Vec::with_capacity(m);
+
         for (&i, &(k, s)) in equations.iter().zip(&private) {
             let (cols, vs) = p.constraints().row(i);
             let mut path = Path::default();
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if j == k || lap[j] {
                     continue;
                 }
                 let bit = 1_u64 << index[j];
                 path.edges |= bit;
+
                 if v != s {
                     path.reversed |= bit;
                 }
@@ -223,10 +247,13 @@ impl Graph {
                 price,
             });
         };
+
         let n = tree.len() + 1;
+
         for (i, j) in tree.into_iter().enumerate() {
             add(graph.edge(i), j, 0);
         }
+
         for (i, (k, s)) in private.into_iter().enumerate() {
             add(
                 graph.chord(paths[i])?,
@@ -234,6 +261,7 @@ impl Graph {
                 -(s * rows.lower()[chords[i].row]).round() as i32,
             );
         }
+
         Some(Self {
             n,
             period,
@@ -250,8 +278,10 @@ impl Graph {
         tolerance: f64,
     ) -> Option<Incumbent> {
         let mut x = vec![0.; p.num_vars()];
+
         for e in &self.edges {
             let value = (time[e.b] - time[e.a] - e.origin).rem_euclid(self.period);
+
             if value > e.width {
                 return None;
             }
@@ -279,6 +309,7 @@ impl Graph {
             gates: Vec::new(),
         };
         lift.initial[..self.n].copy_from_slice(&seed[..self.n]);
+
         for e in &self.edges {
             if e.price == 0 {
                 let allowed = (e.origin..=e.origin + e.width)
@@ -292,9 +323,11 @@ impl Graph {
             } else {
                 let d = seed[e.b] - seed[e.a];
                 let lo = d - (d - e.origin).rem_euclid(self.period);
+
                 if d > lo + e.width {
                     return None;
                 }
+
                 let w = i64::from(e.price);
                 lift.gradient[e.a] -= w;
                 lift.gradient[e.b] += w;
@@ -302,7 +335,9 @@ impl Graph {
                 lift.intervals.push((e.a, e.b, lo, lo + e.width));
             }
         }
+
         let (_, v) = minimize(&lift, stop)?;
+
         Some(std::array::from_fn(|i| v[i].rem_euclid(self.period)))
     }
 }
@@ -344,6 +379,7 @@ fn trial(
 ) -> Option<Incumbent> {
     let seed = phases::search(graph, &stop)?;
     let mut best = graph.point(p, ids, &seed, tolerance);
+
     if !stop()
         && let Some(v) = graph.polish(&seed, &stop)
         && let Some(point) = graph.point(p, ids, &v, tolerance)

@@ -19,11 +19,14 @@ struct Link {
 fn links(graph: &Graph) -> Option<Vec<Link>> {
     let n = graph.n;
     let p = graph.period as usize;
+
     let mut index = vec![usize::MAX; n * n];
     let mut links = Vec::with_capacity(graph.edges.len());
+
     for e in &graph.edges {
         let (a, b) = (e.a.min(e.b), e.a.max(e.b));
         let k = &mut index[a * n + b];
+
         if *k == usize::MAX {
             *k = links.len();
             links.push(Link {
@@ -34,6 +37,7 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
             });
         }
         let link = &mut links[*k];
+
         for (d, v) in link.cost[..p].iter_mut().enumerate() {
             let diff = if a == e.a { d as i32 } else { -(d as i32) };
             let lag = (diff - e.origin).rem_euclid(graph.period);
@@ -44,13 +48,16 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
             };
         }
     }
+
     for link in &mut links {
         let count = link.cost[..p].iter().filter(|&&c| c < BLOCKED).count();
+
         if count == 0 {
             return None;
         }
         link.narrow = count * 6 <= p;
     }
+
     Some(links)
 }
 
@@ -62,13 +69,16 @@ struct Shift {
 
 fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
     let mut near = [0_u64; LIMIT];
+
     for e in links.iter().filter(|e| e.narrow) {
         near[e.a] |= 1 << e.b;
         near[e.b] |= 1 << e.a;
     }
+
     let component = |i: usize, skip: u64| {
         let mut todo = 1_u64 << i;
         let mut done = 0;
+
         while todo != 0 {
             let j = todo.trailing_zeros() as usize;
             done |= 1 << j;
@@ -76,12 +86,14 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
         }
         done
     };
+
     let mut groups = Vec::new();
     let mut parts = [0_u64; LIMIT];
 
     for i in 0..n {
         parts[i] = component(i, 0);
         groups.push(parts[i]);
+
         for j in bits(near[i]) {
             groups.push(component(i, 1 << j));
         }
@@ -97,10 +109,13 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
 
     let mut cuts = Vec::with_capacity(groups.len());
     let mut terms = Vec::new();
+
     for events in groups {
         let start = terms.len();
+
         for (i, e) in links.iter().enumerate() {
             let a = events >> e.a & 1;
+
             if a != events >> e.b & 1 {
                 terms.push((i as u16, a != 0));
             }
@@ -128,6 +143,7 @@ fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
     };
     c[..p].copy_from_slice(&link.cost[..p]);
     c.copy_within(..p, p);
+
     for j in 1..2 * p {
         c[j] = c[j].min(c[j - 1] + rate);
     }
@@ -162,13 +178,16 @@ impl Search {
         let mut score = [0; LIMIT];
         let base = level * self.links.len();
         let p = self.period as usize;
+
         for &(i, reverse) in &self.terms[cut.start..cut.end] {
             let link = &self.links[i as usize];
             let diff = (time[link.b] - time[link.a] + self.period) as usize;
             let d = if diff >= p { diff - p } else { diff };
             let table = &self.tables[base + i as usize];
+
             if reverse {
                 let end = LIMIT + (d + p + 1 - LIMIT % p) % p;
+
                 for (v, &c) in score.iter_mut().zip(table[end - LIMIT..end].iter().rev()) {
                     *v += c;
                 }
@@ -178,6 +197,7 @@ impl Search {
                 }
             }
         }
+
         let best = *score[..p].iter().min().unwrap();
         let limit = if temp > 0 {
             let sample = (draw(1 << 24) + 1) as f64 / (1 << 24) as f64;
@@ -185,27 +205,34 @@ impl Search {
         } else {
             best
         };
+
         let mut options = [0; LIMIT];
         let mut count = 0;
+
         for (k, &v) in score[..p].iter().enumerate() {
             options[count] = k as i32;
             count += usize::from(v <= limit);
         }
         let dx = options[if temp == 0 { 0 } else { draw(count) }];
+
         if dx != 0 {
             for j in bits(cut.events) {
                 time[j] += dx;
+
                 if time[j] >= self.period {
                     time[j] -= self.period;
                 }
             }
         }
     }
+
     fn value(&self, time: &Phases) -> Option<i32> {
         let mut total = 0;
+
         for link in &self.links {
             let diff = (time[link.b] - time[link.a]).rem_euclid(self.period);
             let c = link.cost[diff as usize];
+
             if c == BLOCKED {
                 return None;
             }
@@ -223,12 +250,14 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
         .into_iter()
         .flat_map(|level| links.iter().map(move |link| profile(link, p, level)))
         .collect();
+
     let search = Search {
         period: graph.period,
         links,
         terms,
         tables,
     };
+
     let mut draw = random_index(714729);
     let mut best = None;
     let mut value = i32::MAX;
@@ -236,23 +265,29 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
     // Independent starts avoid repeatedly entering the same winding
     // pattern. Anneal for seven sweeps, then settle with exact costs.
     let heat = graph.period * super::PEAK_PRICE / 15;
+
     for _ in 0..224 {
         let mut x = std::array::from_fn(|_| draw(p) as i32);
+
         for r in 0..10 {
             let work = LIMIT * search.terms.len();
+
             if stop() || work > remaining {
                 return best;
             }
             remaining -= work;
+
             for k in (1..moves.len()).rev() {
                 moves.swap(k, draw(k + 1));
             }
+
             let level = (r * (LEVELS.len() - 1) / 6).min(LEVELS.len() - 1);
             let temp = if r >= 7 {
                 0
             } else {
                 heat * (10 - r as i32).pow(2) / 100
             };
+
             for cut in &moves {
                 search.move_set(&mut x, cut, level, temp, &mut draw);
             }
@@ -264,15 +299,18 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
             best = Some(x);
         }
     }
+
     best
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn both_shift_directions_and_the_circular_envelope_match_direct_costs() {
         let mut draw = random_index(73011);
+
         for p in 2..=LIMIT {
             let mut cost = std::array::from_fn(|_| {
                 if draw(4) == 0 {
@@ -289,6 +327,7 @@ mod tests {
                 narrow: false,
             };
             let profile = profile(&link, p, LEVELS[0]);
+
             for (i, &v) in profile.iter().enumerate() {
                 let best = (0..p)
                     .map(|j| {
@@ -299,12 +338,14 @@ mod tests {
                     .unwrap();
                 assert_eq!(v, best);
             }
+
             let mut engine = Search {
                 period: p as i32,
                 links: vec![link],
                 terms: vec![(0, false)],
                 tables: vec![profile],
             };
+
             for i in [0, 1] {
                 let mut x = std::array::from_fn(|_| draw(p) as i32);
                 engine.terms[0].1 = i == 0;

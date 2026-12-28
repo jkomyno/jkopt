@@ -7,31 +7,41 @@ fn model(seed: usize, alter: i32) -> (Problem, f64) {
     let mut chords = [(0, 2), (1, 3), (0, 3), (1, 2)];
     chords.rotate_left(seed % 4);
     let tree = [0, 1, 2].map(|i| if seed >> i & 1 == 0 { 1 } else { -1 });
+
     let mut hi = vec![f64::from(period - 1); 7];
     hi.extend(vec![4.; 4]);
     let mut lo = vec![0.; 7];
     lo.extend(vec![-4.; 4]);
     let mut prices = vec![0.; 11];
+
     for v in &mut prices[..3] {
         *v = 1. + draw(5) as f64;
     }
+
     let mut rhs = Vec::new();
     let mut entries = Vec::new();
+
     for (i, &(l, r)) in chords.iter().enumerate() {
         let sign = if draw(2) == 0 { 1. } else { -1. };
+
         for (j, &v) in tree.iter().enumerate().take(r).skip(l) {
             entries.push((i, j, sign * f64::from(v)));
         }
+
         let count = if i % 2 == 0 { period + alter } else { -period };
         entries.push((i, i + 3, sign));
         entries.push((i, i + 7, f64::from(count)));
+
         let b = draw(period as usize) as i32;
         rhs.push(sign * f64::from(b));
         hi[i + 3] = draw(period as usize) as f64;
     }
+
     let mut best = f64::INFINITY;
+
     for v in 0..period.pow(3) {
         let x = [v % period, (v / period) % period, v / period / period];
+
         if chords.iter().enumerate().all(|(i, &(l, r))| {
             let d = (l..r).map(|j| tree[j] * x[j]).sum::<i32>();
             let s = (rhs[i].abs() as i32 - d).rem_euclid(period);
@@ -40,6 +50,7 @@ fn model(seed: usize, alter: i32) -> (Problem, f64) {
             best = best.min((0..3).map(|j| prices[j] * f64::from(x[j])).sum());
         }
     }
+
     let p = Problem::minimize(
         prices,
         Csr::from_triplets(4, 11, entries).unwrap(),
@@ -53,6 +64,7 @@ fn model(seed: usize, alter: i32) -> (Problem, f64) {
 #[test]
 fn free_links_remain_disjunctive_after_fixing_priced_tree_windings() {
     let ids = [7, 8, 9, 10];
+
     for seed in 0..128 {
         let (p, best) = model(seed, 0);
         let graph = Graph::read(&p, &ids, &|| false).unwrap();
@@ -96,13 +108,17 @@ fn interleaved_inequalities_are_checked_on_the_lifted_point() {
         .map(|i| model(i, 0))
         .find(|(_, b)| b.is_finite() && *b > 0.)
         .unwrap();
+
     let mut entries = vec![(1, 0, 1.)];
+
     for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
+
         for (&j, &v) in cols.iter().zip(values) {
             entries.push((i + usize::from(i > 0), j as usize, v));
         }
     }
+
     for rhs in [p.var_bounds().upper()[0], -1.] {
         let mut lo = p.row_bounds().lower().to_vec();
         let mut hi = lo.clone();

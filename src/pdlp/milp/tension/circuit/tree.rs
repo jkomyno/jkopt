@@ -26,6 +26,7 @@ impl Forest {
             if *v as usize == b {
                 *v = a as u8;
             }
+
             if *c == old {
                 *c = new;
             }
@@ -58,6 +59,7 @@ impl Forest {
         if *remaining == 0 || (remaining.is_multiple_of(32) && stop()) {
             return None;
         }
+
         *remaining -= 1;
         let mut choice = None;
         let mut size = u32::MAX;
@@ -65,6 +67,7 @@ impl Forest {
         for &path in paths {
             let (mut starts, ends) = self.ends(path)?;
             let n = starts.count_ones();
+
             if n <= 1 {
                 continue;
             }
@@ -73,15 +76,18 @@ impl Forest {
             // tree without introducing a cycle.
             let mut used = 0_u64;
             let source = starts;
+
             while starts != 0 {
                 let v = starts.trailing_zeros() as usize;
                 starts &= starts - 1;
                 let b = 1_u64 << self.component[v];
+
                 if used & b != 0 {
                     return None;
                 }
                 used |= b;
             }
+
             if n < size {
                 size = n;
                 choice = Some((source, ends));
@@ -96,9 +102,11 @@ impl Forest {
         let first = starts.trailing_zeros() as usize;
         let mut last = None;
         let mut rest = ends;
+
         while rest != 0 {
             let v = rest.trailing_zeros() as usize;
             rest &= rest - 1;
+
             if self.component[v] == self.component[first] {
                 last = Some(v);
                 break;
@@ -112,10 +120,13 @@ impl Forest {
             while others != 0 {
                 let v = others.trailing_zeros() as usize;
                 others &= others - 1;
+
                 if *remaining == 0 {
                     return None;
                 }
+
                 let mut next = self;
+
                 if after {
                     next.join(last, v);
                 } else {
@@ -142,11 +153,13 @@ impl Forest {
 
 pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> Option<Forest> {
     let mut frequency = [0; LIMIT];
+
     let mut intersections = vec![u64::MAX; width * width];
 
     for path in paths {
         for i in bits(path.edges) {
             frequency[i] += 1;
+
             for j in bits(path.edges & ((1 << i) - 1)) {
                 intersections[i * width + j] &= path.edges;
             }
@@ -156,9 +169,11 @@ pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> 
     // Every path through two edges contains the whole segment between
     // them. An intersection of size two therefore implies adjacency.
     let mut work = paths.to_vec();
+
     for i in 0..width {
         for j in 0..i {
             let edges = (1 << i) | (1 << j);
+
             if intersections[i * width + j] == edges {
                 let p = paths.iter().find(|p| p.edges & edges == edges)?;
                 work.push(Path {
@@ -168,6 +183,7 @@ pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> 
             }
         }
     }
+
     work.sort_unstable_by_key(|p| {
         (
             std::cmp::Reverse(bits(p.edges).map(|i| frequency[i]).sum::<usize>()),
@@ -183,13 +199,17 @@ pub(super) fn recover(width: usize, paths: &[Path], stop: &dyn Fn() -> bool) -> 
     let mut tree = initial.connect(&work, &mut 4096, stop)?;
     let mut index = [u8::MAX; 2 * LIMIT];
     let mut count = 0;
+
     for v in &mut tree.vertex[..2 * width] {
         let slot = &mut index[*v as usize];
+
         if *slot == u8::MAX {
             *slot = count;
             count += 1;
         }
+
         *v = *slot;
     }
+
     (count as usize == width + 1).then_some(tree)
 }
