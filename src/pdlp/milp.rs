@@ -1197,6 +1197,12 @@ fn search(
     };
 
     let expired = || settings.expired(start);
+    let fraction_expired = |divisor: u32| {
+        settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / divisor)
+    };
 
     if expired() || node_limit == 0 || settings.iteration_limit == 0 {
         result.status = if expired() {
@@ -1255,10 +1261,7 @@ fn search(
             .or_else(|| allocation::solve(problem, integer_columns, expired))
             .or_else(|| {
                 flow::cyclic_inventory(problem, integer_columns, settings.tolerance, || {
-                    settings.cancelled()
-                        || settings
-                            .time_limit
-                            .is_some_and(|t| start.elapsed() >= t / 4)
+                    fraction_expired(4)
                 })
             })
             .or_else(|| {
@@ -1582,13 +1585,7 @@ fn search(
                 })
             })
             .or_else(|| {
-                cardinality::solve(problem, integer_columns, || {
-                    settings.cancelled()
-                        || settings
-                            .time_limit
-                            .is_some_and(|t| start.elapsed() >= t / 5)
-                })
-                .map(|point| {
+                cardinality::solve(problem, integer_columns, || fraction_expired(5)).map(|point| {
                     let bound = sign * point.objective;
                     (point, Some(bound))
                 })
@@ -1617,12 +1614,7 @@ fn search(
         && let Some(point) = routes::trial(
             problem,
             integer_columns,
-            || {
-                settings.cancelled()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t / 4)
-            },
+            || fraction_expired(4),
             |lp| project_prices(lp, &settings, start, node_limit, &mut result),
         )
         && sign * point.objective >= bound
@@ -1644,12 +1636,7 @@ fn search(
             p,
             integer_columns,
             gates,
-            || {
-                settings.cancelled()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t / 4)
-            },
+            || fraction_expired(4),
             expired,
             || first = Some(start.elapsed()),
             |lp| project_prices(lp, &settings, start, node_limit, &mut result),
@@ -1918,12 +1905,7 @@ fn search(
             <= solver.settings.tolerance * point.objective.abs().max(1.)
         {
             result.first_incumbent_time = Some(start.elapsed());
-            let pricing_stop = || {
-                settings.cancelled()
-                    || settings
-                        .time_limit
-                        .is_some_and(|t| start.elapsed() >= t / 2)
-            };
+            let pricing_stop = || fraction_expired(2);
 
             let mut point = point;
 
@@ -2040,10 +2022,7 @@ fn search(
                 && sign * seed.objective > bound
                 && let Some(point) =
                     multicover::improve(original, integer_columns, seed, unit, bound, || {
-                        settings.cancelled()
-                            || settings
-                                .time_limit
-                                .is_some_and(|t| start.elapsed() >= t / 3)
+                        fraction_expired(3)
                     })
                 && sign * point.objective >= bound
                 && sign * point.objective < sign * seed.objective
@@ -2057,12 +2036,8 @@ fn search(
                 .incumbent
                 .as_ref()
                 .is_none_or(|v| sign * v.objective > bound)
-                && let Some(point) = discount::trial(original, integer_columns, || {
-                    settings.cancelled()
-                        || settings
-                            .time_limit
-                            .is_some_and(|t| start.elapsed() >= t / 2)
-                })
+                && let Some(point) =
+                    discount::trial(original, integer_columns, || fraction_expired(2))
                 && result.improves(&point, sign, bound)
             {
                 result.set_incumbent(point, start);
@@ -2073,10 +2048,7 @@ fn search(
             .is_none_or(|v| sign * v.objective > bound)
             && let Some((lower, point)) =
                 set_cover::trial(original, integer_columns, &mut advance, || {
-                    settings.cancelled()
-                        || settings
-                            .time_limit
-                            .is_some_and(|t| start.elapsed() >= t / 2)
+                    fraction_expired(2)
                 })
         {
             if let Some(lower) = lower {
@@ -2213,12 +2185,7 @@ fn search(
     let original_rows = solver.problem().num_rows();
     let mut rounds = mir::Rounds::new(!partition && !implied_upper && !unit_covered);
     // Root cuts may use a fifth of the time limit.
-    let cut_stop = || {
-        settings.cancelled()
-            || settings
-                .time_limit
-                .is_some_and(|t| start.elapsed() >= t / 5)
-    };
+    let cut_stop = || fraction_expired(5);
 
     let mut separating = implied_upper;
     let learn = !partition
@@ -2616,12 +2583,7 @@ fn search(
                             expired,
                         )
                         .or_else(|| {
-                            budget::trial(original, integer_columns, &lp.x, || {
-                                settings.cancelled()
-                                    || settings
-                                        .time_limit
-                                        .is_some_and(|t| start.elapsed() >= t / 4)
-                            })
+                            budget::trial(original, integer_columns, &lp.x, || fraction_expired(4))
                         })
                         && sign * point.objective >= bound
                     {
