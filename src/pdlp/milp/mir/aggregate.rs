@@ -17,7 +17,7 @@ const DYNAMISM: f64 = 1e6;
 const EFFICACY: f64 = 1e-4;
 
 /// Bounds on an exact real number.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Real {
     lo: f64,
     hi: f64,
@@ -144,6 +144,7 @@ struct Cont {
 
 /// The aggregated row after substituting every continuous column. Each
 /// integer column is complemented later, so its coefficient is untransformed.
+#[derive(Default)]
 struct Base {
     rhs: Real,
     ints: Vec<Int>,
@@ -187,6 +188,17 @@ impl Base {
 
         (norm > 0.).then(|| violation / norm.sqrt())
     }
+}
+
+// Every trial may reject a row before producing a cut. Reuse its
+// storage for the next aggregation, including after an early return.
+#[derive(Default)]
+struct Scratch {
+    base: Base,
+    terms: Vec<(usize, Real)>,
+    shifts: Vec<Shift>,
+    inner: Vec<(f64, usize)>,
+    deltas: Vec<f64>,
 }
 
 struct Separator<'a> {
@@ -275,10 +287,11 @@ impl Separator<'_> {
         }
     }
 
-    fn base(&self) -> Option<Base> {
+    fn base(&self, base: &mut Base, ints: &mut Vec<(usize, Real)>) -> Option<()> {
         let mut rhs = self.rhs;
-        let mut ints = Vec::new();
-        let mut conts = Vec::new();
+        ints.clear();
+        base.conts.clear();
+        base.ints.clear();
 
         for &j in &self.support {
             let c = self.coef[j];
@@ -308,7 +321,7 @@ impl Separator<'_> {
                     (t.times(-link.side), link.slack(self.x[j], self.x[link.y]))
                 }
             };
-            conts.push(Cont {
+            base.conts.push(Cont {
                 col: j,
                 how,
                 coef,
@@ -317,9 +330,9 @@ impl Separator<'_> {
         }
 
         ints.sort_by_key(|t| t.0);
-        let mut merged: Vec<Int> = Vec::with_capacity(ints.len());
+        let merged = &mut base.ints;
 
-        for (col, coef) in ints {
+        for &(col, coef) in ints.iter() {
             match merged.last_mut() {
                 Some(t) if t.col == col => t.coef = t.coef.plus(coef),
                 _ => {
@@ -351,46 +364,44 @@ impl Separator<'_> {
             return None;
         }
 
-        Some(Base {
-            rhs,
-            ints: merged,
-            conts,
-        })
+        base.rhs = rhs;
+        Some(())
     }
 
     // Choose a divisor and complementation, then derive the cut.
-    fn cut(&self) -> Option<Cut> {
-        let base = self.base()?;
-        let mut shifts: Vec<Shift> = base
-            .ints
-            .iter()
-            .map(|t| {
-                let x = self.x[t.col];
-                t.shift(
-                    x,
-                    !t.lower.is_finite() || (t.upper.is_finite() && t.upper - x < x - t.lower),
-                )
-            })
-            .collect();
+    fn cut(&self, scratch: &mut Scratch) -> Option<Cut> {
+        let Scratch {
+            base,
+            terms,
+            shifts,
+            inner,
+            deltas,
+        } = scratch;
+        self.base(base, terms)?;
+        shifts.clear();
+        shifts.extend(base.ints.iter().map(|t| {
+            let x = self.x[t.col];
+            t.shift(
+                x,
+                !t.lower.is_finite() || (t.upper.is_finite() && t.upper - x < x - t.lower),
+            )
+        }));
 
         // Integers strictly inside their domains propose divisors.
-        let mut inner: Vec<(f64, usize)> = base
-            .ints
-            .iter()
-            .zip(&shifts)
-            .enumerate()
-            .filter_map(|(k, (t, shift))| {
+        inner.clear();
+        inner.extend(base.ints.iter().zip(shifts.iter()).enumerate().filter_map(
+            |(k, (t, shift))| {
                 let v = shift.distance;
                 let a = shift.weight.abs();
 
                 (v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite())
                     .then_some((v, k))
-            })
-            .collect();
+            },
+        ));
         inner.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut deltas: Vec<f64> = Vec::new();
+        deltas.clear();
 
-        for &(_, k) in &inner {
+        for &(_, k) in inner.iter() {
             let d = shifts[k].weight.abs();
 
             if deltas.len() < DIVISORS && !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * e) {
@@ -400,20 +411,20 @@ impl Separator<'_> {
 
         let (mut score, first) = deltas
             .iter()
-            .filter_map(|&d| Some((base.estimate(&shifts, d)?, d)))
+            .filter_map(|&d| Some((base.estimate(shifts, d)?, d)))
             .max_by(|a, b| a.0.total_cmp(&b.0))?;
 
         let mut delta = first;
 
         for k in [2., 4., 8.] {
-            if let Some(e) = base.estimate(&shifts, first / k)
+            if let Some(e) = base.estimate(shifts, first / k)
                 && e > score
             {
                 (score, delta) = (e, first / k);
             }
         }
 
-        for &(_, k) in &inner {
+        for &(_, k) in inner.iter() {
             let t = &base.ints[k];
 
             if !t.lower.is_finite() || !t.upper.is_finite() {
@@ -423,7 +434,7 @@ impl Separator<'_> {
             let old = shifts[k];
             shifts[k] = t.shift(self.x[t.col], !old.upper);
 
-            match base.estimate(&shifts, delta) {
+            match base.estimate(shifts, delta) {
                 Some(e) if e > score => score = e,
                 _ => shifts[k] = old,
             }
@@ -433,12 +444,18 @@ impl Separator<'_> {
             return None;
         }
 
-        self.derive(&base, &shifts, delta)
+        self.derive(base, shifts, delta, terms)
     }
 
     // Each step relaxes an inequality that holds for the exact data:
     // coefficients of nonnegative variables round down, right sides round up.
-    fn derive(&self, base: &Base, shifts: &[Shift], delta: f64) -> Option<Cut> {
+    fn derive(
+        &self,
+        base: &Base,
+        shifts: &[Shift],
+        delta: f64,
+        terms: &mut Vec<(usize, Real)>,
+    ) -> Option<Cut> {
         let mut beta = base.rhs;
 
         for (t, choice) in base.ints.iter().zip(shifts) {
@@ -454,7 +471,7 @@ impl Separator<'_> {
         }
         // Bounds on 1 - f0.
         let (low, high) = (sum(1., -f0.hi).0, sum(1., -f0.lo).1);
-        let mut terms: Vec<(usize, Real)> = Vec::new();
+        terms.clear();
         let mut rhs = Real::exact(floor);
 
         for (t, choice) in base.ints.iter().zip(shifts) {
@@ -745,6 +762,7 @@ pub(super) fn candidates(
     };
 
     let mut cuts = Vec::new();
+    let mut scratch = Scratch::default();
 
     for (_, i, weight) in starts {
         if stop() {
@@ -755,7 +773,7 @@ pub(super) fn candidates(
         separator.add(i, weight);
 
         for k in 0..=AGGREGATIONS {
-            if let Some(cut) = separator.cut() {
+            if let Some(cut) = separator.cut(&mut scratch) {
                 cuts.push(cut);
                 break;
             }
