@@ -1756,23 +1756,30 @@ had a cheaper point, a stronger bound and a smaller gap.
 The LP and QP harnesses read back the exported points and recompute
 primal error, dual error and the gap at 1e-8. These controls are
 separate from the 800 pairs above. The builds use the solver code at
-`1c9a633` and `5687162`. The LP runner alternates builds by round and
+`1c9a633` and `4dc4c76`. The LP runner alternates builds by round and
 the QP runner rotates them by round and model. All runs used one CPU
 thread and the automatic method.
 
 | Panel | Limit | Verified before → after | Median round time before → after | Median paired change |
 | --- | ---: | ---: | ---: | ---: |
-| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.663 → 2.547 s | −4.41% |
-| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.868 → 1.823 s | −2.16% |
+| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.786 → 2.630 s | −5.58% |
+| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.899 → 1.827 s | −3.79% |
 
 Relative to `1c9a633`, round totals fell in 5 of 5 LP rounds
-and 5 of 5 QP rounds. In all 2,290 records every field except
-timing matches the three previous comparisons. The earlier runs used
-the same baseline with `cff2f1c` ([LP](results/repair/second/netlib.tsv),
-[QP](results/repair/second/maros.tsv)), `2b0703c`
-([LP](results/repair/third/netlib.tsv), [QP](results/repair/third/maros.tsv))
-and `f015339` ([LP](results/repair/fourth/netlib.tsv),
-[QP](results/repair/fourth/maros.tsv)).
+and 5 of 5 QP rounds. The individual medians rose on 38 LPs
+and 40 QPs. The largest increases were 3.62 ms on `pilot87`,
+0.67 ms on `80bau3b` and, among QPs, 0.12 ms on `qship04l`.
+The `dfl001` LP alone saved 156.43 ms. All twelve `liswet` cases and
+the three large `cvxqp` cases had lower medians. The [setup and
+iteration checks](quadratic-setup.md) isolate the QP changes.
+
+In all 2,290 records every field except timing matches the five
+previous comparisons. The earlier runs used the same baseline with
+`cff2f1c` ([LP](results/repair/second/netlib.tsv), [QP](results/repair/second/maros.tsv)),
+`2b0703c` ([LP](results/repair/third/netlib.tsv), [QP](results/repair/third/maros.tsv)),
+`f015339` ([LP](results/repair/fourth/netlib.tsv), [QP](results/repair/fourth/maros.tsv)),
+`5687162` ([LP](results/repair/fifth/netlib.tsv), [QP](results/repair/fifth/maros.tsv))
+and `77aab08` ([LP](results/repair/sixth/netlib.tsv), [QP](results/repair/sixth/maros.tsv)).
 
 Every LP also matched its reference objective at 1e-8. On `dfl001`
 the gap grew from 1.32e-12 to 2.50e-11 and the reference error from
@@ -1787,7 +1794,7 @@ test, 46 of 138 QP costs disagreed on **both** builds in every round.
 The largest relative difference was 90% on `liswet8`. The 690 KKT
 passes therefore include 230 reference misses per build.
 
-We exported `liswet8` with all five builds at the same tolerance and
+We exported `liswet8` with all seven builds at the same tolerance and
 time limit. Every coordinate and multiplier matched. The
 [rational check](maros.md#full-automatic-qp-sweep) on each export
 gave 714.470059 ≤ optimum ≤ 714.470060 for the pinned file. The
