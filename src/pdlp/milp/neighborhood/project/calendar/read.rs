@@ -12,7 +12,7 @@ pub(super) fn calendar(
     rows: &[Row],
     prices: &Pricing,
 ) -> Option<(Calendar, Vec<usize>)> {
-    if prices.peak || !(2..=N).contains(&part.len()) {
+    if !(2..=N).contains(&part.len()) {
         return None;
     }
     let mut jobs = Vec::with_capacity(part.len());

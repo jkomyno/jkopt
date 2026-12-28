@@ -30,7 +30,7 @@ fn make(capacity: usize, jobs: &[(usize, usize, usize, usize, i32)]) -> Calendar
     }
 }
 
-fn enumerate(jobs: &[Job], available: &mut [usize]) -> Option<i32> {
+fn enumerate(jobs: &[Job], available: &mut [usize], peak: bool) -> Option<i32> {
     let Some((job, rest)) = jobs.split_first() else {
         return Some(0);
     };
@@ -48,8 +48,12 @@ fn enumerate(jobs: &[Job], available: &mut [usize]) -> Option<i32> {
             *v -= job.load;
         }
 
-        if let Some(cost) = enumerate(rest, available) {
-            let price = cost + job.cost(t);
+        if let Some(cost) = enumerate(rest, available, peak) {
+            let price = if peak {
+                cost.max(job.cost(t))
+            } else {
+                cost + job.cost(t)
+            };
             best = Some(best.map_or(price, |b: i32| b.min(price)));
         }
 
@@ -78,34 +82,47 @@ fn event_search_matches_arbitrary_slot_enumeration() {
         (state >> 32) as usize % size
     };
 
-    for _ in 0..40 {
+    for trial in 0..128 {
         let capacity = 1 + sample(5);
         let mut jobs = Vec::new();
 
-        for _ in 0..4 + sample(4) {
+        let priced = trial >= 96;
+        let count = if priced { 9 + sample(3) } else { 4 + sample(4) };
+
+        for _ in 0..count {
             let release = sample(10);
-            let latest = release + 1 + sample(4);
+            let latest = release + 1 + if priced { 0 } else { sample(4) };
             let due = sample(14) as i32 - 2;
             jobs.push((release, latest, 1 + sample(5), 1 + sample(capacity), due));
         }
         let model = make(capacity, &jobs);
-        let mut room = vec![capacity; model.horizon];
-        let expected = enumerate(&model.jobs, &mut room);
-        let answer = model.minimum(&|| false);
-        assert_eq!(answer.map(|(_, cost)| cost), expected, "{jobs:?}");
+        for peak in [false, true] {
+            let mut room = vec![capacity; model.horizon];
+            let expected = enumerate(&model.jobs, &mut room, peak);
+            let answer = if peak {
+                model.minimum_peak(&|| false, WORK)
+            } else {
+                model.minimum(&|| false)
+            };
+            assert_eq!(answer.map(|(_, cost)| cost), expected, "{jobs:?}");
 
-        if let Some((x, price)) = answer {
-            let mut check = 0;
+            if let Some((x, price)) = answer {
+                let mut check = 0_i32;
 
-            for (j, t) in model.jobs.iter().zip(x) {
-                assert!((j.release..=j.latest).contains(&t));
-                check += j.cost(t);
+                for (j, t) in model.jobs.iter().zip(x) {
+                    assert!((j.release..=j.latest).contains(&t));
+                    check = if peak {
+                        check.max(j.cost(t))
+                    } else {
+                        check + j.cost(t)
+                    };
 
-                for slot in &mut room[t..t + j.duration] {
-                    *slot = slot.checked_sub(j.load).unwrap();
+                    for slot in &mut room[t..t + j.duration] {
+                        *slot = slot.checked_sub(j.load).unwrap();
+                    }
                 }
+                assert_eq!(price, check);
             }
-            assert_eq!(price, check);
         }
     }
 }
@@ -152,6 +169,19 @@ fn projected_calendar_requires_complete_rectangles() {
         let recovered = read::calendar(&[0, 1], &groups, &cols, &rows, &prices);
         assert_eq!(recovered.is_some(), end == 4);
     }
+}
+
+#[test]
+fn shared_peak_preserves_offsets_and_rejects_interrupted_searches() {
+    // All three jobs need the same machine. The last job can
+    // finish early. The other two cannot both finish by time 3.
+    let model = make(1, &[(0, 4, 2, 1, -2), (0, 4, 2, 1, -2), (3, 5, 1, 1, 8)]);
+    let (schedule, cost) = model.minimum_peak(&|| false, WORK).unwrap();
+    assert_eq!(cost, 4);
+    assert_eq!(schedule[0] + schedule[1], 2);
+    assert!(schedule[2] >= 4);
+    assert!(model.minimum_peak(&|| true, WORK).is_none());
+    assert!(model.minimum_peak(&|| false, 1).is_none());
 }
 
 #[test]

@@ -8,6 +8,7 @@ mod read;
 use super::{Csr, Pricing, Row};
 
 const N: usize = 64;
+const WORK: usize = 60_000_000;
 const HORIZON: usize = 256;
 const CAPACITY: usize = 64;
 const SCALE: i32 = 128;
@@ -293,7 +294,7 @@ impl Search<'_> {
                 }
             }
 
-            if subset == 0 {
+            if self.ceiling == 0 || subset == 0 {
                 break;
             }
             subset = (subset - 1) & choices;
@@ -303,8 +304,15 @@ impl Search<'_> {
 }
 
 impl Calendar {
-    fn minimum(&self, stop: &dyn Fn() -> bool) -> Option<([usize; N], i32)> {
-        let prices = bound::Prices::new(self, stop)?;
+    // A completed search with no solution rules out this calendar.
+    // Interruption must instead abandon the entire sequence of bounds.
+    fn search<'a>(
+        &'a self,
+        stop: &'a dyn Fn() -> bool,
+        budget: usize,
+        scratch: Vec<(i32, i32)>,
+    ) -> Option<Search<'a>> {
+        let prices = bound::Prices::new(self, stop, scratch)?;
         let first = State {
             time: 0,
             pending: u64::MAX >> (N - self.jobs.len()),
@@ -326,7 +334,7 @@ impl Calendar {
             solution: [0; N],
             ceiling: 0,
             found: false,
-            budget: 60_000_000,
+            budget,
             stop,
         };
 
@@ -338,10 +346,74 @@ impl Calendar {
             search.visit(first)?;
 
             if search.found {
-                return Some((search.solution, search.ceiling));
+                break;
             }
 
             bound = search.ceiling;
+        }
+        Some(search)
+    }
+
+    fn minimum(&self, stop: &dyn Fn() -> bool) -> Option<([usize; N], i32)> {
+        let search = self.search(stop, WORK, Vec::new())?;
+        search.found.then_some((search.solution, search.ceiling))
+    }
+
+    /// A peak of p is feasible iff every start can be at most due + p.
+    /// Reverse the time axis to turn these tightened deadlines into
+    /// releases. The same event search can then start with the jobs
+    /// most constrained by the peak. Reflection preserves every load.
+    fn minimum_peak(
+        &self,
+        stop: &dyn Fn() -> bool,
+        mut budget: usize,
+    ) -> Option<([usize; N], i32)> {
+        let first = self.jobs.iter().map(|j| j.cost(j.release)).max()?;
+        let last = self.jobs.iter().map(|j| j.cost(j.latest)).max()?;
+        let mut reversed = Calendar {
+            jobs: Vec::with_capacity(self.jobs.len()),
+            capacity: self.capacity,
+            horizon: 0,
+        };
+
+        let options = self.jobs.iter().map(|j| j.latest + 1 - j.release).sum();
+        let mut scratch = Vec::with_capacity(options);
+
+        for peak in first..=last {
+            let latest = |j: &Job| j.latest.min((j.due + peak) as usize);
+            let horizon = self.jobs.iter().map(|j| latest(j) + j.duration).max()?;
+            reversed.horizon = horizon;
+            reversed.jobs.clear();
+            let mut offset = 0;
+
+            for (group, job) in self.jobs.iter().enumerate() {
+                let end = horizon - job.duration;
+                reversed.jobs.push(Job {
+                    release: end - latest(job),
+                    latest: end - job.release,
+                    due: horizon as i32,
+                    group,
+                    offset,
+                    ..*job
+                });
+                offset += latest(job) - job.release + 1;
+            }
+
+            reversed
+                .jobs
+                .sort_unstable_by_key(|j| (j.release, j.latest, j.duration, j.load));
+            let search = reversed.search(stop, budget, scratch)?;
+
+            if search.found {
+                let mut starts = [0; N];
+
+                for (j, t) in reversed.jobs.iter().zip(search.solution) {
+                    starts[j.group] = horizon - j.duration - t;
+                }
+                return Some((starts, peak));
+            }
+            budget = search.budget;
+            scratch = search.prices.cost;
         }
         None
     }
@@ -356,7 +428,11 @@ pub(super) fn choose(
     stop: &dyn Fn() -> bool,
 ) -> Option<(Vec<usize>, f64)> {
     let (model, options) = read::calendar(part, groups, columns, rows, prices)?;
-    let (starts, price) = model.minimum(stop)?;
+    let (starts, price) = if prices.peak {
+        model.minimum_peak(stop, WORK)?
+    } else {
+        model.minimum(stop)?
+    };
 
     let mut chosen = vec![0; part.len()];
 

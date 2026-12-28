@@ -11,7 +11,11 @@ pub(super) struct Prices {
 }
 
 impl Prices {
-    pub fn new(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<Self> {
+    pub fn new(
+        model: &Calendar,
+        stop: &dyn Fn() -> bool,
+        mut cost: Vec<(i32, i32)>,
+    ) -> Option<Self> {
         let sum = propose(model, stop)?;
         // For each job charge its minimum adjusted cost. Subtract the
         // cost of the available capacity. Actual cost equals this bound
@@ -20,7 +24,7 @@ impl Prices {
         // and cumulative prices <= 1024 before scaling by 128.
         let mut lower = -(model.capacity as i32) * sum[model.horizon];
         let count = model.jobs.iter().map(|j| j.latest + 1 - j.release).sum();
-        let mut cost = vec![(0, 0); count];
+        cost.resize(count, (0, 0));
 
         for job in &model.jobs {
             let entries = &mut cost[job.offset..=job.offset + job.latest - job.release];
@@ -77,6 +81,24 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     let mut best = [0; HORIZON + 1];
     let mut record = f64::NEG_INFINITY;
     let mut previous = [0.; HORIZON + 1];
+    // When all feasible starts are free, zero prices give a trivial
+    // bound. Fix the total price and distribute it across periods to
+    // expose overloads. Only interior cumulative prices can move.
+    let feasibility = model.jobs.iter().all(|j| j.cost(j.latest) == 0);
+    // Tiny feasibility checks visit fewer events than pricing
+    // iterations. Zero prices leave the event proof unchanged.
+    if feasibility && model.jobs.len() <= 8 {
+        return (!stop()).then_some(best);
+    }
+    let end = n - usize::from(feasibility);
+    let cap = if feasibility { 512. } else { 1024. };
+
+    if feasibility {
+        for (t, price) in previous[..=n].iter_mut().enumerate() {
+            *price = cap * t as f64 / n as f64;
+        }
+    }
+
     let mut y = previous;
     let mut level = previous;
     let mut begin = [0usize; HORIZON + 1];
@@ -130,7 +152,7 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
                 }
             }
 
-            for t in 1..=n {
+            for t in 1..=end {
                 let mut j = t;
                 let mut v = y[t] + gradient[t] * (scale * mass);
 
@@ -146,10 +168,10 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
             }
 
             let momentum = f64::from(round - 1) / f64::from(round + 2);
-            let mut t = n;
+            let mut t = end;
 
             while t > 0 {
-                let v = level[t].clamp(0., 1024.);
+                let v = level[t].clamp(0., cap);
                 let first = begin[t];
 
                 while t >= first {
