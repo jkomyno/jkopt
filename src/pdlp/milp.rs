@@ -1768,7 +1768,7 @@ fn search(
             &smaller.problem,
             &smaller.integers,
             settings,
-            node_limit,
+            node_limit.saturating_sub(result.nodes),
             report,
             Origin::Reduced {
                 hint: reduced_hint.as_ref(),
@@ -1780,6 +1780,9 @@ fn search(
             other => other,
         })?;
 
+        // A pricing LP can fail to lift even when the original model
+        // subsequently compresses. Charge its work exactly once.
+        answer.nodes += result.nodes;
         answer.iterations += result.iterations;
 
         return Ok(answer.postsolve(start, setup, |point| {

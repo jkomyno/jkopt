@@ -95,3 +95,32 @@ fn response_must_be_exclusive_and_work_must_finish() {
     assert_eq!(result.incumbent.unwrap().objective, optimum(2.5));
     assert!(result.best_bound.unwrap() <= optimum(2.5));
 }
+
+#[test]
+fn compression_shares_the_projection_budget() {
+    // The projected choice violates a fixed route in the original
+    // model. Removing that route must not give us another root LP.
+    let mut p = instance(2.5, 1., true);
+    let mut lo = p.var_bounds().lower().to_vec();
+    let mut hi = p.var_bounds().upper().to_vec();
+    lo[0] = 1.5;
+    hi[0] = 1.5;
+    p.set_var_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+    let model = Model::read(&p, IDS).unwrap();
+    let projection = model.projection(&p).unwrap();
+    let settings = Settings {
+        tolerance: 1e-8,
+        ..Settings::default()
+    };
+    let pricing = crate::Solver::new_simplex(&projection, settings.clone())
+        .unwrap()
+        .solve();
+    assert!(super::super::reduce::compress(&p, IDS, || false).is_some());
+    let limited = solve_milp(&p, IDS, settings.clone(), 1).unwrap();
+    assert_eq!(limited.nodes, 1);
+    assert_eq!(limited.iterations, pricing.iterations);
+    assert_eq!(limited.status, MilpStatus::NodeLimit);
+    let complete = solve_milp(&p, IDS, settings, 100).unwrap();
+    assert_eq!(complete.status, MilpStatus::Optimal);
+    assert!((complete.incumbent.unwrap().objective - optimum(1.5)).abs() < 1e-12);
+}
