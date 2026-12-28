@@ -26,12 +26,13 @@ class Case(NamedTuple):
 
 
 def generate(seed, suite):
-    if suite == "shifts":
-        # Four independently schedulable shifts share the same capacity.
+    count = {"shifts": 4, "long": 16}.get(suite)
+    if count:
+        # Independently schedulable shifts share the same capacity.
         # Move the deadlines with their starts to preserve delay costs.
         jobs = []
         offset = 0
-        for k in range(4 * seed, 4 * seed + 4):
+        for k in range(count * seed, count * (seed + 1)):
             shift = generate(k, "balances")
             for job in shift.jobs:
                 starts = tuple(t + offset for t in job.starts)
@@ -123,5 +124,5 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("balances", "direct", "peak", "shifts"), 527031)
+    opts = panel_options(__doc__, ("balances", "direct", "peak", "shifts", "long"), 527031)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})

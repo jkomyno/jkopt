@@ -30,9 +30,11 @@ class StartChoices(KnownOptimum):
                     self.assert_highs_optimum(mps(case, order), exact)
 
     def test_separate_shifts_add_costs_and_share_capacity(self):
-        for seed in range(921, 924):
-            case = generate(seed, "shifts")
-            cost = sum(optimum(generate(k, "balances")) for k in range(4 * seed, 4 * seed + 4))
+        cases = [(seed, 4, "shifts") for seed in range(921, 924)]
+        for seed, count, suite in [*cases, (924, 16, "long")]:
+            case = generate(seed, suite)
+            keys = range(count * seed, count * (seed + 1))
+            cost = sum(optimum(generate(k, "balances")) for k in keys)
             self.assertEqual(optimum(case), cost)
             for order in ("original", "reverse", 612831):
                 self.assert_highs_optimum(mps(case, order), cost)
