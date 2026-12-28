@@ -27,12 +27,13 @@ fn round(
     p: &Problem,
     integer: &[bool],
     x: &[f64],
-    mut coefficients: Vec<i128>,
+    coefficients: &mut [i128],
     mut rhs: i128,
     d: i128,
+    ends: &mut Vec<(usize, i128, i128)>,
 ) -> Option<Cut> {
     let n = p.num_vars();
-    let mut ends = Vec::new();
+    ends.clear();
 
     for (j, c) in coefficients.iter_mut().enumerate() {
         if *c == 0 {
@@ -73,7 +74,7 @@ fn round(
     rhs = rhs.div_euclid(d) * (d - r);
 
     // Zero and fixed terms have no distance left to round.
-    for (j, b, s) in ends {
+    for &(j, b, s) in ends.iter() {
         let a = &mut coefficients[j];
         let value = if integer[j] {
             a.div_euclid(d) * (d - r) + (a.rem_euclid(d) - r).max(0)
@@ -269,27 +270,18 @@ fn select(x: &[f64], mut chosen: Vec<Cut>, candidates: Vec<Cut>) -> Vec<Cut> {
     chosen
 }
 
-/// Adds cuts violated by x. Exact MIR uses rows with small integer
-/// coefficients. Complemented MIR aggregates the first rows rows.
-pub(super) fn separate(
-    solver: &mut Solver,
+// Row and tableau trials share their temporary coefficient, endpoint
+// and price storage. Release those buffers before aggregating more rows.
+fn rounded(
+    p: &Problem,
+    simplex: &super::super::simplex::Simplex,
     ids: &[usize],
     x: &[f64],
     rows: usize,
-    stop: impl Fn() -> bool,
-) -> Option<()> {
-    let Backend::Simplex(simplex) = &solver.backend else {
-        return None;
-    };
-
-    let p = solver.problem();
+    stop: &impl Fn() -> bool,
+) -> Option<(Vec<Cut>, Vec<bool>)> {
     let (n, m) = (p.num_vars(), p.num_rows());
     let a = p.constraints();
-
-    if n > 20000 || m > 4096 || a.nnz() > 500_000 || stop() {
-        return None;
-    }
-
     let exact: Vec<bool> = (0..m)
         .map(|i| a.row(i).1.iter().copied().all(small))
         .collect();
@@ -304,6 +296,8 @@ pub(super) fn separate(
         integer[n + i] = exact[i] && a.row(i).0.iter().all(|&j| integer[j as usize]);
     }
 
+    let mut coefficients = Vec::new();
+    let mut ends = Vec::new();
     let mut cuts = Vec::new();
     let mut add = |cut: Cut| {
         if cuts.len() < 8 && !cuts.contains(&cut) {
@@ -353,12 +347,13 @@ pub(super) fn separate(
                 continue;
             }
 
-            let mut c = vec![0; n];
+            coefficients.clear();
+            coefficients.resize(n, 0);
 
             for (&j, &v) in js.iter().zip(vs) {
-                c[j as usize] = s * v as i128;
+                coefficients[j as usize] = s * v as i128;
             }
-            if let Some(cut) = round(p, &integer, x, c, b as i128, d)
+            if let Some(cut) = round(p, &integer, x, &mut coefficients, b as i128, d, &mut ends)
                 && add(cut)
             {
                 break 'rows;
@@ -378,63 +373,90 @@ pub(super) fn separate(
         .collect();
     fractional.sort_by(|&j, &k| distance(k).total_cmp(&distance(j)));
 
+    let mut prices = Vec::new();
     for j in fractional.into_iter().take(16) {
         if stop() {
             return None;
         }
 
-        let Some(y) = simplex.tableau(j) else {
+        if simplex.tableau(j, &mut prices).is_none() {
             continue;
-        };
+        }
 
-        let mut c = vec![0; n + m];
-
-        for (i, v) in y.into_iter().enumerate() {
+        coefficients.clear();
+        coefficients.resize(n + m, 0);
+        for (i, &v) in prices.iter().enumerate() {
             let q = (v * 4096.).round().clamp(-LIMIT, LIMIT) as i128;
 
             if q == 0 || !exact[i] {
                 continue;
             }
-            c[n + i] = -q;
+            coefficients[n + i] = -q;
             let (js, vs) = a.row(i);
 
             for (&j, &v) in js.iter().zip(vs) {
-                c[j as usize] += q * v as i128;
+                coefficients[j as usize] += q * v as i128;
             }
         }
-        if let Some(cut) = round(p, &integer, x, c, 0, 4096)
+        if let Some(cut) = round(p, &integer, x, &mut coefficients, 0, 4096, &mut ends)
             && add(cut)
         {
             break;
         }
     }
 
-    let mut candidates = aggregate::candidates(p, &integer[..n], x, rows, &stop);
+    integer.truncate(n);
+    Some((cuts, integer))
+}
+
+/// Adds cuts violated by x. Exact MIR uses rows with small integer
+/// coefficients. Complemented MIR aggregates the first rows rows.
+pub(super) fn separate(
+    solver: &mut Solver,
+    ids: &[usize],
+    x: &[f64],
+    rows: usize,
+    stop: impl Fn() -> bool,
+) -> Option<()> {
+    let Backend::Simplex(simplex) = &solver.backend else {
+        return None;
+    };
+
+    let p = solver.problem();
+    let (n, m) = (p.num_vars(), p.num_rows());
+    let a = p.constraints();
+
+    if n > 20000 || m > 4096 || a.nnz() > 500_000 || stop() {
+        return None;
+    }
+
+    let (cuts, integer) = rounded(p, simplex, ids, x, rows, &stop)?;
+    let mut candidates = aggregate::candidates(p, &integer, x, rows, &stop);
 
     if !stop() {
-        candidates.extend(lots::candidates(p, &integer[..n], x, rows, &stop));
+        candidates.extend(lots::candidates(p, &integer, x, rows, &stop));
     }
 
     if !stop() {
-        candidates.extend(periodic::candidates(p, &integer[..n], x, rows, &stop));
+        candidates.extend(periodic::candidates(p, &integer, x, rows, &stop));
     }
 
     if !stop() {
-        candidates.extend(flow::candidates(p, &integer[..n], x, rows, &stop));
+        candidates.extend(flow::candidates(p, &integer, x, rows, &stop));
     }
 
     // Keep the first choice of cuts when rounding already made progress.
     if cuts.is_empty() && !stop() {
-        candidates.extend(demand::candidates(p, &integer[..n], x, rows, &stop));
+        candidates.extend(demand::candidates(p, &integer, x, rows, &stop));
     }
 
     // Many similar two-column cuts can crowd out useful MIR cuts.
     // Try implied bounds, then lifted covers, when separation stalls.
     if cuts.is_empty() && candidates.is_empty() && !stop() {
-        candidates = implied::candidates(p, &integer[..n], x, rows, &stop);
+        candidates = implied::candidates(p, &integer, x, rows, &stop);
     }
     if cuts.is_empty() && candidates.is_empty() && !stop() {
-        candidates = cover::candidates(p, &integer[..n], x, rows, &stop);
+        candidates = cover::candidates(p, &integer, x, rows, &stop);
     }
 
     super::partition::append_many(solver, select(x, cuts, candidates))
@@ -501,8 +523,9 @@ mod tests {
         let integer = [false, true, false, true, true];
         let x = [0., 7.5, 0., 1.];
 
-        for row in [vec![0, 2, 0, 1], vec![0, 0, 0, 1, 2]] {
-            let cut = round(&p, &integer, &x, row, 16, 2);
+        let mut ends = Vec::new();
+        for mut row in [vec![0, 2, 0, 1], vec![0, 0, 0, 1, 2]] {
+            let cut = round(&p, &integer, &x, &mut row, 16, 2, &mut ends);
             assert_eq!(cut, Some(((vec![1], vec![1.]), 7.)));
         }
     }
@@ -688,9 +711,10 @@ mod tests {
             &p,
             &[true, true, false],
             &[1.25, 0., 0.],
-            vec![4, -3, -1],
+            &mut [4, -3, -1],
             5,
             4,
+            &mut Vec::new(),
         )
         .unwrap();
 
