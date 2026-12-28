@@ -211,11 +211,11 @@ impl Assignment {
             let active = self.selected[k];
             let (rows, values) = self.columns.row(active);
 
-            if active == new
-                || !rows
-                    .binary_search(&i)
-                    .is_ok_and(|j| (values[j] > 0.) == excess)
-            {
+            let Ok(t) = rows.binary_search(&i) else {
+                continue;
+            };
+            let released = values[t];
+            if active == new || (released > 0.) != excess {
                 continue;
             }
 
@@ -229,7 +229,16 @@ impl Assignment {
                 if active == j || cost[j] - cost[active] >= saving {
                     continue;
                 }
-                if !spend(work + self.columns.row(j).0.len()) {
+                // The replacement must resolve this overload by itself.
+                // Reject it before updating every row used by the job.
+                let (rs, vs) = self.columns.row(j);
+                let added = rs.binary_search(&i).map_or(0., |t| vs[t]);
+                let row = &self.rows[i as usize];
+                if row.error(row.value - released + added) > 1e-8 {
+                    continue;
+                }
+
+                if !spend(work + rs.len()) {
                     return false;
                 }
 
@@ -659,6 +668,21 @@ mod tests {
             assert!(!tie.guide(&groups, &root, || false));
             assert_eq!(tie.selected, [0, 2]);
             assert_eq!(tie.rows[0].value, sign);
+        }
+    }
+
+    #[test]
+    fn exchanges_skip_replacements_that_still_occupy_the_blocked_slot() {
+        let groups = [(1, vec![0, 4, 5, 6, 1]), (1, vec![2, 3])];
+        for sign in [1., -1.] {
+            let mut jobs = two_jobs(sign, 1.);
+            // Only start 1 frees the slot for the cheaper start 3.
+            // There is room for one full exchange check.
+            jobs.columns = Csr::from_triplets(7, 1, [0, 3, 4, 5, 6].map(|j| (j, 0, sign))).unwrap();
+            let costs = [0., 1., 3., 0., 1., 1., 1.];
+            assert!(jobs.exchange(&groups, &costs, &|| false, 18));
+            assert_eq!(jobs.selected, [1, 3]);
+            assert_eq!(jobs.rows[0].value, sign);
         }
     }
 
