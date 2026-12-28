@@ -61,6 +61,18 @@ class StartChoices(KnownOptimum):
             self.assert_highs_optimum(mps(case, "reverse"), expected)
             self.assert_highs_optimum(mps(direct, 843), expected)
 
+    def test_shared_delay_windows_with_both_resource_encodings(self):
+        for seed in range(604, 607):
+            shared = generate(seed, "peak-windows")
+            direct = generate(seed, "direct-peak-windows")
+            private = generate(seed, "windows")
+            self.assertEqual(direct.jobs, shared.jobs)
+            self.assertEqual(shared.jobs, private.jobs)
+            expected = optimum(shared)
+            self.assertLessEqual(expected, optimum(private))
+            self.assert_highs_optimum(mps(shared, "reverse"), expected)
+            self.assert_highs_optimum(mps(direct, 843), expected)
+
     def test_no_choice_can_fit(self):
         jobs = (Job(2, 1, 0, (1,)), Job(3, 1, 0, (2,)))
         with self.assertRaises(ValueError):

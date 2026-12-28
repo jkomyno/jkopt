@@ -25,6 +25,14 @@ class Case(NamedTuple):
     limit: int
     suite: str
 
+    @property
+    def peak(self):
+        return self.suite in ("peak", "direct-peak")
+
+    @property
+    def direct(self):
+        return self.suite in ("direct", "direct-peak")
+
 
 def generate(seed, suite):
     count = {"shifts": 4, "long": 16}.get(suite)
@@ -43,7 +51,7 @@ def generate(seed, suite):
         return Case(tuple(jobs), shift.limit, suite)
 
     rng = Random(seed)
-    if suite in ("windows", "direct-windows"):
+    if suite in ("windows", "direct-windows", "peak-windows", "direct-peak-windows"):
         # Construct one feasible plan, then add all nearby alternatives.
         # Vary due dates independently of the earliest available starts.
         capacity = rng.randint(2, 7)
@@ -61,7 +69,7 @@ def generate(seed, suite):
             starts = tuple(range(first, first + 5))
             jobs.append(Job(duration, load, rng.randint(-2, t + 1), starts))
         rng.shuffle(jobs)
-        encoding = "direct" if suite == "direct-windows" else "balances"
+        encoding = suite.removesuffix("-windows") if suite != "windows" else "balances"
         return Case(tuple(jobs), capacity, encoding)
 
     if suite == "machine":
@@ -112,14 +120,14 @@ def optimum(case):
         if end is not None and min(job.starts) >= end:
             left = optimum(case._replace(jobs=tuple(jobs[:i])))
             right = optimum(case._replace(jobs=tuple(jobs[i:])))
-            return max(left, right) if case.suite == "peak" else left + right
+            return max(left, right) if case.peak else left + right
         finish = max(job.starts) + job.duration
         end = finish if end is None else max(end, finish)
 
     best = None
     for starts in product(*(job.starts for job in jobs)):
         delays = [max(0, t - j.due) for t, j in zip(starts, jobs)]
-        cost = max(delays) if case.suite == "peak" else sum(delays)
+        cost = max(delays) if case.peak else sum(delays)
         if best is not None and cost >= best:
             continue
         if all(
@@ -140,7 +148,7 @@ def mps(case, order=None):
         rows[row] = ("E", 0)
         cols[f"z{k}"] = {row: 1}
         bounds[f"z{k}"] = case.limit
-        if k > 1 and case.suite != "direct":
+        if k > 1 and not case.direct:
             cols[f"z{k-1}"][row] = -1
 
     for i, job in enumerate(case.jobs):
@@ -150,12 +158,12 @@ def mps(case, order=None):
         rows[charge] = ("G", -job.due)
         cols[f"s{i}"] = {start: 1, charge: -1}
         bounds[f"s{i}"] = horizon
-        delay = "peak" if case.suite == "peak" else f"d{i}"
+        delay = "peak" if case.peak else f"d{i}"
         cols.setdefault(delay, {"obj": 1})[charge] = 1
         for t in job.starts:
             key = f"x{i}_{t}"
             entries = {pick: 1, start: -t}
-            if case.suite == "direct":
+            if case.direct:
                 for k in range(t, t + job.duration):
                     entries[f"load{k}"] = -job.load
             else:
@@ -170,6 +178,9 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    suites = ("balances", "direct", "peak", "shifts", "long", "machine", "windows", "direct-windows")
+    suites = (
+        "balances", "direct", "peak", "shifts", "long", "machine",
+        "windows", "direct-windows", "peak-windows", "direct-peak-windows",
+    )
     opts = panel_options(__doc__, suites, 527031)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})
