@@ -1,9 +1,218 @@
-# Solver regression checks on December 27
+# Solver regression checks on December 27 and 28
 
-The [December 26 comparison](hillclimb.md#results-by-problem) gained
-strict passes but lost ground on some unfinished solves. The checks
-below separate a change in the search from a change in the amount
-of work the solver can do before its deadline.
+## Results after the repairs
+
+Across five paired rounds on 160 models, strict passes rose from
+**410 to 465 out of 800**. The repaired solver retained every
+baseline pass in the same round. The [December 26 comparison](hillclimb.md#results-by-problem)
+reached 450 and the [first replay](#first-full-replay-after-the-fixes)
+reached 455. The next two reached 460. The fourth through sixth
+reached 465. The comparison below pairs `1c9a633` with `77aab08`.
+All builds ran on one Apple M5 Pro CPU thread.
+
+| Family | Per-call limit | Earlier passes | Current passes | Misses per round on `77aab08` |
+| --- | ---: | ---: | ---: | --- |
+| [Compact MILP](results/repair/sixth/mip-cumulative.tsv) | 1 s | 130/360 | 165/360 | 36 timeouts, three rejections |
+| [Continuous cones](results/repair/sixth/cone-final.tsv) | 0.5 s | 150/205 | 155/205 | 10 timeouts |
+| [Mixed-integer cones](results/repair/sixth/misocp-final.tsv) | 1 s | 130/235 | 145/235 | 16 reference misses, two node limits |
+
+The 800 pairs use the original order of each model. We alternated
+which binary ran first. The additional node limits, order changes
+and memory comparisons below bring the total to 2,700 solver calls.
+The compact panel includes development cases. These measurements
+describe the tested inputs, machine and limits.
+
+### Integer costs and bounds at one second
+
+Seven models gained a verified answer in every round. The new
+proofs cover `bppc4-08`, `mad`, `neos-2652786-brda`,
+`neos-2657525-crna`, `neos-3627168-kasai`, `neos-5140963-mincio`
+and `supportcase20`. Median round time fell from 44.79 to 36.80 s.
+The runs still include 36 timeouts and three rejected results per round.
+
+| Comparable metric | Better medians | Tied medians | Worse medians | Better trials | Tied trials | Worse trials |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cost | 16 | 44 | 0 | 80 | 220 | 0 |
+| Bound | 25 | 38 | 0 | 127 | 186 | 2 |
+| Gap | 25 | 35 | 0 | 127 | 171 | 2 |
+
+On `neos17`, two calls returned weaker bounds and wider gaps.
+In round two the solver visited 3,617 nodes against 3,626, and the
+bound fell from 0.07371344 to 0.07363809. In round four it visited
+3,607 against 3,612, and the bound fell from 0.07363809 to
+0.07361551. The medians tied. Both builds also returned the same
+bounds and costs in all five pairs at the fixed 2,698-node cap.
+
+The [start-time repair](starts.md) raised the one-second median
+bound on `csched010` to 358 and cut its median cost to 436. At one
+second the `csched007` median cost fell from 398 to 362.
+
+On `neos-3754480-nidda` only the baseline had a checked estimate
+in all five rounds. The more recent result failed the reference check,
+so the three median comparisons omit that model.
+
+The three rejected MILP bounds exclude archived objectives. Separate
+audits of [`noswot`](solver-followup.md#independent-proof-of-the-optimum-on-noswot),
+[`supportcase26`](milp-23.md#why-the-official-audit-fails) and
+[`neos-3754480-nidda`](hillclimb.md#the-integral-optimum-of-neos-3754480-nidda)
+explain the differences. All three still count as failures.
+
+Each row below identifies a previous loss in a five-round median,
+including those that appeared in the first replay. The two comparisons
+in a row have their own baseline measurements. Read each cell as
+`1c9a633` followed by the other build. Lower costs and higher bounds
+are better here. All 17 medians improved on the latest run.
+
+| Model | Metric | Earlier comparison | Earlier medians | Latest medians |
+| --- | --- | --- | ---: | ---: |
+| `csched007` | Cost | Second replay | 398 → 400 | 398 → 362 |
+| `markshare2` | Cost | Dec 26 | 28 → 41 | 28 → 25 |
+| `neos-3627168-kasai` | Cost | First replay | 1,035,508.42 → 1,037,927.18 | 1,053,153.21 → 988,585.62 |
+| `neos-4954672-berkel` | Cost | First replay | 3,311,158 → 3,326,404 | 3,390,426 → 3,004,124 |
+| `aligninq` | Bound | Dec 26 | 2,705.09 → 2,704.93 | 2,706.35 → 2,707 |
+| `csched007` | Bound | First replay | 290.547 → 290.546 | 290.55 → 293 |
+| `csched010` | Bound | Dec 26 | 356.08 → 355.93 | 356.31 → 358 |
+| `gen-ip002` | Bound | Dec 26 | -4,819.49 → -4,819.52 | -4,819.24 → -4,818.81 |
+| `gen-ip054` | Bound | Dec 26 | 6,784.55 → 6,784.54 | 6,784.82 → 6,785.18 |
+| `graphdraw-domain` | Bound | Dec 26 | 12,783.33 → 12,782.61 | 12,786.93 → 12,788.5 |
+| `mas74` | Bound | Dec 26 | 10,906.13 → 10,903.06 | 10,910.29 → 10,916.24 |
+| `mas76` | Bound | Dec 26 | 39,364.23 → 39,363.43 | 39,369.93 → 39,378.02 |
+| `misc07` | Bound | Dec 26 | 2,119.37 → 2,117.14 | 2,132.14 → 2,155 |
+| `neos-3627168-kasai` | Bound | Dec 26 | 952,339.31 → 952,253.51 | 952,480.74 → 988,585.62 |
+| `neos-4954672-berkel` | Bound | First replay | 1,756,660.21 → 1,741,550.44 | 1,764,081.04 → 1,995,823.62 |
+| `neos-5140963-mincio` | Bound | Dec 26 | 10,752.43 → 10,749.71 | 10,803.93 → 14,393 |
+| `qnet1` | Bound | Dec 26 | 15,855.06 → 15,854.06 | 15,881.97 → 15,884.09 |
+
+### Equal node limits
+
+The [36 fixed limits](results/repair/sixth/mip-nodes.tsv) come from
+the December 26 runs. Both builds had three seconds to reach each cap.
+Every reported point passed the original constraints. The largest
+violation was below `2.41e-9`. In all 180 pairs, the later build
+held or improved each metric. Costs fell in 60 pairs. Bounds rose in
+80 and gaps narrowed in 80. For example, at 78,700 nodes the cost on
+`markshare2` fell from 28 to 25. On `mas74` the [reordered controls](#rechecking-both-orders-and-the-shuffle)
+also kept or improved both cost and bound.
+
+| Work counted | Models | Median total before | Median total after | Median paired change |
+| --- | ---: | ---: | ---: | ---: |
+| All caps | 36 | 28.9297 s | 25.7458 s | −11.01% |
+| Same number of nodes on both builds | 33 | 26.0944 s | 25.7357 s | −1.34% |
+
+All five round totals fell in both comparisons. The first includes
+three new proofs before branching on [`bppc4-08`](peak-loads.md),
+[`neos-3627168-kasai`](#cyclic-inventories-with-shared-suppliers)
+and [`neos-5140963-mincio`](#ordered-assignments). The second
+excludes all 15 pairs on these models. Equal node counts can still
+involve different cuts, LPs and search paths.
+
+The largest increase in median time was on `csched010`, up 50.0%
+at 950 nodes. Its cost fell from 491 to 436 and its bound rose from
+355.52 to 358. In the [scheduling comparison](starts.md#how-soon-did-the-solver-reach-the-previous-result)
+against `4344207`, 128 nodes already sufficed to improve the earlier
+cost while matching the bound. Solve time also rose 19.2% on
+`ran14x18-disj-8`, 17.9% on `neos-4954672-berkel` and 15.1% on
+`tr12-30`. All three returned cheaper points and stronger bounds.
+See the [earlier checkpoints](#time-to-the-earlier-cost-and-bound).
+Times rose 0.98% on `misc07` with a stronger bound and 0.48% on
+`ic97_potential` with the same cost and bound.
+
+### Separate integer panel
+
+We also reran [12 other models](results/repair/sixth/orion-local.tsv)
+in original, reversed and shuffled order. Each order rose from
+20 to 25 passes out of 60. All 15 new proofs came on
+[`k16x240b`](freight.md), at 11,393. Six of 24 comparable cost
+medians improved, eight of 33 bounds rose and eight of 24 gaps
+narrowed. No comparable trial worsened. On [`iis-glass-cov`](covers.md),
+the original-order median cost fell from 25 to 21, the bound rose
+from 14.04777 to 16 and the gap narrowed from 43.81% to 23.81%.
+The public cases have informed development. An independent
+[Orion comparison](orion.md) still needs fresh inputs.
+
+The table counts models whose **median worsened** relative to the
+same baseline build. Each row uses fresh baseline timings and five
+alternating pairs. The separate panel counts each input order once.
+A missing or rejected value on either side keeps that comparison
+out of the table. The [per-model report](README.md#run-a-benchmark)
+lists incomplete sets and the number of checked rounds on each side.
+
+| Comparison | Compact cost | Compact bound | Compact gap | Separate cost | Separate bound | Separate gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Dec 26](hillclimb.md#results-by-problem) | 1 | 11 | 10 | 0 | 3 | 2 |
+| [First replay](#first-full-replay-after-the-fixes) | 2 | 2 | 2 | 0 | 0 | 1 |
+| [Second](#second-full-replay) | 1 | 0 | 1 | 0 | 2 | 1 |
+| [Third](#third-full-replay) | 0 | 0 | 0 | 0 | 1 | 0 |
+| [Fourth](#fourth-full-replay) | 0 | 0 | 0 | 0 | 0 | 0 |
+| [Fifth](#fifth-full-replay) | 0 | 0 | 0 | 0 | 1 | 1 |
+| Latest | 0 | 0 | 0 | 0 | 0 | 0 |
+
+### Cone checks and peak memory
+
+The [41-model comparison](results/repair/sixth/cone-final.tsv) retained
+150 earlier passes and added five on `db-shear-wall`. The median
+round fell from 7.145 to 6.583 s. Among 50 common timeouts, the
+largest residual fell in 45 pairs and tied in five. The median
+overrun across all timeouts fell from 40.81 to 2.58 ms. On the
+150 common passes, only `qssp90` changed, with a gap of
+2.500943e-9 after 2.500941e-9. Both meet the 1e-6 tolerance.
+
+The highest resident set size fell from 495.1 to 425.1 MB. On
+[eight memory controls](results/repair/sixth/cone-memory.tsv), comparing
+`e0a0a96` with `77aab08` directly, the peak fell from 601.7 to
+417.1 MB. The largest peaks came on different models.
+
+### Mixed-integer cone results
+
+Both builds returned feasible points on all 235 original-order
+[trials](results/repair/sixth/misocp-final.tsv). Each round gained eight
+numerical closures and three strict passes. Of the 45 closed cases,
+16 still missed the published objective tolerance. The median round
+fell from 11.129 to 6.960 s. The two remaining cases,
+`100_0_2_w` and `100_0_4_w`, reached 100,000 nodes with cost
+intervals about 2,319.18 and 380.38 wide.
+
+The ten power schedules also ran in reverse and two seeded column
+orders. All 200 pairs across four orders had cheaper feasible points,
+stronger bounds and smaller gaps. The reference checks and node
+limits stayed in force. Numerical closure supplies no Lean proof.
+
+### Changes after the sixth replay
+
+The [LP and QP checks](#sixth-full-replay) kept all 229 KKT passes
+in each round. The [subsequent QP changes](quadratic-setup.md)
+reduced setup and iteration costs on the affected cases. These
+separate experiments report both the per-case timing changes and
+the full exported-point comparisons.
+
+### Reproduce the comparison
+
+Build the release CLI and `cblib` harness with `direct,threads`
+and the `misocp` harness with default features on each revision.
+Use the [compact commands](hillclimb.md#repeating-the-compact-comparison)
+and [frozen inputs](orion.md#local-check-on-the-frozen-inputs).
+For [matched node limits](#repeating-a-fixed-cap) omit `--names`
+and keep the December 26 cap source. Use the [continuous cone](hillclimb.md#final-half-second-cone-comparison)
+and [mixed-integer cone](hillclimb.md#final-one-second-mixed-integer-cone-comparison)
+commands with the new pair of binaries. For the memory comparison,
+use `e0a0a96` as the earlier build and restrict the continuous run
+to the eight names in the [memory table](results/repair/sixth/cone-memory.tsv).
+
+To verify the saved counts and flag any lost pass or deterioration
+at fixed node limits, run the first command. The other commands
+print individual model medians, including incomplete comparisons.
+
+```sh
+mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/sixth \
+  --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
+mise exec -- python3 scripts/report_miplib_progress.py compact \
+  benchmarks/results/repair/sixth/mip-cumulative.tsv --medians
+mise exec -- python3 scripts/report_miplib_progress.py orion \
+  benchmarks/results/repair/sixth/orion-local.tsv --medians
+```
+
+The sections below give the individual experiments in order,
+including trials that failed or traded time for a stronger bound.
 
 ## Fixed work on integer models
 
