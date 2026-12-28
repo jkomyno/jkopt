@@ -231,9 +231,15 @@ impl<T: Real> Csr<T> {
     /// conversion a column-oriented consumer needs.
     #[must_use]
     pub fn transpose(&self) -> Self {
+        self.transpose_prefix(self.nrows)
+    }
+
+    /// Transposes the first `rows` rows without copying the trailing entries.
+    pub(crate) fn transpose_prefix(&self, rows: usize) -> Self {
+        let nnz = self.row_ptr[rows] as usize;
         let mut row_ptr = vec![0_u32; self.ncols + 1];
 
-        for &col in &self.col_idx {
+        for &col in &self.col_idx[..nnz] {
             row_ptr[col as usize + 1] += 1;
         }
 
@@ -248,11 +254,11 @@ impl<T: Real> Csr<T> {
             start += count;
         }
 
-        let mut col_idx = vec![0_u32; self.nnz()];
+        let mut col_idx = vec![0_u32; nnz];
 
-        let mut values = vec![T::ZERO; self.nnz()];
+        let mut values = vec![T::ZERO; nnz];
 
-        for row in 0..self.nrows {
+        for row in 0..rows {
             let (columns, entries) = self.row(row);
 
             for (&col, &entry) in columns.iter().zip(entries) {
@@ -265,7 +271,7 @@ impl<T: Real> Csr<T> {
 
         Self {
             nrows: self.ncols,
-            ncols: self.nrows,
+            ncols: rows,
             row_ptr,
             col_idx,
             values,
@@ -503,6 +509,20 @@ mod tests {
         let empty = Csr::<f64>::from_triplets(3, 0, []).unwrap();
         assert_eq!(empty.transpose().row_ptr(), [0]);
         assert_eq!(empty.transpose().transpose(), empty);
+    }
+
+    #[test]
+    fn transpose_prefix_keeps_empty_columns_and_ignores_appended_rows() {
+        let a = Csr::from_raw_parts(3, 5, vec![0, 2, 2, 3], vec![1, 3, 1], vec![0_f32, 3., 2.])
+            .unwrap();
+        let at = a.transpose_prefix(2);
+        assert_eq!((at.nrows(), at.ncols()), (5, 2));
+        assert_eq!(at.row_ptr(), [0, 0, 1, 1, 2, 2]);
+        assert_eq!(at.col_idx(), [0, 0]);
+        assert_eq!(at.values(), [0., 3.]);
+        let none = a.transpose_prefix(0);
+        assert_eq!((none.nrows(), none.ncols(), none.nnz()), (5, 0, 0));
+        assert_eq!(none.row_ptr(), [0; 6]);
     }
 
     #[test]

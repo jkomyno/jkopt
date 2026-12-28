@@ -205,8 +205,7 @@ struct Separator<'a> {
     p: &'a Problem,
     integer: &'a [bool],
     x: &'a [f64],
-    rows: usize,
-    columns: Csr<f64>,
+    columns: Option<Csr<f64>>,
     activity: Vec<f64>,
     links: Vec<Vec<Link>>,
     // The aggregated row sum coef[j] x[j] <= rhs.
@@ -635,15 +634,16 @@ impl Separator<'_> {
                 continue;
             }
 
-            let (rows, values) = self.columns.row(j);
+            // Only a continuous variable between bounds needs other
+            // source rows. Leave the transpose unallocated until then.
+            let columns = self
+                .columns
+                .get_or_insert_with(|| self.p.constraints().transpose_prefix(self.activity.len()));
+            let (rows, values) = columns.row(j);
             let mut pick: Option<(f64, usize, f64)> = None;
 
             for (&r, &v) in rows.iter().zip(values) {
                 let r = r as usize;
-
-                if r >= self.rows {
-                    break;
-                }
 
                 if self.used.contains(&r) {
                     continue;
@@ -674,7 +674,7 @@ impl Separator<'_> {
     }
 }
 
-/// Cuts from tight rows of the first rows rows, each aggregated with up to
+/// Cuts from tight source rows, each aggregated with up to
 /// five more rows to remove continuous columns between their bounds.
 pub(super) fn candidates(
     p: &Problem,
@@ -750,8 +750,7 @@ pub(super) fn candidates(
         p,
         integer,
         x,
-        rows,
-        columns: a.transpose(),
+        columns: None,
         activity,
         links,
         coef: vec![Real::ZERO; n],
