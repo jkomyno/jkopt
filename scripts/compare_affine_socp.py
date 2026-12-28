@@ -23,6 +23,7 @@ BOUNDED = ("upper", "lower", "mixed-bounds", "shifted", "reversed-bounds", "dupl
 ASSEMBLY = ("mixed-assembly", "reversed-assembly")
 CHAINS = ("anchored", "free", "anchored-mixed", "free-mixed",
           "anchored-local-mixed", "free-local-mixed")
+SQUARES = ("linked-squares", "swapped-squares")
 
 
 def copies(model, x, y, seed, reverse, minimum=300_000):
@@ -280,10 +281,48 @@ def equality_chains(n, seed, kind, length=40):
     return model, x, np.r_[prices, dual], cost @ values
 
 
+def linked_squares(n, seed, kind):
+    """Project independent targets onto half-lines with a rotated cone per loss."""
+    rng = np.random.default_rng(seed)
+    i = np.arange(n)
+    side = rng.choice([-1., 1.], n)
+    limit = rng.uniform(-1., 1., n)
+    target = side * (limit + (-1.) ** i * rng.uniform(.25, 1., n))
+    weight, scale, slope = rng.uniform(.5, 2., (3, n))
+    # Minimize w*t with 2*s*t >= (a*(x - target))^2 and side*x >= limit.
+    # Every other target lies outside its half-line, with a nonzero price.
+    x = side * np.maximum(limit, side * target)
+    residual = slope * (x - target)
+    t = residual ** 2 / (2 * scale)
+    price = -weight * residual / scale
+    bounds = -side * slope * price
+
+    # Variables are x, t and triples of linked cone coordinates. Swap the
+    # roles of the first two coordinates without changing the optimum.
+    fixed, output = (1, 0) if kind == "swapped-squares" else (0, 1)
+    slots = np.array([fixed, output, 2])
+    triples = 2 * n + 3 * i[:, None] + slots
+    rows = np.r_[np.arange(3 * n), n + i, 2 * n + i, 3 * n + i, 4 * n + np.arange(3 * n)]
+    cols = np.r_[triples.T.ravel(), n + i, i, i, 2 * n + np.arange(3 * n)]
+    data = np.r_[-np.ones(3 * n), np.ones(n), slope, side, np.ones(3 * n)]
+    matrix = sparse.csr_matrix((data, (rows, cols)), shape=(7 * n, 5 * n))
+    shift = np.r_[scale, np.zeros(n), -slope * target, -limit, np.zeros(3 * n)]
+    costs = np.r_[np.zeros(n), weight, np.zeros(3 * n)]
+    model = Model(1., costs, 0., matrix, shift, [("F", 5 * n)],
+                  [("L=", 3 * n), ("L+", n)] + [("QR", 3)] * n)
+    cone = np.c_[scale, t, residual][:, slots]
+    prices = np.c_[weight * t / scale, weight, price]
+    y = np.r_[prices.T.ravel(), bounds, prices[:, slots].ravel()]
+    return model, np.r_[x, t, cone.ravel()], y, weight @ t
+
+
 def generate(n, seed, kind):
-    if kind == "sparse-fill" or kind in CHAINS:
-        model, x, y, optimum = (fill_control(n, seed) if kind == "sparse-fill"
-                                else equality_chains(n, seed, kind))
+    if kind == "sparse-fill" or kind in CHAINS + SQUARES:
+        if kind == "sparse-fill":
+            model, x, y, optimum = fill_control(n, seed)
+        else:
+            family = linked_squares if kind in SQUARES else equality_chains
+            model, x, y, optimum = family(n, seed, kind)
         *errors, value = check(model, x, y)
         if not (all(r <= 1e-11 for r in errors)
                 and abs(value - optimum) <= 1e-10 * (1. + abs(optimum))):
@@ -356,6 +395,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--time-limit", type=float, default=.05)
     parser.add_argument("--tolerance", type=float, default=1e-8)
+    parser.add_argument("--precision", choices=("f32", "f64"), default="f64")
     parser.add_argument("--counters", action="store_true", help="measure process work on macOS")
     suite = parser.add_mutually_exclusive_group()
     suite.add_argument("--banded", action="store_true",
@@ -370,11 +410,13 @@ def main():
                        help="combine several substituted columns per inequality")
     suite.add_argument("--chains", action="store_true",
                        help="compare anchored and free chains under a change of row basis")
+    suite.add_argument("--squares", action="store_true",
+                       help="alternate free and active targets in linked squared losses")
     suite.add_argument("--fill", type=int, nargs="+", choices=(32, 48, 64, 80),
                        help="vary sparse factor fill by equality block width")
     suite.add_argument("--fixed-terms", choices=("scale", "links"),
                        help="vary coefficients of zero columns or test scaled equality chains")
-    parser.set_defaults(precision="f64", device="cpu", method="auto")
+    parser.set_defaults(device="cpu", method="auto")
     args = parser.parse_args()
     if args.counters and sys.platform != "darwin":
         parser.error("--counters requires macOS time")
@@ -399,6 +441,8 @@ def main():
         panel = [(kind, 20_000, seed) for seed, kind in enumerate(ASSEMBLY)]
     elif args.chains:
         panel = [(kind, 8192, seed) for seed, kind in enumerate(CHAINS)]
+    elif args.squares:
+        panel = list(product(SQUARES, (4, 32, 256), range(6)))
     elif args.fixed_terms == "links":
         panel = [(kind, n, seed) for n in (128, 512, 1024) for seed in range(4)
                  for kind in LINKS]
@@ -409,7 +453,7 @@ def main():
         if args.fill:
             key = "width"
         fields = ("instructions", "cycles", "rss") if args.counters else ()
-        if args.chains:
+        if args.chains or args.squares:
             fields += ("primal", "cone", "dual", "gap", "objective", "optimum")
         print("round", "kind", "n", key, "solver", "status", "seconds", "residual",
               "objective_error", "verified", *fields, sep="\t")
@@ -427,7 +471,7 @@ def main():
                     binary, model, args, Path(work), counters=counts if args.counters else None)
                 *errors, value = check(model, x, y)
                 relative = abs(value - optimum) / (1. + abs(value) + abs(optimum))
-                if args.chains:
+                if args.chains or args.squares:
                     counts.update(zip(("primal", "cone", "dual", "gap"), errors, strict=True))
                     counts.update(objective=value, optimum=optimum)
                 verified = (ok and 0 <= seconds <= args.time_limit

@@ -13,6 +13,7 @@ from compare_affine_socp import (
     CHAINS,
     DEFINITIONS,
     LINKS,
+    SQUARES,
     Model,
     bounded,
     check,
@@ -21,11 +22,29 @@ from compare_affine_socp import (
     equality_chains,
     fill_control,
     generate,
+    linked_squares,
 )
 from scipy import sparse
 
 
 class LinkedCopies(unittest.TestCase):
+    def test_swapping_rotated_heads_preserves_the_projected_targets_and_prices(self):
+        n = 7
+        for seed in range(6):
+            points = []
+            for kind in SQUARES:
+                model, x, y, optimum = linked_squares(n, seed, kind)
+                self.assertEqual(model.a.shape, (7 * n, 5 * n))
+                *errors, value = check(model, x, y)
+                self.assertLess(max(errors), 1e-12)
+                self.assertAlmostEqual(value, optimum)
+                prices = y[3 * n:4 * n]
+                self.assertTrue(np.all(prices[1::2] > 0.))
+                np.testing.assert_array_equal(prices[::2], 0.)
+                points.append((x[:2 * n], y[:4 * n]))
+            for left, right in zip(*points, strict=True):
+                np.testing.assert_array_equal(left, right)
+
     def test_chain_prices_pass_on_anchored_and_free_endpoints(self):
         for seed, kind in enumerate(CHAINS):
             with self.subTest(kind=kind):
