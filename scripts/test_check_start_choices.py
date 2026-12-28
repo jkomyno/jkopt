@@ -1,0 +1,39 @@
+"""Cross-check starting slots, cumulative resource balances and delay charges."""
+
+import unittest
+
+from check_start_choices import Case, Job, generate, mps, optimum
+from test_compare_known_milp import KnownOptimum
+
+
+class StartChoices(KnownOptimum):
+    def test_move_the_long_job_later(self):
+        # Both prefer time 1. Delaying the long job costs one unit and
+        # lets the other job avoid a delay of three.
+        jobs = (Job(3, 1, 2, (1, 3)), Job(1, 1, 1, (1, 4)))
+        for suite in ("direct", "balances", "peak"):
+            case = Case(jobs, 1, suite)
+            self.assertEqual(optimum(case), 1)
+            self.assert_highs_optimum(mps(case), 1)
+
+    def test_cumulative_and_direct_loads_agree_in_every_order(self):
+        for seed in range(527031, 527035):
+            reference = optimum(generate(seed, "direct"))
+            for suite in ("direct", "balances", "peak"):
+                case = generate(seed, suite)
+                exact = optimum(case)
+                if suite == "peak":
+                    self.assertLessEqual(exact, reference)
+                else:
+                    self.assertEqual(exact, reference)
+                for order in ("original", "reverse", 297114):
+                    self.assert_highs_optimum(mps(case, order), exact)
+
+    def test_no_choice_can_fit(self):
+        jobs = (Job(2, 1, 0, (1,)), Job(3, 1, 0, (2,)))
+        with self.assertRaises(ValueError):
+            optimum(Case(jobs, 1, "balances"))
+
+
+if __name__ == "__main__":
+    unittest.main()

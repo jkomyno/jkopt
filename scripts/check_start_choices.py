@@ -1,0 +1,102 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Enumerate start choices under shared capacity and individual or peak delays."""
+
+from itertools import product
+from random import Random
+from typing import NamedTuple
+
+from compare_known_milp import panel_options, run_panel, seeded_panel
+from mps_order import binary_mps
+
+
+class Job(NamedTuple):
+    duration: int
+    load: int
+    due: int
+    starts: tuple[int, ...]
+
+
+class Case(NamedTuple):
+    jobs: tuple[Job, ...]
+    limit: int
+    suite: str
+
+
+def generate(seed, suite):
+    rng = Random(seed)
+    lengths = [rng.randint(1, 3) for _ in range(5 + seed % 3)]
+    horizon = sum(lengths)
+    jobs = []
+    first = 1
+    for length in lengths:
+        # Retain a feasible sequential plan among competing earlier starts.
+        slots = set(range(1, horizon - length + 2))
+        slots.remove(first)
+        starts = sorted([first, *rng.sample(sorted(slots), 3)])
+        jobs.append(Job(length, rng.randint(1, 3), rng.randint(1, horizon // 2), tuple(starts)))
+        first += length
+    rng.shuffle(jobs)
+    return Case(tuple(jobs), 3, suite)
+
+
+def optimum(case):
+    jobs = case.jobs
+    best = None
+    for starts in product(*(job.starts for job in jobs)):
+        delays = [max(0, t - j.due) for t, j in zip(starts, jobs)]
+        cost = max(delays) if case.suite == "peak" else sum(delays)
+        if best is not None and cost >= best:
+            continue
+        if all(
+            sum(j.load for t, j in zip(starts, jobs) if t <= k < t + j.duration) <= case.limit
+            for k in starts
+        ):
+            best = cost
+    if best is None:
+        raise ValueError("no feasible start choices")
+    return best
+
+
+def mps(case, order=None):
+    rows, cols, bounds = {}, {}, {}
+    horizon = max(max(j.starts) + j.duration - 1 for j in case.jobs)
+    for k in range(1, horizon + 1):
+        row = f"load{k}"
+        rows[row] = ("E", 0)
+        cols[f"z{k}"] = {row: 1}
+        bounds[f"z{k}"] = case.limit
+        if k > 1 and case.suite != "direct":
+            cols[f"z{k-1}"][row] = -1
+
+    for i, job in enumerate(case.jobs):
+        pick, start, charge = f"pick{i}", f"start{i}", f"delay{i}"
+        rows[pick] = ("E", 1)
+        rows[start] = ("E", 0)
+        rows[charge] = ("G", -job.due)
+        cols[f"s{i}"] = {start: 1, charge: -1}
+        bounds[f"s{i}"] = horizon
+        delay = "peak" if case.suite == "peak" else f"d{i}"
+        cols.setdefault(delay, {"obj": 1})[charge] = 1
+        for t in job.starts:
+            key = f"x{i}_{t}"
+            entries = {pick: 1, start: -t}
+            if case.suite == "direct":
+                for k in range(t, t + job.duration):
+                    entries[f"load{k}"] = -job.load
+            else:
+                entries[f"load{t}"] = -job.load
+                if t + job.duration <= horizon:
+                    entries[f"load{t+job.duration}"] = job.load
+            cols[key] = entries
+            bounds[key] = None
+    return binary_mps("starts", rows, cols, bounds, order)
+
+
+panel = seeded_panel(generate, optimum)
+
+if __name__ == "__main__":
+    opts = panel_options(__doc__, ("balances", "direct", "peak"), 527031)
+    run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})
