@@ -5,12 +5,10 @@
 """Exercise peak-load design on new demand matrices, degrees and link types."""
 
 from itertools import permutations
-from pathlib import Path
 from random import Random
-from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
-from compare_known_milp import panel_options, run_panel, seeded_panel
+from compare_known_milp import highs_objective, panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
 
@@ -87,25 +85,7 @@ def optimum(model):
             best = min(best, max(load))
         return best
 
-    import highspy
-
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "network.mps"
-        path.write_text(mps(model))
-        reference = highspy.Highs()
-        reference.silent()
-        reference.setOptionValue("threads", 1)
-        reference.setOptionValue("mip_feasibility_tolerance", 1e-10)
-        reference.setOptionValue("primal_feasibility_tolerance", 1e-10)
-        reference.setOptionValue("dual_feasibility_tolerance", 1e-10)
-        reference.setOptionValue("mip_rel_gap", 0)
-        reference.setOptionValue("mip_abs_gap", 0)
-        if reference.readModel(str(path)) != highspy.HighsStatus.kOk:
-            raise ValueError("invalid reference input")
-        reference.run()
-        if reference.getModelStatus() != highspy.HighsModelStatus.kOptimal:
-            raise ValueError("unclosed reference")
-        return reference.getObjectiveValue()
+    return highs_objective(mps(model))
 
 
 def dimensions(case):

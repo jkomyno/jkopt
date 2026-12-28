@@ -7,6 +7,29 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def highs_objective(text):
+    """Solve an independent numerical reference with no objective gap allowance."""
+    import highspy
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "reference.mps"
+        path.write_text(text)
+        reference = highspy.Highs()
+        reference.silent()
+        reference.setOptionValue("threads", 1)
+        reference.setOptionValue("mip_feasibility_tolerance", 1e-10)
+        reference.setOptionValue("primal_feasibility_tolerance", 1e-10)
+        reference.setOptionValue("dual_feasibility_tolerance", 1e-10)
+        reference.setOptionValue("mip_rel_gap", 0)
+        reference.setOptionValue("mip_abs_gap", 0)
+        if reference.readModel(str(path)) != highspy.HighsStatus.kOk:
+            raise ValueError("invalid reference input")
+        reference.run()
+        if reference.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+            raise ValueError("unclosed reference")
+        return reference.getObjectiveValue()
+
+
 def seeded_panel(generate, optimum):
     """Pair each generated instance with its exact optimum, one seed at a time."""
     def panel(suite, seed, count):
