@@ -7,59 +7,44 @@ use super::{Basis, Budget, Model, Phases, Point, Row, project, split};
 
 struct Pool {
     rows: Vec<Row>,
+    start: usize,
     end: usize,
     front: Vec<usize>,
-    pinned: Vec<bool>,
-    keep: usize,
     window: usize,
 }
 
 impl Pool {
-    fn new(model: &Model, rows: Vec<Row>, basis: &Basis) -> Self {
-        let n = model.edges.len();
-        let end = rows.len();
-        let mut pinned = vec![false; end];
-        pinned[..2 * n].fill(true);
-
-        for (&j, &w) in basis.tight[..n].iter().zip(&basis.price) {
-            if w > 1e-6 {
-                pinned[j] = true;
-            }
-        }
-
-        let window = model.n;
-        let mut front = Vec::with_capacity(n + window);
-        front.extend((2 * n..end).filter(|&j| pinned[j]));
+    fn new(model: &Model, rows: Vec<Row>) -> Self {
+        // The set of useful cycles changes as windings become fixed.
+        // Keep a small window proportional to the number of events.
+        let window = 3 * model.n / 2;
 
         Self {
+            start: 2 * model.edges.len(),
+            end: rows.len(),
             rows,
-            end,
-            keep: front.len(),
-            front,
-            pinned,
+            front: Vec::with_capacity(window),
             window,
         }
     }
 
     fn touch(&mut self, j: usize) {
-        if j >= self.end || self.pinned[j] {
+        if !(self.start..self.end).contains(&j) {
             return;
         }
-        let recent = &mut self.front[self.keep..];
 
-        if let Some(i) = recent.iter().position(|&k| k == j) {
-            recent[..=i].rotate_right(1);
+        if let Some(i) = self.front.iter().position(|&k| k == j) {
+            self.front[..=i].rotate_right(1);
         } else {
-            if recent.len() == self.window {
+            if self.front.len() == self.window {
                 self.front.pop();
             }
-            self.front.insert(self.keep, j);
+            self.front.insert(0, j);
         }
     }
 
-    // Always check the bounds and path. Use the priced and recent
-    // inequalities to refine small violations, then allow one pass
-    // over the entire pool per child.
+    // Let recent cuts compete with the bounds and branch path on every
+    // pivot. Allow one pass over the entire pool per child.
     fn violated(&self, model: &Model, x: &Point, scan: &mut bool) -> Option<usize> {
         let mut most = 1e-6;
         let mut index = None;
@@ -74,14 +59,12 @@ impl Pool {
                 index = Some(2 * i + 1);
             }
         }
-        if most < 0.05 {
-            for &j in &self.front {
-                let v = self.rows[j].violation(x);
+        for &j in &self.front {
+            let v = self.rows[j].violation(x);
 
-                if v > most {
-                    most = v;
-                    index = Some(j);
-                }
+            if v > most {
+                most = v;
+                index = Some(j);
             }
         }
         for (j, r) in self.rows[self.end..].iter().enumerate() {
@@ -96,16 +79,12 @@ impl Pool {
         if index.is_none() && *scan {
             *scan = false;
 
-            for (j, row) in self.rows[..self.end]
-                .iter()
-                .enumerate()
-                .skip(2 * model.edges.len())
-            {
+            for (j, row) in self.rows[self.start..self.end].iter().enumerate() {
                 let v = row.violation(x);
 
                 if v > most {
                     most = v;
-                    index = Some(j);
+                    index = Some(self.start + j);
                 }
             }
         }
@@ -182,7 +161,7 @@ pub(super) fn prove(
         return Some(());
     }
 
-    let mut pool = Pool::new(model, rows, &current);
+    let mut pool = Pool::new(model, rows);
     let mut pending = Vec::new();
     let mut parents: Vec<Basis> = Vec::new();
     let mut closed = false;
