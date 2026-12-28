@@ -163,19 +163,19 @@ pub(super) fn prove(
 
     let mut pool = Pool::new(model, rows);
     let mut pending = Vec::new();
-    let mut parents: Vec<Basis> = Vec::new();
+
     let mut closed = false;
 
     loop {
-        // Only a first child needs a copy. For a second child swap
-        // the saved parent back in and reuse the storage on descent.
+        // Save on the first child and roll back before the second.
+        // Changes in the second child belong to the next outer fork.
         let (choice, high, first) = if closed {
             let Some((choice, high, len)) = pending.pop() else {
                 *lower = target;
                 return Some(());
             };
             pool.rows.truncate(len);
-            std::mem::swap(&mut current, &mut parents[pending.len()]);
+            current.restore();
             (choice, high, false)
         } else {
             if pool.rows.len() - pool.end >= 256 || pending.len() >= 96 {
@@ -196,12 +196,7 @@ pub(super) fn prove(
             };
             let high = choice.fraction >= 0.5;
 
-            if pending.len() == parents.len() {
-                parents.push(current.clone());
-            } else {
-                parents[pending.len()].restore(&current);
-            }
-
+            current.save();
             (choice, high, true)
         };
 

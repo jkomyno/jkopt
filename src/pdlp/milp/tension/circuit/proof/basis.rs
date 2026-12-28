@@ -1,14 +1,39 @@
 //! Small dual simplex for duration bounds. A basis is a square
 //! collection of tight inequalities B x >= b. Each column of its
 //! inverse is the change in all durations when we relax one equality.
-//! Retain only the inverse and the indices of its defining rows.
+//! Undo nested pivots by saving just the rows that change.
 
 use super::{Budget, MAX, Model, Point, Row};
 
 const SCALE: i128 = 1 << 20;
+const BLOCK_ROWS: usize = MAX;
 
-#[derive(Clone)]
+// Save scalar data at a fork. Keep a log of inverse rows in the
+// order they are first overwritten below this fork. Descending again
+// starts an independent log, even if a row is already in this one.
+struct Parent {
+    z: f64,
+    stride: [u8; MAX],
+    x: Point,
+    price: Point,
+    tight: [usize; MAX],
+    marked: [bool; MAX],
+    changed: [u8; MAX],
+    len: usize,
+}
+
+// Fixed-size blocks keep the live log in one stack across all depths.
+// Reuse a block after popping it. Extending the stack does not copy
+// the earlier snapshots.
+#[derive(Default)]
+struct History {
+    parents: Vec<Parent>,
+    blocks: Vec<Vec<f64>>,
+    count: usize,
+}
+
 pub(super) struct Basis {
+    history: History,
     pub(super) z: f64,
     stride: [u8; MAX],
     pub(super) x: Point,
@@ -32,6 +57,7 @@ impl Basis {
 
         Self {
             z: 0.,
+            history: History::default(),
             stride: [1; MAX],
             x: [0.; MAX],
             price,
@@ -41,13 +67,66 @@ impl Basis {
         }
     }
 
-    pub(super) fn restore(&mut self, other: &Self) {
-        self.z = other.z;
-        self.stride = other.stride;
-        self.x = other.x;
-        self.price = other.price;
-        self.tight = other.tight;
-        self.inverse.clone_from(&other.inverse);
+    pub(super) fn save(&mut self) {
+        self.history.parents.push(Parent {
+            z: self.z,
+            stride: self.stride,
+            x: self.x,
+            price: self.price,
+            tight: self.tight,
+            marked: [false; MAX],
+            changed: [0; MAX],
+            len: 0,
+        });
+    }
+
+    pub(super) fn restore(&mut self) {
+        let history = &mut self.history;
+        let saved = history.parents.pop().expect("saved basis");
+        self.z = saved.z;
+        self.stride = saved.stride;
+        self.x = saved.x;
+        self.price = saved.price;
+        self.tight = saved.tight;
+
+        for &i in saved.changed[..saved.len].iter().rev() {
+            history.count -= 1;
+            let block = &mut history.blocks[history.count / BLOCK_ROWS];
+            let j = block.len() - self.pitch;
+            let begin = i as usize * self.pitch;
+            self.inverse[begin..begin + self.pitch].copy_from_slice(&block[j..]);
+            block.truncate(j);
+        }
+    }
+
+    // A row that skips this pivot needs no backup. The update below
+    // uses this same list and can skip the row again in later pivots.
+    fn preserve(&mut self, list: &[u8]) {
+        let history = &mut self.history;
+        let Some(saved) = history.parents.last_mut() else {
+            return;
+        };
+
+        for &u in list {
+            let i = u as usize;
+
+            if saved.marked[i] {
+                continue;
+            }
+            saved.marked[i] = true;
+            saved.changed[saved.len] = u;
+            saved.len += 1;
+            let b = history.count / BLOCK_ROWS;
+
+            if b == history.blocks.len() {
+                history
+                    .blocks
+                    .push(Vec::with_capacity(BLOCK_ROWS * self.pitch));
+            }
+            let begin = i * self.pitch;
+            history.blocks[b].extend_from_slice(&self.inverse[begin..begin + self.pitch]);
+            history.count += 1;
+        }
     }
 
     // Round the multipliers, then pay every residual at its worst box
@@ -194,6 +273,8 @@ impl Basis {
             count += usize::from(q.abs() >= 1e-12);
         }
 
+        self.preserve(&list[..count]);
+
         for &i in &list[..count] {
             let begin = i as usize * self.pitch;
             let r = &mut self.inverse[begin..begin + self.pitch];
@@ -240,5 +321,61 @@ impl Basis {
             self.replace(a, most / rows[j].norm, j, rows[j].stride, k);
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Edge;
+    use super::*;
+
+    #[test]
+    fn nested_pivots_restore_each_row_once_per_level_across_blocks() {
+        let model = Model {
+            n: 2,
+            period: 10,
+            edges: (0..MAX)
+                .map(|column| Edge {
+                    column,
+                    a: 0,
+                    b: 1,
+                    origin: 0,
+                    width: 9,
+                    price: 3,
+                })
+                .collect(),
+        };
+        let mut basis = Basis::new(&model);
+        let pivot = |b: &mut Basis, k: usize| {
+            let mut r = Row::new(1);
+            r.push(k, 2).unwrap();
+            b.replace(b.direction(&r), 1., 2 * MAX + k, 2, k);
+        };
+        let state = |b: &Basis| (b.z, b.x, b.price, b.stride, b.tight, b.inverse.clone());
+        let initial = state(&basis);
+
+        for _ in 0..2 {
+            basis.save();
+
+            for i in 0..MAX - 1 {
+                pivot(&mut basis, i);
+            }
+            let mid = state(&basis);
+            basis.save();
+            pivot(&mut basis, 0);
+            pivot(&mut basis, 0);
+            pivot(&mut basis, MAX - 1);
+            assert_eq!(basis.history.count, MAX + 1);
+            assert_eq!(basis.history.blocks.len(), 2);
+            basis.restore();
+            assert_eq!(state(&basis), mid);
+            pivot(&mut basis, MAX - 1);
+            pivot(&mut basis, 1);
+            assert_eq!(basis.history.count, MAX);
+            basis.restore();
+            assert_eq!(state(&basis), initial);
+            assert_eq!(basis.history.count, 0);
+            assert!(basis.history.blocks.iter().all(Vec::is_empty));
+        }
     }
 }
