@@ -2579,6 +2579,21 @@ fn search(
                     };
 
                     if result.nodes == 1
+                        && tall
+                        && !learn
+                        && split.is_some()
+                        && !dominated(bound, best)
+                        && let Some(point) =
+                            set_cover::long_sets(original, integer_columns, bound, || {
+                                fraction_expired(2)
+                            })
+                        && result.improves(&point, sign, bound)
+                    {
+                        best = sign * point.objective;
+                        result.set_incumbent(point, start);
+                    }
+
+                    if result.nodes == 1
                         && split.is_some()
                         && result.incumbent.is_none()
                         && let Some(point) = dispatch::trial(

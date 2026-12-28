@@ -144,6 +144,7 @@ impl Walk {
 
 #[cfg(test)]
 mod tests {
+    use super::super::PRICED_ROWS_PER_SET;
     use super::*;
     use crate::{Bounds, Csr};
 
@@ -171,7 +172,7 @@ mod tests {
         .unwrap()
         .with_offset(-3.)
         .unwrap();
-        let cover = Walk::read(&p).unwrap();
+        let cover = Walk::read(&p, PRICED_ROWS_PER_SET).unwrap();
         assert_eq!(
             cover.price(&p, &[0, 1, 2], &mut || true).map(|v| v.0),
             Some(-1.)
@@ -229,7 +230,7 @@ mod tests {
                 Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
             )
             .unwrap();
-            let cover = Walk::read(&p).unwrap();
+            let cover = Walk::read(&p, PRICED_ROWS_PER_SET).unwrap();
             let ids = [0, 1, 2, 3, 4, 5, 6];
             let mut remaining = 64;
             let (b, prices) = cover
@@ -239,7 +240,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(b <= optimum);
-            let mut restricted = Walk::read(&p).unwrap();
+            let mut restricted = Walk::read(&p, PRICED_ROWS_PER_SET).unwrap();
             restricted.restrict(&prices);
             assert!(restricted.rows.iter().all(|row| !row.is_empty()));
             assert_eq!(restricted.certify(&prices), cover.certify(&prices));
