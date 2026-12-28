@@ -24,15 +24,15 @@ explains the error estimates, limits and solver choices.
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
 commands. The full panels cover 72 integer, 41 continuous cone
-and 47 mixed-integer cone models. The [December 27 regression
-checks](regressions.md) include [instructions for replaying the
-same number of search nodes](regressions.md#repeating-a-fixed-cap)
-across different input orders.
+and 47 mixed-integer cone models. The [December 28 comparison](regressions.md#second-full-replay)
+repeats these panels after the repairs. It includes [fixed node
+limits](regressions.md#repeating-a-fixed-cap) and [separate LP
+and QP controls](regressions.md#linear-and-quadratic-controls).
 
 From the repository root, run `mise trust` once in a fresh clone.
 
 To recount strict passes on the three saved panels, run
-`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/climb --fail-on-loss`.
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/second --fail-on-loss`.
 The report pairs the original input order by model and round. It checks
 for missing or duplicate trials and compares pass flags with deadlines,
 solver decisions and recorded cone errors. The runners check the full

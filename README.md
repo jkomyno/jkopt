@@ -145,14 +145,33 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 
 ## Solver benchmarks
 
-In the [354-model study](benchmarks/sampling.md), jkopt passed all 91 LPs,
-138 convex QPs and 12 small smooth NLPs, plus 30 of 41 SOCPs and 26 of
-72 MILPs. We ran each solver once per model on one Apple M5 Pro CPU thread
-in binary64. The compact MILP set includes development models.
+In [five paired rounds on 160 models](benchmarks/regressions.md#second-full-replay),
+jkopt passed **460 of 800 trials**, up from 410. Every previous pass held.
+The builds alternated on one Apple M5 Pro CPU thread. Each row gives the
+count in **each** round, with timeouts and rejected answers included
+in the denominator.
 
-A [subsequent sparse SOCP comparison](benchmarks/conic.md#sparse-affine-socps)
-verified 31 of 41 CBLIB models at one second, including `db-shear-wall`.
-The figures below show the original study.
+| Family | Time limit | `1c9a633` | `cff2f1c` |
+| --- | ---: | ---: | ---: |
+| [Mixed integer](benchmarks/results/repair/second/mip-cumulative.tsv) | 1 s | 26/72 | 32/72 |
+| [Continuous cones](benchmarks/results/repair/second/cone-final.tsv) | 0.5 s | 30/41 | 31/41 |
+| [Mixed-integer cones](benchmarks/results/repair/second/misocp-final.tsv) | 1 s | 26/47 | 29/47 |
+
+The compact MILP panel includes development cases. Of 45 mixed-integer
+cone gaps closed numerically, 16 costs missed the published tolerance.
+Two power schedules reached the node limit.
+
+In [separate LP and QP checks](benchmarks/regressions.md#linear-and-quadratic-controls),
+both builds passed all 91 LPs and 138 QPs at 1e-8 in every round.
+The QP check measures optimality residuals. Against the archived costs,
+46 QPs differed by more than the reference tolerance on both builds.
+
+### Earlier comparison with other solvers
+
+The plots below show the [original 354-model study](benchmarks/sampling.md).
+Each solver ran once per model on one M5 Pro CPU thread in binary64.
+In that study, jkopt passed all 91 LPs, 138 convex QPs and 12 small
+smooth NLPs, plus 30 of 41 SOCPs and 26 of 72 MILPs.
 
 ![Verified solve counts for jkopt and each competitor, with timing wins on shared successes and sampling error](benchmarks/results/sampling/results.png)
 
