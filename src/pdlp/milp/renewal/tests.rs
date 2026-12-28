@@ -347,6 +347,7 @@ fn an_empty_complete_period_proves_infeasibility_but_a_cutoff_does_not() {
         assert!(trial(&p, &ids, 0., stop, || panic!("incomplete")).is_none());
 
         let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+
         if allowance < 8. {
             assert!(matches!(
                 trial(&p, &ids, 0., |_| false, || {}),

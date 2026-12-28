@@ -552,6 +552,7 @@ fn search(
                 let Some(next) = step.next(levels.last()?, width, || stop(false)) else {
                     break;
                 };
+
                 if next.is_empty() {
                     break;
                 }

@@ -66,6 +66,7 @@ impl<'a> Row<'a> {
         if !(3..=ITEMS + 2).contains(&cols.len()) || !small(bound) {
             return None;
         }
+
         let mut supplies = vals.iter().enumerate().filter(|(_, v)| sign * **v < 0.);
         let (a, &u) = supplies.next()?;
         let (b, &v) = supplies.next()?;
@@ -112,9 +113,11 @@ impl<'a> Row<'a> {
 
             let weight = (sign * v) as i64 / lo;
             let chosen = x[k] > 0.5;
+
             if chosen {
                 start += weight;
             }
+
             *next.next()? = Item {
                 index: j,
                 weight,
@@ -128,6 +131,7 @@ impl<'a> Row<'a> {
                 .total_cmp(&a.fraction)
                 .then_with(|| b.weight.cmp(&a.weight))
         });
+
         Some(Self {
             columns: cols,
             inputs,
@@ -170,6 +174,7 @@ impl<'a> Row<'a> {
         let mut violation = -(rhs as f64)
             - (price as f64) * x[self.columns[self.large] as usize]
             - (fee as f64) * x[self.columns[self.unit] as usize];
+
         let mut squared = price * price + fee * fee;
 
         // At fixed residue all subsets see the same marginal cost.
@@ -179,13 +184,16 @@ impl<'a> Row<'a> {
             if item.fraction < 1e-10 && violation <= 1e-6 {
                 return None;
             }
+
             let change = if item.chosen {
                 -item.weight
             } else {
                 item.weight
             };
+
             let offset = change.rem_euclid(m) as usize;
             let mut add = INF;
+
             for k in 0..width {
                 next[k] = slack[k] + cost[k + offset] - cost[k];
                 add = add.min(next[k]);
@@ -196,6 +204,7 @@ impl<'a> Row<'a> {
             for (slot, &value) in high.iter_mut().chain(low).zip(&next) {
                 *slot = (*slot).min(value - add);
             }
+
             let slope = change.div_euclid(m) * price + add;
             coeff[item.index] = if item.chosen {
                 rhs -= slope;
@@ -203,6 +212,7 @@ impl<'a> Row<'a> {
             } else {
                 slope
             };
+
             violation += slope as f64 * item.fraction;
             squared += slope * slope;
         }
@@ -226,10 +236,12 @@ pub(super) fn candidates(
     let b = p.row_bounds();
     let mut work = 0;
     let mut scratch = [Item::default(); ITEMS];
+
     for i in 0..rows {
         if i % 128 == 0 && stop() {
             break;
         }
+
         for (sign, bound) in [(1., b.upper()[i]), (-1., -b.lower()[i])] {
             let Some(r) = Row::read(p, ids, x, i, sign, bound, &mut scratch) else {
                 continue;
@@ -244,6 +256,7 @@ pub(super) fn candidates(
             if let Some(line) = r.lift(1, 0, x) {
                 out.push(line.cut(r.columns));
             }
+
             if let Some(line) = (1..=r.modulus)
                 .filter_map(|k| r.lift(k, 1, x))
                 .max_by(|a, b| a.score.total_cmp(&b.score))
@@ -251,11 +264,13 @@ pub(super) fn candidates(
                 out.push(line.cut(r.columns));
             }
             work += r.modulus * r.modulus * r.inputs.len() as i64;
+
             if stop() || work > 1_000_000 || out.len() > 512 {
                 return out;
             }
         }
     }
+
     out
 }
 
@@ -271,9 +286,11 @@ mod tests {
             .chain(weights.iter().copied())
             .enumerate()
             .map(|(j, w)| (0, j, w as f64 * factor));
+
         let mut upper = vec![1.; n];
         upper[0] = cap;
         upper[1] = 100.;
+
         let mut lower = vec![0.; n];
         lower[1] = -100.;
         let rhs = b as f64 * factor;
@@ -282,6 +299,7 @@ mod tests {
         } else {
             Bounds::new(vec![rhs], vec![f64::INFINITY])
         };
+
         Problem::minimize(
             vec![0.; n],
             Csr::from_triplets(1, n, entries).unwrap(),
@@ -294,6 +312,7 @@ mod tests {
     #[test]
     fn valid_on_every_binary_slice_and_both_sides_of_each_lot_boundary() {
         let mut checked = 0;
+
         for seed in 0..96_i64 {
             let m = 2 + seed % 17;
             let cap = ((seed * 11) % m) as f64 + 0.25;
@@ -301,14 +320,17 @@ mod tests {
             let weights: Vec<_> = (0..6)
                 .map(|k| 1 + (seed * 13 + k * 7) % (2 * m + 1))
                 .collect();
+
             let factor = if seed % 2 == 0 { 3. } else { -5. };
             let p = model(&weights, m, cap, b, factor);
             let mut ids = vec![true; 8];
             ids[0] = false;
             let mut x = [0.; 8];
+
             for (j, v) in x[2..].iter_mut().enumerate() {
                 *v = ((j as i64 * 11 + seed) % 17) as f64 / 16.;
             }
+
             x[1] = (weights
                 .iter()
                 .zip(&x[2..])
@@ -331,6 +353,7 @@ mod tests {
                 for bits in 0..64 {
                     let mut y = [0.; 8];
                     let mut total = -b;
+
                     for (k, &w) in weights.iter().enumerate() {
                         let z = (bits >> k) & 1;
                         y[k + 2] = z as f64;
@@ -339,9 +362,11 @@ mod tests {
                     // More lots or a larger unit purchase can only
                     // lower the activity of a cut.
                     let q = total.div_euclid(m);
+
                     for lots in q..=q + 1 {
                         y[1] = lots as f64;
                         y[0] = (total - lots * m).max(0) as f64;
+
                         if y[0] <= cap {
                             assert!(lhs(&y) <= rhs, "{seed} {bits} {lots}");
                         }

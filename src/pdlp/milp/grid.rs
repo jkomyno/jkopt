@@ -125,6 +125,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     // connected components to distinguish even axes with equal lengths.
     // Ties may hide a clique. Every edge still needs a real disjunction.
     let mut axes = Signs::new(n);
+
     let mut incident = vec![(usize::MAX, 0); n];
 
     for (i, &cols) in groups.iter().enumerate() {
@@ -171,6 +172,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
                 directions.push((axes.root(x as usize).0, d, x, y));
             }
         }
+
         if directions.is_empty() {
             return true;
         }
