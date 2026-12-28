@@ -78,7 +78,7 @@ def cases(group, tier, names, method):
         yield row, path
 
 
-def measure(command, timeout):
+def measure(command, timeout, *, counters=False):
     mac = sys.platform == "darwin"
     start = perf_counter()
     with subprocess.Popen(
@@ -104,6 +104,10 @@ def measure(command, timeout):
     )
     if rss:
         run["peak_mib"] = round(int(rss[1]) / (1048576 if mac else 1024), 2)
+    if mac and counters:
+        for name, label in (("instructions", "instructions retired"), ("cycles", "cycles elapsed")):
+            if match := re.search(r"(\d+)\s+" + label, err):
+                run[name] = int(match[1])
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 2:

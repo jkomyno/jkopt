@@ -1,0 +1,203 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Replay the frozen MILP sample, timing one CPU thread and checking both references."""
+
+import argparse
+import csv
+import io
+import json
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from check_milp import verify
+from compare_miplib import TOL, audit, maximizes, run_local, unpack
+from mps_forms import signature, vary
+from mps_order import reorder_columns, reorder_rows
+from report_miplib import reference_rows
+from report_miplib_progress import BENCH, ROOT, manifest
+
+SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
+FIELDS = (
+    "round",
+    "form",
+    "order",
+    "manifest",
+    "name",
+    "build",
+    "position",
+    "status",
+    "reference_status",
+    "reference",
+    "audited_reference",
+    "sense",
+    "objective",
+    "bound",
+    "gap",
+    "residual",
+    "nodes",
+    "iterations",
+    "node_limit",
+    "limit_s",
+    "tolerance",
+    "instructions",
+    "cycles",
+    "peak_mib",
+    "first_incumbent_s",
+    "solve_s",
+    "wall_s",
+    "accepted",
+    "audited",
+    "check",
+    "audited_check",
+    "detail",
+)
+
+
+def inputs(panel):
+    cases = manifest("compact")
+    if panel == "sample":
+        with SAMPLE.open() as f:
+            names = [
+                (r["suite"], r["instance"])
+                for r in map(json.loads, f)
+                if r["family"] == "milp" and r["solver"] == "jkopt"
+            ]
+        if (
+            len(names) != 24
+            or len(set(names)) != 24
+            or any(cases[name]["manifest"] != group for group, name in names)
+        ):
+            raise ValueError("the archived sample does not match the panel")
+        cases = {name: cases[name] for _, name in names}
+    exact = {}
+    for group in {r["manifest"] for r in cases.values()}:
+        for r in reference_rows(BENCH / f"{group}.tsv", exact=True):
+            exact[group, r["name"]] = r
+    return [(r, exact[r["manifest"], name]) for name, r in cases.items()]
+
+
+def score(case, run, sign, error):
+    problem = error or audit(case, run, sign, gap=TOL)
+    if run["status"] == "Infeasible":
+        matches = case["status"] == "inf"
+    else:
+        matches = (
+            run["status"] == "Optimal"
+            and case["status"] == "opt"
+            and bool(case["objective"])
+            and "residual" in run
+        )
+        if matches and not problem:
+            problem = audit(case, run, sign)
+    return int(
+        matches and not problem and 0 <= float(run.get("solve_s", "inf")) <= 1
+    ), problem
+
+
+def check(run, original, point, case, exact):
+    sign = -1 if maximizes(original) else 1
+    error = ""
+    if "objective" in run:
+        try:
+            with redirect_stdout(io.StringIO()) as checked:
+                verify(original, point, float(run["objective"]), exact=True)
+            run["residual"] = checked.getvalue().strip().split("\t")[-1]
+        except (ValueError, OSError) as exc:
+            error = str(exc)
+    if run["status"] == "Infeasible" and point.exists():
+        error = "infeasible status with a solution"
+    run["accepted"], run["check"] = score(case, run, sign, error)
+    run["audited"], run["audited_check"] = score(exact, run, sign, error)
+    run["sense"] = "max" if sign < 0 else "min"
+    if "objective" in run and "bound" in run:
+        cost, bound = float(run["objective"]), float(run["bound"])
+        run["gap"] = sign * (cost - bound) / max(1.0, abs(cost))
+
+
+def form(original, target, style, order):
+    if style == "ordered":
+        if order == "original":
+            return original
+        reorder_rows(original, target, order)
+        reorder_columns(target, target, order)
+    else:
+        vary(original, target, int(order), duplicate=style == "redundant")
+    if signature(original) != signature(target):
+        raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
+    return target
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--panel", choices=("sample", "compact"), default="sample")
+    parser.add_argument(
+        "--form", choices=("ordered", "signed", "redundant"), default="ordered"
+    )
+    parser.add_argument("--orders", nargs="+")
+    parser.add_argument("--nodes", type=int, default=1_000_000_000)
+    args = parser.parse_args()
+    if args.rounds < 1 or args.nodes < 1:
+        parser.error("rounds and node limits must be positive")
+    builds = [("jkopt", args.binary.resolve())]
+    if args.baseline:
+        builds.append(("baseline", args.baseline.resolve()))
+    orders = args.orders or (
+        ["original", "reverse", "174387"] if args.form == "ordered" else ["174387"]
+    )
+    for order in orders:
+        if order not in ("original", "reverse") or args.form != "ordered":
+            try:
+                int(order)
+            except ValueError:
+                parser.error(f"{args.form} requires integer seeds")
+    cases = inputs(args.panel)
+    out = csv.DictWriter(
+        sys.stdout, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore"
+    )
+    out.writeheader()
+    for trial in range(1, args.rounds + 1):
+        for k, order in enumerate(orders):
+            for i, (case, exact) in enumerate(cases):
+                with tempfile.TemporaryDirectory() as tmp:
+                    group, name = case["manifest"], case["name"]
+                    original = Path(tmp) / f"{name}.mps"
+                    if not unpack(
+                        case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
+                    ):
+                        raise ValueError(f"input too large for {name}")
+                    path = form(original, Path(tmp) / "variant.mps", args.form, order)
+                    pair = builds if (i + k + trial) % 2 else builds[::-1]
+                    for pos, (label, binary) in enumerate(pair, 1):
+                        point = Path(tmp) / f"{label}.tsv"
+                        run = run_local(binary, path, args.nodes, point, counters=True)
+                        check(run, original, point, case, exact)
+                        out.writerow(
+                            dict(
+                                run,
+                                round=trial,
+                                form=args.form,
+                                order=order,
+                                manifest=group,
+                                name=name,
+                                build=label,
+                                position=pos,
+                                reference_status=case["status"],
+                                node_limit=args.nodes,
+                                limit_s=1,
+                                tolerance=TOL,
+                                reference=case["objective"],
+                                audited_reference=exact["objective"],
+                            )
+                        )
+                        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

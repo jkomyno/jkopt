@@ -1,0 +1,102 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Negative controls for equivalent MILPs and separate reference audits."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from check_milp_forms import check, form, inputs, score
+from mps_forms import scaled, signature, vary
+
+MODEL = """NAME tiny
+ROWS
+ N cost
+ L cap
+ G floor
+ E fix
+COLUMNS
+ M1 'MARKER' 'INTORG'
+ x cost -1 cap 2
+ x floor 1
+ M2 'MARKER' 'INTEND'
+ y cost 3D-1 fix 1
+ y floor -1 cap -2
+RHS
+ rhs cap 5 floor 1
+ rhs fix 0
+BOUNDS
+ UP BND x 4
+ENDATA
+"""
+
+
+class FormsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.model = Path(tmp.name) / "tiny.mps"
+        self.model.write_text(MODEL)
+        self.changed = Path(tmp.name) / "variant.mps"
+
+    def test_signed_copies_keep_the_original_bounds_and_integrality(self):
+        for seed in range(10):
+            form(self.model, self.changed, "redundant", seed)
+        self.assertIn("copy_", self.changed.read_text())
+        self.assertEqual(scaled("-1.25D+1", -0.5), "6.25")
+        with self.assertRaises(ValueError):
+            scaled("5e-324", 0.25)
+
+    def test_changes_to_rhs_objective_or_domains_are_detected(self):
+        def damage(source, target, seed, *, duplicate):
+            target.write_text(source.read_text().replace("cap 5", "cap 6"))
+
+        with patch("check_milp_forms.vary", damage), self.assertRaises(ValueError):
+            form(self.model, self.changed, "signed", 7)
+        for old, new in (
+            ("x 4", "x 5"),
+            ("cost -1", "cost -2"),
+            ("1 cap 2", "1 cap 3"),
+        ):
+            self.changed.write_text(MODEL.replace(old, new))
+            self.assertNotEqual(signature(self.model), signature(self.changed))
+
+    def test_an_unsupported_section_cannot_be_silently_removed(self):
+        self.model.write_text(MODEL.replace("BOUNDS", "RANGES\n rng cap 1\nBOUNDS"))
+        with self.assertRaises(ValueError):
+            vary(self.model, self.changed, 5, duplicate=False)
+
+    def test_reference_corrections_never_excuse_a_bad_point_or_time(self):
+        point = self.model.with_suffix(".tsv")
+        point.write_text("x\t2\ny\t0\n")
+        original = {"status": "opt", "objective": "-2.001"}
+        exact = {"status": "opt", "objective": "-2"}
+        result = {"status": "Optimal", "objective": -2, "bound": -2, "solve_s": 1}
+        run = dict(result)
+        check(run, self.model, point, original, exact)
+        self.assertEqual((run["accepted"], run["audited"]), (0, 1))
+        self.assertNotEqual(run["check"], "")
+        self.assertEqual(run["audited_check"], "")
+        late = dict(result, solve_s=1.0001)
+        check(late, self.model, point, original, exact)
+        self.assertEqual(late["audited"], 0)
+        point.write_text("x\t1.5\ny\t0\n")
+        bad = dict(result)
+        check(bad, self.model, point, original, exact)
+        self.assertEqual((bad["accepted"], bad["audited"]), (0, 0))
+
+    def test_infeasibility_requires_a_matching_reference(self):
+        run = {"status": "Infeasible", "solve_s": 0.25}
+        self.assertEqual(score({"status": "inf"}, run, 1, ""), (1, ""))
+        self.assertEqual(score({"status": "opt"}, run, 1, "")[0], 0)
+
+    def test_frozen_inputs(self):
+        self.assertEqual(len(inputs("sample")), 24)
+        self.assertEqual(len(inputs("compact")), 72)
+
+
+if __name__ == "__main__":
+    unittest.main()

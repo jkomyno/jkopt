@@ -321,12 +321,12 @@ def check_point(path, point, objective, wall, *, exact=False):
     return f"solution check failed: {lines[-1]}", ""
 
 
-def solve(command, path, wall):
+def solve(command, path, wall, *, counters=False):
     """Run one solver, turning every failure into a status and a detail."""
     log = io.StringIO()
     try:
         with redirect_stderr(log):
-            run = measure(command, wall)
+            run = measure(command, wall, counters=counters)
     except (OSError, ValueError, IndexError) as error:
         run = {"status": "HarnessError"}
         log.write(str(error))
@@ -339,13 +339,9 @@ def solve(command, path, wall):
     return run
 
 
-def solve_checked(binary, path, reference, nodes, point):
-    """Run a one-second minimization and check the exported point in original units.
-
-    Use a fresh solution path in a temporary directory for each call. If the
-    solver saw permuted rows or columns, pass the original MPS in the reference.
-    """
-    result = solve(
+def run_local(binary, path, nodes, point, *, counters=False):
+    """Run one single-threaded jkopt solve under the one-second MILP budget."""
+    return solve(
         [
             binary,
             "solve",
@@ -366,7 +362,17 @@ def solve_checked(binary, path, reference, nodes, point):
         ],
         path,
         31,
+        counters=counters,
     )
+
+
+def solve_checked(binary, path, reference, nodes, point):
+    """Run a one-second minimization and check the exported point in original units.
+
+    Use a fresh solution path in a temporary directory for each call. If the
+    solver saw permuted rows or columns, pass the original MPS in the reference.
+    """
+    result = run_local(binary, path, nodes, point)
     error = audit(reference, result)
     if "objective" in result:
         try:

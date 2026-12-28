@@ -1,0 +1,115 @@
+"""Generate and validate equivalent forms of free-format linear MPS inputs."""
+
+import itertools
+import math
+from decimal import Decimal, localcontext
+from fractions import Fraction
+from random import Random
+
+from mps_order import reorder_columns, reorder_rows
+
+
+def scaled(value, factor):
+    """Preserve both the exact decimal input and its binary64 interpretation."""
+    x = Decimal(value.replace("D", "E").replace("d", "e"))
+    with localcontext() as context:
+        context.prec = len(x.as_tuple().digits) + 10
+        y = x * Decimal(factor)
+        if (
+            not y.is_finite()
+            or not math.isfinite(float(y))
+            or y / Decimal(factor) != x
+            or float(y) != float(x) * factor
+            or float(y) / factor != float(x)
+        ):
+            raise ValueError(f"inexact row scaling of {value} by {factor}")
+    return str(y)
+
+
+def vary(source, target, seed, *, duplicate):
+    """Independently change row signs and binary units, optionally inserting copies."""
+    rng = Random(seed)
+    images = {}
+    factors = (-8, -4, -2, -1, -0.5, -0.25, 0.25, 0.5, 1, 2, 4, 8)
+    lines = []
+    section = ""
+    used = set()
+    for line in source.read_text().splitlines():
+        words = line.split()
+        if not words or line.startswith("*"):
+            lines.append(line)
+            continue
+        if not line[0].isspace():
+            section = words[0].upper()
+            if section not in ("NAME", "ROWS", "COLUMNS", "RHS", "BOUNDS", "ENDATA"):
+                raise ValueError(f"unsupported MPS section {section}")
+        elif section == "ROWS":
+            kind, name = words
+            if name in used:
+                raise ValueError(f"row name collision for {name}")
+            used.add(name)
+            if kind != "N":
+                outputs = [(name, rng.choice(factors))]
+                if duplicate and rng.randrange(3) == 0:
+                    copy = f"copy_{name}"
+                    if copy in used:
+                        raise ValueError(f"row name collision for {copy}")
+                    used.add(copy)
+                    outputs.append((copy, rng.choice(factors)))
+                images[name] = outputs
+                for dest, factor in outputs:
+                    side = kind if factor > 0 else {"G": "L", "L": "G", "E": "E"}[kind]
+                    lines.append(f" {side} {dest}")
+                continue
+        elif section in ("COLUMNS", "RHS") and words[1].upper() != "'MARKER'":
+            for name, value in zip(words[1::2], words[2::2], strict=True):
+                for dest, factor in images.get(name, [(name, 1)]):
+                    lines.append(f"    {words[0]} {dest} {scaled(value, factor)}")
+            continue
+        lines.append(line)
+    target.write_text("\n".join(lines) + "\n")
+    reorder_rows(target, target, seed)
+    reorder_columns(target, target, seed + 1)
+
+
+def signature(path):
+    """Independently compare domains, objective and the set of rational row intervals."""
+    import highspy
+
+    solver = highspy.Highs()
+    solver.silent()
+    # Read, never optimize. A row multiplier can move a small term
+    # below the default threshold for storing matrix coefficients.
+    solver.setOptionValue("small_matrix_value", 1e-12)
+    solver.setOptionValue("large_matrix_value", highspy.kHighsInf)
+    if solver.readModel(str(path)) != highspy.HighsStatus.kOk:
+        raise ValueError(f"could not read {path.name} without warnings")
+    solver.ensureRowwise()
+    p = solver.getLp()
+    a = p.a_matrix_
+    names = p.col_names_
+    kinds = p.integrality_ or [highspy.HighsVarType.kContinuous] * p.num_col_
+    columns = dict(
+        zip(
+            names,
+            zip(kinds, p.col_lower_, p.col_upper_, p.col_cost_, strict=True),
+            strict=True,
+        )
+    )
+    if len(columns) != p.num_col_:
+        raise ValueError("ambiguous MPS columns")
+    indices, values, ptr = a.index_, a.value_, a.start_
+    lower, upper = p.row_lower_, p.row_upper_
+    rows = set()
+    for i, (start, end) in enumerate(itertools.pairwise(ptr)):
+        terms = sorted((names[indices[k]], float(values[k])) for k in range(start, end))
+        lo, hi = float(lower[i]), float(upper[i])
+        divisor = Fraction(terms[0][1] if terms else 1)
+        if divisor < 0:
+            lo, hi = hi, lo
+        sides = tuple(
+            Fraction(side) / divisor if math.isfinite(side) else side * float(divisor)
+            for side in (lo, hi)
+        )
+        rows.add((tuple((name, Fraction(x) / divisor) for name, x in terms), sides))
+    return p.sense_, p.offset_, columns, rows
