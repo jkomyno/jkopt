@@ -26,7 +26,9 @@ def generate(seed, suite):
     rng = Random(seed)
     n = rng.randint(65, 90)
     jobs = []
-    for _ in range(5 + seed % 3):
+    # Nine ternary choices exceed the interval search's 16,384 trials.
+    count = 9 if suite == "wide" else 5 + seed % 3
+    for _ in range(count):
         length = rng.randint(10, n // 2)
         starts = sorted(rng.sample(range(n - length), 3))
         spans = tuple(range(s, s + length + rng.randint(-3, 1)) for s in starts)
@@ -65,5 +67,5 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("flat", "fixed"), 941650)
+    opts = panel_options(__doc__, ("flat", "fixed", "wide"), 941650)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})
