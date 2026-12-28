@@ -1,6 +1,7 @@
 //! Primal packing for nonnegative production variables with binary activation.
 //! Resource prices supply an independent bound, even if the packing fails.
 
+mod bound;
 mod split;
 
 use super::{Problem, certificate};
@@ -512,7 +513,10 @@ pub(super) fn trial(
     stop: impl Fn() -> bool,
 ) -> Option<(super::Incumbent, Option<f64>)> {
     let packing = Packing::read(p, ids)?;
-    let bound = packing.bound();
+    let mut bound = packing.bound();
+    if let Some(price) = bound::certify(&packing, ids, &stop) {
+        bound = Some(bound.map_or(price, |b| b.max(price)));
+    }
     let sign = p.sense().sign();
     let mut best = packing
         .schedule(&stop)
