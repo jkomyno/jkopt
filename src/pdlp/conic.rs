@@ -126,10 +126,9 @@ impl<T: Real> ConicEngine<T> {
 
         let mut cursor = 0;
 
-        for block in &self.cones {
-            for row in cursor..block.start {
-                self.candidate_y[row] = self.box_dual(row, sigma, inverse_sigma);
-            }
+        for i in 0..self.cones.len() {
+            let block = self.cones[i].clone();
+            self.box_rows(cursor..block.start, sigma, inverse_sigma);
 
             // Keep the head and both tail coordinates of a three-dimensional
             // cone local until projection and recentering are complete.
@@ -165,9 +164,7 @@ impl<T: Real> ConicEngine<T> {
             }
             cursor = block.end;
         }
-        for row in cursor..self.y.len() {
-            self.candidate_y[row] = self.box_dual(row, sigma, inverse_sigma);
-        }
+        self.box_rows(cursor..self.y.len(), sigma, inverse_sigma);
 
         let mut movement = Movement {
             primal_sq: 0.0,
@@ -201,19 +198,21 @@ impl<T: Real> ConicEngine<T> {
         movement
     }
 
-    fn box_dual(&self, row: usize, sigma: T, inverse_sigma: T) -> T {
-        let old = self.y[row];
-        let center = self.center.dual_center[row];
-        let activity = self.matrix.row_dot(row, &self.extrapolated);
-        let target = activity - (center + old) * inverse_sigma;
-        let projected = target
-            .max(self.center.row_lower[row])
-            .min(self.center.row_upper[row]);
+    fn box_rows(&mut self, rows: Range<usize>, sigma: T, inverse_sigma: T) {
+        for row in rows {
+            let old = self.y[row];
+            let center = self.center.dual_center[row];
+            let activity = self.matrix.row_dot(row, &self.extrapolated);
+            let target = activity - (center + old) * inverse_sigma;
+            let projected = target
+                .max(self.center.row_lower[row])
+                .min(self.center.row_upper[row]);
 
-        if projected == target {
-            -center
-        } else {
-            old - sigma * (activity - projected)
+            self.candidate_y[row] = if projected == target {
+                -center
+            } else {
+                old - sigma * (activity - projected)
+            };
         }
     }
 }
@@ -1020,6 +1019,34 @@ mod tests {
             }
             assert!(projected_plus_remainder <= distance + 1e-14);
         }
+    }
+
+    #[test]
+    fn consecutive_box_rows_between_cones_use_their_own_limits() {
+        let a = Csr::from_triplets(9, 1, []).unwrap();
+        let cones = [
+            SecondOrderCone::new(0, vec![0.; 3]).unwrap(),
+            SecondOrderCone::new(6, vec![0.; 3]).unwrap(),
+        ];
+        let mut engine = ConicEngine::<f32>::new(a, None, &cones);
+        engine.recenter(&Centered {
+            objective: &[0.],
+            row_lower: &[0., 0., 0., 2., -3., -1., 0., 0., 0.],
+            row_upper: &[0., 0., 0., 5., -2., 4., 0., 0., 0.],
+            var_lower: &[0.],
+            var_upper: &[1.],
+            dual_center: &[0., 0., 0., 0., 0., 0.5, 0., 0., 0.],
+            cone_shift: &[0.; 9],
+        });
+        engine.step(
+            Steps {
+                primal: 1.,
+                dual: 1.,
+                auxiliary: 0.,
+            },
+            true,
+        );
+        assert_eq!(engine.candidate_y, [0., 0., 0., 2., -2., -0.5, 0., 0., 0.]);
     }
 
     #[test]
