@@ -2,6 +2,7 @@
 
 mod five;
 
+use super::super::copy_prefix;
 use super::{Problem, Simplex};
 use crate::pdlp::{Backend, Solver};
 use crate::{Bounds, Csr};
@@ -209,15 +210,6 @@ pub(in crate::pdlp::milp) fn append(solver: &mut Solver, cuts: Vec<Cut>, rhs: f6
     append_many(solver, cuts.into_iter().map(|c| (c, rhs)).collect())
 }
 
-// Most batches add very few entries relative to the parent matrix.
-// Reserve the final length before copying so the first push does
-// not double the storage while the old basis is still live.
-fn prefix<T: Copy>(values: &[T], length: usize) -> Vec<T> {
-    let mut buffer = Vec::with_capacity(length);
-    buffer.extend_from_slice(values);
-    buffer
-}
-
 pub(in crate::pdlp::milp) fn append_many(solver: &mut Solver, cuts: Vec<(Cut, f64)>) -> Option<()> {
     if cuts.is_empty() {
         return None;
@@ -231,10 +223,10 @@ pub(in crate::pdlp::milp) fn append_many(solver: &mut Solver, cuts: Vec<(Cut, f6
         .try_fold(a.nnz(), |n, ((cols, _), _)| n.checked_add(cols.len()))?;
     u32::try_from(entries).ok()?;
 
-    let mut ptr = prefix(a.row_ptr(), height + 1);
-    let mut indices = prefix(a.col_idx(), entries);
-    let mut values = prefix(a.values(), entries);
-    let mut upper = prefix(p.row_bounds().upper(), height);
+    let mut ptr = copy_prefix(a.row_ptr(), height + 1);
+    let mut indices = copy_prefix(a.col_idx(), entries);
+    let mut values = copy_prefix(a.values(), entries);
+    let mut upper = copy_prefix(p.row_bounds().upper(), height);
 
     for ((cols, coefficients), rhs) in cuts {
         upper.push(rhs);
@@ -245,7 +237,7 @@ pub(in crate::pdlp::milp) fn append_many(solver: &mut Solver, cuts: Vec<(Cut, f6
 
     let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
 
-    let mut lower = prefix(p.row_bounds().lower(), height);
+    let mut lower = copy_prefix(p.row_bounds().lower(), height);
     lower.resize(height, f64::NEG_INFINITY);
 
     let rows = Bounds::new(lower, upper).ok()?;

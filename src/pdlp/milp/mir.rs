@@ -2,6 +2,7 @@
 //! Floating-point values guide separation, never the validity of a cut.
 
 use super::super::{Backend, BasisStatus, Solver};
+use super::copy_prefix;
 use crate::{Bounds, Csr, Problem};
 
 mod aggregate;
@@ -181,7 +182,7 @@ impl Rounds {
     }
 }
 
-/// Removes cuts past the first rows rows whose activities are basic. They
+/// Removes appended cuts whose activities are basic. They
 /// have zero prices, so the LP optimum and its basis stay the same.
 pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
     let Backend::Simplex(simplex) = &solver.backend else {
@@ -190,22 +191,33 @@ pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
 
     let p = solver.problem();
     let sides = simplex.basis().1;
-    let keep: Vec<bool> = (0..p.num_rows())
-        .map(|i| i < rows || sides[i] != BasisStatus::Basic)
-        .collect();
-
-    if keep.iter().all(|&k| k) {
+    if !sides.get(rows..)?.contains(&BasisStatus::Basic) {
         return None;
     }
 
     let a = p.constraints();
-    let mut ptr = vec![0];
-    let mut indices = Vec::new();
-    let mut values = Vec::new();
-    let mut lower = Vec::new();
-    let mut upper = Vec::new();
+    let mut height = p.num_rows();
+    let mut entries = a.nnz();
+    let mut keep = vec![true; height];
 
-    for i in (0..p.num_rows()).filter(|&i| keep[i]) {
+    for (i, &side) in sides.iter().enumerate().skip(rows) {
+        if side == BasisStatus::Basic {
+            keep[i] = false;
+            height -= 1;
+            entries -= a.row(i).0.len();
+        }
+    }
+
+    // The source rows form an unchanged prefix. Copy it once and
+    // reserve exactly enough space for the retained cuts.
+    let first = a.row_ptr()[rows] as usize;
+    let mut ptr = copy_prefix(&a.row_ptr()[..=rows], height + 1);
+    let mut indices = copy_prefix(&a.col_idx()[..first], entries);
+    let mut values = copy_prefix(&a.values()[..first], entries);
+    let mut lower = copy_prefix(&p.row_bounds().lower()[..rows], height);
+    let mut upper = copy_prefix(&p.row_bounds().upper()[..rows], height);
+
+    for i in (rows..p.num_rows()).filter(|&i| keep[i]) {
         let (js, vs) = a.row(i);
         indices.extend_from_slice(js);
         values.extend_from_slice(vs);
@@ -213,7 +225,7 @@ pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
         lower.push(p.row_bounds().lower()[i]);
         upper.push(p.row_bounds().upper()[i]);
     }
-    let matrix = Csr::from_raw_parts(ptr.len() - 1, p.num_vars(), ptr, indices, values).ok()?;
+    let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
     super::revise_rows(solver, matrix, Bounds::new(lower, upper).ok()?, Some(&keep))
 }
 
@@ -491,6 +503,10 @@ mod tests {
             assert_eq!(grown.x, [0., 1.]);
             prune(&mut solver, 1).unwrap();
             assert_eq!(solver.problem().num_rows(), 2);
+            assert_eq!(solver.problem().constraints().row_ptr(), &[0, 2, 4]);
+            assert_eq!(solver.problem().constraints().values(), &[1., 1., 2., 2.]);
+            assert_eq!(solver.problem().row_bounds().upper(), &[1.5, 2.]);
+            assert!(prune(&mut solver, 1).is_none());
             let shrunk = solver.solve();
             assert_eq!(shrunk.status, Status::Optimal);
             assert_eq!(shrunk.objective, grown.objective);

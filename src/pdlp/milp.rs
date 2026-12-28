@@ -530,6 +530,15 @@ fn equilibrate(problem: &Problem, ids: &[usize]) -> Option<Problem> {
     problem.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
+// Most batches add very few entries relative to the parent matrix.
+// Reserve the final length before copying so the first push does
+// not double the storage while the old basis is still live.
+fn copy_prefix<T: Copy>(values: &[T], length: usize) -> Vec<T> {
+    let mut buffer = Vec::with_capacity(length);
+    buffer.extend_from_slice(values);
+    buffer
+}
+
 // A root cut round either appends basic activities or drops basic
 // activities with zero prices. Validate all changes before committing
 // the new relaxation. No branch or sibling still needs the old factor.
