@@ -93,6 +93,7 @@ mod slices;
 mod spacing;
 mod tension;
 mod threshold;
+mod units;
 mod warm;
 mod width;
 
@@ -1094,6 +1095,9 @@ enum Origin<'a> {
         learning: Option<warm::Learning<'a>>,
     },
     Projection,
+    // Try the same structural solvers in exact row units without
+    // starting a second branch-and-bound tree.
+    Recognition,
     Neighborhood(Incumbent),
 }
 
@@ -1172,7 +1176,8 @@ fn search(
 
     let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
-    let original_search = matches!(origin, Origin::Original { .. });
+    let recognition = matches!(origin, Origin::Recognition);
+    let original_search = recognition || matches!(origin, Origin::Original { .. });
     let (indicators, hint, incumbent, mut learning) = match origin {
         Origin::Original {
             indicators,
@@ -1180,7 +1185,7 @@ fn search(
             learning,
         } => (indicators, hint, None, learning),
         Origin::Reduced { hint, learning } => (None, hint, None, learning),
-        Origin::Projection => (None, None, None, None),
+        Origin::Projection | Origin::Recognition => (None, None, None, None),
         Origin::Neighborhood(point) => (None, None, Some(point), None),
     };
 
@@ -1347,6 +1352,16 @@ fn search(
             answer.incumbent = Some(checked);
             answer.solve_time = start.elapsed();
             return Ok(answer);
+        }
+
+        if recognition {
+            // The caller already owns the unprojected tree. A partial
+            // solution here has only the switch coordinates.
+            result.nodes = answer.nodes;
+            result.iterations = answer.iterations;
+            result.status = NodeLimit;
+            result.solve_time = start.elapsed();
+            return Ok(result);
         }
 
         // A rounded cover can admit switches with no feasible lift.
@@ -1752,6 +1767,41 @@ fn search(
 
     if expired() {
         return Ok(result.presolve_timeout(sign, bound.max(pooled), start.elapsed()));
+    }
+
+    if recognition {
+        // The retry has no budget for a generic tree.
+        result.status = NodeLimit;
+        result.solve_time = start.elapsed();
+        return Ok(result);
+    }
+
+    // Only retry unrecognized structures. Keep the native basis, row
+    // order and cuts for the general LP. Even a failed projection has
+    // to debit the original node, pivot and wall-clock budgets.
+    if original_search
+        && indicators.is_none()
+        && !priced
+        && !integer_columns.is_empty()
+        && result.nodes < node_limit
+        && result.iterations < settings.iteration_limit
+        && let Some(answer) = units::trial(
+            problem,
+            integer_columns,
+            &settings,
+            start,
+            node_limit,
+            &result,
+            report,
+        )?
+    {
+        if units::merge(&mut result, answer, sign, &mut bound) {
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
+        if expired() {
+            return Ok(result.presolve_timeout(sign, bound.max(pooled), start.elapsed()));
+        }
     }
 
     // Reduce large integer coefficients before eliminating fixed columns.

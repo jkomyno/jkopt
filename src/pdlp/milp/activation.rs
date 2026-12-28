@@ -632,24 +632,34 @@ mod tests {
             }
         }
 
-        let p = Problem::maximize(
-            [vec![1.; 15], vec![0.; 15]].concat(),
-            Csr::from_triplets(rhs.len(), 30, entries).unwrap(),
-            Bounds::at_most(rhs).unwrap(),
-            Bounds::new(
-                vec![0.; 30],
-                [vec![f64::INFINITY; 15], vec![1.; 15]].concat(),
+        for change in [false, true] {
+            let scale = |i: usize| if change { [0.25, 2., 4.][i % 3] } else { 1. };
+            let p = Problem::maximize(
+                [vec![1.; 15], vec![0.; 15]].concat(),
+                Csr::from_triplets(
+                    rhs.len(),
+                    30,
+                    entries.iter().map(|&(i, j, v)| (i, j, v * scale(i))),
+                )
+                .unwrap(),
+                Bounds::at_most(rhs.iter().enumerate().map(|(i, v)| v * scale(i)).collect())
+                    .unwrap(),
+                Bounds::new(
+                    vec![0.; 30],
+                    [vec![f64::INFINITY; 15], vec![1.; 15]].concat(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .unwrap()
-        .with_offset(-1.)
-        .unwrap();
-        let r = solve_milp(&p, &(15..30).collect::<Vec<_>>(), Settings::default(), 1).unwrap();
-        assert_eq!(r.status, MilpStatus::Optimal);
-        assert_eq!(r.best_bound, Some(7.));
-        assert_eq!(r.incumbent.unwrap().objective, 7.);
-        assert_eq!(r.nodes, 0);
+            .unwrap()
+            .with_offset(-1.)
+            .unwrap();
+            let r = solve_milp(&p, &(15..30).collect::<Vec<_>>(), Settings::default(), 1).unwrap();
+            assert_eq!(r.status, MilpStatus::Optimal);
+            assert_eq!(r.best_bound, Some(7.));
+            assert_eq!(r.incumbent.unwrap().objective, 7.);
+            assert_eq!(r.nodes, 0);
+            assert!(r.first_incumbent_time.is_some_and(|t| t <= r.solve_time));
+        }
     }
 
     #[test]
