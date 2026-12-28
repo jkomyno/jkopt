@@ -47,6 +47,14 @@ option, `--fail-on-loss` also flags a lost point or proof, a worse
 cost, a weaker bound or a wider gap in any capped pair. Timing
 changes are reported separately.
 
+The [MILP progress report](../scripts/report_miplib_progress.py) also
+compares costs, bounds and gaps at the deadline. The `_wins` fields
+count individual rounds. The `_median_wins` fields count models whose
+median improved in one input order. Each `_median_pairs` denominator
+includes only models with checked values for that metric on both
+builds in every round. A win for `baseline` means the newer build
+lost ground. Use both sets of counts to see isolated losses.
+
 | Goal | Command |
 | --- | --- |
 | [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |

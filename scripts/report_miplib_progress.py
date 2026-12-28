@@ -244,8 +244,25 @@ def summarize(rows):
     return result
 
 
+def median_pairs(pairs, field, rounds):
+    """Compare model medians only when both builds have every checked round."""
+    by_name = defaultdict(list)
+    for ours, other in pairs:
+        by_name[ours["name"][0]].append((ours, other))
+    for name, group in by_name.items():
+        if len(group) != rounds:
+            continue
+        if len({a["sense"] for a, _ in group}) != 1:
+            raise ValueError(f"inconsistent objective senses across rounds for {name}")
+        yield tuple(
+            {"sense": runs[0]["sense"], field: median(float(r[field]) for r in runs)}
+            for runs in zip(*group, strict=True)
+        )
+
+
 def paired(rows):
-    """Compare each round independently, using both workers' checked results."""
+    """Compare checked rounds individually and by model median."""
+    rounds = len({int(r["round"]) for r in rows})
     trials = [dict(r, name=(r["name"], int(r["round"]))) for r in rows]
     stats = {worker: {} for worker in WORKERS}
     for field in ("objective", "root_bound", "strengthened_bound", "bound", "gap"):
@@ -259,14 +276,16 @@ def paired(rows):
             metric = field
         if field == "gap":
             pairs = [(a, b) for a, b in pairs if a["reference_status"] == "opt"]
+        medians = list(median_pairs(pairs, metric, rounds))
         for index, worker in enumerate(("jkopt", "baseline")):
             if field == "gap":
                 gaps = [max(0, float(p[index]["gap"])) for p in pairs]
                 stats[worker]["median_common_gap"] = median(gaps) if gaps else ""
-            stats[worker][field + "_pairs"] = len(pairs)
-            stats[worker][field + "_wins"] = sum(
-                mip.verdict(p[index], p[1 - index], metric) == "win" for p in pairs
-            )
+            for key, sample in ((field, pairs), (field + "_median", medians)):
+                stats[worker][key + "_pairs"] = len(sample)
+                stats[worker][key + "_wins"] = sum(
+                    mip.verdict(p[index], p[1 - index], metric) == "win" for p in sample
+                )
     return stats
 
 

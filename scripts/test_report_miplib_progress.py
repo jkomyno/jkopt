@@ -142,8 +142,31 @@ class Progress(unittest.TestCase):
             self.assertEqual(r["gap_wins"], 1)
             self.assertEqual(r["bound_pairs"], 2)
             self.assertEqual(r["bound_wins"], 0)
+            self.assertEqual(r["objective_median_pairs"], 1)
+            self.assertEqual(r["objective_median_wins"], 0)
+            self.assertEqual(r["gap_median_pairs"], 0)
+            self.assertEqual(r["bound_median_pairs"], 0)
         self.assertEqual(before["median_common_gap"], 0.15)
         self.assertEqual(after["median_common_gap"], 0.3)
+
+    def test_median_bounds_use_direction_and_do_not_vote_by_round(self):
+        # The second build loses two rounds yet has the better median.
+        rows = []
+        for i, (a, b) in enumerate([(7, 8), (9, 2), (1, 3)], start=1):
+            rows.append(point(solver="baseline", position=str(2 - i % 2),
+                              sense="max", round=str(i), root_bound=str(a)))
+            rows.append(point(position=str(1 + i % 2), sense="max",
+                              round=str(i), root_bound=str(b)))
+        before, after = compare(rows, rounds=3)[:2]
+        self.assertEqual(before["root_bound_wins"], 2)
+        self.assertEqual(before["root_bound_median_wins"], 0)
+        self.assertEqual(after["root_bound_median_pairs"], 1)
+        self.assertEqual(after["root_bound_median_wins"], 1)
+
+        for row in rows[-2:]:
+            row["sense"] = "min"
+        with self.assertRaisesRegex(ValueError, "across rounds"):
+            compare(rows, rounds=3)
 
     def test_validate_pairs_and_never_fill_missing_times(self):
         before = point(solver="baseline", position="1", **dict.fromkeys(GAP_TIMES, ""))
