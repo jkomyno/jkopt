@@ -266,3 +266,23 @@ mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
 
 Omit the order flag for the original layout. Use `--order reverse`
 or `--order 741607` for the other two.
+
+### Finishing the current relaxation on `iis-glass-cov`
+
+At one second, [five original-order pairs](results/repair/second/orion-local.tsv)
+gave a median bound of 14.03847 on `1c9a633` and 14 on `cff2f1c`.
+Both medians were measured at 50 nodes. The count includes the
+relaxation in progress when the clock stops.
+
+We repeated [five pairs at each of two caps](results/repair/cover-nodes.tsv)
+with a three-second ceiling. All 20 calls reached the node limit
+with the same cost of 25 and bound of 14.04776605770806. The two
+builds thus agree at both completed work limits. Neither closed the
+gap. Set `before` and `after` to the release CLIs for `1c9a633`
+and `cff2f1c`. Use `--node-limit 50` for the second run.
+
+```sh
+mise exec -- uv run scripts/check_miplib_nodes.py "$before" "$after" \
+  benchmarks/results/climb/orion-local.tsv --panel orion \
+  --names iis-glass-cov --node-limit 49 --seconds 3 --rounds 5
+```
