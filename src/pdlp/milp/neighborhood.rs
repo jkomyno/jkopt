@@ -135,8 +135,8 @@ pub(super) fn prepare(
     if room < u64::from(CALLS) || ids.iter().any(|&j| p.objective()[j] != 0.) || stop() {
         return None;
     }
-    let groups = quota_groups(p, ids)?;
-    let assignment = project::trial(p, ids, &groups, true, stop)?;
+    let mut groups = quota_groups(p, ids)?;
+    let assignment = project::trial(p, ids, &mut groups, true, stop)?;
     Some(QuotaPlan { groups, assignment })
 }
 
@@ -541,8 +541,8 @@ impl Search<'_, '_> {
         let (mut groups, assignment) = if let Some(plan) = plan {
             (plan.groups, Some(plan.assignment))
         } else {
-            let groups = quota_groups(p, self.integers)?;
-            let assignment = project::trial(p, self.integers, &groups, false, stop);
+            let mut groups = quota_groups(p, self.integers)?;
+            let assignment = project::trial(p, self.integers, &mut groups, false, stop);
             (groups, assignment)
         };
         if let Some(mut assignment) = assignment {
@@ -1174,8 +1174,8 @@ mod tests {
         .unwrap();
         assert_eq!(point.x, [0., 1., 1., 0., 1., 2.]);
         assert_eq!(point.violation, 0.);
-        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
-        assert!(project::trial(&p, &ids, &groups, false, || true).is_none());
+        let mut groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        assert!(project::trial(&p, &ids, &mut groups, false, || true).is_none());
     }
 
     #[test]

@@ -444,12 +444,33 @@ impl Pricing {
 
         Some(Self { cost, starts, peak })
     }
+
+    // A lower offset in delay >= start + offset means a later due date.
+    // Order those jobs first, keeping starts aligned with their job.
+    fn order(&mut self, groups: &mut [(usize, Vec<usize>)], rows: &[Row]) -> Option<()> {
+        let mut jobs = Vec::with_capacity(groups.len());
+        for (&i, group) in self.starts.iter().zip(groups.iter_mut()) {
+            let offset = rows[i].price?.1;
+            group
+                .1
+                .sort_by(|&j, &k| self.cost[j].total_cmp(&self.cost[k]));
+            jobs.push((offset, i, std::mem::take(group)));
+        }
+        jobs.sort_by(|(a, _, (_, x)), (b, _, (_, y))| {
+            a.total_cmp(b).then_with(|| y.len().cmp(&x.len()))
+        });
+        for (k, (_, i, group)) in jobs.into_iter().enumerate() {
+            groups[k] = group;
+            self.starts[k] = i;
+        }
+        Some(())
+    }
 }
 
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
-    groups: &[(usize, Vec<usize>)],
+    groups: &mut [(usize, Vec<usize>)],
     priced_only: bool,
     stop: impl Fn() -> bool,
 ) -> Option<Assignment> {
@@ -459,6 +480,72 @@ pub(super) fn trial(
         return None;
     }
     let (mut rows, columns) = project(p, ids, &stop)?;
+    let mut prices = Pricing::read(p, groups, &columns, &rows, &stop);
+    let mut passes = 1;
+    if priced_only {
+        let pricing = prices.as_mut()?;
+        if !pricing.peak {
+            pricing.order(groups, &rows)?;
+            passes = 2;
+        }
+    }
+
+    // Give private delays a second run with twice the penalty for
+    // lateness. Share the work limits and reuse the affine projection.
+    let limits: Vec<_> = rows.iter().map(|r| r.hi).collect();
+    let mut winner = None;
+    let mut best = f64::INFINITY;
+    for pass in 0..passes {
+        if pass != 0 {
+            if best == 0. || stop() {
+                break;
+            }
+            for row in &mut rows {
+                row.weight = 1.;
+                row.value = 0.;
+            }
+        }
+        if let Some((cost, chosen)) = repair(
+            &columns,
+            &mut rows,
+            groups,
+            prices.as_ref(),
+            passes,
+            2. * (pass + 1) as f64,
+            &stop,
+        ) && cost < best
+        {
+            best = cost;
+            winner = Some(chosen);
+        }
+    }
+    let selected = winner?;
+
+    for (r, hi) in rows.iter_mut().zip(limits) {
+        r.value = 0.;
+        r.hi = hi;
+    }
+    for &j in &selected {
+        update(&columns, &mut rows, j, 1.);
+    }
+
+    Some(Assignment {
+        columns,
+        rows,
+        selected,
+        charges: prices.filter(|p| !p.peak).map(|p| p.cost),
+    })
+}
+
+fn repair(
+    columns: &Csr<f64>,
+    rows: &mut [Row],
+    groups: &[(usize, Vec<usize>)],
+    prices: Option<&Pricing>,
+    passes: usize,
+    bias: f64,
+    stop: &impl Fn() -> bool,
+) -> Option<(f64, Vec<usize>)> {
     let mut state = 42u64;
     let mut random = || {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -471,19 +558,13 @@ pub(super) fn trial(
         .collect::<Vec<_>>();
 
     for &j in &selected {
-        update(&columns, &mut rows, j, 1.);
+        update(columns, rows, j, 1.);
     }
 
     let mut winner = None;
     let mut best = f64::INFINITY;
-    let mut budget = 20_000_000usize;
-    let prices = Pricing::read(p, groups, &columns, &rows, &stop);
-    if priced_only && prices.is_none() {
-        return None;
-    }
-    let limits: Vec<_> = rows.iter().map(|r| r.hi).collect();
-
-    'repair: for step in 0..20_000 {
+    let mut budget = 20_000_000usize / passes;
+    'repair: for step in 0..20_000 / passes {
         if stop() || budget == 0 {
             break;
         }
@@ -517,13 +598,8 @@ pub(super) fn trial(
         let i = if let Some(i) = bad {
             i
         } else {
-            let Some(prices) = &prices else {
-                return Some(Assignment {
-                    columns,
-                    rows,
-                    selected,
-                    charges: None,
-                });
+            let Some(prices) = prices else {
+                return Some((0., selected));
             };
 
             let values = selected.iter().map(|&j| prices.cost[j]);
@@ -581,7 +657,7 @@ pub(super) fn trial(
 
         let k = pick.unwrap_or_else(|| random() % groups.len());
         let old = selected[k];
-        update(&columns, &mut rows, old, -1.);
+        update(columns, rows, old, -1.);
 
         let mut best = f64::INFINITY;
 
@@ -600,10 +676,10 @@ pub(super) fn trial(
             budget = left;
             let mut score = 0.5 * random() as f64 / (u32::MAX as f64 + 1.);
 
-            if let Some(prices) = &prices {
+            if let Some(prices) = prices {
                 // A shared peak already tightens the projected limits.
                 // For private charges the move score carries the full bias.
-                score += prices.cost[j] * if prices.peak { 0.1 } else { 2. };
+                score += prices.cost[j] * if prices.peak { 0.1 } else { bias };
             }
 
             for (&r, &v) in rs.iter().zip(vs) {
@@ -615,25 +691,10 @@ pub(super) fn trial(
                 selected[k] = j;
             }
         }
-        update(&columns, &mut rows, selected[k], 1.);
+        update(columns, rows, selected[k], 1.);
     }
 
-    let selected = winner?;
-
-    for (r, hi) in rows.iter_mut().zip(limits) {
-        r.value = 0.;
-        r.hi = hi;
-    }
-    for &j in &selected {
-        update(&columns, &mut rows, j, 1.);
-    }
-
-    Some(Assignment {
-        columns,
-        rows,
-        selected,
-        charges: prices.filter(|p| !p.peak).map(|p| p.cost),
-    })
+    Some((best, winner?))
 }
 
 #[cfg(test)]
@@ -655,6 +716,36 @@ mod tests {
             selected: vec![0, 2],
             charges: Some(vec![0., delay, 3., 0.]),
         }
+    }
+
+    #[test]
+    fn sorting_individual_delays_keeps_each_jobs_charge_row() {
+        let rows = [-7., -4., -7.]
+            .into_iter()
+            .enumerate()
+            .map(|(i, offset)| Row {
+                lo: 0.,
+                hi: 20.,
+                value: 0.,
+                weight: 1.,
+                price: Some((i, offset)),
+            })
+            .collect::<Vec<_>>();
+        let mut pricing = Pricing {
+            cost: vec![0., 0., 3., 1., 5., 4., 2.],
+            starts: vec![1, 0, 2],
+            peak: false,
+        };
+        let mut groups = [(1, vec![1, 0]), (1, vec![2, 3]), (1, vec![4, 5, 6])];
+        pricing.order(&mut groups, &rows).unwrap();
+
+        // Later jobs go first, then the job with more alternatives.
+        // Tied delays retain their input order.
+        assert_eq!(
+            groups,
+            [(1, vec![6, 5, 4]), (1, vec![3, 2]), (1, vec![1, 0])]
+        );
+        assert_eq!(pricing.starts, [2, 0, 1]);
     }
 
     #[test]
