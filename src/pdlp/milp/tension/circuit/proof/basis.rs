@@ -7,6 +7,7 @@ use super::{Budget, MAX, Model, Point, Row};
 
 const SCALE: i128 = 1 << 20;
 
+#[derive(Clone)]
 pub(super) struct Basis {
     pub(super) z: f64,
     stride: [u8; MAX],

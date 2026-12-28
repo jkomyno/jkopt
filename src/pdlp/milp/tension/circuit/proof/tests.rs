@@ -103,7 +103,7 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
         let mut budget = full();
         let mut lower = 0;
         let (rows, basis) = closure::generate(&model, &mut budget, &mut lower).unwrap();
-        let projection = project::reduce(&model, &rows, &basis, &budget).unwrap();
+        let projection = project::reduce(&model, (rows, basis), &budget).unwrap();
         let small = &projection.model;
         let splits = split::circuits(&model, &projection);
         removed += model.edges.len() - small.edges.len();
@@ -147,15 +147,20 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
     // Leave out walk cuts here so even small cases need branching.
     for seed in 1..=384 {
         let model = free_chords(seed);
-        let basis = Basis::new(&model);
-        let rows = model.bounds();
+
         let mut best = i64::MAX;
         enumerate(&model, |_, cost| best = best.min(cost));
         assert_ne!(best, i64::MAX);
         for target in [best, best + 1] {
             let mut budget = full();
             let mut lower = 0;
-            let result = search::prove(&model, &rows, &basis, target, &mut budget, &mut lower);
+            let result = search::prove(
+                &model,
+                (model.bounds(), Basis::new(&model)),
+                target,
+                &mut budget,
+                &mut lower,
+            );
             nodes += full().nodes - budget.nodes;
             assert!(lower <= best, "seed {seed}, target {target}, lower {lower}");
             if result.is_some() {
@@ -188,7 +193,16 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
         },
     ] {
         let mut lower = 0;
-        assert!(search::prove(&model, &rows, &basis, 1, &mut budget, &mut lower).is_none());
+        assert!(
+            search::prove(
+                &model,
+                (model.bounds(), Basis::new(&model)),
+                1,
+                &mut budget,
+                &mut lower
+            )
+            .is_none()
+        );
         assert_eq!(lower, 0);
     }
     // A bogus high floating-point price cannot justify a cutoff.

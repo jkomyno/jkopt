@@ -251,7 +251,7 @@ pub(super) fn strengthen(
         stop,
     };
     let mut lower = 0;
-    if let Some((rows, basis)) = closure::generate(&model, &mut budget, &mut lower)
+    if let Some(root) = closure::generate(&model, &mut budget, &mut lower)
         && let Some(point) = &result.incumbent
     {
         // The incumbent supplies only a proposed cutoff. The search
@@ -261,7 +261,7 @@ pub(super) fn strengthen(
             .iter()
             .map(|e| i64::from(e.price) * point.x[e.column].round() as i64)
             .sum();
-        search::prove(&model, &rows, &basis, target, &mut budget, &mut lower);
+        search::prove(&model, root, target, &mut budget, &mut lower);
     }
     result.nodes = nodes - budget.nodes;
     result.iterations = steps - budget.steps;

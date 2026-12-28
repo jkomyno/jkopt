@@ -179,12 +179,14 @@ fn eliminate(
 
 pub(super) fn reduce(
     model: &Model,
-    rows: &[Row],
-    basis: &Basis,
+    root: (Vec<Row>, Basis),
     budget: &Budget<'_>,
 ) -> Option<Projection> {
     let tree = spanning(model);
-    let mut cuts = closest(model, rows, basis);
+    let mut cuts = closest(model, &root.0, &root.1);
+    // Release the full inverse and cut pool before saving any
+    // descendant bases.
+    drop(root);
     let removed = eliminate(model, &mut cuts, &tree, budget)?;
     let mut index = [None; MAX];
     let mut edges = Vec::with_capacity(model.edges.len());

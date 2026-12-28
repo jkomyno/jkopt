@@ -139,8 +139,7 @@ impl Pool {
 
 pub(super) fn prove(
     original: &Model,
-    rows: &[Row],
-    basis: &Basis,
+    root: (Vec<Row>, Basis),
     target: i64,
     budget: &mut Budget<'_>,
     lower: &mut i64,
@@ -148,7 +147,7 @@ pub(super) fn prove(
     if *lower >= target || budget.nodes == 0 || (budget.stop)() {
         return None;
     }
-    let projection = project::reduce(original, rows, basis, budget)?;
+    let projection = project::reduce(original, root, budget)?;
     let mut splits = split::circuits(original, &projection);
     let model = &projection.model;
     let mut rows = projection.rows;
@@ -156,8 +155,7 @@ pub(super) fn prove(
         r.stride = r.stride(model);
     }
     let mut current = Basis::new(model);
-    let all: Vec<_> = (0..rows.len()).collect();
-    current.solve(model, &rows, &all, budget)?;
+    current.solve(model, &rows, &(0..rows.len()).collect::<Vec<_>>(), budget)?;
     *lower = (*lower).max(current.certify(model, &rows));
     if *lower >= target {
         return Some(());
@@ -185,9 +183,10 @@ pub(super) fn prove(
             let choice = split::choose(&splits, model.period, &current.x)?;
             let high = choice.fraction >= 0.5;
             if pending.len() == parents.len() {
-                parents.push(Basis::new(model));
+                parents.push(current.clone());
+            } else {
+                parents[pending.len()].restore(&current);
             }
-            parents[pending.len()].restore(&current);
             (choice, high, true)
         };
         let mut row = choice.branch(&splits, high);
