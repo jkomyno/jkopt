@@ -141,3 +141,40 @@ three large medians fell on `cvxqp1_l` (142.47 to 137.81 ms),
 All 960 [network calls](results/repair/qp/direct-networks.tsv)
 passed again with unchanged metrics apart from timing. No size and
 method combination moved by 1% in median paired time.
+
+## Split PDHG
+
+Two changes reduce work on every iteration. At `2c3e1a5` each
+restart adds the fixed quadratic offset to the new centered cost.
+At `2d9c897` each row product goes straight into the auxiliary update,
+removing a vector with one element per column.
+
+The [pilot](results/repair/qp/split-pilot.tsv) used explicit PDHG
+with the same labels as the [assembly screen](#assembling-the-banded-system).
+On six nondiagonal QPs at 1e-8, the changes reduced median paired
+time by 2.18% and 2.26% separately and 4.41% together against
+`77aab08`. The next comparison ran against `9730789` after the direct
+solver changes. The offset alone took 1.59% less time at
+[1e-6](results/repair/qp/offset-6.tsv) and 1.88% less at
+[1e-8](results/repair/qp/offset-8.tsv). One median on `cvxqp2_s`
+rose by 0.015 ms at 1e-6.
+
+The final comparison rotated all three builds for ten rounds.
+Times are median totals per round in ms, including setup.
+The last column compares the first and last builds in each round
+and takes the median. All six model medians fell at both tolerances.
+All 750 calls across the three experiments passed with identical
+iterations, residuals and reference errors within each comparison.
+
+| Tolerance | `stepx` (`9730789`) | `priceoffset` (`2c3e1a5`) | `reflectrow` (`2d9c897`) | Both changes |
+| --- | ---: | ---: | ---: | ---: |
+| [1e-6](results/repair/qp/split-6.tsv) | 201.82 | 197.70 | 194.29 | −3.59% |
+| [1e-8](results/repair/qp/split-8.tsv) | 248.61 | 243.68 | 239.14 | −3.67% |
+
+The [macOS allocation trace including setup](results/repair/qp/split-setup.tsv)
+showed one fewer allocation on each input. Peak live bytes fell from
+54,556 to 53,732 on `cvxqp1_s` and from 472,040 to 464,016 on
+`cvxqp2_m`. The [solve-only trace](results/repair/qp/split-solve.tsv)
+matched in counts and bytes. Use the [split commands](hillclimb.md#split-pdhg-on-quadratic-programs)
+with ten rounds and the three `label=path` arguments in table order.
+Use the first and last binaries for the heap traces.
