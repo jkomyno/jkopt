@@ -26,6 +26,20 @@ class Case(NamedTuple):
 
 
 def generate(seed, suite):
+    if suite == "shifts":
+        # Four independently schedulable shifts share the same capacity.
+        # Move the deadlines with their starts to preserve delay costs.
+        jobs = []
+        offset = 0
+        for k in range(4 * seed, 4 * seed + 4):
+            shift = generate(k, "balances")
+            for job in shift.jobs:
+                starts = tuple(t + offset for t in job.starts)
+                jobs.append(job._replace(due=job.due + offset, starts=starts))
+            offset += sum(job.duration for job in shift.jobs)
+        Random(seed).shuffle(jobs)
+        return Case(tuple(jobs), shift.limit, suite)
+
     rng = Random(seed)
     lengths = [rng.randint(1, 3) for _ in range(5 + seed % 3)]
     horizon = sum(lengths)
@@ -43,7 +57,18 @@ def generate(seed, suite):
 
 
 def optimum(case):
-    jobs = case.jobs
+    # No load crosses a gap between disjoint job windows. This also
+    # works when a shift itself splits into smaller independent pieces.
+    jobs = sorted(case.jobs, key=lambda job: min(job.starts))
+    end = None
+    for i, job in enumerate(jobs):
+        if end is not None and min(job.starts) >= end:
+            left = optimum(case._replace(jobs=tuple(jobs[:i])))
+            right = optimum(case._replace(jobs=tuple(jobs[i:])))
+            return max(left, right) if case.suite == "peak" else left + right
+        finish = max(job.starts) + job.duration
+        end = finish if end is None else max(end, finish)
+
     best = None
     for starts in product(*(job.starts for job in jobs)):
         delays = [max(0, t - j.due) for t, j in zip(starts, jobs)]
@@ -98,5 +123,5 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("balances", "direct", "peak"), 527031)
+    opts = panel_options(__doc__, ("balances", "direct", "peak", "shifts"), 527031)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})

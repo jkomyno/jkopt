@@ -29,6 +29,19 @@ class StartChoices(KnownOptimum):
                 for order in ("original", "reverse", 297114):
                     self.assert_highs_optimum(mps(case, order), exact)
 
+    def test_separate_shifts_add_costs_and_share_capacity(self):
+        for seed in range(921, 924):
+            case = generate(seed, "shifts")
+            cost = sum(optimum(generate(k, "balances")) for k in range(4 * seed, 4 * seed + 4))
+            self.assertEqual(optimum(case), cost)
+            for order in ("original", "reverse", 612831):
+                self.assert_highs_optimum(mps(case, order), cost)
+
+    def test_touching_windows_share_a_peak(self):
+        jobs = (Job(2, 1, 0, (1,)), Job(2, 1, 1, (3,)))
+        self.assertEqual(optimum(Case(jobs, 1, "balances")), 3)
+        self.assertEqual(optimum(Case(jobs, 1, "peak")), 2)
+
     def test_no_choice_can_fit(self):
         jobs = (Job(2, 1, 0, (1,)), Job(3, 1, 0, (2,)))
         with self.assertRaises(ValueError):
