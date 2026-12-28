@@ -468,9 +468,12 @@ impl System {
         if !limit.is_finite() || limit <= 1. {
             return;
         }
+
         let mut largest = 0_f64;
+
         for b in &self.balls {
             let mut norm = 0.;
+
             for &j in &b.tail {
                 if j == usize::MAX {
                     break;
@@ -484,6 +487,7 @@ impl System {
         }
 
         let factor = limit.min((1. - 4. * f64::EPSILON) / largest.sqrt());
+
         if factor > 1. && x.iter().all(|v| v.abs() <= f64::MAX / factor) {
             for v in x.iter_mut() {
                 *v *= factor;
@@ -928,6 +932,7 @@ pub(in crate::pdlp) fn solve(
             || (step == 1. && (gamma - price).abs() <= 2. * settings.tolerance.max(1e-12) * scale)
         {
             sys.recover(&y, &d, gamma, mu, &mut point);
+
             if checkpoint && !finishing && gamma > 0. {
                 sys.expand_load(&mut point.x, price / gamma);
             }
@@ -938,6 +943,7 @@ pub(in crate::pdlp) fn solve(
             // coordinates, multiplying by (1 + costs) / (unit + costs).
             let costs = result.primal_objective.abs() + result.dual_objective.abs();
             let gap = result.gap + result.gap * (1. - sys.unit).max(0.) / (sys.unit + costs);
+
             if result.worst() <= settings.tolerance
                 && gap <= settings.tolerance
                 && !settings.expired(start)
@@ -1082,9 +1088,11 @@ mod tests {
         assert_eq!(x[0], 1.);
         assert!(x[1].hypot(x[2]) <= 1.);
         assert!((x[3] - 5.).abs() < 1e-13);
+
         for i in [4, 5] {
             assert!(p.constraints().row_dot(i, &x).abs() < 1e-14);
         }
+
         let previous = x;
         sys.expand_load(&mut x, 0.75);
         assert_eq!(x, previous);
@@ -1164,6 +1172,7 @@ mod tests {
             let start = Instant::now() - std::time::Duration::from_secs(elapsed);
             let (mut point, check) = solve(&p, &settings, start, &mut 0, &mut None).unwrap();
             assert!(check.worst() <= settings.tolerance);
+
             for x in &mut point.x {
                 *x /= radius;
             }

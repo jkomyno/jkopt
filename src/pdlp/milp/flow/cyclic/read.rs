@@ -17,6 +17,7 @@ fn amount(v: f64) -> Option<u32> {
 // nonnegative and M > 0. The lift will check the actual capacity.
 fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<Vec<usize>> {
     let mut switches = vec![vec![]; p.num_vars()];
+
     for i in 0..p.num_rows() {
         if let Some((gate, columns)) = gated_columns(p, binary, i) {
             for j in columns.filter(|&j| order[j]) {
@@ -24,6 +25,7 @@ fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<Vec<usize>> {
             }
         }
     }
+
     switches
 }
 
@@ -39,6 +41,7 @@ fn balances(
     let vars = p.var_bounds();
     let rows = p.row_bounds();
     let a = p.constraints();
+
     let mut stock = vec![false; n];
     let mut balances = Vec::new();
 
@@ -46,6 +49,7 @@ fn balances(
         let (cols, values) = a.row(i);
         let lo = rows.lower()[i];
         let hi = rows.upper()[i];
+
         if lo != hi
             || lo == 0.
             || cols.len() != 3
@@ -61,6 +65,7 @@ fn balances(
         let j = (k + 1) % 3;
         let h = (k + 2) % 3;
         let t = cols[k] as usize;
+
         if values[j] != values[h]
             || values[j] != lo.signum()
             || std::mem::replace(&mut stock[t], true)
@@ -69,6 +74,7 @@ fn balances(
         }
         balances.push((t, cols[j] as usize, cols[h] as usize, amount(lo.abs())?));
     }
+
     if !(2..=1024).contains(&balances.len())
         || !(2 * balances.len()..=2 * balances.len() + 16).contains(&m)
     {
@@ -76,8 +82,10 @@ fn balances(
     }
 
     let mut next = (0..n).map(|_| None).collect::<Vec<_>>();
+
     for (t, a, b, demand) in balances {
         let (s, x) = if stock[a] { (a, b) } else { (b, a) };
+
         if !stock[s]
             || stock[x]
             || std::mem::replace(&mut order[x], true)
@@ -102,15 +110,18 @@ fn balances(
         let (&[u, v], &[a, b]) = a.row(i) else {
             continue;
         };
+
         if a != b || a.abs() != 1. {
             continue;
         }
+
         let (s, x) = if stock[u as usize] { (u, v) } else { (v, u) };
         let cap = if a == 1. {
             rows.upper()[i]
         } else {
             -rows.lower()[i]
         };
+
         if let Some((_, stage)) = &mut next[s as usize]
             && stage.order == x as usize
             && let Some(value) = amount(cap)
@@ -129,15 +140,20 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
         .iter()
         .map(|&v| scaled(p.sense().sign() * v, PRICE, 80))
         .collect::<Option<Vec<_>>>()?;
+
     let mut bills = Vec::new();
+
     if outputs != 0 {
         let a = p.constraints();
         let vars = p.var_bounds();
         let rows = p.row_bounds();
+
         let mut count = vec![0; p.num_vars()];
+
         for &j in a.col_idx() {
             count[j as usize] += 1;
         }
+
         for i in 0..p.num_rows() {
             if rows.lower()[i] != 0. || rows.upper()[i] != 0. {
                 continue;
@@ -154,21 +170,26 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
                 continue;
             };
             let sign = values[k];
+
             if sign.abs() != 1. {
                 return None;
             }
+
             for (&j, &v) in cols.iter().zip(values) {
                 if j != cols[k] {
                     let rate = &mut rates[j as usize];
+
                     if *rate != 0 {
                         return None;
                     }
+
                     *rate = scaled(-sign * v, PRICE, 80)?;
                 }
             }
             bills.push((i, cols[k] as usize, sign));
         }
     }
+
     (rates.iter().all(|&r| r >= 0) && bills.len() == outputs).then_some((rates, bills))
 }
 
@@ -176,6 +197,7 @@ impl Inventory {
     pub(super) fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
         let n = p.num_vars();
         let m = n.checked_sub(ids.len())?;
+
         if !(1..=1024).contains(&ids.len())
             || !(4..=2064).contains(&m)
             || p.num_rows() > 8192
@@ -186,21 +208,28 @@ impl Inventory {
         }
 
         let binary = binary_mask(p.var_bounds(), ids)?;
+
         let mut order = vec![false; n];
         let mut next = balances(p, &binary, m, &mut order)?;
         let outputs = m - 2 * order.iter().filter(|&&b| b).count();
         let (rates, bills) = charges(p, &binary, outputs)?;
         let mut switches = links(p, &binary, &order);
+
         let mut uses = vec![0; n];
+
         for gates in &mut switches {
             gates.sort_unstable();
             gates.dedup();
+
             for &j in gates.iter() {
                 uses[j] += 1;
             }
         }
+
         let mut fees = Vec::new();
+
         let mut bits = vec![0; n];
+
         for &j in ids {
             if uses[j] > 1 && rates[j] > 0 {
                 if fees.len() == 16 {
@@ -213,18 +242,23 @@ impl Inventory {
 
         let mut cycles = Vec::new();
         let mut work = 0_u64;
+
         for first in 0..n {
             if next[first].is_none() {
                 continue;
             }
+
             let mut cycle = vec![];
             let mut used = 0_usize;
             let mut j = first;
+
             loop {
                 let (t, mut stage) = next[j].take()?;
+
                 if stage.capacity < stage.demand {
                     return None;
                 }
+
                 for &gate in &switches[stage.order] {
                     if uses[gate] == 1 {
                         stage.setup += rates[gate] * QUANTITY as i128;
@@ -234,6 +268,7 @@ impl Inventory {
                 used |= stage.required;
                 cycle.push(stage);
                 j = t;
+
                 if j == first {
                     break;
                 }
@@ -244,15 +279,19 @@ impl Inventory {
             for k in 0..cycle.len() {
                 cycle[k].levels = levels(&cycle, k);
             }
+
             let start = (0..cycle.len()).min_by_key(|&k| cycle[k].levels.len())?;
             cycle.rotate_left(start);
             let entries: u64 = cycle.iter().map(|p| p.levels.len() as u64).sum();
             work += entries * cycle[0].levels.len() as u64 * ((1 << used.count_ones()) + 1);
+
             if work > 1 << 24 {
                 return None;
             }
+
             cycles.push(cycle);
         }
+
         Some(Self {
             cycles,
             fees,

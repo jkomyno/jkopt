@@ -2115,6 +2115,7 @@ fn one_node_overtime(costs: &[f64], limits: &[f64]) {
     let n = costs.len();
     let mut hint = vec![0.; n];
     hint[0] = 1.;
+
     for (sign, build) in [
         (1., Problem::minimize as fn(_, _, _, _) -> _),
         (-1., Problem::maximize),

@@ -20,11 +20,14 @@ pub(super) fn gated_columns<'a>(
     } else {
         return None;
     };
+
     let (cols, values) = p.constraints().row(i);
     let bounds = p.var_bounds();
     let mut gate = None;
+
     for (&j, &a) in cols.iter().zip(values) {
         let j = j as usize;
+
         if bounds.lower()[j] < 0. {
             return None;
         }
@@ -33,13 +36,16 @@ pub(super) fn gated_columns<'a>(
         }
     }
     let z = gate?;
+
     if !integer[z] || bounds.lower()[z] != 0. || bounds.upper()[z] != 1. {
         return None;
     }
+
     let active = cols
         .iter()
         .zip(values)
         .filter_map(move |(&j, &a)| (sign * a > 0.).then_some(j as usize));
+
     Some((z, active))
 }
 
@@ -189,15 +195,19 @@ mod tests {
             Bounds::new(vec![0., 0., 0., 0., -1.], vec![1.; 5]).unwrap(),
         )
         .unwrap();
+
         let mask = [true, false, false, false, false];
+
         for i in [0, 1] {
             let (z, terms) = gated_columns(&p, &mask, i).unwrap();
             assert_eq!(z, 0);
             assert_eq!(terms.collect::<Vec<_>>(), [1, 2]);
         }
+
         for i in [2, 3, 4] {
             assert!(gated_columns(&p, &mask, i).is_none());
         }
+
         assert!(gated_columns(&p, &[false; 5], 0).is_none());
     }
 

@@ -430,6 +430,7 @@ impl Signs {
 
     fn root(&mut self, mut j: usize) -> (usize, bool) {
         let mut flip = false;
+
         while self.0[j].0 != j {
             let (k, a) = self.0[j];
             let (root, b) = self.0[k];
@@ -444,6 +445,7 @@ impl Signs {
         let (j, left) = self.root(j);
         let (k, right) = self.root(k);
         let flip = opposite ^ left ^ right;
+
         if j == k {
             return !flip;
         }
@@ -472,6 +474,7 @@ fn network_grid(
     }
 
     let rows = p.row_bounds();
+
     let mut columns = vec![Column::Empty; discrete.len()];
     let mut row_signs = Signs::new(p.num_rows());
     let mut col_signs = Signs::new(discrete.len());
@@ -490,6 +493,7 @@ fn network_grid(
         let Some((j, first)) = pair.next() else {
             continue;
         };
+
         if first.abs() != 1.
             || !on_grid(rows.lower()[i])
             || !on_grid(rows.upper()[i])
@@ -497,6 +501,7 @@ fn network_grid(
         {
             return false;
         }
+
         let Some((k, second)) = pair.next() else {
             continue;
         };
@@ -508,6 +513,7 @@ fn network_grid(
             }
             if by_column {
                 let positive = a > 0.;
+
                 match columns[j] {
                     Column::Empty => columns[j] = Column::Once(i, positive),
                     Column::Once(k, b) => {
@@ -524,6 +530,7 @@ fn network_grid(
     }
 
     let vars = p.var_bounds();
+
     discrete
         .iter()
         .enumerate()
@@ -619,12 +626,14 @@ fn objective_step(p: &Problem, discrete: &[bool], expired: &impl Fn() -> bool) -
                     if v.abs() != 1. {
                         return None;
                     }
+
                     match units.get_mut(&j) {
                         Some((_, paired)) if !coupled || !*paired => *paired |= coupled,
                         _ => {
                             if !network_grid(p, discrete, &mut on_grid, expired) {
                                 return None;
                             }
+
                             // Mixed models have integral prices here. Use
                             // their common step without assuming a total
                             // from an equality already visited.
@@ -946,9 +955,11 @@ mod tests {
                 (2, 2, 1.),
                 (2, 3, -1.),
             ];
+
             if extra {
                 rows.extend([(3, 2, 1.), (3, 3, -1.)]);
             }
+
             let p = Problem::minimize(
                 vec![7., 4., 5., 8.],
                 Csr::from_triplets(4, 4, rows).unwrap(),
@@ -1009,6 +1020,7 @@ mod tests {
                 for broken in [false, true] {
                     let (m, n) = if transposed { (4, 3) } else { (3, 4) };
                     let mut entries = Vec::new();
+
                     for (k, (u, v)) in [(0, 1), (1, 2), (2, 0), (0, 1)].into_iter().enumerate() {
                         for i in [u, v] {
                             let flip = (signs >> i ^ signs >> (k + 3)) & 1 != 0;
@@ -1017,6 +1029,7 @@ mod tests {
                             entries.push((row, col, if positive { 1. } else { -1. }));
                         }
                     }
+
                     let p = Problem::minimize(
                         vec![3.; n],
                         Csr::from_triplets(m, n, entries).unwrap(),
@@ -1024,6 +1037,7 @@ mod tests {
                         Bounds::new(vec![0.; n], vec![2.; n]).unwrap(),
                     )
                     .unwrap();
+
                     let expected = (!broken).then_some(CostStep::Global(3.));
                     assert_eq!(objective_step(&p, &vec![false; n], &|| false), expected);
                 }

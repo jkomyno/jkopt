@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
 
@@ -26,10 +25,12 @@ fn example(billed: bool, maximize: bool) -> Problem {
         (7, 1, 1.),
         (7, 5, -2.),
     ];
+
     let z = f64::NEG_INFINITY;
     let mut lower = vec![0.5, -0.5, z, z, z, 0., z, z];
     let mut upper = vec![0.5, -0.5, 1., 1., 0., f64::INFINITY, 0., 0.];
     let mut costs = vec![6., 2., 0., 0., 1., 1., 7.];
+
     if billed {
         for (j, a) in costs.iter_mut().enumerate() {
             if *a != 0. {
@@ -47,6 +48,7 @@ fn example(billed: bool, maximize: bool) -> Problem {
     let vars = Bounds::new(vec![0.; n], hi).unwrap();
     let rows = Bounds::new(lower, upper).unwrap();
     let a = Csr::from_triplets(rows.len(), n, terms).unwrap();
+
     if maximize {
         Problem::maximize(costs.into_iter().map(|x| -x).collect(), a, rows, vars)
     } else {
@@ -93,21 +95,27 @@ fn an_invalid_lift_or_interruption_falls_back_to_search() {
 // including transitions that the prefix minimum never needs to examine.
 fn dense(cycle: &[Period], rates: &[i128], mask: usize) -> i128 {
     let mut best = INF;
+
     for start in 0..=8 {
         let mut costs = [INF; 9];
         costs[start] = 0;
+
         for p in cycle {
             let mut next = [INF; 9];
+
             for (s, &cost) in costs.iter().enumerate() {
                 if cost == INF {
                     continue;
                 }
+
                 for (t, total) in next.iter_mut().enumerate() {
                     let volume = t + p.demand as usize;
+
                     if volume > p.capacity as usize || volume < s {
                         continue;
                     }
                     let order = volume - s;
+
                     if order > 0 && p.required & mask != p.required {
                         continue;
                     }
@@ -119,8 +127,10 @@ fn dense(cycle: &[Period], rates: &[i128], mask: usize) -> i128 {
             }
             costs = next;
         }
+
         best = best.min(costs[start]);
     }
+
     best
 }
 
@@ -139,6 +149,7 @@ fn a_smaller_future_tank_can_be_full_without_an_order() {
 #[test]
 fn sparse_levels_match_all_stock_transitions() {
     let mut draw = crate::pdlp::milp::random_index(801373);
+
     for seed in 0..1024 {
         let n = 2 + draw(5);
         let mut cycle: Vec<_> = (0..n)
@@ -161,6 +172,7 @@ fn sparse_levels_match_all_stock_transitions() {
         }
 
         let rates = (0..2 * n).map(|_| draw(9) as i128).collect::<Vec<_>>();
+
         for mask in 0..4 {
             let expected = dense(&cycle, &rates, mask);
             let actual = price_cycle(&cycle, &rates, mask, &|| false, None);

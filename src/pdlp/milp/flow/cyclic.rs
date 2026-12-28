@@ -47,21 +47,27 @@ fn levels(stages: &[Period], i: usize) -> Vec<u32> {
     let limit = previous.capacity - previous.demand;
     let mut values = vec![0];
     let mut demand = 0;
+
     for k in 0..n {
         let p = &stages[(i + k) % n];
+
         if demand + p.capacity <= limit {
             values.push(demand + p.capacity);
         }
         demand += p.demand;
+
         if demand > limit {
             break;
         }
         values.push(demand);
     }
+
     let mut demand = 0;
+
     for k in 1..=n {
         let p = &stages[(i + n - k) % n];
         demand += p.demand;
+
         if let Some(stock) = p.capacity.checked_sub(demand)
             && stock <= limit
         {
@@ -95,6 +101,7 @@ fn transition(
 
     for (i, &t) in next.levels.iter().enumerate() {
         let target = p.demand + t;
+
         while k < p.levels.len() && p.levels[k] < target {
             if open && before[k] < INF {
                 let score = before[k] - price * i128::from(p.levels[k]);
@@ -104,6 +111,7 @@ fn transition(
         }
 
         let mut choice = (best.0 + price * i128::from(target) + p.setup, best.1);
+
         if p.levels.get(k) == Some(&target) && before[k] <= choice.0 {
             choice = (before[k], k);
         }
@@ -122,14 +130,18 @@ fn price_cycle(
     let width = cycle.iter().map(|p| p.levels.len()).max()?;
     let mut before = vec![INF; width];
     let mut after = before.clone();
+
     let mut via = vec![0; width * cycle.len()];
     let mut best = INF;
+
     for start in 0..cycle[0].levels.len() {
         if stop() {
             return None;
         }
+
         before.fill(INF);
         before[start] = 0;
+
         for (i, parents) in via.chunks_exact_mut(width).enumerate() {
             let next = &cycle[(i + 1) % cycle.len()];
             transition(&cycle[i], next, rates, mask, &before, &mut after, parents);
@@ -139,8 +151,10 @@ fn price_cycle(
             continue;
         }
         best = before[start];
+
         if let Some(x) = point.as_deref_mut() {
             let mut j = start;
+
             for (i, p) in cycle.iter().enumerate().rev() {
                 let ending = cycle[(i + 1) % cycle.len()].levels[j];
                 j = via[i * width + j];
@@ -151,32 +165,40 @@ fn price_cycle(
             debug_assert_eq!(j, start);
         }
     }
+
     Some(best)
 }
 
 impl Inventory {
     fn minimum(&self, stop: &impl Fn() -> bool) -> Option<(usize, i128)> {
         let mut costs = vec![0; 1 << self.fees.len()];
+
         for mask in 1..costs.len() {
             costs[mask] = costs[mask & (mask - 1)] + self.fees[mask.trailing_zeros() as usize];
         }
 
         // A cycle depends only on the suppliers that can serve it.
         let mut memo = vec![-1; costs.len()];
+
         for cycle in &self.cycles {
             let used = cycle.iter().fold(0, |mask, p| mask | p.required);
             memo.fill(-1);
+
             for (mask, total) in costs.iter_mut().enumerate() {
                 if *total >= INF {
                     continue;
                 }
+
                 let local = mask & used;
+
                 if memo[local] < 0 {
                     memo[local] = price_cycle(cycle, &self.rates, local, stop, None)?;
                 }
+
                 *total += memo[local];
             }
         }
+
         costs.into_iter().enumerate().min_by_key(|&(_, cost)| cost)
     }
 }
@@ -189,13 +211,16 @@ pub(in crate::pdlp::milp) fn solve(
 ) -> Option<Incumbent> {
     let model = Inventory::read(p, ids, &stop)?;
     let (mask, cost) = model.minimum(&stop)?;
+
     if cost >= INF || stop() {
         return None;
     }
 
     let mut x = vec![0.; p.num_vars()];
+
     for cycle in &model.cycles {
         price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x))?;
+
         for stage in cycle {
             if x[stage.order] > 0. {
                 for &j in &model.switches[stage.order] {
@@ -204,6 +229,7 @@ pub(in crate::pdlp::milp) fn solve(
             }
         }
     }
+
     for &(i, j, sign) in &model.bills {
         let (cols, values) = p.constraints().row(i);
         x[j] = rounded_dot(
@@ -216,6 +242,7 @@ pub(in crate::pdlp::milp) fn solve(
     // Only the rounded accounting outputs can need tolerance. Each occurs
     // in just its own equality. All shared limits must hold exactly.
     let rows = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if model.bills.binary_search_by_key(&i, |b| b.0).is_err()
             && row_distance(p, &x, i, rows.lower()[i], rows.upper()[i]) != 0.
@@ -224,6 +251,7 @@ pub(in crate::pdlp::milp) fn solve(
         }
     }
     let vars = p.var_bounds();
+
     if x.iter()
         .enumerate()
         .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])

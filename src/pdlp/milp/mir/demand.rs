@@ -19,15 +19,18 @@ fn period(p: &Problem, row: usize, gates: &[Option<usize>]) -> Option<(usize, Pe
     } else {
         (-bounds.upper()[row], -1.)
     };
+
     if !(2..=32).contains(&cols.len()) || demand <= 0. || !super::small(demand) {
         return None;
     }
+
     let mut previous = None;
     let mut end = None;
     let mut deliveries = Vec::new();
 
     for (&j, &a) in cols.iter().zip(values) {
         let j = j as usize;
+
         if a.abs() != 1. || p.var_bounds().lower()[j] < 0. {
             return None;
         }
@@ -43,9 +46,11 @@ fn period(p: &Problem, row: usize, gates: &[Option<usize>]) -> Option<(usize, Pe
     }
 
     let end = end?;
+
     if deliveries.is_empty() || p.objective()[end] == 0. {
         return None;
     }
+
     Some((
         end,
         Period {
@@ -69,15 +74,18 @@ pub(super) fn candidates(
     stop: &dyn Fn() -> bool,
 ) -> Vec<Cut> {
     let mut cuts = Vec::new();
+
     if integer.iter().all(|&b| b) {
         return cuts;
     }
 
     let mut gates = vec![None; p.num_vars()];
+
     for i in 0..rows {
         if i % 64 == 0 && stop() {
             return cuts;
         }
+
         if let Some((z, columns)) = gated_columns(p, integer, i)
             && p.objective()[z] != 0.
         {
@@ -88,10 +96,13 @@ pub(super) fn candidates(
             }
         }
     }
+
     if gates.iter().all(Option::is_none) {
         return cuts;
     }
+
     let mut periods = vec![None; p.num_vars()];
+
     for i in 0..rows {
         if i % 64 == 0 && stop() {
             return cuts;
@@ -106,21 +117,27 @@ pub(super) fn candidates(
     // At most two 32-term rows with integral demands up to 2^20.
     // Both cumulative demand and repeated coefficients stay exact.
     let mut terms = std::collections::BTreeMap::new();
+
     for (end, last) in periods.iter().enumerate() {
         if end % 32 == 0 && stop() {
             break;
         }
+
         let Some(last) = last else {
             continue;
         };
         let previous = last.previous.and_then(|j| periods[j].as_ref());
+
         // Check the final balance alone, then with its predecessor.
         for first in std::iter::once(None).chain(previous.map(Some)) {
             terms.clear();
             terms.insert(end as u32, -1.);
+
             let mut demand = 0.;
+
             for row in first.into_iter().chain([last]) {
                 demand += row.demand;
+
                 for &(flow, gate) in &row.deliveries {
                     // Keep idle deliveries if their switch would hide a
                     // violation. Prefer switches to active continuous terms.
@@ -132,16 +149,20 @@ pub(super) fn candidates(
                     }
                 }
             }
+
             let value: f64 = terms.iter().map(|(&j, &v)| v * x[j as usize]).sum();
+
             if value > -demand + 1e-6 * demand {
                 let row = terms.iter().map(|(&j, &a)| (j, a)).unzip();
                 cuts.push((row, -demand));
+
                 if cuts.len() >= 4 * super::ROUND {
                     return cuts;
                 }
             }
         }
     }
+
     cuts
 }
 
@@ -203,10 +224,12 @@ mod tests {
                     for early in 0..=2 {
                         for late in 0..=5 - early {
                             let (a, b) = (early as f64, late as f64);
+
                             if a > 5. * z || b > 5. * if shared { z } else { w } {
                                 continue;
                             }
                             let x = [a, b, 2. - a, 5. - a - b, z, w, 0.];
+
                             for ((js, vs), rhs) in &cuts {
                                 let value = |point: &[f64]| {
                                     js.iter()

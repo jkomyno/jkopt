@@ -326,11 +326,13 @@ impl Search<'_, '_> {
     fn fix_free_choices(&self, solver: &mut Solver, root: &[f64]) -> Option<()> {
         let p = self.p;
         let mut free = vec![false; p.num_vars()];
+
         for &j in self.integers {
             free[j] = p.objective()[j] == 0.;
         }
         let mut lo = p.var_bounds().lower().to_vec();
         let mut hi = p.var_bounds().upper().to_vec();
+
         for i in 0..p.num_rows() {
             let (cols, values) = p.constraints().row(i);
             let unit = if p.row_bounds().upper()[i] == 1. {
@@ -340,6 +342,7 @@ impl Search<'_, '_> {
             } else {
                 continue;
             };
+
             if cols.len() < 2
                 || values.iter().any(|&a| a != unit)
                 || cols.iter().any(|&j| !free[j as usize])
@@ -348,8 +351,10 @@ impl Search<'_, '_> {
             }
 
             let mut first = cols[0] as usize;
+
             for &j in cols {
                 let j = j as usize;
+
                 if root[j] > root[first] {
                     first = j;
                 }
@@ -361,9 +366,11 @@ impl Search<'_, '_> {
                 hi[j] = hi[j].min(v);
             }
         }
+
         if self.integers.iter().any(|&j| free[j] && lo[j] != hi[j]) {
             return None;
         }
+
         solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()
     }
 
@@ -380,8 +387,10 @@ impl Search<'_, '_> {
         let sign = p.sense().sign();
 
         let (mut priced, mut fees) = (0, 0.);
+
         for &j in self.integers {
             let cost = sign * p.objective()[j];
+
             if cost < 0. {
                 return None;
             }
@@ -396,9 +405,11 @@ impl Search<'_, '_> {
             // Prefer a local exchange when the relaxed saving is
             // smaller than one average activation fee.
             let saving = sign * (point.objective - certificate::linear_objective(p, root));
+
             if saving < fees / priced as f64 {
                 return None;
             }
+
             self.fix_free_choices(solver, root)?;
         }
 
