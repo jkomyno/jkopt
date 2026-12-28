@@ -933,7 +933,15 @@ pub(in crate::pdlp) fn solve(
             }
             let result = kkt::evaluate(p, &point.x, &point.y, &mut products);
 
-            if result.worst() <= settings.tolerance && !settings.expired(start) {
+            // On small disks the absolute term in the gap denominator
+            // can hide a loose solve. Also require the gap in unit-radius
+            // coordinates, multiplying by (1 + costs) / (unit + costs).
+            let costs = result.primal_objective.abs() + result.dual_objective.abs();
+            let gap = result.gap + result.gap * (1. - sys.unit).max(0.) / (sys.unit + costs);
+            if result.worst() <= settings.tolerance
+                && gap <= settings.tolerance
+                && !settings.expired(start)
+            {
                 return Some((point, result));
             }
 
@@ -1130,17 +1138,49 @@ mod tests {
         }
     }
 
+    fn disk_with_radius(linked: bool, radius: f64) -> Problem {
+        let mut p = disk(linked);
+        let mut lower = p.row_bounds().lower().to_vec();
+        let mut upper = p.row_bounds().upper().to_vec();
+        lower[3] = radius;
+        upper[3] = radius;
+        p.set_row_bounds(Bounds::new(lower, upper).unwrap())
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn small_disks_meet_the_gap_after_rescaling_to_unit_radius() {
+        let radius = 1. / 64.;
+        let p = disk_with_radius(true, radius);
+        let settings = Settings {
+            tolerance: 1e-8,
+            time_limit: Some(std::time::Duration::from_secs(30)),
+            ..Settings::default()
+        };
+
+        // A scheduled check must meet the same gap as a full Newton step.
+        for elapsed in [0, 11] {
+            let start = Instant::now() - std::time::Duration::from_secs(elapsed);
+            let (mut point, check) = solve(&p, &settings, start, &mut 0, &mut None).unwrap();
+            assert!(check.worst() <= settings.tolerance);
+            for x in &mut point.x {
+                *x /= radius;
+            }
+            let replay = kkt::evaluate(
+                &disk(true),
+                &point.x,
+                &point.y,
+                &mut kkt::Products::default(),
+            );
+            assert!(replay.gap <= settings.tolerance, "{}", replay.gap);
+        }
+    }
+
     #[test]
     fn extreme_disk_radii_replay_in_original_units_and_offsets_fall_back() {
         for radius in [1e-7, 1e7] {
-            let mut p = disk(false);
-            let mut lower = p.row_bounds().lower().to_vec();
-            let mut upper = p.row_bounds().upper().to_vec();
-            lower[3] = radius;
-            upper[3] = radius;
-            p.set_row_bounds(Bounds::new(lower, upper).unwrap())
-                .unwrap();
-
+            let p = disk_with_radius(false, radius);
             let settings = Settings {
                 tolerance: 1e-9,
                 ..Settings::default()
