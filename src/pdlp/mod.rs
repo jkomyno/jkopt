@@ -526,8 +526,7 @@ impl Point {
 /// Temporary vectors shared by repeated solves of the same matrix.
 #[derive(Default)]
 struct Workspace {
-    correction_x: Vec<f64>,
-    correction_y: Vec<f64>,
+    cone_prices: Vec<f64>,
     displacement: Point,
     products: Products,
 }
@@ -1616,22 +1615,12 @@ impl Pdhg {
         mut iterations: u64,
         #[cfg(feature = "hooks")] mut hook: Option<impl FnMut(u64, &[f64]) -> bool>,
     ) -> Solution {
-        let (rows, cols) = (problem.num_rows(), problem.num_vars());
-        // The candidate in original units, the engine's correction, and the
-        // products `A x` and `Aᵀ y` at the candidate.
+        // The engine writes corrections here. Each KKT check restores
+        // the point to original units in place.
         let mut candidate = Point::zero(problem);
         // Take ownership across awaits. A cancelled future leaves an empty
         // workspace, which the next solve can safely grow from scratch.
-        let Workspace {
-            mut correction_x,
-            mut correction_y,
-            mut displacement,
-            mut products,
-        } = core::mem::take(&mut self.workspace);
-        correction_x.clear();
-        correction_y.clear();
-        correction_x.resize(cols, 0.0);
-        correction_y.resize(rows, 0.0);
+        let mut workspace = core::mem::take(&mut self.workspace);
 
         let mut restarts = 0_u32;
         let mut epoch_iterations = 0_u64;
@@ -1689,13 +1678,8 @@ impl Pdhg {
         let lost = !self.boosts.iter().all(|boost| boost.applies(problem))
             && self.rebuild(problem, settings, Vec::new()).await.is_err();
 
-        let mut kkt = self.evaluate_candidate(
-            problem,
-            center,
-            (&correction_x, &correction_y),
-            &mut candidate,
-            &mut products,
-        );
+        let mut kkt =
+            self.evaluate_candidate(problem, center, &mut candidate, &mut workspace.products);
 
         // The reported gap divides by the sum of both objective magnitudes.
         // Once feasible, allow a short extension to meet the same tolerance
@@ -1718,7 +1702,7 @@ impl Pdhg {
                 break Status::NumericalError;
             }
 
-            if accepted(&candidate, &kkt, &products) {
+            if accepted(&candidate, &kkt, &workspace.products) {
                 let (p, d) = (kkt.primal_objective, kkt.dual_objective);
 
                 if !cfg!(feature = "direct")
@@ -1813,8 +1797,7 @@ impl Pdhg {
                     problem,
                     center,
                     &mut candidate,
-                    &mut products,
-                    (&mut displacement, &mut correction_x, &mut correction_y),
+                    &mut workspace,
                     refinement.as_mut(),
                 );
                 epoch_error = None;
@@ -1881,13 +1864,13 @@ impl Pdhg {
                         let Some(movement) = refinement
                             .as_mut()
                             .unwrap_or(&mut self.engine)
-                            .observed_step(steps, step == batch, &mut correction_x)
+                            .observed_step(steps, step == batch, &mut workspace.displacement.x)
                         else {
                             break 'solve Status::DeviceError;
                         };
-                        self.restore_primal(problem, center, &mut correction_x);
+                        self.restore_primal(problem, center, &mut workspace.displacement.x);
 
-                        if !observe(iterations + step, &correction_x) {
+                        if !observe(iterations + step, &workspace.displacement.x) {
                             iterations += step;
                             break 'solve Status::Interrupted;
                         }
@@ -1935,10 +1918,10 @@ impl Pdhg {
                 refinement
                     .as_ref()
                     .unwrap_or(&self.engine)
-                    .read_candidate(&mut correction_x, &mut correction_y);
-                self.restore_primal(problem, center, &mut correction_x);
+                    .read_candidate(&mut workspace.displacement.x, &mut workspace.displacement.y);
+                self.restore_primal(problem, center, &mut workspace.displacement.x);
 
-                if !observe(iterations, &correction_x) {
+                if !observe(iterations, &workspace.displacement.x) {
                     break Status::Interrupted;
                 }
             }
@@ -1957,36 +1940,32 @@ impl Pdhg {
                     refinement
                         .as_ref()
                         .unwrap_or(&self.engine)
-                        .read_candidate(&mut correction_x, &mut correction_y);
+                        .read_candidate(&mut candidate.x, &mut candidate.y);
                     kkt = self.evaluate_candidate(
                         problem,
                         center,
-                        (&correction_x, &correction_y),
                         &mut candidate,
-                        &mut products,
+                        &mut workspace.products,
                     );
                 }
 
                 continue;
             };
 
-            refinement
-                .as_ref()
-                .unwrap_or(&self.engine)
-                .read_candidate(&mut correction_x, &mut correction_y);
-            kkt = self.evaluate_candidate(
-                problem,
-                center,
-                (&correction_x, &correction_y),
-                &mut candidate,
-                &mut products,
-            );
-
             #[allow(clippy::cast_precision_loss)]
             let restart = !self.restarted
                 || error <= SUFFICIENT_DECAY * at_start
                 || (error <= NECESSARY_DECAY * at_start && error > previous)
                 || epoch_iterations as f64 >= ARTIFICIAL_RESTART * iterations as f64;
+
+            refinement
+                .as_ref()
+                .unwrap_or(&self.engine)
+                .read_candidate(&mut candidate.x, &mut candidate.y);
+            // The restart uses scaled movement. Measure before restoring the point.
+            let restart_drift =
+                restart.then(|| (scaling::norm(&candidate.x), scaling::norm(&candidate.y)));
+            kkt = self.evaluate_candidate(problem, center, &mut candidate, &mut workspace.products);
 
             // Sample signed steps independently of restarts. Also try
             // the longer drift on restart when a single step is noisy.
@@ -2000,7 +1979,7 @@ impl Pdhg {
                 && kkt.worst() > settings.tolerance
                 && !settings.expired(start)
             {
-                let step = &mut displacement;
+                let step = &mut workspace.displacement;
                 let expired = || settings.expired(start);
                 let probe = |step: &mut Point| {
                     certificate::from_step(
@@ -2050,7 +2029,7 @@ impl Pdhg {
                 }
             }
 
-            if restart {
+            if let Some((primal_drift, mut dual_drift)) = restart_drift {
                 if linear {
                     certificate = certificate::detect(problem, center, &candidate.x, &candidate.y);
 
@@ -2073,7 +2052,7 @@ impl Pdhg {
                         && let Some(point) = boost.attempt(
                             problem,
                             &candidate,
-                            &products,
+                            &workspace.products,
                             &self.scaling,
                             settings,
                             start,
@@ -2089,9 +2068,6 @@ impl Pdhg {
                         }
                     }
                 }
-
-                let (primal_drift, mut dual_drift) =
-                    (scaling::norm(&correction_x), scaling::norm(&correction_y));
 
                 if let Some(split) = &mut self.split {
                     // Balance x against (w, y) in the split metric: the
@@ -2134,7 +2110,7 @@ impl Pdhg {
                     && kkt.worst() > settings.tolerance
                     && iterations >= rebalanced.saturating_mul(2)
                     && (settings.time_limit.is_none() || since_rebalance.elapsed() >= self.setup)
-                    && let Some(boosts) = self.rebalance(problem, &candidate, &products)
+                    && let Some(boosts) = self.rebalance(problem, &candidate, &workspace.products)
                 {
                     rebalanced = iterations;
                     since_rebalance = Instant::now();
@@ -2161,14 +2137,8 @@ impl Pdhg {
             refinement
                 .as_ref()
                 .unwrap_or(&self.engine)
-                .read_candidate(&mut correction_x, &mut correction_y);
-            kkt = self.evaluate_candidate(
-                problem,
-                center,
-                (&correction_x, &correction_y),
-                &mut candidate,
-                &mut products,
-            );
+                .read_candidate(&mut candidate.x, &mut candidate.y);
+            kkt = self.evaluate_candidate(problem, center, &mut candidate, &mut workspace.products);
 
             if !kkt.worst().is_finite() {
                 status = Status::NumericalError;
@@ -2201,12 +2171,7 @@ impl Pdhg {
             kkt = measured;
         }
 
-        self.workspace = Workspace {
-            correction_x,
-            correction_y,
-            displacement,
-            products,
-        };
+        self.workspace = workspace;
 
         let sign = problem.sense().sign();
         let Point { x, mut y } = candidate;
@@ -2239,13 +2204,10 @@ impl Pdhg {
         &self,
         problem: &Problem,
         center: &Point,
-        (correction_x, correction_y): (&[f64], &[f64]),
         candidate: &mut Point,
         products: &mut Products,
     ) -> Kkt {
         let Point { x, y } = candidate;
-        x.copy_from_slice(correction_x);
-        y.copy_from_slice(correction_y);
 
         self.restore_primal(problem, center, x);
         self.scaling.to_original(&mut [], y);
@@ -2281,29 +2243,20 @@ impl Pdhg {
         problem: &Problem,
         center: &mut Point,
         candidate: &mut Point,
-        products: &mut Products,
-        (displacement, objective, dual_center): (&mut Point, &mut [f64], &mut [f64]),
+        workspace: &mut Workspace,
         refinement: Option<&mut Box<dyn Engine>>,
     ) {
+        let Workspace {
+            displacement,
+            cone_prices,
+            products,
+        } = workspace;
         // The new center owns the current point. Its old buffers and the
         // next displacement are free until the engine reads a fresh step.
         core::mem::swap(center, candidate);
         let Point { x, y } = center;
         let sign = problem.sense().sign();
         let (rows, vars) = (problem.row_bounds(), problem.var_bounds());
-
-        let reduced_cost = problem
-            .objective()
-            .iter()
-            .zip(&products.aty)
-            .enumerate()
-            .map(|(col, (c, aty))| {
-                if vars.lower()[col] == vars.upper()[col] {
-                    0.
-                } else {
-                    sign * c + products.qx.get(col).copied().unwrap_or(0.0) - aty
-                }
-            });
 
         fn shift<'a>(bounds: &'a [f64], by: &'a [f64]) -> impl Iterator<Item = f64> + 'a {
             bounds.iter().zip(by).map(|(bound, by)| bound - by)
@@ -2321,21 +2274,22 @@ impl Pdhg {
             out.extend(self.scaling.scaled_vars(shift(side, x)));
         }
 
-        // A restart discards the previous corrections. The next engine
-        // read will overwrite both buffers before they are used again.
-        for (c, cost) in objective.iter_mut().zip(reduced_cost) {
-            *c = cost;
+        // A new KKT check will replace both products. Keep Aᵀy
+        // available for the extra assignment check after the first step.
+        let objective = &mut products.qx;
+        objective.resize(x.len(), 0.0);
+
+        for (j, value) in objective.iter_mut().enumerate() {
+            *value = if vars.lower()[j] == vars.upper()[j] {
+                0.
+            } else {
+                sign * problem.objective()[j] + *value - products.aty[j]
+            };
         }
 
-        dual_center.copy_from_slice(y);
-
-        LorentzBoost::columns(&self.boosts, objective, true);
-        LorentzBoost::rows(&self.boosts, dual_center, true);
-
-        // The shifted bounds have consumed Ax. Its next use is after
-        // a fresh KKT evaluation, so store Ax + b in the same buffer.
-        let cone_shift = if problem.cones().is_empty() {
-            &mut [][..]
+        // Only a cone projection needs Ax and the dual center together.
+        let (dual_center, cone_shift) = if problem.cones().is_empty() {
+            (products.activity.as_mut_slice(), &mut [][..])
         } else {
             for block in problem.cones() {
                 for (value, b) in products.activity[block.rows()]
@@ -2347,8 +2301,12 @@ impl Pdhg {
             }
 
             LorentzBoost::rows(&self.boosts, &mut products.activity, false);
-            products.activity.as_mut_slice()
+            cone_prices.resize(y.len(), 0.);
+            (cone_prices.as_mut_slice(), products.activity.as_mut_slice())
         };
+        dual_center.copy_from_slice(y);
+        LorentzBoost::columns(&self.boosts, objective, true);
+        LorentzBoost::rows(&self.boosts, dual_center, true);
         self.scaling
             .scale_center(objective, dual_center, cone_shift);
 
@@ -2899,6 +2857,37 @@ mod tests {
             for (found, expected) in solution.x.iter().zip(x) {
                 assert!((found - expected).abs() < 1e-2, "{found} vs {expected}");
             }
+        }
+    }
+
+    fn split_qp() -> Problem {
+        let q = Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)])
+            .expect("symmetric positive definite");
+        problem().with_quadratic(q).unwrap()
+    }
+
+    #[test]
+    fn split_restarts_recompute_costs_and_prices_when_a_bound_changes_activity() {
+        let p = split_qp();
+        let settings = Settings {
+            tolerance: 1e-9,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new(&p, settings).unwrap();
+
+        // At x = 1.5 the second constraint x + 3y <= 6 is tight
+        // only for the first objective. Reuse the same workspace.
+        let tight = ([-6.5, -10.5], 1.5, -2.);
+        let slack = ([-3.5, -2.5], 0.5, 0.);
+
+        for (cost, y, price) in [tight, slack, tight] {
+            solver.set_objective(cost.to_vec()).unwrap();
+            let solution = solver.solve();
+            assert_eq!(solution.status, Status::Optimal);
+            assert!((solution.x[0] - 1.5).abs() <= 1e-7);
+            assert!((solution.x[1] - y).abs() <= 1e-7);
+            assert!(solution.y[0].abs() <= 1e-7);
+            assert!((solution.y[1] - price).abs() <= 1e-7);
         }
     }
 
