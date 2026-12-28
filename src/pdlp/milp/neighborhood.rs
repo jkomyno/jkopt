@@ -117,7 +117,31 @@ fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize
     (!groups.is_empty()).then_some(groups)
 }
 
+pub(super) struct QuotaPlan {
+    groups: Vec<(usize, Vec<usize>)>,
+    assignment: project::Assignment,
+}
+
+// Do the work that does not need a root solution once, and use the
+// strengthened relaxation later to guide the final exchanges.
+pub(super) fn prepare(
+    p: &Problem,
+    ids: &[usize],
+    room: u64,
+    stop: impl Fn() -> bool,
+) -> Option<QuotaPlan> {
+    // Verifying a plan takes nodes after separation. Keep the root pump
+    // when the remaining budget cannot cover one neighborhood search.
+    if room < u64::from(CALLS) || ids.iter().any(|&j| p.objective()[j] != 0.) || stop() {
+        return None;
+    }
+    let groups = quota_groups(p, ids)?;
+    let assignment = project::trial(p, ids, &groups, true, stop)?;
+    Some(QuotaPlan { groups, assignment })
+}
+
 pub(super) fn run(
+    plan: Option<QuotaPlan>,
     p: &Problem,
     integers: &[usize],
     root: &[f64],
@@ -161,7 +185,7 @@ pub(super) fn run(
 
     if mixed {
         let Some(point) = incumbent else {
-            return s.fix_switches(&mut base, root);
+            return s.fix_switches(&mut base, root, plan);
         };
         found = s.reweight(&mut base, root, point);
 
@@ -502,15 +526,26 @@ impl Search<'_, '_> {
 
     // Threshold rounding can switch every variable in a quota row
     // on or off. Rank each disjoint set and keep exactly its quota.
-    fn quotas(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
+    fn quotas(
+        &mut self,
+        solver: &mut Solver,
+        root: &[f64],
+        plan: Option<QuotaPlan>,
+    ) -> Option<Incumbent> {
         let p = self.p;
-        let mut groups = quota_groups(p, self.integers)?;
         let start = Instant::now();
 
         let limits = solver.settings.clone();
         let stop = || limits.expired(start);
 
-        if let Some(mut assignment) = project::trial(p, self.integers, &groups, stop) {
+        let (mut groups, assignment) = if let Some(plan) = plan {
+            (plan.groups, Some(plan.assignment))
+        } else {
+            let groups = quota_groups(p, self.integers)?;
+            let assignment = project::trial(p, self.integers, &groups, false, stop);
+            (groups, assignment)
+        };
+        if let Some(mut assignment) = assignment {
             let first = self.fixed_lp(solver, &assignment.point(), 0.5);
 
             if !self.spent
@@ -556,8 +591,13 @@ impl Search<'_, '_> {
 
     // A fractional switch can carry essential flow even when its value
     // is far below one half. Try the LP support before nearest rounding.
-    fn fix_switches(&mut self, solver: &mut Solver, root: &[f64]) -> Option<Incumbent> {
-        let point = self.quotas(solver, root);
+    fn fix_switches(
+        &mut self,
+        solver: &mut Solver,
+        root: &[f64],
+        plan: Option<QuotaPlan>,
+    ) -> Option<Incumbent> {
+        let point = self.quotas(solver, root, plan);
 
         if point.is_some() || self.spent {
             return point;
@@ -1004,6 +1044,7 @@ mod tests {
             let solve = |limit: usize| {
                 let mut calls = 0;
                 run(
+                    None,
                     &p,
                     &[0, 1],
                     &[0., 1., 2.],
@@ -1061,21 +1102,31 @@ mod tests {
             )
             .unwrap();
 
-            let mut calls = 0;
-            let point = run(
-                &p,
-                &[0, 1, 2, 3],
-                &[0.5; 9],
-                None,
-                &Settings::default(),
-                &mut |solver| {
-                    calls += 1;
-                    (calls == 1).then(|| solver.solve())
-                },
-            )
-            .unwrap();
-            assert_eq!(point.violation, 0.);
-            assert_eq!(point.objective, 2.);
+            let ids = [0, 1, 2, 3];
+            let root = [0.5; 9];
+            let room = u64::from(CALLS);
+            assert!(prepare(&p, &ids, room - 1, || false).is_none());
+            assert!(prepare(&p, &ids, room, || true).is_none());
+            assert!(prepare(&p, &ids[..3], room, || false).is_none());
+            let plan = prepare(&p, &ids, room, || false).unwrap();
+            for prepared in [None, Some(plan)] {
+                let mut calls = 0;
+                let point = run(
+                    prepared,
+                    &p,
+                    &ids,
+                    &root,
+                    None,
+                    &Settings::default(),
+                    &mut |solver| {
+                        calls += 1;
+                        (calls == 1).then(|| solver.solve())
+                    },
+                )
+                .unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, 2.);
+            }
         }
     }
 
@@ -1109,6 +1160,7 @@ mod tests {
         let ids = [0, 1, 2, 3];
         let mut calls = 0;
         let point = run(
+            None,
             &p,
             &ids,
             &[0.5; 6],
@@ -1123,7 +1175,7 @@ mod tests {
         assert_eq!(point.x, [0., 1., 1., 0., 1., 2.]);
         assert_eq!(point.violation, 0.);
         let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
-        assert!(project::trial(&p, &ids, &groups, || true).is_none());
+        assert!(project::trial(&p, &ids, &groups, false, || true).is_none());
     }
 
     #[test]
@@ -1138,6 +1190,7 @@ mod tests {
 
         let mut calls = 0;
         let point = run(
+            None,
             &p,
             &[0, 2],
             &[0.5, 0.25, 0.5],
@@ -1186,7 +1239,7 @@ mod tests {
         let settings = Settings::default();
         let root = [1., 0.1, 1., 0.1];
         let mut calls = 0;
-        let point = run(&p, &[1, 3], &root, None, &settings, &mut |s| {
+        let point = run(None, &p, &[1, 3], &root, None, &settings, &mut |s| {
             calls += 1;
             Some(s.solve())
         })
@@ -1194,16 +1247,24 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(point.x, [0., 1., 2., 1.]);
         assert_eq!(point.violation, 0.);
-        assert!(run(&p, &[1, 3], &root, None, &settings, &mut |_| None).is_none());
+        assert!(run(None, &p, &[1, 3], &root, None, &settings, &mut |_| None).is_none());
 
         let mut remaining = 2;
-        let better = run(&p, &[1, 3], &root, Some(&point), &settings, &mut |solver| {
-            if remaining == 0 {
-                return None;
-            }
-            remaining -= 1;
-            Some(solver.solve())
-        })
+        let better = run(
+            None,
+            &p,
+            &[1, 3],
+            &root,
+            Some(&point),
+            &settings,
+            &mut |solver| {
+                if remaining == 0 {
+                    return None;
+                }
+                remaining -= 1;
+                Some(solver.solve())
+            },
+        )
         .unwrap();
 
         assert_eq!(better.objective, 1.);
@@ -1373,6 +1434,7 @@ mod tests {
         .unwrap();
         let start = candidate(&p, vec![1., 5., 0.], &[0, 2], 0.).unwrap();
         let point = run(
+            None,
             &p,
             &[0, 2],
             &[0., 5.25, 1.],
@@ -1397,13 +1459,30 @@ mod tests {
         };
 
         let settings = Settings::default();
-        let point = run(&p, &all, &[0.5; 5], Some(&start), &settings, &mut solve).unwrap();
+        let point = run(
+            None,
+            &p,
+            &all,
+            &[0.5; 5],
+            Some(&start),
+            &settings,
+            &mut solve,
+        )
+        .unwrap();
 
         assert_eq!(point.objective, 3.);
         assert!(candidate(&p, point.x, &all, 0.).is_some());
         assert!(calls <= 2 * ROUNDS * DIVE_LPS);
 
-        let spent = run(&p, &all, &[0.5; 5], Some(&start), &settings, &mut |_| None);
+        let spent = run(
+            None,
+            &p,
+            &all,
+            &[0.5; 5],
+            Some(&start),
+            &settings,
+            &mut |_| None,
+        );
         assert!(spent.is_none());
     }
 
@@ -1415,7 +1494,7 @@ mod tests {
         let root = [1. / 3.; 3];
         let settings = Settings::default();
         let mut solve = |s: &mut Solver| Some(s.solve());
-        let point = run(&p, &[0, 1, 2], &root, None, &settings, &mut solve).unwrap();
+        let point = run(None, &p, &[0, 1, 2], &root, None, &settings, &mut solve).unwrap();
 
         assert_eq!(point.x, [0., 0., 1.]);
     }

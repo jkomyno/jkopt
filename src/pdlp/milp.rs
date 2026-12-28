@@ -1949,10 +1949,9 @@ fn search(
     }
 
     // Let structure-specific dives run first on bounded models.
-    let sparse_dive = !partition
-        && (integer_columns.len() >= 16
-            || (integer_columns.len() >= 8
-                && neighborhood::mixed_binary(original, integer_columns)));
+    let mixed = !partition && neighborhood::mixed_binary(original, integer_columns);
+    let sparse_dive =
+        !partition && (integer_columns.len() >= 16 || (integer_columns.len() >= 8 && mixed));
 
     if result.incumbent.is_none()
         && sparse_dive
@@ -2229,6 +2228,12 @@ fn search(
 
     let mut conflicts = learn.then(|| nogood::Conflicts::new(&lo, &hi, integer_columns));
     let rules = learn.then(|| cardinality::Rules::read(problem, integer_columns, &lo, &hi));
+    let neighborhoods = !nested
+        && !partition
+        && !implied_upper
+        && (16..=20_000).contains(&original.num_vars())
+        && original.num_rows() <= 4096;
+    let mut prepared = None;
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
@@ -2684,15 +2689,25 @@ fn search(
                         let stop = || {
                             settings.cancelled() || deadline.is_some_and(|t| Instant::now() >= t)
                         };
-                        let found = pump::trial(
-                            original,
-                            integer_columns,
-                            &lo,
-                            &hi,
-                            &lp.x,
-                            &mut limits,
-                            stop,
-                        );
+                        // Prefer the projected assignment when it can be checked
+                        // after separation. It never supplies a bound.
+                        if neighborhoods && mixed && original.constraints().nnz() <= 1_000_000 {
+                            let room = node_limit.saturating_sub(result.nodes).min(spendable);
+                            prepared = neighborhood::prepare(original, integer_columns, room, stop);
+                        }
+                        let found = if prepared.is_none() {
+                            pump::trial(
+                                original,
+                                integer_columns,
+                                &lo,
+                                &hi,
+                                &lp.x,
+                                &mut limits,
+                                stop,
+                            )
+                        } else {
+                            None
+                        };
                         result.iterations += spendable / 10 - limits.iterations;
 
                         if let Some((point, first)) = found
@@ -2817,16 +2832,11 @@ fn search(
                     at_root = false;
 
                     if root_hint.is_none()
-                        && !nested
-                        && !partition
-                        && !implied_upper
-                        && (16..=20_000).contains(&original.num_vars())
-                        && original.num_rows() <= 4096
+                        && neighborhoods
                         && split.is_some()
                         && !dominated(bound, best)
                         && ((!wide && binary(original, integer_columns))
-                            || (path.is_empty()
-                                && neighborhood::mixed_binary(original, integer_columns)))
+                            || (path.is_empty() && mixed))
                     {
                         root_hint = Some(lp.x.clone());
                     }
@@ -3013,6 +3023,7 @@ fn search(
                         limits.time_limit = deadline.map(|t| t.saturating_sub(start.elapsed()));
 
                         let mut found = neighborhood::run(
+                            prepared.take(),
                             original,
                             integer_columns,
                             root,

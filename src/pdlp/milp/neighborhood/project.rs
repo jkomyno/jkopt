@@ -450,6 +450,7 @@ pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     groups: &[(usize, Vec<usize>)],
+    priced_only: bool,
     stop: impl Fn() -> bool,
 ) -> Option<Assignment> {
     if groups.iter().any(|g| g.0 != 1)
@@ -477,6 +478,9 @@ pub(super) fn trial(
     let mut best = f64::INFINITY;
     let mut budget = 20_000_000usize;
     let prices = Pricing::read(p, groups, &columns, &rows, &stop);
+    if priced_only && prices.is_none() {
+        return None;
+    }
     let limits: Vec<_> = rows.iter().map(|r| r.hi).collect();
 
     'repair: for step in 0..20_000 {
