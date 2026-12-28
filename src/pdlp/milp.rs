@@ -1462,7 +1462,19 @@ fn search(
 
     let mut gate_cut = None;
     let mut routed = false;
-    let priced = if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
+    let priced = if original_search
+        && indicators.is_none()
+        && tension::circuit::solve(
+            problem,
+            integer_columns,
+            &settings,
+            start,
+            node_limit,
+            &mut result,
+        ) {
+        routed = true;
+        true
+    } else if let Some(model) = planning::Model::read(problem, integer_columns, expired) {
         model.strengthen(start, &settings, node_limit, &mut result, &report);
         true
     } else if !nested
@@ -1694,18 +1706,6 @@ fn search(
             bound = bound.max(lower);
         }
         result.incumbent = Some(point);
-    }
-
-    if original_search
-        && indicators.is_none()
-        && result.incumbent.is_none()
-        && let Some(point) =
-            tension::circuit::trial(problem, integer_columns, settings.tolerance, || {
-                fraction_expired(5)
-            })
-        && point.objective >= bound
-    {
-        result.set_incumbent(point, start);
     }
 
     if let Some((p, gates)) = indicators

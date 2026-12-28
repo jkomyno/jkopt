@@ -73,7 +73,7 @@ fn reject_inconsistent_periods_and_cancellation() {
     let ids = [7, 8, 9, 10];
     assert!(Graph::read(&p, &ids, &|| false).is_none());
     let (p, _) = model(3, 0);
-    assert!(trial(&p, &ids, 1e-8, || true).is_none());
+    assert!(Graph::read(&p, &ids, &|| true).is_none());
 }
 
 #[test]
@@ -83,7 +83,8 @@ fn a_signed_grid_candidate_passes_the_original_equations() {
         .map(|i| model(i, 0))
         .find(|(_, b)| b.is_finite() && *b > 0.)
         .unwrap();
-    let point = trial(&p, &ids, 0., || false).unwrap();
+    let graph = Graph::read(&p, &ids, &|| false).unwrap();
+    let point = trial(&graph, &p, &ids, 0., || false).unwrap();
     assert_eq!(point.violation, 0.);
     assert_eq!(point.objective, best);
 }

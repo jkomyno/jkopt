@@ -4,6 +4,7 @@
 //! duration e is (t[b] - t[a] - origin[e]) mod period.
 
 mod phases;
+mod proof;
 mod tree;
 
 use super::{Gate, Incumbent, Lift, Problem, candidate, minimize};
@@ -25,6 +26,7 @@ fn bits(mut word: u64) -> impl Iterator<Item = usize> {
     })
 }
 
+#[derive(Clone)]
 struct Edge {
     a: usize,
     b: usize,
@@ -294,14 +296,42 @@ impl Graph {
     }
 }
 
-pub(in crate::pdlp::milp) fn trial(
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    settings: &crate::Settings,
+    start: std::time::Instant,
+    nodes: u64,
+    result: &mut crate::pdlp::milp::MilpSolution,
+) -> bool {
+    let stop = || {
+        settings.cancelled()
+            || settings
+                .time_limit
+                .is_some_and(|t| start.elapsed() >= t / 5)
+    };
+    let Some(graph) = Graph::read(p, ids, &stop) else {
+        return false;
+    };
+    let Some(point) = trial(&graph, p, ids, settings.tolerance, stop) else {
+        return false;
+    };
+    result.set_incumbent(point, start);
+    result.best_bound = Some(p.offset());
+    proof::strengthen(&graph, p, result, nodes, settings.iteration_limit, &|| {
+        settings.expired(start)
+    });
+    true
+}
+
+fn trial(
+    graph: &Graph,
     p: &Problem,
     ids: &[usize],
     tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let graph = Graph::read(p, ids, &stop)?;
-    let seed = phases::search(&graph, &stop)?;
+    let seed = phases::search(graph, &stop)?;
     let mut best = graph.point(p, ids, &seed, tolerance);
     if !stop()
         && let Some(v) = graph.polish(&seed, &stop)
