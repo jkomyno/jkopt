@@ -31,7 +31,10 @@ def check_cone_score(row, *, mixed):
         )
         checks = {"feasible": feasible, "accepted": passed}
     else:
-        kkt = flag_value(row, "claimed") and on_time and within("primal", "cone", "dual", "gap")
+        claimed = flag_value(row, "claimed")
+        if claimed and row["status"] != "Optimal":
+            raise ValueError(f"inconsistent claimed status for {row['name']} round {row['round']}")
+        kkt = claimed and on_time and within("primal", "cone", "dual", "gap")
         passed = kkt and (not row["bound_error"] or within("bound_error"))
         checks = {"kkt_pass": kkt, "verified": passed}
     for field, decision in checks.items():

@@ -42,6 +42,7 @@ class Coverage(unittest.TestCase):
         folder = BENCH / "results/climb"
         read = mip.read
         for table, field in (
+            ("cone-final.tsv", "status"),
             ("cone-final.tsv", "seconds"),
             ("cone-final.tsv", "bound_error"),
             ("cone-final.tsv", "dual"),
