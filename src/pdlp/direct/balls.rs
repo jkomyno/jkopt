@@ -504,7 +504,9 @@ fn linearized(s: Axis, d: Axis, mu: f64) -> Axis {
     std::array::from_fn(|k| scale * (alpha * s[k] + d[k]))
 }
 
-const RIDGE: f64 = 1e-6;
+// Both linked KKT blocks need a shift. Keep the bias small enough
+// for the original row checks after undoing the balance scaling.
+const RIDGE: f64 = 1e-7;
 const LARGE_FACTOR: usize = 1 << 20;
 
 struct Newton {
