@@ -265,7 +265,7 @@ impl Links {
     }
 }
 
-fn setup(p: &Problem, buy: usize) -> Option<usize> {
+fn setup(p: &Problem, buy: usize, active: usize) -> Option<usize> {
     for r in 0..p.num_rows() {
         if p.constraints().row(r).0.len() != 2
             || p.row_bounds().upper()[r] != 0.
@@ -276,7 +276,9 @@ fn setup(p: &Problem, buy: usize) -> Option<usize> {
 
         let (flag, rate) = entries(p, r).find(|&(j, _)| j != buy)?;
 
-        if rate < 0. && p.var_bounds().upper()[flag] == 1. {
+        // A newly bought unit is also linked to its first age by an
+        // equality. That column already pays the holding cost.
+        if flag != active && rate < 0. && p.var_bounds().upper()[flag] == 1. {
             return Some(flag);
         }
     }
@@ -347,7 +349,7 @@ impl Ledger<'_> {
         let limit =
             count(self.p.var_bounds().upper()[buy].min(self.p.var_bounds().upper()[active[0]]))?;
 
-        let setup = setup(self.p, buy);
+        let setup = setup(self.p, buy, active[0]);
         let fixed = if let Some(j) = setup {
             self.price(j)?
         } else {

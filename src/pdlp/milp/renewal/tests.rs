@@ -176,6 +176,30 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
 }
 
 #[test]
+fn a_new_stock_of_one_is_distinct_from_its_setup_flag() {
+    let p = fixture(5, false);
+    let mut a = p.constraints().clone();
+    assert_eq!(a.row(0).0, &[0, 1]);
+    for v in a.row_mut(0).1 {
+        *v = -*v;
+    }
+    let mut upper = p.var_bounds().upper().to_vec();
+    upper[1] = 1.;
+    let q = Problem::minimize(
+        p.objective().to_vec(),
+        a,
+        p.row_bounds().clone(),
+        Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap(),
+    )
+    .unwrap();
+    let ids = (0..q.num_vars()).collect::<Vec<_>>();
+    let model = Model::read(&q, &ids).unwrap();
+    let group = &model.periods[0].classes[0];
+    assert_eq!(group.active[0], 1);
+    assert_eq!(group.setup, Some(5));
+}
+
+#[test]
 fn a_more_valuable_older_unit_prevents_age_dominance() {
     let p = fixture(3, true);
     let ids = (0..p.num_vars()).collect::<Vec<_>>();

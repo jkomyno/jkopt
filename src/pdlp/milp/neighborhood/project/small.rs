@@ -189,16 +189,17 @@ mod tests {
             cost[y] = if maximize { -1. } else { 1. };
             lo[t] = 1.;
             hi[t] = 1.;
-            lo[t + 2] = -1.;
-            hi[t + 2] = f64::INFINITY;
+            let sign = if k % 2 == 0 { 1. } else { -1. };
+            lo[t + 2] = if sign > 0. { -1. } else { f64::NEG_INFINITY };
+            hi[t + 2] = if sign > 0. { f64::INFINITY } else { 1. };
             a.extend([
                 (t, j, 1.),
                 (t, j + 1, 1.),
                 (t + 1, s, 1.),
                 (t + 1, j, -1.),
                 (t + 1, j + 1, -start - (k % 2) as f64),
-                (t + 2, y, 1.),
-                (t + 2, s, -1.),
+                (t + 2, y, sign),
+                (t + 2, s, -sign),
                 (r, j, 1.),
             ]);
 

@@ -151,16 +151,21 @@ fn project(
         if let ([a, b], [c, d]) = (cols, vs)
             && c.abs() == 1.
             && *c == -*d
-            && p.row_bounds().lower()[i].is_finite()
         {
-            let (y, start) = if *c > 0. { (*a, *b) } else { (*b, *a) };
-            let y = y as usize;
-
-            if p.sense().sign() * p.objective()[y] == 1.
-                && let Some(r) = forms[start as usize]
-                && r != SWITCH
-            {
-                rows[r].price = Some((y, rows[r].offset + p.row_bounds().lower()[i]));
+            // Recover delay >= start + offset in either row orientation.
+            for (sign, offset) in [
+                (*c, p.row_bounds().lower()[i]),
+                (-*c, -p.row_bounds().upper()[i]),
+            ] {
+                let (y, start) = if sign > 0. { (*a, *b) } else { (*b, *a) };
+                let y = y as usize;
+                if offset.is_finite()
+                    && p.sense().sign() * p.objective()[y] == 1.
+                    && let Some(r) = forms[start as usize]
+                    && r != SWITCH
+                {
+                    rows[r].price = Some((y, rows[r].offset + offset));
+                }
             }
         }
     }

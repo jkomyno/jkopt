@@ -102,14 +102,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         if rows.lower()[i] == 0.
             && rows.upper()[i] == 0.
             && let Ok(k) = cols.binary_search(&(total as u32))
-            && values[k] == 1.
+            && values[k].abs() == 1.
             && rewards.is_empty()
         {
             for (&j, &v) in cols.iter().zip(values) {
                 let j = j as usize;
 
                 if j != total {
-                    if v != -1. || vars.upper()[j] != 1. {
+                    if v != -values[k] || vars.upper()[j] != 1. {
                         return None;
                     }
                     rewards.push(j);
@@ -167,23 +167,27 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
         // With this gate off, the row upper bound minus the selected
         // coefficients must be nonnegative to collect the reward.
-        let i = columns.row(gate).0.iter().copied().find(|&i| {
-            let (cols, v) = a.row(i as usize);
-            rows.upper()[i as usize].is_finite()
-                && cols.iter().zip(v).all(|(&j, &b)| {
-                    if j as usize == gate {
-                        b < 0.
-                    } else {
-                        choices[j as usize]
-                    }
-                })
-        })? as usize;
-        slack.push(upper(rows.upper()[i])?);
+        let (i, factor, rhs) = columns.row(gate).0.iter().find_map(|&r| {
+            let i = r as usize;
+            let (cols, v) = a.row(i);
+            let k = cols.binary_search(&(gate as u32)).ok()?;
+            let (factor, rhs) = if v[k] < 0. {
+                (1., rows.upper()[i])
+            } else {
+                (-1., -rows.lower()[i])
+            };
+            (v[k] != 0.
+                && rhs.is_finite()
+                && cols
+                    .iter()
+                    .all(|&j| j as usize == gate || choices[j as usize]))
+            .then_some((i, factor, rhs))
+        })?;
+        slack.push(upper(rhs)?);
         let (cols, values) = a.row(i);
-
         for (&j, &v) in cols.iter().zip(values) {
             if j as usize != gate {
-                weights[j as usize][k] = upper(-v)?;
+                weights[j as usize][k] = upper(-factor * v)?;
             }
         }
     }
@@ -226,7 +230,7 @@ mod tests {
         let total = 6 + 2 * m;
         let n = total + 1;
 
-        let mut entries = vec![(0, total, 1.)];
+        let mut entries = vec![(0, total, -1.)];
 
         for j in 0..6 {
             entries.push((1 + j / 3, j, 1.));
@@ -239,19 +243,23 @@ mod tests {
             let gate = 6 + i;
             let reward = gate + m;
             let r = lo.len();
+            let side = if i % 2 == 0 { 1. } else { -1. };
             entries.extend([
-                (0, reward, -1.),
+                (0, reward, 1.),
                 (r, reward, 1.),
                 (r, gate, 8.),
-                (r + 1, gate, -8.),
+                (r + 1, gate, -8. * side),
             ]);
 
             for (j, &a) in row.iter().enumerate() {
-                entries.push((r + 1, j, -a));
+                entries.push((r + 1, j, -side * a));
             }
 
-            lo.extend([f64::NEG_INFINITY; 2]);
-            hi.extend([8., -target]);
+            lo.extend([
+                f64::NEG_INFINITY,
+                if side > 0. { f64::NEG_INFINITY } else { target },
+            ]);
+            hi.extend([8., if side > 0. { -target } else { f64::INFINITY }]);
         }
 
         let mut objective = vec![0.; n];

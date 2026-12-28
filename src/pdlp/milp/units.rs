@@ -34,6 +34,26 @@ fn shift(values: &[f64]) -> i32 {
     0
 }
 
+// Prefer nonnegative loads, then upper inequalities. For a homogeneous
+// equality, keep an isolated output on the positive side when possible.
+fn flip(a: &[f64], lo: f64, hi: f64) -> bool {
+    if a.is_empty() {
+        return false;
+    }
+    let positives = a.iter().filter(|&&v| v > 0.).count();
+    if positives == 0 || positives == a.len() {
+        return positives == 0;
+    }
+    if lo != hi {
+        return !hi.is_finite() && lo.is_finite();
+    }
+    if lo != 0. {
+        return lo < 0.;
+    }
+    let negatives = a.len() - positives;
+    positives > negatives || (positives == negatives && a[0] < 0.)
+}
+
 fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let rows = p.row_bounds();
     let mut changed = None;
@@ -43,7 +63,8 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         }
         let a = p.constraints().row(i).1;
         let s = shift(a);
-        if s == 0 {
+        let reverse = flip(a, rows.lower()[i], rows.upper()[i]);
+        if s == 0 && !reverse {
             continue;
         }
         let scale = 2f64.powi(s);
@@ -62,6 +83,12 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
                 rows.upper().to_vec(),
             )
         });
+        let scale = if reverse {
+            std::mem::swap(&mut lo[i], &mut hi[i]);
+            -scale
+        } else {
+            scale
+        };
         for v in matrix.row_mut(i).1 {
             *v *= scale;
         }
@@ -151,6 +178,19 @@ pub(super) fn merge(
 mod tests {
     use super::*;
     use crate::Csr;
+    #[test]
+    fn signs_are_consistent_and_idempotent() {
+        for (row, lo, hi) in [
+            ([-2., 3., 1.], -3., f64::INFINITY),
+            ([2., -3., 1.], 0., 0.),
+            ([2., 3., 1.], 2., f64::INFINITY),
+            ([-2., -3., 1.], -2., -2.),
+        ] {
+            let reversed = row.map(|v| -v);
+            assert_ne!(flip(&row, lo, hi), flip(&reversed, -hi, -lo));
+        }
+    }
+
     #[test]
     fn charge_unfinished_trials_and_keep_the_earliest_point() {
         use crate::Incumbent;
