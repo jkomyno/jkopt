@@ -78,25 +78,16 @@ builds on the [plate study](benchmarks/plates.md),
    the archive. The third discrepancy, `dws008-03_ub`, separates by
    2⁻⁵¹ after rounding. Keep replay, reference agreement and timing
    separate when extending the panel.
-3. **Expand [SOCP coverage](benchmarks/packing-and-plates.md#socp).**
+3. **Expand [SOCP coverage](#continuous-solvers).**
    The [sparse minimax study](benchmarks/minimax.md) reached 30/41
-   at 1e-6 and 0.5 seconds. The remaining cases include four `db`,
-   five `joint_FC` and two 180 grids. The earlier pair tied at 24/41.
-   At 0.4 seconds
-   `qssp90` improved from 0/5 to 5/5. Both 180 grids have independent
-   objective bounds. Peak RSS on `qssp180` fell from 353 to 324 MB.
-   [Fewer centering steps](benchmarks/peak-and-grid.md#grid-loads)
-   cut median `qssp180` time from 2.01 to 1.43 seconds. Both 180
-   grids still miss the short deadline. The [NQL profile](benchmarks/problems.md#cones)
-   points to numeric refactorization. Test symbolic reuse and non-plate
-   families. Preserve the rounded-coefficient
-   controls, the zero loads on the three smaller NQL grids and
-   the fixed-radius and weak-dependence tests.
-   [Reusing sparse factors](benchmarks/hillclimb.md#sparse-cone-factorization)
-   raised coverage to 31/41. `db-shear-wall` went from 0/5 to 5/5.
-   The NQL180 median fell from 4.095 to 2.664 s at a diagnostic limit
-   of 12 s. Both 180 grids still miss 0.5 s. The next cases are the
-   prism, the two yield-line models and the five `joint_FC` models.
+   at 1e-6 and 0.5 s. [Reusing sparse factors](benchmarks/hillclimb.md#sparse-cone-factorization)
+   added `db-shear-wall`. The next ten cases are a prism, two yield-line
+   plates, five `joint_FC` models and two 180 grids. Test factorization
+   time, peak memory and the point retained on timeout.
+   Both 180 grids have [independent objective bounds](benchmarks/plates.md).
+   Preserve the zero loads on the three smaller NQL grids. Include
+   [row scalings and radius changes](benchmarks/plates.md#replay) at
+   both short and long limits.
 4. **Choose the [algorithm and device](#algorithm-and-device-selection) on unseen inputs.**
    CPU matching won cold. With [changing costs](benchmarks/solver-progress.md#changing-assignment-batches),
    standalone Metal pulled ahead after six or seven solves at 708
@@ -379,62 +370,28 @@ bounds have no Lean optimality proof.
   models and sambal. Test assignment recovery on unseen inputs and
   investigate the remaining families without relaxing the original checks.
   [New assignments](benchmarks/hillclimb.md#new-assignments-and-exact-schedule-intervals)
-  passed 1,020/1,020 before and after the factor changes. All 16
-  schedule intervals replayed in the original and reordered forms.
-  [Large sparse cone systems](benchmarks/hillclimb.md#large-sparse-cone-systems)
-  now include five checked yield-line solves in five 12 s trials,
-  up from zero. [Fox](benchmarks/hillclimb.md#reducing-fill-on-the-fox-plate)
-  also rose from 0/5 to 5/5 at 12 s within the same storage cap.
-  The prism and both yield-line models still miss 0.5 s.
-  [Eliminating short definitions](benchmarks/hillclimb.md#eliminating-short-cone-definitions)
-  cut the prism median from 2.023 to 1.441 s and raised generated
-  coverage from 86/120 to 120/120. The full set of changes slowed
-  shear-wall from 307 to 322 ms. It still passed 5/5.
-  [Projected bounds](benchmarks/hillclimb.md#projecting-bounds-in-large-cone-systems)
-  let all five `joint_FC` cases pass at 15 s once. A second run
-  under load passed 3/5. All five still miss 0.5 s. Six generated
-  systems with known prices rose from 0/30 to 30/30 at 0.5 s.
-  [Interruptible fallback](benchmarks/hillclimb.md#deadlines-during-cone-fallback)
-  cut median overrun on `joint_FC_5` at 250 ms from 202 to 18 ms.
-  Reusing the center check reduced it from 17 to 5 ms in a second
-  comparison. All 40 short runs on this model timed out.
-  [Reusing factor storage](benchmarks/hillclimb.md#reusing-sparse-factor-storage)
-  cut the `joint_FC_5` median from 7.623 to 6.012 s and increased
-  peak memory by 1.06%. Pairing columns reduced it from 6.085 to
-  5.454 s in a second comparison. Allowing more time during rapid
-  convergence gained five passes at 7.5 s. All new half-second
-  prism and `joint_FC_5` trials still timed out.
-  [Five complete rounds](benchmarks/hillclimb.md#rechecking-41-cone-models-at-half-a-second)
-  verified 31/41 each time, up from 30. All five gains were on
-  `db-shear-wall`. The 150 common passes retained every residual.
-  Peak RSS across the panel rose from 495 to 668 MB.
-  [Equality prices at a feasible origin](benchmarks/hillclimb.md#equality-prices-at-a-feasible-origin)
-  raised generated passes from 10 to 20 of 30. All five `joint_FC`
-  models still timed out at half a second. Their median dual residual
-  fell from 0.260 to 0.0182. The two 180-size grids had some worse
-  residuals. All 30 longer calls on `joint_FC` kept their scores.
-  The [final comparison](benchmarks/hillclimb.md#final-half-second-cone-comparison)
-  retained 31/41 in every round. Returns more than 20 ms late
-  fell from 18 to zero. Peak RSS rose from 497 to 578 MB. Of
-  50 shared timeouts, 45 had a lower worst residual or gap and
-  one `qssp180` run got worse.
+  passed all 1,020 checks and all 16 schedule intervals replayed in both
+  orders. [Eliminating short definitions](benchmarks/hillclimb.md#eliminating-short-cone-definitions)
+  raised coverage on generated inputs from 86 to 120 of 120.
+
+  The [December 28 replay](benchmarks/regressions.md#second-full-replay)
+  still leaves ten problems open at 0.5 s. Preserve the 31 verified
+  solves per round and test both accuracy and peak memory.
   [Reusing buffers](benchmarks/regressions.md#separating-setup-from-solver-progress)
-  reduced peak RSS over five inputs at 32 steps from 403.3 to
-  382.9 MB. Full exports matched across nine revisions at both
-  precisions. [More equality pricing](benchmarks/regressions.md#spending-the-remaining-time-on-equality-prices)
-  lowered median dual error from 0.0182 to 0.0152 across 25 pairs at
-  half a second on the five `joint_FC` models. All still timed out.
-  Both builds verified all five at 15 seconds.
-  [Giving projected Newton steps time to finish](benchmarks/regressions.md#keeping-a-checked-point-on-large-projections)
-  reduced the worst error on both yield-line models in 18 of 22
-  short pairs. Four tied. All 44 calls timed out. The half-second
-  median gaps still exceed 85%. Both plates verified in under
-  four seconds at the longer limit.
-  [Earlier grid checks](benchmarks/regressions.md#checking-early-grid-steps)
-  lowered the largest error on `qssp180` from 0.11407 to 0.05971
-  at 0.4 s. Fewer centering steps cut its median verified time
-  from 1.455 to 1.361 s at 1e-6. Both 180 grids still time out
-  at half a second.
+  kept full point exports identical across nine revisions in both precisions.
+
+  | Unfinished family | Next check |
+  | --- | --- |
+  | Five `joint_FC` models | [Equality pricing](benchmarks/regressions.md#spending-the-remaining-time-on-equality-prices) lowered median dual error from 0.0182 to 0.0152. Repeat the 15 s checks under load. |
+  | Two yield-line plates | [Earlier Newton steps](benchmarks/regressions.md#keeping-a-checked-point-on-large-projections) improved 18 of 22 short pairs. Both plates verified in under 4 s with a longer limit. Reduce the short gaps above 85%. |
+  | Plane-strain prism | [Definition removal](benchmarks/hillclimb.md#eliminating-short-cone-definitions) cut its median from 2.023 to 1.441 s. Check factorization time and memory together. |
+  | `qssp180` and `nql180` | At 0.4 s, the [earlier checks](benchmarks/regressions.md#checking-early-grid-steps) cut the largest error on `qssp180` from 0.11407 to 0.05971. [Expanding the load](benchmarks/regressions.md#scaling-a-partial-load-inside-its-disks) reduced the half-second `nql180` gap from 22.26% to 21.56%. Both grids still timed out. |
+
+  [Checking both units](benchmarks/regressions.md#checking-linked-disk-loads-in-both-units)
+  raised coverage of the four linked transformations from two to four at
+  1e-8 and 35 s. [Three row scaling seeds](benchmarks/regressions.md#repeating-the-checks-on-new-row-scalings)
+  gave 87/87 passes, up from 81. Keep both residual checks when
+  testing a shorter budget.
 - [x] **Reduce LP factorization cost.** [Nested dissection](benchmarks/solver-replay.md#sparse-lps)
   took `dfl001` from 1.388 to 0.811 s and peak live solver heap from
   46.34 to 35.23 MB. All 91 Netlib cases and five permutations passed.
