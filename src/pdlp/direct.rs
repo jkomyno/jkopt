@@ -856,12 +856,14 @@ impl Direct {
         // The projection needs only the solved step. Update x separately
         // so that the dense relaxation reads and writes contiguous slices.
         let bounds = &mut self.split[dual.len()..];
+
         for ((split, &column), &step) in bounds.iter_mut().zip(&self.var_scale).zip(primal) {
             let activity = column * split.scale * step;
             split.project(
                 split.z + RELAXATION * (activity - split.z) + split.lambda / split.penalty,
             );
         }
+
         for (x, &step) in self.x.iter_mut().zip(primal) {
             *x += RELAXATION * (step - *x);
         }

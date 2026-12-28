@@ -155,6 +155,7 @@ impl<T: Real> SplitEngine<T> {
             let next = shrink * (w + beta * (self.reflected[col] - self.offset[col]));
             let q_next = shrink
                 * (qw + beta * (self.quadratic.row_dot(col, &self.reflected) - self.q_offset[col]));
+
             self.w[col] = weight * (two * next - w);
             self.qw[col] = weight * (two * q_next - qw);
 
@@ -754,6 +755,7 @@ mod tests {
             engine
                 .candidate_qw
                 .copy_from_slice(&[5., 4.].map(T::from_f64));
+
             for c in [[3., 6.], [-2., -1.], [3., 6.]] {
                 let problem = Centered {
                     objective: &c,

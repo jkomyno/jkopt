@@ -196,7 +196,9 @@ fn saddle(a: &Csr<f64>, h: impl Iterator<Item = (usize, usize, f64)>) -> Option<
     let mut ptr = Vec::with_capacity(size + 1);
     let mut cols = Vec::with_capacity(capacity);
     let mut values = Vec::with_capacity(capacity);
+
     ptr.push(0);
+
     for i in 0..size {
         let (block, row, offset) = if i < n {
             while let Some((_, j, v)) = h.next_if(|&(r, _, _)| r == i) {
@@ -208,11 +210,13 @@ fn saddle(a: &Csr<f64>, h: impl Iterator<Item = (usize, usize, f64)>) -> Option<
                     values.push(v);
                 }
             }
+
             (&transpose, i, n)
         } else {
             (a, i - n, 0)
         };
         let (js, vs) = block.row(row);
+
         for (&j, &v) in js.iter().zip(vs) {
             if v != 0. {
                 cols.push(u32::try_from(offset + j as usize).ok()?);
@@ -221,9 +225,11 @@ fn saddle(a: &Csr<f64>, h: impl Iterator<Item = (usize, usize, f64)>) -> Option<
         }
         ptr.push(u32::try_from(values.len()).ok()?);
     }
+
     if h.next().is_some() {
         return None;
     }
+
     Csr::from_raw_parts(size, size, ptr, cols, values).ok()
 }
 
@@ -326,16 +332,19 @@ mod tests {
                     }),
                 )
                 .unwrap();
+
                 // Raw CSR inputs can contain explicit zeros.
                 if let Some(row) = (0..m).find(|&i| !a.row(i).0.is_empty()) {
                     a.row_mut(row).1[0] = 0.;
                 }
+
                 let h = (0..n).flat_map(|i| {
                     (0..n).filter_map(move |j| {
                         let v = (i + j) % 7;
                         (v <= 2).then_some((i, j, v as f64 - 1.))
                     })
                 });
+
                 let rows = (0..m).flat_map(|i| {
                     let (js, vs) = a.row(i);
                     js.iter()
@@ -351,9 +360,11 @@ mod tests {
     #[test]
     fn an_invalid_hessian_cannot_extend_into_the_constraint_block() {
         let a = Csr::from_triplets(1, 2, [(0, 1, 1.)]).unwrap();
+
         for entry in [(0, 2, 1.), (2, 0, 1.), (1, 1, f64::INFINITY)] {
             assert!(saddle(&a, std::iter::once(entry)).is_none());
         }
+
         assert!(saddle(&a, [(1, 0, 1.), (0, 0, 1.)].into_iter()).is_none());
     }
 }
