@@ -9,9 +9,8 @@
 //! and exact feasibility in the original problem.
 
 mod lift;
-mod network;
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, differences::Network};
 use crate::Sense;
 
 const N: usize = 256;
@@ -190,10 +189,71 @@ impl Model {
     }
 }
 
+struct Search<'a> {
+    network: Network<'a, N>,
+    gates: &'a [Gate],
+    best: [i32; N],
+    cost: i64,
+}
+
+impl Search<'_> {
+    fn visit(&mut self, depth: usize) -> Option<()> {
+        if self.network.bound >= self.cost {
+            return Some(());
+        }
+        if depth >= N {
+            return None;
+        }
+        // Prefer short intervals. The next forbidden run splits an
+        // integer difference into disjoint lower and upper alternatives.
+        for g in self.gates {
+            let delta = self.network.x[g.b] - self.network.x[g.a];
+            if let Some((lo, hi)) = g.gap(delta) {
+                let mut children = [(g.a, g.b, lo), (g.b, g.a, -hi)];
+                if delta - lo > hi - delta {
+                    children.reverse();
+                }
+                let mark = self.network.save();
+                for (a, b, w) in children {
+                    if self.network.enforce(a, b, w, self.cost)? {
+                        self.visit(depth + 1)?;
+                    }
+                    self.network.restore(mark);
+                    if self.cost == self.network.bound {
+                        break;
+                    }
+                }
+                return Some(());
+            }
+        }
+        self.cost = self.network.bound;
+        self.best = self.network.x;
+        Some(())
+    }
+}
+
+fn minimize(model: &Lift, stop: &dyn Fn() -> bool) -> Option<(i64, [i32; N])> {
+    let n = model.gradient.len();
+    let mut network = Network::new(n, model.initial, 2 * model.intervals.len() + N, stop);
+    for &(a, b, l, h) in &model.intervals {
+        network.push(a, b, h, i64::MAX)?;
+        network.push(b, a, -l, i64::MAX)?;
+    }
+    network.initialize(&model.gradient, model.offset)?;
+    let mut search = Search {
+        network,
+        gates: &model.gates,
+        best: [0; N],
+        cost: i64::MAX,
+    };
+    search.visit(0)?;
+    (search.cost != i64::MAX).then_some((search.cost, search.best))
+}
+
 pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let model = Model::read(p, ids)?;
     let (lift, coordinates) = model.lift(p.num_vars(), &stop)?;
-    let (cost, phases) = network::minimize(&lift, &stop)?;
+    let (cost, phases) = minimize(&lift, &stop)?;
     let mut x = vec![0.; p.num_vars()];
     for (j, &(i, d)) in coordinates.iter().enumerate() {
         if i != usize::MAX {
