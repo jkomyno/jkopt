@@ -1,0 +1,200 @@
+use super::*;
+use crate::pdlp::milp::random_index;
+
+fn sample(seed: u64) -> Model {
+    let mut draw = random_index(seed);
+    let n = 3 + draw(3);
+    let period = 2 + draw(6) as i32;
+    let mut edges = Vec::new();
+    let phase: Vec<_> = (0..n).map(|_| draw(period as usize) as i32).collect();
+    for j in 0..n + draw(6) + 1 {
+        let a = if j < n { j } else { draw(n) };
+        let b = if j < n {
+            (j + 1) % n
+        } else {
+            (a + 1 + draw(n - 1)) % n
+        };
+        let width = draw(period as usize) as i32;
+        let origin = (phase[b] - phase[a] - draw(width as usize + 1) as i32).rem_euclid(period);
+        edges.push(Edge {
+            a,
+            b,
+            origin,
+            width,
+            price: draw(12) as i32,
+            column: j,
+        });
+    }
+    Model { n, period, edges }
+}
+
+fn enumerate(model: &Model, mut visit: impl FnMut(&Point, i64)) {
+    let mut time = [0; LIMIT];
+    let mut x = [0.; MAX];
+    'next: for mut value in 0..model.period.pow((model.n - 1) as u32) {
+        for t in &mut time[1..model.n] {
+            *t = value % model.period;
+            value /= model.period;
+        }
+        let mut cost = 0;
+        for (i, e) in model.edges.iter().enumerate() {
+            let d = (time[e.b] - time[e.a] - e.origin).rem_euclid(model.period);
+            if d > e.width {
+                continue 'next;
+            }
+            x[i] = f64::from(d);
+            cost += i64::from(e.price * d);
+        }
+        visit(&x, cost);
+    }
+}
+
+#[test]
+fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
+    let mut cuts = 0;
+    for seed in 1..=192 {
+        let model = sample(seed * 157);
+        let mut budget = Budget {
+            nodes: 100,
+            steps: 10000,
+            stop: &|| false,
+        };
+        let mut lower = 0;
+        let (rows, _) = closure::generate(&model, &mut budget, &mut lower).unwrap();
+        cuts += rows.len() - 2 * model.edges.len();
+        let mut feasible = false;
+        enumerate(&model, |x, cost| {
+            feasible = true;
+            for row in &rows {
+                assert!(row.activity(x) >= f64::from(row.rhs));
+            }
+            assert!(lower <= cost);
+        });
+        assert!(feasible);
+    }
+    assert!(cuts > 300);
+}
+
+fn free_chords(seed: u64) -> Model {
+    let mut model = sample(163 * seed);
+    for e in &mut model.edges {
+        if (e.column + seed as usize).is_multiple_of(3) || e.column > model.n {
+            e.price = 0;
+        }
+    }
+    model
+}
+
+fn full() -> Budget<'static> {
+    Budget {
+        nodes: 10000,
+        steps: 100000,
+        stop: &|| false,
+    }
+}
+
+#[test]
+fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
+    let mut removed = 0;
+    let mut projected = 0;
+    let mut nontrivial = 0;
+    for seed in 1..=192 {
+        let model = free_chords(seed);
+        let mut budget = full();
+        let mut lower = 0;
+        let (rows, basis) = closure::generate(&model, &mut budget, &mut lower).unwrap();
+        let projection = project::reduce(&model, &rows, &basis, &budget).unwrap();
+        let small = &projection.model;
+        let splits = split::circuits(&model, &projection);
+        removed += model.edges.len() - small.edges.len();
+        projected += projection.rows.len() - 2 * small.edges.len();
+        assert_eq!(splits.len(), model.edges.len() + 1 - model.n);
+        enumerate(&model, |x, cost| {
+            let mut y = [0.; MAX];
+            for (i, &v) in projection.index.iter().enumerate() {
+                if let Some(j) = v {
+                    y[j] = x[i];
+                }
+            }
+            let compressed: i64 = small
+                .edges
+                .iter()
+                .enumerate()
+                .map(|(i, e)| i64::from(e.price) * y[i] as i64)
+                .sum();
+            assert_eq!(cost, compressed);
+            for row in &projection.rows {
+                let slack = row.activity(&y) as i64 - i64::from(row.rhs);
+                let stride = i64::from(row.stride(small));
+                nontrivial += usize::from(stride > 1);
+                assert!(slack >= 0);
+                assert_eq!(slack % stride, 0);
+            }
+            for c in &splits {
+                let gap = (c.row.rhs - c.row.activity(&y) as i32).rem_euclid(model.period);
+                assert!(gap <= c.lag);
+            }
+            assert!(split::choose(&splits, model.period, &y).is_none());
+        });
+    }
+    assert!(removed > 250 && projected > 100 && nontrivial > 100);
+}
+
+#[test]
+fn projected_branching_proves_only_attainable_lower_bounds() {
+    let mut proven = 0;
+    let mut nodes = 0;
+    // Leave out walk cuts here so even small cases need branching.
+    for seed in 1..=384 {
+        let model = free_chords(seed);
+        let basis = Basis::new(&model);
+        let rows = model.bounds();
+        let mut best = i64::MAX;
+        enumerate(&model, |_, cost| best = best.min(cost));
+        assert_ne!(best, i64::MAX);
+        for target in [best, best + 1] {
+            let mut budget = full();
+            let mut lower = 0;
+            let result = search::prove(&model, &rows, &basis, target, &mut budget, &mut lower);
+            nodes += full().nodes - budget.nodes;
+            assert!(lower <= best, "seed {seed}, target {target}, lower {lower}");
+            if result.is_some() {
+                assert_eq!(lower, target);
+                proven += 1;
+            }
+        }
+    }
+    assert!(proven > 200 && nodes > 1000, "{proven}, {nodes}");
+}
+
+#[test]
+fn no_cutoff_on_incomplete_or_unverified_branches() {
+    let model = (1..=384)
+        .map(free_chords)
+        .find(|m| {
+            let mut best = i64::MAX;
+            enumerate(m, |_, cost| best = best.min(cost));
+            best > 1
+        })
+        .unwrap();
+    let basis = Basis::new(&model);
+    let rows = model.bounds();
+    for mut budget in [
+        Budget { nodes: 1, ..full() },
+        Budget { steps: 0, ..full() },
+        Budget {
+            stop: &|| true,
+            ..full()
+        },
+    ] {
+        let mut lower = 0;
+        assert!(search::prove(&model, &rows, &basis, 1, &mut budget, &mut lower).is_none());
+        assert_eq!(lower, 0);
+    }
+    // A bogus high floating-point price cannot justify a cutoff.
+    let mut basis = basis;
+    basis.price.fill(1e8);
+    assert_eq!(basis.certify(&model, &rows), 0);
+    let ray = [0.; MAX];
+    assert!(!basis.contradicts(&model, &rows, &ray, &rows[0]));
+}

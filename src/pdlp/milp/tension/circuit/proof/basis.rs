@@ -5,7 +5,11 @@
 
 use super::{Budget, MAX, Model, Point, Row};
 
+const SCALE: i128 = 1 << 20;
+
 pub(super) struct Basis {
+    pub(super) z: f64,
+    stride: [u8; MAX],
     pub(super) x: Point,
     pub(super) price: Point,
     pub(super) tight: [usize; MAX],
@@ -24,6 +28,8 @@ impl Basis {
             price[i] = f64::from(e.price);
         }
         Self {
+            z: 0.,
+            stride: [1; MAX],
             x: [0.; MAX],
             price,
             tight: std::array::from_fn(|i| 2 * i),
@@ -32,34 +38,82 @@ impl Basis {
         }
     }
 
+    pub(super) fn restore(&mut self, other: &Self) {
+        self.z = other.z;
+        self.stride = other.stride;
+        self.x = other.x;
+        self.price = other.price;
+        self.tight = other.tight;
+        self.inverse.clone_from(&other.inverse);
+    }
+
     // Round the multipliers, then pay every residual at its worst box
     // endpoint. Only integer arithmetic determines the resulting bound.
-    pub(super) fn certify(&self, model: &Model, rows: &[Row]) -> i64 {
-        const SCALE: i128 = 1 << 20;
+    // With a proposed infeasibility ray, use objective zero and give
+    // the violated row multiplier one. A positive result contradicts
+    // feasibility. Fixed rows are equalities and allow signed prices.
+    fn bound(&self, model: &Model, rows: &[Row], ray: Option<(&Point, &Row)>) -> i128 {
         let mut cost = [0_i128; MAX];
-        for (i, e) in model.edges.iter().enumerate() {
-            cost[i] = SCALE * i128::from(e.price);
+        if ray.is_none() {
+            for (i, e) in model.edges.iter().enumerate() {
+                cost[i] = SCALE * i128::from(e.price);
+            }
         }
         let mut bound = 0_i128;
-        for i in 0..model.edges.len() {
-            let y = (self.price[i] * (SCALE as f64)).round() as i64;
-            if y <= 0 {
-                continue;
-            }
-            let r = &rows[self.tight[i]];
-            bound += i128::from(y) * i128::from(r.rhs);
+        let mut add = |r: &Row, y: i128| {
+            bound += y * i128::from(r.rhs);
             for t in r.entries() {
-                cost[t.col as usize] -= i128::from(y) * i128::from(t.coeff);
+                cost[t.col as usize] -= y * i128::from(t.coeff);
+            }
+        };
+        if let Some((_, r)) = ray {
+            add(r, SCALE);
+        }
+        for i in 0..model.edges.len() {
+            let price = ray.map_or(self.price[i], |(a, _)| -a[i]);
+            let y = (price * SCALE as f64).round() as i64;
+            if y > 0 || (y < 0 && self.stride[i] == 0) {
+                add(&rows[self.tight[i]], i128::from(y));
             }
         }
         for (&c, e) in cost.iter().zip(&model.edges) {
             bound += c.min(0) * i128::from(e.width);
         }
-        // Every admissible integral schedule has integral scaled cost.
-        ((bound.max(0) + SCALE - 1) / SCALE) as i64
+        bound
     }
 
-    fn direction(&self, r: &Row) -> Point {
+    pub(super) fn certify(&self, model: &Model, rows: &[Row]) -> i64 {
+        // Every admissible integral schedule has integral scaled cost.
+        let bound = self.bound(model, rows, None);
+        ((bound.max(0) + SCALE - 1) / SCALE).min(i128::from(i64::MAX)) as i64
+    }
+
+    pub(super) fn contradicts(&self, model: &Model, rows: &[Row], a: &Point, r: &Row) -> bool {
+        self.bound(model, rows, Some((a, r))) > 0
+    }
+
+    // If even one step of slack rules out all costs strictly better
+    // than target, keep this row tight throughout the subtree. Test
+    // the exact same rounded multiplier as in the certificate.
+    pub(super) fn fix(&mut self, model: &Model, rows: &[Row], target: i64) {
+        let gap = target as f64 - self.z;
+        let mut threshold = None;
+        for i in 0..model.edges.len() {
+            let g = self.stride[i];
+            if g == 0 || self.price[i] * f64::from(g) <= gap {
+                continue;
+            }
+            let need = *threshold.get_or_insert_with(|| {
+                i128::from(target - 1) * SCALE - self.bound(model, rows, None)
+            });
+            let y = (self.price[i] * SCALE as f64).round() as i64;
+            if y > 0 && i128::from(y) * i128::from(g) > need {
+                self.stride[i] = 0;
+            }
+        }
+    }
+
+    pub(super) fn direction(&self, r: &Row) -> Point {
         let mut a = [0.; MAX];
         for t in r.entries() {
             let i = t.col as usize * self.pitch;
@@ -73,17 +127,17 @@ impl Basis {
 
     // Two-pass ratio test. Prefer a larger pivot among the steps
     // compatible with dual feasibility up to numerical tolerances.
-    fn leaving(&self, a: &[f64]) -> Option<usize> {
+    pub(super) fn leaving(&self, a: &[f64]) -> Option<usize> {
         let mut ratio = f64::INFINITY;
-        for (&w, &q) in self.price.iter().zip(a) {
-            if q > 1e-6 {
+        for ((&w, &s), &q) in self.price.iter().zip(&self.stride).zip(a) {
+            if q > 1e-6 && s != 0 {
                 ratio = ratio.min((w.max(0.) + 1e-7) / q);
             }
         }
         let mut best = None;
         let mut largest = 1e-6;
         for (j, &q) in a.iter().enumerate() {
-            if q > largest && self.price[j] <= ratio * q {
+            if q > largest && self.stride[j] != 0 && self.price[j] <= ratio * q {
                 best = Some(j);
                 largest = q;
             }
@@ -91,11 +145,13 @@ impl Basis {
         best
     }
 
-    fn replace(&mut self, mut a: Point, delta: f64, row: usize, k: usize) {
+    pub(super) fn replace(&mut self, mut a: Point, delta: f64, row: usize, stride: u8, k: usize) {
         let cost = self.price[k];
         let scale = 1. / a[k];
         let dx = delta * scale;
+        self.z += cost * dx;
         self.tight[k] = row;
+        self.stride[k] = stride;
         for v in &mut a[..self.pitch] {
             *v *= -scale;
         }
@@ -150,7 +206,7 @@ impl Basis {
             budget.pivot()?;
             let a = self.direction(&rows[j]);
             let k = self.leaving(&a[..n])?;
-            self.replace(a, most / rows[j].norm, j, k);
+            self.replace(a, most / rows[j].norm, j, rows[j].stride, k);
         }
         None
     }

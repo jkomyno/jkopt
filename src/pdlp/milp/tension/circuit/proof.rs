@@ -4,6 +4,10 @@
 
 mod basis;
 mod closure;
+mod project;
+mod search;
+mod split;
+use crate::pdlp::milp::integral::gcd;
 
 use super::{Edge, Graph, LIMIT, Problem};
 use crate::pdlp::milp::MilpSolution;
@@ -23,6 +27,7 @@ struct Term {
 struct Row {
     terms: [Term; TERMS],
     len: u8,
+    stride: u8,
     rhs: i32,
     norm: f64,
 }
@@ -32,6 +37,7 @@ impl Row {
         Self {
             terms: [Term::default(); TERMS],
             len: 0,
+            stride: 1,
             rhs,
             norm: 0.,
         }
@@ -62,6 +68,29 @@ impl Row {
                 .sqrt();
         Some(self)
     }
+    // A duration equals a difference of phases minus its origin
+    // modulo P. Collect the coefficient of each phase. A common
+    // divisor with the offset and period divides every possible slack.
+    fn stride(&self, model: &Model) -> u8 {
+        let mut net = [0_i64; LIMIT];
+        let mut offset = i64::from(self.rhs);
+        for term in self.entries() {
+            let e = &model.edges[term.col as usize];
+            let c = i64::from(term.coeff);
+            net[e.a] -= c;
+            net[e.b] += c;
+            offset += c * i64::from(e.origin);
+        }
+        let mut g = gcd(i64::from(model.period), offset.abs());
+        for v in &net[..model.n] {
+            if g == 1 {
+                break;
+            }
+            g = gcd(g, v.abs());
+        }
+        g as u8
+    }
+
     #[inline]
     fn activity(&self, x: &Point) -> f64 {
         self.entries()
@@ -222,7 +251,18 @@ pub(super) fn strengthen(
         stop,
     };
     let mut lower = 0;
-    closure::generate(&model, &mut budget, &mut lower);
+    if let Some((rows, basis)) = closure::generate(&model, &mut budget, &mut lower)
+        && let Some(point) = &result.incumbent
+    {
+        // The incumbent supplies only a proposed cutoff. The search
+        // has to exclude every lower integer cost independently.
+        let target = model
+            .edges
+            .iter()
+            .map(|e| i64::from(e.price) * point.x[e.column].round() as i64)
+            .sum();
+        search::prove(&model, &rows, &basis, target, &mut budget, &mut lower);
+    }
     result.nodes = nodes - budget.nodes;
     result.iterations = steps - budget.steps;
     if let Some(point) = &result.incumbent {
@@ -231,81 +271,4 @@ pub(super) fn strengthen(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::pdlp::milp::random_index;
-
-    fn sample(seed: u64) -> Model {
-        let mut draw = random_index(seed);
-        let n = 3 + draw(3);
-        let period = 2 + draw(6) as i32;
-        let mut edges = Vec::new();
-        let phase: Vec<_> = (0..n).map(|_| draw(period as usize) as i32).collect();
-        for j in 0..n + draw(6) + 1 {
-            let a = if j < n { j } else { draw(n) };
-            let b = if j < n {
-                (j + 1) % n
-            } else {
-                (a + 1 + draw(n - 1)) % n
-            };
-            let width = draw(period as usize) as i32;
-            let origin = (phase[b] - phase[a] - draw(width as usize + 1) as i32).rem_euclid(period);
-            edges.push(Edge {
-                a,
-                b,
-                origin,
-                width,
-                price: draw(12) as i32,
-                column: j,
-            });
-        }
-        Model { n, period, edges }
-    }
-
-    fn enumerate(model: &Model, mut visit: impl FnMut(&Point, i64)) {
-        let mut time = [0; LIMIT];
-        let mut x = [0.; MAX];
-        'next: for mut value in 0..model.period.pow((model.n - 1) as u32) {
-            for t in &mut time[1..model.n] {
-                *t = value % model.period;
-                value /= model.period;
-            }
-            let mut cost = 0;
-            for (i, e) in model.edges.iter().enumerate() {
-                let d = (time[e.b] - time[e.a] - e.origin).rem_euclid(model.period);
-                if d > e.width {
-                    continue 'next;
-                }
-                x[i] = f64::from(d);
-                cost += i64::from(e.price * d);
-            }
-            visit(&x, cost);
-        }
-    }
-
-    #[test]
-    fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
-        let mut cuts = 0;
-        for seed in 1..=192 {
-            let model = sample(seed * 157);
-            let mut budget = Budget {
-                nodes: 100,
-                steps: 10000,
-                stop: &|| false,
-            };
-            let mut lower = 0;
-            let (rows, _) = closure::generate(&model, &mut budget, &mut lower).unwrap();
-            cuts += rows.len() - 2 * model.edges.len();
-            let mut feasible = false;
-            enumerate(&model, |x, cost| {
-                feasible = true;
-                for row in &rows {
-                    assert!(row.activity(x) >= f64::from(row.rhs));
-                }
-                assert!(lower <= cost);
-            });
-            assert!(feasible);
-        }
-        assert!(cuts > 300);
-    }
-}
+mod tests;
