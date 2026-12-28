@@ -97,6 +97,26 @@ and shuffled with seed 475831. In 90 pairs, ten costs improved and
 The gap fell in 20 and grew in ten, all on reversed `mas76`.
 Time fell 0.32% at the median. These are development cases.
 
+### Rechecking both orders and the shuffle
+
+The [new comparison](results/repair/packing-orders.tsv) pairs
+`1c9a633` with `5687162` at the same two node limits on `mas74`
+and `mas76`. Both builds returned the same cost in **all 60 pairs**.
+At 29,184 nodes on shuffled `mas74`, the bound rose from 10,851.319
+to 10,851.356 in all five pairs. The other 55 bounds and gaps tied.
+The largest point violation was 1.48e-10 or less.
+
+On reversed `mas76`, `1c9a633` already returned 39,329.45 and
+39,242.25. The small losses above are relative to the intermediate
+build `3e0bdc7`. Both the half and full caps took less time on
+`5687162` in every pair, with median paired changes of −5.53%
+and −5.49% respectively.
+
+Repeat the [fixed limit comparison](#repeating-a-fixed-cap)
+with `--names mas74 mas76` at the full cap and with `--half`.
+Run each once in the original order, once with `--order reverse`
+and once with `--order 475831`. Each command runs five rounds.
+
 ## Ordered assignments
 
 For an assignment with an order variable for each job, selecting a
