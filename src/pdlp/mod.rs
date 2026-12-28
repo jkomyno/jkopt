@@ -989,6 +989,12 @@ impl Solver {
     /// measured in original units. The reported counts include later work.
     /// The extra assignment checks still apply before reporting optimality.
     ///
+    /// At a limit, double-precision CPU PDHG for split QPs can also check
+    /// the last restart's prices at the final primal point. It reports those
+    /// prices only if they lower the dual residual without increasing the
+    /// normwise dual error or the gap. This final check counts toward solve
+    /// time and leaves the status unchanged.
+    ///
     /// PDHG resumes from the last checked point and the adapted primal weight,
     /// even if an earlier point had the best residual. Use [`Self::warm_start`]
     /// to resume from that earlier point. Data updates keep the warm start.
@@ -1686,6 +1692,7 @@ impl Pdhg {
         // relative to the larger objective alone. Keep the verified fallback.
         let mut fallback = None;
         let mut best: Option<(Point, Kkt)> = None;
+        let mut center_dual = f64::INFINITY;
         let mut stop = settings.iteration_limit;
         let mut tried_repair = false;
         #[cfg_attr(not(feature = "hooks"), allow(unused_labels))]
@@ -1765,6 +1772,7 @@ impl Pdhg {
 
             if epoch_iterations == 0 {
                 // Start an epoch at the candidate just evaluated.
+                center_dual = kkt.dual;
                 // A cone projection subtracts the dual center after computing
                 // a full norm. In f32 that subtraction loses corrections at
                 // the scale of one ulp of the center. Finish the tight tail
@@ -2154,16 +2162,37 @@ impl Pdhg {
             status
         };
 
+        let limited = matches!(status, Status::IterationLimit | Status::TimeLimit);
+
         if matches!(status, Status::NumericalError | Status::DeviceError) {
             center.clear();
             self.weight = PrimalWeight::INITIAL;
             self.restarted = false;
         } else {
             center.x.copy_from_slice(&candidate.x);
-            center.y.copy_from_slice(&candidate.y);
+            // A split step may improve x while the prices oscillate.
+            // Compare the restart prices at the same final x. Swapping
+            // keeps the latest iterate in the session for the next solve.
+            let check_prices = limited
+                && self.split.is_some()
+                && settings.precision == Precision::F64
+                && center_dual < kkt.dual
+                && !settings.cancelled();
+            if check_prices
+                && let priced =
+                    kkt::evaluate(problem, &candidate.x, &center.y, &mut workspace.products)
+                && priced.dual < kkt.dual
+                && priced.global_dual <= kkt.global_dual
+                && priced.gap <= kkt.gap
+            {
+                core::mem::swap(&mut center.y, &mut candidate.y);
+                kkt = priced;
+            } else {
+                center.y.copy_from_slice(&candidate.y);
+            }
         }
 
-        if matches!(status, Status::IterationLimit | Status::TimeLimit)
+        if limited
             && let Some((saved, measured)) = best
             && measured.worst() < kkt.worst()
         {
@@ -2889,6 +2918,35 @@ mod tests {
             assert!(solution.y[0].abs() <= 1e-7);
             assert!((solution.y[1] - price).abs() <= 1e-7);
         }
+    }
+
+    #[test]
+    fn split_limits_check_earlier_prices_at_the_last_primal_point() {
+        let mut p = split_qp();
+        p.set_objective(vec![-1., -5.]).unwrap();
+        let settings = Settings {
+            iteration_limit: 13,
+            check_every: 1,
+            tolerance: 1e-12,
+            ..Settings::default()
+        };
+        let mut solver = Solver::new(&p, settings).unwrap();
+        let result = solver.solve();
+        assert_eq!(result.status, Status::IterationLimit);
+        assert_eq!(result.iterations, 13);
+        assert_eq!(result.x, solver.center.x);
+
+        let mut products = Products::default();
+        let last = kkt::evaluate(&p, &result.x, &solver.center.y, &mut products);
+        let priced = kkt::evaluate(&p, &result.x, &result.y, &mut products);
+        assert_eq!(result.objective, last.primal_objective);
+        assert_eq!(result.residuals.primal, last.primal);
+        assert_eq!(result.dual_objective, priced.dual_objective);
+        assert_eq!(result.residuals.dual, priced.dual);
+        assert_eq!(result.residuals.gap, priced.gap);
+        assert!(priced.dual < last.dual);
+        assert!(priced.global_dual <= last.global_dual);
+        assert!(priced.gap < last.gap);
     }
 
     #[test]
