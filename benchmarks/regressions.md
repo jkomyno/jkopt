@@ -2309,3 +2309,22 @@ mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
   "$before" "$after" benchmarks/results/climb/mip-cumulative.tsv \
   --names tr12-30 --node-limit 1005 --seconds 3 --rounds 5
 ```
+
+### Refining the last interval on `misc07`
+
+The first sample left a wide interval on `misc07`. At 80% of the
+node limit the new bound of 2,055 was still below the earlier full
+bound of 2,059.14. We added [three intermediate limits](results/repair/misc07-checkpoints.tsv)
+with the same builds, order, time ceiling and five alternating pairs.
+The cost was 2,810 throughout.
+
+| Fraction | Nodes | Earlier time | Later time | Earlier bound | Later bound |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 85% | 4,514 | 0.6365 s | 0.6485 s | 2,032.50 | 2,070 |
+| 90% | 4,779 | 0.6691 s | 0.6829 s | 2,041.15 | 2,080 |
+| 95% | 5,045 | 0.7009 s | 0.7146 s | 2,050.83 | 2,080 |
+
+All 15 later calls beat the earlier full bound in less than the
+earlier full time. At each equal limit the later median was still
+12 to 14 ms slower. To repeat these measurements use `--names misc07`
+and the listed node counts in the preceding command.
