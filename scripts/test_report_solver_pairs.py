@@ -6,6 +6,15 @@ from report_solver_pairs import (
     BENCH, ROUNDS, equal_nodes, fixed_nodes, main, mip, node_counts, pairs, panels,
 )
 
+REPLAYS = (
+    "repair/first",
+    "repair/second",
+    "repair/third",
+    "repair/fourth",
+    "repair/fifth",
+    "repair/sixth",
+)
+
 
 class Coverage(unittest.TestCase):
     def setUp(self):
@@ -101,10 +110,25 @@ class Coverage(unittest.TestCase):
     def test_node_loss_can_fail_a_recount_even_when_no_strict_pass_was_lost(self):
         base = BENCH / "results"
         source = str(base / "climb/mip-cumulative.tsv")
-        for folder, expected in (("repair/first", 1), ("repair/second", 0)):
+        for folder in REPLAYS:
+            expected = 1 if folder == "repair/first" else 0
             with self.subTest(folder=folder), patch("builtins.print"):
                 self.assertEqual(main([str(base / folder), "--node-source", source,
                                        "--fail-on-loss"]), expected)
+
+    def test_strict_passes_survive_each_saved_replay(self):
+        previous = set()
+        for folder in ("climb", *REPLAYS):
+            with self.subTest(folder=folder):
+                outcomes = {
+                    (family, name, trial): pair
+                    for family, rows in panels(BENCH / "results" / folder)
+                    for (name, trial), pair in rows.items()
+                }
+                before = {key for key, (passed, _) in outcomes.items() if passed}
+                after = {key for key, (_, passed) in outcomes.items() if passed}
+                self.assertEqual((previous | before) - after, set())
+                previous = after
 
     def test_historical_counts_exclude_extra_schedule_permutations(self):
         counts = Counter()
