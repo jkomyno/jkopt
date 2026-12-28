@@ -9,6 +9,7 @@
 
 mod frame;
 mod search;
+mod small;
 
 use super::{Incumbent, Problem, candidate};
 use crate::Sense;
@@ -150,7 +151,7 @@ impl Allocation {
             }
         }
         if demands.is_empty()
-            || demands.len() >= n
+            || (n > small::MAX_ITEMS && demands.len() >= n)
             || demands.len() > ROWS
             || demands.iter().any(|(_, s)| *s != 3)
         {
@@ -187,6 +188,15 @@ impl Allocation {
     }
 }
 
+fn balanced(model: &Allocation, p: &Problem, stop: &impl Fn() -> bool) -> Option<u128> {
+    let frame = frame::Frame::build(model, stop)?;
+    let cost = |r: &Demand| r.slack.map_or(f64::INFINITY, |j| p.objective()[j]);
+    let min = model.rows.iter().map(cost).fold(f64::INFINITY, f64::min);
+    let cheapest =
+        (0..model.rows.len()).filter(|&i| min.is_finite() && cost(&model.rows[i]) == min);
+    search::attempt(model, &frame, cheapest, stop)
+}
+
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
@@ -196,18 +206,25 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
     let model = Allocation::read(p, ids)?;
-    let frame = frame::Frame::build(&model, &stop)?;
-    let cost = |r: &Demand| r.slack.map_or(f64::INFINITY, |j| p.objective()[j]);
-    let min = model.rows.iter().map(cost).fold(f64::INFINITY, f64::min);
-    let cheapest =
-        (0..model.rows.len()).filter(|&i| min.is_finite() && cost(&model.rows[i]) == min);
-    let (mask, short) = search::attempt(&model, &frame, cheapest, &stop)?;
+    let mask = if model.n <= small::MAX_ITEMS {
+        small::minimize(&model, p, &stop)?
+    } else {
+        balanced(&model, p, &stop)?
+    };
     let mut x = vec![0.; p.num_vars()];
     for (i, &j) in model.items.iter().enumerate() {
         x[j] = ((mask >> i) & 1) as f64;
     }
-    if let Some(i) = short {
-        x[model.rows[i].slack?] = 1.;
+    for r in &model.rows {
+        if let Some(j) = r.slack {
+            let load: i32 = r.a[..model.n]
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| mask >> k & 1 != 0)
+                .map(|(_, &v)| v)
+                .sum();
+            x[j] = f64::from(r.rhs - load);
+        }
     }
     candidate(p, x, ids, 0.)
 }

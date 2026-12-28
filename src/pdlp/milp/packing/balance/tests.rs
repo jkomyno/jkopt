@@ -112,6 +112,24 @@ fn signed_balances_match_all_binary_assignments() {
     for seed in 1..=384 {
         for mirror in [false, true] {
             let (p, ids, best) = sample(7919 * seed, mirror);
+            let model = Allocation::read(&p, &ids).unwrap();
+            let mask = balanced(&model, &p, &|| false).unwrap();
+            let mut shortfall = 0.;
+            for r in &model.rows {
+                let delivered: i32 = r.a[..model.n]
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| mask >> j & 1 != 0)
+                    .map(|(_, &v)| v)
+                    .sum();
+                if let Some(j) = r.slack {
+                    assert!(r.rhs >= delivered);
+                    shortfall += f64::from(r.rhs - delivered) * p.objective()[j];
+                } else {
+                    assert_eq!(r.rhs, delivered);
+                }
+            }
+            assert_eq!(Some(shortfall), best);
             let answer = solve(&p, &ids, || false);
             assert_eq!(
                 answer.as_ref().map(|r| r.objective),

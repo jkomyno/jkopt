@@ -292,7 +292,7 @@ pub(super) fn attempt(
     frame: &Frame,
     cheapest: impl Iterator<Item = usize>,
     stop: &dyn Fn() -> bool,
-) -> Option<(u128, Option<usize>)> {
+) -> Option<u128> {
     if frame
         .steps
         .iter()
@@ -314,7 +314,7 @@ pub(super) fn attempt(
         }
         let q = Plan::new(frame, p, &axes, drop)?;
         if let Outcome::Found(mask) = search.visit(&q, q.rows.len(), 0)? {
-            return Some((mask, drop));
+            return Some(mask);
         }
     }
     None
