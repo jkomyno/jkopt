@@ -3,7 +3,7 @@
 
 mod price;
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, assignment::bits, candidate};
 
 const PRICED_ROWS_PER_SET: usize = 128;
 
@@ -23,49 +23,84 @@ fn price(p: &Problem, j: usize) -> Option<u32> {
         .then_some(c as u32)
 }
 
-// Price every subset of a small binary cover. At most 4 MiB and
-// sixteen bytes of table space per nonzero in the input.
+// One exclusion bit per selection, up to 4 MiB and 32 bytes per input nonzero.
 pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let n = p.num_vars();
-    if n > 20
+    if n > 25
         || p.num_rows() <= n
-        || 1usize << n > p.constraints().nnz().saturating_mul(4)
+        || 1usize << n.saturating_sub(6) > p.constraints().nnz().saturating_mul(4)
         || !super::binary(p, ids)
         || stop()
     {
         return None;
     }
-    let full = (1 << n) - 1;
-    let mut prices = vec![0u32; full + 1];
 
-    // The largest purchase missing this demand is its complement.
+    demand(p, 0)?;
+
+    // The first six purchases index bits within a word. Sort these
+    // selections by price so the first available bit is cheapest.
+    let prices = (0..n).map(|j| price(p, j)).collect::<Option<Vec<_>>>()?;
+    let sum = |mask| bits(mask).map(|j| prices[j]).sum::<u32>();
+    let mut low = (0..1 << n.min(6))
+        .map(|mask| (sum(mask), mask))
+        .collect::<Vec<_>>();
+    low.sort_unstable();
+    let mut subsets = [0u64; 64];
+    for (mask, word) in subsets[..low.len()].iter_mut().enumerate() {
+        for (k, &(_, choice)) in low.iter().enumerate() {
+            if choice & !mask == 0 {
+                *word |= 1 << k;
+            }
+        }
+    }
+
+    // The complement of a demand and all its subsets miss that row.
+    // Mark the low subsets together, then propagate to the high ones.
+    let full = (1usize << n) - 1;
+    let mut excluded = vec![0u64; (full >> 6) + 1];
     for i in 0..p.num_rows() {
         if i % 1024 == 0 && stop() {
             return None;
         }
         let missed = demand(p, i)?.iter().fold(full, |s, &j| s & !(1 << j));
-        prices[missed] = u32::MAX;
+        excluded[missed >> 6] |= subsets[missed & 63];
     }
-
-    // Propagate each miss to all its subsets. Before pricing bit j,
-    // the two halves agree on every priced bit, so unequal entries
-    // mean one side is forbidden. A valid sum is at most 20 * 10_000.
-    for j in 0..n {
+    for j in 6..n {
         if stop() {
             return None;
         }
-        let c = price(p, j)?;
-        let bit = 1 << j;
-        for block in prices.chunks_exact_mut(2 * bit) {
+        let bit = 1 << (j - 6);
+        for block in excluded.chunks_exact_mut(2 * bit) {
             let (off, on) = block.split_at_mut(bit);
             for (a, b) in off.iter_mut().zip(on) {
-                *a = (*a).max(*b);
-                *b = b.saturating_add(c);
+                *a |= *b;
             }
         }
     }
 
-    let (mask, &cost) = prices.iter().enumerate().min_by_key(|&(_, v)| v)?;
+    // Consecutive Gray codes differ at the lowest set bit of i.
+    // Charge just that purchase. All 25 prices sum to at most 250,000.
+    let mut total = 0;
+    let mut best = (u32::MAX, 0);
+    for i in 0..excluded.len() {
+        if i % 4096 == 0 && stop() {
+            return None;
+        }
+        let high = i ^ (i >> 1);
+        if i > 0 {
+            let j = i.trailing_zeros() as usize;
+            if high & (1 << j) == 0 {
+                total -= prices[6 + j];
+            } else {
+                total += prices[6 + j];
+            }
+        }
+        let k = excluded[high].trailing_ones() as usize;
+        if let Some(&(c, choice)) = low.get(k) {
+            best = best.min((total + c, (high << 6) | choice));
+        }
+    }
+    let (cost, mask) = best;
     if stop() || cost == u32::MAX {
         return None;
     }
@@ -469,6 +504,48 @@ mod tests {
                 assert_eq!(point.violation, 0.);
             } else {
                 assert!(point.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn packed_masks_match_direct_subset_pricing() {
+        let mut pick = super::super::random_index(60827);
+        for n in 1..=12 {
+            let ids = (0..n).rev().collect::<Vec<_>>();
+            let full = (1usize << n) - 1;
+            for _ in 0..12 {
+                let costs = (0..n).map(|_| pick(9) + 1).collect::<Vec<_>>();
+                let rows = (0..2 * n + 1).map(|_| pick(full) + 1).collect::<Vec<_>>();
+                let entries = rows
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, &r)| bits(r).map(move |j| (i, j, 1.)));
+                let p = Problem::minimize(
+                    costs.iter().map(|&c| c as f64).collect(),
+                    Csr::from_triplets(rows.len(), n, entries).unwrap(),
+                    Bounds::new(vec![1.; rows.len()], vec![f64::INFINITY; rows.len()]).unwrap(),
+                    Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+                )
+                .unwrap();
+                let (price, mask) = (0..=full)
+                    .filter(|m| rows.iter().all(|r| r & m != 0))
+                    .map(|m| {
+                        (
+                            (0..n)
+                                .filter(|j| m & (1 << j) != 0)
+                                .map(|j| costs[j])
+                                .sum::<usize>(),
+                            m,
+                        )
+                    })
+                    .min()
+                    .unwrap();
+                let point = small(&p, &ids, || false).unwrap();
+                assert_eq!(point.objective, price as f64);
+                for (j, &v) in point.x.iter().enumerate() {
+                    assert_eq!(v, f64::from(mask & (1 << j) != 0));
+                }
             }
         }
     }

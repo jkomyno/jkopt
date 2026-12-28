@@ -2792,17 +2792,17 @@ fn complete_cover(n: usize, k: u32) -> Problem {
 
 #[test]
 fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
-    // The LP charges 21/4. Fixing two columns in either direction
-    // raises the LP cost above six in every branch.
-    let p = complete_cover(21, 4);
-    let ids = (0..21).collect::<Vec<_>>();
+    // The LP charges 24/4. Fixing two columns in either direction
+    // raises the LP cost above seven in every branch.
+    let p = complete_cover(24, 4);
+    let ids = (0..24).collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 7).unwrap();
     assert_eq!(result.status, MilpStatus::NodeLimit);
     assert_eq!(result.nodes, 7);
     let point = result.incumbent.unwrap();
     assert_eq!(point.violation, 0.);
-    assert_eq!(point.objective, 18.);
-    assert!(result.best_bound.unwrap() >= 7., "{:?}", result.best_bound);
+    assert_eq!(point.objective, 21.);
+    assert!(result.best_bound.unwrap() >= 8., "{:?}", result.best_bound);
 }
 
 #[test]
@@ -2820,4 +2820,26 @@ fn small_weighted_cover_eliminates_subsets_missing_a_demand() {
     assert_eq!(result.best_bound, Some(78.));
     assert_eq!(point.x[..12], [1.; 12]);
     assert_eq!(point.x[12..], [0.; 4]);
+}
+
+#[test]
+fn the_cheapest_cover_can_mix_both_parts_of_a_large_subset_mask() {
+    // All four-column rows require at least 18 purchases. The three
+    // expensive columns straddle the split between packed and indexed bits.
+    let mut p = complete_cover(21, 4);
+    let mut prices = vec![1.; 21];
+    for j in [0, 5, 20] {
+        prices[j] = 2.;
+    }
+    p.set_objective(prices).unwrap();
+    let ids = (0..21).collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.nodes, 0);
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, 18.);
+    for (j, &v) in point.x.iter().enumerate() {
+        assert_eq!(v, f64::from(![0, 5, 20].contains(&j)));
+    }
 }
