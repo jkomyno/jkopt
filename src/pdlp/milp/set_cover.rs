@@ -7,6 +7,73 @@ use super::{Incumbent, Problem, candidate};
 
 const PRICED_ROWS_PER_SET: usize = 128;
 
+fn demand(p: &Problem, i: usize) -> Option<&[u32]> {
+    let (cols, values) = p.constraints().row(i);
+    (p.row_bounds().lower()[i] == 1.
+        && p.row_bounds().upper()[i] == f64::INFINITY
+        && !cols.is_empty()
+        && cols.len() <= 10_000
+        && values.iter().all(|&a| a == 1.))
+    .then_some(cols)
+}
+
+fn price(p: &Problem, j: usize) -> Option<u32> {
+    let c = p.objective()[j] * p.sense().sign();
+    ((1. ..=10_000.).contains(&c) && c.fract() == 0. && p.var_bounds().upper()[j] >= 1.)
+        .then_some(c as u32)
+}
+
+// Price every subset of a small binary cover. At most 4 MiB and
+// sixteen bytes of table space per nonzero in the input.
+pub(super) fn small(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    let n = p.num_vars();
+    if n > 20
+        || p.num_rows() <= n
+        || 1usize << n > p.constraints().nnz().saturating_mul(4)
+        || !super::binary(p, ids)
+        || stop()
+    {
+        return None;
+    }
+    let full = (1 << n) - 1;
+    let mut prices = vec![0u32; full + 1];
+
+    // The largest purchase missing this demand is its complement.
+    for i in 0..p.num_rows() {
+        if i % 1024 == 0 && stop() {
+            return None;
+        }
+        let missed = demand(p, i)?.iter().fold(full, |s, &j| s & !(1 << j));
+        prices[missed] = u32::MAX;
+    }
+
+    // Propagate each miss to all its subsets. Before pricing bit j,
+    // the two halves agree on every priced bit, so unequal entries
+    // mean one side is forbidden. A valid sum is at most 20 * 10_000.
+    for j in 0..n {
+        if stop() {
+            return None;
+        }
+        let c = price(p, j)?;
+        let bit = 1 << j;
+        for block in prices.chunks_exact_mut(2 * bit) {
+            let (off, on) = block.split_at_mut(bit);
+            for (a, b) in off.iter_mut().zip(on) {
+                *a = (*a).max(*b);
+                *b = b.saturating_add(c);
+            }
+        }
+    }
+
+    let (mask, &cost) = prices.iter().enumerate().min_by_key(|&(_, v)| v)?;
+    if stop() || cost == u32::MAX {
+        return None;
+    }
+    let x = (0..n).map(|j| f64::from(mask & (1 << j) != 0)).collect();
+    let point = candidate(p, x, ids, 0.)?;
+    (point.objective == p.offset() + p.sense().sign() * f64::from(cost)).then_some(point)
+}
+
 struct Walk {
     sets: Vec<Vec<usize>>,
     rows: Vec<Vec<u32>>,
@@ -43,32 +110,19 @@ impl Walk {
         let mut cost = vec![0; n];
 
         for (i, &l) in p.row_bounds().lower().iter().enumerate() {
-            let (cols, v) = p.constraints().row(i);
-
-            if l <= 0. && v.iter().all(|&x| x >= 0.) {
+            if l <= 0. && p.constraints().row(i).1.iter().all(|&x| x >= 0.) {
                 continue;
             }
 
-            if l != 1.
-                || p.row_bounds().upper()[i].is_finite()
-                || cols.is_empty()
-                || cols.len() > 10_000
-                || v.iter().any(|&x| x != 1.)
-            {
-                return None;
-            }
+            let cols = demand(p, i)?;
             for &j in cols {
                 let j = j as usize;
-                let c = p.objective()[j] * p.sense().sign();
-
-                if !(1. ..=10000.).contains(&c)
-                    || c.fract() != 0.
-                    || p.var_bounds().upper()[j] < 1.
-                    || sets[j].len() >= max_rows
-                {
+                if sets[j].len() >= max_rows {
                     return None;
                 }
-                cost[j] = c as i64;
+                if sets[j].is_empty() {
+                    cost[j] = i64::from(price(p, j)?);
+                }
                 sets[j].push(rows.len());
             }
             rows.push(cols.to_vec());
@@ -416,6 +470,49 @@ mod tests {
             } else {
                 assert!(point.is_none());
             }
+        }
+    }
+
+    #[test]
+    fn small_subsets_reject_partial_rows_prices_and_searches() {
+        let ids = [2, 0, 1];
+        // Three pairs, one duplicate. Buying columns 0 and 1 is cheapest.
+        let a = Csr::from_triplets(
+            4,
+            3,
+            (0..4).flat_map(|i| [(i, i % 3, 1.), (i, (i + 1) % 3, 1.)]),
+        )
+        .unwrap();
+        let problem = |cap| {
+            Problem::maximize(
+                vec![-3., -4., -10.],
+                a.clone(),
+                Bounds::new(vec![1.; 4], vec![cap; 4]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(20.5)
+            .unwrap()
+        };
+
+        let mut p = problem(f64::INFINITY);
+        let point = small(&p, &ids, || false).unwrap();
+        assert_eq!(point.x, [1., 1., 0.]);
+        assert_eq!(point.objective, 13.5);
+        assert!(small(&p, &ids[..2], || false).is_none());
+        assert!(small(&problem(1.), &ids, || false).is_none());
+
+        let checks = std::cell::Cell::new(0);
+        assert!(
+            small(&p, &ids, || {
+                checks.set(checks.get() + 1);
+                checks.get() == 4
+            })
+            .is_none()
+        );
+        for v in [-0.5, -10001., 1.] {
+            p.set_objective(vec![v, -4., -10.]).unwrap();
+            assert!(small(&p, &ids, || false).is_none());
         }
     }
 }

@@ -1390,6 +1390,7 @@ fn search(
         .map(|point| (MilpMethod::BinaryPacking, point))
         .or_else(|| {
             capacity::solve(problem, integer_columns, expired)
+                .or_else(|| set_cover::small(problem, integer_columns, expired))
                 .or_else(|| parity::solve(problem, integer_columns, expired))
                 .or_else(|| pool::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))

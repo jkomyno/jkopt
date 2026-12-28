@@ -2772,31 +2772,52 @@ fn indicator_keeps_the_active_rhs_when_big_m_rounds() {
     }
 }
 
-#[test]
-fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
-    // Every five columns must include a purchase, so at most four of
-    // sixteen can be off. The LP charges 16/5. Fixing two columns in
-    // either direction raises the LP cost above four in every branch.
-    let masks: Vec<_> = (0_u32..1 << 16).filter(|v| v.count_ones() == 5).collect();
+// Every k columns must include a purchase, so exactly k-1 can be off.
+fn complete_cover(n: usize, k: u32) -> Problem {
+    let masks: Vec<_> = (0_u32..1 << n).filter(|v| v.count_ones() == k).collect();
     let rows = masks.len();
     let entries = masks.iter().enumerate().flat_map(|(i, mask)| {
-        (0..16)
+        (0..n)
             .filter(move |&j| mask & (1 << j) != 0)
             .map(move |j| (i, j, 1.))
     });
-    let p = Problem::minimize(
-        vec![1.; 16],
-        Csr::from_triplets(rows, 16, entries).unwrap(),
+    Problem::minimize(
+        vec![1.; n],
+        Csr::from_triplets(rows, n, entries).unwrap(),
         Bounds::new(vec![1.; rows], vec![f64::INFINITY; rows]).unwrap(),
-        Bounds::new(vec![0.; 16], vec![1.; 16]).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
     )
-    .unwrap();
-    let ids = (0..16).collect::<Vec<_>>();
+    .unwrap()
+}
+
+#[test]
+fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
+    // The LP charges 21/4. Fixing two columns in either direction
+    // raises the LP cost above six in every branch.
+    let p = complete_cover(21, 4);
+    let ids = (0..21).collect::<Vec<_>>();
     let result = solve_milp(&p, &ids, Settings::default(), 7).unwrap();
     assert_eq!(result.status, MilpStatus::NodeLimit);
     assert_eq!(result.nodes, 7);
     let point = result.incumbent.unwrap();
     assert_eq!(point.violation, 0.);
-    assert_eq!(point.objective, 12.);
-    assert!(result.best_bound.unwrap() >= 5., "{:?}", result.best_bound);
+    assert_eq!(point.objective, 18.);
+    assert!(result.best_bound.unwrap() >= 7., "{:?}", result.best_bound);
+}
+
+#[test]
+fn small_weighted_cover_eliminates_subsets_missing_a_demand() {
+    let mut p = complete_cover(16, 5);
+    p.set_objective((1..=16).map(f64::from).collect()).unwrap();
+    let ids = (0..16).rev().collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.nodes, 0);
+    // Keep the twelve cheapest sets and omit the four most expensive.
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, 78.);
+    assert_eq!(result.best_bound, Some(78.));
+    assert_eq!(point.x[..12], [1.; 12]);
+    assert_eq!(point.x[12..], [0.; 4]);
 }
