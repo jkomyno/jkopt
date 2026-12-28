@@ -1580,3 +1580,52 @@ points=$(mktemp -d)
 mise exec -- python3 scripts/bound_liswet.py \
   .cache/benchmarks/maros/liswet8.qps "$points/liswet8.tsv"
 ```
+
+## Applying an integer price step to the full search
+
+When every subtree has the same price step, its minimum over the
+whole search has that step too. In `a075332`, jkopt applies the
+existing downward-rounded calculation after taking the minimum
+over the active node, open siblings, queued nodes and finished
+branches. Search still uses fractional prices to order siblings.
+The four-item [regression test](../tests/milp.rs) has an LP profit
+bound of 62.4 after two nodes. Since every profit is a multiple of
+six, 60 is a valid upper bound. The optimum is 48.
+
+The [packing comparison](results/repair/packing-prices.tsv) uses
+`cff2f1c` as build 0 and `a075332` as build 1. We enumerated all
+subsets on 72 models with two to five capacities and checked their
+optima with HiGHS in three input orders. Each cell below covers
+three paired rounds in those orders. The deficit sums the differences
+between each exact minimum cost and its lower bound.
+
+| Node limit | Stronger bounds out of 648 | Total deficit before → after | Proofs on both | Median paired time change |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 126 | 685.30 → 603 | 45 | +1.78% |
+| 3 | 81 | 307.50 → 270 | 171 | +1.01% |
+| 7 | 9 | 103.28 → 99 | 495 | +0.18% |
+| 500 | 0 | 0 → 0 | 648 | +0.60% |
+
+No bound weakened. All node counts, incumbent costs and missing
+incumbents matched. The 500-node comparison took 5,334 nodes per
+build. At the two [completed work limits](orion.md#finishing-the-current-relaxation-on-iis-glass-cov)
+on `iis-glass-cov`, [all ten pairs](results/repair/cover-prices.tsv)
+kept cost 25 and tightened the bound from 14.047766 to 15.
+
+[At one second](results/repair/cover-deadline.tsv) the bound and
+gap improved in all 15 pairs, five in each order. The original,
+reversed and shuffled orders kept their costs of 25, 24 and 23.
+All 30 calls timed out. The original median gap fell from 43.81%
+to 40%. Repeat the cover command with `--seconds 1` and
+`--node-limit 1000000000`, once per order.
+
+To repeat the packing tests, set `before` and `after` to the two
+release CLIs and run
+
+```sh
+for size in 6 8 10; do
+  mise exec -- uv run scripts/check_packing_prices.py "$before" "$after" \
+    --suite "$size" --orders original reverse 561794 --nodes 2 3 7 500 \
+    --rounds 3 > "packing-$size.tsv"
+done
+```
