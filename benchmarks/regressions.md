@@ -1883,3 +1883,26 @@ Separate three-round checks compared each change with the same code
 without it, using the [original node limits](#fixed-work-on-integer-models).
 Costs and bounds matched for all [18 RINS pairs](results/repair/rins-borrow.tsv)
 and [nine schedule pairs](results/repair/schedule-stop.tsv).
+
+## Box rows between cone projections
+
+The CPU PDHG iteration in `a48d306` processes each run of ordinary
+row bounds together. We compared the change against the cone code
+in `ee30e12`. The [fixed-work check](results/repair/cone-boxes.tsv)
+uses the same 128-step export procedure as the [chain check](#derivatives-of-linked-cone-coordinates),
+with `--method pdhg --time-limit 20`. It covers nine chains and six
+larger cone problems in both precisions, five pairs per model.
+All 150 pairs had identical primal and dual exports and reported
+errors. All reached the iteration cap.
+
+Median setup plus solve time fell for all 15 models in each precision.
+The median of the 15 changes was −3.24% in binary32 and −2.95% in
+binary64. Of the 150 individual pairs, 149 were faster.
+
+In [separate half-second binary32 runs](results/repair/cone-boxes-timed.tsv),
+both versions verified just 5 of 60 solves. Of the remaining 55 pairs,
+ten had a smaller maximum residual and 40 tied. The five worse cases
+all came from `chainsing-50000-1`. The new code reached steps 62–63
+instead of 57–61. The median objective gap rose from 0.00619 to 0.01175,
+despite lower median primal and dual errors. The nominal limit applies
+to the solve. The largest elapsed time including setup was 0.912 s.
