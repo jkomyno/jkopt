@@ -222,7 +222,9 @@ impl Assignment {
             if !spend(choices.len()) {
                 return false;
             }
+
             let work = touched + rows.len();
+
             for &j in choices {
                 if active == j || cost[j] - cost[active] >= saving {
                     continue;
@@ -232,6 +234,7 @@ impl Assignment {
                 }
 
                 self.select(k, j);
+
                 if self.blocked(old, new).is_none() && self.blocked(active, j).is_none() {
                     return true;
                 }
@@ -252,13 +255,16 @@ impl Assignment {
             budget = budget.saturating_sub(work);
             budget > 0 && !stop()
         };
+
         let mut changed = false;
 
         for (k, (_, choices)) in groups.iter().enumerate() {
             if !spend(choices.len()) {
                 return changed;
             }
+
             let old = self.selected[k];
+
             for &j in choices {
                 if cost[j] >= cost[old] {
                     continue;
@@ -270,12 +276,14 @@ impl Assignment {
                 }
 
                 self.select(k, j);
+
                 if let Some(i) = self.blocked(old, j)
                     && !self.make_room(groups, cost, i, (old, j), &mut spend)
                 {
                     self.select(k, old);
                     continue;
                 }
+
                 changed = true;
                 break;
             }
@@ -606,6 +614,7 @@ pub(super) fn trial(
     for &j in &selected {
         update(&columns, &mut rows, j, 1.);
     }
+
     Some(Assignment {
         columns,
         rows,

@@ -2108,6 +2108,7 @@ fn the_open_siblings_share_the_price_grid_at_a_node_limit() {
             .into_iter()
             .enumerate()
             .flat_map(|(i, row)| row.into_iter().enumerate().map(move |(j, v)| (i, j, v)));
+
         let p = build(
             [3., 10., 4., 4.].map(|v| -6. * sign * v).to_vec(),
             Csr::from_triplets(2, 4, entries).unwrap(),

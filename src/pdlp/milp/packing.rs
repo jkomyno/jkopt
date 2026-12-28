@@ -189,6 +189,7 @@ mod tests {
 
         for m in 1..=ROWS {
             let mut entries = Vec::new();
+
             for i in 0..m {
                 entries.push((i, i + 2, 1.));
                 entries.push((i, 0, if i + 1 == m { cap } else { 1. }));

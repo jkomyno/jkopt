@@ -643,6 +643,7 @@ impl Solver {
             && settings.precision == Precision::F32
             && super::conic::epigraph::rotated_columns(problem.constraints(), &problem.cones()[0])
                 .is_some();
+
         if (single_cpu_f64(&settings) || narrow_square)
             && problem.quadratic().is_none()
             && settings.iteration_limit >= 64
@@ -791,6 +792,7 @@ impl Solver {
     // verification in the original units. Keep a late point for reuse.
     fn accept_cone(&self, point: &Point, iterations: u64, start: Instant) -> Option<Solution> {
         let mut result = self.accept(point, iterations, start)?;
+
         if self.settings.expired(start) {
             result.status = Status::TimeLimit;
         }

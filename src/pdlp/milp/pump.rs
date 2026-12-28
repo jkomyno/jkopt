@@ -629,6 +629,7 @@ impl<'a> Pump<'a> {
         // point may pay arbitrarily much for a continuous slack.
         let feasible = candidate(self.p, point.clone(), self.ids, tolerance)
             .or_else(|| repair::continuous(self.p, self.ids, point, tolerance));
+
         let sign = self.p.sense().sign();
 
         if let Some(ref seed) = feasible {

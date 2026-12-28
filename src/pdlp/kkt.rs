@@ -695,6 +695,7 @@ mod tests {
             Bounds::free(4),
         )
         .unwrap();
+
         let mut products = Products::default();
 
         // The middle zero separates the low bit from the cancellation.
@@ -716,6 +717,7 @@ mod tests {
             Bounds::free(1),
         )
         .unwrap();
+
         let mut products = Products::default();
         let kkt = evaluate(&p, &[0.], &[0.], &mut products);
         assert!(!products.aty[0].is_finite());

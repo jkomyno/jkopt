@@ -215,6 +215,7 @@ impl Reduction {
                 x[link.column] = v;
                 sum += v * v;
             }
+
             let output = T::from_f64(0.5) * sum / scale;
             x[self.links[loss.output].column] = output;
             x[loss.value] = output;
@@ -231,7 +232,9 @@ impl Reduction {
         partial: &mut Vec<T>,
     ) {
         self.forward(p, a, x);
+
         h.fill(T::ZERO);
+
         for (v, c) in g.iter_mut().zip(p.objective()) {
             *v = T::from_f64(p.sense().sign() * c);
         }
@@ -312,6 +315,7 @@ impl Reduction {
         }
 
         let rows = p.row_bounds();
+
         for &(i, j, v) in &self.bounds {
             let price = g[j] / v;
             let side = if price > 0. {
@@ -348,6 +352,7 @@ pub(in crate::pdlp) fn solve(
         return affine(p, settings, start, used);
     }
     let reduction = Reduction::new(p)?;
+
     if settings.precision == Precision::F32 {
         diagonal(
             p,
@@ -380,7 +385,9 @@ fn diagonal<T: Real>(
         .chain(reduction.losses.iter().map(|l| l.value))
         .max()
         .map_or(0, |j| j + 1);
+
     let mut x = vec![T::ZERO; p.num_vars()];
+
     let mut y = vec![0.; p.num_rows()];
     let mut lo = p.var_bounds().lower()[..width].to_vec();
     let mut hi = p.var_bounds().upper()[..width].to_vec();
@@ -446,7 +453,9 @@ fn diagonal<T: Real>(
             x: x.into_iter().map(Real::to_f64).collect(),
             y,
         };
+
         let mut g: Vec<f64> = g.into_iter().map(Real::to_f64).collect();
+
         if T::PRECISION == Precision::F32 {
             // Recover active bounds in their original units before
             // reconstructing eliminated variables and their prices.
@@ -457,6 +466,7 @@ fn diagonal<T: Real>(
                     point.x[j] = hi[j];
                 }
             }
+
             let mut curvature = vec![0.; width];
             let evaluate = |point: &mut Point, g: &mut [f64], curvature: &mut [f64]| {
                 reduction.derivatives(
@@ -469,15 +479,18 @@ fn diagonal<T: Real>(
                 );
             };
             evaluate(&mut point, &mut g, &mut curvature);
+
             // At a target below the storage resolution, compute the
             // residual in the original coordinates and solve once for
             // a single-precision correction around the recovered point.
             if settings.tolerance < resolution.to_f64() && !exhausted(settings, start, *used) {
                 *used += 1;
                 settings.report(*used);
+
                 for &j in &reduction.variables {
                     if curvature[j] > 0. {
                         let step = T::from_f64(g[j]) / T::from_f64(curvature[j]);
+
                         if step.is_finite() {
                             point.x[j] = (point.x[j] - step.to_f64()).clamp(lo[j], hi[j]);
                         }
@@ -671,6 +684,7 @@ mod tests {
         .unwrap()
         .with_cones(vec![SecondOrderCone::new(3, vec![0.; 3]).unwrap()])
         .unwrap();
+
         let mut used = 0;
         let point = solve(&p, &Settings::default(), Instant::now(), &mut used).unwrap();
         assert_eq!(point.x, [1., 0.5, 9., 3., 2., 9.]);
@@ -804,11 +818,13 @@ mod tests {
             tolerance: 1e-6,
             ..Settings::default()
         };
+
         let solve = |floor| {
             let p = linked_square(-inf, 1.1, floor);
             let result = Solver::new_socp(&p, settings.clone()).unwrap().solve();
             assert_eq!(result.status, Status::Optimal);
             assert!(result.iterations <= 2);
+
             result
         };
         let free = solve(-inf);
@@ -829,6 +845,7 @@ mod tests {
                 iteration_limit,
                 ..Settings::default()
             };
+
             let mut used = 0;
             let point = solve(&p, &settings, Instant::now(), &mut used).unwrap();
             (used, point.x[1])
