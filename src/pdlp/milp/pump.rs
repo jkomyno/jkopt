@@ -621,18 +621,43 @@ impl<'a> Pump<'a> {
 
         let tolerance = self.limits.tolerance;
 
-        if let Some(found) = candidate(self.p, point.clone(), self.ids, tolerance) {
-            return Some(found);
-        }
-
         if self.ids.len() == self.p.num_vars() {
-            return None;
+            return candidate(self.p, point, self.ids, tolerance);
         }
 
-        if let Some(found) = repair::continuous(self.p, self.ids, point, tolerance) {
-            return Some(found);
+        // Projection minimizes distance to an integer target. Even a feasible
+        // point may pay arbitrarily much for a continuous slack.
+        let feasible = candidate(self.p, point.clone(), self.ids, tolerance)
+            .or_else(|| repair::continuous(self.p, self.ids, point, tolerance));
+        let sign = self.p.sense().sign();
+
+        if let Some(ref seed) = feasible {
+            self.first.get_or_insert_with(Instant::now);
+
+            if !self.p.objective().iter().enumerate().any(|(j, &c)| {
+                !self.integer[j]
+                    && ((sign * c > 0. && seed.x[j] > self.lo[j])
+                        || (sign * c < 0. && seed.x[j] < self.hi[j]))
+            }) {
+                return feasible;
+            }
         }
 
+        let Some(refined) = self.optimize(target) else {
+            return feasible;
+        };
+
+        if feasible
+            .as_ref()
+            .is_some_and(|p| sign * p.objective <= sign * refined.objective)
+        {
+            feasible
+        } else {
+            Some(refined)
+        }
+    }
+
+    fn optimize(&mut self, target: &[f64]) -> Option<Incumbent> {
         let solver = self.completion.as_mut()?;
         let (mut lo, mut hi) = (self.lo.to_vec(), self.hi.to_vec());
 
@@ -658,7 +683,7 @@ impl<'a> Pump<'a> {
             return None;
         }
 
-        candidate(self.p, lp.x, self.ids, tolerance)
+        candidate(self.p, lp.x, self.ids, self.limits.tolerance)
     }
 
     // PDFP §6, guarded two-phase constraint-propagation rounding: fix every
@@ -1054,5 +1079,36 @@ mod tests {
 
         assert!(point.objective > 0. && point.objective <= 10.);
         assert!(candidate(&p, point.x, &ids, 0.).is_some());
+    }
+
+    #[test]
+    fn reprice_continuous_delay_without_losing_a_feasible_projection() {
+        let matrix = Csr::from_triplets(1, 2, [(0, 0, 3.), (0, 1, -1.)]).unwrap();
+        let rows = Bounds::at_most(vec![0.]).unwrap();
+        let b = Bounds::new(vec![0.; 2], vec![1., f64::INFINITY]).unwrap();
+        let root = [0.5, 30_000.];
+
+        for sign in [1., -1.] {
+            let p = if sign > 0. {
+                Problem::minimize(vec![0., 1.], matrix.clone(), rows.clone(), b.clone())
+            } else {
+                Problem::maximize(vec![0., -1.], matrix.clone(), rows.clone(), b.clone())
+            }
+            .unwrap();
+
+            for (budget, delay) in [(0, root[1]), (4096, 3.)] {
+                let mut limits = Limits {
+                    iterations: budget,
+                    ..limits()
+                };
+                let mut pump =
+                    Pump::new(&p, &[0], b.lower(), b.upper(), &root, &mut limits).unwrap();
+                let point = pump.complete(&[1.], &root).unwrap();
+
+                assert_eq!(point.x, [1., delay]);
+                assert_eq!(point.objective, sign * delay);
+                assert!(pump.complete(&[1.], &root).is_none());
+            }
+        }
     }
 }
