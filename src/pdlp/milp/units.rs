@@ -54,48 +54,81 @@ fn flip(a: &[f64], lo: f64, hi: f64) -> bool {
     positives > negatives || (positives == negatives && a[0] < 0.)
 }
 
+fn scale(a: &[f64], lo: f64, hi: f64) -> f64 {
+    let factor = 2f64.powi(shift(a));
+    let safe = factor == 1.
+        || a.iter()
+            .copied()
+            .chain([lo, hi])
+            .all(|v| v * factor / factor == v);
+    let factor = if safe { factor } else { 1. };
+    if flip(a, lo, hi) { -factor } else { factor }
+}
+
 fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
-    let rows = p.row_bounds();
-    let mut changed = None;
-    for i in 0..p.num_rows() {
+    let a = p.constraints();
+    let bounds = p.row_bounds();
+    let m = a.nrows();
+    let mut rows = Vec::with_capacity(m);
+    let mut changed = false;
+    for i in 0..m {
         if i % 256 == 0 && stop() {
             return None;
         }
-        let a = p.constraints().row(i).1;
-        let s = shift(a);
-        let reverse = flip(a, rows.lower()[i], rows.upper()[i]);
-        if s == 0 && !reverse {
-            continue;
-        }
-        let scale = 2f64.powi(s);
-        if !a
-            .iter()
-            .copied()
-            .chain([rows.lower()[i], rows.upper()[i]])
-            .all(|v| v * scale / scale == v)
-        {
-            continue;
-        }
-        let (matrix, lo, hi) = changed.get_or_insert_with(|| {
-            (
-                p.constraints().clone(),
-                rows.lower().to_vec(),
-                rows.upper().to_vec(),
-            )
-        });
-        let scale = if reverse {
-            std::mem::swap(&mut lo[i], &mut hi[i]);
-            -scale
-        } else {
-            scale
-        };
-        for v in matrix.row_mut(i).1 {
-            *v *= scale;
-        }
-        lo[i] *= scale;
-        hi[i] *= scale;
+        let factor = scale(a.row(i).1, bounds.lower()[i], bounds.upper()[i]);
+        changed |= factor != 1.;
+        rows.push((i, factor));
     }
-    let (a, lo, hi) = changed?;
+
+    let sides = |(i, scale): (usize, f64)| {
+        let l = bounds.lower()[i] * scale;
+        let h = bounds.upper()[i] * scale;
+        if scale > 0. { (l, h) } else { (h, l) }
+    };
+
+    // Compare the entire normalized rows. One differing bit in a
+    // coefficient or endpoint can change the set of feasible points.
+    let compare = |&left: &(usize, f64), &right: &(usize, f64)| {
+        let (i, u) = left;
+        let (j, v) = right;
+        let (x, b) = a.row(i);
+        let (y, c) = a.row(j);
+        x.cmp(y)
+            .then_with(|| sides(left).partial_cmp(&sides(right)).unwrap())
+            .then_with(|| {
+                b.iter()
+                    .map(|x| x * u)
+                    .partial_cmp(c.iter().map(|y| y * v))
+                    .unwrap()
+            })
+    };
+    rows.sort_unstable_by(|x, y| compare(x, y).then(x.0.cmp(&y.0)));
+    rows.dedup_by(|x, y| compare(x, y).is_eq());
+    if !changed && rows.len() == m || stop() {
+        return None;
+    }
+    rows.sort_unstable_by_key(|r| r.0);
+
+    let nnz = rows.iter().map(|r| a.row(r.0).0.len()).sum();
+    let mut lo = Vec::with_capacity(rows.len());
+    let mut hi = Vec::with_capacity(rows.len());
+    let mut ptr = Vec::with_capacity(rows.len() + 1);
+    let mut cols = Vec::with_capacity(nnz);
+    let mut values = Vec::with_capacity(nnz);
+    ptr.push(0);
+    for &(i, factor) in &rows {
+        if lo.len() % 256 == 0 && stop() {
+            return None;
+        }
+        let (l, h) = sides((i, factor));
+        lo.push(l);
+        hi.push(h);
+        let (indices, input) = a.row(i);
+        cols.extend_from_slice(indices);
+        values.extend(input.iter().map(|v| v * factor));
+        ptr.push(cols.len() as u32);
+    }
+    let a = crate::Csr::from_raw_parts(rows.len(), a.ncols(), ptr, cols, values).ok()?;
     with_rows(p, a, Bounds::new(lo, hi).ok()?)
 }
 
@@ -178,6 +211,48 @@ pub(super) fn merge(
 mod tests {
     use super::*;
     use crate::Csr;
+    #[test]
+    fn only_identical_scaled_rows_collapse() {
+        let special = 2.0_f64.next_up();
+        let p = Problem::minimize(
+            vec![1., 2.],
+            Csr::from_triplets(
+                6,
+                2,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 2.),
+                    (1, 0, 1.),
+                    (1, 1, special),
+                    (2, 0, -4.),
+                    (2, 1, -8.),
+                    (3, 0, 1.),
+                    (3, 1, 2.),
+                    (4, 0, 1.),
+                    (4, 1, 2.),
+                    (5, 0, 1.),
+                    (5, 1, 2.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0., 0., -8., 0., 1., 0.],
+                vec![2., 2., 0., special, 2., 2.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        let q = restore(&p, || false).unwrap();
+        assert_eq!(
+            q.constraints().values(),
+            &[1., 2., 1., special, 1., 2., 1., 2.]
+        );
+        assert_eq!(q.row_bounds().lower(), &[0., 0., 0., 1.]);
+        assert_eq!(q.row_bounds().upper(), &[2., 2., special, 2.]);
+        assert!(restore(&q, || false).is_none());
+    }
+
     #[test]
     fn signs_are_consistent_and_idempotent() {
         for (row, lo, hi) in [
