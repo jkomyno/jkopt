@@ -2260,3 +2260,52 @@ run the following command.
 mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/fifth \
   --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
 ```
+
+### Time to the earlier cost and bound
+
+For five models with higher median time at the full cap, we took
+[fresh measurements](results/repair/earlier-work.tsv) at one node,
+then 25%, 50%, 75%, 80% and 100% of that cap, rounding down.
+Each comparison used five alternating pairs with a three-second
+ceiling. The first qualifying cap is the smallest **tested** limit
+at which `5687162` matched or improved the full-cap cost, bound and
+gap of `1c9a633` in all five pairs. The times and gaps are medians
+at the two listed caps. These are independent runs, so this test
+does not determine the exact time when a search first crossed each
+threshold.
+
+| Model | Full cap | Earlier time | First qualifying cap | Later time | Earlier gap | Later gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ran14x18-disj-8` | 1,292 | 1.2421 s | 646 | 1.0780 s | 39.24% | 7.97% |
+| `neos-4954672-berkel` | 772 | 0.8013 s | 193 | 0.3258 s | 47.78% | 36.23% |
+| `tr12-30` | 2,010 | 1.0209 s | 1,005 | 0.7337 s | 17.57% | 7.75% |
+| `misc07` | 5,311 | 0.7365 s | 5,311 | 0.7478 s | 26.72% | 25.62% |
+| `ic97_potential` | 4,707 | 0.7907 s | 1,176 | 0.2458 s | 4.82% | 4.82% |
+
+On four models the qualifying calls finished sooner than the
+baseline at its full cap in each pair. The two builds already tied
+on `ic97_potential` at every matched cap. Both reached 4,064 with
+a bound of 3,868 by 1,176 nodes, so this row shows where the search
+stalled. On `misc07` the later build took longer in all five pairs
+at the full limit. Its cost held at 2,810 and its bound rose from
+2,059.14 to 2,090.
+
+Across all 150 comparisons at **identical** caps, 85 costs fell,
+105 bounds rose and 110 gaps narrowed. The other results tied.
+All calls reached their limit with a verified feasible point.
+
+The baseline on `ran14x18-disj-8` ran 16 rounds of cuts in the new
+full-cap calls. Two of its earlier five runs reached 17 rounds,
+bringing the cost down from 5,718 to 4,829 and the bound up from
+3,474.54 to 3,474.63. All five later calls at 646 nodes also beat
+those two results. The fixed cap limits the node count, while cut
+generation still has a separate time budget.
+
+Set `before` to the `1c9a633` binary and `after` to the `5687162` binary.
+For example, to repeat the half-cap measurement on `tr12-30`, run
+
+```sh
+mise exec -- uv run --no-project scripts/check_miplib_nodes.py \
+  "$before" "$after" benchmarks/results/climb/mip-cumulative.tsv \
+  --names tr12-30 --node-limit 1005 --seconds 3 --rounds 5
+```
