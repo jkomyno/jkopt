@@ -14,11 +14,13 @@ struct Arc {
     cost: i64,
     begin: usize,
     end: usize,
+    group: usize,
 }
 
 struct Tour {
     arcs: Vec<Arc>,
     next: Vec<u16>,
+    groups: usize,
     n: usize,
 }
 
@@ -35,7 +37,22 @@ impl Tour {
         let mut degree = vec![0; self.arcs.len()];
         let mut open = Vec::with_capacity(ids.len());
 
-        for root in 0..self.n {
+        // An unrestricted transfer point is a good place to break a
+        // cycle. Always check the full acyclicity condition below.
+        let mut counts = [[0usize; 3]; 16];
+        for &j in ids {
+            let arc = self.arcs[j];
+            counts[arc.from][0] += 1;
+            counts[arc.to][1] += 1;
+            counts[arc.to][2] += arc.end - arc.begin;
+        }
+        let mut roots: [usize; 16] = std::array::from_fn(|i| i);
+        roots[..self.n].sort_unstable_by_key(|&v| {
+            let [a, b, allowed] = counts[v];
+            std::cmp::Reverse((allowed << 10) / (a * b))
+        });
+
+        for &root in &roots[..self.n] {
             if stop() {
                 return None;
             }
@@ -68,6 +85,24 @@ impl Tour {
         }
         None
     }
+
+    // Arrival costs can differ even when all remaining transfer choices
+    // are identical. In that case the optimal suffix after the arrival
+    // is a function only of its successor list and the unvisited set.
+    fn layout(&mut self, ids: &[usize]) -> (usize, usize, usize) {
+        if self.groups * 2 < ids.len() {
+            (1 << (self.n - 2), self.groups, self.next.len())
+        } else {
+            // When there are few ties it is cheaper to keep each arc
+            // separate and exclude its origin as well as its destination.
+            let mut edges = 0;
+            for &j in ids {
+                self.arcs[j].group = j;
+                edges += self.after(j).len();
+            }
+            (1 << (self.n - 3), self.arcs.len(), edges)
+        }
+    }
 }
 
 // Delete a bit whose value is known from the arc itself.
@@ -95,26 +130,23 @@ impl Search<'_> {
         if arc.to == self.root {
             return Some(if left == 0 { arc.cost } else { INF });
         }
-        // Each interior arc excludes both endpoints and the depot.
-        // A departure from the depot always has the same remaining set.
-        let mask = if arc.from == self.root {
+        let mask = if self.width == 1 << (self.root - 1) {
+            omit(left, arc.to)
+        } else if arc.from == self.root {
             0
         } else {
             omit(omit(left, arc.from.max(arc.to)), arc.from.min(arc.to))
         };
-        let slot = j * self.width + mask;
-        let known = self.table[slot];
-        if known != i64::MIN {
-            return Some(known);
+        let slot = arc.group * self.width + mask;
+        if self.table[slot] == i64::MIN {
+            self.work += 1;
+            if self.work.is_multiple_of(256) && (self.stop)() {
+                return None;
+            }
+            self.table[slot] = self.choose(j, left)?.0;
         }
-        self.work += 1;
-        if self.work.is_multiple_of(256) && (self.stop)() {
-            return None;
-        }
-        let cost = self.choose(j, left)?.0;
-        let value = if cost == INF { INF } else { cost + arc.cost };
-        self.table[slot] = value;
-        Some(value)
+        let cost = self.table[slot];
+        Some(if cost == INF { INF } else { cost + arc.cost })
     }
 
     fn choose(&mut self, j: usize, left: usize) -> Option<(i64, usize)> {
@@ -191,9 +223,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         arc.from = renumber(arc.from);
         arc.to = renumber(arc.to);
     }
-    let width = 1 << (tour.n - 3);
-    let entries = tour.arcs.len() * width;
-    if entries > 1_000_000 || tour.next.len() * width > 50_000_000 {
+    let (width, groups, edges) = tour.layout(ids);
+    let entries = groups * width;
+    if entries > 1_000_000 || edges > 50_000_000 / width {
         return None;
     }
     let mut search = Search {

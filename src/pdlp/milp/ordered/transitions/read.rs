@@ -131,12 +131,17 @@ pub(super) fn tour(
     if count > 1_000_000 {
         return None;
     }
-    let mut next = Vec::with_capacity(count);
+    let mut words = 0;
     for &j in ids {
-        arcs[j].begin = next.len();
-        next.extend(outgoing(arcs[j].to).iter().map(|&k| k as u16));
-        arcs[j].end = next.len();
+        arcs[j].begin = words;
+        words += outgoing(arcs[j].to).len().div_ceil(64);
+        arcs[j].end = words;
     }
+    let mut blocked = vec![0u64; words];
+    let mut exclude = |j: usize, k: usize| {
+        let bit = index[k];
+        blocked[arcs[j].begin + bit / 64] |= 1 << (bit % 64);
+    };
 
     // In a row sum(P) <= sum(M), selecting any j in P forces
     // a selection in M. If M lies within one adjacent degree row,
@@ -178,45 +183,59 @@ pub(super) fn tour(
                 continue;
             }
             let arc = arcs[j];
-            if starts == 1 << arc.to {
-                work = work.checked_sub(arc.end - arc.begin)?;
-                for k in &mut next[arc.begin..arc.end] {
-                    if *k != u16::MAX && stamp[*k as usize] != i + 1 {
-                        *k = u16::MAX;
+            if starts == 1 << arc.to || starts == u32::MAX {
+                let allowed = outgoing(arc.to);
+                work = work.checked_sub(allowed.len())?;
+                for &k in allowed {
+                    if stamp[k as usize] != i + 1 {
+                        exclude(j, k as usize);
                     }
                 }
             }
-            if ends == 1 << arc.from {
+            if ends == 1 << arc.from || ends == u32::MAX {
                 let prev = incoming(arc.from);
                 work = work.checked_sub(prev.len())?;
                 for &k in prev {
                     let k = k as usize;
                     if stamp[k] != i + 1 {
-                        next[arcs[k].begin + index[j]] = u16::MAX;
+                        exclude(k, j);
                     }
                 }
             }
         }
     }
-    let mut end = 0;
+    // Intern the blocked sets before materializing successor lists.
+    // Different arrival times or origins often allow identical transfers.
+    let mut classes = std::collections::HashMap::with_capacity(ids.len());
+    let mut size = 0;
     for &j in ids {
         let arc = &mut arcs[j];
-        let begin = end;
-        for pos in arc.begin..arc.end {
-            if next[pos] != u16::MAX {
-                next[end] = next[pos];
-                end += 1;
+        let mask = &blocked[arc.begin..arc.end];
+        let group = classes.len();
+        let key = (arc.to, mask);
+        (arc.begin, arc.end, arc.group) = *classes.entry(key).or_insert_with(|| {
+            let begin = size;
+            let denied: usize = mask.iter().map(|w| w.count_ones() as usize).sum();
+            size += outgoing(arc.to).len() - denied;
+            (begin, size, group)
+        });
+    }
+    let groups = classes.len();
+    let mut next = vec![0; size];
+    for ((to, mask), (mut pos, _, _)) in classes {
+        for (i, &j) in outgoing(to).iter().enumerate() {
+            if mask[i / 64] & (1 << (i % 64)) == 0 {
+                next[pos] = j as u16;
+                pos += 1;
             }
         }
-        arc.begin = begin;
-        arc.end = end;
     }
-    next.truncate(end);
     Some((
         Tour {
             arcs,
             next,
             n: pairs.len(),
+            groups,
         },
         lift,
     ))
