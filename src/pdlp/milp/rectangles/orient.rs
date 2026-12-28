@@ -85,8 +85,8 @@ impl Axis {
 }
 
 struct Pair {
-    i: usize,
-    j: usize,
+    i: u8,
+    j: u8,
     schedules: u32,
 }
 
@@ -106,60 +106,75 @@ impl Search<'_> {
         if self.visits > 12_000_000 || (self.visits % 2048 == 1 && (self.stop)()) {
             return None;
         }
-        for &Pair { i, j, schedules } in &self.pairs {
-            let required = active & schedules;
-            if required == 0 {
-                continue;
-            }
-            let mut possible = 0u8;
-            let mut separate = false;
-            for (axis, (s, span)) in state.iter().zip(&self.axes).enumerate() {
-                let lo = &s.distance[0];
-                // An end is at most the length of the axis.
-                let a = lo[i] + span.width[i];
-                let b = lo[j] + span.width[j];
-                if a <= lo[j] || b <= lo[i] {
-                    separate = true;
-                    break;
-                }
-                let hi = &s.distance[1];
-                possible |= u8::from(a <= span.room[j] - hi[j]) << (2 * axis);
-                possible |= u8::from(b <= span.room[i] - hi[i]) << (2 * axis + 1);
-            }
-            if separate {
-                continue;
-            }
-            if possible == 0 {
-                active &= !required;
-                if active == 0 {
-                    return Some(());
-                }
-                continue;
-            }
-            let skip = active & !required;
-            if skip != 0 {
-                let mut child = *state;
-                self.visit(&mut child, skip)?;
-            }
-            for k in 0..4 {
-                let keep = required & self.remaining;
-                if keep == 0 {
-                    break;
-                }
-                if k == 2 && !state[0].intersect(&self.axes[0], i, j) {
-                    break;
-                }
-                if possible >> k & 1 == 0 {
+        'propagate: loop {
+            for &Pair { i, j, schedules } in &self.pairs {
+                let (i, j) = (usize::from(i), usize::from(j));
+                let required = active & schedules;
+                if required == 0 {
                     continue;
                 }
-                let mut child = *state;
-                let axis = k / 2;
-                let (u, v) = if k % 2 == 0 { (i, j) } else { (j, i) };
-                if child[axis].order(&self.axes[axis], u, v) {
-                    self.visit(&mut child, keep)?;
+                let mut possible = 0u8;
+                let mut separate = false;
+                for (axis, (s, span)) in state.iter().zip(&self.axes).enumerate() {
+                    let lo = &s.distance[0];
+                    // An end is at most the length of the axis.
+                    let a = lo[i] + span.width[i];
+                    let b = lo[j] + span.width[j];
+                    if a <= lo[j] || b <= lo[i] {
+                        separate = true;
+                        break;
+                    }
+                    let hi = &s.distance[1];
+                    possible |= u8::from(a <= span.room[j] - hi[j]) << (2 * axis);
+                    possible |= u8::from(b <= span.room[i] - hi[i]) << (2 * axis + 1);
                 }
+                if separate {
+                    continue;
+                }
+                if possible == 0 {
+                    active &= !required;
+                    if active == 0 {
+                        return Some(());
+                    }
+                    continue;
+                }
+                let skip = active & !required;
+                if skip != 0 {
+                    let mut child = *state;
+                    self.visit(&mut child, skip)?;
+                }
+                // Large boxes first. Reuse the current state for the
+                // last viable direction, including all forced moves.
+                for k in [1, 0, 3, 2] {
+                    let keep = required & self.remaining;
+                    if keep == 0 {
+                        break;
+                    }
+                    if k == 3 && !state[0].intersect(&self.axes[0], i, j) {
+                        break;
+                    }
+                    let bit = 1 << k;
+                    if possible & bit == 0 {
+                        continue;
+                    }
+                    possible ^= bit;
+                    let axis = k / 2;
+                    let (u, v) = if k % 2 == 0 { (i, j) } else { (j, i) };
+                    if possible == 0 {
+                        if state[axis].order(&self.axes[axis], u, v) {
+                            active = keep;
+                            continue 'propagate;
+                        }
+                        break;
+                    }
+                    let mut child = *state;
+                    if child[axis].order(&self.axes[axis], u, v) {
+                        self.visit(&mut child, keep)?;
+                    }
+                }
+                return Some(());
             }
-            return Some(());
+            break;
         }
         let plan = active.trailing_zeros() as usize;
         let cost = self.plans[plan].delay;
@@ -190,7 +205,11 @@ pub(super) fn place(floor: &Floor, plans: &[Plan], stop: &dyn Fn() -> bool) -> O
                 }
             }
             if schedules != 0 {
-                pairs.push(Pair { i, j, schedules });
+                pairs.push(Pair {
+                    i: i as u8,
+                    j: j as u8,
+                    schedules,
+                });
             }
         }
     }
