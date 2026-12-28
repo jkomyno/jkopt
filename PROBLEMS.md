@@ -449,23 +449,21 @@ bounds have no Lean optimality proof.
   The 1e-4 iteration count held. The gap and reference error rose at
   1e-6, so keep tighter targets in the regression panel.
 - [ ] **Reduce [split PDHG](benchmarks/speed.md#quadratic-programs) setup and iteration costs.**
-  Workspace reuse lowered peak live bytes. Shorter δ search lost checked
-  cases. Q-aware scaling, alternative initialization and proportional
-  updates failed to improve coverage on the 83-case screen. Keep automatic
-  selection unchanged pending evidence across more structures.
-  [The new split measurements](benchmarks/hillclimb.md#split-pdhg-on-quadratic-programs)
-  cut total solve allocations from 123 to 52 and 139 to 56 on two QPs
-  at 1e-6. Six models retained their KKT values at 1e-6 and 1e-8.
+  [Earlier trials](benchmarks/hillclimb.md#split-pdhg-on-quadratic-programs)
+  cut total allocations from 123 to 52 and 139 to 56 on two QPs.
+  A shorter δ search lost checked cases. Alternative scaling,
+  initialization and weight updates did not improve coverage.
   [Fresh networks](benchmarks/hillclimb.md#full-panels-and-fresh-networks)
-  passed 960/960 checks including construction and fallback time. Split
-  won at 512 nodes and lost at 32 and 128. Automatic Maros retained
-  138/138. Explicit split at 0.5 s went from 330/415 to 331/415.
-  [Presorted saddle rows and separate relaxation loops](benchmarks/quadratic-setup.md)
-  reduced total time across 138 QPs by 1.10% and 0.22% in two
-  five-round comparisons. Every exported LP and QP coordinate
-  matched. [Two split changes](benchmarks/quadratic-setup.md#split-pdhg)
+  favored split at 512 nodes and automatic selection at 32 and 128.
+  [Two split changes](benchmarks/quadratic-setup.md#split-pdhg)
   cut total time on six models by 3.59% at 1e-6 and 3.67% at 1e-8.
-  Compare new sparse families before changing automatic selection.
+  [Buffer reuse](benchmarks/quadratic-setup.md#reusing-pdhg-buffers)
+  removed two more allocations per solve on the profiled QPs.
+  [Checking restart prices](benchmarks/quadratic-setup.md#prices-at-a-limit)
+  improved 24 of 192 matched stops, with all primal vectors unchanged.
+  Explicit split still passed 340/415 at 0.5 s. Fifteen models timed
+  out in every round. Compare new sparse families before changing
+  automatic selection.
 - [x] **Reuse centered bounds and prices.** The [two split QPs](benchmarks/results/problems/split-heap.tsv)
   kept their iteration counts and used 96 and 112 allocations, down from
   168 and 196. [Automatic replay](benchmarks/results/problems/maros.tsv)

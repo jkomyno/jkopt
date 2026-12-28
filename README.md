@@ -174,8 +174,13 @@ both builds passed all 91 LPs and 138 QPs at 1e-8 in every round.
 The QP check measures optimality residuals. Against the archived costs,
 46 QPs differed by more than the reference tolerance on both builds.
 Median paired times fell 5.58% for LPs and 3.79% for QPs.
-The [QP changes since `77aab08`](benchmarks/quadratic-setup.md)
-preserved all 1,671,971 exported LP and QP coordinates.
+
+In a [follow-up comparison](benchmarks/quadratic-setup.md#reusing-pdhg-buffers),
+`4dc4c76` and `c52d0b3` matched on all 1,671,971 exported LP and QP
+coordinates in automatic mode. With [explicit split PDHG](benchmarks/quadratic-setup.md#prices-at-a-limit),
+checking earlier prices reduced the maximum residual at 24 of 192
+matched iteration limits. The other 168 tied. Both builds passed the
+same 340 of 415 timed trials.
 
 ### Earlier comparison with other solvers
 
