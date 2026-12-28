@@ -24,6 +24,7 @@ fn read(group: &[usize], loads: &[(Vec<usize>, usize)]) -> Option<Job> {
         choices.push((j, start..end));
     }
 
+    choices.sort_unstable_by_key(|(_, r)| (r.start, r.end));
     Some(Job {
         weight: weight? as i64,
         choices,
@@ -231,19 +232,64 @@ fn schedule(
     best
 }
 
+// Neighboring periods tend to change few active columns. Try a short
+// path through the row supports, starting at the sparsest end. This is
+// only an ordering guess. read still verifies every interval and weight.
+fn reorder(loads: &mut [(Vec<usize>, usize)], stop: &impl Fn() -> bool) -> Option<()> {
+    let mut support: Vec<Vec<u64>> = loads
+        .iter()
+        .map(|(row, _)| {
+            row.chunks(64)
+                .map(|part| part.iter().fold(0, |mask, &w| mask << 1 | u64::from(w > 0)))
+                .collect()
+        })
+        .collect();
+    let empty = vec![0; support[0].len()];
+
+    for i in 0..loads.len() {
+        if stop() {
+            return None;
+        }
+        let prev = if i == 0 { &empty } else { &support[i - 1] };
+        let next = (i..loads.len()).min_by_key(|&j| {
+            support[j]
+                .iter()
+                .zip(prev)
+                .map(|(a, b)| (a ^ b).count_ones())
+                .sum::<u32>()
+        })?;
+        support.swap(i, next);
+        loads.swap(i, next);
+    }
+    Some(())
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
     h: usize,
     groups: &[Vec<usize>],
-    loads: &[(Vec<usize>, usize)],
+    loads: &mut [(Vec<usize>, usize)],
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
-    let mut jobs = groups
-        .iter()
-        .map(|g| read(g, loads))
-        .collect::<Option<Vec<_>>>()?;
-    jobs.sort_by_key(|job| std::cmp::Reverse(job.weight));
+    // Give the placement search the same sparse end first when rows
+    // are already consecutive but presented in the opposite direction.
+    let width = |i: usize| loads[i].0.iter().filter(|&&w| w > 0).count();
+    if width(0) > width(loads.len() - 1) {
+        loads.reverse();
+    }
+
+    let parse = |rows: &[(Vec<usize>, usize)]| {
+        groups
+            .iter()
+            .map(|g| read(g, rows))
+            .collect::<Option<Vec<_>>>()
+    };
+    let mut jobs = parse(loads).or_else(|| {
+        reorder(loads, &stop)?;
+        parse(loads)
+    })?;
+    jobs.sort_by_key(|job| (std::cmp::Reverse(job.weight), job.choices.len()));
     let fixed: Vec<_> = loads.iter().map(|&(_, v)| v as i64).collect();
     let lower = price(&jobs, &fixed, &stop);
 
@@ -338,6 +384,32 @@ mod tests {
                 assert!(bound <= *load.iter().max().unwrap(), "trial {trial}");
             }
         }
+    }
+
+    #[test]
+    fn reorder_retries_the_interval_check_and_keeps_fixed_loads_attached() {
+        let mut rows = vec![
+            (vec![0, 3, 0], 4),
+            (vec![2, 0, 0], 1),
+            (vec![0, 3, 4], 3),
+            (vec![2, 0, 4], 2),
+        ];
+        assert!(read(&[0], &rows).is_none());
+        let mut original = rows.clone();
+        let cancelled = || true;
+        assert!(reorder(&mut rows, &cancelled).is_none());
+        assert_eq!(rows, original);
+        reorder(&mut rows, &|| false).unwrap();
+        for j in 0..3 {
+            assert!(read(&[j], &rows).is_some());
+        }
+        original.sort();
+        rows.sort();
+        assert_eq!(rows, original);
+
+        let mut impossible = vec![(vec![0, 2, 3], 0), (vec![1, 0, 3], 0), (vec![1, 2, 0], 0)];
+        reorder(&mut impossible, &|| false).unwrap();
+        assert!((0..3).any(|j| read(&[j], &impossible).is_none()));
     }
 
     #[test]

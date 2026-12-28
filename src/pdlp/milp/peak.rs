@@ -279,7 +279,7 @@ pub(super) fn evaluate(
     }
 
     if loads.len() > 64 {
-        return interval::trial(p, ids, h, &groups, &loads, stop);
+        return interval::trial(p, ids, h, &groups, &mut loads, stop);
     }
 
     let mut best = 0;
