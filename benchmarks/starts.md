@@ -252,6 +252,30 @@ model and layout pairs ran once per setting.
 We discarded these changes. The extra layouts bring the total
 to 21 per model. The `order` column identifies each permutation.
 
+### Keeping the same branch order
+
+Three changes kept the costs and bounds of `bb57e19` on nine models
+at their full caps. We first [counted instructions](results/repair/start-price-instructions.tsv)
+with `/usr/bin/time -l` on the release CLI with one solver thread and
+up to three concurrent jobs. Each variant ran once per model.
+`pricecode` is the control. Skipping zero terms in steepest-edge
+updates with guards for nonfinite values (`skipweight`) added 1.96%
+to the total and increased the count on all nine models.
+
+The other two variants moved that total by less than 0.2%. We
+[timed three alternating pairs](results/repair/start-arithmetic.tsv)
+per variant on the three schedules, `neos-4954672-berkel` and
+`ic97_potential`, one call at a time. The comparison used the
+original model order and three seconds to reach the cap. Every
+cost, bound and gap matched across all 30 pairs.
+
+| Trial | Change | Median paired time change | Range of changes in round totals |
+| --- | --- | ---: | ---: |
+| `packed-forward` | Use the shared index and value offsets of a transposed triangular factor directly. | −0.05% | −0.07% to +0.12% |
+| `active-price` | Reuse the active rows when a sparse pivot row touches too many columns to stay sparse. | +0.08% | −0.22% to +0.40% |
+
+We kept the existing code because neither gave a consistent speedup.
+
 ## When independent starts can be solved exactly
 
 The same grouping gives a simpler way to solve small components.
