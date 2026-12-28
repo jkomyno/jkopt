@@ -3,7 +3,7 @@
 
 mod forest;
 
-use super::{Duration, Incumbent, Problem, candidate};
+use super::{Duration, Incumbent, Problem, candidate, integral::Signs, links::gated_columns};
 use crate::Sense;
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -66,49 +66,56 @@ impl Network {
         }
 
         let mut balance = Vec::with_capacity(m);
-
-        let mut ends = vec![[None; 2]; 2 * n];
-
+        let mut signs = Signs::new(m);
+        let mut first = vec![None; 2 * n];
+        let mut second = vec![None; 2 * n];
         let mut link = vec![None; 2 * n];
         let rows = p.row_bounds();
 
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
-
             if rows.lower()[i] == rows.upper()[i] {
                 let node = balance.len();
+                if node >= m {
+                    return None;
+                }
                 balance.push(small(rows.lower()[i])?);
 
-                for (&j, &v) in js.iter().zip(vs) {
+                // A flow must enter one balance and leave another.
+                // Equal signs require negating exactly one of the rows.
+                for (&j, &a) in js.iter().zip(vs) {
                     let j = j as usize;
-
-                    if binary[j]
-                        || v.abs() != 1.
-                        || ends[j][usize::from(v > 0.)].replace(node).is_some()
-                    {
+                    if binary[j] || a.abs() != 1. {
                         return None;
+                    }
+                    if let Some((u, positive)) = first[j] {
+                        if second[j].replace(node).is_some()
+                            || !signs.join(node, u, positive == (a > 0.))
+                        {
+                            return None;
+                        }
+                    } else {
+                        first[j] = Some((node, a > 0.));
                     }
                 }
             } else {
-                // x - M*z <= 0. Each switch pays for exactly one arc.
-                if js.len() != 2 || rows.upper()[i] != 0. {
+                // Capacity is relaxed. Only the implication from a
+                // positive flow to its private switch is needed.
+                if js.len() != 2 || vs.iter().any(|&a| small(a).is_none()) {
                     return None;
                 }
-
-                let k = vs.iter().position(|&v| v == 1.)?;
-                let (j, z) = (js[k] as usize, js[1 - k] as usize);
-
-                if binary[j]
-                    || !binary[z]
-                    || small(vs[1 - k])? >= 0
-                    || link[j].replace(z).is_some()
-                    || link[z].replace(j).is_some()
-                {
+                let (z, mut flows) = gated_columns(p, &binary, i)?;
+                let j = flows.next()?;
+                if binary[j] || link[j].replace(z).is_some() || link[z].replace(j).is_some() {
                     return None;
                 }
             }
         }
-
+        for (i, b) in balance.iter_mut().enumerate() {
+            if signs.root(i).1 {
+                *b = -*b;
+            }
+        }
         if balance.len() != m || balance.iter().sum::<i64>() != 0 {
             return None;
         }
@@ -117,10 +124,15 @@ impl Network {
         let mut outgoing = vec![vec![]; m];
         let mut arcs = Vec::with_capacity(n);
 
-        for (j, &[from, to]) in ends.iter().enumerate() {
+        for j in 0..2 * n {
             if !binary[j] {
-                let (from, to, z) = (from?, to?, link[j]?);
-
+                let (u, positive) = first[j]?;
+                let (v, z) = (second[j]?, link[j]?);
+                let (from, to) = if positive ^ signs.root(u).1 {
+                    (v, u)
+                } else {
+                    (u, v)
+                };
                 let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
                 incoming[to].push(arcs.len());
@@ -742,6 +754,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    // Two suppliers and two buyers. After the first lane carries a
+    // units the other three must carry 3-a, 2-a and a respectively.
+    fn shipping(signs: u8, conflict: bool) -> (Problem, Vec<usize>) {
+        let edges = [(0, 2), (0, 3), (1, 2), (1, 3)];
+        let mut lower = vec![-3., -2., 2., 3.];
+        let mut upper = lower.clone();
+        let mut entries = Vec::new();
+        for (i, (from, to)) in edges.into_iter().enumerate() {
+            let at_source = if conflict && i == 0 { 1. } else { -1. };
+            entries.extend([
+                (from, i, at_source),
+                (to, i, 1.),
+                (i + 4, i, 1.),
+                (i + 4, i + 4, -3.),
+            ]);
+            lower.push(f64::NEG_INFINITY);
+            upper.push(0.);
+        }
+        for (i, (l, u)) in lower.iter_mut().zip(&mut upper).enumerate() {
+            if signs & (1 << i) != 0 {
+                (*l, *u) = (-*u, -*l);
+            }
+        }
+        for (i, _, value) in &mut entries {
+            if signs & (1 << *i) != 0 {
+                *value = -*value;
+            }
+        }
+        let p = Problem::minimize(
+            vec![1., 5., 4., 0., 2., 3., 7., 5.],
+            Csr::from_triplets(lower.len(), 8, entries).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; 8], vec![3., 3., 3., 3., 1., 1., 1., 1.]).unwrap(),
+        )
+        .unwrap();
+        (p, (4..8).collect())
+    }
+
+    #[test]
+    fn reorienting_either_margin_or_gate_preserves_the_shipping_proof() {
+        for signs in 0..=u8::MAX {
+            let (p, ids) = shipping(signs, false);
+            let (point, bound) = trial(&p, &ids, || false, None, || {}).unwrap();
+            assert_eq!(bound, Some(17.));
+            assert_eq!(point.objective, 17.);
+            assert_eq!(&point.x[..4], &[2., 1., 0., 2.]);
+            assert_eq!(point.violation, 0.);
+        }
+        let (p, ids) = shipping(3, true);
+        assert!(Network::read(&p, &ids).is_none());
     }
 
     #[test]

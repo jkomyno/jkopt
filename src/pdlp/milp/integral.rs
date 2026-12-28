@@ -421,14 +421,14 @@ pub(super) enum CostStep {
 // Each pair imposes a relative sign on two rows (or two columns).
 // The parent link records whether to negate on the way to the root.
 // Halving a path combines those two sign changes.
-struct Signs(Vec<(usize, bool)>);
+pub(super) struct Signs(Vec<(usize, bool)>);
 
 impl Signs {
-    fn new(n: usize) -> Self {
+    pub(super) fn new(n: usize) -> Self {
         Self((0..n).map(|j| (j, false)).collect())
     }
 
-    fn root(&mut self, mut j: usize) -> (usize, bool) {
+    pub(super) fn root(&mut self, mut j: usize) -> (usize, bool) {
         let mut flip = false;
 
         while self.0[j].0 != j {
@@ -441,7 +441,7 @@ impl Signs {
         (j, flip)
     }
 
-    fn join(&mut self, j: usize, k: usize, opposite: bool) -> bool {
+    pub(super) fn join(&mut self, j: usize, k: usize, opposite: bool) -> bool {
         let (j, left) = self.root(j);
         let (k, right) = self.root(k);
         let flip = opposite ^ left ^ right;
