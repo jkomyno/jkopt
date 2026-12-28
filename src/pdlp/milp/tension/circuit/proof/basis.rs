@@ -123,6 +123,7 @@ impl Basis {
                     .blocks
                     .push(Vec::with_capacity(BLOCK_ROWS * self.pitch));
             }
+
             let begin = i * self.pitch;
             history.blocks[b].extend_from_slice(&self.inverse[begin..begin + self.pitch]);
             history.count += 1;
@@ -231,8 +232,10 @@ impl Basis {
         // pass the second test. Keep possible ties in their input order.
         let mut candidates = [0u8; MAX];
         let mut count = 0;
+
         for (j, &q) in a.iter().enumerate() {
             let w = self.price[j];
+
             if w <= q * ratio && q > 1e-6 && self.stride[j] != 0 {
                 candidates[count] = j as u8;
                 count += 1;
@@ -246,6 +249,7 @@ impl Basis {
         for &u in &candidates[..count] {
             let j = u as usize;
             let q = a[j];
+
             if q > largest && self.price[j] <= ratio * q {
                 best = Some(j);
                 largest = q;
@@ -373,6 +377,7 @@ mod tests {
                     2 => 0.,
                     _ => (draw(512) as f64 - 128.) * 2f64.powi(draw(40) as i32 - 20),
                 };
+
                 basis.price[j] = match draw(6) {
                     0 => 0.,
                     1 => -1e-7,
@@ -380,6 +385,7 @@ mod tests {
                     3 => *q * 100. - 1.0e-7,
                     _ => draw(1000) as f64 * 2f64.powi(draw(40) as i32 - 20),
                 };
+
                 basis.stride[j] = u8::from(draw(6) > 0);
             }
 
@@ -388,6 +394,7 @@ mod tests {
                 .filter(eligible)
                 .map(|j| (basis.price[j].max(0.) + 1e-7) / a[j])
                 .fold(f64::INFINITY, f64::min);
+
             let expected = (0..n)
                 .rev()
                 .filter(eligible)
@@ -405,6 +412,7 @@ mod tests {
             r.push(k, 2).unwrap();
             b.replace(b.direction(&r), 1., 2 * MAX + k, 2, k);
         };
+
         let state = |b: &Basis| (b.z, b.x, b.price, b.stride, b.tight, b.inverse.clone());
         let initial = state(&basis);
 

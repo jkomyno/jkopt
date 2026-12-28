@@ -93,6 +93,7 @@ pub(super) fn choose(splits: &[Circuit], period: i32, x: &Point) -> Option<Choic
 
 pub(super) fn circuits(model: &Model, projection: &Projection) -> Vec<Circuit> {
     let n = model.edges.len();
+
     let mut paths = vec![[0_i8; MAX]; model.n];
     let seen = projection.walk(model, |u, v, i, s| {
         paths[v] = paths[u];

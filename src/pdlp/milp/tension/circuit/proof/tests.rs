@@ -234,6 +234,7 @@ fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
                     improvements += 1;
                     upper = cost;
                 }
+
                 Some(cost)
             },
         );

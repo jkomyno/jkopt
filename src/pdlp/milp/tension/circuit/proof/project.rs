@@ -55,6 +55,7 @@ impl Projection {
             let d = f64::from(model.edges[i].origin) + duration;
             time[v] = time[u] + f64::from(sign) * d;
         });
+
         let mut phases = [0; LIMIT];
 
         for i in 0..model.n {

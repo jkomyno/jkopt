@@ -89,6 +89,7 @@ fn independent_event_groups_share_an_origin_and_ignore_unused_durations() {
         if !cost.is_finite() {
             continue;
         }
+
         let mut entries = Vec::new();
 
         for i in 0..4 {
@@ -102,6 +103,7 @@ fn independent_event_groups_share_an_origin_and_ignore_unused_durations() {
         let mut prices = p.objective().repeat(2);
         let mut lo = p.var_bounds().lower().repeat(2);
         let mut hi = p.var_bounds().upper().repeat(2);
+
         prices.push(2.);
         lo.push(0.);
         hi.push(1.);
@@ -112,6 +114,7 @@ fn independent_event_groups_share_an_origin_and_ignore_unused_durations() {
             Bounds::new(lo, hi).unwrap(),
         )
         .unwrap();
+
         let ids = [7, 8, 9, 10, 18, 19, 20, 21];
         let graph = Graph::read(&q, &ids, &|| false).unwrap();
         let time = graph.polish(&[0; LIMIT], &|| false).unwrap();

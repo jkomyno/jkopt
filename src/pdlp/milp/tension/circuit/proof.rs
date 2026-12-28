@@ -298,6 +298,7 @@ pub(super) fn strengthen(
             if result.improves(&point, 1., 0.) {
                 result.set_incumbent(point, start);
             }
+
             Some(value)
         });
     }

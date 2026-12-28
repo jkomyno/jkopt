@@ -191,12 +191,14 @@ pub(super) fn prove(
                 if current.certify(model, &pool.rows) < target {
                     return None;
                 }
+
                 closed = true;
                 continue;
             };
             let high = choice.fraction >= 0.5;
 
             current.save();
+
             (choice, high, true)
         };
 
