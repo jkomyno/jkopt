@@ -192,6 +192,7 @@ impl Model {
         // dropped constraints still have to pass the primal check.
         let mut owners = vec![0; n];
         let mut faces = vec![vec![]; n];
+        let mut load = vec![0; n + 1];
         for i in 0..p.num_rows() {
             let mut k = 0;
             let mut z = None;
@@ -239,14 +240,31 @@ impl Model {
             } else if rows.lower()[i] != rows.upper()[i]
                 && let Some(cap) = capacity(b)
             {
-                let mut load = vec![0; n + 1];
+                load.fill(0);
                 for (j, v) in entries(p, i) {
                     load[j] = capacity(v * s)?;
                 }
-                responses[k].limits.push(Limit {
-                    load,
-                    capacity: i64::from(cap),
-                });
+                // Even if each demand chooses its heaviest route
+                // and the response its heaviest branch, some resources
+                // can never overflow. Drop them before building the LP.
+                let r = &responses[k];
+                let branch = r.branches.iter().map(|&j| i64::from(load[j])).max()?;
+                let mut peak = 0;
+                for d in &demands {
+                    let rate = d
+                        .routes
+                        .iter()
+                        .map(|&j| i64::from(load[j]) + r.takes[j] * branch)
+                        .max()?;
+                    peak += d.amount * rate;
+                    if peak > i64::from(cap) {
+                        responses[k].limits.push(Limit {
+                            load: load.clone(),
+                            capacity: i64::from(cap),
+                        });
+                        break;
+                    }
+                }
             }
         }
         let mut charges = vec![];
