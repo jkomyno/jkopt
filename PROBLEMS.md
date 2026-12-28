@@ -203,9 +203,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   | [Mixed assignments](benchmarks/hillclimb.md#repair-at-the-first-node) | The first node reached 48 of 48 optimal costs, up from 26. | Only 16 had matching bounds. |
   | [Timetables](benchmarks/hillclimb.md#periodic-timetables) | First points on 30 fresh pairs arrived in 6.42 ms at the median, down from 37.50 ms. | Seed 829 took 72.4 ms, up from 42.9 ms. |
   | [Equipment renewal](benchmarks/hillclimb.md#when-the-first-renewal-plan-arrives) | The first node proved all 1,440 costs across 96 fresh models, up from 20. | Five comparable points arrived later on public inputs. |
-  | [Fixed-charge shipping](benchmarks/regressions.md#choosing-lanes-for-fixed-charge-shipments) | First-node optimal costs rose from 288 to 540 of 648. | Only 18 were proved. First-node time rose 3.02% at the paired median. |
+  | [Fixed-charge shipping](benchmarks/freight.md#orienting-supply-and-demand-rows) | First-node proofs rose from 27 to 648 of 648 on the earlier inputs. All 864 fresh trials closed, up from 30. | Test more than ten sites and shipments with additional side constraints. |
   | [Peak loads](benchmarks/peak-loads.md#skipping-plans-with-an-unavoidable-peak) | Pruning closed 1,692/1,692 first-node trials, up from 1,253. The 20-job `bppc4-08` closed at 53. | Test larger schedules where the scan exhausts its 16,384 branches. |
-  | [Freight with fixed and per-unit charges](benchmarks/freight.md#independent-checks-on-small-networks) | First-node proofs rose from 204 to 825 of 864. All 864 closed by 500 nodes. | Tight capacities still left 39 gaps at one node. The forest calculation covers at most 16 sites. |
+  | [Freight](benchmarks/freight.md#split-deliveries-at-binding-capacities) | Split deliveries closed all 39 earlier first-node gaps. Fresh trials rose from 814 to 864 proofs out of 864. | The forest handles at most 16 sites. The capacity check requires a connected network, at most 32 arcs and at most 16,384 flow combinations. |
 
 - [ ] **Improve incumbent quality and bounds.** Compare first feasible
   points, final costs and bounds at the same deadline and at the same

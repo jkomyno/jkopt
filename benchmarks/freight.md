@@ -232,3 +232,61 @@ do
     --orders original reverse 544179 --nodes 1 100000
 done
 ```
+
+## Split deliveries at binding capacities
+
+Two parallel lanes can each carry two units. Sending three units
+requires both opening fees, even when one lane is cheaper at every
+volume. In that case the cheapest forest overloads a lane and cannot
+supply a certificate.
+
+When this occurs, `d798d87` tries a
+[bounded calculation](../src/pdlp/milp/network/forest.rs) on small
+connected networks with unit prices. It chooses a spanning tree,
+enumerates the other arc flows and processes the tree from its leaves
+to its root. At each leaf only one flow is unknown. Its balance fixes
+the amount and direction.
+
+For fixed switches an incidence matrix with integral bounds and
+balances admits an integral optimum whenever feasible. Rounding
+fractional capacities up gives a lower bound. Nonnegative opening
+fees let unused switches stay closed in this relaxation. A proof
+requires an optimum of the relaxation that satisfies **all original
+rows and bounds** at zero violation. The solver abandons the attempt
+on interruption, above 32 arcs, above 16,384 combinations or when the
+reconstructed point fails its checks. The original 16-site limit
+on the forest still applies.
+
+The [paired results](results/repair/capacities.tsv) compare `db59c04`
+with `d798d87`, using the earlier two sets above and another 144 seeds.
+The generator chooses its path in advance. We checked all 1,440
+distinct models and layouts independently with HiGHS 1.16.1, a zero
+MIP relative gap and feasibility tolerances of 1e-9. Rust tests also
+enumerate all seven arc flows directly on 128 networks, both with and
+without tighter individual limits.
+
+| Panel | Node limit | Points at the optimum | Proofs | Total nodes | Paired median time change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous | 1 | 849 → 864 | 825 → 864 | 42 → 0 | −8.58% |
+| Previous | 500 | 864 → 864 | 864 → 864 | 120 → 0 | −8.55% |
+| New | 1 | 840 → 864 | 814 → 864 | 58 → 0 | −8.16% |
+| New | 500 | 864 → 864 | 864 → 864 | 163 → 0 | −8.16% |
+
+At the first node, 15 earlier and 12 new inputs had lacked any point.
+All 3,456 calls on the new build matched the enumerated cost and bound
+with zero violation. On the 864 additional shipping trials above, the
+two builds agreed on every cost, bound and status at both limits.
+The [public models](results/repair/capacities-public.tsv) again
+retained all 72 proofs. Median paired time rose 1.27% on `p200x1188c`
+and 0.99% on `k16x240b`.
+
+Use the commands above for the previous inputs. For the new panel run
+
+```sh
+for suite in loose tight
+do
+  mise exec -- uv run scripts/check_network_charges.py "$before" "$after" \
+    --suite "$suite" --seed 1827031 --count 144 --rounds 1 \
+    --orders original reverse 340539 --nodes 1 500
+done
+```
