@@ -1555,8 +1555,8 @@ test, 46 of 138 QP costs disagreed on **both** builds in every round.
 The largest relative difference was 90% on `liswet8`. The 690 KKT
 passes therefore include 230 reference misses per build.
 
-We also exported `liswet8` with `1c9a633` and `cff2f1c` at the same
-tolerance and time limit. Every coordinate and multiplier matched. The
+We also exported `liswet8` with `1c9a633`, `cff2f1c` and `2b0703c` at
+the same tolerance and time limit. Every coordinate and multiplier matched. The
 [rational check](maros.md#full-automatic-qp-sweep) on each export
 gave 714.470059 ≤ optimum ≤ 714.470060 for the pinned file. The
 [manifest](maros.tsv) still lists 7144.7006.
@@ -1986,4 +1986,69 @@ the macOS process counters, omit `--counters`.
 mise exec -- uv run --no-project scripts/compare_affine_socp.py \
   "$before" "$after" --squares --precision f32 --rounds 5 \
   --time-limit .05 --tolerance 1e-6 --counters
+```
+
+## Third full replay
+
+At `2b0703c`, the [three original-order panels](results/repair/third/)
+held all 410 baseline passes and reached 460 of 800 in five rounds.
+The [compact MILP panel](results/repair/third/mip-cumulative.tsv) again
+passed 32 of 72 cases each round. The median cost on `csched007` fell
+from 398 to 396. For the first time, all the previously weaker median
+costs and bounds from the compact replays improved on `1c9a633`.
+
+| Metric at 1 s | Better median | Tied median | Worse median | Individual losses |
+| --- | ---: | ---: | ---: | ---: |
+| Cost | 16 | 44 | 0 | 0/300 |
+| Bound | 25 | 38 | 0 | 2/315 |
+| Gap | 25 | 35 | 0 | 0/300 |
+
+The denominators require a checked result from both builds. The new
+reference rejection on `neos-3754480-nidda` removes its five rows
+from these comparisons. Both individual losses were on `csched010`.
+Its bound fell from 356.31 to 356 in two rounds, and rose to 357 in
+three. In every round the schedule cost fell from 486 to 476.
+
+At the [36 fixed caps](results/repair/third/mip-nodes.tsv), costs
+improved in 60 pairs, bounds and gaps in 75 each. The rest tied.
+Including two new proofs before branching, the median paired change
+in total time was −8.57%. For the 34 models that reached identical
+counts, every round took less time, with a median change of −1.39%
+after the [0.39% increase](#second-full-replay) in the second replay.
+The largest three increases at fixed work were `neos-4954672-berkel`
+(+20%), `tr12-30` (+15%) and `ran14x18-disj-8` (+11.8%). All three
+returned cheaper points and stronger bounds. `bppc4-08` took 5.6%
+longer at the same cost of 53 and bound of 52.
+
+The [12 separate cases](results/repair/third/orion-local.tsv)
+retained 20/60 passes per order. All three median bounds on
+`iis-glass-cov` rose to 15. The remaining weaker median bound was
+on `k16x240b` with shuffle seed 741607. The bound declined from
+7,775.28 to 7,771, the cost fell from 13,349 to 12,914 and the
+relative gap fell from 41.75% to 39.83%. Two individual gaps widened,
+one each on `iis-glass-cov` and `neos-4736745-arroux`.
+
+The [continuous cone panel](results/repair/third/cone-final.tsv)
+retained every strict pass and added `db-shear-wall`. The median round
+total fell from 7.116 to 6.582 s. The median on `chainsing-50000-3`
+fell from 22.54 to 18.87 ms. Among the 50 shared timeouts, 45 largest
+residuals fell and five tied. Of the 150 common passes, 145 matched.
+On `qssp90` the gap increased from 2.500941e-9 to 2.500943e-9.
+Peak memory fell from 495.1 to 424.6 MB, and from 613.4 to 424.6 MB on
+the [eight controls](results/repair/third/cone-memory.tsv)
+against `e0a0a96`.
+
+All 235 [mixed-integer cone points](results/repair/third/misocp-final.tsv)
+on each build passed feasibility. The number of numerical closures per
+round rose from 37 to 45. The repaired build still missed 16 published
+costs per round and stopped at 100,000 nodes on two schedules. Median
+round time fell from 11.170 to 7.119 s. Across four
+column orders all 200 paired power schedules returned cheaper points,
+stronger bounds and narrower gaps.
+
+Recount the passes and check all 180 fixed-cap pairs with
+
+```sh
+mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/third \
+  --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
 ```
