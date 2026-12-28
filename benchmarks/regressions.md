@@ -1629,3 +1629,33 @@ for size in 6 8 10; do
     --rounds 3 > "packing-$size.tsv"
 done
 ```
+
+## Skipping zero row prices
+
+Every row still contributes to primal feasibility. In `662ad52`
+a zero row multiplier skips the corresponding entries of the
+compensated transposed product when the matrix coefficient is finite.
+The guard matters because scaling can overflow a coefficient. The
+tests check that case and cancellation across a zero price.
+
+Five paired rounds compared `a075332` with `662ad52` on the
+[34 matched node counts](results/repair/zero-prices.tsv) from the
+[second replay](#second-full-replay). Total solve time fell by 0.17%
+to 0.51% per round. The median paired reduction was 0.37%. Nineteen of 34
+median times fell. All 170 point costs matched. One bound rose from 3,482.326 to 3,482.424
+on `ran14x18-disj-8` and 169 tied. All 340 solves hit their node
+limits. Running to a fixed node count still allows time-dependent
+choices within each search.
+
+We discarded two alternatives. Skipping zero primal entries as well
+cut total instructions by 3.27% across 34 inputs in a diagnostic run
+but slowed ten of eleven median times in a three-round pilot. Skipping
+every zero price without checking the coefficient saved 0.78% in three
+paired rounds but left a finite column sum after an overflow.
+
+We repeated the [LP and QP checks](#repeating-the-lp-and-qp-checks)
+on the solver code at `cff2f1c` and `662ad52`. All 455 LP pairs and
+690 QP pairs matched on each independent residual, the reference
+error and the pass decision. Every QP iteration count matched too.
+The median changes in round time were +0.012% for LP and −0.017%
+for QP.
