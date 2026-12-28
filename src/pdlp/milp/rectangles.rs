@@ -1,10 +1,12 @@
-//! Minimize weighted completion time for jobs that occupy fixed-size
+//! Optimize weighted center distances for a layout or the weighted
+//! completion time of jobs that occupy fixed-size
 //! rectangles during processing. Generate start times by releasing area
 //! at completion events. Many schedules impose nearly the same spatial
 //! disjunctions, so solve their placements in one search.
 
 mod calendar;
 mod geometry;
+mod layout;
 mod orient;
 mod read;
 
@@ -43,7 +45,9 @@ struct Placement {
 }
 
 pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
-    let model = read::Model::parse(p, ids)?;
+    let Some(model) = read::Model::parse(p, ids) else {
+        return layout::trial(p, ids, &stop);
+    };
     let plans = calendar::generate(&model.floor, &stop)?;
     let placement = orient::place(&model.floor, &plans, &stop)?;
     let plan = &plans[placement.plan];
