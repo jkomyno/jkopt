@@ -162,6 +162,45 @@ class Coverage(unittest.TestCase):
                 }
                 self.assertEqual(missing, expected if panel == "compact" else set())
 
+    def test_split_prices_at_every_recorded_timeout(self):
+        folder = BENCH / "results/repair/qp"
+        records = mip.read(folder / "price-stop-points.tsv")
+        limits = {(r["name"], r["cap"], r["build"]): r for r in records}
+        self.assertEqual(len(limits), len(records))
+
+        # Both builds in the earlier timing study gave the same residuals
+        # at each limit. Use the second build for that comparison.
+        stops = set()
+        measures = ("kkt_primal", "kkt_dual", "kkt_gap")
+        for table in ("split-full.tsv", "price-full.tsv"):
+            timed = [r for r in mip.read(folder / table) if r["status"] == "TimeLimit"]
+            self.assertEqual(len(timed), 150)
+            for row in timed:
+                name, cap = row["name"], row["iterations"]
+                stops.add((name, cap))
+                build = "before" if table == "split-full.tsv" else row["build"]
+                replay = limits[name, cap, build]
+                for field in (*measures, "objective_error"):
+                    self.assertEqual(float(replay[field]), float(row[field]), (name, cap, field))
+
+        self.assertEqual(len(stops), 192)
+        self.assertEqual(len(limits), 2 * len(stops))
+        improvements = Counter()
+        for name, cap in stops:
+            with self.subTest(model=name, iterations=cap):
+                before, after = (limits[name, cap, side] for side in self.workers)
+                for row in (before, after):
+                    self.assertEqual(row["status"], "IterationLimit")
+                    self.assertEqual(row["iterations"], cap)
+                for field in ("x_sha256", "objective", "kkt_primal"):
+                    self.assertEqual(after[field], before[field])
+                for field in ("kkt_dual", "kkt_gap"):
+                    self.assertLessEqual(float(after[field]), float(before[field]))
+                old, new = (max(float(row[k]) for k in measures) for row in (before, after))
+                if new < old:
+                    improvements[name] += 1
+        self.assertEqual(improvements, {"qscsd8": 15, "qship12l": 8, "qship12s": 1})
+
     def test_historical_counts_exclude_extra_schedule_permutations(self):
         counts = Counter()
         for _, trials in panels(BENCH / "results/climb"):
