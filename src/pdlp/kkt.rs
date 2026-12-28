@@ -159,6 +159,12 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             let j = col as usize;
             dot.accumulate(*value, x[j]);
 
+            // A finite coefficient times a zero price leaves both
+            // parts of the transposed product unchanged.
+            if multiplier == 0. && value.is_finite() {
+                continue;
+            }
+
             let mut column = Dot {
                 sum: aty[j],
                 error: aty_error[j],
@@ -677,6 +683,43 @@ mod tests {
         assert_eq!(kkt.primal, 1.);
         assert_eq!(kkt.primal_objective, 0.5);
         assert_eq!(p.objective_value(&x), 0.5);
+    }
+
+    #[test]
+    fn zero_prices_preserve_row_activity_and_compensated_column_sums() {
+        let entries = (0..4).flat_map(|i| (0..4).map(move |j| (i, j, 1.)));
+        let p = Problem::minimize(
+            vec![1.; 4],
+            Csr::from_triplets(4, 4, entries).unwrap(),
+            Bounds::equal_to(vec![1.; 4]).unwrap(),
+            Bounds::free(4),
+        )
+        .unwrap();
+        let mut products = Products::default();
+
+        // The middle zero separates the low bit from the cancellation.
+        let values = [1e16, 1., -0., -1e16];
+        let kkt = evaluate(&p, &values, &values, &mut products);
+        assert_eq!(products.activity, [1.; 4]);
+        assert_eq!(products.aty, [1.; 4]);
+        assert_eq!(kkt.worst(), 0.);
+    }
+
+    #[test]
+    fn zero_price_does_not_hide_an_overflowed_coefficient() {
+        let mut a = Csr::from_triplets(1, 1, [(0, 0, f64::MAX)]).unwrap();
+        a.scale(&[2.], &[1.]);
+        let p = Problem::minimize(
+            vec![0.],
+            a,
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::free(1),
+        )
+        .unwrap();
+        let mut products = Products::default();
+        let kkt = evaluate(&p, &[0.], &[0.], &mut products);
+        assert!(!products.aty[0].is_finite());
+        assert!(!kkt.worst().is_finite());
     }
 
     #[test]
