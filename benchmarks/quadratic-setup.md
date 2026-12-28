@@ -178,3 +178,67 @@ showed one fewer allocation on each input. Peak live bytes fell from
 matched in counts and bytes. Use the [split commands](hillclimb.md#split-pdhg-on-quadratic-programs)
 with ten rounds and the three `label=path` arguments in table order.
 Use the first and last binaries for the heap traces.
+
+## All 83 nondiagonal QPs
+
+To check the two split changes on the full panel, we ran
+[all 83 cases](results/repair/qp/split-full.tsv) in five paired rounds.
+The earlier build (`before` or `stepx`) is `9730789`. The later one
+(`after` or `finale`) is `4dc4c76`. We requested PDHG explicitly and
+used one CPU thread. Verification includes setup, iteration time and
+a separate KKT calculation in original units.
+
+| Trials | Before | After | Median paired change |
+| --- | ---: | ---: | ---: |
+| 83 models per round | 13.562 s | 13.276 s | −2.15% |
+| 68 common passes per round | 5.615 s | 5.334 s | −5.00% |
+
+Times are medians of five round totals. Individual medians fell on
+69 cases and rose on 14. Both builds passed the same 340 of 415
+calls. Every pass matched on iterations and independently checked
+residuals. In ten passing calls per build, the cost differed from
+the archive by more than 1e-6.
+
+The same 15 cases hit the half-second limit in every round. The
+maximum independently checked residual fell in 56 of 75 pairs,
+tied in 11 and rose in eight. All five increases on `qscsd8` and
+three on `qship12l` came with more completed iterations.
+
+At the [101 distinct model and iteration pairs](results/repair/qp/split-stops.tsv)
+observed across all 150 timeout calls, the two CLIs reported identical
+objectives, dual estimates, primal and dual errors, gaps and restart
+counts. This includes all 13 stopping points on `qscsd8` and `qship12l`.
+The timed calls stopped at different iterations along the same sequence.
+The values at the matching caps are the solver's own residuals. Every
+one also matched the corresponding timed solver measurement after
+rounding to the harness precision.
+
+To repeat the check, take each distinct `name` and `iterations` from
+the `TimeLimit` rows in the panel. Run both release CLIs at that cap.
+The expected status is `IterationLimit` and the exit code is 1.
+
+```sh
+"$binary" solve ".cache/benchmarks/maros/$name.qps" \
+  --method pdhg --tolerance 1e-6 --threads 1 --precision f64 \
+  --iteration-limit "$iterations" --time-limit 5
+```
+
+On [fresh network QPs](results/repair/qp/split-networks.tsv), the
+same pair of builds passed all 960 checks, including the cost against
+a known optimum. The 480 pairs matched on all fields except the build
+and time. With 32, 128 and 512 nodes, median paired time changed by
+−1.74%, −1.39% and −1.62% in explicit PDHG and by −0.64%, +0.20%
+and −0.05% in automatic mode. The automatic results give little
+reason to change dispatch.
+
+Use release builds with `direct,threads`. For the panel supply the
+`maros` harnesses, and for the networks supply `trace`. Build 0 is
+the earlier revision and build 1 is the later revision.
+
+```sh
+mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
+  before="$maros_before" after="$maros_after" --method pdhg \
+  --subset nondiagonal --tolerance 1e-6 --time-limit .5 --jobs 1 --rounds 5
+mise exec -- uv run --no-project scripts/check_network_optima.py \
+  --kind qp --seed 370767 --rounds 5 "$trace_before" "$trace_after"
+```
