@@ -1527,14 +1527,20 @@ had a cheaper point, a stronger bound and a smaller gap.
 The LP and QP harnesses read back the exported points and recompute
 primal error, dual error and the gap at 1e-8. These controls are
 separate from the 800 pairs above. The builds use the solver code at
-`1c9a633` and `cff2f1c`. The LP runner alternates builds by round and
+`1c9a633` and `2b0703c`. The LP runner alternates builds by round and
 the QP runner rotates them by round and model. All runs used one CPU
 thread and the automatic method.
 
 | Panel | Limit | Verified before → after | Median round time before → after | Median paired change |
 | --- | ---: | ---: | ---: | ---: |
-| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.735 → 2.595 s | −5.46% |
-| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.880 → 1.834 s | −2.44% |
+| [91 Netlib LPs](results/repair/netlib.tsv) | 5 s | 455 → 455 | 2.753 → 2.606 s | −5.16% |
+| [138 Maros QPs](results/repair/maros.tsv) | 2 s | 690 → 690 | 1.877 → 1.837 s | −2.24% |
+
+We repeated these controls after the simplex and cone changes. All
+2,290 records match the earlier [LP](results/repair/second/netlib.tsv)
+and [QP](results/repair/second/maros.tsv) checks against `cff2f1c`
+in every field except elapsed time. All five round totals fell on
+each panel relative to `1c9a633`.
 
 Every LP also matched its reference objective at 1e-8. On `dfl001`
 the gap grew from 1.32e-12 to 2.50e-11 and the reference error from
@@ -1549,8 +1555,8 @@ test, 46 of 138 QP costs disagreed on **both** builds in every round.
 The largest relative difference was 90% on `liswet8`. The 690 KKT
 passes therefore include 230 reference misses per build.
 
-We exported `liswet8` again with each binary at the same tolerance
-and time limit. Every coordinate and multiplier matched. The
+We also exported `liswet8` with `1c9a633` and `cff2f1c` at the same
+tolerance and time limit. Every coordinate and multiplier matched. The
 [rational check](maros.md#full-automatic-qp-sweep) on each export
 gave 714.470059 ≤ optimum ≤ 714.470060 for the pinned file. The
 [manifest](maros.tsv) still lists 7144.7006.
