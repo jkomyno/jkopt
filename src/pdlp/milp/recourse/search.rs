@@ -164,7 +164,7 @@ impl Model {
             if plan.excess < best
                 && let Some(domain) = work.prepare(&self, prices, plan, false)
             {
-                work.cutpoints(domain, &mut points);
+                work.cutpoints(domain, &mut points, &[]);
                 for &t in &points {
                     let value = work.point(&[], t, best);
                     if value < best {
@@ -175,7 +175,6 @@ impl Model {
             }
             Some(())
         })?;
-        let (head, t) = head?;
         let ordinary = Supports {
             end: self.demands.len(),
             limit: (max_fee / 1024).max(1),
@@ -183,41 +182,94 @@ impl Model {
             ..feeding
         };
         let margins = self.margins(prices);
-        let mut gap = limit;
+        let mut gap = i64::MAX / 4;
         let mut incumbent = None;
-        ordinary.visit(self.feeding, &mut |tail| {
-            let cost = self.penalty(tail, self.demands.len(), &margins, gap - best);
-            if best + cost >= gap {
-                return Some(());
+        let mut try_plan = |plan: &Plan, t: Option<i64>, gap: &mut i64| {
+            if plan.excess >= *gap {
+                return;
             }
-            let plan = head.join(tail, self.feeding)?;
-            if work.prepare(&self, prices, &plan, true).is_some()
-                && work.point(&prices.kinks, t, gap) < gap
-                && let Some(point) =
-                    candidate(p, self.expand(p, &plan, t, &work.selected), ids, tol)
-            {
-                let v = ticks(point.objective)? - prices.lower;
-                if v < gap {
+            let Some(domain) = work.prepare(&self, prices, plan, true) else {
+                return;
+            };
+            if let Some(t) = t {
+                points.clear();
+                points.push(t);
+            } else {
+                work.cutpoints(domain, &mut points, &prices.kinks);
+            }
+            for &t in &points {
+                if work.point(&prices.kinks, t, *gap) < *gap
+                    && let Some(point) =
+                        candidate(p, self.expand(p, plan, t, &work.selected), ids, tol)
+                    && let Some(cost) = ticks(point.objective)
+                    && cost - prices.lower < *gap
+                {
                     if incumbent.is_none() {
                         found();
                     }
-                    gap = v;
+                    *gap = cost - prices.lower;
                     incumbent = Some(point);
                 }
             }
-            Some(())
-        })?;
+        };
+        if let Some((head, t)) = head {
+            let _ = ordinary.visit(self.feeding, &mut |tail| {
+                let cost = self.penalty(tail, self.demands.len(), &margins, gap - best);
+                if best + cost < gap {
+                    try_plan(&head.join(tail, self.feeding)?, Some(t), &mut gap);
+                }
+                Some(())
+            });
+        }
+        // A cheap split can force another demand onto an expensive
+        // route. If the Cartesian product is small, price single splits
+        // jointly at capacity and tariff changes before proving the gap.
+        let count = self
+            .demands
+            .iter()
+            .fold(1usize, |n, d| n.saturating_mul(d.routes.len()));
+        if gap == i64::MAX / 4 || count.saturating_mul(p.constraints().nnz()) <= 2_000_000 {
+            let single = Supports {
+                limit: gap,
+                truncate: Some(1),
+                ..ordinary
+            };
+            let mut visits = 0;
+            let _ = single.visit(0, &mut |plan| {
+                try_plan(plan, None, &mut gap);
+                visits += 1;
+                (visits < 8192).then_some(())
+            });
+        }
         let point = incumbent?;
         let threshold = ticks(point.objective - 0.5 * tol * point.objective.abs().max(1.))?;
         let gap = threshold - prices.lower;
-        let mut kept = Vec::new();
+        // An interrupted enumeration leaves the root bound and the
+        // independently checked incumbent intact.
         let all = Supports {
             limit: gap,
             truncate: None,
             ..feeding
         };
+        let lower = if gap > 0 && self.certify(all, &mut work, &margins).is_some() {
+            threshold
+        } else {
+            prices.lower
+        };
+        Some((point, (lower as f64 / Q).next_down()))
+    }
+
+    fn certify(
+        &self,
+        all: Supports<'_>,
+        work: &mut Workspace,
+        margins: &[Margin<'_>],
+    ) -> Option<()> {
+        let prices = all.prices;
+        let gap = all.limit;
+        let mut kept = Vec::new();
         all.visit(0, &mut |plan| {
-            if let Some(domain) = work.prepare(&self, prices, plan, false) {
+            if let Some(domain) = work.prepare(self, prices, plan, false) {
                 let v = work.refine(&[], domain, gap, work.calls + 256);
                 if v < gap {
                     if kept.len() >= 4096 {
@@ -233,22 +285,23 @@ impl Model {
             let others = Supports {
                 limit: gap - least,
                 truncate: None,
-                ..ordinary
+                end: self.demands.len(),
+                ..all
             };
             let skip = |plan: &Plan, end: usize| {
-                end > self.feeding && self.penalty(plan, end, &margins, gap - least) >= gap - least
+                end > self.feeding && self.penalty(plan, end, margins, gap - least) >= gap - least
             };
             others.filtered(self.feeding, skip, &mut |tail| {
-                let b = self.penalty(tail, self.demands.len(), &margins, gap - least);
+                let b = self.penalty(tail, self.demands.len(), margins, gap - least);
                 for (price, head) in &kept {
                     if b + price >= gap {
                         break;
                     }
-                    if work.calls > 1_000_000 || stop() {
+                    if work.calls > 1_000_000 || (all.stop)() {
                         return None;
                     }
                     let plan = head.join(tail, self.feeding)?;
-                    if let Some(domain) = work.prepare(&self, prices, &plan, true) {
+                    if let Some(domain) = work.prepare(self, prices, &plan, true) {
                         let value = work.refine(&prices.kinks, domain, gap, work.calls + 8192);
                         if value < gap {
                             return None;
@@ -258,6 +311,6 @@ impl Model {
                 Some(())
             })?;
         }
-        Some((point, (threshold as f64 / Q).next_down()))
+        Some(())
     }
 }

@@ -124,3 +124,17 @@ fn compression_shares_the_projection_budget() {
     assert_eq!(complete.status, MilpStatus::Optimal);
     assert!((complete.incumbent.unwrap().objective - optimum(1.5)).abs() < 1e-12);
 }
+
+#[test]
+fn keep_a_checked_point_when_the_proof_is_interrupted() {
+    let p = instance(2.5, 1., true);
+    let model = Model::read(&p, IDS).unwrap();
+    let prices = model.prices(&p, &[0.]).unwrap();
+    let stop = std::cell::Cell::new(false);
+    let (point, bound) = model
+        .search(&p, IDS, 1e-8, &prices, || stop.get(), || stop.set(true))
+        .unwrap();
+    assert_eq!(point.objective, optimum(2.5));
+    assert_eq!(bound, (prices.lower as f64 / Q).next_down());
+    assert!(bound < point.objective - 1.);
+}

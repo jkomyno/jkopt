@@ -7,7 +7,7 @@ use super::{Bounds, Kink, Model, Prices, Problem, Q, rounding};
 use crate::Csr;
 
 const BITS: u32 = 40;
-const ONE: i64 = 1 << BITS;
+pub(super) const ONE: i64 = 1 << BITS;
 const MAX: i128 = 1 << 58;
 
 pub(super) fn ticks(v: f64) -> Option<i64> {

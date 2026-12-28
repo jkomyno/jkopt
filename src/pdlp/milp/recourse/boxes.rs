@@ -168,15 +168,31 @@ impl Workspace {
         Some(domain)
     }
 
-    pub fn cutpoints(&self, domain: Region, points: &mut Vec<i64>) {
+    pub fn cutpoints(&self, domain: Region, points: &mut Vec<i64>, kinks: &[Kink]) {
         points.clear();
         points.extend([0, domain.hi[0]]);
-        for line in &self.limits {
+        // These rounded points are primal suggestions only. Check
+        // both neighbors of a capacity boundary and every tariff kink.
+        let mut add = |line: &Form, rhs: f64| {
             if line.slope[0] != 0 {
-                let v = -(line.base as i128 * SCALE as i128) / line.slope[0] as i128;
-                if v >= 0 && v <= domain.hi[0] as i128 {
-                    points.push(v as i64);
+                let v =
+                    ((rhs - line.base as f64) * SCALE as f64 / line.slope[0] as f64).floor() as i64;
+                if v >= 0 && v < domain.hi[0] {
+                    points.extend([v, v + 1]);
                 }
+            }
+        };
+        for line in &self.limits {
+            add(line, 0.);
+        }
+        for (line, z) in &self.charges {
+            let kink = &kinks[*z];
+            add(line, kink.threshold as f64);
+            for &(factor, offset) in &kink.higher {
+                add(
+                    line,
+                    offset as f64 * super::prices::ONE as f64 / factor as f64,
+                );
             }
         }
         points.sort_unstable();
