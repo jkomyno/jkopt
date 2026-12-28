@@ -20,13 +20,13 @@ struct Form {
 }
 
 impl Form {
-    fn new(model: &Model, plan: &Plan, end: usize, coef: &[i64]) -> Self {
+    fn new<T: Into<i64> + Copy>(model: &Model, plan: &Plan, end: usize, coef: &[T]) -> Self {
         let mut f = Self::default();
         for (d, &j) in model.demands[..end].iter().zip(&plan.anchor) {
-            f.base += d.amount * coef[j];
+            f.base += d.amount * coef[j].into();
         }
         for (slot, s) in f.slope.iter_mut().zip(&plan.shifts[..plan.len]) {
-            *slot = coef[s.route] - coef[plan.anchor[s.group]];
+            *slot = coef[s.route].into() - coef[plan.anchor[s.group]].into();
         }
         f
     }
@@ -75,6 +75,7 @@ struct Branch {
 #[derive(Default)]
 pub(super) struct Workspace {
     linear: Form,
+    common: Vec<Form>,
     limits: Vec<Form>,
     charges: Vec<(Form, usize)>,
     branches: Vec<Branch>,
@@ -114,13 +115,24 @@ impl Workspace {
         let form = |a: &[i64]| Form::new(model, plan, end, a);
         for r in &model.responses {
             let volume = form(&r.takes);
+            // Only the coefficient of the selected response changes
+            // between branches. Form the primary part just once.
+            self.common.clear();
+            self.common.extend(r.limits.iter().map(|row| {
+                let mut line = Form::new(model, plan, end, &row.load);
+                line.base -= row.capacity;
+                line
+            }));
+            if full {
+                self.common
+                    .extend(r.charges.iter().map(|&z| form(&prices.kinks[z].slope)));
+            }
+            let (limits, charges) = self.common.split_at(r.limits.len());
             let start = self.branches.len();
             'branch: for &j in &r.branches {
                 let initial = self.limits.len();
-                let with_branch = |a: &[i64]| form(a).add(volume, a[j]);
-                for row in &r.limits {
-                    let mut line = with_branch(&row.load);
-                    line.base -= row.capacity;
+                for (line, row) in limits.iter().zip(&r.limits) {
+                    let line = line.add(volume, i64::from(row.load[j]));
                     let (l, h) = line.raw_range(domain);
                     if l > 0 {
                         self.limits.truncate(initial);
@@ -131,16 +143,14 @@ impl Workspace {
                     }
                 }
                 let mut rate = Form::default().add(volume, prices.unit[j]);
-                if full {
-                    for &z in &r.charges {
-                        let kink = &prices.kinks[z];
-                        let line = with_branch(&kink.slope);
-                        let (lo, hi) = line.range(domain);
-                        if lo == hi {
-                            rate.base += kink.residual(lo, hi);
-                        } else if kink.residual(lo, lo) != 0 || kink.residual(hi, hi) != 0 {
-                            self.charges.push((line, z));
-                        }
+                for (line, &z) in charges.iter().zip(&r.charges) {
+                    let kink = &prices.kinks[z];
+                    let line = line.add(volume, kink.slope[j]);
+                    let (lo, hi) = line.range(domain);
+                    if lo == hi {
+                        rate.base += kink.residual(lo, hi);
+                    } else if kink.residual(lo, lo) != 0 || kink.residual(hi, hi) != 0 {
+                        self.charges.push((line, z));
                     }
                 }
                 self.branches.push(Branch {

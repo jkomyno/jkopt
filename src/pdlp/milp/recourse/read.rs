@@ -18,9 +18,9 @@ pub(super) fn rhs(p: &Problem, (i, sign): (usize, f64)) -> f64 {
     }
 }
 
-fn capacity(v: f64) -> Option<i64> {
+fn capacity(v: f64) -> Option<u32> {
     let scaled = v * 256.;
-    ((0.0..=1e9).contains(&scaled) && scaled.fract() == 0.).then_some(scaled as i64)
+    ((0.0..=1e9).contains(&scaled) && scaled.fract() == 0.).then_some(scaled as u32)
 }
 
 fn response(takes: Vec<i64>, branches: Vec<usize>) -> Response {
@@ -243,7 +243,7 @@ impl Model {
                 }
                 responses[k].limits.push(Limit {
                     load,
-                    capacity: cap,
+                    capacity: i64::from(cap),
                 });
             }
         }

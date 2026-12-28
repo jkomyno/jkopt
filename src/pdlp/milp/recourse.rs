@@ -32,7 +32,7 @@ struct Response {
 }
 
 struct Limit {
-    load: Vec<i64>,
+    load: Vec<u32>,
     capacity: i64,
 }
 
