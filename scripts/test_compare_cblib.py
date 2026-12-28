@@ -116,6 +116,37 @@ class CblibTest(unittest.TestCase):
         )
         self.assertTrue(all(r["status"] == "TimeLimit" and r["verified"] == "False" for r in rows))
 
+    def test_control_seed_only_changes_row_scaling(self):
+        def matrices(seed):
+            timeout = ("TimeLimit", False, 36., None, None)
+            with patch.object(plates.cb, "load", return_value=self.model), \
+                    patch.object(plates.cb, "run_jkopt", return_value=timeout) as run:
+                plates.controls((Path("a"), Path("b")), csv.writer(io.StringIO()),
+                                panel="linked", scale_seed=seed)
+            return [call.args[1].a.toarray() for call in run.call_args_list[::2]]
+
+        original = matrices(42)
+        fresh = matrices(936047)
+        for i, repeat in enumerate(matrices(42)):
+            np.testing.assert_array_equal(original[i], repeat)
+            self.assertEqual(np.array_equal(original[i], fresh[i]), i >= 2)
+
+    def test_control_rejects_points_that_only_pass_after_undoing_the_scale(self):
+        def residuals(model, x, y):
+            return (0. if model is self.model else 1., 0., 0., 0., 0.)
+
+        result = ("Optimal", True, 0.1, np.zeros_like(self.model.c), np.zeros_like(self.model.b))
+        output = io.StringIO()
+        with patch.object(plates.cb, "load", return_value=self.model), \
+                patch.object(plates.cb, "run_jkopt", return_value=result), \
+                patch.object(plates.cb, "check", side_effect=residuals):
+            plates.controls((Path("a"), Path("b")), csv.writer(output), panel="linked")
+        rows = list(csv.DictReader(io.StringIO(output.getvalue())))
+        self.assertEqual(len(rows), 8)
+        for row in rows:
+            self.assertEqual(row["kkt_pass"], "False", row["change"])
+            self.assertEqual(row["verified"], "False", row["change"])
+
     def check(self, name, flip=False):
         status, ok, seconds, x, y = solve(name, self.model, 1e-9, 10.0)
         return score(self.model, CASE, (status, ok, seconds, x, -y if flip else y), OPTIONS)

@@ -184,6 +184,14 @@ match the exact half units, so rounding them would repeat the original.
 mise exec -- uv run --no-project scripts/audit_plate_bounds.py "$after" --linked-controls "$before"
 ```
 
+For each change of units, both the submitted and restored points
+must pass the residual checks. The archived interval applies only to
+the restored point. The table shows the restored residuals and reports
+a failed `kkt_pass` if either check fails. For fresh row multipliers
+append `--scale-seed 936047` or `--scale-seed 380572` to any control
+command. The default seed is 42. The radius and rounding cases stay
+the same across seeds.
+
 To compare the points retained on timeout, apply the same changes to
 both 180 grids with a half-second limit. Compare primal, cone and dual
 errors as well as the objective gap. Keep every timeout in the count.

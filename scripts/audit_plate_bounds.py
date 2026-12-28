@@ -343,7 +343,7 @@ CONTROL_PANELS = {
 }
 
 
-def controls(binaries, writer, *, panel="small"):
+def controls(binaries, writer, *, panel="small", scale_seed=42):
     """Distinguish changes of units from perturbations of the plate coefficients."""
     names, seconds = CONTROL_PANELS[panel]
     options = SimpleNamespace(method="auto", precision="f64", device="cpu",
@@ -373,7 +373,7 @@ def controls(binaries, writer, *, panel="small"):
                     if name == "nql90":
                         continue
                     exponent = int(change.split("_")[1])
-                    rng = np.random.default_rng(42)
+                    rng = np.random.default_rng(scale_seed)
                     scale = np.exp2(rng.integers(-exponent, exponent + 1, original.b.size))
                     for kind, block in cb.blocks(original.con_cones):
                         if kind == "Q":
@@ -383,24 +383,20 @@ def controls(binaries, writer, *, panel="small"):
                 for label, binary in zip(("before", "after"), binaries):
                     with tempfile.TemporaryDirectory() as folder:
                         result = cb.run_jkopt(binary.resolve(), variant, options, Path(folder))
-                    if change.startswith("radius_"):
-                        # Test the changed model first. Scaling the offsets by r
-                        # multiplies every primal coordinate by r, leaving the
-                        # dual unchanged. Apply the archive only after undoing it.
-                        status, ok, seconds, x, y = result
-                        passed = cb.score(variant, {"objective": ""}, result, options).kkt_pass
-                        if x is not None:
-                            x = x / radius
-                        row = cb.score(original, case, (status, ok, seconds, x, y), options)
-                        row = row._replace(kkt_pass=row.kkt_pass and passed, verified=row.verified and passed)
-                    elif change == "round_to_half":
-                        # The coefficient change invalidates both references.
-                        row = cb.score(variant, {"objective": ""}, result, options)
-                    else:
-                        status, ok, seconds, x, y = result
-                        if y is not None:
+                    # A rounded matrix has no valid archive. Changes of
+                    # units must pass on both inputs, with the archived
+                    # bound applied only in the original coordinates.
+                    row = cb.score(variant, {"objective": ""}, result, options)
+                    if change != "round_to_half":
+                        status, ok, elapsed, x, y = result
+                        if change.startswith("radius_"):
+                            if x is not None:
+                                x = x / radius
+                        elif y is not None:
                             y = y * scale
-                        row = cb.score(original, case, (status, ok, seconds, x, y), options)
+                        replay = cb.score(original, case, (status, ok, elapsed, x, y), options)
+                        row = replay._replace(kkt_pass=row.kkt_pass and replay.kkt_pass,
+                                              verified=row.kkt_pass and replay.verified)
                     writer.writerow([label, name, change, *row])
                     sys.stdout.flush()
 
@@ -413,13 +409,17 @@ def main():
         flag = "--controls" if panel == "small" else f"--{panel}-controls"
         group.add_argument(flag, dest=panel, type=Path, metavar="BEFORE",
                            help=f"compare transformed inputs for {', '.join(names)} at {seconds:g} s")
+    parser.add_argument("--scale-seed", type=int, default=42,
+                        help="random seed for row scaling in control panels (default 42)")
     args = parser.parse_args()
+    if args.scale_seed < 0:
+        parser.error("--scale-seed must be nonnegative")
     options = SimpleNamespace(method="auto", precision="f64", device="cpu",
                               tolerance=1e-9, time_limit=35.)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     for panel in CONTROL_PANELS:
         if before := getattr(args, panel):
-            controls((before, args.binary), writer, panel=panel)
+            controls((before, args.binary), writer, panel=panel, scale_seed=args.scale_seed)
             return
     writer.writerow(["model", "sha256", "coefficients", "lower", "upper", "archive", "archive_excluded"])
     with (cb.ROOT / "benchmarks/cblib.tsv").open() as source:
