@@ -12,6 +12,19 @@ struct Subset {
     profit: u64,
 }
 
+impl Subset {
+    // Every entry of self fits on its own. Unused rows are zero,
+    // so the compiler can compare all eight capacities together.
+    fn fits(&self, other: &Self, capacity: &[u16; ROWS]) -> bool {
+        let mut fits = true;
+
+        for ((used, add), &limit) in self.used.into_iter().zip(other.used).zip(capacity) {
+            fits &= add <= limit - used;
+        }
+        fits
+    }
+}
+
 fn enumerate(
     items: &[Subset],
     capacity: &[u16; ROWS],
@@ -25,14 +38,14 @@ fn enumerate(
             return None;
         }
 
-        'subset: for k in 0..list.len() {
+        for k in 0..list.len() {
             let mut sum = list[k];
 
-            for ((a, b), &limit) in sum.used.iter_mut().zip(item.used).zip(capacity) {
-                if b > limit - *a {
-                    continue 'subset;
-                }
+            if !sum.fits(item, capacity) {
+                continue;
+            }
 
+            for (a, b) in sum.used.iter_mut().zip(item.used) {
                 *a += b;
             }
 
@@ -141,7 +154,7 @@ pub(super) fn solve(
                 return None;
             }
 
-            if (0..m).all(|i| l.used[i] <= capacity[i] - r.used[i]) {
+            if l.fits(r, &capacity) {
                 best = l.profit + r.profit;
                 mask = l.mask | r.mask;
                 break;
@@ -163,4 +176,41 @@ pub(super) fn solve(
     }
     let point = candidate(problem, x, integers, 0.)?;
     (point.objective == problem.offset() + (ceiling - best) as f64).then_some(point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn both_halves_fit_separately_but_overflow_the_last_row_together() {
+        let cap = f64::from(u16::MAX);
+
+        for m in 1..=ROWS {
+            let mut entries = Vec::new();
+            for i in 0..m {
+                entries.push((i, i + 2, 1.));
+                entries.push((i, 0, if i + 1 == m { cap } else { 1. }));
+                entries.push((i, 1, 1.));
+            }
+            let mut prices = vec![1.; m + 2];
+            prices[0..2].fill(0.);
+            let mut upper = vec![cap; m + 2];
+            upper[0..2].fill(1.);
+            let problem = Problem::minimize(
+                prices,
+                Csr::from_triplets(m, m + 2, entries).unwrap(),
+                Bounds::equal_to(vec![cap; m]).unwrap(),
+                Bounds::new(vec![0.; m + 2], upper).unwrap(),
+            )
+            .unwrap();
+
+            for ids in [[0, 1], [1, 0]] {
+                let point = solve(&problem, &ids, || false).unwrap();
+                assert_eq!(&point.x[..2], &[1., 0.]);
+                assert_eq!(point.objective, (m - 1) as f64 * (cap - 1.));
+            }
+        }
+    }
 }
