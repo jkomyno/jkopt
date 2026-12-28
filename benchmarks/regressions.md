@@ -2204,3 +2204,57 @@ WGPU_BACKEND=metal JKOPT_CONE_TRIALS=5 mise exec -- cargo test --release \
   --locked -p jkopt --features wgpu --test conic wgpu_projection_sessions \
   -- --ignored --nocapture --test-threads=1
 ```
+
+## Fifth full replay
+
+At `5687162` the [compact panel](results/repair/fifth/mip-cumulative.tsv)
+kept all 130 passes from `1c9a633` and added 35. The median round
+fell from 44.80 to 36.80 s. Each round had 33 passes, 36 timeouts
+and three rejections. Sixteen of 60 comparable median costs fell,
+26 of 63 bounds improved and 26 of 60 gaps narrowed. The other
+medians tied. Of 315 individual bounds, 128 improved and two
+weakened. Both losses came on `csched010`, where 356.31 fell to 356
+in rounds three and four. The other three reached 357. All five
+costs fell from 486 to 476. No comparable cost or gap worsened
+in any round.
+
+At [fixed node limits](results/repair/fifth/mip-nodes.tsv), 60 costs
+fell, 80 bounds rose and 80 gaps narrowed. All other comparisons
+tied across 180 pairs. Median total solve time fell from 28.8225 to
+25.6693 s. The median paired change was −10.86% across 36 models
+and −1.19% on the 33 with identical node counts. All five totals
+fell both ways.
+
+The [separate panel](results/repair/fifth/orion-local.tsv) again
+rose from 20 to 25 passes out of 60 in each of the three orders.
+All 15 new proofs came on `k16x240b`. Of 33 comparable median
+bounds, seven rose, 25 tied and one fell. On `iis-glass-cov` in
+the original order, the bound fell from 14.04777 to 14 in three
+pairs, then rose to 15 in the last two. The cost held at 25,
+so the median gap widened from 43.81% to 44%. Every other
+comparable cost, bound and gap held or improved in every pair.
+
+The [cone replay](results/repair/fifth/cone-final.tsv) kept the 150
+earlier passes and added five on `db-shear-wall`. Median round time
+fell from 7.144 to 6.586 s and median overrun on timeouts fell
+from 40.85 to 2.80 ms. The largest residual fell in 45 of 50
+common timeouts and tied in the other five. Only `qssp90` changed
+among the common passes, with a gap of 2.500943e-9 after 2.500941e-9.
+Peak memory fell from 495.1 to 425.0 MB. The [eight memory controls](results/repair/fifth/cone-memory.tsv)
+peaked at 417.1 MB, down from 613.5 MB on `e0a0a96`.
+
+Both builds returned 235 feasible points on the [mixed-integer cone panel](results/repair/fifth/misocp-final.tsv).
+Per round, numerical closures rose from 37 to 45 of 47, with
+16 of 45 outside the reference tolerance. Two schedules again hit
+the node limit. Median round time fell from 11.157 to 7.066 s.
+All 200 power schedule pairs improved their costs, bounds and gaps
+across the four orders.
+
+The three main panels retained every earlier pass and rose from
+410 to 465 out of 800. To check the saved results and fixed limits,
+run the following command.
+
+```sh
+mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/fifth \
+  --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
+```
