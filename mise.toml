@@ -238,10 +238,15 @@ tools = { bun = "1.5.0" }
 run = "bun bench/src/render.ts"
 
 [tasks.bench-test]
-description = "Type-check and test the benchmark runner, renderer and page"
-tools = { bun = "1.5.0" }
+depends = ["bench-deps"]
+description = "Check the benchmark runner, renderer, page and solver reports"
+tools = { bun = "1.5.0", uv = "0.13.13" }
 dir = "bench"
-run = ["bun install --frozen-lockfile", "bunx tsc --noEmit -p .", "bun test src"]
+run = [
+    "bunx tsc --noEmit -p .",
+    "bun test src",
+    "uv run --no-project --python 3.12 python -B -m unittest discover -s ../scripts -p 'test_report_*.py'",
+]
 
 [tasks.check-web]
 description = "Lint the browser example for wasm32 with WebGPU"
