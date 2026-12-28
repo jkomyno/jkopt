@@ -6,6 +6,17 @@ from netlib_heap import MissingFrame, check_sample, node_limit_iterations, summa
 
 
 class HeapTest(unittest.TestCase):
+    def test_parser_using_a_shared_solver_allocator_is_out_of_scope(self):
+        events = [
+            "ALLOC 0x10-0x1f [size=16]: 5jkopt3mps5parse | 4pdlp4milp6routes5Route8grow_one",
+            "ALLOC 0x20-0x27 [size=8]: 5jkopt3mps10parse_with | 4pdlp4milp4bins",
+            "ALLOC 0x40-0x43 [size=4]: 5jkopt3mpsNtB2_8MpsModel10solve_milp | 4pdlp4milp6search",
+            "FREE 0x10: free",
+            "FREE 0x20: free",
+            "FREE 0x40: free",
+        ]
+        self.assertEqual(summarize(events, "pdlp"), (1, 4, 4))
+
     def test_empty_scope_needs_visible_numeric_work_on_the_same_solve(self):
         symbol = "_RN...5schur6blocksNtB2_6Blocks8refactor"
         row = "dfl001\t10\t15\t123\tOptimal\t38"

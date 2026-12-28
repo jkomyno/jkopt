@@ -36,6 +36,15 @@ def summarize(events, frame="6Solver5solve"):
         if line.startswith("FREE "):
             current -= live.pop(line.split()[1].removesuffix(":"), 0)
         elif line.startswith("ALLOC ") and frame in line:
+            # The linker can share a Vec growth routine across types.
+            # A parser allocation can then carry a solver type in its
+            # symbol. Keep MpsModel::solve_milp, which runs after parsing.
+            if frame == "pdlp" and (
+                "5jkopt3mps5parse" in line
+                or "5jkopt3mps10parse_with" in line
+                or "jkopt::mps::parse" in line
+            ):
+                continue
             match = re.match(r"ALLOC\s+(0x[\da-fA-F]+)\S*\s+\[size=(\d+)\]", line)
             if not match:
                 raise ValueError("unexpected malloc_history allocation format")
