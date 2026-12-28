@@ -481,8 +481,9 @@ host studies. The remaining work is to test their limits.
 
 ## Hardware-dependent work
 
-The December 24 host had Metal. The MCU, CUDA and synthesis measurements
-below remain open.
+The [December 28 controls](benchmarks/regressions.md#precision-and-metal-controls)
+verified all 80 Metal cone solves and all 480 CPU precision trials.
+The MCU, CUDA and synthesis measurements below remain open.
 
 On December 26 the [pi3 lab](https://ps1.fpgas.online/fpgas/pi3.html)
 accepted a password-authenticated WebSSH session. JTAG detected an

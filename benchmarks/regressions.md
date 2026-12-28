@@ -2169,3 +2169,38 @@ All 15 fixed-node pairs against `f015339` agreed on cost, bound and
 gap. The three round totals fell 0.18% to 0.26%, but median time
 rose 0.7% on `ic97_potential` and fell at most 0.2% on two of the
 three slowest cases. We kept the simpler triangular loop.
+
+## Precision and Metal controls
+
+The [CPU precision panel](results/repair/cpu-precision.tsv) at
+`5687162` used `afiro`, `sc50a`, `sc50b` and `assignment-64`.
+Each model had 20 permutations, two tolerances (1e-6 and 1e-8)
+and three modes (`f32`, `f64` and the reference implementation).
+All 480 points passed. The largest ratio of a residual to its
+requested tolerance was 0.729 or less.
+
+On the M5 Pro, [five native Metal trials](results/repair/metal-sessions.tsv)
+per shape used the [cone session test](cone-displacement.md).
+Each trial changed costs and upper bounds over four calls to one
+solver. All 80 calls reached `Optimal` within 2,048 iterations and
+three seconds per call. The largest reported primal error, dual
+error or gap was 5.46e-7 against 1e-6. The separate analytic checks
+had a largest error of 1.66e-6 against 1e-4.
+
+| Rows | Shape | Median for four calls, excluding setup |
+| ---: | --- | ---: |
+| 13 | Three short cones | 23.15 ms |
+| 4,175 | Uniform, width 4 | 16.33 ms |
+| 21,186 | Uniform, width 65 | 25.73 ms |
+| 72,455 | Mixed widths | 58.69 ms |
+
+These checks cover one build. The device test used `wgpu` and
+binary32. CUDA and native GPU binary64 remain untested here.
+
+```sh
+JKOPT_PANEL_REQUIRE=true mise exec -- cargo test --release --locked -p jkopt \
+  --lib pdlp::precision::panel -- --exact --ignored --nocapture
+WGPU_BACKEND=metal JKOPT_CONE_TRIALS=5 mise exec -- cargo test --release \
+  --locked -p jkopt --features wgpu --test conic wgpu_projection_sessions \
+  -- --ignored --nocapture --test-threads=1
+```
