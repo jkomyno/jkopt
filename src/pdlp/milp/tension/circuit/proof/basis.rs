@@ -226,8 +226,16 @@ impl Basis {
     pub(super) fn leaving(&self, a: &[f64]) -> Option<usize> {
         let mut ratio = f64::INFINITY;
 
-        for ((&w, &s), &q) in self.price.iter().zip(&self.stride).zip(a) {
-            if q > 1e-6 && s != 0 {
+        // For positive q, ratio * q can only decrease. If w already
+        // exceeds it, this column can neither tighten the ratio nor
+        // pass the second test. Keep possible ties in their input order.
+        let mut candidates = [0u8; MAX];
+        let mut count = 0;
+        for (j, &q) in a.iter().enumerate() {
+            let w = self.price[j];
+            if w <= q * ratio && q > 1e-6 && self.stride[j] != 0 {
+                candidates[count] = j as u8;
+                count += 1;
                 ratio = ratio.min((w.max(0.) + 1e-7) / q);
             }
         }
@@ -235,8 +243,10 @@ impl Basis {
         let mut best = None;
         let mut largest = 1e-6;
 
-        for (j, &q) in a.iter().enumerate() {
-            if q > largest && self.stride[j] != 0 && self.price[j] <= ratio * q {
+        for &u in &candidates[..count] {
+            let j = u as usize;
+            let q = a[j];
+            if q > largest && self.price[j] <= ratio * q {
                 best = Some(j);
                 largest = q;
             }
@@ -329,8 +339,7 @@ mod tests {
     use super::super::Edge;
     use super::*;
 
-    #[test]
-    fn nested_pivots_restore_each_row_once_per_level_across_blocks() {
+    fn full_basis() -> Basis {
         let model = Model {
             n: 2,
             period: 10,
@@ -345,7 +354,52 @@ mod tests {
                 })
                 .collect(),
         };
-        let mut basis = Basis::new(&model);
+        Basis::new(&model)
+    }
+
+    #[test]
+    fn ratio_screen_preserves_ties_locked_slacks_and_pivot_order() {
+        let mut basis = full_basis();
+        let mut draw = crate::pdlp::milp::random_index(51397);
+        let mut a = [0.; MAX];
+
+        for trial in 0..2048 {
+            let n = if trial == 0 { MAX } else { 1 + draw(MAX) };
+
+            for (j, q) in a[..n].iter_mut().enumerate() {
+                *q = match draw(7) {
+                    0 => 1e-6,
+                    1 => 1e-6_f64.next_up(),
+                    2 => 0.,
+                    _ => (draw(512) as f64 - 128.) * 2f64.powi(draw(40) as i32 - 20),
+                };
+                basis.price[j] = match draw(6) {
+                    0 => 0.,
+                    1 => -1e-7,
+                    2 => *q * 100.,
+                    3 => *q * 100. - 1.0e-7,
+                    _ => draw(1000) as f64 * 2f64.powi(draw(40) as i32 - 20),
+                };
+                basis.stride[j] = u8::from(draw(6) > 0);
+            }
+
+            let eligible = |&j: &usize| a[j] > 1e-6 && basis.stride[j] != 0;
+            let ratio = (0..n)
+                .filter(eligible)
+                .map(|j| (basis.price[j].max(0.) + 1e-7) / a[j])
+                .fold(f64::INFINITY, f64::min);
+            let expected = (0..n)
+                .rev()
+                .filter(eligible)
+                .filter(|&j| basis.price[j] <= ratio * a[j])
+                .max_by(|&i, &j| a[i].total_cmp(&a[j]));
+            assert_eq!(basis.leaving(&a[..n]), expected, "trial {trial}");
+        }
+    }
+
+    #[test]
+    fn nested_pivots_restore_each_row_once_per_level_across_blocks() {
+        let mut basis = full_basis();
         let pivot = |b: &mut Basis, k: usize| {
             let mut r = Row::new(1);
             r.push(k, 2).unwrap();
