@@ -95,8 +95,31 @@ impl Pool {
         self.heap.peek().map_or(f64::INFINITY, |node| node.bound)
     }
 
-    /// Restores the root box and parks every open sibling on the path.
-    pub fn park(&mut self, path: &mut Vec<Branch>, lo: &mut [f64], hi: &mut [f64]) {
+    /// Is there space to revisit a sibling priced over one step lower?
+    pub fn should_defer(&self, path: &[Branch], bound: f64, step: f64) -> bool {
+        !self.full()
+            && (bound - self.lower() > step
+                || path
+                    .iter()
+                    .any(|b| b.sibling.is_some() && bound - b.bound > step))
+    }
+
+    fn push(&mut self, bound: f64, last: Rc<Change>, basis: Option<PackedBasis>) {
+        let basis = basis.filter(|basis| self.keeps(basis.bytes()));
+        self.stored += basis.as_ref().map_or(0, PackedBasis::bytes);
+        self.heap.push(Open { bound, last, basis });
+    }
+
+    /// Restore the root box and park every open sibling. Immediately
+    /// after a split, `first` also parks the child chosen for descent.
+    pub fn park(
+        &mut self,
+        path: &mut Vec<Branch>,
+        lo: &mut [f64],
+        hi: &mut [f64],
+        first: Option<f64>,
+    ) {
+        debug_assert!(first.is_none() || path.last().is_some_and(|b| b.sibling.is_some()));
         for branch in path.iter_mut().rev() {
             swap_bounds(branch, lo, hi);
         }
@@ -126,13 +149,16 @@ impl Pool {
             };
 
             if let Some(sibling) = branch.sibling {
-                let basis = branch.packed.filter(|basis| self.keeps(basis.bytes()));
-                self.stored += basis.as_ref().map_or(0, PackedBasis::bytes);
-                self.heap.push(Open {
-                    bound: branch.bound,
-                    last: link(sibling, &prefix),
-                    basis,
-                });
+                // Both children inherit the same parent basis, but each
+                // keeps its own box and directional bound.
+                if i == last
+                    && let Some(bound) = first
+                {
+                    self.push(branch.bound, link(sibling, &prefix), branch.packed.clone());
+                    self.push(bound, link(branch.original, &prefix), branch.packed);
+                } else {
+                    self.push(branch.bound, link(sibling, &prefix), branch.packed);
+                }
             }
 
             if i < last {
@@ -206,7 +232,7 @@ mod tests {
         let mut lo = [3.];
         let mut hi = [5.];
         let mut pool = Pool::default();
-        pool.park(&mut path, &mut lo, &mut hi);
+        pool.park(&mut path, &mut lo, &mut hi, None);
         assert!(path.is_empty());
         assert_eq!((lo, hi), ([0.], [9.]));
         assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 1.);
@@ -215,14 +241,29 @@ mod tests {
 
         path.push(branch((0., 2.), (2., 2.), 2.));
         hi[0] = 1.;
-        pool.park(&mut path, &mut lo, &mut hi);
+        assert!(!pool.should_defer(&path, 3., 1.));
+        assert!(pool.should_defer(&path, 3.5, 1.));
+        pool.park(&mut path, &mut lo, &mut hi, Some(3.5));
+        assert_eq!((lo, hi), ([0.], [9.]));
         assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 2.);
         assert_eq!((lo, hi), ([2.], [2.]));
         assert_eq!(path[2].original, (0., 2.));
-        pool.park(&mut path, &mut lo, &mut hi);
+
+        // The deferred child has its own bounds and shares the
+        // resumed prefix with its sibling. Both precede the root's
+        // other child, whose bound is four.
+        assert!(pool.should_defer(&path, 5., 1.));
+        pool.park(&mut path, &mut lo, &mut hi, None);
+        assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 3.5);
+        assert_eq!((lo, hi), ([0.], [1.]));
+        assert_eq!(path[2].original, (0., 2.));
+        pool.park(&mut path, &mut lo, &mut hi, None);
         assert_eq!(pool.resume(&mut path, &mut lo, &mut hi).unwrap().0, 4.);
         assert_eq!((lo, hi), ([6.], [9.]));
         assert_eq!(path[0].original, (0., 9.));
         assert_eq!(path.len(), 1);
+        pool.park(&mut path, &mut lo, &mut hi, None);
+        assert!(pool.resume(&mut path, &mut lo, &mut hi).is_none());
+        assert_eq!((lo, hi), ([0.], [9.]));
     }
 }

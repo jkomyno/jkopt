@@ -111,6 +111,7 @@ pub(super) struct PartitionBasis {
 
 /// Every column and row status at two bits each, without the factor order
 /// or pricing weights. Parked search nodes keep their parent's basis this way.
+#[derive(Clone)]
 pub(super) struct PackedBasis(Box<[u64]>);
 
 impl PackedBasis {

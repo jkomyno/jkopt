@@ -410,8 +410,8 @@ fn opposing(
 }
 
 // Leave fractional LP bounds available for sibling ordering when
-// pricing coupled sums or half units. These steps improve the global
-// bound without changing the branch order.
+// pricing coupled sums or half units. Only the minimum over the whole
+// search can be rounded to a global step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum CostStep {
     Node(f64),

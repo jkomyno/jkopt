@@ -122,6 +122,12 @@ pub(super) struct QuotaPlan {
     assignment: project::Assignment,
 }
 
+impl QuotaPlan {
+    pub(super) fn linked_alternatives(&self) -> u64 {
+        self.assignment.linked_alternatives(&self.groups)
+    }
+}
+
 // Do the work that does not need a root solution once, and use the
 // strengthened relaxation later to guide the final exchanges.
 pub(super) fn prepare(

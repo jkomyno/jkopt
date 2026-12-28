@@ -168,6 +168,27 @@ pub(super) struct Assignment {
 }
 
 impl Assignment {
+    // A chain of exchanges can only involve jobs connected through
+    // projected rows. Count all but the last choice in each group.
+    pub(super) fn linked_alternatives(&self, groups: &[(usize, Vec<usize>)]) -> u64 {
+        let mut links = super::super::integral::Signs::new(groups.len());
+        let mut owner = vec![None; self.rows.len()];
+        for (k, (_, ids)) in groups.iter().enumerate() {
+            for &j in ids {
+                for &i in self.columns.row(j).0 {
+                    if let Some(other) = owner[i as usize].replace(k) {
+                        links.join(k, other, false);
+                    }
+                }
+            }
+        }
+        let mut sizes = vec![0; groups.len()];
+        for (k, (_, ids)) in groups.iter().enumerate() {
+            sizes[links.root(k).0] += (ids.len() - 1) as u64;
+        }
+        sizes.into_iter().max().unwrap_or(0)
+    }
+
     pub(super) fn point(&self) -> Vec<f64> {
         let mut x = vec![0.; self.columns.nrows()];
 
@@ -746,6 +767,27 @@ mod tests {
             [(1, vec![6, 5, 4]), (1, vec![3, 2]), (1, vec![1, 0])]
         );
         assert_eq!(pricing.starts, [2, 0, 1]);
+    }
+
+    #[test]
+    fn unrelated_time_slots_do_not_extend_an_exchange_chain() {
+        let mut jobs = two_jobs(1., 1.);
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3]), (1, vec![4, 5, 6])];
+        jobs.rows.push(Row {
+            lo: 0.,
+            hi: 1.,
+            value: 0.,
+            weight: 1.,
+            price: None,
+        });
+        // Only the first two jobs share a slot.
+        jobs.columns = Csr::from_triplets(7, 2, [(0, 0, 1.), (3, 0, 1.), (4, 1, 1.)]).unwrap();
+        assert_eq!(jobs.linked_alternatives(&groups), 2);
+
+        // A different start for the middle job now links all three.
+        jobs.columns =
+            Csr::from_triplets(7, 2, [(0, 0, 1.), (2, 1, 1.), (3, 0, 1.), (4, 1, 1.)]).unwrap();
+        assert_eq!(jobs.linked_alternatives(&groups), 4);
     }
 
     #[test]

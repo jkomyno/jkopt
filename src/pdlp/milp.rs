@@ -236,6 +236,9 @@ impl std::error::Error for MilpError {}
 /// default `nodeselection/maxplungequot` uses the same quotient.
 const PLUNGE: f64 = 0.25;
 
+/// Early nodes available to explore alternatives to a long assignment.
+const EARLY_CHOICES: u64 = 256;
+
 struct SavedBasis {
     rows: super::simplex::PartitionBasis,
     sides: Vec<super::simplex::BasisStatus>,
@@ -2234,6 +2237,7 @@ fn search(
         && (16..=20_000).contains(&original.num_vars())
         && original.num_rows() <= 4096;
     let mut prepared = None;
+    let mut choice_step = None;
     let mut root_hint = None;
     let mut improved = false;
     let mut pumped = false;
@@ -2332,6 +2336,7 @@ fn search(
             }
         }
 
+        let mut deferred = None;
         if bound != f64::INFINITY && !dominated(bound, best) {
             if result.nodes >= node_limit {
                 break NodeLimit;
@@ -2694,6 +2699,13 @@ fn search(
                         if neighborhoods && mixed && original.constraints().nnz() <= 1_000_000 {
                             let room = node_limit.saturating_sub(result.nodes).min(spendable);
                             prepared = neighborhood::prepare(original, integer_columns, room, stop);
+                            if node_step.is_none()
+                                && prepared
+                                    .as_ref()
+                                    .is_some_and(|p| p.linked_alternatives() > EARLY_CHOICES)
+                            {
+                                choice_step = global_step;
+                            }
                         }
                         let found = if prepared.is_none() {
                             pump::trial(
@@ -3164,7 +3176,21 @@ fn search(
                             bound: second.1,
                         });
                         ((lo[j], hi[j]), bound) = first;
-                        continue;
+                        // A wide assignment can descend hundreds of levels
+                        // before closing its first leaf. Revisit weaker
+                        // branches early when only the global price has
+                        // a known step. Never round a child bound here.
+                        if result.nodes < EARLY_CHOICES
+                            && best.is_finite()
+                            && let Some(step) = choice_step
+                            && pool
+                                .as_ref()
+                                .is_some_and(|p| p.should_defer(&path, bound, step))
+                        {
+                            deferred = Some(bound);
+                        } else {
+                            continue;
+                        }
                     }
                 }
                 Status::NumericalError if best.is_finite() => {
@@ -3184,7 +3210,9 @@ fn search(
         // An integral LP point can have a weak certified bound. Keep the
         // entire leaf in the global gap while exploring its siblings. A
         // better incumbent can close it later without another LP solve.
-        closed = closed.min(bound);
+        if deferred.is_none() {
+            closed = closed.min(bound);
+        }
 
         // Without this, depth-first backtracking leaves the root's other
         // child open until the first subtree is exhausted, so the global
@@ -3195,8 +3223,10 @@ fn search(
             let deepest = open.clone().next_back();
             let lower = open.fold(pool.lower(), f64::min);
 
-            if deepest.is_none_or(|b| !pool.full() && b - lower > PLUNGE * (best - lower)) {
-                pool.park(&mut path, &mut lo, &mut hi);
+            if deferred.is_some()
+                || deepest.is_none_or(|b| !pool.full() && b - lower > PLUNGE * (best - lower))
+            {
+                pool.park(&mut path, &mut lo, &mut hi, deferred);
 
                 if let Some((next, basis)) = pool.resume(&mut path, &mut lo, &mut hi) {
                     if let Some(basis) = basis
