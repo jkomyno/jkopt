@@ -43,6 +43,27 @@ def generate(seed, suite):
         return Case(tuple(jobs), shift.limit, suite)
 
     rng = Random(seed)
+    if suite in ("windows", "direct-windows"):
+        # Construct one feasible plan, then add all nearby alternatives.
+        # Vary due dates independently of the earliest available starts.
+        capacity = rng.randint(2, 7)
+        room = [capacity] * 64
+        jobs = []
+        for _ in range(7):
+            duration = rng.randint(1, 5)
+            load = rng.randint(1, capacity)
+            t = rng.randint(1, 5)
+            while min(room[t : t + duration]) < load:
+                t += 1
+            for k in range(t, t + duration):
+                room[k] -= load
+            first = max(1, t - rng.randrange(5))
+            starts = tuple(range(first, first + 5))
+            jobs.append(Job(duration, load, rng.randint(-2, t + 1), starts))
+        rng.shuffle(jobs)
+        encoding = "direct" if suite == "direct-windows" else "balances"
+        return Case(tuple(jobs), capacity, encoding)
+
     if suite == "machine":
         lengths = [rng.randint(3, 5) for _ in range(11 + seed % 3)]
         horizon = sum(lengths)
@@ -149,6 +170,6 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    suites = ("balances", "direct", "peak", "shifts", "long", "machine")
+    suites = ("balances", "direct", "peak", "shifts", "long", "machine", "windows", "direct-windows")
     opts = panel_options(__doc__, suites, 527031)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})

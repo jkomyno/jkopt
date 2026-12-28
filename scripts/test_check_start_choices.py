@@ -52,6 +52,15 @@ class StartChoices(KnownOptimum):
             for order in ("original", "reverse", 541832):
                 self.assert_highs_optimum(mps(case, order), expected)
 
+    def test_capacity_windows_agree_with_full_start_enumeration(self):
+        for seed in range(604, 607):
+            case = generate(seed, "windows")
+            direct = generate(seed, "direct-windows")
+            self.assertEqual(direct.jobs, case.jobs)
+            expected = optimum(case)
+            self.assert_highs_optimum(mps(case, "reverse"), expected)
+            self.assert_highs_optimum(mps(direct, 843), expected)
+
     def test_no_choice_can_fit(self):
         jobs = (Job(2, 1, 0, (1,)), Job(3, 1, 0, (2,)))
         with self.assertRaises(ValueError):
