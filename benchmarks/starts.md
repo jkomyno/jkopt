@@ -223,6 +223,35 @@ fell from 443 to 436 with a bound of 358. Median paired solve
 time changed by +0.10% on the first nine layouts (`exchangepairs`)
 and −0.20% on the other twelve (`exchangeextra`).
 
+### Changing the branch order
+
+The [screening runs](results/repair/start-order-tests.tsv) used the
+same node caps, a six-second ceiling and up to three concurrent
+single-threaded jobs. We compared outcomes and iteration counts
+only. Each sample has its own control (`trace+early`) using the
+branch order in `bb57e19`. The first three samples cover
+`csched007` and `csched010` in seven layouts. Each of the 14
+model and layout pairs ran once per setting.
+
+* `switches1-test` and `tighterswitch-test` changed how long to
+  reconsider siblings (`limit` in nodes), how many switches to allow
+  (`count`), how many nodes to wait (`pause`), how far the global
+  price could rise (`raise`) and how far apart bounds had to be
+  (`width` in price steps). All 18 alternatives lost at least one
+  cost or bound. For example, halving the price threshold strengthened
+  five bounds but weakened one in the reversed order.
+* `maintain1-test` saved dual weights (`save`), retained their updates
+  through primal pivots (`keep`), preserved the parent basis order
+  (`order`), reset its weights to one (`unit`) or used approximate
+  pricing (`max` and `cheap`). Two approximate runs timed out.
+  Saving weights alone kept all results. Restoring the parent order
+  with unit weights cut iterations on the original `csched010` from
+  91,917 to 83,327. In `maintain-extra` the same rule weakened the
+  bound on three of 14 further layouts of that model.
+
+We discarded these changes. The extra layouts bring the total
+to 21 per model. The `order` column identifies each permutation.
+
 ## When independent starts can be solved exactly
 
 The same grouping gives a simpler way to solve small components.
