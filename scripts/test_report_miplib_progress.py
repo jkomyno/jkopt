@@ -70,7 +70,12 @@ class Progress(unittest.TestCase):
         self.assertEqual(
             (args.panel, args.order, args.median), ("orion", "741607", True)
         )
+        _, extra = options([
+            *files, "--panel", "orion", "--order", "741608", "--node-limit", "5"
+        ])
+        self.assertEqual((extra.order, extra.node_limit), ("741608", 5))
         for flags in (
+            ["--panel", "orion", "--order", "other", "--node-limit", "5"],
             ["--panel", "orion", "--order", "741608"],
             ["--half", "--median"],
             ["--node-limit", "0"],

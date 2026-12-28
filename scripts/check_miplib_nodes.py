@@ -57,8 +57,13 @@ def options(argv=None):
     )
     parser.add_argument("--order", help="reverse or an integer seed for both axes")
     args = parser.parse_args(argv)
-    if args.panel == "orion" and args.order and args.order not in PANEL_ORDERS["orion"]:
-        parser.error("the frozen sweep supports reverse or seed 741607")
+    if (
+        args.panel == "orion"
+        and args.order
+        and args.order not in PANEL_ORDERS["orion"]
+        and args.node_limit is None
+    ):
+        parser.error("use --node-limit for orders outside the frozen sweep")
     if args.node_limit is not None and not 0 < args.node_limit < 2**64:
         parser.error("expected a positive 64-bit node limit")
     if args.rounds < 1:
