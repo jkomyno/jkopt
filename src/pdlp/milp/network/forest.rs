@@ -14,6 +14,7 @@ use super::{Network, splits};
 const INF: u32 = u32::MAX;
 
 const SITES: usize = 16;
+
 type Costs = [u32; SITES];
 
 enum Step {
@@ -28,6 +29,7 @@ impl Network {
     fn branch(&self, table: &[Costs], v: usize, set: usize, demand: i64) -> (u32, Step) {
         let first = set.trailing_zeros() as usize;
         let mut best = (INF, Step::Free(first));
+
         if demand == 0 {
             best.0 = table[set & (set - 1)][first];
         } else {
@@ -36,13 +38,16 @@ impl Network {
             } else {
                 &self.incoming[v]
             };
+
             for &k in arcs {
                 let edge = &self.arcs[k];
                 let child = if demand > 0 { edge.to } else { edge.from };
+
                 if set & (1 << child) != 0 {
                     let cost = u64::from(table[set ^ (1 << child)][child])
                         + edge.cost
                         + edge.rate * demand.unsigned_abs();
+
                     if cost < u64::from(best.0) {
                         best = (cost as u32, Step::Connect(k));
                     }
@@ -59,6 +64,7 @@ impl Network {
         stop: &impl Fn() -> bool,
     ) -> Option<(Vec<f64>, u64)> {
         let n = self.balance.len();
+
         if n > SITES || stop() {
             return None;
         }
@@ -66,6 +72,7 @@ impl Network {
         // balances and rates up to 10^6 put the total below 2^47.
         let root = n - 1;
         let count = 1 << root;
+
         if count * self.arcs.len() > 1 << 24 {
             return None;
         }
@@ -76,19 +83,24 @@ impl Network {
         if let Some(time) = remaining {
             let pairs = 3_u64.pow(root as u32) / 2;
             let work = 4 * pairs + 2 * (count * self.arcs.len()) as u64;
+
             if time < Duration::from_nanos(work) {
                 return None;
             }
         }
+
         let mut table = vec![[INF; SITES]; count];
         table[0].fill(0);
         let mut net = vec![0; count];
+
         for set in 1..count {
             if stop() {
                 return None;
             }
+
             net[set] = net[set & (set - 1)] + self.balance[set.trailing_zeros() as usize];
             let mut row = [INF; SITES];
+
             for v in bits(((1 << n) - 1) ^ set) {
                 row[v] = self.branch(&table, v, set, net[set]).0;
             }
@@ -98,6 +110,7 @@ impl Network {
             for (a, b) in splits(set) {
                 let left = &table[a];
                 let right = &table[b];
+
                 for i in 0..SITES {
                     row[i] = row[i].min(left[i].saturating_add(right[i]));
                 }
@@ -105,21 +118,27 @@ impl Network {
             table[set] = row;
         }
         let best = table[count - 1][root];
+
         if best == INF {
             return None;
         }
 
         // Recompute only the winning decisions to avoid a second table.
         let mut x = vec![0.; self.arcs.len() * 2];
+
         let mut stack = vec![(count - 1, root)];
+
         while let Some((set, v)) = stack.pop() {
             if set == 0 {
                 continue;
             }
+
             if stop() {
                 return None;
             }
+
             let (single, step) = self.branch(&table, v, set, net[set]);
+
             if table[set][v] < single {
                 let (a, b) = splits(set)
                     .find(|&(a, b)| table[a][v].saturating_add(table[b][v]) == table[set][v])?;
@@ -132,11 +151,13 @@ impl Network {
                     let edge = &self.arcs[k];
                     x[edge.flow] = net[set].unsigned_abs() as f64;
                     x[edge.switch] = 1.;
+
                     if net[set] > 0 { edge.to } else { edge.from }
                 }
             };
             stack.push((set ^ (1 << child), child));
         }
+
         Some((x, u64::from(best)))
     }
 }

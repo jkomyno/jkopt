@@ -305,6 +305,7 @@ impl Network {
             for (left, right) in splits(mask) {
                 for v in 0..n {
                     let split = cost[left * n + v].saturating_add(cost[right * n + v]);
+
                     // On a tie keep the largest left mask, as in
                     // the descending tree search.
                     if split <= cost[base + v] {
@@ -554,13 +555,13 @@ pub(super) fn trial(
     found: impl FnOnce(),
 ) -> Option<(Incumbent, Option<f64>)> {
     let graph = Network::read(p, ids)?;
-
     let priced = graph.arcs.iter().any(|a| a.rate != 0);
     let relaxed = if priced {
         graph.forest(remaining, &stop)
     } else {
         graph.tree(&stop)
     };
+
     if let Some((x, lower)) = relaxed
         && let Some(point) = candidate(p, x, ids, 0.)
         && !stop()
@@ -760,12 +761,14 @@ mod tests {
     #[test]
     fn priced_relaxation_must_respect_the_original_gate() {
         let edges = [(0, 1, 2), (0, 1, 7)];
+
         for capacity in [2., 3.] {
             let (mut p, ids) = instance(&edges, &[-3, 3], capacity);
             let mut cost = p.objective().to_vec();
             cost[..2].copy_from_slice(&[1., 2.]);
             p.set_objective(cost).unwrap();
             let solve = || trial(&p, &ids, || false, None, || {});
+
             if capacity == 2. {
                 assert!(solve().is_none());
             } else {
@@ -799,22 +802,28 @@ mod tests {
     #[test]
     fn priced_forests_match_all_small_flows() {
         let mut next = super::super::random_index(5131);
+
         for case in 0..128 {
             let arcs = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2), (2, 1), (1, 3)];
             let edges = arcs.map(|(u, v)| (u, v, next(21) as u64));
             let rates = arcs.map(|_| next(11) as u64);
             let mut demand = [0; 4];
+
             for _ in 0..2 {
                 demand[next(4)] -= 1;
                 demand[next(4)] += 1;
             }
+
             let mut best = u64::MAX;
+
             for mut code in 0..3_u64.pow(edges.len() as u32) {
                 let mut net = [0; 4];
                 let mut cost = 0;
+
                 for (&(u, v, fee), &rate) in edges.iter().zip(&rates) {
                     let x = code % 3;
                     code /= 3;
+
                     if x > 0 {
                         cost += fee + rate * x;
                         net[u] -= x as i64;

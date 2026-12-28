@@ -224,12 +224,15 @@ impl Scan {
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
         let (choices, rest) = groups.split_last()?;
+
         for &j in choices {
             if stop() {
                 return None;
             }
+
             self.selected[rest.len()] = j;
             let mut next = peak;
+
             for &(i, w) in &self.extra[j] {
                 self.load[i] += w;
                 next = next.max(self.load[i]);
@@ -238,6 +241,7 @@ impl Scan {
                 self.visit(rest, next, stop)?;
             } else {
                 self.left = self.left.checked_sub(1)?;
+
                 if next < self.best {
                     self.best = next;
                     self.plan.copy_from_slice(&self.selected);
@@ -261,25 +265,31 @@ fn enumerate(
     let count = groups
         .iter()
         .try_fold(1_usize, |n, g| n.checked_mul(g.len()))?;
+
     if count > TRIES * groups.iter().map(Vec::len).max()? {
         return None;
     }
 
     let mut extra = vec![vec![]; loads.first()?.0.len()];
     let mut load = Vec::with_capacity(loads.len());
+
     for (i, (row, fixed)) in loads.iter().enumerate() {
         let mut base = *fixed;
+
         for g in groups {
             let least = g.iter().map(|&j| row[j]).min()?;
             base += least;
+
             for &j in g {
                 if row[j] > least {
                     extra[j].push((i, row[j] - least));
                 }
             }
         }
+
         load.push(base);
     }
+
     let peak = *load.iter().max()?;
     let mut scan = Scan {
         extra,
@@ -371,6 +381,7 @@ pub(super) fn evaluate(
 
     if let Some((peak, plan)) = enumerate(&groups, &loads, &stop) {
         let mut x = vec![0.; n];
+
         for j in plan {
             x[j] = 1.;
         }
@@ -450,6 +461,7 @@ mod tests {
     fn pruned_peaks_match_small_dense_and_sparse_plans() {
         let groups: Vec<Vec<usize>> = (0..5).map(|i| (3 * i..3 * i + 3).collect()).collect();
         let mut draw = super::super::random_index(61878);
+
         for case in 0..96 {
             let loads: Vec<_> = (0..=case % 11)
                 .map(|_| {
@@ -459,6 +471,7 @@ mod tests {
                     (row, draw(12))
                 })
                 .collect();
+
             let peak = |plan: &[usize]| {
                 loads
                     .iter()
@@ -466,6 +479,7 @@ mod tests {
                     .max()
                     .unwrap()
             };
+
             let best = (0..3_usize.pow(5))
                 .map(|mut code| {
                     let plan: Vec<_> = groups
@@ -480,6 +494,7 @@ mod tests {
                 })
                 .min()
                 .unwrap();
+
             let (value, plan) = enumerate(&groups, &loads, &|| false).unwrap();
             assert_eq!(value, best);
             assert_eq!(peak(&plan), best);

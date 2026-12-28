@@ -25,6 +25,7 @@ fn read(group: &[usize], loads: &[(Vec<usize>, usize)]) -> Option<Job> {
     }
 
     choices.sort_unstable_by_key(|(_, r)| (r.start, r.end));
+
     Some(Job {
         weight: weight? as i64,
         choices,
@@ -43,14 +44,17 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     for job in jobs {
         let length = job.choices.iter().map(|(_, r)| r.len()).max().unwrap();
         lengths.push(length);
+
         for (_, r) in &job.choices {
             edges[r.start].push((r.end, length));
         }
     }
 
     let mut prefix = vec![0; n + 1];
+
     for (i, row) in edges.iter().enumerate() {
         prefix[i + 1] = prefix[i + 1].max(prefix[i]);
+
         for &(end, length) in row {
             prefix[end] = prefix[end].max(prefix[i] + length);
         }
@@ -61,8 +65,10 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let max = jobs.iter().map(|j| j.weight).max().unwrap();
     let mut best = max;
     let mut last = 0;
+
     for k in 1..=16 {
         let unit = max / k;
+
         if unit == 0 || stop() {
             break;
         }
@@ -76,14 +82,17 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
         // At most 64 jobs with scores below 32.
         let mut load = vec![i64::MAX; need + 1];
         load[0] = 0;
+
         for job in jobs {
             let v = score(job);
+
             for t in (1..=need).rev() {
                 load[t] = load[t].min(load[t.saturating_sub(v)].saturating_add(job.weight));
             }
         }
         best = best.max(load[need]);
     }
+
     best + fixed.iter().min().unwrap()
 }
 
@@ -244,12 +253,14 @@ fn reorder(loads: &mut [(Vec<usize>, usize)], stop: &impl Fn() -> bool) -> Optio
                 .collect()
         })
         .collect();
+
     let empty = vec![0; support[0].len()];
 
     for i in 0..loads.len() {
         if stop() {
             return None;
         }
+
         let prev = if i == 0 { &empty } else { &support[i - 1] };
         let next = (i..loads.len()).min_by_key(|&j| {
             support[j]
@@ -275,6 +286,7 @@ pub(super) fn trial(
     // Give the placement search the same sparse end first when rows
     // are already consecutive but presented in the opposite direction.
     let width = |i: usize| loads[i].0.iter().filter(|&&w| w > 0).count();
+
     if width(0) > width(loads.len() - 1) {
         loads.reverse();
     }
@@ -356,6 +368,7 @@ mod tests {
     #[test]
     fn overlap_bounds_hold_for_each_integral_schedule() {
         let mut next = super::super::super::random_index(196501);
+
         for trial in 0..1024 {
             let periods = 3 + next(9);
             let scale = [1, 17, 2114][trial % 3];
@@ -373,10 +386,13 @@ mod tests {
                 .collect();
 
             let bound = overlap(&jobs, &fixed, &|| false);
+
             for mask in 0_usize..32 {
                 let mut load = fixed.clone();
+
                 for (i, j) in jobs.iter().enumerate() {
                     let span = &j.choices[(mask >> i) & 1].1;
+
                     for v in &mut load[span.clone()] {
                         *v += j.weight;
                     }
@@ -400,9 +416,11 @@ mod tests {
         assert!(reorder(&mut rows, &cancelled).is_none());
         assert_eq!(rows, original);
         reorder(&mut rows, &|| false).unwrap();
+
         for j in 0..3 {
             assert!(read(&[j], &rows).is_some());
         }
+
         original.sort();
         rows.sort();
         assert_eq!(rows, original);
@@ -427,6 +445,7 @@ mod tests {
         .into_iter()
         .chain((2..68).map(|i| (i, 4, -1.)))
         .chain((4..68).flat_map(|i| (0..4).map(move |j| (i, j, 1.))));
+
         let mut lower = vec![f64::NEG_INFINITY; 68];
         let mut upper = vec![0.; 68];
         lower[..2].fill(1.);
