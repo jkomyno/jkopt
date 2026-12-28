@@ -94,13 +94,46 @@ in three orders, first-node proofs rose from 97 to 288 of 288.
 At 500 nodes every result passed on both builds, with median paired
 time down 91.45%.
 
-With nine jobs there are 19,683 plans, too many for the direct scan.
+With nine jobs there are 19,683 plans, too many for the original scan.
 On 36 such models in three orders and three rounds, the first-node
 cost improved in 54 of 324 pairs and matched in the others. Proofs
 rose from 45 to 51. At 500 nodes both builds proved every result.
 Nodes fell from 18,042 to 17,079, but the median paired time increased
 by 1.85%. Total time rose from 0.905 to 1.098 s. These results include
 the cost of trying to recover the period order.
+
+## Skipping plans with an unavoidable peak
+
+The nine-job slowdown led to a change in `1356023`. For each period,
+start with its fixed load plus the least amount each job can add in
+that period. Each placement then adds only nonnegative increments.
+Once a partial schedule reaches the best known peak, none of its
+completions can improve the incumbent. Undo just those increments and
+try the next placement.
+
+The [scan](../src/pdlp/milp/peak.rs) can try one more group of choices
+beyond the original exhaustive budget. It still stops at 16,384
+complete or pruned branches. An incomplete scan supplies no bound.
+A test forces 19,683 leaves by keeping every partial peak at zero
+until the final choice. The scan correctly declines that input.
+
+The [new comparisons](results/repair/peak-prefixes.tsv) pair `05dcd13`
+(0) with `1356023` (1). The solver checked each returned plan against
+the original model and the harness checked its cost against enumeration.
+At 500 nodes both builds proved every result. The new build solved
+all 1,692 before branching. The earlier solver used 28,193 nodes.
+
+| Jobs and sample | Pairs per cap | Earlier first-node proofs | New first-node proofs | Median paired change at 500 |
+| --- | ---: | ---: | ---: | ---: |
+| Five to seven, original samples | 864 | 864 | 864 | −17.22% |
+| Five to seven, fresh sample | 288 | 288 | 288 | −16.56% |
+| Nine, original sample | 324 | 51 | 324 | −95.92% |
+| Nine, 72 further models | 216 | 50 | 216 | −96.15% |
+
+On the [20-job control](results/repair/preordered-peaks.tsv) the scan
+declined and left the interval method in charge. All 50 pairs proved
+53 with zero violations. Median time rose from 3.16 to 3.19 ms at
+2,528 nodes and from 3.15 to 3.18 ms with a one-second limit.
 
 ## Repeating the checks
 
@@ -134,3 +167,9 @@ mise exec -- uv run --no-project scripts/check_peak_loads.py \
   "$before" "$after" --suite wide --seed 661832 --count 36 \
   --rounds 3 --orders original reverse 892469 --nodes 1 500
 ```
+
+To check pruning, repeat all four samples above with `05dcd13` and
+`1356023`. For the last 72 nine-job models, use `--suite wide`,
+`--seed 1087242 --count 72 --rounds 1 --orders original reverse 1204792`
+and the same two node limits. The 20-job control used original and
+reversed order plus shuffles 435511, 470194 and 470195.
