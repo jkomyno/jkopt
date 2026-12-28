@@ -15,6 +15,7 @@ const N: usize = 8;
 const LINKS: u32 = 12;
 const SCALE: u64 = 27_720;
 const LOW: u64 = 0x0101010101010101;
+const HIGH: u64 = LOW << 7;
 const DIAGONAL: u64 = 0x8040201008040201;
 const KEEP: usize = 256;
 
@@ -119,7 +120,7 @@ impl Distances {
 struct Search<'a> {
     model: &'a Model,
     distances: Distances,
-    choices: [Vec<u8>; N],
+    choices: [Vec<u64>; N],
     pool: BinaryHeap<(u64, u64)>,
     left: usize,
     stop: &'a dyn Fn() -> bool,
@@ -148,7 +149,7 @@ impl Search<'_> {
         g
     }
 
-    fn visit(&mut self, i: usize, selected: u64, remaining: [u8; N]) -> Option<()> {
+    fn visit(&mut self, i: usize, selected: u64, remaining: u64) -> Option<()> {
         self.left = self.left.checked_sub(1)?;
         if self.left.is_multiple_of(1024) && (self.stop)() {
             return None;
@@ -173,21 +174,17 @@ impl Search<'_> {
             }
             return Some(());
         }
+        // Each unassigned origin can contribute at most one incoming
+        // link, except at its own destination. Test every degree at
+        // once. The first byte to borrow always has its high bit set.
+        let count = self.model.n - i - 1;
+        let later = (LOW >> (8 * (N - self.model.n))) & !(LOW >> (8 * (N - 1 - i)));
+        let available = (count as u64) * LOW - later;
         for k in 0..self.choices[i].len() {
-            let mut targets = self.choices[i][k];
-            let mut next = selected;
-            let mut left = remaining;
-            while targets != 0 {
-                let t = targets.trailing_zeros() as usize;
-                if left[t] == 0 {
-                    break;
-                }
-                left[t] -= 1;
-                next |= 1 << (8 * t + i);
-                targets &= targets - 1;
-            }
-            if targets == 0 {
-                self.visit(i + 1, next, left)?;
+            let targets = self.choices[i][k];
+            let left = remaining.wrapping_sub(targets);
+            if (left | available.wrapping_sub(left)) & HIGH == 0 {
+                self.visit(i + 1, selected | (targets << i), left)?;
             }
         }
         Some(())
@@ -204,9 +201,9 @@ impl Model {
                     return Vec::new();
                 }
                 (1u16..1 << self.n)
-                    .filter_map(|s| {
-                        (s & (1 << i) == 0 && s.count_ones() == u32::from(self.out[i]))
-                            .then_some(s as u8)
+                    .filter(|&s| s & (1 << i) == 0 && s.count_ones() == u32::from(self.out[i]))
+                    .map(|s| {
+                        (0..self.n).fold(0, |mask, t| mask | (u64::from((s >> t) & 1) << (8 * t)))
                     })
                     .collect()
             }),
@@ -214,7 +211,7 @@ impl Model {
             left: 3_000_000,
             stop,
         };
-        search.visit(0, 0, self.incoming)?;
+        search.visit(0, 0, u64::from_le_bytes(self.incoming))?;
         // Every design outside the pool has a valid bound at least
         // this high. Reprice the survivors with arbitrary link subsets.
         let cutoff = search.threshold();

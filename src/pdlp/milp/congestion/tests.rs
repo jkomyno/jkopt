@@ -100,6 +100,18 @@ fn fractional_link_rows_are_relaxed_only_where_capacity_remains() {
 }
 
 #[test]
+fn last_sender_cannot_supply_a_loop_or_two_parallel_links() {
+    // Exactly one absent non-loop per row and per column. Even with
+    // the final row continuous, the absent links form a derangement.
+    for (n, count) in [(4, 9), (5, 44)] {
+        let (p, ids) = network(n, n - 1, n - 2, false);
+        let model = Model::read(&p, &ids).unwrap();
+        let (_, designs) = model.designs(&|| false).unwrap();
+        assert_eq!(designs.len(), count);
+    }
+}
+
+#[test]
 fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
     let mut state = 81_u64;
     let mut next = || {
