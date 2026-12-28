@@ -1773,6 +1773,7 @@ impl Pdhg {
             if epoch_iterations == 0 {
                 // Start an epoch at the candidate just evaluated.
                 center_dual = kkt.dual;
+
                 // A cone projection subtracts the dual center after computing
                 // a full norm. In f32 that subtraction loses corrections at
                 // the scale of one ulp of the center. Finish the tight tail
@@ -1973,6 +1974,7 @@ impl Pdhg {
             // The restart uses scaled movement. Measure before restoring the point.
             let restart_drift =
                 restart.then(|| (scaling::norm(&candidate.x), scaling::norm(&candidate.y)));
+
             kkt = self.evaluate_candidate(problem, center, &mut candidate, &mut workspace.products);
 
             // Sample signed steps independently of restarts. Also try
@@ -2170,6 +2172,7 @@ impl Pdhg {
             self.restarted = false;
         } else {
             center.x.copy_from_slice(&candidate.x);
+
             // A split step may improve x while the prices oscillate.
             // Compare the restart prices at the same final x. Swapping
             // keeps the latest iterate in the session for the next solve.
@@ -2178,6 +2181,7 @@ impl Pdhg {
                 && settings.precision == Precision::F64
                 && center_dual < kkt.dual
                 && !settings.cancelled();
+
             if check_prices
                 && let priced =
                     kkt::evaluate(problem, &candidate.x, &center.y, &mut workspace.products)
@@ -2280,6 +2284,7 @@ impl Pdhg {
             cone_prices,
             products,
         } = workspace;
+
         // The new center owns the current point. Its old buffers and the
         // next displacement are free until the engine reads a fresh step.
         core::mem::swap(center, candidate);
@@ -2334,6 +2339,7 @@ impl Pdhg {
             (cone_prices.as_mut_slice(), products.activity.as_mut_slice())
         };
         dual_center.copy_from_slice(y);
+
         LorentzBoost::columns(&self.boosts, objective, true);
         LorentzBoost::rows(&self.boosts, dual_center, true);
         self.scaling
