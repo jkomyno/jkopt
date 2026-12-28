@@ -34,9 +34,10 @@ From the repository root, run `mise trust` once in a fresh clone.
 To recount strict passes on the three saved panels, run
 `mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/climb --fail-on-loss`.
 The report pairs the original input order by model and round. It checks
-for missing or duplicate trials and exits with status 1 if the new
-build fails any trial that the baseline passed. The underlying
-runners check solutions. This command reads their recorded decisions.
+for missing or duplicate trials and compares pass flags with deadlines,
+solver decisions and recorded cone errors. The runners check the full
+solution vectors. The report exits with status 1 if the new build
+fails any trial that the baseline passed.
 
 | Goal | Command |
 | --- | --- |

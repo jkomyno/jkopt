@@ -2,7 +2,7 @@ import unittest
 from collections import Counter
 from unittest.mock import patch
 
-from report_solver_pairs import BENCH, ROUNDS, main, pairs, panels
+from report_solver_pairs import BENCH, ROUNDS, main, mip, pairs, panels
 
 
 class Coverage(unittest.TestCase):
@@ -37,6 +37,31 @@ class Coverage(unittest.TestCase):
         ):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 self.compare(rows)
+
+    def test_reject_stale_acceptance_flags(self):
+        folder = BENCH / "results/climb"
+        read = mip.read
+        for table, field in (
+            ("cone-final.tsv", "seconds"),
+            ("cone-final.tsv", "bound_error"),
+            ("cone-final.tsv", "dual"),
+            ("misocp-final.tsv", "reference_error"),
+            ("misocp-final.tsv", "integrality"),
+            ("misocp-final.tsv", "seconds"),
+        ):
+            rows = read(folder / table)
+            passed = next(
+                r for r in rows
+                if r.get("verified", r.get("accepted")) == "True"
+                and r.get("column_order", "original") == "original"
+            )
+            passed[field] = "2"
+            with (
+                self.subTest(table=table, field=field),
+                patch.object(mip, "read", side_effect=lambda p: rows if p.name == table else read(p)),
+                self.assertRaisesRegex(ValueError, "inconsistent"),
+            ):
+                list(panels(folder))
 
     def test_historical_counts_exclude_extra_schedule_permutations(self):
         counts = Counter()

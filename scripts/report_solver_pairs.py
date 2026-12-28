@@ -10,6 +10,35 @@ from report_miplib_progress import BENCH, WORKERS, groups, manifest, mip
 ROUNDS = 5
 
 
+def flag_value(row, field):
+    if row[field] not in ("True", "False", "1", "0"):
+        raise ValueError(f"missing or invalid {field} for {row['name']} round {row['round']}")
+    return row[field] in ("True", "1")
+
+
+def check_cone_score(row, *, mixed):
+    """Cross-check recorded decisions against the errors and the actual solve time."""
+    tolerance = float(row["tolerance"])
+    on_time = 0 <= float(row["seconds"]) <= float(row["limit"])
+
+    def within(*keys):
+        return all(row[k] and 0 <= float(row[k]) <= tolerance for k in keys)
+
+    if mixed:
+        feasible = within("linear", "cone", "integrality")
+        passed = feasible and on_time and row["status"] == "Optimal" and within(
+            "gap", "objective_error", "reference_error"
+        )
+        checks = {"feasible": feasible, "accepted": passed}
+    else:
+        kkt = flag_value(row, "claimed") and on_time and within("primal", "cone", "dual", "gap")
+        passed = kkt and (not row["bound_error"] or within("bound_error"))
+        checks = {"kkt_pass": kkt, "verified": passed}
+    for field, decision in checks.items():
+        if flag_value(row, field) != decision:
+            raise ValueError(f"inconsistent {field} for {row['name']} round {row['round']}")
+
+
 def pairs(rows, names, workers, worker, flag):
     """Keep failures in the denominator and compare the same trial on both builds."""
     data = {}
@@ -17,9 +46,7 @@ def pairs(rows, names, workers, worker, flag):
         key = row["name"], int(row["round"]), row[worker]
         if key in data:
             raise ValueError(f"duplicate trial {key}")
-        if row[flag] not in ("True", "False", "1", "0"):
-            raise ValueError(f"missing or invalid {flag} for {key}")
-        data[key] = row[flag] in ("True", "1")
+        data[key] = flag_value(row, flag)
     results = {}
     for name in names:
         for trial in range(1, ROUNDS + 1):
@@ -46,6 +73,7 @@ def panels(folder):
     for row in rows:
         if float(row["limit"]) != 0.5 or float(row["tolerance"]) != 1e-6:
             raise ValueError("unexpected continuous cone budget")
+        check_cone_score(row, mixed=False)
     yield "SOCP", pairs(rows, continuous, builds, "solver", "verified")
 
     mixed = {r["name"] for r in mip.read(BENCH / "misocp.tsv")}
@@ -60,6 +88,7 @@ def panels(folder):
             != ("jkopt", "auto", "cpu", "f64")
         ):
             raise ValueError("unexpected mixed cone configuration")
+        check_cone_score(row, mixed=True)
     yield "MISOCP", pairs(rows, mixed, builds, "build", "accepted")
 
 
