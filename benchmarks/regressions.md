@@ -2053,3 +2053,88 @@ Recount the passes and check all 180 fixed-cap pairs with
 mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/third \
   --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
 ```
+
+## Fourth full replay
+
+The [72 compact models](results/repair/fourth/mip-cumulative.tsv)
+passed 26 times per round at `1c9a633` and 33 at `f015339`. The
+[peak scheduling proof](peak-loads.md) closed `bppc4-08`, bringing
+its median solve time down from the one-second limit to 3.20 ms. All
+130 earlier passes held. Each round still had 36 timeouts and the
+same three reference rejections as in the third replay.
+
+At one second, 16 of 60 comparable median costs fell, 26 of 63 median
+bounds improved and 26 of 60 median gaps narrowed. The other medians
+tied. There were 80 individual cost improvements and no cost increases.
+Of 315 comparable bounds, 127 improved and two weakened. On `csched010`
+the cost fell from 486 to 476 in all five pairs, with one bound
+down from 356.31 to 356. On `neos17` a 3,604-node run fell short of
+the bound at 3,606 nodes and widened the gap from 0.157535 to 0.157554.
+The other 299 individual gaps improved in 128 pairs and tied in 171.
+
+At the [36 fixed caps](results/repair/fourth/mip-nodes.tsv), costs
+improved in 60 of 180 pairs and bounds and gaps improved in 80.
+All remaining values tied. The median paired time change was −11.03%
+including three new proofs before branching. On the other 33 models
+every round finished 1.01% to 1.59% sooner, with a median change
+of −1.25%. The three largest increases in median time were on models
+where solving the branch LPs took longer. Each gained both a cheaper
+point and a stronger bound.
+
+| Model | Nodes | Median time | Median gap at that cap | Median gap at 1 s |
+| --- | ---: | ---: | ---: | ---: |
+| `ran14x18-disj-8` | 1,292 | 1.242 → 1.490 s | 39.24% → 7.78% | 17.48% → 7.84% |
+| `neos-4954672-berkel` | 772 | 0.799 → 0.957 s | 47.78% → 35.33% | 47.97% → 33.56% |
+| `tr12-30` | 2,010 | 1.012 → 1.168 s | 17.57% → 7.68% | 17.53% → 7.66% |
+
+On the [12 separate cases](results/repair/fourth/orion-local.tsv)
+the [freight calculation](freight.md) lifted passes from 20 to 25 of
+60 in each of the three orders. It closed `k16x240b` at 11,393 in all
+15 trials. All other comparable median costs tied. Median bounds and
+gaps improved in eight model and order combinations each and tied
+elsewhere. Three individual bounds weakened and gaps widened, twice
+on `iis-glass-cov` and once on `neos-4736745-arroux` with shuffle 741607.
+
+We repeated the [four models with weaker individual bounds](results/repair/fourth/near-bounds.tsv)
+at both node counts around the loss. Each cap had five alternating
+pairs. The ceiling was three seconds, except for 1.4 s on the shuffled
+`neos-4736745-arroux`. A longer allowance can change the number
+of cuts, even with an unchanged node cap.
+
+On `csched010` the lower bound fell from 356.31 to 356 at 1,409 nodes
+and rose from 356.31 to 357 at 1,515. Costs fell from 486 to 476 and
+gaps narrowed in all ten pairs. On `neos17`, costs, bounds and gaps
+tied at 3,604 and 3,606 nodes. The longer ceiling can change the search,
+so these checks measure sensitivity to the cap and leave the timed
+losses in the record.
+
+At 49 and 50 nodes on `iis-glass-cov`, the cost held at 25 and the
+bound rose from 14.0478 to 15 across all ten pairs. At 782 and 784
+nodes on `neos-4736745-arroux` the costs tied. Six bounds improved
+and four tied, with the same counts for gaps. Across all four models
+none of the 40 pairs had a higher cost or a wider gap.
+
+The [cone tests](results/repair/fourth/cone-final.tsv) retained all 150
+passes and added five on `db-shear-wall`. The median round took
+6.583 s, down from 7.138 s. Median overrun on timeouts fell from
+41.11 to 2.23 ms. The largest error fell in 45 of 50 shared timeouts
+and tied in the other five. Among common passes, only `qssp90` changed,
+from a gap of 2.500941e-9 to 2.500943e-9. Peak memory fell from
+495.1 to 425.1 MB. The [eight memory controls](results/repair/fourth/cone-memory.tsv)
+also peaked at 425.1 MB, down from 613.4 MB against `e0a0a96`.
+
+The [mixed-integer cone tests](results/repair/fourth/misocp-final.tsv)
+returned 235 feasible points on each build. Numerical closures rose
+from 37 to 45 of 47 per round, with 16 of those 45 missing the
+published cost tolerance. The same two schedules reached 100,000
+nodes. The median round fell from 11.129 to 6.970 s. All 200 pairs
+of power schedules across four column orders improved their cost,
+bound and gap.
+
+Together the three panels passed 465 of 800 checks, up from 410
+with no losses. Check this run and the fixed node limits with
+
+```sh
+mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/fourth \
+  --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
+```
