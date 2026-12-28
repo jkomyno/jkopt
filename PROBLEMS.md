@@ -10,10 +10,10 @@ The [December 24 replay](benchmarks/problems.md) includes commands, limits,
 Use the [solver audit](benchmarks/solver-audit.md), [regression cases](benchmarks/solver-regressions.md)
 and [minimax study](benchmarks/minimax.md) for the larger baselines.
 The [December 26 comparison](benchmarks/hillclimb.md#results-by-problem)
-identified losses in cost, bounds and memory. The [December 28 replay](benchmarks/regressions.md#second-full-replay)
-checks the repairs on 160 models in five paired rounds. Review the
-results at fixed node counts as well as the one-second and half-second
-deadlines. Keep numerical gap closure separate from reference agreement.
+identified losses in cost, bounds and memory. In the [December 28 replay](benchmarks/regressions.md#results-after-the-repairs)
+strict passes rose from 410 to 465 across 800 pairs, with no lost
+passes. Compare fixed node limits as well as deadlines. Keep
+numerical gap closure separate from reference agreement.
 The earlier timings below are historical controls. A checked box records a
 specific result for its stated panel. Preserve failures, independent checks
 and original tolerances when extending a panel.
@@ -177,10 +177,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   on every metric, including comparisons under row and column permutations.
   On [12 frozen inputs](benchmarks/orion.md#local-check-on-the-frozen-inputs)
   the first two local builds tied at 20/60 passes per order. The
-  [matched limits](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds)
-  retained all 12 median costs, with seven stronger median bounds and
-  five ties. Three individual bounds weakened. The [freight case](benchmarks/orion.md#variable-freight-rates-on-the-shuffled-network)
-  now informs development. Freeze new cases for a same-host comparison.
+  [latest local comparison](benchmarks/results/repair/sixth/orion-local.tsv)
+  reached 25/60 in all three orders after solving [the freight case](benchmarks/freight.md).
+  That case and [`iis-glass-cov`](benchmarks/covers.md) now inform
+  development. Freeze new cases for a same-host comparison. Recheck [sensitive bounds at matched node counts](benchmarks/orion.md#matched-node-limits-for-the-two-weaker-bounds).
 - [ ] **Improve short integer searches.** Limiting the impact of tiny
   fractional steps improved all five [100,000-node gaps](benchmarks/orion.md#branch-selection-experiment).
   Two gaps increased at 10,000 nodes and three bounds weakened at
@@ -206,6 +206,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   | [Fixed-charge shipping](benchmarks/freight.md#orienting-supply-and-demand-rows) | First-node proofs rose from 27 to 648 of 648 on the earlier inputs. All 864 fresh trials closed, up from 30. | Test more than ten sites and shipments with additional side constraints. |
   | [Peak loads](benchmarks/peak-loads.md#skipping-plans-with-an-unavoidable-peak) | Pruning closed 1,692/1,692 first-node trials, up from 1,253. The 20-job `bppc4-08` closed at 53. | Test larger schedules where the scan exhausts its 16,384 branches. |
   | [Freight](benchmarks/freight.md#split-deliveries-at-binding-capacities) | Split deliveries closed all 39 earlier first-node gaps. Fresh trials rose from 814 to 864 proofs out of 864. | The forest handles at most 16 sites. The capacity check requires a connected network, at most 32 arcs and at most 16,384 flow combinations. |
+  | [Set covers](benchmarks/covers.md#one-bit-per-selection) | First-node proofs on 162 fresh wide cases rose from 66 to 162. The `iis-glass-cov` cost reached 21 with a bound of 16 at one second in three layouts. | The subset table stops at 25 sets. Prove the remaining gap on the 214-set input. |
 
 - [ ] **Improve incumbent quality and bounds.** Compare first feasible
   points, final costs and bounds at the same deadline and at the same
@@ -215,13 +216,20 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [earlier holdout](benchmarks/holdout.md) also informed development.
   Test new inputs and permutations before generalizing.
 
-  The [December 26 comparison](benchmarks/hillclimb.md#all-72-compact-integer-models)
-  gained four strict passes per round, but eleven median bounds
-  weakened and the median cost on `markshare2` rose from 28 to 41.
-  At [equal node limits](benchmarks/regressions.md#recovering-the-two-higher-costs),
-  two neighborhood changes cut that cost to 25 and restored `mas74`
-  to 11,801.19. Reversing both axes on `mas76` weakened its bound by
-  up to 0.29. The [ordered assignment check](benchmarks/regressions.md#ordered-assignments)
+  The [latest replay](benchmarks/regressions.md#integer-costs-and-bounds-at-one-second)
+  verified 33 of 72 within one second, up from 26. Keep all 36 timeouts
+  and three reference rejections in the denominator. At the [36 fixed
+  node limits](benchmarks/results/repair/sixth/mip-nodes.tsv), costs improved
+  in 60 of 180 pairs, bounds and gaps in 80, with all other values tied.
+  Three proofs finished before branching. Compare the other 33
+  separately. Two one-second bounds on `neos17` fell while the
+  median held. Both builds tied in all five pairs at 2,698 nodes.
+
+  [Neighborhood fixes](benchmarks/regressions.md#recovering-the-two-higher-costs)
+  cut the cost on `markshare2` from 41 to 25 against an earlier 28,
+  and restored `mas74` to 11,801.19. On [three input orders](benchmarks/regressions.md#rechecking-both-orders-and-the-shuffle)
+  both `mas74` and `mas76` kept or improved all 60 bounds against
+  the original baseline. The [ordered assignment check](benchmarks/regressions.md#ordered-assignments)
   closed `neos-5140963-mincio` at 14,393 on all 30 calls.
 
   [Cyclic inventory pricing](benchmarks/regressions.md#cyclic-inventories-with-shared-suppliers)
@@ -236,9 +244,13 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   At 16 nodes four more proofs raised the count to 1,433. All 1,512
   closed by 500 nodes. Target the 79 remaining gaps at 16 nodes.
 
-  [Exchanging start times](benchmarks/regressions.md#trading-start-times-between-jobs)
-  improved 49 costs, tied 25 and worsened one in 75 one-second pairs.
-  Ten bounds weakened. Keep both checks on shuffled schedules.
+  The [earlier exchange search](benchmarks/regressions.md#trading-start-times-between-jobs)
+  weakened ten bounds. The [new scheduling controls](benchmarks/starts.md)
+  cover three public models in five orders. At 100 ms the number
+  of checked points rose from zero to 75. On 486 fresh generated
+  layouts, first-node proofs rose from eight to 486. Large connected
+  groups still require search. Keep both costs and bounds in view
+  at matched work and tight deadlines.
   [Repricing continuous delays](benchmarks/regressions.md#pricing-the-continuous-part-of-a-feasible-projection)
   recovered the optimum of 35 on a schedule previously priced above
   190,000. Of 432 fresh controls, only two had first-node proofs.
@@ -391,7 +403,7 @@ bounds have no Lean optimality proof.
   orders. [Eliminating short definitions](benchmarks/hillclimb.md#eliminating-short-cone-definitions)
   raised coverage on generated inputs from 86 to 120 of 120.
 
-  The [December 28 replay](benchmarks/regressions.md#second-full-replay)
+  The [December 28 replay](benchmarks/regressions.md#cone-checks-and-peak-memory)
   still leaves ten problems open at 0.5 s. Preserve the 31 verified
   solves per round and test both accuracy and peak memory.
   [Reusing buffers](benchmarks/regressions.md#separating-setup-from-solver-progress)
@@ -447,6 +459,12 @@ bounds have no Lean optimality proof.
   passed 960/960 checks including construction and fallback time. Split
   won at 512 nodes and lost at 32 and 128. Automatic Maros retained
   138/138. Explicit split at 0.5 s went from 330/415 to 331/415.
+  [Presorted saddle rows and separate relaxation loops](benchmarks/quadratic-setup.md)
+  reduced total time across 138 QPs by 1.10% and 0.22% in two
+  five-round comparisons. Every exported LP and QP coordinate
+  matched. [Two split changes](benchmarks/quadratic-setup.md#split-pdhg)
+  cut total time on six models by 3.59% at 1e-6 and 3.67% at 1e-8.
+  Compare new sparse families before changing automatic selection.
 - [x] **Reuse centered bounds and prices.** The [two split QPs](benchmarks/results/problems/split-heap.tsv)
   kept their iteration counts and used 96 and 112 allocations, down from
   168 and 196. [Automatic replay](benchmarks/results/problems/maros.tsv)

@@ -145,26 +145,34 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 
 ## Solver benchmarks
 
-In [five paired rounds on 160 models](benchmarks/regressions.md#second-full-replay),
-jkopt passed **460 of 800 trials**, up from 410. Every previous pass held.
-The builds alternated on one Apple M5 Pro CPU thread. Each row gives the
-count in **each** round, with timeouts and rejected answers included
-in the denominator.
+In [five paired rounds on 160 models](benchmarks/regressions.md#results-after-the-repairs),
+jkopt passed **465 of 800 trials**, up from 410. Every previous pass held.
+The builds alternated on one Apple M5 Pro CPU thread. The counts
+below held in each of the five rounds. They include timeouts and
+rejected answers in the denominator.
 
-| Family | Time limit | `1c9a633` | `cff2f1c` |
+| Family | Time limit | `1c9a633` | `77aab08` |
 | --- | ---: | ---: | ---: |
-| [Mixed integer](benchmarks/results/repair/second/mip-cumulative.tsv) | 1 s | 26/72 | 32/72 |
-| [Continuous cones](benchmarks/results/repair/second/cone-final.tsv) | 0.5 s | 30/41 | 31/41 |
-| [Mixed-integer cones](benchmarks/results/repair/second/misocp-final.tsv) | 1 s | 26/47 | 29/47 |
+| [Mixed integer](benchmarks/results/repair/sixth/mip-cumulative.tsv) | 1 s | 26/72 | 33/72 |
+| [Continuous cones](benchmarks/results/repair/sixth/cone-final.tsv) | 0.5 s | 30/41 | 31/41 |
+| [Mixed-integer cones](benchmarks/results/repair/sixth/misocp-final.tsv) | 1 s | 26/47 | 29/47 |
 
-The compact MILP panel includes development cases. Of 45 mixed-integer
-cone gaps closed numerically, 16 costs missed the published tolerance.
-Two power schedules reached the node limit.
+At [fixed node limits](benchmarks/results/repair/sixth/mip-nodes.tsv), 60
+of 180 pairs improved the objective and 80 improved the bound and gap.
+All other values tied. Median paired time fell 11.01% across all
+36 models and 1.34% on the 33 with equal node counts.
+At one second, [two `neos17` bounds weakened](benchmarks/regressions.md#integer-costs-and-bounds-at-one-second).
+Their median held. The compact panel includes development cases.
 
-In [separate LP and QP checks](benchmarks/regressions.md#linear-and-quadratic-controls),
+Of 45 mixed-integer cone gaps closed numerically per round, 16 costs
+missed the published tolerance. Two power schedules reached the node limit.
+
+In [separate LP and QP checks](benchmarks/regressions.md#sixth-full-replay),
 both builds passed all 91 LPs and 138 QPs at 1e-8 in every round.
 The QP check measures optimality residuals. Against the archived costs,
 46 QPs differed by more than the reference tolerance on both builds.
+[Subsequent QP changes](benchmarks/quadratic-setup.md) kept all
+1,671,971 exported LP and QP coordinates unchanged.
 
 ### Earlier comparison with other solvers
 

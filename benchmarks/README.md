@@ -24,7 +24,7 @@ explains the error estimates, limits and solver choices.
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
 commands. The full panels cover 72 integer, 41 continuous cone
-and 47 mixed-integer cone models. The [December 28 comparison](regressions.md#second-full-replay)
+and 47 mixed-integer cone models. The [December 28 comparison](regressions.md#results-after-the-repairs)
 repeats these panels after the repairs. It includes [fixed node
 limits](regressions.md#repeating-a-fixed-cap) and [separate LP
 and QP controls](regressions.md#linear-and-quadratic-controls).
@@ -32,7 +32,7 @@ and QP controls](regressions.md#linear-and-quadratic-controls).
 From the repository root, run `mise trust` once in a fresh clone.
 
 To recount strict passes on the three saved panels, run
-`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/second --fail-on-loss`.
+`mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/sixth --fail-on-loss`.
 The report pairs the original input order by model and round. It checks
 for missing or duplicate trials and compares pass flags with deadlines,
 solver decisions and recorded cone errors. The runners check the full
@@ -45,7 +45,10 @@ from the shared timeouts, checks the recorded violations and gaps, and
 shows time with and without models that closed early. With this
 option, `--fail-on-loss` also flags a lost point or proof, a worse
 cost, a weaker bound or a wider gap in any capped pair. Timing
-changes are reported separately.
+changes are reported separately. `mise run bench-test` checks the
+saved tables against each preceding replay as well. A new gain cannot
+offset a lost strict pass for another model or round. These tests read
+stored results. Run fresh comparisons to measure a new binary.
 
 The [MILP progress report](../scripts/report_miplib_progress.py) also
 compares costs, bounds and gaps at the deadline. The `_wins` fields
@@ -62,13 +65,13 @@ reports `win`, `tie` or `loss` from the newer build's perspective,
 `baseline-only` or `jkopt-only` for a single complete side, and
 `incomplete` when neither side has all rounds. Gap comparisons use
 models with a published optimum. The table keeps each input order
-separate. For example, to review the third replay, run
+separate. To review the latest replay, run
 
 ```sh
 mise exec -- python3 scripts/report_miplib_progress.py compact \
-  benchmarks/results/repair/third/mip-cumulative.tsv --medians
+  benchmarks/results/repair/sixth/mip-cumulative.tsv --medians
 mise exec -- python3 scripts/report_miplib_progress.py orion \
-  benchmarks/results/repair/third/orion-local.tsv --medians
+  benchmarks/results/repair/sixth/orion-local.tsv --medians
 ```
 
 | Goal | Command |
@@ -101,9 +104,9 @@ The Rust harnesses above run separately and print TSV to standard output.
 | --- | --- | --- |
 | Smooth nonlinear | [SQP and L-BFGS](nlp.md) | [Large constrained problems](nlp.md#large-constrained-problems) |
 | Linear | [Netlib](netlib.md) | [Simplex](netlib.md#simplex) · [Infeasibility checks](netlib.md#independent-infeasibility-checks) |
-| Quadratic | [Maros–Mészáros](maros.md) | [Solver comparisons](maros-comparison.md) |
+| Quadratic | [Maros–Mészáros](maros.md) | [Solver comparisons](maros-comparison.md) · [QP setup](quadratic-setup.md) |
 | Second-order cone | [CBLIB](conic.md) | [Sparse affine cones](conic.md#sparse-affine-socps) · [Dense affine cones](conic.md#general-affine-cone-programs) · [Certificates](socp-certificates.md) · [GPU projection and displacement witnesses](cone-displacement.md) |
-| Mixed integer | [MIPLIB](milp.md) | [Gap comparisons](solver-recovery.md#mixed-integer-results) · [Holdout](holdout.md) |
+| Mixed integer | [MIPLIB](milp.md) | [Gap comparisons](solver-recovery.md#mixed-integer-results) · [Holdout](holdout.md) · [Start choices](starts.md) · [Set covers](covers.md) · [Peak loads](peak-loads.md) · [Freight](freight.md) |
 | Control | [MPC and clearance](control.md) | [Robust MPC](robust-mpc.md) |
 | PyTorch | [Layers](layers.md) | [Higher derivatives](layers.md#higher-derivatives-and-replay) · [H100](layers.md#h100-paired-layer-runs) |
 | GPU and browser | [Device comparisons](devices.md) | [Repeated solves](devices.md#repeated-solves) · [Changing assignment costs](assignment-sessions.md) · [Browser](devices.md#browser) |
