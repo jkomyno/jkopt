@@ -1854,3 +1854,32 @@ settings in a local copy of `benchmarks/harnesses/cblib.rs`. Use
 `--method auto --device cpu --tolerance 1e-6 --time-limit 15` and
 `--point` for the export. For the timed exports use the unmodified
 harness with `--time-limit 0.5`.
+
+## Simplex pivots and temporary assignments
+
+During a triangular basis solve, dividing by an exact unit diagonal
+leaves the pivot component unchanged. `3e076a3` skips that division
+and store for unpacked updates. Doing the same in packed updates
+raised the time by 0.22% in a six-model pilot, so we left those alone.
+
+We repeated the [34 equal node counts](#skipping-zero-row-prices) with
+`89ce0a1` and `3e076a3`. All [170 paired costs](results/repair/unit-diagonal.tsv)
+matched. The bound rose from 3,482.326 to 3,482.424 in one pair on
+`ran14x18-disj-8` and tied in the other 169 pairs. The median time
+fell on 26 of 34 models. The largest increase was 0.8% on `neos-480878`.
+Summed over all models, solve time fell in all five rounds by
+0.70% to 1.19%, with a median reduction of 0.81%.
+
+Two changes simplify temporary assignments. In `89ce0a1` the RINS
+neighborhood borrows the incumbent while expanding a partial solution.
+It previously copied the entire point. While trying a different start
+time, scheduling temporarily removes a job from its resource totals.
+A test that interrupted this step left the job selected but its
+resource usage at zero. `bf18dc3` restores the job on interruption
+and shares the feasibility check with two-job moves. The caller
+already discarded the interrupted assignment.
+
+Separate three-round checks compared each change with the same code
+without it, using the [original node limits](#fixed-work-on-integer-models).
+Costs and bounds matched for all [18 RINS pairs](results/repair/rins-borrow.tsv)
+and [nine schedule pairs](results/repair/schedule-stop.tsv).
