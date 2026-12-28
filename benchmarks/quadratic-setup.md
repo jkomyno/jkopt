@@ -93,3 +93,51 @@ Run the network checks from the repository root.
 mise exec -- uv run --no-project scripts/check_network_optima.py \
   --kind qp --seed 772314 --rounds 5 "$before/trace" "$after/trace"
 ```
+
+## Updating the direct solver
+
+A proximal ADMM step solves the cached linear system, projects the
+bound variables and relaxes the primal point. The projection uses
+the just-solved step. The previous loop alternated projections and
+updates of the point. In `9730789` the two operations run in separate
+loops so the dense update can stream over adjacent elements. The
+curvature correction also walks the diagonal and point together.
+
+The [first seven rounds](results/repair/qp/direct-steps.tsv) tried
+four edits on `band1` (`f5d3637`). Fusing curvature and objective
+updates (`fuse-rhs`) slowed all three large `cvxqp` cases. Iterating
+over the input slices together helped the curvature correction
+(`zip-rhs`) and the project-and-relax loop (`update-x`). Doing the
+same in the objective update (`private-rhs`) gave little benefit.
+The earlier `ridge` and `base` builds ran alongside these trials.
+
+[Ten further rounds](results/repair/qp/direct-combinations.tsv)
+compared these changes on the medium and large `cvxqp` models.
+All 654 calls across the two screens passed. The same-model
+non-timing fields matched. The percentages below compare paired
+round totals with `f5d3637` in the ten-round comparison.
+
+| Build label | Curvature inputs | Projection and relaxation | Change |
+| --- | --- | --- | ---: |
+| `stage-x` | Indexed | Separate loops | −0.91% |
+| `update-x` | Indexed | Together, zipped | −1.32% |
+| `pair-x` | Zipped | Together, zipped | −1.93% |
+| `staged-pair` | Zipped | Separate loops | −2.19% |
+
+Five alternating rounds paired `f5d3637` with `9730789` at the
+same limits as the [assembly controls](#full-controls-for-the-assembly-change).
+
+| Panel | Before | After | Change | Faster / tied / slower |
+| --- | ---: | ---: | ---: | ---: |
+| [91 LPs](results/repair/qp/direct-netlib.tsv) | 2.564 s | 2.566 s | +0.02% | 39 / 0 / 52 |
+| [138 QPs](results/repair/qp/direct-maros.tsv) | 1.808 s | 1.805 s | −0.22% | 55 / 15 / 68 |
+| Nine `cvxqp` cases | 338.84 ms | 332.17 ms | −2.27% | 6 / 1 / 2 |
+
+Every earlier [point digest and iteration count](results/repair/qp/points.tsv)
+matched across both builds, as did verification, residuals and
+objective errors. No LP or QP median rose by a millisecond. The
+three large medians fell on `cvxqp1_l` (142.47 to 137.81 ms),
+`cvxqp2_l` (43.96 to 42.15 ms) and `cvxqp3_l` (90.78 to 89.78 ms).
+All 960 [network calls](results/repair/qp/direct-networks.tsv)
+passed again with unchanged metrics apart from timing. No size and
+method combination moved by 1% in median paired time.
