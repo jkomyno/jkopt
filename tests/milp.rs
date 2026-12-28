@@ -2771,3 +2771,32 @@ fn indicator_keeps_the_active_rhs_when_big_m_rounds() {
         }
     }
 }
+
+#[test]
+fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
+    // Every five columns must include a purchase, so at most four of
+    // sixteen can be off. The LP charges 16/5. Fixing two columns in
+    // either direction raises the LP cost above four in every branch.
+    let masks: Vec<_> = (0_u32..1 << 16).filter(|v| v.count_ones() == 5).collect();
+    let rows = masks.len();
+    let entries = masks.iter().enumerate().flat_map(|(i, mask)| {
+        (0..16)
+            .filter(move |&j| mask & (1 << j) != 0)
+            .map(move |j| (i, j, 1.))
+    });
+    let p = Problem::minimize(
+        vec![1.; 16],
+        Csr::from_triplets(rows, 16, entries).unwrap(),
+        Bounds::new(vec![1.; rows], vec![f64::INFINITY; rows]).unwrap(),
+        Bounds::new(vec![0.; 16], vec![1.; 16]).unwrap(),
+    )
+    .unwrap();
+    let ids = (0..16).collect::<Vec<_>>();
+    let result = solve_milp(&p, &ids, Settings::default(), 7).unwrap();
+    assert_eq!(result.status, MilpStatus::NodeLimit);
+    assert_eq!(result.nodes, 7);
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, 12.);
+    assert!(result.best_bound.unwrap() >= 5., "{:?}", result.best_bound);
+}

@@ -2283,6 +2283,7 @@ fn search(
     let watched = settings.control.is_some();
     let observer = settings.control.as_ref().filter(|_| main_tree);
     let mut at_root = true;
+    let mut cover_queue = false;
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
     let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
@@ -2587,10 +2588,15 @@ fn search(
                             set_cover::long_sets(original, integer_columns, bound, || {
                                 fraction_expired(2)
                             })
-                        && result.improves(&point, sign, bound)
                     {
-                        best = sign * point.objective;
-                        result.set_incumbent(point, start);
+                        // These binary models skip sibling probes. An early
+                        // cover lets the queue price both sides of a split.
+                        cover_queue = true;
+
+                        if result.improves(&point, sign, bound) {
+                            best = sign * point.objective;
+                            result.set_incumbent(point, start);
+                        }
                     }
 
                     if result.nodes == 1
@@ -3065,9 +3071,11 @@ fn search(
                         // far from this node's bound. This changes only the
                         // visit order. Both children stay in the search.
                         let dive = !best.is_finite()
-                            || (result.nodes < 128 && best - bound > 0.02 * best.abs().max(1.));
+                            || (!cover_queue
+                                && result.nodes < 128
+                                && best - bound > 0.02 * best.abs().max(1.));
 
-                        if unit_covered
+                        if (unit_covered || cover_queue)
                             && path.is_empty()
                             && let super::Backend::Simplex(simplex) = &solver.backend
                             && queue.column(j, value >= 0.5, dive, bound, simplex)
