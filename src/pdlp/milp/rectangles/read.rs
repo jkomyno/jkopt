@@ -3,16 +3,12 @@
 //! Intersect these job pairs to determine who owns each spatial column.
 //! Connected components of spatial comparisons give the two axes.
 
-use super::{Floor, Job, N, Plan, Problem};
+use super::{
+    Floor, Job, N, Plan, Problem,
+    geometry::{Separation, Spatial, agree, choice, difference, integer, select},
+};
 use crate::Sense;
 use std::cmp::Reverse;
-
-#[derive(Clone, Copy)]
-struct Separation {
-    from: usize,
-    to: usize,
-    distance: i32,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -39,118 +35,6 @@ pub(super) struct Model {
     release: i32,
     edges: Vec<Option<Separation>>,
     choices: Vec<[u32; 6]>,
-}
-
-fn integer(v: f64) -> Option<i32> {
-    (v.fract() == 0. && v.abs() <= 1_000_000.).then_some(v as i32)
-}
-
-fn agree<T: Eq + Copy>(slot: &mut Option<T>, value: T) -> Option<()> {
-    (*slot.get_or_insert(value) == value).then_some(())
-}
-
-// Normalize the side of a row that gives "to - from >= minimum".
-// A third column, if present, must increase the minimum when set.
-fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
-    let (cols, values) = p.constraints().row(row);
-    let bounds = p.row_bounds();
-    let (sign, rhs) = if bounds.lower()[row].is_finite() {
-        (1., bounds.lower()[row])
-    } else {
-        (-1., -bounds.upper()[row])
-    };
-    let mut distance = integer(rhs)?;
-    let (mut from, mut to) = (None, None);
-    for (&j, &a) in cols.iter().zip(values) {
-        let j = j as usize;
-        let v = sign * a;
-        if Some(j) == switch {
-            if v >= 0. {
-                return None;
-            }
-            distance -= integer(v)?;
-        } else if v == 1. {
-            to = Some(j);
-        } else if v == -1. {
-            from = Some(j);
-        } else {
-            return None;
-        }
-    }
-    Some(Separation {
-        from: from?,
-        to: to?,
-        distance,
-    })
-}
-
-fn choice(p: &Problem, i: usize) -> Option<[u32; 6]> {
-    let (cols, a) = p.constraints().row(i);
-    let b = p.row_bounds();
-    if (b.lower()[i] == 1. && a.iter().all(|&x| x == 1.))
-        || (b.upper()[i] == -1. && a.iter().all(|&x| x == -1.))
-    {
-        cols.try_into().ok()
-    } else {
-        None
-    }
-}
-
-struct Coordinate {
-    owners: u32,
-    component: u16,
-    width: Option<u8>,
-}
-
-struct Spatial {
-    columns: Vec<Coordinate>,
-}
-
-impl Spatial {
-    fn record(&mut self, e: Separation, pair: u32) -> Option<()> {
-        let (i, j) = (e.from, e.to);
-        self.columns[i].owners &= pair;
-        self.columns[j].owners &= pair;
-        let width = u8::try_from(e.distance).ok().filter(|&v| v > 0)?;
-        agree(&mut self.columns[i].width, width)?;
-        let (a, b) = (self.columns[i].component, self.columns[j].component);
-        if a != b {
-            for c in &mut self.columns {
-                if c.component == b {
-                    c.component = a;
-                }
-            }
-        }
-        Some(())
-    }
-
-    fn assign(&self, p: &Problem, jobs: &mut [Work]) -> Option<([u8; 2], [i32; 2])> {
-        let mut axes = [None; 2];
-        let mut sizes = [None; 2];
-        let mut origin = [None; 2];
-        let b = p.var_bounds();
-        for (j, c) in self.columns.iter().enumerate() {
-            let owner = c.owners;
-            if owner == u32::MAX {
-                continue;
-            }
-            if !owner.is_power_of_two() {
-                return None;
-            }
-            let job = &mut jobs[owner.trailing_zeros() as usize];
-            let side = axes
-                .iter()
-                .position(|v| v.is_none_or(|x| x == self.columns[j].component))?;
-            axes[side] = Some(self.columns[j].component);
-            agree(&mut job.coordinates[side], j)?;
-            let low = integer(b.lower()[j])?;
-            let high = integer(b.upper()[j])?;
-            agree(&mut origin[side], low)?;
-            let width = i32::from(self.columns[j].width?);
-            agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
-        }
-        Some(([sizes[0]?, sizes[1]?], [origin[0]?, origin[1]?]))
-    }
 }
 
 impl Model {
@@ -216,7 +100,7 @@ impl Model {
                 }
                 3 => {}
                 6 => {
-                    let group = choice(p, i)?;
+                    let group = choice::<6>(p, i)?;
                     for z in group {
                         let kind = &mut role[z as usize];
                         if !matches!(kind, Role::Binary | Role::Switch) {
@@ -248,15 +132,7 @@ impl Model {
             }
         }
 
-        let mut space = Spatial {
-            columns: (0..n)
-                .map(|j| Coordinate {
-                    owners: u32::MAX,
-                    component: j as u16,
-                    width: None,
-                })
-                .collect(),
-        };
+        let mut space = Spatial::new(n);
         let mut seen = [0u32; N];
         for group in &choices {
             let mut pair = None;
@@ -297,21 +173,22 @@ impl Model {
         if seen.iter().map(|v| v.count_ones() as usize).sum::<usize>() != pairs {
             return None;
         }
-        let (mut size, mut origin) = space.assign(p, &mut jobs)?;
+        let (mut size, mut origin) =
+            space.assign(p, |i, k, j| agree(&mut jobs[i].coordinates[k], j))?;
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
         for e in edges.iter().flatten() {
             if matches!(role[e.from], Role::Finish(_)) {
                 continue;
             }
-            if space.columns[e.from].owners == space.columns[e.to].owners {
+            if space.owners(e.from) == space.owners(e.to) {
                 return None;
             }
         }
         let mut total = [0u32; 2];
         for job in &jobs {
             for (k, v) in total.iter_mut().enumerate() {
-                *v += u32::from(space.columns[job.coordinates[k]?].width?);
+                *v += u32::from(space.width(job.coordinates[k]?)?);
             }
         }
         if total[0] * u32::from(size[1]) < total[1] * u32::from(size[0]) {
@@ -329,8 +206,8 @@ impl Model {
             }
             let item = Job {
                 size: [
-                    space.columns[job.coordinates[0]?].width?,
-                    space.columns[job.coordinates[1]?].width?,
+                    space.width(job.coordinates[0]?)?,
+                    space.width(job.coordinates[1]?)?,
                 ],
                 duration,
                 weight: p.objective()[job.finish] as i64,
@@ -360,12 +237,7 @@ impl Model {
                 x[job.coordinates[k]?] = f64::from(self.origin[k]) + f64::from(axis[i]);
             }
         }
-        for group in &self.choices {
-            let z = group.iter().map(|&j| j as usize).find(|&j| {
-                self.edges[j].is_some_and(|e| x[e.to] - x[e.from] >= f64::from(e.distance))
-            })?;
-            x[z] = 1.;
-        }
+        select(&mut x, &self.choices, &self.edges)?;
         Some(x)
     }
 }

@@ -4,6 +4,7 @@
 //! disjunctions, so solve their placements in one search.
 
 mod calendar;
+mod geometry;
 mod orient;
 mod read;
 

@@ -1,0 +1,163 @@
+//! Interpret disjunctions between two rectangles without relying on
+//! variable order. Membership in several pairs identifies a rectangle.
+//! Comparisons along an axis must connect columns of that axis.
+
+use super::Problem;
+
+#[derive(Clone, Copy)]
+pub(super) struct Separation {
+    pub(super) from: usize,
+    pub(super) to: usize,
+    pub(super) distance: i32,
+}
+
+pub(super) fn integer(v: f64) -> Option<i32> {
+    (v.fract() == 0. && v.abs() <= 1_000_000.).then_some(v as i32)
+}
+
+pub(super) fn agree<T: Eq + Copy>(slot: &mut Option<T>, value: T) -> Option<()> {
+    (*slot.get_or_insert(value) == value).then_some(())
+}
+
+// Normalize the side of a row that gives "to - from >= minimum".
+// A third column, if present, must increase the minimum when set.
+pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
+    let (cols, values) = p.constraints().row(row);
+    let bounds = p.row_bounds();
+    let (sign, rhs) = if bounds.lower()[row].is_finite() {
+        (1., bounds.lower()[row])
+    } else {
+        (-1., -bounds.upper()[row])
+    };
+    let mut distance = integer(rhs)?;
+    let (mut from, mut to) = (None, None);
+    for (&j, &a) in cols.iter().zip(values) {
+        let j = j as usize;
+        let v = sign * a;
+        if Some(j) == switch {
+            if v >= 0. {
+                return None;
+            }
+            distance -= integer(v)?;
+        } else if v == 1. {
+            to = Some(j);
+        } else if v == -1. {
+            from = Some(j);
+        } else {
+            return None;
+        }
+    }
+    Some(Separation {
+        from: from?,
+        to: to?,
+        distance,
+    })
+}
+
+pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[u32; M]> {
+    let (cols, a) = p.constraints().row(i);
+    let b = p.row_bounds();
+    if (b.lower()[i] == 1. && a.iter().all(|&x| x == 1.))
+        || (b.upper()[i] == -1. && a.iter().all(|&x| x == -1.))
+    {
+        cols.try_into().ok()
+    } else {
+        None
+    }
+}
+
+struct Coordinate {
+    owners: u32,
+    component: u16,
+    width: Option<u8>,
+}
+
+pub(super) struct Spatial {
+    columns: Vec<Coordinate>,
+}
+
+impl Spatial {
+    pub(super) fn new(n: usize) -> Self {
+        Self {
+            columns: (0..n)
+                .map(|j| Coordinate {
+                    owners: u32::MAX,
+                    component: j as u16,
+                    width: None,
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn owners(&self, j: usize) -> u32 {
+        self.columns[j].owners
+    }
+
+    pub(super) fn width(&self, j: usize) -> Option<u8> {
+        self.columns[j].width
+    }
+
+    pub(super) fn record(&mut self, e: Separation, pair: u32) -> Option<()> {
+        let (i, j) = (e.from, e.to);
+        self.columns[i].owners &= pair;
+        self.columns[j].owners &= pair;
+        let width = u8::try_from(e.distance).ok().filter(|&v| v > 0)?;
+        agree(&mut self.columns[i].width, width)?;
+        let (a, b) = (self.columns[i].component, self.columns[j].component);
+        if a != b {
+            for c in &mut self.columns {
+                if c.component == b {
+                    c.component = a;
+                }
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn assign(
+        &self,
+        p: &Problem,
+        mut claim: impl FnMut(usize, usize, usize) -> Option<()>,
+    ) -> Option<([u8; 2], [i32; 2])> {
+        let mut axes = [None; 2];
+        let mut sizes = [None; 2];
+        let mut origin = [None; 2];
+        let b = p.var_bounds();
+        for (j, c) in self.columns.iter().enumerate() {
+            let owner = c.owners;
+            if owner == u32::MAX {
+                continue;
+            }
+            if !owner.is_power_of_two() {
+                return None;
+            }
+            let job = owner.trailing_zeros() as usize;
+            let side = axes
+                .iter()
+                .position(|v| v.is_none_or(|x| x == c.component))?;
+            axes[side] = Some(c.component);
+            claim(job, side, j)?;
+            let low = integer(b.lower()[j])?;
+            let high = integer(b.upper()[j])?;
+            agree(&mut origin[side], low)?;
+            let width = i32::from(c.width?);
+            agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
+        }
+        Some(([sizes[0]?, sizes[1]?], [origin[0]?, origin[1]?]))
+    }
+}
+
+pub(super) fn select<const M: usize>(
+    x: &mut [f64],
+    choices: &[[u32; M]],
+    edges: &[Option<Separation>],
+) -> Option<()> {
+    for group in choices {
+        let z = group
+            .iter()
+            .map(|&j| j as usize)
+            .find(|&j| edges[j].is_some_and(|e| x[e.to] - x[e.from] >= f64::from(e.distance)))?;
+        x[z] = 1.;
+    }
+    Some(())
+}
