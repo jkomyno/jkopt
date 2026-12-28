@@ -289,13 +289,6 @@ impl Assignment {
         root: &[f64],
         stop: impl Fn() -> bool,
     ) -> bool {
-        let Self {
-            columns,
-            rows,
-            selected,
-            ..
-        } = self;
-
         let mut changed = false;
         let mut budget = 4_000_000usize;
 
@@ -304,42 +297,40 @@ impl Assignment {
         for _ in 0..8 {
             let mut moved = false;
 
-            for (active, (_, group)) in selected.iter_mut().zip(groups) {
+            for (k, (_, group)) in groups.iter().enumerate() {
                 if stop() {
                     return false;
                 }
 
-                let old = *active;
-                update(columns, rows, old, -1.);
-                let (affected, _) = columns.row(old);
+                let old = self.selected[k];
+                update(&self.columns, &mut self.rows, old, -1.);
+                let affected = self.columns.row(old).0.len();
                 let mut best = old;
 
                 for &j in group {
                     if root[j] <= root[best] {
                         continue;
                     }
-                    let (extra, _) = columns.row(j);
-                    budget = budget.saturating_sub(affected.len() + extra.len() + 1);
+                    let work = affected + self.columns.row(j).0.len() + 1;
+                    budget = budget.saturating_sub(work);
 
                     if budget == 0 || stop() {
+                        update(&self.columns, &mut self.rows, old, 1.);
                         return false;
                     }
 
-                    update(columns, rows, j, 1.);
+                    update(&self.columns, &mut self.rows, j, 1.);
 
-                    if affected.iter().chain(extra).all(|&i| {
-                        let r = &rows[i as usize];
-                        r.error(r.value) <= 1e-8
-                    }) {
+                    if self.blocked(old, j).is_none() {
                         best = j;
                     }
 
-                    update(columns, rows, j, -1.);
+                    update(&self.columns, &mut self.rows, j, -1.);
                 }
 
-                update(columns, rows, best, 1.);
+                update(&self.columns, &mut self.rows, best, 1.);
                 moved |= old != best;
-                *active = best;
+                self.selected[k] = best;
             }
 
             changed |= moved;
@@ -669,6 +660,17 @@ mod tests {
         let cost = jobs.charges.take().unwrap();
 
         assert!(!jobs.exchange(&groups, &cost, &|| false, 9));
+        assert_eq!(jobs.selected, [0, 2]);
+        assert_eq!(jobs.rows[0].value, 1.);
+    }
+
+    #[test]
+    fn cancellation_during_guidance_restores_the_removed_job() {
+        let groups = [(1, vec![0, 1]), (1, vec![2, 3])];
+        let mut jobs = two_jobs(1., 1.);
+        let started = std::cell::Cell::new(false);
+
+        assert!(!jobs.guide(&groups, &[0., 1., 1., 0.], || started.replace(true)));
         assert_eq!(jobs.selected, [0, 2]);
         assert_eq!(jobs.rows[0].value, 1.);
     }
