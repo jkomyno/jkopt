@@ -83,6 +83,30 @@ raised the bound from 356 to 358 and found a better schedule.
 At one second it reached a median of 745 nodes, down from 1,509,
 and reduced the gap from 25.21% to 17.89%.
 
+### How soon did the solver reach the previous result?
+
+We repeated the two private-delay models at [three smaller caps](results/repair/start-checkpoints.tsv).
+Each row compares `4344207` and `bb57e19` at the same cap across
+five orders and five rounds. Every point cost less and every gap
+narrowed. Both builds reached every cap without a proof.
+
+| Nodes | Table series | Stronger bounds | Tied bounds | Median time before | Median time after | Median paired change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 128 | `before` | 45 | 5 | 497 ms | 285 ms | −43.91% |
+| 256 | `after` | 50 | 0 | 588 ms | 539 ms | −12.80% |
+| 460 or 475 | `half` | 50 | 0 | 768 ms | 766 ms | −10.25% |
+
+The 128-node run on `bb57e19` also beat every cost from `4344207`
+at the **full** 920 or 950 nodes. Ten bounds improved and 40 tied.
+All 50 calls took less time. On the original `csched010`, median
+time fell from 845 to 244 ms, cost fell from 479 to 436 and the
+bound held at 356. These are separate runs matched by input order
+and round. A checkpoint gives an upper limit on the work needed
+to reach this quality. We did not time its first occurrence.
+
+To repeat, use the fixed-cap command below with `csched007 csched010`
+and add `--node-limit 128`, `--node-limit 256` or `--half`.
+
 ## What changed
 
 The [earlier exchange search](regressions.md#trading-start-times-between-jobs)
