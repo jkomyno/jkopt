@@ -3,7 +3,7 @@ use super::*;
 fn make(capacity: usize, jobs: &[(usize, usize, usize, usize, i32)]) -> Calendar {
     let mut offset = 0;
     let mut horizon = 0;
-    let jobs = jobs
+    let mut jobs: Vec<_> = jobs
         .iter()
         .enumerate()
         .map(|(group, &(release, latest, duration, load, due))| {
@@ -22,6 +22,7 @@ fn make(capacity: usize, jobs: &[(usize, usize, usize, usize, i32)]) -> Calendar
             job
         })
         .collect();
+    jobs.sort_by_key(|j| j.release);
     Calendar {
         jobs,
         capacity,
@@ -151,4 +152,17 @@ fn projected_calendar_requires_complete_rectangles() {
         let recovered = read::calendar(&[0, 1], &groups, &cols, &rows, &prices);
         assert_eq!(recovered.is_some(), end == 4);
     }
+}
+
+#[test]
+fn skipped_releases_cannot_hide_a_missed_deadline() {
+    // When the long job runs first, the short job is blocked for
+    // its entire window. Its release cannot create a new event.
+    let model = make(3, &[(0, 5, 6, 3, 0), (1, 2, 1, 2, 0)]);
+    let (schedule, cost) = model.minimum(&|| false).unwrap();
+    assert_eq!(&schedule[..2], &[2, 1]);
+    assert_eq!(cost, 3);
+
+    let impossible = make(3, &[(0, 0, 6, 3, 0), (1, 2, 1, 2, 0)]);
+    assert!(impossible.minimum(&|| false).is_none());
 }

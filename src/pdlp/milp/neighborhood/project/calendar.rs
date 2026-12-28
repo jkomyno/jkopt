@@ -40,19 +40,18 @@ struct Events {
     new: [u64; HORIZON + 1],
     due: [u64; HORIZON + 1],
     fits: [u64; CAPACITY + 1],
-    release: [usize; HORIZON + 1],
     finish: [usize; HORIZON + 1],
 }
 
 impl Events {
     fn new(model: &Calendar) -> Self {
+        debug_assert!(model.jobs.is_sorted_by_key(|j| j.release));
         let n = model.horizon;
         let mut events = Self {
             arrived: [0; HORIZON + 1],
             new: [0; HORIZON + 1],
             due: [0; HORIZON + 1],
             fits: [0; CAPACITY + 1],
-            release: [n; HORIZON + 1],
             finish: [n; HORIZON + 1],
         };
 
@@ -77,13 +76,6 @@ impl Events {
             }
         }
 
-        for t in (0..n).rev() {
-            events.release[t] = if events.new[t + 1] != 0 {
-                t + 1
-            } else {
-                events.release[t + 1]
-            };
-        }
         events
     }
 }
@@ -146,9 +138,9 @@ impl Search<'_> {
         let waiting = state.pending & self.events.arrived[t];
         let newly_possible = self.events.new[t] | !self.events.fits[state.previous];
         let eligible = waiting & self.events.fits[state.room] & newly_possible;
-        let mut next = self.events.release[t];
+        let mut next = self.model.horizon;
         let mut completion = self.events.finish[t];
-        let mut freed = [self.model.horizon; CAPACITY + 1];
+        let mut freed = [self.model.horizon as u16; CAPACITY + 1];
 
         // Collect the first releases of capacity from jobs in service.
         // No pending job needs more than the maximum individual load.
@@ -159,11 +151,11 @@ impl Search<'_> {
             for q in t + 1..=self.model.horizon {
                 if self.ending[q] != 0 {
                     if quantity == 0 {
-                        next = next.min(q);
+                        next = q;
                         completion = completion.min(q);
                     }
                     let more = quantity + self.ending[q];
-                    freed[quantity + 1..=more.min(load)].fill(q);
+                    freed[quantity + 1..=more.min(load)].fill(q as u16);
                     quantity = more;
 
                     if quantity >= load || state.room + quantity == self.model.capacity {
@@ -193,7 +185,9 @@ impl Search<'_> {
         for i in bits(forced) {
             let job = self.model.jobs[i];
 
-            if job.load > capacity {
+            // We may have skipped this job's entire window while
+            // there was too little capacity to start it.
+            if t > job.latest || job.load > capacity {
                 return Some(());
             }
             capacity -= job.load;
@@ -239,7 +233,17 @@ impl Search<'_> {
             }
             if used <= capacity && estimate <= limit && cost < self.ceiling {
                 let room = capacity - used;
-                let event = next.min(finish);
+                // Until the next completion, free capacity cannot
+                // increase. Skip releases that cannot start a job.
+                // The lowest bit has the earliest release.
+                let future = self.events.fits[room] & !self.events.arrived[t];
+                let mut event = next.min(finish);
+
+                if future != 0 {
+                    let i = future.trailing_zeros() as usize;
+                    event = event.min(self.model.jobs[i].release);
+                }
+
                 estimate += (self.prices.sum[event] - self.prices.sum[t]) * room as i32;
                 let delayed = waiting ^ selected;
                 let free = (state.free | self.events.new[t]) & delayed & self.events.fits[room];
@@ -250,7 +254,7 @@ impl Search<'_> {
                     let mut begin = finish.min(completion);
 
                     if job.load > room {
-                        begin = begin.max(freed[job.load - room].min(finish));
+                        begin = begin.max(usize::from(freed[job.load - room]).min(finish));
                     }
                     if begin > job.latest
                         || (free & (1 << i) != 0 && event >= job.release + job.duration)
@@ -261,6 +265,10 @@ impl Search<'_> {
                         break;
                     }
                     bound += self.prices.cost[job.offset + begin - job.release].1;
+
+                    if bound > limit {
+                        break;
+                    }
                 }
                 if bound <= limit {
                     for i in bits(selected) {
