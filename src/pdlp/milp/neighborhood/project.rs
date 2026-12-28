@@ -24,6 +24,8 @@ impl Row {
 // A resolved column is either a switch or one row of an affine map.
 // Append each new expression in row order. One transpose at the end
 // gives the swap loop a contiguous slice for each switch.
+// For an exact bound the caller checks integer input magnitudes first.
+// Permit only unit divisions and nonnegative projected loads in that mode.
 fn project(
     p: &Problem,
     ids: &[usize],
@@ -429,6 +431,15 @@ struct Pricing {
 }
 
 impl Pricing {
+    // Independent charges add. A shared charge only pays for the peak.
+    fn combine(&self, current: f64, next: f64) -> f64 {
+        if self.peak {
+            current.max(next)
+        } else {
+            current + next
+        }
+    }
+
     fn read(
         p: &Problem,
         groups: &[(usize, Vec<usize>)],
@@ -660,12 +671,9 @@ fn repair(
                 return Some((0., selected));
             };
 
-            let values = selected.iter().map(|&j| prices.cost[j]);
-            let cost = if prices.peak {
-                values.fold(0., f64::max)
-            } else {
-                values.sum()
-            };
+            let cost = selected
+                .iter()
+                .fold(0., |cost, &j| prices.combine(cost, prices.cost[j]));
 
             if cost < best {
                 best = cost;

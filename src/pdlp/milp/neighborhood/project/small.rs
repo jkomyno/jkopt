@@ -83,11 +83,7 @@ pub(in crate::pdlp::milp) fn solve(
                 let choices = &groups[k].1;
                 let j = choices[plan % choices.len()];
                 plan /= choices.len();
-                cost = if prices.peak {
-                    cost.max(prices.cost[j])
-                } else {
-                    cost + prices.cost[j]
-                };
+                cost = prices.combine(cost, prices.cost[j]);
                 if cost >= best {
                     continue 'plans;
                 }
@@ -117,11 +113,7 @@ pub(in crate::pdlp::milp) fn solve(
         if !best.is_finite() {
             return None;
         }
-        optimum = if prices.peak {
-            f64::max(optimum, best)
-        } else {
-            optimum + best
-        };
+        optimum = prices.combine(optimum, best);
         for (&k, &j) in part.iter().zip(&chosen) {
             x[j] = 1.;
             update(&columns, &mut rows, j, 1.);
