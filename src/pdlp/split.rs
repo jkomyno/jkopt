@@ -129,8 +129,8 @@ impl<T: Real> SplitEngine<T> {
 
         for (col, x) in self.x.iter_mut().enumerate() {
             let old = *x;
-            let gradient = self.center.objective[col] + self.q_offset[col] + self.qw[col]
-                - self.transpose.row_dot(col, &self.y);
+            let gradient =
+                self.center.objective[col] + self.qw[col] - self.transpose.row_dot(col, &self.y);
             let proximal = (old - tau * gradient)
                 .max(self.center.var_lower[col])
                 .min(self.center.var_upper[col]);
@@ -200,12 +200,15 @@ impl<T: Real> Engine for SplitEngine<T> {
         self.quadratic
             .mul_vec(&self.candidate_x, &mut self.q_reflected);
 
+        self.center.load(problem);
+
         for col in 0..self.offset.len() {
             self.offset[col] += self.candidate_w[col] - self.candidate_x[col];
             self.q_offset[col] += self.candidate_qw[col] - self.q_reflected[col];
+            // The offset stays fixed until the next restart. Add Q o
+            // once, in the same precision and order as the primal step.
+            self.center.objective[col] += self.q_offset[col];
         }
-
-        self.center.load(problem);
 
         for values in [
             &mut self.x,
@@ -739,6 +742,43 @@ mod tests {
     /// next step from the new center is the step a fresh engine takes from
     /// the candidate written out in full, including the auxiliary variable,
     /// whose center the engine keeps as an offset from the primal one.
+    #[test]
+    fn recentering_prices_the_offset_once_for_each_new_objective() {
+        fn check<T: Real>() {
+            let matrix = Csr::<f64>::from_triplets(0, 2, []).unwrap();
+            let q =
+                Csr::from_triplets(2, 2, [(0, 0, 2.), (0, 1, 1.), (1, 0, 1.), (1, 1, 2.)]).unwrap();
+            let mut engine = SplitEngine::<T>::new(matrix.cast(), q.cast());
+            let vectors = Vectors::random(&mut Random(0x5EED), 0, 2);
+            let problem = vectors.centered();
+
+            // The new auxiliary center differs by (1,0), priced at (2,1).
+            engine.candidate_x.fill(T::ONE);
+            engine
+                .candidate_w
+                .copy_from_slice(&[T::from_f64(2.), T::ONE]);
+            engine
+                .candidate_qw
+                .copy_from_slice(&[5., 4.].map(T::from_f64));
+            for c in [[3., 6.], [-2., -1.], [3., 6.]] {
+                let problem = Centered {
+                    objective: &c,
+                    ..problem
+                };
+                engine.recenter(&problem);
+                assert_eq!(
+                    engine.center.objective,
+                    [c[0] + 2., c[1] + 1.].map(T::from_f64)
+                );
+                assert_eq!(engine.offset, [T::ONE, T::ZERO]);
+                assert_eq!(engine.q_offset, [T::from_f64(2.), T::ONE]);
+            }
+        }
+
+        check::<f32>();
+        check::<f64>();
+    }
+
     #[test]
     fn recentering_keeps_the_auxiliary_variable() {
         let (rows, cols) = (11, 14);
