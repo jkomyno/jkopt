@@ -68,14 +68,19 @@ impl Network {
 
         let mut balance = Vec::with_capacity(m);
         let mut signs = Signs::new(m);
+
         let mut first = vec![None; 2 * n];
+
         let mut second = vec![None; 2 * n];
+
         let mut link = vec![None; 2 * n];
+
         let mut closed = vec![false; 2 * n];
         let rows = p.row_bounds();
 
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
+
             // A one-sided row may close a lane without eliminating
             // the switch. Leave its columns at zero in the full point.
             if let [j] = js
@@ -88,15 +93,18 @@ impl Network {
 
             if rows.lower()[i] == rows.upper()[i] {
                 let node = balance.len();
+
                 if node >= m {
                     return None;
                 }
+
                 balance.push(small(rows.lower()[i])?);
 
                 // A flow must enter one balance and leave another.
                 // Equal signs require negating exactly one of the rows.
                 for (&j, &a) in js.iter().zip(vs) {
                     let j = j as usize;
+
                     if binary[j] || a.abs() != 1. {
                         return None;
                     }
@@ -116,11 +124,13 @@ impl Network {
                 if js.len() != 2 || vs.iter().any(|&a| small(a).is_none()) {
                     return None;
                 }
+
                 let (z, mut flows) = gated_columns(p, &binary, i)?;
                 let j = flows.next()?;
                 let k = usize::from(js[0] as usize != j);
                 // Rounding the limit outwards preserves a relaxation.
                 let cap = (vs[1 - k].abs() as u64).div_ceil(vs[k].abs() as u64);
+
                 if binary[j]
                     || link[j].replace((z, cap)).is_some()
                     || link[z].replace((j, cap)).is_some()
@@ -129,12 +139,14 @@ impl Network {
                 }
             }
         }
+
         for (i, b) in balance.iter_mut().enumerate() {
             if signs.root(i).1 {
                 *b = -*b;
             }
         }
         let m = balance.len();
+
         if m < 2 || balance.iter().sum::<i64>() != 0 {
             return None;
         }
@@ -152,6 +164,7 @@ impl Network {
                 } else {
                     (u, v)
                 };
+
                 let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
                 if !closed[z] {
@@ -597,6 +610,7 @@ pub(super) fn trial(
         let point = candidate(p, x, ids, 0.)?;
         (!stop()).then_some((point, Some(p.offset() + lower as f64)))
     };
+
     if graph.arcs.iter().any(|a| a.rate != 0) {
         let relaxed = graph.forest(remaining, &stop)?;
         return check(relaxed).or_else(|| graph.capacitated(&stop).and_then(check));
@@ -783,6 +797,7 @@ mod tests {
         let mut lower = vec![-3., -2., 2., 3.];
         let mut upper = lower.clone();
         let mut entries = Vec::new();
+
         for (i, (from, to)) in edges.into_iter().enumerate() {
             let at_source = if conflict && i == 0 { 1. } else { -1. };
             entries.extend([
@@ -794,11 +809,13 @@ mod tests {
             lower.push(f64::NEG_INFINITY);
             upper.push(0.);
         }
+
         for (i, (l, u)) in lower.iter_mut().zip(&mut upper).enumerate() {
             if signs & (1 << i) != 0 {
                 (*l, *u) = (-*u, -*l);
             }
         }
+
         for (i, _, value) in &mut entries {
             if signs & (1 << *i) != 0 {
                 *value = -*value;
@@ -809,6 +826,7 @@ mod tests {
             lower.push(if coeff > 0. { f64::NEG_INFINITY } else { 0. });
             upper.push(if coeff > 0. { 0. } else { f64::INFINITY });
         }
+
         let p = Problem::minimize(
             vec![1., 5., 4., 0., 2., 3., 7., 5.],
             Csr::from_triplets(lower.len(), 8, entries).unwrap(),
@@ -816,6 +834,7 @@ mod tests {
             Bounds::new(vec![0.; 8], vec![3., 3., 3., 3., 1., 1., 1., 1.]).unwrap(),
         )
         .unwrap();
+
         (p, (4..8).collect())
     }
 
@@ -829,6 +848,7 @@ mod tests {
             assert_eq!(&point.x[..4], &[2., 1., 0., 2.]);
             assert_eq!(point.violation, 0.);
         }
+
         let (p, ids) = shipping(3, true, None);
         assert!(Network::read(&p, &ids).is_none());
     }
@@ -881,7 +901,6 @@ mod tests {
             cost[..2].copy_from_slice(&[1., 2.]);
             p.set_objective(cost).unwrap();
             let solve = || trial(&p, &ids, || false, None, || {});
-
             let (point, bound) = solve().unwrap();
             let expected = if capacity == 2. {
                 // Both switches must open to deliver all three units.
@@ -979,6 +998,7 @@ mod tests {
                 let mut cost = 0;
 
                 let mut fits = true;
+
                 for ((&(u, v, fee), &rate), cap) in edges.iter().zip(&rates).zip(limits) {
                     let x = code % 3;
                     code /= 3;
@@ -992,6 +1012,7 @@ mod tests {
                 }
                 if net == demand {
                     best = best.min(cost);
+
                     if fits {
                         limited = limited.min(cost);
                     }
@@ -1014,6 +1035,7 @@ mod tests {
                 .unwrap();
             let graph = Network::read(&p, &ids).unwrap();
             let result = graph.capacitated(&|| false);
+
             if limited == u64::MAX {
                 assert!(result.is_none());
             } else {
