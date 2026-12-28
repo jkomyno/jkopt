@@ -364,9 +364,7 @@ pub(in crate::pdlp::milp) fn solve(
     };
     result.set_incumbent(point, start);
     result.best_bound = Some(p.offset());
-    proof::strengthen(&graph, p, result, nodes, settings.iteration_limit, &|| {
-        settings.expired(start)
-    });
+    proof::strengthen(&graph, p, ids, result, nodes, settings, start);
     true
 }
 

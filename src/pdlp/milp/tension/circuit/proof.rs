@@ -10,7 +10,7 @@ mod split;
 
 use crate::pdlp::milp::integral::gcd;
 
-use super::{Edge, Graph, LIMIT, Problem};
+use super::{Edge, Graph, LIMIT, Phases, Problem};
 use crate::pdlp::milp::MilpSolution;
 use basis::Basis;
 
@@ -254,11 +254,15 @@ impl Model {
 pub(super) fn strengthen(
     graph: &Graph,
     p: &Problem,
+    ids: &[usize],
     result: &mut MilpSolution,
     nodes: u64,
-    steps: u64,
-    stop: &dyn Fn() -> bool,
+    settings: &crate::Settings,
+    start: crate::pdlp::Instant,
 ) {
+    let stop = || settings.expired(start);
+    let steps = settings.iteration_limit;
+
     if graph.edges.len() > MAX || p.offset() != 0. || stop() {
         return;
     }
@@ -269,7 +273,7 @@ pub(super) fn strengthen(
     let mut budget = Budget {
         nodes: nodes - result.nodes,
         steps: steps - result.iterations,
-        stop,
+        stop: &stop,
     };
 
     let mut lower = 0;
@@ -279,12 +283,23 @@ pub(super) fn strengthen(
     {
         // The incumbent supplies only a proposed cutoff. The search
         // has to exclude every lower integer cost independently.
-        let target = model
-            .edges
-            .iter()
-            .map(|e| i64::from(e.price) * point.x[e.column].round() as i64)
-            .sum();
-        search::prove(&model, root, target, &mut budget, &mut lower);
+        let cost = |x: &[f64]| {
+            model
+                .edges
+                .iter()
+                .map(|e| i64::from(e.price) * x[e.column].round() as i64)
+                .sum()
+        };
+        let target = cost(&point.x);
+        search::prove(&model, root, target, &mut budget, &mut lower, |time| {
+            let point = graph.point(p, ids, time, settings.tolerance)?;
+            let value = cost(&point.x);
+
+            if result.improves(&point, 1., 0.) {
+                result.set_incumbent(point, start);
+            }
+            Some(value)
+        });
     }
     result.nodes = nodes - budget.nodes;
     result.iterations = steps - budget.steps;

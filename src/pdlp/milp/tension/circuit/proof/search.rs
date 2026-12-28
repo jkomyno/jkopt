@@ -1,9 +1,9 @@
 //! Prove a lower bound by excluding every integral schedule below a
-//! fixed target. Reoptimize only a working subset of cuts. The subset
+//! decreasing target. Reoptimize only a working subset of cuts. The subset
 //! can change freely since each terminal decision is checked against
 //! its actual basis rows and the current branch path.
 
-use super::{Basis, Budget, Model, Point, Row, project, split};
+use super::{Basis, Budget, Model, Phases, Point, Row, project, split};
 
 struct Pool {
     rows: Vec<Row>,
@@ -157,17 +157,18 @@ impl Pool {
 pub(super) fn prove(
     original: &Model,
     root: (Vec<Row>, Basis),
-    target: i64,
+    mut target: i64,
     budget: &mut Budget<'_>,
     lower: &mut i64,
+    mut evaluate: impl FnMut(&Phases) -> Option<i64>,
 ) -> Option<()> {
     if *lower >= target || budget.nodes == 0 || (budget.stop)() {
         return None;
     }
-    let projection = project::reduce(original, root, budget)?;
+    let mut projection = project::reduce(original, root, budget)?;
     let mut splits = split::circuits(original, &projection);
     let model = &projection.model;
-    let mut rows = projection.rows;
+    let mut rows = std::mem::take(&mut projection.rows);
 
     for r in &mut rows {
         r.stride = r.stride(model);
@@ -202,7 +203,18 @@ pub(super) fn prove(
                 return None;
             }
 
-            let choice = split::choose(&splits, model.period, &current.x)?;
+            let Some(choice) = split::choose(&splits, model.period, &current.x) else {
+                // A leaf may exhibit a better timetable. Earlier cutoffs
+                // and fixed slacks still hold for a smaller target.
+                let phases = projection.phases(original, &current.x)?;
+                target = target.min(evaluate(&phases)?);
+
+                if current.certify(model, &pool.rows) < target {
+                    return None;
+                }
+                closed = true;
+                continue;
+            };
             let high = choice.fraction >= 0.5;
 
             if pending.len() == parents.len() {

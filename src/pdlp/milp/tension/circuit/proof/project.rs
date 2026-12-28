@@ -3,13 +3,68 @@
 //! selected bounds on that link before dropping it, to keep interactions
 //! between different paths without growing the relaxation too much.
 
-use super::{Basis, Budget, LIMIT, MAX, Model, Row, gcd};
+use super::{Basis, Budget, LIMIT, MAX, Model, Phases, Point, Row, gcd};
 
 pub(super) struct Projection {
     pub(super) model: Model,
     pub(super) rows: Vec<Row>,
     pub(super) tree: [bool; MAX],
     pub(super) index: [Option<usize>; MAX],
+}
+
+impl Projection {
+    // Visit each tree link from the endpoint whose phase is already
+    // known. Use the same signed path for winding splits and recovery.
+    pub(super) fn walk(
+        &self,
+        model: &Model,
+        mut visit: impl FnMut(usize, usize, usize, i8),
+    ) -> [bool; LIMIT] {
+        let mut seen = [false; LIMIT];
+        seen[0] = true;
+
+        for _ in 1..model.n {
+            let mut changed = false;
+
+            for (i, e) in model.edges.iter().enumerate() {
+                if self.tree[i] && seen[e.a] != seen[e.b] {
+                    let (u, v, s) = if seen[e.a] {
+                        (e.a, e.b, 1)
+                    } else {
+                        (e.b, e.a, -1)
+                    };
+                    visit(u, v, i, s);
+                    seen[v] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        seen
+    }
+
+    // Tree links always survive projection. Rounding their accumulated
+    // phases with one common shift proposes an integral timetable.
+    // The caller must still check every original link and constraint.
+    pub(super) fn phases(&self, model: &Model, x: &Point) -> Option<Phases> {
+        let mut time = [0.; LIMIT];
+        let seen = self.walk(model, |u, v, i, sign| {
+            let duration = x[self.index[i].expect("retained tree edge")];
+            let d = f64::from(model.edges[i].origin) + duration;
+            time[v] = time[u] + f64::from(sign) * d;
+        });
+        let mut phases = [0; LIMIT];
+
+        for i in 0..model.n {
+            if !seen[i] || !time[i].is_finite() {
+                return None;
+            }
+            phases[i] = (time[i] + 0.5).floor().rem_euclid(f64::from(model.period)) as i32;
+        }
+        Some(phases)
+    }
 }
 
 // Short, expensive tree paths make changes of winding more costly.

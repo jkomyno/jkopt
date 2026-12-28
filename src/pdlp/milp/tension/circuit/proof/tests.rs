@@ -137,6 +137,12 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
                 .map(|(i, e)| i64::from(e.price) * y[i] as i64)
                 .sum();
             assert_eq!(cost, compressed);
+            let phases = projection.phases(&model, &y).unwrap();
+
+            for (i, e) in model.edges.iter().enumerate() {
+                let d = (phases[e.b] - phases[e.a] - e.origin).rem_euclid(model.period);
+                assert_eq!(f64::from(d), x[i]);
+            }
 
             for row in &projection.rows {
                 let slack = row.activity(&y) as i64 - i64::from(row.rhs);
@@ -178,6 +184,7 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
                 target,
                 &mut budget,
                 &mut lower,
+                |_| None,
             );
             nodes += full().nodes - budget.nodes;
             assert!(lower <= best, "seed {seed}, target {target}, lower {lower}");
@@ -189,6 +196,59 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
         }
     }
     assert!(proven > 200 && nodes > 1000, "{proven}, {nodes}");
+}
+
+#[test]
+fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
+    let mut proven = 0;
+    let mut improved_twice = 0;
+
+    for seed in 1..=384 {
+        let model = free_chords(seed);
+        let mut best = i64::MAX;
+        enumerate(&model, |_, cost| best = best.min(cost));
+
+        let mut upper = i64::MAX;
+        let mut lower = 0;
+        let mut improvements = 0;
+        let result = search::prove(
+            &model,
+            (model.bounds(), Basis::new(&model)),
+            10000,
+            &mut full(),
+            &mut lower,
+            |t| {
+                let mut cost = 0;
+
+                for e in &model.edges {
+                    let d = (t[e.b] - t[e.a] - e.origin).rem_euclid(model.period);
+
+                    if d > e.width {
+                        return None;
+                    }
+                    cost += i64::from(e.price * d);
+                }
+                assert!(cost >= best);
+
+                if cost < upper {
+                    improvements += 1;
+                    upper = cost;
+                }
+                Some(cost)
+            },
+        );
+        assert!(lower <= best);
+
+        if result.is_some() {
+            assert_eq!((lower, upper), (best, best), "seed {seed}");
+            proven += 1;
+            improved_twice += usize::from(improvements > 1);
+        }
+    }
+    assert!(
+        proven > 300 && improved_twice > 0,
+        "{proven}, {improved_twice}"
+    );
 }
 
 #[test]
@@ -219,7 +279,8 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
                 (model.bounds(), Basis::new(&model)),
                 1,
                 &mut budget,
-                &mut lower
+                &mut lower,
+                |_| None
             )
             .is_none()
         );

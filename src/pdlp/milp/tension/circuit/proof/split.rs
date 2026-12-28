@@ -3,7 +3,7 @@
 //! chord of width w changes an allowed multiple of P to an interval
 //! of width w ending at that multiple.
 
-use super::{LIMIT, MAX, Model, Point, Row, project::Projection};
+use super::{MAX, Model, Point, Row, project::Projection};
 
 pub(super) struct Circuit {
     pub(super) row: Row,
@@ -93,25 +93,11 @@ pub(super) fn choose(splits: &[Circuit], period: i32, x: &Point) -> Option<Choic
 
 pub(super) fn circuits(model: &Model, projection: &Projection) -> Vec<Circuit> {
     let n = model.edges.len();
-    let mut seen = [false; LIMIT];
-
     let mut paths = vec![[0_i8; MAX]; model.n];
-    seen[0] = true;
-
-    for _ in 1..model.n {
-        for (i, e) in model.edges.iter().enumerate() {
-            if projection.tree[i] && seen[e.a] != seen[e.b] {
-                let (u, v, s) = if seen[e.a] {
-                    (e.a, e.b, 1)
-                } else {
-                    (e.b, e.a, -1)
-                };
-                paths[v] = paths[u];
-                paths[v][i] = s;
-                seen[v] = true;
-            }
-        }
-    }
+    let seen = projection.walk(model, |u, v, i, s| {
+        paths[v] = paths[u];
+        paths[v][i] = s;
+    });
 
     let peak = model.edges.iter().map(|e| e.price).max().unwrap_or(0);
     let floor = (peak / 40).max(1);
