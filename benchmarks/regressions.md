@@ -2138,3 +2138,14 @@ with no losses. Check this run and the fixed node limits with
 mise exec -- python3 scripts/report_solver_pairs.py benchmarks/results/repair/fourth \
   --node-source benchmarks/results/climb/mip-cumulative.tsv --fail-on-loss
 ```
+
+### Skipping the first triangular updates
+
+A [discarded trial](results/repair/forward-controls.tsv) started each
+forward solve at the first pivot that could read a nonzero entry
+when the input had at most eight entries. It added an index during
+factorization and required tracking short inputs on small problems.
+All 15 fixed-node pairs against `f015339` agreed on cost, bound and
+gap. The three round totals fell 0.18% to 0.26%, but median time
+rose 0.7% on `ic97_potential` and fell at most 0.2% on two of the
+three slowest cases. We kept the simpler triangular loop.
