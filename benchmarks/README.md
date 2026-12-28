@@ -55,6 +55,22 @@ includes only models with checked values for that metric on both
 builds in every round. A win for `baseline` means the newer build
 lost ground. Use both sets of counts to see isolated losses.
 
+Use `--medians` to see the individual models behind those counts.
+For each metric, the two `_rounds` columns count finite, checked values.
+A median appears only with a full set of rounds. The `change` column
+reports `win`, `tie` or `loss` from the newer build's perspective,
+`baseline-only` or `jkopt-only` for a single complete side, and
+`incomplete` when neither side has all rounds. Gap comparisons use
+models with a published optimum. The table keeps each input order
+separate. For example, to review the third replay, run
+
+```sh
+mise exec -- python3 scripts/report_miplib_progress.py compact \
+  benchmarks/results/repair/third/mip-cumulative.tsv --medians
+mise exec -- python3 scripts/report_miplib_progress.py orion \
+  benchmarks/results/repair/third/orion-local.tsv --medians
+```
+
 | Goal | Command |
 | --- | --- |
 | [Check games, LPs, QPs and MILPs against known optima](problems.md) | `mise exec -- cargo bench --locked --bench known_optima --features direct -- games` (also `continuous` or `mixed`) |

@@ -9,6 +9,7 @@ from report_miplib_progress import (
     events,
     families,
     family,
+    median_report,
     normalized,
     report,
     summarize,
@@ -167,6 +168,52 @@ class Progress(unittest.TestCase):
             row["sense"] = "min"
         with self.assertRaisesRegex(ValueError, "across rounds"):
             compare(rows, rounds=3)
+
+    def test_model_medians_name_losses_and_show_one_sided_coverage(self):
+        rows = []
+        for i, (a, b) in enumerate([(7, 8), (9, 2), (1, 3)], start=1):
+            rows.append(point(solver="baseline", position=str(2 - i % 2),
+                              round=str(i), objective=str(a)))
+            rows.append(point(position=str(1 + i % 2), round=str(i),
+                              objective=str(b), bound="5" if i != 2 else "",
+                              gap="", sense="min"))
+        for row in rows:
+            row.update(dict.fromkeys(GAP_TIMES, ""))
+        cases = {"a": CASE}
+
+        def summary():
+            return {
+                r["metric"]: r
+                for r in median_report(rows, cases, ["original"], 3)
+            }
+
+        table = summary()
+        self.assertEqual(set(table), {"objective", "bound", "gap"})
+        self.assertEqual(table["objective"]["baseline"], 7)
+        self.assertEqual(table["objective"]["jkopt"], 3)
+        self.assertEqual(table["objective"]["change"], "win")
+        self.assertEqual(table["bound"]["jkopt_rounds"], 2)
+        self.assertEqual(table["bound"]["baseline_rounds"], 3)
+        self.assertEqual(table["bound"]["jkopt"], "")
+        self.assertEqual(table["bound"]["change"], "baseline-only")
+        self.assertEqual(table["gap"]["jkopt_rounds"], 0)
+        self.assertEqual(table["gap"]["change"], "baseline-only")
+        for r in rows:
+            r["sense"] = "max"
+        self.assertEqual(summary()["objective"]["change"], "loss")
+        with self.assertRaisesRegex(ValueError, "expected jkopt"):
+            list(median_report(rows[:-1], cases, ["original"], 3))
+
+    def test_model_medians_keep_rejections_distinct_from_zero_values(self):
+        rows = [point(solver="baseline", position="1", status="TimeLimit",
+                      accepted="0", check="invalid bound"), point(gap="0")]
+        report = list(median_report(rows, {"a": CASE}, ["original"], 1))
+        self.assertEqual([r["change"] for r in report], ["jkopt-only"] * 3)
+        self.assertEqual(report[-1]["jkopt"], 0)
+        self.assertTrue(all(r["order"] == "original" and r["name"] == "a" for r in report))
+        rows[-1].update(accepted="0", check="invalid point")
+        report = list(median_report(rows, {"a": CASE}, ["original"], 1))
+        self.assertEqual([r["change"] for r in report], ["incomplete"] * 3)
 
     def test_validate_pairs_and_never_fill_missing_times(self):
         before = point(solver="baseline", position="1", **dict.fromkeys(GAP_TIMES, ""))

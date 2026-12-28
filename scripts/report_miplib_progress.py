@@ -244,39 +244,74 @@ def summarize(rows):
     return result
 
 
-def median_pairs(pairs, field, rounds):
-    """Compare model medians only when both builds have every checked round."""
-    by_name = defaultdict(list)
-    for ours, other in pairs:
-        by_name[ours["name"][0]].append((ours, other))
-    for name, group in by_name.items():
-        if len(group) != rounds:
+def model_medians(rows, field, rounds):
+    """Report each side only if every round has a checked value."""
+    by_name = defaultdict(lambda: {worker: [] for worker in WORKERS})
+    for row in rows:
+        if field == "gap" and row["reference_status"] != "opt":
             continue
-        if len({a["sense"] for a, _ in group}) != 1:
+        runs = by_name[row["name"]]
+        if mip.usable(row, field) and row.get("sense"):
+            runs[row["solver"]].append(row)
+    for name, runs in sorted(by_name.items()):
+        senses = {r["sense"] for group in runs.values() for r in group}
+        if len(senses) > 1 or senses - {"min", "max"}:
             raise ValueError(f"inconsistent objective senses across rounds for {name}")
-        yield tuple(
-            {"sense": runs[0]["sense"], field: median(float(r[field]) for r in runs)}
-            for runs in zip(*group, strict=True)
+        sense = next(iter(senses), "")
+        yield name, tuple(
+            {
+                "sense": sense,
+                "rounds": len(group),
+                field: median(float(r[field]) for r in group) if len(group) == rounds else "",
+            }
+            for group in runs.values()
         )
+
+
+def median_report(rows, cases, orders, rounds):
+    """Keep incomparable and rejected outcomes visible beside median changes."""
+    for order, data in groups(rows, cases, orders, rounds):
+        for field in ("objective", "bound", "gap"):
+            for name, (a, b) in model_medians(data, field, rounds):
+                if a["rounds"] == b["rounds"] == rounds:
+                    change = mip.verdict(b, a, field)
+                elif a["rounds"] == rounds:
+                    change = "baseline-only"
+                elif b["rounds"] == rounds:
+                    change = "jkopt-only"
+                else:
+                    change = "incomplete"
+                yield {
+                    "order": order,
+                    "name": name,
+                    "metric": field,
+                    "baseline_rounds": a["rounds"],
+                    "jkopt_rounds": b["rounds"],
+                    "baseline": a[field],
+                    "jkopt": b[field],
+                    "change": change,
+                }
 
 
 def paired(rows):
     """Compare checked rounds individually and by model median."""
     rounds = len({int(r["round"]) for r in rows})
-    trials = [dict(r, name=(r["name"], int(r["round"]))) for r in rows]
     stats = {worker: {} for worker in WORKERS}
     for field in ("objective", "root_bound", "strengthened_bound", "bound", "gap"):
         if field in ("root_bound", "strengthened_bound"):
-            pairs = list(
-                mip.pairs([dict(r, bound=r.get(field)) for r in trials], "bound")
-            )
+            data = [dict(r, bound=r.get(field)) for r in rows]
             metric = "bound"
         else:
-            pairs = list(mip.pairs(trials, field))
-            metric = field
+            data, metric = rows, field
+        trials = [dict(r, name=(r["name"], int(r["round"]))) for r in data]
+        pairs = list(mip.pairs(trials, metric))
         if field == "gap":
             pairs = [(a, b) for a, b in pairs if a["reference_status"] == "opt"]
-        medians = list(median_pairs(pairs, metric, rounds))
+        medians = [
+            (b, a)
+            for _, (a, b) in model_medians(data, metric, rounds)
+            if a["rounds"] == b["rounds"] == rounds
+        ]
         for index, worker in enumerate(("jkopt", "baseline")):
             if field == "gap":
                 gaps = [max(0, float(p[index]["gap"])) for p in pairs]
@@ -309,28 +344,37 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panel", choices=("inventory", "compact", "orion"))
     parser.add_argument("results", type=Path, nargs="*")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--combine",
         action="store_true",
         help="emit validated trials instead of the summary",
     )
+    mode.add_argument(
+        "--medians", action="store_true", help="show checked medians by model and input order"
+    )
     parser.add_argument("--rounds", default=5, type=int)
     args = parser.parse_args()
     if args.panel == "inventory":
+        if args.medians:
+            parser.error("--medians requires paired results")
         rows = list(inventory())
     else:
         if not args.results:
             parser.error("provide a combined paired results table")
         cases = manifest(args.panel)
-        index = mip.read(RESULTS / "climb/mip-families.tsv")
-        labels = families([r for r in index if r["panel"] == args.panel], cases)
         orders = PANEL_ORDERS[args.panel]
         trials = list(
             normalized((r for path in args.results for r in mip.read(path)), cases)
         )
-        rows = list(report(trials, cases, labels, orders, args.rounds))
-        if args.combine:
-            rows = trials
+        if args.medians:
+            rows = list(median_report(trials, cases, orders, args.rounds))
+        else:
+            index = mip.read(RESULTS / "climb/mip-families.tsv")
+            labels = families([r for r in index if r["panel"] == args.panel], cases)
+            rows = list(report(trials, cases, labels, orders, args.rounds))
+            if args.combine:
+                rows = trials
     out = csv.DictWriter(sys.stdout, rows[0], delimiter="\t", lineterminator="\n")
     out.writeheader()
     out.writerows(rows)
