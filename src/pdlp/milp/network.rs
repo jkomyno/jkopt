@@ -27,6 +27,20 @@ fn small(x: f64) -> Option<i64> {
     (x.abs() <= 1_000_000. && x.fract() == 0.).then_some(x as i64)
 }
 
+// Keep the highest bit on the right, visiting each unordered
+// partition once. The smaller side grows in mask order.
+fn splits(set: usize) -> impl Iterator<Item = (usize, usize)> {
+    let mut right = (set - 1) & set;
+    std::iter::from_fn(move || {
+        if right <= set / 2 {
+            return None;
+        }
+        let pair = (set ^ right, right);
+        right = (right - 1) & set;
+        Some(pair)
+    })
+}
+
 impl Network {
     fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = ids.len();
@@ -288,22 +302,16 @@ impl Network {
             }
             // At the first branching vertex the two subtrees pay for
             // disjoint edges. A terminal can itself be the branch point.
-            let mut left = (mask - 1) & mask;
-
-            while left > 0 {
-                let right = mask ^ left;
-
-                if left < right {
-                    for v in 0..n {
-                        let split = cost[left * n + v].saturating_add(cost[right * n + v]);
-
-                        if split < cost[base + v] {
-                            cost[base + v] = split;
-                            step[base + v] = Step::Split(left);
-                        }
+            for (left, right) in splits(mask) {
+                for v in 0..n {
+                    let split = cost[left * n + v].saturating_add(cost[right * n + v]);
+                    // On a tie keep the largest left mask, as in
+                    // the descending tree search.
+                    if split <= cost[base + v] {
+                        cost[base + v] = split;
+                        step[base + v] = Step::Split(left);
                     }
                 }
-                left = (left - 1) & mask;
             }
             // Reverse shortest paths pay for the shared trunk once.
             for v in 0..n {
@@ -630,6 +638,17 @@ mod tests {
         .unwrap();
 
         (p, (n..2 * n).rev().collect())
+    }
+
+    #[test]
+    fn splits_cover_each_pair_once_in_mask_order() {
+        for set in 1_usize..256 {
+            let expected: Vec<_> = (1..=set / 2)
+                .filter(|&left| left & set == left)
+                .map(|left| (left, set ^ left))
+                .collect();
+            assert_eq!(splits(set).collect::<Vec<_>>(), expected);
+        }
     }
 
     #[test]

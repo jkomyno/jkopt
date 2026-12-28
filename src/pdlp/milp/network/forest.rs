@@ -7,7 +7,7 @@
 //! the resulting point against the original capacities before use.
 
 use super::super::{Duration, assignment::bits};
-use super::Network;
+use super::{Network, splits};
 
 // All charges are nonnegative. Values above the table range cannot
 // contribute to a smaller result. Fall back if the root saturates.
@@ -15,19 +15,6 @@ const INF: u32 = u32::MAX;
 
 const SITES: usize = 16;
 type Costs = [u32; SITES];
-
-// Each unordered partition occurs once, with its larger mask first.
-fn splits(set: usize) -> impl Iterator<Item = (usize, usize)> {
-    let mut a = (set - 1) & set;
-    std::iter::from_fn(move || {
-        if a <= set / 2 {
-            return None;
-        }
-        let pair = (a, set ^ a);
-        a = (a - 1) & set;
-        Some(pair)
-    })
-}
 
 enum Step {
     Free(usize),
