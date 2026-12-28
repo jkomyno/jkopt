@@ -26,7 +26,7 @@ fn entries(p: &Problem, r: usize) -> impl Iterator<Item = (usize, f64)> {
 
 struct Group {
     items: Vec<usize>,
-    capacity: u32,
+    row: usize,
     shortage: usize,
     demand: u32,
 }
@@ -78,18 +78,13 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
 
         let group = |shortage: usize, needs: &[f64]| -> Option<Group> {
             let row = groups[shortage]?;
-            let items: Vec<_> = entries(p, row)
-                .filter(|&(col, _)| col != shortage)
+            let items = entries(p, row)
+                .filter_map(|(j, _)| (j != shortage).then_some(j))
                 .collect();
-            let capacity = integer(items.first()?.1)?;
-
-            if capacity == 0 || items.iter().any(|&(_, v)| v != f64::from(capacity)) {
-                return None;
-            }
 
             Some(Group {
-                items: items.iter().map(|&(col, _)| col).collect(),
-                capacity,
+                items,
+                row,
                 shortage,
                 demand: integer(needs[row])?,
             })
@@ -97,10 +92,10 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
 
         let groups = [group(j, rb.lower())?, group(k, rb.upper())?];
 
-        let mut combined = vec![(j, 1.), (k, 1.)];
+        let mut combined = Vec::new();
 
         for g in &groups {
-            combined.extend(g.items.iter().map(|&col| (col, f64::from(g.capacity))));
+            combined.extend(entries(p, g.row));
         }
 
         combined.sort_unstable_by_key(|&(col, _)| col);
@@ -361,6 +356,7 @@ impl Ledger<'_> {
         let purchase = self.price(buy)?;
         let mut credit = [0; LIFE];
         let mut keep = [0; LIFE];
+        let mut capacity = [0; LIFE];
 
         for (i, &j) in sale.iter().enumerate() {
             credit[i] = -self.price(j)?;
@@ -371,9 +367,10 @@ impl Ledger<'_> {
         }
 
         for (i, &j) in active.iter().enumerate() {
+            capacity[i] = integer(coefficient(self.p, g.row, j)?)?;
             keep[i] = self.price(j)?;
 
-            if keep[i] < 0 || (i > 0 && keep[i - 1] > keep[i]) {
+            if capacity[i] == 0 || keep[i] < 0 || (i > 0 && keep[i - 1] > keep[i]) {
                 return None;
             }
         }
@@ -395,7 +392,7 @@ impl Ledger<'_> {
             shortage: g.shortage,
             allowance: self.p.var_bounds().upper()[g.shortage] as u32,
             rate: self.p.objective()[g.shortage],
-            capacity: g.capacity,
+            capacity,
             credit,
             keep,
             purchase,
@@ -493,11 +490,28 @@ impl Model {
 
             periods.push(Period {
                 classes,
+                prefix: [true; 2],
                 budget,
                 demand: m.demand,
                 minimum: m.groups[0].demand,
                 maximum: m.groups[1].demand,
             });
+        }
+
+        // Dominance of stock after a period depends on all subsequent
+        // outputs. More output can only help the minimum, but can break
+        // the maximum. Falling back to counts at each age is always safe.
+        let mut prefix = [true; 2];
+
+        for period in periods.iter_mut().rev() {
+            period.prefix = prefix;
+
+            for (g, c) in period.classes.iter().enumerate() {
+                let carried = &c.capacity[1..c.active.len()];
+                prefix[g] &= carried
+                    .windows(2)
+                    .all(|w| if g == 0 { w[0] >= w[1] } else { w[0] == w[1] });
+            }
         }
 
         let mut final_sales = [Vec::new(), Vec::new()];

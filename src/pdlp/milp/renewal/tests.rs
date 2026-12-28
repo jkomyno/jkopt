@@ -1,4 +1,4 @@
-use super::{Model, Outcome, Stock, cumulative, dominates, trial};
+use super::{Model, Outcome, Stock, counts, dominates, trial};
 use crate::{Bounds, Csr, Problem};
 
 const DAYS: usize = 3;
@@ -14,6 +14,10 @@ fn budget(seed: usize, day: usize) -> usize {
 // Each class has a purchase, two active ages, two sale columns,
 // a setup bit and a shortage. Units retire after the second age.
 fn fixture(seed: usize, inverted: bool) -> Problem {
+    with_outputs(seed, inverted, [[4, 4], [3, 3]])
+}
+
+fn with_outputs(seed: usize, inverted: bool, output: [[usize; 2]; 2]) -> Problem {
     let n = 14 * DAYS + 4;
     let mut cost = vec![0.; n];
 
@@ -33,7 +37,7 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
         let mut load = Vec::new();
         let mut bill = Vec::new();
 
-        for g in 0..2 {
+        for (g, [fresh, worn]) in output.into_iter().enumerate() {
             let buy = 14 * t + 7 * g;
             let young = buy + 1;
             let old = buy + 2;
@@ -66,8 +70,7 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
                 }
             }
 
-            let q = if g == 0 { 4. } else { 3. };
-            let group = vec![(young, q), (old, q), (lack, 1.)];
+            let group = vec![(young, fresh as f64), (old, worn as f64), (lack, 1.)];
             load.extend_from_slice(&group);
 
             if g == 0 {
@@ -98,7 +101,12 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
     .unwrap()
 }
 
-fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
+fn enumerate(
+    seed: usize,
+    t: usize,
+    [a, old_a, b, old_b]: [usize; 4],
+    output: [[usize; 2]; 2],
+) -> usize {
     if t == DAYS {
         return 0;
     }
@@ -123,8 +131,8 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
                         continue;
                     }
 
-                    let first = 4 * (left + x);
-                    let second = 3 * (right + y);
+                    let first = output[0][0] * x + output[0][1] * left;
+                    let second = output[1][0] * y + output[1][1] * right;
                     let Some(fee) = (second..=maximum)
                         .map(|service| {
                             let missing = minimum
@@ -136,7 +144,7 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
                     else {
                         continue;
                     };
-                    best = best.min(fee + enumerate(seed, t + 1, [x, left, y, right]));
+                    best = best.min(fee + enumerate(seed, t + 1, [x, left, y, right], output));
                 }
             }
         }
@@ -149,17 +157,20 @@ fn enumerate(seed: usize, t: usize, [a, old_a, b, old_b]: [usize; 4]) -> usize {
 fn replacing_a_unit_respects_setup_resale_and_both_demands() {
     let mut positive = 0;
 
-    for seed in 0..17 {
-        let p = fixture(seed, false);
-        let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
-        let expected = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
-        positive += usize::from(expected > 0.);
-        let Some(Outcome::Schedule(point, bound)) = trial(&p, &ids, 1e-9, |_| false, || {}) else {
-            panic!("expected a schedule");
-        };
-        assert_eq!(point.violation, 0.);
-        assert_eq!(point.objective, expected);
-        assert!(bound <= expected && expected - bound < 1e-12);
+    for output in [[[4, 4], [3, 3]], [[5, 2], [6, 2]], [[2, 6], [1, 4]]] {
+        for seed in 0..17 {
+            let p = with_outputs(seed, false, output);
+            let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
+            let expected = enumerate(seed, 0, [1, 0, 1, 0], output) as f64;
+            positive += usize::from(expected > 0.);
+            let Some(Outcome::Schedule(point, bound)) = trial(&p, &ids, 1e-9, |_| false, || {})
+            else {
+                panic!("expected a schedule");
+            };
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected);
+            assert!(bound <= expected && expected - bound < 1e-12);
+        }
     }
     assert!(positive > 0);
 }
@@ -186,12 +197,16 @@ fn cancellation_during_one_period_does_not_certify_an_incomplete_search() {
 
 #[test]
 fn cumulative_counts_compare_all_ages_without_carrying_across_classes() {
+    let cumulative = |s| counts(s, [true; 2]);
     let mut one = Stock::default();
     let mut two = one;
     one[0][0] = 127;
     two[0][7] = 127;
     assert!(dominates(cumulative(one), cumulative(two)));
     assert!(!dominates(cumulative(two), cumulative(one)));
+    // Where a higher output might breach a cap, a younger
+    // unit cannot stand in for one of another age.
+    assert!(!dominates(counts(one, [false; 2]), counts(two, [false; 2])));
     two[1][0] = 1;
     assert!(!dominates(cumulative(one), cumulative(two)));
 }
@@ -280,7 +295,7 @@ fn interruption_keeps_only_a_checked_point_and_a_full_prefix_bound() {
             panic!("expected an incumbent");
         };
 
-        let exact = enumerate(seed, 0, [1, 0, 1, 0]) as f64;
+        let exact = enumerate(seed, 0, [1, 0, 1, 0], [[4, 4], [3, 3]]) as f64;
         assert_eq!(calls.get(), 1);
         assert!(lower <= exact);
         assert!(point.objective >= exact);

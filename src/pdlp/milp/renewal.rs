@@ -1,6 +1,7 @@
 //! Replace ageing stock to meet two coupled demands under a spending
-//! limit each period. A younger unit can cover the same demand, costs
-//! no more to keep and fetches at least as much on resale.
+//! limit each period. A younger unit costs no more to keep and
+//! fetches at least as much on resale. Compare only equal ages if
+//! replacing an older unit could violate a future output constraint.
 //! Compare the counts up to each age. When all are at least
 //! as large, match the other inventory from youngest to oldest
 //! and sell any unmatched units at the next opportunity.
@@ -22,7 +23,7 @@ struct Class {
     shortage: usize,
     allowance: u32,
     rate: f64,
-    capacity: u32,
+    capacity: [u32; LIFE],
     credit: [i64; LIFE],
     keep: [i64; LIFE],
     purchase: i64,
@@ -31,7 +32,18 @@ struct Class {
     initial_cap: [u8; LIFE],
 }
 
+impl Class {
+    fn output(&self, stock: &[u8; LIFE]) -> u32 {
+        self.capacity
+            .iter()
+            .zip(stock)
+            .map(|(&c, &n)| c * u32::from(n))
+            .sum()
+    }
+}
+
 struct Period {
+    prefix: [bool; 2],
     classes: [Class; 2],
     demand: u32,
     minimum: u32,
@@ -58,11 +70,7 @@ impl Period {
         [x, missing.saturating_sub(x)]
     }
 
-    fn charge(&self, stock: &Stock, prior: f64) -> Option<f64> {
-        let [a, b] = std::array::from_fn(|i| {
-            self.classes[i].capacity * u32::from(stock[i].iter().sum::<u8>())
-        });
-
+    fn charge(&self, a: u32, b: u32, prior: f64) -> Option<f64> {
         let mut cost = prior;
 
         for (c, units) in self.classes.iter().zip(self.shortage(a, b)) {
@@ -88,7 +96,7 @@ impl Model {
             for (i, c) in period.classes.iter().enumerate() {
                 let quantity = &stock[i];
                 let age = c.active.len();
-                output[i] = u32::from(quantity.iter().sum::<u8>()) * c.capacity;
+                output[i] = c.output(quantity);
                 x[c.buy] = f64::from(quantity[0]);
 
                 if let Some(j) = c.setup {
@@ -124,10 +132,19 @@ impl Model {
 
 // One byte per cumulative count, with the top bit available to
 // compare all ages in both classes without borrowing across bytes.
-fn cumulative(stock: Stock) -> u128 {
+fn counts(stock: Stock, prefix: [bool; 2]) -> u128 {
     let mut counts = [0; 2 * LIFE];
 
-    for (group, slots) in stock.iter().zip(counts.as_chunks_mut::<LIFE>().0) {
+    for ((group, slots), cumulative) in stock
+        .iter()
+        .zip(counts.as_chunks_mut::<LIFE>().0)
+        .zip(prefix)
+    {
+        if !cumulative {
+            *slots = *group;
+            continue;
+        }
+
         let mut n = 0;
 
         for (slot, &q) in slots.iter_mut().zip(group) {
@@ -275,7 +292,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                 }
             }
         }
-        let room = self.period.maximum / self.period.classes[1].capacity;
+        let room = self.period.maximum;
         self.keep_capped(parent, old, cash, &mut kept, 1, room)
     }
 
@@ -297,7 +314,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         let limit = old.stock[1][j - 1].min(c.initial_cap[j]);
         let price = c.keep[j];
 
-        for q in 0..=u32::from(limit).min(room) {
+        for q in 0..=u32::from(limit).min(room / c.capacity[j]) {
             stock[1][j] = q as u8;
             self.keep_capped(
                 parent,
@@ -305,7 +322,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                 cash - i64::from(q) * price,
                 stock,
                 j + 1,
-                room - q,
+                room - q * c.capacity[j],
             )?;
         }
         stock[1][j] = 0;
@@ -354,8 +371,9 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
 
     fn buy(&mut self, parent: usize, cost: f64, cash: i64, mut stock: Stock) -> Option<()> {
         let [a, b] = &self.period.classes;
-        let held = u32::from(stock[1][1..].iter().sum::<u8>());
-        let room = (self.period.maximum / b.capacity).checked_sub(held);
+        let one = a.output(&stock[0]);
+        let two = b.output(&stock[1]);
+        let room = self.period.maximum.checked_sub(two);
         let Some(room) = room else {
             return Some(());
         };
@@ -363,7 +381,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         // At fixed holdings and a fixed second purchase, buying
         // the most first-class units is dominant. Surplus can
         // always be sold again in the following period.
-        for second in 0..=u32::from(b.limit).min(room) {
+        for second in 0..=u32::from(b.limit).min(room / b.capacity[0]) {
             let left = cash - i64::from(second) * b.purchase - if second > 0 { b.fixed } else { 0 };
 
             if left < 0 {
@@ -372,13 +390,17 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             let first = ((left - a.fixed).max(0) / a.purchase).min(i64::from(a.limit));
             stock[0][0] = first as u8;
             stock[1][0] = second as u8;
-            let Some(cost) = self.period.charge(&stock, cost) else {
+            let Some(cost) = self.period.charge(
+                one + a.capacity[0] * first as u32,
+                two + b.capacity[0] * second,
+                cost,
+            ) else {
                 self.spend(1)?;
                 continue;
             };
             self.spend(1 + 2 * self.labels.len())?;
 
-            let counts = cumulative(stock);
+            let counts = counts(stock, self.period.prefix);
 
             if self
                 .labels
@@ -499,7 +521,7 @@ fn search(
         stock: model.start,
         parent: 0,
         cost: 0.,
-        counts: cumulative(model.start),
+        counts: 0,
     }]];
 
     let mut best: Option<Incumbent> = None;

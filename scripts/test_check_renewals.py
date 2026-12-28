@@ -48,7 +48,7 @@ class RenewalChecks(KnownOptimum):
 
     def test_generated_optima_in_independent_mps_solver(self):
         for i, key in enumerate(("original", "reverse", "33151")):
-            for suite in ("small", "longer", "capped"):
+            for suite in ("small", "longer", "capped", "ageing"):
                 case = generate(971501 + i, suite)
                 self.assert_highs_optimum(mps(case, key), optimum(case), places=8)
 

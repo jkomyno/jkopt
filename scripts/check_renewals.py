@@ -27,6 +27,10 @@ class Class(NamedTuple):
     purchase: int
     fixed: int
     limit: int
+    profile: tuple[int, ...] = ()
+
+    def outputs(self):
+        return self.profile or (self.capacity,) * len(self.maintenance)
 
 
 class Period(NamedTuple):
@@ -54,7 +58,7 @@ def transitions(c, stock):
             after = (buy, *kept)
             maintenance = sum(v * q for v, q in zip(c.maintenance, after, strict=True))
             spend = maintenance - income + buy * c.purchase + (c.fixed if buy else 0)
-            yield after, spend, sum(after) * c.capacity
+            yield after, spend, sum(v * q for v, q in zip(c.outputs(), after, strict=True))
 
 
 def shortage(period, a, b):
@@ -110,7 +114,12 @@ def generate(seed, suite):
         capacity = rng.randint(3, 7) - g
         purchase = rng.randint(14, 21)
         fixed = rng.randint(1, 6)
-        classes.append(Class(initial, capacity, maintenance, resale, purchase, fixed, limit))
+        profile = ()
+        if suite == "ageing":
+            # A higher output may exceed the second class's hard cap.
+            # Include nonmonotone profiles and different service lives.
+            profile = tuple(rng.randint(1, 8) for _ in range(n))
+        classes.append(Class(initial, capacity, maintenance, resale, purchase, fixed, limit, profile))
     periods = []
     for _ in range((3 if short else 5) + seed % 3):
         minimum = rng.randint(4, 17)
@@ -179,7 +188,7 @@ def mps(case, order=None):
                     limits[active[i + 1]] = limit
                 row(f"stock{key}_{i}", "E", 0 if t else limit, terms)
             money.update(zip(active, c.maintenance, strict=True))
-            service = {col: c.capacity for col in active}
+            service = dict(zip(active, c.outputs(), strict=True))
             service[slack] = 1
             bound = period.maximum if g else period.minimum
             row(f"group{key}", "L" if g else "G", bound, service)
@@ -216,5 +225,5 @@ def dimensions(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("small", "longer", "capped"), 971501)
+    opts = panel_options(__doc__, ("small", "longer", "capped", "ageing"), 971501)
     run_panel(opts, panel, mps, dimensions)
