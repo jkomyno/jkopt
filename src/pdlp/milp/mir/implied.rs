@@ -158,8 +158,8 @@ mod tests {
         assert!((lp.objective - 0.995).abs() < 1e-10);
         let cuts = candidates(&p, &[false, false, true], &lp.x, 1, &|| false);
         assert_eq!(cuts, vec![((vec![0, 2], vec![1., -1.]), 0.)]);
-        let mut next = super::super::super::partition::append_many(&solver, cuts).unwrap();
-        let result = next.solve();
+        super::super::super::partition::append_many(&mut solver, cuts).unwrap();
+        let result = solver.solve();
         assert_eq!(result.status, Status::Optimal);
         assert_eq!(result.objective, 0.5);
     }

@@ -1005,11 +1005,32 @@ impl Simplex {
         self.restore_branch(problem, &parent.partition_basis(), parent.basis().0);
     }
 
+    /// Rebuild scaled rows after validation of the new LP. Only the
+    /// basis, variable statuses and reusable factor buffers need to
+    /// survive the transition. Release both old matrices before scaling.
+    pub(super) fn revise_rows(mut self, problem: &Problem, keep: Option<&[bool]>) -> Self {
+        let n = problem.num_vars();
+        let basis = if let Some(keep) = keep {
+            self.retained_basis(n, keep)
+        } else {
+            self.partition_basis()
+        };
+        let status = std::mem::take(&mut self.status);
+        let factor = keep.is_none().then(|| std::mem::take(&mut self.factor));
+        drop(self);
+        let mut next = Self::new(problem).expect("validated LP dimensions");
+
+        if let Some(factor) = factor {
+            next.factor = factor;
+        }
+        next.restore_branch(problem, &basis, &status[..n]);
+        next
+    }
+
     // Removing rows whose activities are basic keeps the remaining basis
     // square, primal feasible and dual feasible, since those rows have zero
     // prices. The caller keeps every row with a nonbasic activity.
-    pub(super) fn drop_basic_rows(&mut self, problem: &Problem, parent: &Self, keep: &[bool]) {
-        let n = problem.num_vars();
+    fn retained_basis(&self, n: usize, keep: &[bool]) -> PartitionBasis {
         let mut index = Vec::with_capacity(keep.len());
         let mut next = n;
 
@@ -1018,14 +1039,14 @@ impl Simplex {
             next += usize::from(k);
         }
 
-        let (columns, rows) = parent.basis();
+        let (_, rows) = self.basis();
         let mut basis = PartitionBasis {
             basic: Vec::with_capacity(next - n),
             weights: Vec::with_capacity(next - n),
             sides: Vec::with_capacity(next - n),
         };
 
-        for (&j, &w) in parent.basic.iter().zip(&parent.weights) {
+        for (&j, &w) in self.basic.iter().zip(&self.weights) {
             if j < n || keep[j - n] {
                 basis.basic.push(if j < n { j } else { index[j - n] });
                 basis.weights.push(w);
@@ -1035,7 +1056,7 @@ impl Simplex {
         basis
             .sides
             .extend(rows.iter().zip(keep).filter(|(_, k)| **k).map(|(s, _)| *s));
-        self.restore_branch(problem, &basis, columns);
+        basis
     }
 
     // Approximate multipliers only propose an aggregation. The separator

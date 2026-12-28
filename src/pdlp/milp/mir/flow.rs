@@ -273,8 +273,8 @@ mod tests {
         assert!((lp.objective - 28. / 3.).abs() < 1e-10);
         let cuts = candidates(&p, &[false, false, true, true], &lp.x, 3, &|| false);
         assert_eq!(cuts, vec![((vec![0, 1, 2, 3], vec![1., 1., -4., 4.]), 6.)]);
-        let mut next = super::super::super::partition::append_many(&solver, cuts).unwrap();
-        let tight = next.solve();
+        super::super::super::partition::append_many(&mut solver, cuts).unwrap();
+        let tight = solver.solve();
         assert_eq!(tight.status, Status::Optimal);
         assert!((tight.objective - 9.).abs() < 1e-10);
     }

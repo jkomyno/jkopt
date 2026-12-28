@@ -337,7 +337,7 @@ impl Model<'_> {
             {
                 break;
             }
-            solver = partition::append_many(&solver, cuts)?;
+            partition::append_many(&mut solver, cuts)?;
             solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
             solver.settings.time_limit = settings
                 .time_limit

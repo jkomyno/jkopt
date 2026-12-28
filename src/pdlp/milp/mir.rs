@@ -2,7 +2,7 @@
 //! Floating-point values guide separation, never the validity of a cut.
 
 use super::super::{Backend, BasisStatus, Solver};
-use crate::{Bounds, Csr, Problem, Sense};
+use crate::{Bounds, Csr, Problem};
 
 mod aggregate;
 mod cover;
@@ -182,7 +182,7 @@ impl Rounds {
 
 /// Removes cuts past the first rows rows whose activities are basic. They
 /// have zero prices, so the LP optimum and its basis stay the same.
-pub(super) fn prune(solver: &Solver, rows: usize) -> Option<Solver> {
+pub(super) fn prune(solver: &mut Solver, rows: usize) -> Option<()> {
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
@@ -213,26 +213,7 @@ pub(super) fn prune(solver: &Solver, rows: usize) -> Option<Solver> {
         upper.push(p.row_bounds().upper()[i]);
     }
     let matrix = Csr::from_raw_parts(ptr.len() - 1, p.num_vars(), ptr, indices, values).ok()?;
-    let build = match p.sense() {
-        Sense::Minimize => Problem::minimize,
-        Sense::Maximize => Problem::maximize,
-    };
-
-    let problem = build(
-        p.objective().to_vec(),
-        matrix,
-        Bounds::new(lower, upper).ok()?,
-        p.var_bounds().clone(),
-    )
-    .ok()?
-    .with_offset(p.offset())
-    .ok()?;
-    let mut next = Solver::new_simplex(&problem, solver.settings.clone()).ok()?;
-
-    if let Backend::Simplex(reduced) = &mut next.backend {
-        reduced.drop_basic_rows(&problem, simplex, &keep);
-    }
-    Some(next)
+    super::revise_rows(solver, matrix, Bounds::new(lower, upper).ok()?, Some(&keep))
 }
 
 // Cuts per round, and the largest cosine between two of them.
@@ -291,12 +272,12 @@ fn select(x: &[f64], mut chosen: Vec<Cut>, candidates: Vec<Cut>) -> Vec<Cut> {
 /// Adds cuts violated by x. Exact MIR uses rows with small integer
 /// coefficients. Complemented MIR aggregates the first rows rows.
 pub(super) fn separate(
-    solver: &Solver,
+    solver: &mut Solver,
     ids: &[usize],
     x: &[f64],
     rows: usize,
     stop: impl Fn() -> bool,
-) -> Option<Solver> {
+) -> Option<()> {
     let Backend::Simplex(simplex) = &solver.backend else {
         return None;
     };
@@ -465,6 +446,43 @@ mod tests {
     use crate::{Bounds, Csr, Settings, Status};
 
     #[test]
+    fn reoptimize_after_repeated_additions_and_deletions_of_cut_rows() {
+        let p = Problem::maximize(
+            vec![1., 2.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1.5]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-3.)
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        assert_eq!(solver.solve().objective, -0.5);
+
+        for extras in [1, 128, 3, 2048, 70] {
+            let mut cuts = vec![((vec![0, 1], vec![2., 2.]), 2.)];
+            cuts.extend((0..extras).map(|k| ((vec![k % 2], vec![1.]), 3.)));
+            super::super::partition::append_many(&mut solver, cuts).unwrap();
+            let grown = solver.solve();
+            assert_eq!(grown.status, Status::Optimal);
+            assert_eq!(grown.objective, -1.);
+            assert_eq!(grown.x, [0., 1.]);
+            prune(&mut solver, 1).unwrap();
+            assert_eq!(solver.problem().num_rows(), 2);
+            let shrunk = solver.solve();
+            assert_eq!(shrunk.status, Status::Optimal);
+            assert_eq!(shrunk.objective, grown.objective);
+            assert_eq!(shrunk.x, grown.x);
+        }
+
+        let old = solver.problem().clone();
+        let bad = vec![((vec![0], vec![f64::NAN]), 1.)];
+        assert!(super::super::partition::append_many(&mut solver, bad).is_none());
+        assert_eq!(solver.problem(), &old);
+        assert_eq!(solver.solve().objective, -1.);
+    }
+
+    #[test]
     fn rounding_skips_absent_columns_and_accounts_for_fixed_terms() {
         let p = Problem::minimize(
             vec![0.; 4],
@@ -518,8 +536,8 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 0.);
-        let mut next = separate(&solver, &[5, 6], &root.x, 3, || false).unwrap();
-        let lp = next.solve();
+        separate(&mut solver, &[5, 6], &root.x, 3, || false).unwrap();
+        let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert!((lp.objective - 3.).abs() < 1e-8, "got {}", lp.objective);
     }
@@ -541,8 +559,8 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 1.5);
-        let mut next = separate(&solver, &[0, 1, 2], &root.x, 3, || false).unwrap();
-        let lp = next.solve();
+        separate(&mut solver, &[0, 1, 2], &root.x, 3, || false).unwrap();
+        let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
     }
@@ -572,8 +590,11 @@ mod tests {
         assert_eq!(root.x[1], 0.25);
 
         let ids = (0..18).collect::<Vec<_>>();
-        let mut adaptive = separate(&solver, &ids, &root.x, m - 1, || false).unwrap();
-        assert_eq!(adaptive.solve().x[1], 0.);
+        separate(&mut solver, &ids, &root.x, m - 1, || false).unwrap();
+        assert_eq!(solver.solve().x[1], 0.);
+
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
 
         let Backend::Simplex(simplex) = &mut solver.backend else {
             unreachable!()
@@ -581,10 +602,10 @@ mod tests {
         simplex.retain_pricing();
 
         // With a previously appended row, keep the prefix fixed.
-        assert!(separate(&solver, &ids, &root.x, m - 1, || false).is_none());
+        assert!(separate(&mut solver, &ids, &root.x, m - 1, || false).is_none());
 
-        let mut next = separate(&solver, &ids, &root.x, m, || false).unwrap();
-        let lp = next.solve();
+        separate(&mut solver, &ids, &root.x, m, || false).unwrap();
+        let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.x[1], 0.);
     }
@@ -613,8 +634,8 @@ mod tests {
         let root = solver.solve();
         assert_eq!(&root.x[16..], &[-0.5; 3]);
         let ids = (0..19).collect::<Vec<_>>();
-        let mut next = separate(&solver, &ids, &root.x, 19, || false).unwrap();
-        let lp = next.solve();
+        separate(&mut solver, &ids, &root.x, 19, || false).unwrap();
+        let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert!(lp.x[16..].iter().sum::<f64>() <= -2.);
     }
@@ -648,8 +669,8 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 2.5);
-        let mut next = separate(&solver, &[0, 1, 2, 3, 4], &root.x, 5, || false).unwrap();
-        let lp = next.solve();
+        separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, || false).unwrap();
+        let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 2.);
     }
@@ -715,10 +736,10 @@ mod tests {
             let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
             let root = solver.solve();
             assert_eq!(root.status, Status::Optimal);
-            let Some(next) = separate(&solver, &[0, 1, 2, 3, 4], &root.x, 5, || false) else {
+            let Some(()) = separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, || false) else {
                 continue;
             };
-            let q = next.problem();
+            let q = solver.problem();
             assert!(q.num_rows() <= p.num_rows() + ROUND);
 
             for mask in 0..32_u32 {

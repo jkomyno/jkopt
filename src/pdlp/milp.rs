@@ -546,6 +546,29 @@ fn with_rows(problem: &Problem, a: crate::Csr<f64>, rows: Bounds) -> Option<Prob
     .ok()
 }
 
+// A root cut round either appends basic activities or drops basic
+// activities with zero prices. Validate all changes before committing
+// the new relaxation. No branch or sibling still needs the old factor.
+fn revise_rows(
+    solver: &mut Solver,
+    matrix: crate::Csr<f64>,
+    rows: Bounds,
+    keep: Option<&[bool]>,
+) -> Option<()> {
+    let problem = with_rows(solver.problem(), matrix, rows)?;
+    auto::validate_lp(&problem, &solver.settings).ok()?;
+    let old = std::mem::replace(&mut solver.backend, super::Backend::Auto);
+    let super::Backend::Simplex(simplex) = old else {
+        solver.backend = old;
+        return None;
+    };
+    solver.center.y.resize(problem.num_rows(), 0.);
+    solver.center.clear();
+    solver.problem = problem;
+    solver.backend = super::Backend::Simplex(simplex.revise_rows(&solver.problem, keep));
+    Some(())
+}
+
 // A constant objective makes every feasible point optimal. Try the
 // balanced point on this node's box, then project onto the row intervals
 // without moving fixed variables. Failure says nothing about feasibility.
@@ -2918,23 +2941,24 @@ fn search(
                         && !dominated(bound, best)
                     {
                         let begin = observer.map(|_| Instant::now());
-                        let next =
-                            mir::separate(&solver, integer_columns, &lp.x, original_rows, cut_stop);
+                        let next = mir::separate(
+                            &mut solver,
+                            integer_columns,
+                            &lp.x,
+                            original_rows,
+                            cut_stop,
+                        );
 
                         if let (Some(control), Some(begin)) = (observer, begin) {
                             control.record_mir(begin.elapsed(), next.is_some());
                         }
 
-                        if let Some(next) = next {
-                            solver = next;
+                        if next.is_some() {
                             continue;
                         }
                     }
 
-                    if rounds.stop()
-                        && let Some(next) = mir::prune(&solver, original_rows)
-                    {
-                        solver = next;
+                    if rounds.stop() && mir::prune(&mut solver, original_rows).is_some() {
                         continue;
                     }
 
@@ -2944,9 +2968,8 @@ fn search(
                         && result.nodes < node_limit
                         && split.is_some()
                         && !dominated(bound, best)
-                        && let Some(next) = g.strengthen(&solver, &lp.x, expired)
+                        && g.strengthen(&mut solver, &lp.x, expired).is_some()
                     {
-                        solver = next;
                         graph = Some(g);
                         continue;
                     }
@@ -2959,18 +2982,19 @@ fn search(
                         && split.is_some()
                         && !dominated(bound, best)
                         && !expired()
-                        && let Some(next) = partition::strengthen(
-                            &solver,
+                        && partition::strengthen(
+                            &mut solver,
                             partition_rows,
                             original_rows,
                             &lp.x,
                             expired,
                         )
+                        .is_some()
                     {
-                        solver = next;
                         continue;
                     }
                     separating = false;
+                    let node = solver.problem();
 
                     if at_root && let Some(control) = observer {
                         control.record_root(sign * bound);
@@ -3207,7 +3231,11 @@ fn search(
                     if split.is_none()
                         && !dominated(bound, best)
                         && !expired()
-                        && let Some(repaired) = certificate::rational_bound(node, domain, &lp.y)
+                        && let Some(repaired) = certificate::rational_bound(
+                            node,
+                            certificate_box.as_ref().unwrap_or(node.var_bounds()),
+                            &lp.y,
+                        )
                     {
                         bound = bound.max(repaired);
                     }

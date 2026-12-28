@@ -261,10 +261,10 @@ impl Conflicts {
 
     pub(super) fn strengthen(
         &self,
-        solver: &Solver,
+        solver: &mut Solver,
         x: &[f64],
         stop: impl Fn() -> bool,
-    ) -> Option<Solver> {
+    ) -> Option<()> {
         let hi = solver.problem().var_bounds().upper();
 
         let mut live = vec![0u64; x.len().div_ceil(64)];
