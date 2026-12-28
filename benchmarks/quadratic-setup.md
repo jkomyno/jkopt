@@ -242,3 +242,42 @@ mise exec -- uv run --no-project scripts/compare_qp_splitting.py \
 mise exec -- uv run --no-project scripts/check_network_optima.py \
   --kind qp --seed 370767 --rounds 5 "$trace_before" "$trace_after"
 ```
+
+## Ten additional rounds on selected models
+
+The [five full rounds](regressions.md#linear-and-quadratic-controls)
+showed both large gains and small increases. We repeated five LPs
+and eight QPs, including the slowest regressions in absolute time.
+In the [260 calls](results/repair/qp/ten-rounds.tsv), `before` means
+`1c9a633` and `after` means `4dc4c76`. Each model alternated which
+build ran first. Both columns of times give medians in milliseconds
+including setup. The last two columns give median changes within pairs.
+The instruction count from `/usr/bin/time -l` covers the whole process,
+including input and the export of each solution.
+
+| Model | Before (ms) | After (ms) | Time | Instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `pilot87` | 565.839 | 569.280 | +0.61% | +0.74% |
+| `80bau3b` | 52.951 | 53.656 | +1.42% | +0.18% |
+| `fit2p` | 73.678 | 73.784 | −0.09% | +0.61% |
+| `pilot` | 217.426 | 217.835 | +0.21% | +0.44% |
+| `dfl001` | 854.452 | 711.482 | −16.73% | −4.29% |
+| `cvxqp1_l` | 139.244 | 136.382 | −2.10% | −3.84% |
+| `cvxqp2_l` | 43.141 | 41.519 | −3.60% | −5.80% |
+| `cvxqp3_l` | 89.126 | 88.802 | −0.33% | −1.80% |
+| `liswet1` | 3.523 | 2.711 | −22.63% | −6.03% |
+| `liswet7` | 3.507 | 2.707 | −22.74% | −6.04% |
+| `liswet8` | 7.468 | 6.622 | −11.63% | −4.63% |
+| `qship04l` | 3.441 | 3.555 | +3.40% | +1.58% |
+| `qshell` | 59.108 | 59.285 | +0.32% | +0.09% |
+
+All 260 calls passed the solver's residual checks at 1e-8. On
+`dfl001` the iteration count fell from 35 to 34 and the exported
+point changed. Every other case had identical iteration counts,
+residuals and point digests. Both builds still missed the archived
+cost on `cvxqp3_l`, `liswet8`, `qship04l` and `qshell`.
+
+Use the same automatic harnesses and limits as in the full comparison.
+Run each once per model per round with `--only` and `--points`. Take
+the first line of the output point file as elapsed seconds and compare
+the SHA-256 digest of the remaining lines.
