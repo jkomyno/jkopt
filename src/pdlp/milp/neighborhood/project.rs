@@ -3,6 +3,7 @@
 
 use super::{Csr, Problem};
 
+mod calendar;
 pub(super) mod small;
 
 struct Row {

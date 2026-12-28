@@ -1,0 +1,154 @@
+//! Price the cumulative resource. Floating point is only a way to
+//! propose prices. The bound is recomputed using integer arithmetic.
+
+use super::{Calendar, HORIZON, SCALE};
+
+pub(super) struct Prices {
+    pub lower: i32,
+    pub sum: [i32; HORIZON + 1],
+    // Reduced cost of this start and minimum over all later starts.
+    pub cost: Vec<(i32, i32)>,
+}
+
+impl Prices {
+    pub fn new(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<Self> {
+        let sum = propose(model, stop)?;
+        // For each job charge its minimum adjusted cost. Subtract the
+        // cost of the available capacity. Actual cost equals this bound
+        // plus the chosen reduced costs and the prices of idle capacity.
+        // At most 64 jobs with cost <= 65536 + 256 and load <= 64,
+        // and cumulative prices <= 1024 before scaling by 128.
+        let mut lower = -(model.capacity as i32) * sum[model.horizon];
+        let count = model.jobs.iter().map(|j| j.latest + 1 - j.release).sum();
+        let mut cost = vec![(0, 0); count];
+        for job in &model.jobs {
+            let entries = &mut cost[job.offset..=job.offset + job.latest - job.release];
+            let mut least = i32::MAX;
+            for (t, item) in (job.release..job.latest + 1).zip(entries.iter_mut()).rev() {
+                let charge = (sum[t + job.duration] - sum[t]) * job.load as i32;
+                let v = job.cost(t) * SCALE + charge;
+                least = least.min(v);
+                *item = (v, least);
+            }
+            lower += least;
+            for (value, suffix) in entries {
+                *value -= least;
+                *suffix -= least;
+            }
+        }
+        Some(Self { lower, sum, cost })
+    }
+}
+
+// Smooth each job's minimum by distributing unit mass across alternatives
+// with nearly equal cost. Find the threshold where the positive differences
+// sum to 'mass', discarding inactive alternatives at each iteration.
+fn threshold(costs: &[f64], mut cut: f64, mass: f64) -> f64 {
+    for _ in 0..costs.len() {
+        let mut total = mass;
+        let mut count = 0;
+        for &c in costs {
+            if c < cut {
+                total += c;
+                count += 1;
+            }
+        }
+        let next = total / f64::from(count.max(1));
+        if next >= cut - 1e-8 {
+            break;
+        }
+        cut = next;
+    }
+    cut
+}
+
+// Optimize cumulative prices rather than each slot independently.
+// A change of start touches only two endpoints in these coordinates.
+// Pool adjacent violators after each step to keep prices nondecreasing.
+fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 1]> {
+    let n = model.horizon;
+    let mut best = [0; HORIZON + 1];
+    let mut record = f64::NEG_INFINITY;
+    let mut previous = [0.; HORIZON + 1];
+    let mut y = previous;
+    let mut level = previous;
+    let mut begin = [0usize; HORIZON + 1];
+    let mut values = [0.; HORIZON];
+    let mut degree = [0usize; HORIZON + 1];
+    let mut width = 0;
+
+    for job in &model.jobs {
+        width = width.max(job.latest + 1 - job.release);
+        for t in job.release..=job.latest {
+            degree[t] += job.load * job.load;
+            degree[t + job.duration] += job.load * job.load;
+        }
+    }
+
+    let scale = 2. / *degree.iter().max()? as f64;
+    let mut mass = (2 * width).next_power_of_two() as f64;
+    for _ in 0..8 {
+        y.copy_from_slice(&previous);
+        for round in 1..=256 {
+            if round % 16 == 0 && stop() {
+                return None;
+            }
+            let mut gradient = [0.; HORIZON + 1];
+            gradient[n] = -(model.capacity as f64);
+            let mut value = y[n] * gradient[n];
+            for job in &model.jobs {
+                let load = job.load as f64;
+                let mut least = f64::INFINITY;
+                let slots = job.release..=job.latest;
+                for t in slots.clone() {
+                    let v = f64::from(job.cost(t)) + load * (y[t + job.duration] - y[t]);
+                    values[t] = v;
+                    least = least.min(v);
+                }
+                value += least;
+                let cut = threshold(&values[slots.clone()], least + mass, mass);
+
+                for t in slots {
+                    if values[t] < cut {
+                        let amount = (cut - values[t]) * load / mass;
+                        gradient[t + job.duration] += amount;
+                        gradient[t] -= amount;
+                    }
+                }
+            }
+
+            for t in 1..=n {
+                let mut j = t;
+                let mut v = y[t] + gradient[t] * (scale * mass);
+                while j > 1 && level[j - 1] > v {
+                    let left = begin[j - 1];
+                    v = ((t + 1 - j) as f64 * v + (j - left) as f64 * level[j - 1])
+                        / (t + 1 - left) as f64;
+                    j = left;
+                }
+                begin[t] = j;
+                level[t] = v;
+            }
+
+            let momentum = f64::from(round - 1) / f64::from(round + 2);
+            let mut t = n;
+            while t > 0 {
+                let v = level[t].clamp(0., 1024.);
+                let first = begin[t];
+                while t >= first {
+                    y[t] = v + momentum * (v - previous[t]);
+                    previous[t] = v;
+                    t -= 1;
+                }
+            }
+            if value > record {
+                record = value;
+                for t in 1..=n {
+                    best[t] = ((previous[t] * f64::from(SCALE)).round() as i32).max(best[t - 1]);
+                }
+            }
+        }
+        mass *= 0.45;
+    }
+    Some(best)
+}

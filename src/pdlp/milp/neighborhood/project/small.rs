@@ -66,15 +66,22 @@ pub(in crate::pdlp::milp) fn solve(
     // Disjoint components add their minimum costs, or share the
     // maximum of their minimum peaks. Early exit abandons the proof.
     for part in parts {
-        let cases = part
+        let count = part
             .iter()
-            .try_fold(1usize, |n, &k| n.checked_mul(groups[k].1.len()))?;
+            .fold(1usize, |n, &k| n.saturating_mul(groups[k].1.len()));
 
-        if cases > 16_384 || stop() {
+        if stop() {
             return None;
         }
-        budget = budget.checked_sub(cases)?;
         let mut best = f64::INFINITY;
+        let cases = if count > 16_384 {
+            (chosen, best) =
+                super::calendar::choose(&part, &groups, &columns, &rows, &prices, &stop)?;
+            0
+        } else {
+            budget = budget.checked_sub(count)?;
+            count
+        };
 
         'plans: for mut plan in 0..cases {
             if plan.is_multiple_of(256) && stop() {
