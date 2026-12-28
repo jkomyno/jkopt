@@ -315,3 +315,96 @@ objective and every exported coordinate. Each digest excludes the
 elapsed time on the first line. The [network checks](results/repair/qp/buffer-networks.tsv)
 at seed 370767 passed all 960 calls. The two builds agreed on every
 result field apart from elapsed time.
+
+## Prices at a limit
+
+The [earlier replay](#all-83-nondiagonal-qps) showed how an extra
+batch of split PDHG iterations could reduce primal error and leave
+worse prices. At `c52d0b3` double-precision CPU split PDHG can
+compare the current prices with those from the start of the last
+epoch. This happens only at a time or iteration limit when the dual
+residual has grown. Both candidates use the final primal vector.
+The solver accepts the earlier prices only if they lower the dual
+residual and increase neither the normwise dual error nor the gap.
+
+This costs at most one extra KKT evaluation, included in solve time.
+It uses existing buffers, keeps the limit status and leaves the last
+iterate available for the next solve. The comparison below uses
+`4dc4c76` (`before` or `finale`) and `c52d0b3` (`after` or
+`centerprices`), including [buffer reuse](#reusing-pdhg-buffers).
+
+### Holding iterations fixed
+
+In the [CLI replay](results/repair/qp/price-stops.tsv) of the
+previous 101 stopping points, 13 improved and 88 tied. All objectives,
+primal residuals, iteration counts and restart counts matched.
+The table shows median values of the largest independently checked
+primal residual, dual residual and gap. Each distinct iteration limit on a model
+counts once.
+
+| Model | Limits | Before | After |
+| --- | ---: | ---: | ---: |
+| `qscsd8` | 8 | 5.2445e-4 | 4.3927e-5 |
+| `qship12l` | 5 | 5.6748e-3 | 2.9005e-3 |
+
+### Half-second runs
+
+The [five paired rounds](results/repair/qp/price-full.tsv) on the
+same 83 nondiagonal QPs retained all 340 of 415 passes. Every common
+pass kept its iteration count, independently checked residuals and
+reference error. Ten passing calls per build still missed the
+archived cost by more than 1e-6. Median paired time including setup
+rose 0.10% overall and 0.24% on shared passes. The median time over
+the deadline among timeouts rose from 8.42 to 8.51 ms including setup
+and from 0.76 to 0.94 ms for the solve alone.
+
+The same 15 models timed out every round. The largest independently
+checked residual improved in 33 pairs, tied in 19 and rose in 23.
+All ten pairs on `qscsd8` and `qship12l` improved. Their medians
+fell by 90% and 55% respectively. Twenty of the 23 worse results
+came with fewer iterations and three with more.
+
+We replayed [every distinct iteration limit](results/repair/qp/price-stop-points.tsv)
+from both timed comparisons. Their 300 timeouts gave 192 pairs on
+15 models. All 192 pairs returned the same primal vector and objective.
+At equal work, the maximum residual fell at 15 limits on `qscsd8`,
+eight on `qship12l` and one on `qship12s`. The other 168 tied.
+None of the independent primal residuals, dual residuals or gaps
+rose. This includes all 23 cases where the later timed run had a
+larger residual.
+
+Use the [Maros iteration limit](maros.md)
+from `754a227` with both revisions. Pass `--only` and `--iteration-limit`
+from each row of the table and allow five seconds to reach the cap.
+We ran `verify_maros.check` on each export. The two digests cover
+the named primal and dual lines separately, including line endings
+and excluding elapsed time. The `previous_timeouts` and `current_timeouts`
+columns count observations per limit across both builds in each study.
+
+### Other checks
+
+The [91 LPs](results/repair/qp/price-netlib.tsv) and
+[138 QPs](results/repair/qp/price-maros.tsv) passed in all five
+automatic rounds at 1e-8. Both builds matched the
+[point digests](results/repair/qp/points.tsv) again, including all
+1,671,971 coordinates. The same 46 QPs missed the archived cost in
+each round. Median paired total time changed by −0.32% for LPs and
++0.01% for QPs. The [960 network runs](results/repair/qp/price-networks.tsv)
+passed with identical results apart from time. Ten rounds on six
+smaller QPs kept all 240 passes across both builds, with paired time
+up 0.21% at [1e-6](results/repair/qp/price-6.tsv) and 0.55% at
+[1e-8](results/repair/qp/price-8.tsv).
+
+### Rejected alternatives
+
+- [Saving the whole point](results/repair/qp/prior-points.tsv)
+  with the smallest solver residual made all five independent
+  residuals worse on `qship12l`. Here `inplace` denotes the buffer
+  change alone, `savebest` the whole-point rule alone and `inbest`
+  the two together against `finale`.
+- [Ranking points by normwise residual](results/repair/qp/prior-norms.tsv)
+  improved 44 timeout results, tied 12 and worsened 19. On `cvxqp3_l`
+  the median relative cost error rose from 1.07e-5 to 1.05e-3.
+- [Saving prices by dual error and gap](results/repair/qp/prior-prices.tsv)
+  improved 25 timeout results, tied 23 and worsened 27. Both full
+  comparisons here include the buffer change and kept all 340 passes.
