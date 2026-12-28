@@ -1,6 +1,8 @@
 //! Meet in the middle for binary packing with a weighted unused-capacity
 //! objective. Each equality has one nonnegative unit slack of its own.
 
+pub(super) mod balance;
+
 use super::{Incumbent, Problem, candidate};
 
 const ROWS: usize = 8;

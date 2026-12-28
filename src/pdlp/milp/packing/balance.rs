@@ -1,0 +1,216 @@
+//! Dense binary allocations with demand equalities and optional
+//! nonnegative unit slacks. Solve the exact balance first. If it is
+//! impossible, every feasible allocation costs at least the cheapest
+//! slack, since an integral load leaves an integral shortfall.
+//!
+//! The search follows Wassermann, *Solving the Market Split Problem
+//! with Lattice Enumeration*, https://arxiv.org/abs/2508.08702.
+//! Recheck the exclusion tests using integer customer prices.
+
+mod frame;
+mod search;
+
+use super::{Incumbent, Problem, candidate};
+use crate::Sense;
+use std::cmp::Reverse;
+
+const MAX: usize = 80;
+const ROWS: usize = 12;
+
+#[derive(PartialEq)]
+struct Demand {
+    a: [i32; MAX],
+    rhs: i32,
+    slack: Option<usize>,
+}
+
+struct Allocation {
+    rows: Vec<Demand>,
+    n: usize,
+    items: Vec<usize>,
+}
+
+fn integer(v: f64) -> Option<i32> {
+    (v.fract() == 0. && v.abs() <= 1_000_000.).then_some(v as i32)
+}
+
+fn fixed(p: &Problem, ids: &[usize]) -> Vec<bool> {
+    let bounds = p.row_bounds();
+    let vars = p.var_bounds();
+    let mut fixed: Vec<_> = vars
+        .lower()
+        .iter()
+        .zip(vars.upper())
+        .map(|(&l, &h)| l == 0. && h == 0.)
+        .collect();
+    for i in 0..p.num_rows() {
+        let ([j], [v]) = p.constraints().row(i) else {
+            continue;
+        };
+        let j = *j as usize;
+        let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+        if lo <= 0.
+            && hi >= 0.
+            && (*v < lo || *v > hi)
+            && vars.lower()[j] == 0.
+            && vars.upper()[j] == 1.
+            && ids.contains(&j)
+        {
+            fixed[j] = true;
+        }
+    }
+    fixed
+}
+
+impl Allocation {
+    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        if p.sense() != Sense::Minimize
+            || p.num_rows() > 3 * ROWS
+            || p.num_vars() > MAX + 3 * ROWS
+            || ids.len() < 2
+        {
+            return None;
+        }
+        let fixed = fixed(p, ids);
+        let vars = p.var_bounds();
+        let bounds = p.row_bounds();
+        let c = p.objective();
+        let mut items = Vec::with_capacity(ids.len());
+        let mut index = vec![None; p.num_vars()];
+        for &j in ids {
+            if !fixed[j] {
+                if c[j] != 0. || vars.lower()[j] != 0. || vars.upper()[j] != 1. {
+                    return None;
+                }
+                index[j] = Some(items.len());
+                items.push(j);
+            }
+        }
+        let n = items.len();
+        if !(2..=MAX).contains(&n) {
+            return None;
+        }
+        for j in 0..p.num_vars() {
+            if !fixed[j] && index[j].is_none() && (vars.lower()[j] != 0. || c[j] <= 0.) {
+                return None;
+            }
+        }
+        let mut demands: Vec<(Demand, u8)> = Vec::new();
+        for i in 0..p.num_rows() {
+            let (cols, vs) = p.constraints().row(i);
+            let mut a = [0; MAX];
+            let mut slack = None;
+            let mut sign = 1;
+            for (&j, &v) in cols.iter().zip(vs) {
+                let j = j as usize;
+                if fixed[j] {
+                    continue;
+                }
+                if let Some(k) = index[j] {
+                    a[k] = integer(v)?;
+                } else if v.abs() != 1. || slack.replace(j).is_some() {
+                    return None;
+                } else {
+                    sign = v as i32;
+                }
+            }
+            if slack.is_none() && a[..n].iter().all(|&x| x == 0) {
+                continue;
+            }
+            let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+            let (value, mut sides) = if lo == hi {
+                (lo, 3)
+            } else if hi.is_infinite() {
+                (lo, 1)
+            } else if lo.is_infinite() {
+                (hi, 2)
+            } else {
+                return None;
+            };
+            let rhs = integer(value)?;
+            // Represent opposing inequalities as the same signed row.
+            if slack.is_none() && (rhs < 0 || (rhs == 0 && *a.iter().find(|&&x| x != 0)? < 0)) {
+                sign = -1;
+            }
+            if sign < 0 {
+                for v in &mut a[..n] {
+                    *v = -*v;
+                }
+                sides = (sides >> 1) | ((sides & 1) << 1);
+            }
+            let row = Demand {
+                a,
+                rhs: sign * rhs,
+                slack,
+            };
+            if let Some((_, mask)) = demands.iter_mut().find(|(r, _)| *r == row) {
+                *mask |= sides;
+            } else {
+                demands.push((row, sides));
+            }
+        }
+        if demands.is_empty()
+            || demands.len() >= n
+            || demands.len() > ROWS
+            || demands.iter().any(|(_, s)| *s != 3)
+        {
+            return None;
+        }
+        let mut rows: Vec<_> = demands.into_iter().map(|(r, _)| r).collect();
+        if rows
+            .iter()
+            .enumerate()
+            .any(|(i, r)| r.slack.is_some() && rows[..i].iter().any(|s| s.slack == r.slack))
+        {
+            return None;
+        }
+        // Stable physical roles under file reordering. Start with
+        // customers serving the greatest aggregate demand.
+        rows.sort_unstable_by_key(|r| {
+            let mut sorted = r.a;
+            sorted[..n].sort_unstable();
+            Reverse((r.rhs, sorted))
+        });
+        let mut order = std::array::from_fn::<_, MAX, _>(|i| i);
+        order[..n].sort_unstable_by_key(|&j| {
+            let mut col = [0_i32; ROWS];
+            for (v, r) in col.iter_mut().zip(&rows) {
+                *v = r.a[j];
+            }
+            (Reverse(col.iter().sum::<i32>()), col)
+        });
+        for r in &mut rows {
+            r.a = order.map(|j| r.a[j]);
+        }
+        let items = order[..n].iter().map(|&j| items[j]).collect();
+        Some(Self { rows, n, items })
+    }
+}
+
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    if stop() {
+        return None;
+    }
+    let model = Allocation::read(p, ids)?;
+    let frame = frame::Frame::build(&model, &stop)?;
+    let cost = |r: &Demand| r.slack.map_or(f64::INFINITY, |j| p.objective()[j]);
+    let min = model.rows.iter().map(cost).fold(f64::INFINITY, f64::min);
+    let cheapest =
+        (0..model.rows.len()).filter(|&i| min.is_finite() && cost(&model.rows[i]) == min);
+    let (mask, short) = search::attempt(&model, &frame, cheapest, &stop)?;
+    let mut x = vec![0.; p.num_vars()];
+    for (i, &j) in model.items.iter().enumerate() {
+        x[j] = ((mask >> i) & 1) as f64;
+    }
+    if let Some(i) = short {
+        x[model.rows[i].slack?] = 1.;
+    }
+    candidate(p, x, ids, 0.)
+}
+
+#[cfg(test)]
+mod tests;

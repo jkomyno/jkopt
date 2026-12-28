@@ -1395,6 +1395,15 @@ fn search(
         }));
     }
 
+    if original_search
+        && indicators.is_none()
+        && let Some(point) =
+            packing::balance::solve(problem, integer_columns, || fraction_expired(2))
+    {
+        result.method = MilpMethod::BinaryPacking;
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     if let Some((method, point)) = packing::solve(problem, integer_columns, expired)
         .map(|point| (MilpMethod::BinaryPacking, point))
         .or_else(|| {
