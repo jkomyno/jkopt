@@ -719,7 +719,7 @@ impl Solver {
         if let Some(point) = super::conic::ellipsoids::solve(p, settings, start, &mut iterations)
             .or_else(|| super::conic::epigraph::solve(p, settings, start, &mut iterations))
             .or_else(|| super::conic::assignment::solve(p, settings, start, &mut iterations))
-            && let Some(result) = self.accept(&point, iterations, start)
+            && let Some(result) = self.accept_cone(&point, iterations, start)
         {
             self.center = point;
             return result;
@@ -742,13 +742,8 @@ impl Solver {
                     &mut partial,
                 )
             })
-            && let Some(mut result) = self.accept(&point, iterations, start)
+            && let Some(result) = self.accept_cone(&point, iterations, start)
         {
-            // Polishing and the final original-model check share the deadline.
-            if settings.expired(start) {
-                result.status = Status::TimeLimit;
-            }
-
             self.center = point;
             return result;
         }
@@ -761,6 +756,16 @@ impl Solver {
             partial,
         )
         .await
+    }
+
+    // Structural and direct cone trials share the deadline with
+    // verification in the original units. Keep a late point for reuse.
+    fn accept_cone(&self, point: &Point, iterations: u64, start: Instant) -> Option<Solution> {
+        let mut result = self.accept(point, iterations, start)?;
+        if self.settings.expired(start) {
+            result.status = Status::TimeLimit;
+        }
+        Some(result)
     }
 
     fn check_center(&self) -> kkt::Kkt {
@@ -1450,6 +1455,17 @@ mod tests {
         assert_eq!(result.residuals.primal, 0.);
         assert_eq!(result.residuals.dual, 0.);
         assert!((result.residuals.gap - 1. / 11.).abs() < 1e-14);
+
+        // A trial can finish before its deadline but run out of time
+        // in the original-model check. Keep its point without a timely pass.
+        let point = Point {
+            x: vec![1.],
+            y: vec![1., -1.],
+        };
+        let late = solver.accept_cone(&point, 3, Instant::now()).unwrap();
+        assert_eq!(late.status, Status::TimeLimit);
+        assert_eq!(late.x, [1.]);
+        assert_eq!(late.y, [-1., 1.]);
     }
 
     #[test]
