@@ -314,17 +314,35 @@ impl Brancher {
             let mut settings = budget.settings.clone();
             settings.iteration_limit = iters.min(48);
             let start = budget.start;
-            let probe =
-                |v: &Probe| evaluate(p, parent, *v, &settings, start, budget.objective_step);
+            // Siblings change only variable bounds. Restore the same
+            // parent basis in a private LP for each sequential batch.
+            let probe = |workspace: &mut Option<Simplex>, v: &Probe| {
+                evaluate(
+                    workspace,
+                    p,
+                    parent,
+                    *v,
+                    &settings,
+                    start,
+                    budget.objective_step,
+                )
+            };
+            let serial = || {
+                let mut workspace = None;
+                probes
+                    .iter()
+                    .map(|v| probe(&mut workspace, v))
+                    .collect::<Vec<_>>()
+            };
             #[cfg(feature = "threads")]
             let trials: Vec<_> = if let Some(pool) = &self.pool {
                 use rayon::prelude::*;
-                pool.install(|| probes.par_iter().map(probe).collect())
+                pool.install(|| probes.par_iter().map_init(|| None, probe).collect())
             } else {
-                probes.iter().map(probe).collect()
+                serial()
             };
             #[cfg(not(feature = "threads"))]
-            let trials: Vec<_> = probes.iter().map(probe).collect();
+            let trials = serial();
             self.remaining -= probes.len();
 
             for (v, answer) in probes.into_iter().zip(trials) {
@@ -387,6 +405,7 @@ impl Brancher {
 }
 
 fn evaluate(
+    workspace: &mut Option<Simplex>,
     p: &Problem,
     parent: &Simplex,
     v: Probe,
@@ -408,7 +427,10 @@ fn evaluate(
         hi[v.j] = v.value.floor();
     }
     child.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
-    let mut simplex = Simplex::new(&child).ok()?;
+    let simplex = match workspace {
+        Some(simplex) => simplex,
+        None => workspace.insert(Simplex::new(&child).ok()?),
+    };
     simplex.extend_basis(&child, parent);
 
     let mut settings = settings.clone();
@@ -639,6 +661,51 @@ mod tests {
             Bounds::new(vec![0.; 9], vec![upper; 9]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reusing_a_probe_lp_preserves_independent_child_answers() {
+        let p = triangles(2.);
+        let mut settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let lp = parent.solve(&p, &settings);
+        let mut workspace = None;
+        let initial = parent.basis();
+        let status = (initial.0.to_vec(), initial.1.to_vec());
+
+        for (limit, j, up) in [
+            (1, 2, true),
+            (48, 4, false),
+            (1, 8, false),
+            (48, 2, false),
+            (48, 0, true),
+        ] {
+            settings.iteration_limit = limit;
+            let probe = Probe {
+                j,
+                value: lp.x[j],
+                up,
+            };
+            let run = |scratch: &mut Option<Simplex>| {
+                evaluate(
+                    scratch,
+                    &p,
+                    &parent,
+                    probe,
+                    &settings,
+                    Instant::now(),
+                    Some(1.),
+                )
+                .unwrap()
+            };
+            let reused = run(&mut workspace);
+            let fresh = run(&mut None);
+            assert_eq!(reused.iterations, fresh.iterations);
+            assert_eq!(reused.objective, fresh.objective);
+            assert_eq!(reused.lower, fresh.lower);
+            assert_eq!(reused.primal, fresh.primal);
+        }
+        assert_eq!(parent.basis(), (status.0.as_slice(), status.1.as_slice()));
     }
 
     #[test]
