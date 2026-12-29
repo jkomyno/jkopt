@@ -197,3 +197,17 @@ fn skipped_releases_cannot_hide_a_missed_deadline() {
     let impossible = make(3, &[(0, 0, 6, 3, 0), (1, 2, 1, 2, 0)]);
     assert!(impossible.minimum(&|| false).is_none());
 }
+
+#[test]
+fn tight_start_prices_force_a_whole_batch_before_subset_search() {
+    // All available space belongs to the urgent jobs. Waiting even
+    // for the first completion makes any one of them too expensive.
+    let mut jobs = [(0, 12, 12, 1, 0); 16];
+    jobs[0].4 = 12;
+    let model = make(15, &jobs);
+    let search = model.search(&|| false, 2, Vec::new()).unwrap();
+    assert!(search.found);
+    assert_eq!(search.ceiling, 0);
+    assert_eq!(search.solution[0], 12);
+    assert!(search.solution[1..16].iter().all(|&t| t == 0));
+}
