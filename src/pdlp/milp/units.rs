@@ -1,41 +1,80 @@
-//! Recover common units before identifying integer structure. A
-//! positive power of two preserves the feasible set exactly if all
-//! coefficients and both bounds round-trip. No coefficients are
-//! rounded to nearby integers.
+//! Recover common units before identifying integer structure. Normalize
+//! rows only by exact divisors. No coefficient or bound is rounded to a
+//! nearby integer.
 
 use super::{
     Bounds, Instant, MilpError, MilpSolution, MilpStatus, Origin, Problem, Progress, Settings,
     candidate, search,
 };
 
-fn shift(values: &[f64]) -> i32 {
+// Decompose a nonzero normal magnitude as odd * 2^exponent. The
+// significand fits in 53 bits, including the implicit leading bit.
+fn parts(x: f64) -> (i64, i32) {
+    let bits = x.abs().to_bits();
+    let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
+    let shift = mantissa.trailing_zeros();
+    (
+        (mantissa >> shift) as i64,
+        (bits >> 52) as i32 - 1023 - 52 + shift as i32,
+    )
+}
+
+fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
+    let mut odd = 0;
     let mut common = i32::MAX;
-    let mut atom = i32::MAX;
+    let mut atom = (i64::MAX, i32::MAX);
 
     for &v in values {
-        let bits = v.abs().to_bits();
-        let exp = (bits >> 52) as i32 - 1023;
-
-        if exp == -1023 {
-            return 0;
+        if v == 0. {
+            continue;
         }
-
-        let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
-        let unit = exp - 52 + mantissa.trailing_zeros() as i32;
+        if !v.is_normal() {
+            return 1.;
+        }
+        let (part, unit) = parts(v);
+        if odd != 1 {
+            odd = super::integral::gcd(odd, part);
+        }
         common = common.min(unit);
+        atom = atom.min((part, unit));
+    }
+    if odd == 0 {
+        return 1.;
+    }
+    // Including both finite endpoints in the gcd makes division exact
+    // even when a rounded quotient would multiply back to the input.
+    for side in [lo, hi] {
+        if side != 0. && side.is_finite() {
+            if !side.is_normal() {
+                return 1.;
+            }
+            if odd != 1 {
+                odd = super::integral::gcd(odd, parts(side).0);
+            }
+        }
+    }
 
-        if unit == exp {
-            atom = atom.min(exp);
-        }
+    // Avoid amplifying fine-grained decimal data. If a primitive
+    // coefficient occurs in the row, prefer it as a fallback unit.
+    let exponent = if (-10..=10).contains(&common) {
+        common
+    } else if atom.0 == odd && (-10..=10).contains(&atom.1) {
+        atom.1
+    } else {
+        return 1.;
+    };
+    let divisor = odd as f64 * 2f64.powi(exponent);
+    if divisor == 1.
+        || values
+            .iter()
+            .copied()
+            .chain([lo, hi])
+            .all(|v| v == 0. || !v.is_finite() || (v / divisor).is_normal())
+    {
+        divisor
+    } else {
+        1.
     }
-    // With non-dyadic input data a common integral scale can be
-    // enormous. Prefer a single unit coefficient in that case.
-    for scale in [common, atom] {
-        if (-10..=10).contains(&scale) {
-            return -scale;
-        }
-    }
-    0
 }
 
 // Prefer nonnegative loads, then upper inequalities. For a homogeneous
@@ -62,27 +101,16 @@ fn flip(a: &[f64], lo: f64, hi: f64) -> bool {
     positives > negatives || (positives == negatives && a[0] < 0.)
 }
 
-fn scale(a: &[f64], lo: f64, hi: f64) -> f64 {
-    let factor = 2f64.powi(shift(a));
-    let safe = factor == 1.
-        || a.iter()
-            .copied()
-            .chain([lo, hi])
-            .all(|v| v * factor / factor == v);
-
-    if safe { factor } else { 1. }
-}
-
 struct Row {
     index: usize,
-    factor: f64,
+    divisor: f64,
     lo: f64,
     hi: f64,
 }
 
 impl Row {
     fn reverse(&mut self) {
-        self.factor = -self.factor;
+        self.divisor = -self.divisor;
         (self.lo, self.hi) = (-self.hi, -self.lo);
     }
 }
@@ -98,12 +126,12 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         }
         let values = a.row(i).1;
         let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
-        let factor = scale(values, lo, hi);
+        let divisor = divisor(values, lo, hi);
         let mut row = Row {
             index: i,
-            factor,
-            lo: lo * factor,
-            hi: hi * factor,
+            divisor,
+            lo: lo / divisor,
+            hi: hi / divisor,
         };
 
         // Choose a common orientation independent of which endpoint is
@@ -121,8 +149,8 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         let (y, c) = a.row(right.index);
         x.cmp(y).then_with(|| {
             b.iter()
-                .map(|x| x * left.factor)
-                .partial_cmp(c.iter().map(|y| y * right.factor))
+                .map(|x| x / left.divisor)
+                .partial_cmp(c.iter().map(|y| y / right.divisor))
                 .unwrap()
         })
     };
@@ -146,13 +174,13 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         let values = a.row(row.index).1;
         nnz += values.len();
         // Now choose the orientation used by structure recognition.
-        if row.factor < 0. {
+        if row.divisor < 0. {
             row.reverse();
         }
         if flip(values, row.lo, row.hi) {
             row.reverse();
         }
-        changed |= row.factor != 1.;
+        changed |= row.divisor != 1.;
     }
 
     if !changed || stop() {
@@ -179,7 +207,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
 
         let (indices, input) = a.row(row.index);
         cols.extend_from_slice(indices);
-        values.extend(input.iter().map(|v| v * row.factor));
+        values.extend(input.iter().map(|v| v / row.divisor));
         ptr.push(cols.len() as u32);
     }
     let a = crate::Csr::from_raw_parts(rows.len(), a.ncols(), ptr, cols, values).ok()?;
@@ -315,7 +343,12 @@ mod tests {
 
     #[test]
     fn separate_inequalities_recover_an_equality_in_both_orientations() {
-        for factors in [[-0.5, 4., -2.], [8., 0.25, 1.]] {
+        for factors in [
+            [-0.5, 4., -2.],
+            [8., 0.25, 1.],
+            [-1.5, 8., -14.],
+            [-2.5, -4., 7.],
+        ] {
             let matrix = Csr::from_triplets(
                 3,
                 2,
@@ -349,6 +382,38 @@ mod tests {
             p.set_row_bounds(intervals(3.0_f64.next_down())).unwrap();
             assert!(restore(&p, || false).is_none());
         }
+    }
+
+    #[test]
+    fn divisors_require_an_exact_common_odd_part() {
+        assert_eq!(divisor(&[-2.25, 5.25], 3., f64::INFINITY), 0.75);
+        assert_eq!(divisor(&[9., -21.], 3., 11.), 1.);
+        assert_eq!(divisor(&[9., -21.], 3., 12.), 3.);
+        assert_eq!(divisor(&[3., 6.], 1., f64::INFINITY), 1.);
+        assert_eq!(divisor(&[3., 6.], 0., 6.0_f64.next_up()), 1.);
+        assert_eq!(divisor(&[3., 6.0_f64.next_up()], 0., 6.), 1.);
+        assert_eq!(divisor(&[3., 6.], 0., f64::from_bits(3)), 1.);
+    }
+
+    #[test]
+    fn normalized_dyadics_reconstruct_the_integer_significands() {
+        for odd in (1..=63).step_by(2) {
+            for exponent in -10..=10 {
+                let f = f64::from(odd) * 2.0_f64.powi(exponent);
+                let coefficients = [-13. * f, 0., 49. * f];
+                let lo = -5. * f;
+                let hi = 7. * f;
+                let d = divisor(&coefficients, lo, hi);
+                assert_eq!(d, f);
+                let (m, k) = parts(d);
+                for x in [-13. * f, 49. * f, lo, hi] {
+                    let (q, e) = parts(x / d);
+                    assert_eq!((m * q, k + e), parts(x));
+                }
+            }
+        }
+        // This exactly divisible endpoint would become subnormal.
+        assert_eq!(divisor(&[28., 140.], f64::MIN_POSITIVE * 7., 280.), 1.);
     }
 
     #[test]
