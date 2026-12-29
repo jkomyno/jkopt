@@ -9,6 +9,32 @@ mod profile;
 
 use profile::{Pair, Profile};
 
+// Only integer columns with exactly two occurrences can serve as
+// order switches here. Record their rows in the existing matrix scan.
+#[derive(Clone, Copy)]
+enum Column {
+    Continuous,
+    Empty,
+    One(u16),
+    Two(u16, u16),
+    Shared,
+}
+
+impl Column {
+    fn record(&mut self, row: u16) {
+        *self = match *self {
+            Self::Continuous => return,
+            Self::Empty => Self::One(row),
+            Self::One(i) => Self::Two(i, row),
+            _ => Self::Shared,
+        };
+    }
+
+    fn integer(self) -> bool {
+        !matches!(self, Self::Continuous)
+    }
+}
+
 struct Batch {
     start: usize,
     active: usize,
@@ -41,7 +67,7 @@ fn precedes(p: &Problem, i: usize, order: usize, a: &Batch, b: &Batch, one: bool
 fn capacity(
     machine: &[usize],
     batches: &[Batch],
-    gap: &[Vec<f64>],
+    gap: &[f64],
     required: &[bool],
     quota: &[f64],
     jobs: [Option<usize>; 2],
@@ -62,7 +88,7 @@ fn capacity(
         }
         for &j in machine {
             if i != j {
-                let separation = gap[i][j];
+                let separation = gap[i * batches.len() + j];
 
                 if !separation.is_finite() {
                     return None;
@@ -103,7 +129,7 @@ fn capacity(
         .all(|(j, cap)| j.is_none_or(|i| quota[batches[i].units] >= cap as f64));
 
     let cheap = match jobs {
-        [Some(i), Some(j)] => gap[i][j].min(gap[j][i]) == setup,
+        [Some(i), Some(j)] => gap[i * batches.len() + j].min(gap[j * batches.len() + i]) == setup,
         _ => true,
     };
 
@@ -123,7 +149,7 @@ fn capacity(
         let change = machine
             .iter()
             .filter(|&&j| i != j)
-            .map(|&j| gap[i][j])
+            .map(|&j| gap[i * batches.len() + j])
             .reduce(f64::min)
             .unwrap_or(0.);
         curve.add(i, job, quota[job.units], change);
@@ -149,14 +175,13 @@ struct Plan {
     profiles: Option<Pair>,
 }
 
-// Put each class on one fast batch per machine. Prefer a large
-// quota when several products have the same processing time.
-// This is only a primal proposal. The bound relaxes all quotas.
+// The relaxation drops shared quotas and uses optimistic setups.
+// Check every original row before returning a schedule.
 fn lift(
     p: &Problem,
     ids: &[usize],
     batches: &[Batch],
-    gap: &[Vec<f64>],
+    gap: &[f64],
     orders: &[(usize, usize, usize)],
     plans: &[Plan],
     mut filled: usize,
@@ -182,7 +207,7 @@ fn lift(
                 }
             }
             if let &[(i, _), (j, _)] = runs.as_slice()
-                && gap[j][i] < gap[i][j]
+                && gap[j * batches.len() + i] < gap[i * batches.len() + j]
             {
                 runs.swap(0, 1);
             }
@@ -195,7 +220,7 @@ fn lift(
             let job = &batches[i];
 
             if let Some(before) = last {
-                time += gap[before][i];
+                time += gap[before * batches.len() + i];
             }
             x[job.start] = time;
             x[job.active] = 1.;
@@ -226,34 +251,40 @@ pub(in crate::pdlp::milp) fn evaluate(
 
     let vars = p.var_bounds();
 
-    let mut integer = vec![false; p.num_vars()];
-
-    for &j in ids {
-        integer[j] = true;
-    }
-
-    let switch = |j: usize| integer[j] && vars.lower()[j] == 0. && vars.upper()[j] == 1.;
-    let mut products = Vec::new();
-
-    for (j, &c) in p.objective().iter().enumerate() {
-        if c != 0. {
-            if c * p.sense().sign() != -1. || !integer[j] || vars.lower()[j] != 0. {
-                return None;
-            }
-            products.push(j);
+    let products = || {
+        p.objective()
+            .iter()
+            .enumerate()
+            .filter_map(|(j, &c)| (c != 0.).then_some(j))
+    };
+    let mut n = 0;
+    for j in products() {
+        n += 1;
+        if p.objective()[j] * p.sense().sign() != -1. || vars.lower()[j] != 0. || n > 64 {
+            return None;
         }
     }
-    if !(2..=64).contains(&products.len()) {
+    if n < 2 {
         return None;
     }
-
+    let mut columns = vec![Column::Continuous; p.num_vars()];
+    for &j in ids {
+        columns[j] = Column::Empty;
+    }
+    if products().any(|j| !columns[j].integer()) {
+        return None;
+    }
+    let binary = |j: usize| vars.lower()[j] == 0. && vars.upper()[j] == 1.;
     let matrix = p.constraints();
-    let mut batches = Vec::new();
+    let mut batches = Vec::with_capacity(n);
     let mut demand = None;
     let mut quota = vars.upper().to_vec();
 
     for i in 0..p.num_rows() {
         let (cols, values) = matrix.row(i);
+        for &j in cols {
+            columns[j as usize].record(i as u16);
+        }
         let lower = p.row_bounds().lower()[i];
         let entries = || cols.iter().zip(values).map(|(&j, &v)| (j as usize, v));
 
@@ -277,9 +308,10 @@ pub(in crate::pdlp::milp) fn evaluate(
 
         // start + duration * quantity <= deadline * active
         if let Some((units, time)) = entries().find(|&(j, v)| p.objective()[j] != 0. && v > 0.)
-            && let Some((active, neg)) = entries().find(|&(j, v)| switch(j) && v < 0.)
+            && let Some((active, neg)) =
+                entries().find(|&(j, v)| columns[j].integer() && binary(j) && v < 0.)
             && let Some((start, _)) =
-                entries().find(|&(j, v)| !integer[j] && vars.lower()[j] >= 0. && v == 1.)
+                entries().find(|&(j, v)| !columns[j].integer() && vars.lower()[j] >= 0. && v == 1.)
         {
             batches.push(Batch {
                 start,
@@ -292,10 +324,9 @@ pub(in crate::pdlp::milp) fn evaluate(
     }
 
     let (cols, need) = demand?;
-    let n = products.len();
     batches.sort_unstable_by_key(|b| b.units);
 
-    if batches.iter().map(|b| b.units).ne(products) {
+    if batches.iter().map(|b| b.units).ne(products()) {
         return None;
     }
 
@@ -305,18 +336,21 @@ pub(in crate::pdlp::milp) fn evaluate(
         required[j as usize] = true;
     }
 
-    let transpose = matrix.transpose();
-
-    let mut gap = vec![vec![f64::INFINITY; n]; n];
-    let mut orders = Vec::new();
+    let mut gap = vec![f64::INFINITY; n * n];
+    let pairs = ids
+        .iter()
+        .filter(|&&j| binary(j) && matches!(columns[j], Column::Two(..)))
+        .count();
+    let mut orders = Vec::with_capacity(pairs);
 
     for &order in ids {
-        let (rows, _) = transpose.row(order);
-
-        if !switch(order) || rows.len() != 2 {
+        let Column::Two(a, b) = columns[order] else {
+            continue;
+        };
+        if !binary(order) {
             continue;
         }
-        let [r, s] = [rows[0] as usize, rows[1] as usize];
+        let (r, s) = (usize::from(a), usize::from(b));
         let (zero, one) = if p.row_bounds().lower()[r] >= 0. {
             (r, s)
         } else {
@@ -333,15 +367,18 @@ pub(in crate::pdlp::milp) fn evaluate(
             && let Some(left) = precedes(p, zero, order, &batches[i], &batches[j], false)
             && let Some(right) = precedes(p, one, order, &batches[j], &batches[i], true)
         {
-            gap[i][j] = left;
-            gap[j][i] = right;
+            gap[i * batches.len() + j] = left;
+            gap[j * batches.len() + i] = right;
             orders.push((order, i, j));
         }
     }
 
     // A partition into cliques suffices. Ignoring any cross-machine
     // restrictions gives an upper bound on the number of units.
-    let mut used = vec![false; n];
+    drop(columns);
+    let mut machine = Vec::with_capacity(n);
+    let mut used = [false; 64];
+    let mut next = vec![None; need + 1];
 
     let mut plans = Vec::new();
 
@@ -357,9 +394,10 @@ pub(in crate::pdlp::milp) fn evaluate(
             return None;
         }
 
-        let machine: Vec<_> = (i..n)
-            .filter(|&j| !used[j] && (j == i || gap[i][j].is_finite()))
-            .collect();
+        machine.clear();
+        machine.extend(
+            (i..n).filter(|&j| !used[j] && (j == i || gap[i * batches.len() + j].is_finite())),
+        );
 
         for &j in &machine {
             used[j] = true;
@@ -380,7 +418,7 @@ pub(in crate::pdlp::milp) fn evaluate(
 
         let mut trace = vec![Step::default(); need + 1];
 
-        let mut next = vec![None; need + 1];
+        next.fill(None);
 
         let (totals, profiles) = capacity(&machine, &batches, &gap, &required, &quota, jobs)?;
 
@@ -406,7 +444,7 @@ pub(in crate::pdlp::milp) fn evaluate(
             trace,
             profiles,
         });
-        best = next;
+        std::mem::swap(&mut best, &mut next);
     }
 
     let bound = -(best[need]? as f64);
