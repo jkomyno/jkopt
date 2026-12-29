@@ -26,7 +26,29 @@ def scaled(value, factor):
     return str(y)
 
 
-def vary(source, target, seed, *, duplicate, split=False):
+def dyadic_only(lines):
+    """Exclude rows where odd multipliers can change the binary64 ratios."""
+    section = ""
+    excluded = set()
+    for line in lines:
+        words = line.split()
+        if not words or line.startswith("*"):
+            continue
+        if not line[0].isspace():
+            section = words[0].upper()
+        elif section in ("COLUMNS", "RHS") and words[1].upper() != "'MARKER'":
+            for name, value in zip(words[1::2], words[2::2], strict=True):
+                if name in excluded:
+                    continue
+                x = Fraction(value.lower().replace("d", "e"))
+                # The largest odd multiplier needs the most bits. Check the
+                # endpoints as well to guard overflow and underflow.
+                if any(y != float(y) for y in (x, 7 * x / 4, 56 * x)):
+                    excluded.add(name)
+    return excluded
+
+
+def vary(source, target, seed, *, duplicate, split=False, odd=False):
     """Change row units and signs, optionally adding copies or splitting equalities."""
     rng = Random(seed)
     images = {}
@@ -34,7 +56,16 @@ def vary(source, target, seed, *, duplicate, split=False):
     lines = []
     section = ""
     used = set()
-    for line in source.read_text().splitlines():
+    text = source.read_text().splitlines()
+    excluded = dyadic_only(text) if odd else set()
+
+    def multiplier(name):
+        factor = rng.choice(factors)
+        if odd and name not in excluded:
+            factor *= rng.choice((3, 5, 7))
+        return factor
+
+    for line in text:
         words = line.split()
         if not words or line.startswith("*"):
             lines.append(line)
@@ -50,11 +81,11 @@ def vary(source, target, seed, *, duplicate, split=False):
             used.add(name)
             if kind != "N":
                 side = "L" if split and kind == "E" else kind
-                outputs = [(name, rng.choice(factors), side)]
+                outputs = [(name, multiplier(name), side)]
                 if split and kind == "E":
-                    outputs.append((f"lower_{name}", rng.choice(factors), "G"))
+                    outputs.append((f"lower_{name}", multiplier(name), "G"))
                 if duplicate and rng.randrange(3) == 0:
-                    outputs.append((f"copy_{name}", rng.choice(factors), side))
+                    outputs.append((f"copy_{name}", multiplier(name), side))
                 for dest, _, _ in outputs[1:]:
                     if dest in used:
                         raise ValueError(f"row name collision for {dest}")

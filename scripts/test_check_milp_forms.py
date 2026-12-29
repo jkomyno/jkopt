@@ -6,6 +6,7 @@
 
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,6 +64,25 @@ class FormsTest(unittest.TestCase):
                 )
                 self.changed.write_text(stripped + "\n")
                 self.assertNotEqual(signature(self.model), signature(self.changed))
+
+    def test_odd_factors_preserve_decimal_and_binary64_rows(self):
+        # The decimal 0.1 is not exact in binary64. Its entire row
+        # can still be multiplied by signed powers of two.
+        self.model.write_text(MODEL.replace("floor 1", "floor 0.1"))
+        for seed in range(10):
+            form(self.model, self.changed, "odd", seed)
+            for name, coefficient in (("cap", 2), ("floor", Fraction(1, 10))):
+                (value,) = [
+                    fields[2]
+                    for line in self.changed.read_text().splitlines()
+                    if (fields := line.split())[:2] == ["x", name]
+                ]
+                numerator = abs((Fraction(value) / coefficient).numerator)
+                odd = numerator // (numerator & -numerator)
+                if name == "cap":
+                    self.assertIn(odd, (3, 5, 7))
+                else:
+                    self.assertEqual(odd, 1)
 
     def test_split_names_cannot_replace_input_rows(self):
         self.model.write_text(MODEL.replace("floor", "lower_fix"))
