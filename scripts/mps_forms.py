@@ -26,8 +26,8 @@ def scaled(value, factor):
     return str(y)
 
 
-def vary(source, target, seed, *, duplicate):
-    """Independently change row signs and binary units, optionally inserting copies."""
+def vary(source, target, seed, *, duplicate, split=False):
+    """Change row units and signs, optionally adding copies or splitting equalities."""
     rng = Random(seed)
     images = {}
     factors = (-8, -4, -2, -1, -0.5, -0.25, 0.25, 0.5, 1, 2, 4, 8)
@@ -49,21 +49,26 @@ def vary(source, target, seed, *, duplicate):
                 raise ValueError(f"row name collision for {name}")
             used.add(name)
             if kind != "N":
-                outputs = [(name, rng.choice(factors))]
+                side = "L" if split and kind == "E" else kind
+                outputs = [(name, rng.choice(factors), side)]
+                if split and kind == "E":
+                    outputs.append((f"lower_{name}", rng.choice(factors), "G"))
                 if duplicate and rng.randrange(3) == 0:
-                    copy = f"copy_{name}"
-                    if copy in used:
-                        raise ValueError(f"row name collision for {copy}")
-                    used.add(copy)
-                    outputs.append((copy, rng.choice(factors)))
+                    outputs.append((f"copy_{name}", rng.choice(factors), side))
+                for dest, _, _ in outputs[1:]:
+                    if dest in used:
+                        raise ValueError(f"row name collision for {dest}")
+                    used.add(dest)
                 images[name] = outputs
-                for dest, factor in outputs:
-                    side = kind if factor > 0 else {"G": "L", "L": "G", "E": "E"}[kind]
+                for dest, factor, which in outputs:
+                    side = (
+                        which if factor > 0 else {"G": "L", "L": "G", "E": "E"}[which]
+                    )
                     lines.append(f" {side} {dest}")
                 continue
         elif section in ("COLUMNS", "RHS") and words[1].upper() != "'MARKER'":
             for name, value in zip(words[1::2], words[2::2], strict=True):
-                for dest, factor in images.get(name, [(name, 1)]):
+                for dest, factor, _ in images.get(name, [(name, 1, "N")]):
                     lines.append(f"    {words[0]} {dest} {scaled(value, factor)}")
             continue
         lines.append(line)
@@ -73,7 +78,7 @@ def vary(source, target, seed, *, duplicate):
 
 
 def signature(path):
-    """Independently compare domains, objective and the set of rational row intervals."""
+    """Independently compare domains, objective and exact rational inequalities."""
     import highspy
 
     solver = highspy.Highs()
@@ -111,5 +116,10 @@ def signature(path):
             Fraction(side) / divisor if math.isfinite(side) else side * float(divisor)
             for side in (lo, hi)
         )
-        rows.add((tuple((name, Fraction(x) / divisor) for name, x in terms), sides))
+        key = tuple((name, Fraction(x) / divisor) for name, x in terms)
+        # Match every finite side individually. An equality represents
+        # both directions, including when its value is exactly zero.
+        for bound, value in zip(("lower", "upper"), sides, strict=True):
+            if isinstance(value, Fraction):
+                rows.add((key, bound, value))
     return p.sense_, p.offset_, columns, rows

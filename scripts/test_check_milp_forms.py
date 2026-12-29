@@ -50,6 +50,25 @@ class FormsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             scaled("5e-324", 0.25)
 
+    def test_split_equalities_need_both_sides_even_after_reordering(self):
+        for rhs in ("0", "7", "-1.25"):
+            self.model.write_text(MODEL.replace("rhs fix 0", f"rhs fix {rhs}"))
+            for seed in range(10):
+                form(self.model, self.changed, "split", seed)
+                text = self.changed.read_text()
+                self.assertNotIn(" E fix", text)
+                self.assertIn("lower_fix", text)
+                stripped = "\n".join(
+                    line for line in text.splitlines() if "lower_fix" not in line
+                )
+                self.changed.write_text(stripped + "\n")
+                self.assertNotEqual(signature(self.model), signature(self.changed))
+
+    def test_split_names_cannot_replace_input_rows(self):
+        self.model.write_text(MODEL.replace("floor", "lower_fix"))
+        with self.assertRaises(ValueError):
+            form(self.model, self.changed, "split", 7)
+
     def test_changes_to_rhs_objective_or_domains_are_detected(self):
         def damage(source, target, seed, *, duplicate):
             target.write_text(source.read_text().replace("cap 5", "cap 6"))

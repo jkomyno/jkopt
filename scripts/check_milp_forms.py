@@ -124,6 +124,8 @@ def form(original, target, style, order):
             return original
         reorder_rows(original, target, order)
         reorder_columns(target, target, order)
+    elif style == "split":
+        vary(original, target, int(order), duplicate=True, split=True)
     else:
         vary(original, target, int(order), duplicate=style == "redundant")
     if signature(original) != signature(target):
@@ -138,7 +140,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--panel", choices=("sample", "compact"), default="sample")
     parser.add_argument(
-        "--form", choices=("ordered", "signed", "redundant"), default="ordered"
+        "--form", choices=("ordered", "signed", "redundant", "split"), default="ordered"
     )
     parser.add_argument("--orders", nargs="+")
     parser.add_argument("--nodes", type=int, default=1_000_000_000)
