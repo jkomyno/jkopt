@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import check_chain_schedule
 import check_flow
 import compare_logic
 import compare_miplib
@@ -162,6 +163,21 @@ class AuditTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
+    def test_chain_checker_matches_the_model_and_archive_in_a_multirow_overlay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "panel.tsv"
+            overlay = path.parent / "exact" / path.name
+            overlay.parent.mkdir()
+            digest = hashlib.sha256(b"chain").hexdigest()
+            header = "name\tstatus\tobjective\tsha256\tdevelopment\n"
+            first = "other\topt\t7\tabc\t0\n"
+            chain = f"supportcase26\topt\t5\t{digest}\t0\n"
+            path.write_text(header + chain + first)
+            overlay.write_text(header + first + chain.replace("\t5\t", "\t6\t"))
+            self.assertEqual(check_chain_schedule.reference_for(b"chain", path), 6)
+            with self.assertRaises(ValueError):
+                check_chain_schedule.reference_for(b"another archive", path)
+
     def test_exact_references_are_optional_and_archive_specific(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "panel.tsv"

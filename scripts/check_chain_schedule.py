@@ -10,6 +10,8 @@ from fractions import Fraction
 from pathlib import Path
 from zipfile import ZipFile
 
+from report_miplib import MANIFEST, reference_rows
+
 MODEL = (
     Path(__file__).resolve().parents[1]
     / ".cache/benchmarks/miplib/supportcase26.mps.gz"
@@ -159,11 +161,22 @@ def replay(archive, model, optimum):
     print("reconstructed", Decimal(optimum.numerator) / optimum.denominator)
 
 
+def reference_for(archive, manifest=MANIFEST):
+    """Match the checked schedule to the corresponding compressed MPS."""
+    digest = hashlib.sha256(archive).hexdigest()
+    for row in reference_rows(manifest, exact=True):
+        if row["name"] == "supportcase26" and row["sha256"] == digest:
+            return Fraction(row["objective"])
+    raise ValueError("no matching supportcase26 reference")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--solutions", type=Path, help="replay MIPLIB solutions.zip")
     args = parser.parse_args()
-    data = gzip.decompress(MODEL.read_bytes())
+    archive = MODEL.read_bytes()
+    reference = reference_for(archive)
+    data = gzip.decompress(archive)
     if hashlib.sha256(data).hexdigest() != SHA256:
         raise ValueError("unexpected supportcase26 input")
     for mode, parse in [
@@ -173,9 +186,7 @@ if __name__ == "__main__":
         model = read_model(data.decode(), parse)
         optimum = solve(model)
         print(mode, optimum, float(optimum))
-        manifest = Path(__file__).resolve().parents[1] / "benchmarks/exact/miplib.tsv"
-        reference = manifest.read_text().splitlines()[1].split("\t")[2]
-        if abs(optimum - Fraction(reference)) > Fraction(1, 10**12):
+        if abs(optimum - reference) > Fraction(1, 10**12):
             raise ValueError("exact objective differs from the independent reference")
         if mode == "decimal" and args.solutions:
             replay(args.solutions, model, optimum)
