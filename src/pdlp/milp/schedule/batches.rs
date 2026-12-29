@@ -4,6 +4,7 @@
 //! relaxed quantities and validate a full schedule in the original rows.
 
 use super::{Incumbent, Problem, candidate};
+use crate::pdlp::rounding::quotient;
 
 mod profile;
 
@@ -43,23 +44,39 @@ struct Batch {
     deadline: f64,
 }
 
+// Normalize the active side of a precedence row. The same order
+// switch can appear in either orientation after rescaling.
+fn minimum(p: &Problem, row: usize) -> (f64, f64) {
+    let lower = p.row_bounds().lower()[row];
+    if lower.is_finite() {
+        (lower, 1.)
+    } else {
+        (-p.row_bounds().upper()[row], -1.)
+    }
+}
+
 fn coefficient(p: &Problem, row: usize, j: usize) -> Option<f64> {
     let (cols, values) = p.constraints().row(row);
-    cols.binary_search(&(j as u32)).ok().map(|k| values[k])
+    cols.binary_search(&(j as u32))
+        .ok()
+        .map(|k| minimum(p, row).1 * values[k])
 }
 
 // A binary order column must imply one separation at zero and the
 // opposite at one. Only the active side of each implication is needed.
 fn precedes(p: &Problem, i: usize, order: usize, a: &Batch, b: &Batch, one: bool) -> Option<f64> {
     let value = |j| coefficient(p, i, j);
-    let setup = -value(a.active)?;
+    let scale = value(b.start)?;
+    if scale <= 0. || value(a.start)? != -scale {
+        return None;
+    }
+    // A lower bound on both occupied time and changeover suffices.
+    let setup = quotient(-value(a.active)?, scale).0;
     let rhs = if one { value(order)? } else { 0. };
 
     (p.constraints().row(i).0.len() == 5
-        && p.row_bounds().lower()[i] >= rhs
-        && value(a.start)? == -1.
-        && value(b.start)? == 1.
-        && value(a.units)? == -a.time
+        && minimum(p, i).0 >= rhs
+        && quotient(-value(a.units)?, scale).0 >= a.time
         && setup >= 0.)
         .then_some(setup)
 }
@@ -351,7 +368,7 @@ pub(in crate::pdlp::milp) fn evaluate(
             continue;
         }
         let (r, s) = (usize::from(a), usize::from(b));
-        let (zero, one) = if p.row_bounds().lower()[r] >= 0. {
+        let (zero, one) = if minimum(p, r).0 >= 0. {
             (r, s)
         } else {
             (s, r)
@@ -360,7 +377,7 @@ pub(in crate::pdlp::milp) fn evaluate(
         let find = |v| {
             batches
                 .iter()
-                .position(|b| coefficient(p, zero, b.start) == Some(v))
+                .position(|b| coefficient(p, zero, b.start).is_some_and(|x| x.signum() == v))
         };
 
         if let (Some(i), Some(j)) = (find(-1.), find(1.))
@@ -511,6 +528,40 @@ mod tests {
         let (bound, point) = evaluate(&p, &ids, || false).unwrap();
         assert_eq!(bound, -6.);
         assert!(point.is_none());
+    }
+
+    #[test]
+    fn either_precedence_row_can_use_an_upper_bound() {
+        let ids = [0, 1, 2, 3, 4];
+        for reverse in [-50., -49.] {
+            let p = model(10., 2., 1., reverse);
+            for mask in 0..4 {
+                let mut a = p.constraints().clone();
+                let mut lo = p.row_bounds().lower().to_vec();
+                let mut hi = p.row_bounds().upper().to_vec();
+                for i in [2, 3] {
+                    let scale = if i == 2 { 4. } else { 0.75 };
+                    let flipped = mask & (1 << (i - 2)) != 0;
+                    for v in a.row_mut(i).1 {
+                        *v *= if flipped { -scale } else { scale };
+                    }
+                    lo[i] *= scale;
+                    hi[i] *= scale;
+                    if flipped {
+                        (lo[i], hi[i]) = (-hi[i], -lo[i]);
+                    }
+                }
+                let q = p.with_linear_rows(a, Bounds::new(lo, hi).unwrap()).unwrap();
+                let (bound, point) = evaluate(&q, &ids, || false).unwrap();
+                if reverse == -50. {
+                    assert_eq!(bound, -3.);
+                    assert_eq!(point.unwrap().objective, 3.);
+                } else {
+                    assert_eq!(bound, -8.);
+                    assert!(point.is_none());
+                }
+            }
+        }
     }
 
     #[test]
