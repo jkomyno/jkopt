@@ -94,7 +94,7 @@ impl Pool {
 
         let mut scan = true;
 
-        for pivot in 0..4096 {
+        for _ in 0..4096 {
             if basis.z >= target as f64 - 0.5 {
                 return (basis.certify(model, &self.rows) >= target).then_some(true);
             }
@@ -104,10 +104,6 @@ impl Pool {
             };
             self.touch(j);
             budget.pivot()?;
-
-            if pivot == 0 {
-                basis.fix(model, &self.rows, target);
-            }
 
             let r = &self.rows[j];
             let a = basis.direction(r);
@@ -159,14 +155,17 @@ pub(super) fn prove(
     loop {
         // Save on the first child and roll back before the second.
         // Changes in the second child belong to the next outer fork.
-        let (choice, high, first) = if closed {
-            let Some((choice, high, len)) = pending.pop() else {
+        let (choice, first) = if closed {
+            let Some((choice, len, old_target)) = pending.pop() else {
                 *lower = target;
                 return Some(());
             };
             pool.rows.truncate(len);
             current.restore();
-            (choice, high, false)
+            if target < old_target {
+                current.fix(model, &pool.rows, target);
+            }
+            (choice, false)
         } else {
             if pool.rows.len() - pool.end >= 256 || pending.len() >= 96 {
                 return None;
@@ -185,13 +184,17 @@ pub(super) fn prove(
                 closed = true;
                 continue;
             };
-            let high = choice.fraction >= 0.5;
 
+            // The parent certificate can fix the same slacks in both
+            // subtrees. Revisit it on restore only for a tighter cutoff.
+            current.fix(model, &pool.rows, target);
             current.save();
 
-            (choice, high, true)
+            (choice, true)
         };
 
+        // Try the closer multiple first, the other on restore.
+        let high = first == (choice.fraction >= 0.5);
         let mut row = choice.branch(&splits, high);
         row.stride = row.stride(model);
         let z = current.z;
@@ -207,7 +210,7 @@ pub(super) fn prove(
         choice.record(&mut splits, high, gain, closed);
 
         if first {
-            pending.push((choice, !high, pool.rows.len() - 1));
+            pending.push((choice, pool.rows.len() - 1, target));
         }
     }
 }
