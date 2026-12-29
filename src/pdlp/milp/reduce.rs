@@ -5,9 +5,9 @@ use super::rounding::{product, quotient, sum};
 use super::{Bounds, Problem};
 use crate::{Csr, Sense};
 
-mod slacks;
+mod singletons;
 
-pub(super) use slacks::project;
+pub(super) use singletons::project;
 
 const MAX: f64 = (1_u64 << 53) as f64;
 
@@ -17,12 +17,12 @@ pub(super) struct Reduced {
     pub columns: Vec<usize>,
     values: Vec<f64>,
     copies: Vec<(usize, usize)>,
-    slacks: Vec<slacks::Slack>,
+    singletons: Vec<singletons::Singleton>,
 }
 
 impl Reduced {
-    pub fn removed_slacks(&self) -> bool {
-        !self.slacks.is_empty()
+    pub fn removed_singletons(&self) -> bool {
+        !self.singletons.is_empty()
     }
 
     pub fn expand(mut self, parent: &Problem, free: Vec<f64>) -> Vec<f64> {
@@ -32,8 +32,8 @@ impl Reduced {
         for (j, source) in self.copies {
             self.values[j] = self.values[source];
         }
-        for slack in self.slacks {
-            slack.restore(parent, &mut self.values);
+        for pivot in self.singletons {
+            pivot.restore(parent, &mut self.values);
         }
         self.values
     }
@@ -198,7 +198,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         columns,
         values: vec![0.; n],
         copies,
-        slacks: Vec::new(),
+        singletons: Vec::new(),
     })
 }
 
@@ -446,7 +446,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
         columns,
         values: lo,
         copies: Vec::new(),
-        slacks: Vec::new(),
+        singletons: Vec::new(),
     })
 }
 

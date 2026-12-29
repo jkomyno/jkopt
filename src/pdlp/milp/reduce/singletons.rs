@@ -1,17 +1,17 @@
-//! Recover inequalities written as equalities with explicit slacks.
-//! A nonnegative, unpriced continuous column used only here can absorb
-//! exactly the residual on one side of its equality.
+//! Recover direct costs and inequalities from auxiliary continuous
+//! variables that occur only once. Eliminate at most one per equality
+//! so the removed coordinates are independent during reconstruction.
 
-use super::{Bounds, Csr, Problem, Reduced, Sense};
+use super::{Bounds, Csr, Problem, Reduced, Sense, exact, product, quotient, sum};
 use crate::scalar::Dot;
 
-pub(super) struct Slack {
+pub(super) struct Singleton {
     row: usize,
     column: usize,
     coefficient: f64,
 }
 
-impl Slack {
+impl Singleton {
     pub(super) fn restore(self, p: &Problem, x: &mut [f64]) {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
@@ -24,11 +24,24 @@ impl Slack {
         }
         let value = residual.value() / self.coefficient;
         x[self.column] = if value.is_finite() {
-            value.max(0.)
+            value.max(p.var_bounds().lower()[self.column])
         } else {
             value
         };
     }
+}
+
+// Only a free column can absorb either sign without adding another
+// restriction. A single objective term also avoids cancellation with
+// existing prices when substituting its definition.
+fn total_column(p: &Problem) -> Option<usize> {
+    let mut priced = p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
+    let (j, _) = priced.next()?;
+    let bounds = p.var_bounds();
+    (bounds.lower()[j] == f64::NEG_INFINITY
+        && bounds.upper()[j] == f64::INFINITY
+        && priced.next().is_none())
+    .then_some(j)
 }
 
 pub(in crate::pdlp::milp) fn project(
@@ -44,8 +57,9 @@ pub(in crate::pdlp::milp) fn project(
         p.objective()[j] == 0. && vars.lower()[j] == 0. && vars.upper()[j] == f64::INFINITY
     };
 
+    let total = total_column(p);
     if ids.len() >= n
-        || !(0..n).any(unpriced)
+        || (total.is_none() && !(0..n).any(unpriced))
         || !(0..m).any(|i| rows.lower()[i] == rows.upper()[i])
     {
         return None;
@@ -71,7 +85,8 @@ pub(in crate::pdlp::milp) fn project(
         index[j] = 0;
     }
 
-    let mut slacks = Vec::new();
+    let mut singletons = Vec::new();
+    let mut definition = None;
 
     for i in 0..m {
         if rows.lower()[i] != rows.upper()[i] {
@@ -79,25 +94,39 @@ pub(in crate::pdlp::milp) fn project(
         }
         let (cols, values) = a.row(i);
 
+        let mut slack = None;
         for (&j, &v) in cols.iter().zip(values) {
             let j = j as usize;
+            if index[j] != 1 || v == 0. {
+                continue;
+            }
 
-            if index[j] == 1 && v != 0. && unpriced(j) {
-                index[j] = u32::MAX;
-                slacks.push(Slack {
-                    row: i,
-                    column: j,
-                    coefficient: v,
-                });
+            if total == Some(j) {
+                definition = Some(i);
+                slack = Some((j, v));
                 break;
             }
+            if slack.is_none() && unpriced(j) {
+                slack = Some((j, v));
+                if total.is_none() {
+                    break;
+                }
+            }
+        }
+        if let Some((column, coefficient)) = slack {
+            index[column] = u32::MAX;
+            singletons.push(Singleton {
+                row: i,
+                column,
+                coefficient,
+            });
         }
     }
-    if slacks.is_empty() || stop() {
+    if singletons.is_empty() || stop() {
         return None;
     }
 
-    let mut columns = Vec::with_capacity(n - slacks.len());
+    let mut columns = Vec::with_capacity(n - singletons.len());
 
     for (j, slot) in index.iter_mut().enumerate() {
         if *slot != u32::MAX {
@@ -109,15 +138,38 @@ pub(in crate::pdlp::milp) fn project(
     let mut lower = rows.lower().to_vec();
     let mut upper = rows.upper().to_vec();
 
-    for slack in &slacks {
-        if slack.coefficient > 0. {
-            lower[slack.row] = f64::NEG_INFINITY;
+    let pick = |v: &[f64]| columns.iter().map(|&j| v[j]).collect::<Vec<_>>();
+    let mut objective = pick(p.objective());
+    let mut offset = p.offset();
+    let mut nnz = a.nnz() - singletons.len();
+
+    for pivot in &singletons {
+        if Some(pivot.row) == definition {
+            // a*x + v*z = b, so c*z = (c/v)*b - (c/v)*a*x.
+            let ratio = exact(quotient(p.objective()[pivot.column], pivot.coefficient))?;
+            offset = exact(sum(offset, exact(product(ratio, lower[pivot.row]))?))?;
+            let (cols, values) = a.row(pivot.row);
+            nnz -= cols.len() - 1;
+
+            for (&j, &value) in cols.iter().zip(values) {
+                let k = index[j as usize];
+                if k != u32::MAX {
+                    let cost = &mut objective[k as usize];
+                    *cost = exact(sum(*cost, exact(product(-ratio, value))?))?;
+                }
+            }
+        } else if pivot.coefficient > 0. {
+            lower[pivot.row] = f64::NEG_INFINITY;
         } else {
-            upper[slack.row] = f64::INFINITY;
+            upper[pivot.row] = f64::INFINITY;
         }
     }
-    let nnz = a.nnz() - slacks.len();
-    let mut ptr = Vec::with_capacity(m + 1);
+    if let Some(i) = definition {
+        lower.remove(i);
+        upper.remove(i);
+    }
+    let row_count = lower.len();
+    let mut ptr = Vec::with_capacity(row_count + 1);
     let mut cols = Vec::with_capacity(nnz);
     let mut values = Vec::with_capacity(nnz);
 
@@ -126,6 +178,9 @@ pub(in crate::pdlp::milp) fn project(
     for i in 0..m {
         if i % 128 == 0 && stop() {
             return None;
+        }
+        if definition == Some(i) {
+            continue;
         }
         let (js, vs) = a.row(i);
 
@@ -140,20 +195,19 @@ pub(in crate::pdlp::milp) fn project(
         ptr.push(cols.len() as u32);
     }
 
-    let pick = |v: &[f64]| columns.iter().map(|&j| v[j]).collect();
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
     };
 
     let problem = build(
-        pick(p.objective()),
-        Csr::from_raw_parts(m, columns.len(), ptr, cols, values).ok()?,
+        objective,
+        Csr::from_raw_parts(row_count, columns.len(), ptr, cols, values).ok()?,
         Bounds::new(lower, upper).ok()?,
         Bounds::new(pick(vars.lower()), pick(vars.upper())).ok()?,
     )
     .ok()?
-    .with_offset(p.offset())
+    .with_offset(offset)
     .ok()?;
 
     Some(Reduced {
@@ -162,7 +216,7 @@ pub(in crate::pdlp::milp) fn project(
         columns,
         values: vec![0.; n],
         copies: Vec::new(),
-        slacks,
+        singletons,
     })
 }
 
@@ -288,6 +342,89 @@ mod tests {
             } else {
                 assert_eq!(answer.status, MilpStatus::Infeasible, "trial {trial}");
             }
+        }
+    }
+
+    #[test]
+    fn total_and_slacks_are_recovered_together_with_either_sign() {
+        // The middle equality defines a signed cost. The others
+        // impose x + y <= 3 and y >= 1 in the original coordinates.
+        for scale in [-4., -0.5, 0.25, 1., 2.] {
+            for sign in [-1., 1.] {
+                let p = Problem::maximize(
+                    vec![0., sign, 0., 0., 0.],
+                    Csr::from_triplets(
+                        3,
+                        5,
+                        [
+                            (0, 0, 1.),
+                            (0, 2, 1.),
+                            (0, 4, 1.),
+                            (1, 0, 2. * scale),
+                            (1, 1, -scale * sign),
+                            (1, 2, -3. * scale),
+                            (2, 2, 1.),
+                            (2, 3, -2.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::equal_to(vec![3., 4. * scale, 1.]).unwrap(),
+                    Bounds::new(
+                        vec![0., f64::NEG_INFINITY, 0., 0., 0.],
+                        vec![3., f64::INFINITY, 3., f64::INFINITY, f64::INFINITY],
+                    )
+                    .unwrap(),
+                )
+                .unwrap()
+                .with_offset(0.25)
+                .unwrap();
+                let ids = [2, 0];
+                assert!(project(&p, &ids, || true).is_none());
+                let r = project(&p, &ids, || false).unwrap();
+                assert_eq!(r.columns, [0, 2]);
+                assert_eq!(r.integers, [1, 0]);
+                assert_eq!(r.problem.objective(), [2., -3.]);
+                assert_eq!(r.problem.offset(), -3.75);
+                assert_eq!(r.problem.row_bounds().lower(), [f64::NEG_INFINITY, 1.]);
+                assert_eq!(r.problem.row_bounds().upper(), [3., f64::INFINITY]);
+                assert_eq!(r.expand(&p, vec![0., 2.]), [0., -10. * sign, 2., 0.5, 1.]);
+                let answer = solve_milp(&p, &ids, Settings::default(), 64).unwrap();
+                assert_eq!(answer.status, MilpStatus::Optimal);
+                let best = answer.incumbent.unwrap();
+                assert_eq!(best.objective, -2.75);
+                assert_eq!(best.x, [2., -3. * sign, 1., 0., 0.]);
+            }
+        }
+    }
+
+    #[test]
+    fn keep_bounded_integer_shared_and_inexact_cost_columns() {
+        let model = |pivot: f64, ub: f64, extra: bool, offset: f64| {
+            let mut rows = vec![(0, 0, 1.), (0, 1, pivot), (1, 0, 1.)];
+            if extra {
+                rows.push((1, 1, 1.));
+            }
+            Problem::minimize(
+                vec![0., 1.],
+                Csr::from_triplets(2, 2, rows).unwrap(),
+                Bounds::equal_to(vec![1., 0.]).unwrap(),
+                Bounds::new(vec![0., f64::NEG_INFINITY], vec![1., ub]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(offset)
+            .unwrap()
+        };
+        let free = f64::INFINITY;
+        let base = model(1., free, false, 0.);
+        assert!(project(&base, &[0], || false).is_some());
+        assert!(project(&base, &[1], || false).is_none());
+        for p in [
+            model(1., 2., false, 0.),
+            model(1., free, true, 0.),
+            model(3., free, false, 0.),
+            model(1., free, false, 1e20),
+        ] {
+            assert!(project(&p, &[0], || false).is_none());
         }
     }
 

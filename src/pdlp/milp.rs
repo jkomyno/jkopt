@@ -952,6 +952,7 @@ fn solve(
         node_limit,
         &report,
         Origin::Original {
+            project: true,
             indicators: gates,
             hint: hint.as_ref(),
             learning: learning.filter(|_| problem.num_vars() == model.num_vars()),
@@ -1103,6 +1104,7 @@ impl MilpSolution {
 
 enum Origin<'a> {
     Original {
+        project: bool,
         indicators: Option<(&'a Problem, &'a [Indicator])>,
         hint: Option<&'a Incumbent>,
         learning: Option<warm::Learning<'a>>,
@@ -1195,11 +1197,13 @@ fn search(
 
     let recognition = matches!(origin, Origin::Recognition);
     let original_search = recognition || matches!(origin, Origin::Original { .. });
+    let project = matches!(origin, Origin::Original { project: true, .. });
     let (indicators, hint, incumbent, mut learning) = match origin {
         Origin::Original {
             indicators,
             hint,
             learning,
+            ..
         } => (indicators, hint, None, learning),
         Origin::Reduced { hint, learning } => (None, hint, None, learning),
         Origin::Projection | Origin::Recognition => (None, None, None, None),
@@ -1812,7 +1816,8 @@ fn search(
     // inequalities. Normalize the projected rows on re-entry, avoiding
     // both a second sort and a search on incomplete structure.
     let can_reduce = original_search && !priced && !integer_columns.is_empty();
-    let projection = if can_reduce && indicators.is_none() && result.incumbent.is_none() {
+    let projection = if can_reduce && project && indicators.is_none() && result.incumbent.is_none()
+    {
         reduce::project(problem, integer_columns, expired)
     } else {
         None
@@ -1892,11 +1897,11 @@ fn search(
 
         let hint = reduced_hint.as_ref();
         let learning = learning.map(|l| l.reduced(&smaller.columns));
-        // Every eliminated slack turns one equality into an inequality.
-        // The remaining columns have unchanged incidence, so a second
-        // pass cannot find another slack. It can still fix other columns.
-        let origin = if smaller.removed_slacks() {
+        // Expose direct costs and implicit slacks to the same structural
+        // solvers. Only project once, even for chains of cost aliases.
+        let origin = if smaller.removed_singletons() {
             Origin::Original {
+                project: false,
                 indicators: None,
                 hint,
                 learning,
