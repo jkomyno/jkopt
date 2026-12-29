@@ -138,6 +138,12 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         return false;
     }
 
+    // Each distinct switch set contributes the same disjunction
+    // wherever it occurs. Counting its copies as separate groups can
+    // make two points share both their first and last incident group.
+    groups.sort_unstable();
+    groups.dedup();
+
     // In a clique the coordinates of a point occur in the same separation
     // groups. Use the first and last such groups to orient each axis, and
     // connected components to distinguish even axes with equal lengths.
@@ -284,6 +290,13 @@ mod tests {
             upper[..2 * n].fill(2.);
 
             if rescale {
+                // Repeat the first disjunction after all other pairs.
+                // With opposite axis orders, comparing physical row
+                // positions alone would cross the first two points.
+                entries.extend((2 * n..2 * n + 4).map(|j| (lo.len(), j, 1.)));
+                lo.push(f64::NEG_INFINITY);
+                hi.push(3.);
+
                 // The singleton bounds, cardinalities and distances may
                 // use different units and opposite inequality signs.
                 for (j, bound) in upper.iter_mut().take(2 * n).enumerate() {
