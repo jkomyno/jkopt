@@ -103,6 +103,15 @@ class FormsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             form(self.model, self.changed, "slack", 1)
 
+    def test_mixed_projection_keeps_some_inequalities_implicit(self):
+        form(self.model, self.changed, "mixed", 3)
+        rows = self.changed.read_text().split("COLUMNS")[0].splitlines()
+        self.assertTrue(any(row.strip().startswith("E ") for row in rows))
+        self.assertTrue(any(row.strip().startswith(("L ", "G ")) for row in rows))
+        names = signature(self.model)[2]
+        self.assertGreater(len(signature(self.changed)[2]), len(names))
+        self.assertEqual(signature(self.model), signature(self.changed, project=names))
+
     def test_slack_points_must_pass_before_and_after_projection(self):
         form(self.model, self.changed, "slack", 9231)
         point = self.model.with_suffix(".tsv")

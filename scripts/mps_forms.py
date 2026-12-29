@@ -108,7 +108,7 @@ def vary(source, target, seed, *, duplicate, split=False, odd=False):
     reorder_columns(target, target, seed + 1)
 
 
-def add_slacks(source, target, seed):
+def add_slacks(source, target, seed, *, partial=False):
     """Express finite one-sided rows as equalities with nonnegative variables."""
     rng = Random(seed + 2)
     rows = []
@@ -127,6 +127,9 @@ def add_slacks(source, target, seed):
                 if section == "RANGES":
                     raise ValueError("unsupported ranges")
             elif section == "ROWS" and words[0] in ("L", "G"):
+                if partial and rng.randrange(2):
+                    rows.append(line)
+                    continue
                 kind, name = words
                 scale = rng.choice((0.5, 1, 2, 3, 7)) * (1 if kind == "L" else -1)
                 new = f"aux_{len(slacks)}"
