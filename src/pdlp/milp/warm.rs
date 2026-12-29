@@ -1,6 +1,8 @@
 //! Revalidate primal points in original coordinates. Branching scores are
 //! predictions only, so no search bounds or open nodes cross a solve.
 
+use std::borrow::Cow;
+
 use super::branching::{Brancher, History, Transfer};
 use super::{Incumbent, Indicator, Instance, MilpError, MilpSolution, Problem, Settings};
 use crate::pdlp::scaling::cosine;
@@ -222,23 +224,28 @@ impl MilpWarmState {
 pub(super) struct Learning<'a> {
     prior: Option<(&'a History, Transfer)>,
     next: &'a mut Round,
-    columns: Option<&'a [usize]>,
+    columns: Option<Cow<'a, [usize]>>,
 }
 
 impl<'a> Learning<'a> {
     pub(super) fn reduced(mut self, columns: &'a [usize]) -> Self {
-        self.columns = Some(columns);
+        // The usual single reduction needs no copy. Compose subsequent
+        // maps so branch prices remain keyed by the original column.
+        self.columns = Some(match self.columns {
+            None => Cow::Borrowed(columns),
+            Some(original) => Cow::Owned(columns.iter().map(|&j| original[j]).collect()),
+        });
         self
     }
 
     pub(super) fn import(&mut self, brancher: &mut Brancher) {
         if let Some((prior, policy)) = self.prior {
-            self.next.reused = brancher.import(prior, self.columns, policy);
+            self.next.reused = brancher.import(prior, self.columns.as_deref(), policy);
         }
     }
 
     pub(super) fn export(self, brancher: Brancher) {
-        self.next.history = brancher.export(self.columns);
+        self.next.history = brancher.export(self.columns.as_deref());
     }
 }
 
@@ -290,6 +297,37 @@ mod tests {
 
         restricted.set_objective(vec![2.]).unwrap();
         assert!(matches!(transfer(&p, &restricted), Transfer::Drift));
+    }
+
+    #[test]
+    fn nested_reductions_trade_scores_in_original_columns() {
+        let p = Problem::minimize(
+            vec![1.; 5],
+            Csr::from_triplets(0, 5, []).unwrap(),
+            Bounds::equal_to(vec![]).unwrap(),
+            Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+        )
+        .unwrap();
+        let mut state = MilpWarmState::new();
+        state.solve(&p, &[1, 4], Settings::default(), 10).unwrap();
+        let next = state.last.as_mut().unwrap();
+        let first = Learning {
+            prior: None,
+            next,
+            columns: None,
+        }
+        .reduced(&[1, 2, 4]);
+        assert!(matches!(first.columns, Some(Cow::Borrowed(_))));
+        let second = first.reduced(&[0, 2]);
+        let mut child = Brancher::new(2, 1).unwrap();
+        for _ in 0..2 {
+            child.observe(1, 0.5, false, 3.);
+            child.observe(1, 0.5, true, 2.);
+        }
+        second.export(child);
+        let mut check = Brancher::new(1, 1).unwrap();
+        assert_eq!(check.import(&next.history, Some(&[4]), Transfer::Drift), 1);
+        assert_eq!(check.import(&next.history, Some(&[2]), Transfer::Drift), 0);
     }
 
     #[test]
