@@ -4,13 +4,14 @@
 # ///
 """Negative controls for equivalent MILPs and separate reference audits."""
 
+import math
 import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
-from check_milp_forms import check, form, inputs, score
+from check_milp_forms import check, form, generated, inputs, score
 from mps_forms import scaled, signature, vary
 
 MODEL = """NAME tiny
@@ -216,6 +217,16 @@ class FormsTest(unittest.TestCase):
         run = {"status": "Infeasible", "solve_s": 0.25}
         self.assertEqual(score({"status": "inf"}, run, 1, ""), (1, ""))
         self.assertEqual(score({"status": "opt"}, run, 1, "")[0], 0)
+
+    def test_generated_cases_retain_their_exact_references_across_forms(self):
+        cases = list(generated(584321, 1))
+        self.assertEqual(len({case["name"] for case, _ in cases}), 6)
+        for case, reference in cases:
+            self.assertEqual(case, reference)
+            self.assertEqual(case["status"], "opt")
+            self.assertTrue(math.isfinite(float(case["objective"])))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "mixed-objective", 827145)
 
     def test_frozen_inputs(self):
         self.assertEqual(len(inputs("sample")), 24)

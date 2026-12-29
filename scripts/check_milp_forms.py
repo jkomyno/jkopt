@@ -59,6 +59,35 @@ FIELDS = (
 )
 
 
+def generated(seed, count):
+    """Use small instances with independently enumerated optima."""
+    import check_balances
+    import check_batches
+    import check_networks
+    import check_renewals
+    import check_start_choices
+
+    families = (
+        (check_balances, "small"),
+        (check_batches, "limited"),
+        (check_networks, "cycle"),
+        (check_renewals, "ageing"),
+        (check_start_choices, "direct-windows"),
+        (check_start_choices, "peak-windows"),
+    )
+    for k in range(seed, seed + count):
+        for module, suite in families:
+            model = module.generate(k, suite)
+            reference = {
+                "manifest": "generated",
+                "name": f"{suite}-{k}",
+                "status": "opt",
+                "objective": format(float(module.optimum(model)), ".17g"),
+                "original": module.mps(model),
+            }
+            yield reference, reference
+
+
 def inputs(panel):
     cases = manifest("compact")
     if panel == "sample":
@@ -177,7 +206,15 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--rounds", type=int, default=1)
-    parser.add_argument("--panel", choices=("sample", "compact"), default="sample")
+    parser.add_argument(
+        "--panel", choices=("sample", "compact", "generated"), default="sample"
+    )
+    parser.add_argument(
+        "--seed", type=int, help="first seed for independently generated cases"
+    )
+    parser.add_argument(
+        "--count", type=int, help="number of generated cases per family"
+    )
     parser.add_argument(
         "--form",
         choices=("ordered", "signed", "redundant", "split", "odd", *PROJECTED),
@@ -200,7 +237,15 @@ def main():
                 int(order)
             except ValueError:
                 parser.error(f"{args.form} requires integer seeds")
-    cases = inputs(args.panel)
+    if args.panel == "generated":
+        count = args.count if args.count is not None else 24
+        if count < 1:
+            parser.error("--count must be positive")
+        cases = list(generated(641731 if args.seed is None else args.seed, count))
+    else:
+        if args.seed is not None or args.count is not None:
+            parser.error("--seed and --count require --panel generated")
+        cases = inputs(args.panel)
     out = csv.DictWriter(
         sys.stdout, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore"
     )
@@ -211,7 +256,9 @@ def main():
                 with tempfile.TemporaryDirectory() as tmp:
                     group, name = case["manifest"], case["name"]
                     original = Path(tmp) / f"{name}.mps"
-                    if not unpack(
+                    if group == "generated":
+                        original.write_text(case["original"])
+                    elif not unpack(
                         case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
                     ):
                         raise ValueError(f"input too large for {name}")
