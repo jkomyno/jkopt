@@ -35,14 +35,18 @@ impl Profile {
         for total in (1..n).rev() {
             for q in 1..=total.min(cap as usize) {
                 let [paid, free] = self.time[total - q];
+
                 if paid.is_infinite() && free.is_infinite() {
                     continue;
                 }
+
                 let duration = (q as f64 * job.time).next_down();
                 let full = (duration + change).next_down();
                 let alternatives = [paid + full, free + full, paid + duration];
+
                 for (k, cost) in alternatives.into_iter().enumerate() {
                     let state = k.min(1);
+
                     if cost.is_finite() && cost.next_down() < self.time[total][state] {
                         self.time[total][state] = cost.next_down();
                         self.take[start + total][state] = q as u16 | if k == 2 { LAST } else { 0 };
@@ -60,8 +64,10 @@ impl Profile {
         last: &mut Option<usize>,
     ) -> Option<()> {
         let mut state = usize::from(waived);
+
         for (i, &j) in self.jobs.iter().enumerate().rev() {
             let code = self.take[i * self.time.len() + total][state];
+
             if code != 0 {
                 if code & LAST != 0 {
                     *last = Some(runs.len());
@@ -72,6 +78,7 @@ impl Profile {
                 total -= usize::from(count);
             }
         }
+
         (total == 0 && state == 0).then_some(())
     }
 }
@@ -93,6 +100,7 @@ impl Pair {
                 totals.truncate(q);
                 break;
             }
+
             while *total > q && self.best(q, *total - q).0 > horizon {
                 *total -= 1;
             }
@@ -124,11 +132,13 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             (seed >> 32) as u32 % n
         };
+
         for _ in 0..192 {
             let time = [(); 4].map(|_| 1 + sample(5));
             let change = [(); 4].map(|_| sample(7));
             let cap = [(); 4].map(|_| sample(4));
             let mut profiles = Pair(Profile::new(6), Profile::new(6));
+
             for i in 0..4 {
                 let batch = Batch {
                     start: 0,
@@ -137,6 +147,7 @@ mod tests {
                     deadline: 60.,
                     time: f64::from(time[i]),
                 };
+
                 let class = if i < 2 {
                     &mut profiles.0
                 } else {
@@ -144,19 +155,25 @@ mod tests {
                 };
                 class.add(i, &batch, f64::from(cap[i]), f64::from(change[i]));
             }
+
             let mut best = [[u32::MAX; 7]; 7];
             best[0][0] = 0;
+
             for k in 0..256 {
                 let q = [0, 1, 2, 3].map(|i| (k >> (2 * i)) & 3u32);
+
                 if (0..4).any(|i| q[i] > cap[i]) {
                     continue;
                 }
+
                 let a = (q[0] + q[1]) as usize;
                 let b = (q[2] + q[3]) as usize;
+
                 for last in 0..4 {
                     if q[last] == 0 {
                         continue;
                     }
+
                     let occupied = (0..4)
                         .filter(|&i| q[i] > 0)
                         .map(|i| q[i] * time[i] + if i == last { 0 } else { change[i] })
@@ -171,6 +188,7 @@ mod tests {
                         continue;
                     }
                     let lower = profiles.best(a, b).0;
+
                     if value == u32::MAX {
                         assert!(lower > 100.);
                         continue;
@@ -178,12 +196,15 @@ mod tests {
                     assert!(lower <= f64::from(value) && f64::from(value) - lower < 1e-10);
                     let mut runs = Vec::new();
                     profiles.schedule(a, b, &mut runs).unwrap();
+
                     let mut count = [0; 2];
                     let mut occupied = 0;
+
                     for (k, &(i, q)) in runs.iter().enumerate() {
                         assert!(q > 0 && q <= cap[i]);
                         count[i / 2] += q as usize;
                         occupied += q * time[i];
+
                         if k + 1 < runs.len() {
                             occupied += change[i];
                         }

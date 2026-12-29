@@ -308,6 +308,7 @@ mod tests {
             Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
         )
         .unwrap();
+
         let mut state = MilpWarmState::new();
         state.solve(&p, &[1, 4], Settings::default(), 10).unwrap();
         let next = state.last.as_mut().unwrap();
@@ -320,11 +321,13 @@ mod tests {
         assert!(matches!(first.columns, Some(Cow::Borrowed(_))));
         let second = first.reduced(&[0, 2]);
         let mut child = Brancher::new(2, 1).unwrap();
+
         for _ in 0..2 {
             child.observe(1, 0.5, false, 3.);
             child.observe(1, 0.5, true, 2.);
         }
         second.export(child);
+
         let mut check = Brancher::new(1, 1).unwrap();
         assert_eq!(check.import(&next.history, Some(&[4]), Transfer::Drift), 1);
         assert_eq!(check.import(&next.history, Some(&[2]), Transfer::Drift), 0);

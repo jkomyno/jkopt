@@ -6,6 +6,7 @@ use super::{Bounds, Problem};
 use crate::{Csr, Sense};
 
 mod slacks;
+
 pub(super) use slacks::project;
 
 const MAX: f64 = (1_u64 << 53) as f64;

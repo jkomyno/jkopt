@@ -1731,6 +1731,7 @@ fn search(
         && let Some((lower, point)) = schedule::batches::evaluate(problem, integer_columns, expired)
     {
         bound = bound.max(lower);
+
         if let Some(point) = point
             && result.improves(&point, sign, bound)
         {
@@ -1897,6 +1898,7 @@ fn search(
         } else {
             Origin::Reduced { hint, learning }
         };
+
         let mut answer = search(
             &smaller.problem,
             &smaller.integers,

@@ -6,6 +6,7 @@
 use super::{Incumbent, Problem, candidate};
 
 mod profile;
+
 use profile::{Pair, Profile};
 
 struct Batch {
@@ -100,14 +101,17 @@ fn capacity(
         .into_iter()
         .zip(limits)
         .all(|(j, cap)| j.is_none_or(|i| quota[batches[i].units] >= cap as f64));
+
     let cheap = match jobs {
         [Some(i), Some(j)] => gap[i][j].min(gap[j][i]) == setup,
         _ => true,
     };
+
     if (enough && cheap) || limits[1] > 256 {
         return Some((output, None));
     }
     let mut profiles = Pair(Profile::new(count), Profile::new(limits[1]));
+
     for &i in machine {
         let job = &batches[i];
         let curve = if required[job.units] {
@@ -115,6 +119,7 @@ fn capacity(
         } else {
             &mut profiles.1
         };
+
         let change = machine
             .iter()
             .filter(|&&j| i != j)
@@ -123,6 +128,7 @@ fn capacity(
             .unwrap_or(0.);
         curve.add(i, job, quota[job.units], change);
     }
+
     profiles.tighten(horizon, &mut output);
     Some((output, Some(profiles)))
 }
@@ -157,10 +163,12 @@ fn lift(
 ) -> Option<Incumbent> {
     let mut x = vec![0.; p.num_vars()];
     let mut runs = Vec::with_capacity(batches.len());
+
     for plan in plans.iter().rev() {
         let step = plan.trace[filled];
         filled = usize::from(step.previous);
         runs.clear();
+
         if let Some(profiles) = &plan.profiles {
             profiles.schedule(usize::from(step.ordered), step.ordinary as usize, &mut runs)?;
         } else {
@@ -179,10 +187,13 @@ fn lift(
                 runs.swap(0, 1);
             }
         }
+
         let mut last: Option<usize> = None;
         let mut time = 0.;
+
         for &(i, count) in &runs {
             let job = &batches[i];
+
             if let Some(before) = last {
                 time += gap[before][i];
             }
@@ -200,6 +211,7 @@ fn lift(
         let key = |i: usize| (x[batches[i].active], x[batches[i].start]);
         x[order] = f64::from(key(i) > key(j));
     }
+
     candidate(p, x, ids, 0.)
 }
 
@@ -246,16 +258,19 @@ pub(in crate::pdlp::milp) fn evaluate(
         let entries = || cols.iter().zip(values).map(|(&j, &v)| (j as usize, v));
 
         let upper = p.row_bounds().upper()[i];
+
         if entries().all(|(j, v)| v == 1. && p.objective()[j] != 0.) {
             if 0. < lower && lower <= 256. {
                 demand = Some((cols, lower.ceil() as usize));
             }
+
             if upper.is_finite() {
                 for (j, _) in entries() {
                     quota[j] = quota[j].min(upper);
                 }
             }
         }
+
         if cols.len() != 3 || lower.is_finite() || p.row_bounds().upper()[i] != 0. {
             continue;
         }
@@ -329,6 +344,7 @@ pub(in crate::pdlp::milp) fn evaluate(
     let mut used = vec![false; n];
 
     let mut plans = Vec::new();
+
     let mut best = vec![None; need + 1];
     best[0] = Some(0);
 
@@ -361,14 +377,18 @@ pub(in crate::pdlp::milp) fn evaluate(
                         .then_with(|| quota[b.units].total_cmp(&quota[a.units]))
                 })
         });
+
         let mut trace = vec![Step::default(); need + 1];
+
         let mut next = vec![None; need + 1];
 
         let (totals, profiles) = capacity(&machine, &batches, &gap, &required, &quota, jobs)?;
+
         for (quantity, total) in totals.into_iter().enumerate() {
             for (filled, &score) in best.iter().enumerate() {
                 if let Some(score) = score {
                     let k = (filled + quantity).min(need);
+
                     if next[k].is_none_or(|old| score + total > old) {
                         next[k] = Some(score + total);
                         trace[k] = Step {
@@ -380,6 +400,7 @@ pub(in crate::pdlp::milp) fn evaluate(
                 }
             }
         }
+
         plans.push(Plan {
             jobs,
             trace,
@@ -387,6 +408,7 @@ pub(in crate::pdlp::milp) fn evaluate(
         });
         best = next;
     }
+
     let bound = -(best[need]? as f64);
     let point = lift(p, ids, &batches, &gap, &orders, &plans, need);
     Some((bound, point))
@@ -465,6 +487,7 @@ mod tests {
                         .map(|q| q + (horizon - 3 * q - setup).max(0) / 2)
                         .max()
                         .unwrap();
+
                     let (bound, point) = evaluate(&p, &ids, || false).unwrap();
                     assert_eq!(bound, -(best as f64));
                     assert_eq!(point.unwrap().objective, best as f64);

@@ -32,9 +32,11 @@ fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
             return 1.;
         }
         let (part, unit) = parts(v);
+
         if odd != 1 {
             odd = super::integral::gcd(odd, part);
         }
+
         common = common.min(unit);
         atom = atom.min((part, unit));
     }
@@ -63,7 +65,9 @@ fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
     } else {
         return 1.;
     };
+
     let divisor = odd as f64 * 2f64.powi(exponent);
+
     if divisor == 1.
         || values
             .iter()
@@ -120,6 +124,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let bounds = p.row_bounds();
     let m = a.nrows();
     let mut rows = Vec::with_capacity(m);
+
     for i in 0..m {
         if i % 256 == 0 && stop() {
             return None;
@@ -139,6 +144,7 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         if values.iter().find(|&&x| x != 0.).is_some_and(|&x| x < 0.) {
             row.reverse();
         }
+
         rows.push(row);
     }
 
@@ -163,7 +169,6 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         first.hi = first.hi.min(later.hi);
         true
     });
-
     let mut changed = rows.len() != m;
     let mut nnz = 0;
 
@@ -171,8 +176,10 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
         if row.lo > row.hi {
             return None;
         }
+
         let values = a.row(row.index).1;
         nnz += values.len();
+
         // Now choose the orientation used by structure recognition.
         if row.divisor < 0. {
             row.reverse();
@@ -358,6 +365,7 @@ mod tests {
                     .flat_map(|(i, f)| [(i, 0, f), (i, 1, -2. * f)]),
             )
             .unwrap();
+
             let intervals = |upper| {
                 let (lo, hi) = factors
                     .into_iter()
@@ -406,12 +414,14 @@ mod tests {
                 let d = divisor(&coefficients, lo, hi);
                 assert_eq!(d, f);
                 let (m, k) = parts(d);
+
                 for x in [-13. * f, 49. * f, lo, hi] {
                     let (q, e) = parts(x / d);
                     assert_eq!((m * q, k + e), parts(x));
                 }
             }
         }
+
         // This exactly divisible endpoint would become subnormal.
         assert_eq!(divisor(&[28., 140.], f64::MIN_POSITIVE * 7., 280.), 1.);
     }
