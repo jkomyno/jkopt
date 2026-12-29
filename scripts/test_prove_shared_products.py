@@ -6,11 +6,28 @@ from fractions import Fraction as Q
 from itertools import product
 
 from check_shared_products import fixed
-from prove_shared_products import certify, corners, partition, propose, replay
+from prove_shared_products import (
+    certify,
+    corners,
+    partition,
+    propose,
+    read_hint,
+    replay,
+)
 from test_check_shared_products import example
 
 
 class Proof(unittest.TestCase):
+    def test_hint_reconstructs_prices_and_rejects_missing_or_fractional_switches(self):
+        p = example()
+        rows = [f"C{j + 1:04}\t{int(j == 0)}" for j in range(253)]
+        x, weights = fixed(p, read_hint(reversed(rows)))
+        proof = list(partition(p, x, weights, "decimal"))
+        self.assertEqual(replay(p, x, weights, "decimal", proof), 77)
+        for bad in (rows[:-1], rows + rows[:1], rows[:-1] + ["C0253\t0.99999"]):
+            with self.assertRaises(ValueError):
+                read_hint(bad)
+
     def test_integer_price_search_against_all_masks(self):
         rng = random.Random(38915)
         for n in range(1, 9):

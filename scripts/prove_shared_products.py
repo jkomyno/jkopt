@@ -7,7 +7,17 @@ import sys
 from fractions import Fraction as Q
 from pathlib import Path
 
-from check_shared_products import LIMIT, K, N, active, fixed, model, published, require
+from check_shared_products import (
+    LIMIT,
+    K,
+    N,
+    active,
+    column,
+    fixed,
+    model,
+    published,
+    require,
+)
 
 HEADER = [
     "coefficients",
@@ -196,14 +206,34 @@ def replay(p, point, weights, mode, rows):
     return target
 
 
+def read_hint(lines):
+    """Read a jkopt point as a starting assignment for exact reconstruction."""
+    values = [None] * 253
+    for row in csv.reader(lines, delimiter="\t"):
+        require(len(row) == 2, "expected column and value")
+        name, value = row
+        j = column(name)
+        require(values[j] is None, "duplicate column")
+        values[j] = Q(value)
+    require(None not in values, "incomplete point")
+    require(set(values[-N:]) <= {0, 1}, "nonbinary assignment")
+    return values
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--solutions", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--solutions", type=Path, help="published solution archive")
+    source.add_argument("--hint", type=Path, help="jkopt two-column solution TSV")
     parser.add_argument(
         "--replay", type=Path, help="check a saved price table without optimization"
     )
     args = parser.parse_args()
-    hint = list(published(args.solutions))[1]
+    if args.hint:
+        with args.hint.open() as stream:
+            hint = read_hint(stream)
+    else:
+        hint = list(published(args.solutions))[1]
     modes = ("decimal", "binary64")
     if args.replay:
         with args.replay.open() as stream:

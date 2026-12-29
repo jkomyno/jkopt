@@ -2109,6 +2109,20 @@ mise exec -- python3 scripts/test_check_shared_products.py
 mise exec -- python3 scripts/test_prove_shared_products.py
 ```
 
+For the optimum proof alone, the [saved jkopt point](results/milp/nidda.tsv)
+can supply the switch assignment and an approximate intersection. The
+verifier reconstructs the point and the global bound with rational arithmetic
+for both coefficient interpretations. It needs the cached model and the
+price table. The original catalogue comparison still uses 12,939.7540104743.
+Only the [optional audited references](exact/miplib.tsv) use the binary64
+minimum of 12,941.738385617775 for this archive.
+
+```sh
+mise exec -- python3 scripts/prove_shared_products.py \
+  --hint benchmarks/results/milp/nidda.tsv \
+  --replay benchmarks/results/climb/nidda-proof.tsv
+```
+
 ### Solving shared products before the first LP
 
 The [one-second replay](results/climb/nidda-search.tsv) repeated
