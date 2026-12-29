@@ -330,7 +330,7 @@ pub(super) fn trial(
         }
 
         if solution.x.len() == q.num_vars()
-            && let Some(point) = candidate(p, small.expand(solution.x), ids, tol)
+            && let Some(point) = candidate(p, small.expand(p, solution.x), ids, tol)
             && best
                 .as_ref()
                 .is_none_or(|old| point.objective < old.objective)

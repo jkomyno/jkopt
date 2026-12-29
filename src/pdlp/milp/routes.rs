@@ -250,7 +250,7 @@ pub(super) fn trial(
         };
         let solution = solve(&small.problem)?;
 
-        if let Some(point) = candidate(p, small.expand(solution.x), ids, 1e-8) {
+        if let Some(point) = candidate(p, small.expand(p, solution.x), ids, 1e-8) {
             return Some(point);
         }
     }

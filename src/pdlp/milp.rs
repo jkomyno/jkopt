@@ -1832,8 +1832,13 @@ fn search(
         && result.incumbent.is_none()
         && !integer_columns.is_empty()
         && !expired()
-        && let Some(smaller) =
-            reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
+        && let Some(smaller) = indicators
+            .is_none()
+            .then(|| reduce::project(problem, integer_columns, expired))
+            .flatten()
+            .or_else(|| {
+                reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
+            })
     {
         let tolerance = settings.tolerance.min(1e-8);
         let setup = start.elapsed();
@@ -1841,7 +1846,7 @@ fn search(
         if smaller.problem.num_vars() == 0 {
             result.incumbent = candidate(
                 problem,
-                smaller.expand(Vec::new()),
+                smaller.expand(problem, Vec::new()),
                 integer_columns,
                 tolerance,
             );
@@ -1864,16 +1869,27 @@ fn search(
                 .filter(|reduced| reduced.objective == point.objective)
         });
 
+        let hint = reduced_hint.as_ref();
+        let learning = learning.map(|l| l.reduced(&smaller.columns));
+        // Every eliminated slack turns one equality into an inequality.
+        // The remaining columns have unchanged incidence, so a second
+        // pass cannot find another slack. It can still fix other columns.
+        let origin = if smaller.removed_slacks() {
+            Origin::Original {
+                indicators: None,
+                hint,
+                learning,
+            }
+        } else {
+            Origin::Reduced { hint, learning }
+        };
         let mut answer = search(
             &smaller.problem,
             &smaller.integers,
             settings,
             node_limit.saturating_sub(result.nodes),
             report,
-            Origin::Reduced {
-                hint: reduced_hint.as_ref(),
-                learning: learning.map(|l| l.reduced(&smaller.columns)),
-            },
+            origin,
         )
         .map_err(|error| match error {
             MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.columns[j]),
@@ -1886,8 +1902,13 @@ fn search(
         answer.iterations += result.iterations;
 
         return Ok(answer.postsolve(start, setup, |point| {
-            candidate(problem, smaller.expand(point.x), integer_columns, tolerance)
-                .filter(|p| p.objective == point.objective)
+            candidate(
+                problem,
+                smaller.expand(problem, point.x),
+                integer_columns,
+                tolerance,
+            )
+            .filter(|p| p.objective == point.objective)
         }));
     }
 
