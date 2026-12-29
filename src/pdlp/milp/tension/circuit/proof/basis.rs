@@ -304,7 +304,7 @@ impl Basis {
         &mut self,
         model: &Model,
         rows: &[Row],
-        active: &[usize],
+        cuts: impl Iterator<Item = usize> + Clone,
         budget: &mut Budget<'_>,
     ) -> Option<()> {
         budget.begin()?;
@@ -312,10 +312,9 @@ impl Basis {
         let n = model.edges.len();
 
         for _ in 0..4096 {
-            let mut most = 1e-6;
-            let mut next = None;
+            let (mut most, mut next) = model.violated_bound(&self.x);
 
-            for &j in active {
+            for j in cuts.clone() {
                 let r = &rows[j];
                 let v = r.violation(&self.x);
 

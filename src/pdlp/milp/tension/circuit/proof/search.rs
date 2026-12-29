@@ -46,19 +46,8 @@ impl Pool {
     // Let recent cuts compete with the bounds and branch path on every
     // pivot. Allow one pass over the entire pool per child.
     fn violated(&self, model: &Model, x: &Point, scan: &mut bool) -> Option<usize> {
-        let mut most = 1e-6;
-        let mut index = None;
+        let (mut most, mut index) = model.violated_bound(x);
 
-        for (i, (&value, e)) in x.iter().zip(&model.edges).enumerate() {
-            if -value > most {
-                most = -value;
-                index = Some(2 * i);
-            }
-            if value - f64::from(e.width) > most {
-                most = value - f64::from(e.width);
-                index = Some(2 * i + 1);
-            }
-        }
         for &j in &self.front {
             let v = self.rows[j].violation(x);
 
@@ -154,7 +143,8 @@ pub(super) fn prove(
     }
 
     let mut current = Basis::new(model);
-    current.solve(model, &rows, &(0..rows.len()).collect::<Vec<_>>(), budget)?;
+    let first = 2 * model.edges.len();
+    current.solve(model, &rows, first..rows.len(), budget)?;
     *lower = (*lower).max(current.certify(model, &rows));
 
     if *lower >= target {

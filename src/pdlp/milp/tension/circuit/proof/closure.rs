@@ -275,14 +275,15 @@ pub(super) fn generate(
 
     let mut more = Vec::new();
     let mut prices = [0; 3];
-    let mut active: Vec<usize> = (0..rows.len()).collect();
+    let first = 2 * model.edges.len();
+    let mut active: Vec<usize> = (first..rows.len()).collect();
 
     for (i, w) in prices.iter_mut().enumerate() {
         *w = ((i as i32 + 1) * model.period / 6).max(1);
     }
 
     for round in 0..40 {
-        basis.solve(model, &rows, &active, budget)?;
+        basis.solve(model, &rows, active.iter().copied(), budget)?;
         *lower = (*lower).max(basis.certify(model, &rows));
 
         if round == 39 || budget.nodes == 0 {
@@ -315,10 +316,7 @@ pub(super) fn generate(
         active.clear();
 
         let limit = -f64::from(model.period) / 10.;
-        active.extend(
-            (0..rows.len())
-                .filter(|&j| j < 2 * model.edges.len() || rows[j].violation(&basis.x) > limit),
-        );
+        active.extend((first..rows.len()).filter(|&j| rows[j].violation(&basis.x) > limit));
         let start = rows.len();
         rows.extend(more.iter().take(128).copied());
         active.extend(start..rows.len());
