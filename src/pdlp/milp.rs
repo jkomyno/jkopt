@@ -1808,13 +1808,21 @@ fn search(
         return Ok(result);
     }
 
-    // Only retry unrecognized structures. Keep the native basis, row
-    // order and cuts for the general LP. Even a failed projection has
-    // to debit the original node, pivot and wall-clock budgets.
-    if original_search
+    // A removable slack can hide a common divisor or two parallel
+    // inequalities. Normalize the projected rows on re-entry, avoiding
+    // both a second sort and a search on incomplete structure.
+    let can_reduce = original_search && !priced && !integer_columns.is_empty();
+    let projection = if can_reduce && indicators.is_none() && result.incumbent.is_none() {
+        reduce::project(problem, integer_columns, expired)
+    } else {
+        None
+    };
+
+    // Keep the native basis and cuts for the general LP when only
+    // changing units. Even a failed retry must debit all budgets.
+    if can_reduce
+        && projection.is_none()
         && indicators.is_none()
-        && !priced
-        && !integer_columns.is_empty()
         && result.nodes < node_limit
         && result.iterations < settings.iteration_limit
         && let Some(answer) = units::trial(
@@ -1838,22 +1846,20 @@ fn search(
 
     // Reduce large integer coefficients before eliminating fixed columns.
     // Substituting a fixed switch first can destroy the small residual.
-    let scaled = equilibrate(problem, integer_columns);
+    let scaled = if projection.is_none() {
+        equilibrate(problem, integer_columns)
+    } else {
+        None
+    };
 
     // Preserve specialized bounds and incumbent searches. Re-enter once
     // so that the smaller matrix can expose a specialized solver too.
-    if original_search
-        && !priced
+    if can_reduce
         && result.incumbent.is_none()
-        && !integer_columns.is_empty()
         && !expired()
-        && let Some(smaller) = indicators
-            .is_none()
-            .then(|| reduce::project(problem, integer_columns, expired))
-            .flatten()
-            .or_else(|| {
-                reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
-            })
+        && let Some(smaller) = projection.or_else(|| {
+            reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
+        })
     {
         let tolerance = settings.tolerance.min(1e-8);
         let setup = start.elapsed();

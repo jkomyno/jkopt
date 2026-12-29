@@ -44,9 +44,10 @@ pub(in crate::pdlp::milp) fn project(
         p.objective()[j] == 0. && vars.lower()[j] == 0. && vars.upper()[j] == f64::INFINITY
     };
 
-    // Keep the native simplex basis for mixed formulations. Only a
-    // standard-form model needs a full search on the projection.
-    if ids.len() >= n || rows.lower() != rows.upper() || !(0..n).any(unpriced) {
+    if ids.len() >= n
+        || !(0..n).any(unpriced)
+        || !(0..m).any(|i| rows.lower()[i] == rows.upper()[i])
+    {
         return None;
     }
 
@@ -73,6 +74,9 @@ pub(in crate::pdlp::milp) fn project(
     let mut slacks = Vec::new();
 
     for i in 0..m {
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
+        }
         let (cols, values) = a.row(i);
 
         for (&j, &v) in cols.iter().zip(values) {
@@ -200,7 +204,14 @@ mod tests {
         let mut mixed = p.clone();
         let bounds = Bounds::new(vec![5., 1.], vec![5., f64::INFINITY]).unwrap();
         mixed.set_row_bounds(bounds).unwrap();
-        assert!(project(&mixed, &[1, 3], || false).is_none());
+        let partial = project(&mixed, &[1, 3], || false).unwrap();
+        assert_eq!(partial.columns, [1, 2, 3]);
+        assert_eq!(
+            partial.problem.row_bounds().lower(),
+            &[f64::NEG_INFINITY, 1.]
+        );
+        assert_eq!(partial.problem.row_bounds().upper(), &[5., f64::INFINITY]);
+        assert!(project(&partial.problem, &partial.integers, || false).is_none());
         let answer = solve_milp(&p, &[3, 1], Settings::default(), 64).unwrap();
         assert_eq!(answer.status, MilpStatus::Optimal);
         let point = answer.incumbent.unwrap();
