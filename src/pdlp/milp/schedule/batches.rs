@@ -1,8 +1,9 @@
 //! Upper bound on unit production with a minimum order. On each machine
 //! positive batches occupy disjoint intervals. Mixing the required product
-//! with another also consumes at least one changeover.
+//! with another also consumes at least one changeover. Trace back the
+//! relaxed quantities and validate a full schedule in the original rows.
 
-use super::Problem;
+use super::{Incumbent, Problem, candidate};
 
 struct Batch {
     start: usize,
@@ -88,11 +89,79 @@ fn capacity(
     Some(output)
 }
 
-pub(in crate::pdlp::milp) fn bound(
+// Quantities for a maximizing path through the demand table. The
+// previous and ordered counts are at most 256. At most a million
+// ordinary units fit in one machine.
+#[derive(Clone, Copy, Default)]
+struct Step {
+    previous: u16,
+    ordered: u16,
+    ordinary: u32,
+}
+
+struct Plan {
+    jobs: [Option<usize>; 2],
+    trace: Vec<Step>,
+}
+
+// Put each class on one fast batch per machine. Prefer a large
+// quota when several products have the same processing time.
+// This is only a primal proposal. The bound relaxes all quotas.
+fn lift(
+    p: &Problem,
+    ids: &[usize],
+    batches: &[Batch],
+    gap: &[Vec<f64>],
+    orders: &[(usize, usize, usize)],
+    plans: &[Plan],
+    mut filled: usize,
+) -> Option<Incumbent> {
+    let mut x = vec![0.; p.num_vars()];
+    for plan in plans.iter().rev() {
+        let step = plan.trace[filled];
+        filled = usize::from(step.previous);
+        let mut pair = [
+            (plan.jobs[0], u32::from(step.ordered)),
+            (plan.jobs[1], step.ordinary),
+        ];
+        if let [(Some(i), _), (Some(j), _)] = pair
+            && gap[j][i] < gap[i][j]
+        {
+            pair.swap(0, 1);
+        }
+        let mut last: Option<usize> = None;
+        let mut time = 0.;
+        for (index, count) in pair {
+            if count == 0 {
+                continue;
+            }
+            let i = index?;
+            let job = &batches[i];
+            if let Some(before) = last {
+                time += gap[before][i];
+            }
+            x[job.start] = time;
+            x[job.active] = 1.;
+            x[job.units] = f64::from(count);
+            time += f64::from(count) * job.time;
+            last = Some(i);
+        }
+    }
+
+    // An unused batch has zero start and processing time. It can
+    // precede every active batch, including one starting at zero.
+    for &(order, i, j) in orders {
+        let key = |i: usize| (x[batches[i].active], x[batches[i].start]);
+        x[order] = f64::from(key(i) > key(j));
+    }
+    candidate(p, x, ids, 0.)
+}
+
+pub(in crate::pdlp::milp) fn evaluate(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
-) -> Option<f64> {
+) -> Option<(f64, Option<Incumbent>)> {
     if p.offset() != 0. || p.num_vars() > 2048 || ids.len() < 5 || p.num_rows() > 4096 || stop() {
         return None;
     }
@@ -123,16 +192,23 @@ pub(in crate::pdlp::milp) fn bound(
     let matrix = p.constraints();
     let mut batches = Vec::new();
     let mut demand = None;
+    let mut quota = vars.upper().to_vec();
 
     for i in 0..p.num_rows() {
         let (cols, values) = matrix.row(i);
         let lower = p.row_bounds().lower()[i];
         let entries = || cols.iter().zip(values).map(|(&j, &v)| (j as usize, v));
 
-        if (0. < lower && lower <= 256.)
-            && entries().all(|(j, v)| v == 1. && p.objective()[j] != 0.)
-        {
-            demand = Some((cols, lower.ceil() as usize));
+        let upper = p.row_bounds().upper()[i];
+        if entries().all(|(j, v)| v == 1. && p.objective()[j] != 0.) {
+            if 0. < lower && lower <= 256. {
+                demand = Some((cols, lower.ceil() as usize));
+            }
+            if upper.is_finite() {
+                for (j, _) in entries() {
+                    quota[j] = quota[j].min(upper);
+                }
+            }
         }
         if cols.len() != 3 || lower.is_finite() || p.row_bounds().upper()[i] != 0. {
             continue;
@@ -171,6 +247,7 @@ pub(in crate::pdlp::milp) fn bound(
     let transpose = matrix.transpose();
 
     let mut gap = vec![vec![f64::INFINITY; n]; n];
+    let mut orders = Vec::new();
 
     for &order in ids {
         let (rows, _) = transpose.row(order);
@@ -195,8 +272,9 @@ pub(in crate::pdlp::milp) fn bound(
             && let Some(left) = precedes(p, zero, order, &batches[i], &batches[j], false)
             && let Some(right) = precedes(p, one, order, &batches[j], &batches[i], true)
         {
-            gap[i][j] = left.min(right);
-            gap[j][i] = gap[i][j];
+            gap[i][j] = left;
+            gap[j][i] = right;
+            orders.push((order, i, j));
         }
     }
 
@@ -204,6 +282,7 @@ pub(in crate::pdlp::milp) fn bound(
     // restrictions gives an upper bound on the number of units.
     let mut used = vec![false; n];
 
+    let mut plans = Vec::new();
     let mut best = vec![None; need + 1];
     best[0] = Some(0);
 
@@ -224,6 +303,19 @@ pub(in crate::pdlp::milp) fn bound(
             used[j] = true;
         }
 
+        let jobs = [true, false].map(|ordered| {
+            machine
+                .iter()
+                .copied()
+                .filter(|&j| required[batches[j].units] == ordered)
+                .min_by(|&a, &b| {
+                    let (a, b) = (&batches[a], &batches[b]);
+                    a.time
+                        .total_cmp(&b.time)
+                        .then_with(|| quota[b.units].total_cmp(&quota[a.units]))
+                })
+        });
+        let mut trace = vec![Step::default(); need + 1];
         let mut next = vec![None; need + 1];
 
         for (quantity, total) in capacity(&machine, &batches, &gap, &required)?
@@ -233,20 +325,33 @@ pub(in crate::pdlp::milp) fn bound(
             for (filled, &score) in best.iter().enumerate() {
                 if let Some(score) = score {
                     let k = (filled + quantity).min(need);
-                    next[k] = next[k].max(Some(score + total));
+                    if next[k].is_none_or(|old| score + total > old) {
+                        next[k] = Some(score + total);
+                        trace[k] = Step {
+                            previous: filled as u16,
+                            ordered: quantity as u16,
+                            ordinary: (total - quantity) as u32,
+                        };
+                    }
                 }
             }
         }
+        plans.push(Plan { jobs, trace });
         best = next;
     }
-
-    Some(-(best[need]? as f64))
+    let bound = -(best[need]? as f64);
+    let point = lift(p, ids, &batches, &gap, &orders, &plans, need);
+    Some((bound, point))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    fn bound(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
+        evaluate(p, ids, stop).map(|r| r.0)
+    }
 
     fn model(deadline: f64, setup: f64, demand: f64, reverse: f64) -> Problem {
         // Two batches with lengths 2 and 3. The last three integer
@@ -288,6 +393,19 @@ mod tests {
     }
 
     #[test]
+    fn unachievable_relaxation_never_supplies_a_schedule() {
+        let ids = [0, 1, 2, 3, 4];
+        let mut p = model(14., 1., 1., -50.);
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[0] = 0.;
+        let vars = Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap();
+        p.set_var_bounds(vars).unwrap();
+        let (bound, point) = evaluate(&p, &ids, || false).unwrap();
+        assert_eq!(bound, -6.);
+        assert!(point.is_none());
+    }
+
+    #[test]
     fn production_bound_agrees_with_enumeration() {
         let ids = [0, 1, 2, 3, 4];
 
@@ -299,7 +417,9 @@ mod tests {
                         .map(|q| q + (horizon - 3 * q - setup).max(0) / 2)
                         .max()
                         .unwrap();
-                    assert_eq!(bound(&p, &ids, || false), Some(-(best as f64)));
+                    let (bound, point) = evaluate(&p, &ids, || false).unwrap();
+                    assert_eq!(bound, -(best as f64));
+                    assert_eq!(point.unwrap().objective, best as f64);
                 }
             }
         }

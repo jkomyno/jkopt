@@ -1727,6 +1727,20 @@ fn search(
         }
     }
 
+    if (main_tree || recognition)
+        && let Some((lower, point)) = schedule::batches::evaluate(problem, integer_columns, expired)
+    {
+        bound = bound.max(lower);
+        if let Some(point) = point
+            && result.improves(&point, sign, bound)
+        {
+            if sign * point.objective == bound {
+                return Ok(result.presolved(point, start.elapsed()));
+            }
+            result.set_incumbent(point, start);
+        }
+    }
+
     if original_search
         && indicators.is_none()
         && result.incumbent.is_none()
@@ -2011,10 +2025,6 @@ fn search(
     };
 
     if let Some(b) = super::face::binary_bound(original, integer_columns, expired) {
-        bound = bound.max(b);
-    }
-
-    if main_tree && let Some(b) = schedule::batches::bound(original, integer_columns, expired) {
         bound = bound.max(b);
     }
 
