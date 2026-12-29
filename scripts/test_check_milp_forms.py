@@ -84,6 +84,53 @@ class FormsTest(unittest.TestCase):
                 else:
                     self.assertEqual(odd, 1)
 
+    def test_free_objective_preserves_costs_offset_and_unused_rows(self):
+        for text in (
+            MODEL,
+            MODEL.replace(" N cost", " N cost\n N unused").replace(
+                "rhs fix 0", "rhs fix 0 cost 0.125"
+            ),
+            MODEL.replace("BOUNDS\n UP BND x 4\n", ""),
+        ):
+            self.model.write_text(text)
+            for style in ("objective", "mixed-objective"):
+                for seed in range(10):
+                    form(self.model, self.changed, style, seed)
+                    self.assertIn("aux_value", self.changed.read_text())
+
+    def test_limited_or_reused_objective_is_not_projectable(self):
+        form(self.model, self.changed, "objective", 3)
+        text = self.changed.read_text()
+        expected = signature(self.model)
+        for old, new in (
+            ("FR BND aux_value", "UP BND aux_value 1"),
+            ("COLUMNS", "COLUMNS\n    aux_value floor 1"),
+            ("rhs fix 0", "rhs fix 0 aux_price 1"),
+        ):
+            self.assertIn(old, text)
+            self.changed.write_text(text.replace(old, new))
+            with self.assertRaises(ValueError):
+                signature(self.changed, project=expected[2])
+        self.changed.write_text(text.replace("aux_value cost -1", "aux_value cost 1"))
+        self.assertNotEqual(signature(self.changed, project=expected[2]), expected)
+
+    def test_cost_variable_is_checked_before_discarding_it(self):
+        form(self.model, self.changed, "objective", 3)
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-2"}
+        for value, expected in ((2, 1), (3, 0)):
+            point.write_text(f"x\t2\ny\t0\naux_value\t{value}\n")
+            run = {"status": "Optimal", "objective": -2, "bound": -2, "solve_s": 0.1}
+            check(
+                run=run,
+                original=self.model,
+                point=point,
+                case=reference,
+                exact=reference,
+                expanded=self.changed,
+            )
+            self.assertEqual((run["accepted"], run["audited"]), (expected, expected))
+
     def test_slack_projection_requires_a_nonnegative_free_singleton(self):
         for style in ("slack", "expanded"):
             form(self.model, self.changed, style, 9231)

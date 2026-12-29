@@ -15,13 +15,14 @@ from pathlib import Path
 
 from check_milp import verify
 from compare_miplib import TOL, audit, maximizes, run_local, unpack
-from mps_forms import add_slacks, signature, vary
+from mps_forms import add_objective, add_slacks, signature, vary
 from mps_order import reorder_columns, reorder_rows
 from report_miplib import reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
 
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
-SLACK_FORMS = ("slack", "expanded", "mixed")
+SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
+PROJECTED = (*SLACK_FORMS, "objective")
 FIELDS = (
     "round",
     "form",
@@ -145,15 +146,19 @@ def form(original, target, style, order):
             return original
         reorder_rows(original, target, order)
         reorder_columns(target, target, order)
+    elif style == "objective":
+        add_objective(original, target, int(order))
     elif style in SLACK_FORMS:
-        if style in ("expanded", "mixed"):
+        if style != "slack":
             vary(original, target, int(order), duplicate=True, split=True, odd=True)
         add_slacks(
             original if style == "slack" else target,
             target,
             int(order),
-            partial=style == "mixed",
+            partial=style in ("mixed", "mixed-objective"),
         )
+        if style == "mixed-objective":
+            add_objective(target, target, int(order))
     elif style in ("split", "odd"):
         vary(
             original, target, int(order), duplicate=True, split=True, odd=style == "odd"
@@ -161,7 +166,7 @@ def form(original, target, style, order):
     else:
         vary(original, target, int(order), duplicate=style == "redundant")
     expected = signature(original)
-    keep = expected[2] if style in SLACK_FORMS else None
+    keep = expected[2] if style in PROJECTED else None
     if expected != signature(target, project=keep):
         raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
     return target
@@ -175,7 +180,7 @@ def main():
     parser.add_argument("--panel", choices=("sample", "compact"), default="sample")
     parser.add_argument(
         "--form",
-        choices=("ordered", "signed", "redundant", "split", "odd", *SLACK_FORMS),
+        choices=("ordered", "signed", "redundant", "split", "odd", *PROJECTED),
         default="ordered",
     )
     parser.add_argument("--orders", nargs="+")
@@ -221,7 +226,7 @@ def main():
                             point,
                             case,
                             exact,
-                            expanded=path if args.form in SLACK_FORMS else None,
+                            expanded=path if args.form in PROJECTED else None,
                         )
                         out.writerow(
                             dict(

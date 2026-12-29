@@ -144,6 +144,62 @@ def add_slacks(source, target, seed, *, partial=False):
     reorder_columns(target, target, seed + 1)
 
 
+def add_objective(source, target, seed):
+    """Move the linear objective into a signed, free continuous variable."""
+    rng = Random(seed + 3)
+    sign = rng.choice((-1, 1))
+    scale = rng.choice((-4, -1, -0.5, 0.25, 1, 2))
+    objective = None
+    section = ""
+    bounds = None
+    lines = []
+    for line in source.read_text().splitlines():
+        words = line.split()
+        if not words or line.startswith("*"):
+            lines.append(line)
+            continue
+        if not line[0].isspace():
+            section = words[0].upper()
+            if section == "COLUMNS":
+                if objective is None:
+                    raise ValueError("missing objective")
+                lines.extend(
+                    [
+                        " E aux_price",
+                        line,
+                        f"    aux_value {objective} {sign} aux_price {-scale * sign}",
+                    ]
+                )
+                continue
+            if section == "BOUNDS":
+                bounds = "bnd"
+            if section == "ENDATA":
+                if bounds is None:
+                    lines.append("BOUNDS")
+                lines.append(f" FR {bounds or 'bnd'} aux_value")
+        elif section == "ROWS":
+            kind, name = words
+            if name == "aux_price":
+                raise ValueError("objective row collision")
+            # Only the first N row carries prices.
+            if kind == "N" and objective is None:
+                objective = name
+        elif section == "COLUMNS" and words[1].upper() != "'MARKER'":
+            if words[0] == "aux_value":
+                raise ValueError("objective column collision")
+            for name, value in zip(words[1::2], words[2::2], strict=True):
+                if name == objective:
+                    name, value = "aux_price", scaled(value, scale)
+                lines.append(f"    {words[0]} {name} {value}")
+            continue
+        elif section == "BOUNDS":
+            bounds = words[1]
+        lines.append(line)
+    target.write_text("\n".join(lines) + "\n")
+    reorder_rows(target, target, seed + 2)
+    reorder_columns(target, target, seed + 3)
+
+
 def signature(path, *, project=None):
     """Independently compare domains, objective and exact rational inequalities."""
     import highspy
@@ -172,8 +228,14 @@ def signature(path, *, project=None):
         raise ValueError("ambiguous MPS columns")
     extra = set(columns).difference(project) if project is not None else set()
     seen = set()
+    prices = {}
     for name in extra:
-        if columns.pop(name) != (highspy.HighsVarType.kContinuous, 0, math.inf, 0):
+        kind, lo, hi, price = columns.pop(name)
+        if kind != highspy.HighsVarType.kContinuous:
+            raise ValueError(f"invalid auxiliary domain {name}")
+        if (lo, hi) == (-math.inf, math.inf) and price:
+            prices[name] = Fraction(price)
+        elif (lo, hi, price) != (0, math.inf, 0):
             raise ValueError(f"invalid slack column {name}")
     indices, values, ptr = a.index_, a.value_, a.start_
     lower, upper = p.row_lower_, p.row_upper_
@@ -182,15 +244,24 @@ def signature(path, *, project=None):
         terms = sorted((names[indices[k]], float(values[k])) for k in range(start, end))
         lo, hi = float(lower[i]), float(upper[i])
         if extra:
-            slack = [(n, v) for n, v in terms if n in extra]
-            if slack:
-                if len(slack) != 1 or lo != hi or not math.isfinite(lo):
-                    raise ValueError("expected one slack per equality")
-                name, value = slack[0]
+            auxiliary = [(n, v) for n, v in terms if n in extra]
+            if auxiliary:
+                if len(auxiliary) != 1 or lo != hi or not math.isfinite(lo):
+                    raise ValueError("expected one auxiliary column per equality")
+                name, value = auxiliary[0]
                 if name in seen or value == 0:
-                    raise ValueError(f"invalid slack incidence {name}")
+                    raise ValueError(f"invalid auxiliary incidence {name}")
                 seen.add(name)
-                terms.remove(slack[0])
+                terms.remove(auxiliary[0])
+                if name in prices:
+                    if lo != 0:
+                        raise ValueError("unexpected constant in objective equality")
+                    ratio = prices[name] / Fraction(value)
+                    for key, coefficient in terms:
+                        kind, lb, ub, price = columns[key]
+                        cost = Fraction(price) - ratio * Fraction(coefficient)
+                        columns[key] = kind, lb, ub, cost
+                    continue
                 if value > 0:
                     lo = -math.inf
                 else:
@@ -209,5 +280,5 @@ def signature(path, *, project=None):
             if isinstance(value, Fraction):
                 rows.add((key, bound, value))
     if seen != extra:
-        raise ValueError("unused slack")
+        raise ValueError("unused auxiliary column")
     return p.sense_, p.offset_, columns, rows
