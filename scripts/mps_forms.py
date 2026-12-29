@@ -108,7 +108,40 @@ def vary(source, target, seed, *, duplicate, split=False, odd=False):
     reorder_columns(target, target, seed + 1)
 
 
-def signature(path):
+def add_slacks(source, target, seed):
+    """Express finite one-sided rows as equalities with nonnegative variables."""
+    rng = Random(seed + 2)
+    rows = []
+    slacks = []
+    added = set()
+    section = ""
+    for line in source.read_text().splitlines():
+        words = line.split()
+        if words and not line.startswith("*"):
+            if not line[0].isspace():
+                section = words[0].upper()
+                if section == "COLUMNS":
+                    rows.append(line)
+                    rows.extend(slacks)
+                    continue
+                if section == "RANGES":
+                    raise ValueError("unsupported ranges")
+            elif section == "ROWS" and words[0] in ("L", "G"):
+                kind, name = words
+                scale = rng.choice((0.5, 1, 2, 3, 7)) * (1 if kind == "L" else -1)
+                new = f"aux_{len(slacks)}"
+                added.add(new)
+                slacks.append(f"    {new} {name} {scale}")
+                line = f" E {name}"
+            elif section == "COLUMNS" and words[0] in added:
+                raise ValueError(f"slack name collision for {words[0]}")
+        rows.append(line)
+    target.write_text("\n".join(rows) + "\n")
+    reorder_rows(target, target, seed)
+    reorder_columns(target, target, seed + 1)
+
+
+def signature(path, *, project=None):
     """Independently compare domains, objective and exact rational inequalities."""
     import highspy
 
@@ -134,12 +167,31 @@ def signature(path):
     )
     if len(columns) != p.num_col_:
         raise ValueError("ambiguous MPS columns")
+    extra = set(columns).difference(project) if project is not None else set()
+    seen = set()
+    for name in extra:
+        if columns.pop(name) != (highspy.HighsVarType.kContinuous, 0, math.inf, 0):
+            raise ValueError(f"invalid slack column {name}")
     indices, values, ptr = a.index_, a.value_, a.start_
     lower, upper = p.row_lower_, p.row_upper_
     rows = set()
     for i, (start, end) in enumerate(itertools.pairwise(ptr)):
         terms = sorted((names[indices[k]], float(values[k])) for k in range(start, end))
         lo, hi = float(lower[i]), float(upper[i])
+        if extra:
+            slack = [(n, v) for n, v in terms if n in extra]
+            if slack:
+                if len(slack) != 1 or lo != hi or not math.isfinite(lo):
+                    raise ValueError("expected one slack per equality")
+                name, value = slack[0]
+                if name in seen or value == 0:
+                    raise ValueError(f"invalid slack incidence {name}")
+                seen.add(name)
+                terms.remove(slack[0])
+                if value > 0:
+                    lo = -math.inf
+                else:
+                    hi = math.inf
         divisor = Fraction(terms[0][1] if terms else 1)
         if divisor < 0:
             lo, hi = hi, lo
@@ -153,4 +205,6 @@ def signature(path):
         for bound, value in zip(("lower", "upper"), sides, strict=True):
             if isinstance(value, Fraction):
                 rows.add((key, bound, value))
+    if seen != extra:
+        raise ValueError("unused slack")
     return p.sense_, p.offset_, columns, rows

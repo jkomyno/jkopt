@@ -15,7 +15,7 @@ from pathlib import Path
 
 from check_milp import verify
 from compare_miplib import TOL, audit, maximizes, run_local, unpack
-from mps_forms import signature, vary
+from mps_forms import add_slacks, signature, vary
 from mps_order import reorder_columns, reorder_rows
 from report_miplib import reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
@@ -98,14 +98,34 @@ def score(case, run, sign, error):
     ), problem
 
 
-def check(run, original, point, case, exact):
+def measure(problem, solution, objective):
+    with redirect_stdout(io.StringIO()) as checked:
+        verify(problem, solution, float(objective), exact=True)
+    return checked.getvalue().strip().split("\t")[-1]
+
+
+def check(run, original, point, case, exact, *, expanded=None):
     sign = -1 if maximizes(original) else 1
     error = ""
     if "objective" in run:
         try:
-            with redirect_stdout(io.StringIO()) as checked:
-                verify(original, point, float(run["objective"]), exact=True)
-            run["residual"] = checked.getvalue().strip().split("\t")[-1]
+            objective = run["objective"]
+            if expanded is None:
+                run["residual"] = measure(original, point, objective)
+            else:
+                full = measure(expanded, point, objective)
+                names = signature(original)[2]
+                reduced = point.with_name("original-" + point.name)
+                reduced.write_text(
+                    "".join(
+                        line
+                        for line in point.read_text().splitlines(keepends=True)
+                        if line.split("\t")[0] in names
+                    )
+                )
+                run["residual"] = max(
+                    full, measure(original, reduced, objective), key=float
+                )
         except (ValueError, OSError) as exc:
             error = str(exc)
     if run["status"] == "Infeasible" and point.exists():
@@ -124,13 +144,19 @@ def form(original, target, style, order):
             return original
         reorder_rows(original, target, order)
         reorder_columns(target, target, order)
+    elif style in ("slack", "expanded"):
+        if style == "expanded":
+            vary(original, target, int(order), duplicate=True, split=True, odd=True)
+        add_slacks(original if style == "slack" else target, target, int(order))
     elif style in ("split", "odd"):
         vary(
             original, target, int(order), duplicate=True, split=True, odd=style == "odd"
         )
     else:
         vary(original, target, int(order), duplicate=style == "redundant")
-    if signature(original) != signature(target):
+    expected = signature(original)
+    keep = expected[2] if style in ("slack", "expanded") else None
+    if expected != signature(target, project=keep):
         raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
     return target
 
@@ -143,7 +169,7 @@ def main():
     parser.add_argument("--panel", choices=("sample", "compact"), default="sample")
     parser.add_argument(
         "--form",
-        choices=("ordered", "signed", "redundant", "split", "odd"),
+        choices=("ordered", "signed", "redundant", "split", "odd", "slack", "expanded"),
         default="ordered",
     )
     parser.add_argument("--orders", nargs="+")
@@ -183,7 +209,16 @@ def main():
                     for pos, (label, binary) in enumerate(pair, 1):
                         point = Path(tmp) / f"{label}.tsv"
                         run = run_local(binary, path, args.nodes, point, counters=True)
-                        check(run, original, point, case, exact)
+                        check(
+                            run,
+                            original,
+                            point,
+                            case,
+                            exact,
+                            expanded=path
+                            if args.form in ("slack", "expanded")
+                            else None,
+                        )
                         out.writerow(
                             dict(
                                 run,

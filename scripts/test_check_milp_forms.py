@@ -84,6 +84,35 @@ class FormsTest(unittest.TestCase):
                 else:
                     self.assertEqual(odd, 1)
 
+    def test_slack_projection_requires_a_nonnegative_free_singleton(self):
+        for style in ("slack", "expanded"):
+            form(self.model, self.changed, style, 9231)
+        form(self.model, self.changed, "slack", 9231)
+        text = self.changed.read_text()
+        names = signature(self.model)[2]
+        for old, new in (
+            (" UP BND x 4", " UP BND x 4\n UP BND aux_0 10"),
+            ("aux_0 cap 3", "aux_0 cap 3 cost 1"),
+            ("aux_0 cap 3", "aux_0 cap 3 fix 1"),
+        ):
+            self.assertIn(old, text)
+            self.changed.write_text(text.replace(old, new))
+            with self.assertRaises(ValueError):
+                signature(self.changed, project=names)
+        self.model.write_text(MODEL.replace(" x ", " aux_0 "))
+        with self.assertRaises(ValueError):
+            form(self.model, self.changed, "slack", 1)
+
+    def test_slack_points_must_pass_before_and_after_projection(self):
+        form(self.model, self.changed, "slack", 9231)
+        point = self.model.with_suffix(".tsv")
+        ref = {"status": "opt", "objective": "-2"}
+        for y, good in ((1 / 3, 1), (0, 0)):
+            point.write_text(f"x\t2\ny\t0\naux_0\t{y}\naux_1\t{1 / 7}\n")
+            run = {"status": "Optimal", "objective": -2, "bound": -2, "solve_s": 1}
+            check(run, self.model, point, ref, ref, expanded=self.changed)
+            self.assertEqual((run["accepted"], run["audited"]), (good, good))
+
     def test_split_names_cannot_replace_input_rows(self):
         self.model.write_text(MODEL.replace("floor", "lower_fix"))
         with self.assertRaises(ValueError):
