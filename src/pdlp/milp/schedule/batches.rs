@@ -5,6 +5,9 @@
 
 use super::{Incumbent, Problem, candidate};
 
+mod profile;
+use profile::{Pair, Profile};
+
 struct Batch {
     start: usize,
     active: usize,
@@ -39,7 +42,9 @@ fn capacity(
     batches: &[Batch],
     gap: &[Vec<f64>],
     required: &[bool],
-) -> Option<Vec<usize>> {
+    quota: &[f64],
+    jobs: [Option<usize>; 2],
+) -> Option<(Vec<usize>, Option<Pair>)> {
     let mut horizon = 0_f64;
     let mut slow = f64::INFINITY;
     let mut other = f64::INFINITY;
@@ -82,11 +87,44 @@ fn capacity(
             horizon
         } else {
             let time = (quantity as f64 * slow).next_down();
-            ((horizon - time).next_up() - setup).next_up().max(0.)
+            ((horizon - time).next_up() - setup)
+                .next_up()
+                .clamp(0., horizon)
         };
         output.push(quantity + (free / other).next_up().floor() as usize);
     }
-    Some(output)
+    // If the fastest pair can attain the relaxed rates and setup,
+    // a finer production table cannot improve the bound.
+    let limits = [count, output[0]];
+    let enough = jobs
+        .into_iter()
+        .zip(limits)
+        .all(|(j, cap)| j.is_none_or(|i| quota[batches[i].units] >= cap as f64));
+    let cheap = match jobs {
+        [Some(i), Some(j)] => gap[i][j].min(gap[j][i]) == setup,
+        _ => true,
+    };
+    if (enough && cheap) || limits[1] > 256 {
+        return Some((output, None));
+    }
+    let mut profiles = Pair(Profile::new(count), Profile::new(limits[1]));
+    for &i in machine {
+        let job = &batches[i];
+        let curve = if required[job.units] {
+            &mut profiles.0
+        } else {
+            &mut profiles.1
+        };
+        let change = machine
+            .iter()
+            .filter(|&&j| i != j)
+            .map(|&j| gap[i][j])
+            .reduce(f64::min)
+            .unwrap_or(0.);
+        curve.add(i, job, quota[job.units], change);
+    }
+    profiles.tighten(horizon, &mut output);
+    Some((output, Some(profiles)))
 }
 
 // Quantities for a maximizing path through the demand table. The
@@ -102,6 +140,7 @@ struct Step {
 struct Plan {
     jobs: [Option<usize>; 2],
     trace: Vec<Step>,
+    profiles: Option<Pair>,
 }
 
 // Put each class on one fast batch per machine. Prefer a large
@@ -117,25 +156,32 @@ fn lift(
     mut filled: usize,
 ) -> Option<Incumbent> {
     let mut x = vec![0.; p.num_vars()];
+    let mut runs = Vec::with_capacity(batches.len());
     for plan in plans.iter().rev() {
         let step = plan.trace[filled];
         filled = usize::from(step.previous);
-        let mut pair = [
-            (plan.jobs[0], u32::from(step.ordered)),
-            (plan.jobs[1], step.ordinary),
-        ];
-        if let [(Some(i), _), (Some(j), _)] = pair
-            && gap[j][i] < gap[i][j]
-        {
-            pair.swap(0, 1);
+        runs.clear();
+        if let Some(profiles) = &plan.profiles {
+            profiles.schedule(usize::from(step.ordered), step.ordinary as usize, &mut runs)?;
+        } else {
+            for (index, count) in plan
+                .jobs
+                .into_iter()
+                .zip([u32::from(step.ordered), step.ordinary])
+            {
+                if count > 0 {
+                    runs.push((index?, count));
+                }
+            }
+            if let &[(i, _), (j, _)] = runs.as_slice()
+                && gap[j][i] < gap[i][j]
+            {
+                runs.swap(0, 1);
+            }
         }
         let mut last: Option<usize> = None;
         let mut time = 0.;
-        for (index, count) in pair {
-            if count == 0 {
-                continue;
-            }
-            let i = index?;
+        for &(i, count) in &runs {
             let job = &batches[i];
             if let Some(before) = last {
                 time += gap[before][i];
@@ -318,10 +364,8 @@ pub(in crate::pdlp::milp) fn evaluate(
         let mut trace = vec![Step::default(); need + 1];
         let mut next = vec![None; need + 1];
 
-        for (quantity, total) in capacity(&machine, &batches, &gap, &required)?
-            .into_iter()
-            .enumerate()
-        {
+        let (totals, profiles) = capacity(&machine, &batches, &gap, &required, &quota, jobs)?;
+        for (quantity, total) in totals.into_iter().enumerate() {
             for (filled, &score) in best.iter().enumerate() {
                 if let Some(score) = score {
                     let k = (filled + quantity).min(need);
@@ -336,7 +380,11 @@ pub(in crate::pdlp::milp) fn evaluate(
                 }
             }
         }
-        plans.push(Plan { jobs, trace });
+        plans.push(Plan {
+            jobs,
+            trace,
+            profiles,
+        });
         best = next;
     }
     let bound = -(best[need]? as f64);
@@ -397,7 +445,7 @@ mod tests {
         let ids = [0, 1, 2, 3, 4];
         let mut p = model(14., 1., 1., -50.);
         let mut upper = p.var_bounds().upper().to_vec();
-        upper[0] = 0.;
+        upper[5..].fill(0.);
         let vars = Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap();
         p.set_var_bounds(vars).unwrap();
         let (bound, point) = evaluate(&p, &ids, || false).unwrap();
