@@ -198,25 +198,30 @@ impl Search<'_> {
         }
 
         let mut choices = (eligible ^ forced) & self.events.fits[capacity];
+
         // Propagate prices before generating exponentially many subsets.
         // Each job either starts now or waits for at least one completion.
         // Reserve the cheaper price for later tests. A forced decision
         // changes the actual path cost only when the job starts here.
         if choices.count_ones() >= 2 {
             let mut margin = (self.ceiling - 1) * SCALE - lower;
+
             for i in bits(choices) {
                 let job = self.model.jobs[i];
                 let start = self.prices.cost[job.offset + t - job.release].0;
                 let wait = self.prices.cost[job.offset + earliest - job.release].1;
+
                 if start > margin {
                     if wait > margin {
                         return Some(());
                     }
+
                     choices ^= 1 << i;
                 } else if wait > margin {
                     if job.load > capacity {
                         return Some(());
                     }
+
                     forced |= 1 << i;
                     choices ^= 1 << i;
                     capacity -= job.load;

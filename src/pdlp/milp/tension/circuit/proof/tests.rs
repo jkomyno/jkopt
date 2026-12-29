@@ -301,8 +301,10 @@ fn direct_box_scan_matches_the_first_most_violated_row() {
     for seed in 1..=192 {
         let model = sample(157 * seed);
         let rows = model.bounds();
+
         for step in [-4., -1e-6, -0.5e-6, 0., 1., 4.] {
             let mut x = [0.; MAX];
+
             for (i, e) in model.edges.iter().enumerate() {
                 x[i] = if (i + seed as usize).is_multiple_of(3) {
                     step
@@ -310,9 +312,12 @@ fn direct_box_scan_matches_the_first_most_violated_row() {
                     f64::from(e.width) - step
                 };
             }
+
             let mut worst = (1e-6, None);
+
             for (j, row) in rows.iter().enumerate() {
                 let d = row.violation(&x);
+
                 if d > worst.0 {
                     worst = (d, Some(j));
                 }

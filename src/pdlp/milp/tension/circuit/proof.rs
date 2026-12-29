@@ -242,8 +242,10 @@ impl Model {
     fn violated_bound(&self, x: &Point) -> (f64, Option<usize>) {
         let mut most = 1e-6;
         let mut index = None;
+
         for (i, (&value, edge)) in x.iter().zip(&self.edges).enumerate() {
             let distance = (-value).max(value - f64::from(edge.width));
+
             if distance > most {
                 most = distance;
                 index = Some(2 * i + usize::from(value > 0.));

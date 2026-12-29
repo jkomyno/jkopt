@@ -162,9 +162,11 @@ pub(super) fn prove(
             };
             pool.rows.truncate(len);
             current.restore();
+
             if target < old_target {
                 current.fix(model, &pool.rows, target);
             }
+
             (choice, false)
         } else {
             if pool.rows.len() - pool.end >= 256 || pending.len() >= 96 {

@@ -48,6 +48,7 @@ struct Batch {
 // switch can appear in either orientation after rescaling.
 fn minimum(p: &Problem, row: usize) -> (f64, f64) {
     let lower = p.row_bounds().lower()[row];
+
     if lower.is_finite() {
         (lower, 1.)
     } else {
@@ -67,6 +68,7 @@ fn coefficient(p: &Problem, row: usize, j: usize) -> Option<f64> {
 fn precedes(p: &Problem, i: usize, order: usize, a: &Batch, b: &Batch, one: bool) -> Option<f64> {
     let value = |j| coefficient(p, i, j);
     let scale = value(b.start)?;
+
     if scale <= 0. || value(a.start)? != -scale {
         return None;
     }
@@ -274,9 +276,12 @@ pub(in crate::pdlp::milp) fn evaluate(
             .enumerate()
             .filter_map(|(j, &c)| (c != 0.).then_some(j))
     };
+
     let mut n = 0;
+
     for j in products() {
         n += 1;
+
         if p.objective()[j] * p.sense().sign() != -1. || vars.lower()[j] != 0. || n > 64 {
             return None;
         }
@@ -284,13 +289,17 @@ pub(in crate::pdlp::milp) fn evaluate(
     if n < 2 {
         return None;
     }
+
     let mut columns = vec![Column::Continuous; p.num_vars()];
+
     for &j in ids {
         columns[j] = Column::Empty;
     }
+
     if products().any(|j| !columns[j].integer()) {
         return None;
     }
+
     let binary = |j: usize| vars.lower()[j] == 0. && vars.upper()[j] == 1.;
     let matrix = p.constraints();
     let mut batches = Vec::with_capacity(n);
@@ -299,9 +308,11 @@ pub(in crate::pdlp::milp) fn evaluate(
 
     for i in 0..p.num_rows() {
         let (cols, values) = matrix.row(i);
+
         for &j in cols {
             columns[j as usize].record(i as u16);
         }
+
         let lower = p.row_bounds().lower()[i];
         let entries = || cols.iter().zip(values).map(|(&j, &v)| (j as usize, v));
 
@@ -364,9 +375,11 @@ pub(in crate::pdlp::milp) fn evaluate(
         let Column::Two(a, b) = columns[order] else {
             continue;
         };
+
         if !binary(order) {
             continue;
         }
+
         let (r, s) = (usize::from(a), usize::from(b));
         let (zero, one) = if minimum(p, r).0 >= 0. {
             (r, s)
@@ -393,8 +406,10 @@ pub(in crate::pdlp::milp) fn evaluate(
     // A partition into cliques suffices. Ignoring any cross-machine
     // restrictions gives an upper bound on the number of units.
     drop(columns);
+
     let mut machine = Vec::with_capacity(n);
     let mut used = [false; 64];
+
     let mut next = vec![None; need + 1];
 
     let mut plans = Vec::new();
@@ -533,26 +548,33 @@ mod tests {
     #[test]
     fn either_precedence_row_can_use_an_upper_bound() {
         let ids = [0, 1, 2, 3, 4];
+
         for reverse in [-50., -49.] {
             let p = model(10., 2., 1., reverse);
+
             for mask in 0..4 {
                 let mut a = p.constraints().clone();
                 let mut lo = p.row_bounds().lower().to_vec();
                 let mut hi = p.row_bounds().upper().to_vec();
+
                 for i in [2, 3] {
                     let scale = if i == 2 { 4. } else { 0.75 };
                     let flipped = mask & (1 << (i - 2)) != 0;
+
                     for v in a.row_mut(i).1 {
                         *v *= if flipped { -scale } else { scale };
                     }
                     lo[i] *= scale;
                     hi[i] *= scale;
+
                     if flipped {
                         (lo[i], hi[i]) = (-hi[i], -lo[i]);
                     }
                 }
+
                 let q = p.with_linear_rows(a, Bounds::new(lo, hi).unwrap()).unwrap();
                 let (bound, point) = evaluate(&q, &ids, || false).unwrap();
+
                 if reverse == -50. {
                     assert_eq!(bound, -3.);
                     assert_eq!(point.unwrap().objective, 3.);
