@@ -70,9 +70,21 @@ fn scale(a: &[f64], lo: f64, hi: f64) -> f64 {
             .chain([lo, hi])
             .all(|v| v * factor / factor == v);
 
-    let factor = if safe { factor } else { 1. };
+    if safe { factor } else { 1. }
+}
 
-    if flip(a, lo, hi) { -factor } else { factor }
+struct Row {
+    index: usize,
+    factor: f64,
+    lo: f64,
+    hi: f64,
+}
+
+impl Row {
+    fn reverse(&mut self) {
+        self.factor = -self.factor;
+        (self.lo, self.hi) = (-self.hi, -self.lo);
+    }
 }
 
 fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
@@ -80,51 +92,75 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let bounds = p.row_bounds();
     let m = a.nrows();
     let mut rows = Vec::with_capacity(m);
-    let mut changed = false;
-
     for i in 0..m {
         if i % 256 == 0 && stop() {
             return None;
         }
-        let factor = scale(a.row(i).1, bounds.lower()[i], bounds.upper()[i]);
-        changed |= factor != 1.;
-        rows.push((i, factor));
+        let values = a.row(i).1;
+        let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+        let factor = scale(values, lo, hi);
+        let mut row = Row {
+            index: i,
+            factor,
+            lo: lo * factor,
+            hi: hi * factor,
+        };
+
+        // Choose a common orientation independent of which endpoint is
+        // present. The lower and upper sides can be different input rows.
+        if values.iter().find(|&&x| x != 0.).is_some_and(|&x| x < 0.) {
+            row.reverse();
+        }
+        rows.push(row);
     }
 
-    let sides = |(i, scale): (usize, f64)| {
-        let l = bounds.lower()[i] * scale;
-        let h = bounds.upper()[i] * scale;
-
-        if scale > 0. { (l, h) } else { (h, l) }
+    // Only identical normalized coefficients describe one expression.
+    // Even a single differing bit keeps the constraints independent.
+    let compare = |left: &Row, right: &Row| {
+        let (x, b) = a.row(left.index);
+        let (y, c) = a.row(right.index);
+        x.cmp(y).then_with(|| {
+            b.iter()
+                .map(|x| x * left.factor)
+                .partial_cmp(c.iter().map(|y| y * right.factor))
+                .unwrap()
+        })
     };
+    rows.sort_unstable_by(|x, y| compare(x, y).then(x.index.cmp(&y.index)));
+    rows.dedup_by(|later, first| {
+        if !compare(later, first).is_eq() {
+            return false;
+        }
+        first.lo = first.lo.max(later.lo);
+        first.hi = first.hi.min(later.hi);
+        true
+    });
 
-    // Compare the entire normalized rows. One differing bit in a
-    // coefficient or endpoint can change the set of feasible points.
-    let compare = |&left: &(usize, f64), &right: &(usize, f64)| {
-        let (i, u) = left;
-        let (j, v) = right;
-        let (x, b) = a.row(i);
-        let (y, c) = a.row(j);
+    let mut changed = rows.len() != m;
+    let mut nnz = 0;
 
-        x.cmp(y)
-            .then_with(|| sides(left).partial_cmp(&sides(right)).unwrap())
-            .then_with(|| {
-                b.iter()
-                    .map(|x| x * u)
-                    .partial_cmp(c.iter().map(|y| y * v))
-                    .unwrap()
-            })
-    };
-    rows.sort_unstable_by(|x, y| compare(x, y).then(x.0.cmp(&y.0)));
-    rows.dedup_by(|x, y| compare(x, y).is_eq());
+    for row in &mut rows {
+        if row.lo > row.hi {
+            return None;
+        }
+        let values = a.row(row.index).1;
+        nnz += values.len();
+        // Now choose the orientation used by structure recognition.
+        if row.factor < 0. {
+            row.reverse();
+        }
+        if flip(values, row.lo, row.hi) {
+            row.reverse();
+        }
+        changed |= row.factor != 1.;
+    }
 
-    if !changed && rows.len() == m || stop() {
+    if !changed || stop() {
         return None;
     }
 
-    rows.sort_unstable_by_key(|r| r.0);
+    rows.sort_unstable_by_key(|r| r.index);
 
-    let nnz = rows.iter().map(|r| a.row(r.0).0.len()).sum();
     let mut lo = Vec::with_capacity(rows.len());
     let mut hi = Vec::with_capacity(rows.len());
     let mut ptr = Vec::with_capacity(rows.len() + 1);
@@ -133,18 +169,17 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
 
     ptr.push(0);
 
-    for &(i, factor) in &rows {
+    for row in &rows {
         if lo.len() % 256 == 0 && stop() {
             return None;
         }
 
-        let (l, h) = sides((i, factor));
-        lo.push(l);
-        hi.push(h);
+        lo.push(row.lo);
+        hi.push(row.hi);
 
-        let (indices, input) = a.row(i);
+        let (indices, input) = a.row(row.index);
         cols.extend_from_slice(indices);
-        values.extend(input.iter().map(|v| v * factor));
+        values.extend(input.iter().map(|v| v * row.factor));
         ptr.push(cols.len() as u32);
     }
     let a = crate::Csr::from_raw_parts(rows.len(), a.ncols(), ptr, cols, values).ok()?;
@@ -240,7 +275,7 @@ mod tests {
     use crate::Csr;
 
     #[test]
-    fn only_identical_scaled_rows_collapse() {
+    fn exact_parallel_rows_intersect_and_nearby_coefficients_stay_separate() {
         let special = 2.0_f64.next_up();
         let p = Problem::minimize(
             vec![1., 2.],
@@ -272,13 +307,48 @@ mod tests {
         )
         .unwrap();
         let q = restore(&p, || false).unwrap();
-        assert_eq!(
-            q.constraints().values(),
-            &[1., 2., 1., special, 1., 2., 1., 2.]
-        );
-        assert_eq!(q.row_bounds().lower(), &[0., 0., 0., 1.]);
-        assert_eq!(q.row_bounds().upper(), &[2., 2., special, 2.]);
+        assert_eq!(q.constraints().values(), &[1., 2., 1., special]);
+        assert_eq!(q.row_bounds().lower(), &[1., 0.]);
+        assert_eq!(q.row_bounds().upper(), &[2., 2.]);
         assert!(restore(&q, || false).is_none());
+    }
+
+    #[test]
+    fn separate_inequalities_recover_an_equality_in_both_orientations() {
+        for factors in [[-0.5, 4., -2.], [8., 0.25, 1.]] {
+            let matrix = Csr::from_triplets(
+                3,
+                2,
+                factors
+                    .into_iter()
+                    .enumerate()
+                    .flat_map(|(i, f)| [(i, 0, f), (i, 1, -2. * f)]),
+            )
+            .unwrap();
+            let intervals = |upper| {
+                let (lo, hi) = factors
+                    .into_iter()
+                    .zip([(3., f64::INFINITY), (f64::NEG_INFINITY, upper), (-2., 4.)])
+                    .map(|(f, (l, h))| {
+                        if f < 0. {
+                            (f * h, f * l)
+                        } else {
+                            (f * l, f * h)
+                        }
+                    })
+                    .unzip();
+                Bounds::new(lo, hi).unwrap()
+            };
+            let mut p =
+                Problem::minimize(vec![1., 2.], matrix, intervals(3.), Bounds::nonnegative(2))
+                    .unwrap();
+            let q = restore(&p, || false).unwrap();
+            assert_eq!(q.constraints().values(), &[1., -2.]);
+            assert_eq!(q.row_bounds(), &Bounds::equal_to(vec![3.]).unwrap());
+            assert!(restore(&q, || false).is_none());
+            p.set_row_bounds(intervals(3.0_f64.next_down())).unwrap();
+            assert!(restore(&p, || false).is_none());
+        }
     }
 
     #[test]
