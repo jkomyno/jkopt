@@ -3,9 +3,9 @@
 use super::super::{integral::Signs, links::gated_columns};
 use super::{LIMIT, Problem, Series, Stage};
 
-const NONE: usize = usize::MAX;
+pub(super) const NONE: usize = usize::MAX;
 
-fn small(x: f64) -> Option<i64> {
+pub(super) fn small(x: f64) -> Option<i64> {
     (x.fract() == 0. && (0.0..=1_048_576.).contains(&x)).then_some(x as i64)
 }
 
@@ -99,6 +99,7 @@ fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(us
             penalty: small(p.sense().sign() * p.objective()[end])?,
             previous,
             group: NONE,
+            charged: false,
         },
     ))
 }
@@ -204,5 +205,11 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         return None;
     }
     ends.sort_unstable();
-    Some(Series { stages, ends, fees })
+    let supply = super::pool::select(p, &position, &mut stages, &integer, stop)?;
+    Some(Series {
+        stages,
+        ends,
+        fees,
+        supply,
+    })
 }

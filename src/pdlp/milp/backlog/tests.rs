@@ -66,6 +66,10 @@ fn model(seed: usize, paired: usize, repeat: bool) -> Problem {
 }
 
 fn best(p: &Problem, paired: usize, repeat: bool) -> f64 {
+    limited(p, paired, repeat, 4, 4)
+}
+
+fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: i32) -> f64 {
     let c = p.objective();
     let mut best = f64::INFINITY;
     // Enumerate each feasible integral allocation on both dates.
@@ -74,6 +78,9 @@ fn best(p: &Problem, paired: usize, repeat: bool) -> f64 {
             for x in 0..=2 - a {
                 for y in 0..=2 - b {
                     if (paired & 1 != 0 && a * b > 0) || (paired & 2 != 0 && x * y > 0) {
+                        continue;
+                    }
+                    if a + b > first_cap || a + b + x + y > total_cap {
                         continue;
                     }
                     let first = a + b > 0;
@@ -129,4 +136,81 @@ fn no_charge_for_uncontrolled_or_fractional_servicing() {
     assert!(lower(&p, &[10, 11, 12, 13], || false).is_none());
     assert!(lower(&p, &[8, 9], || true).is_none());
     assert_eq!(lower(&p, &[8, 9], || false), Some(best(&p, 0, false)));
+}
+
+fn stock(p: &Problem, first: i32, second: i32, unlimited: bool) -> Problem {
+    let n = p.num_vars();
+    let m = p.num_rows();
+    let mut entries = Vec::new();
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+    for i in 0..m {
+        let (cols, a) = p.constraints().row(i);
+        entries.extend(cols.iter().zip(a).map(|(&j, &v)| (i, j as usize, v)));
+    }
+    // A unit can move from the first to the second period but cannot
+    // be used twice. If the first row omits stock it is an outside supply.
+    entries.extend([
+        (m, 0, 1.),
+        (m, 1, 1.),
+        (m + 1, 2, -1.),
+        (m + 1, 3, -1.),
+        (m + 1, n, 1.),
+    ]);
+    if !unlimited {
+        entries.push((m, n, 1.));
+    }
+    lo.extend([f64::NEG_INFINITY, -f64::from(second)]);
+    hi.extend([f64::from(first), f64::INFINITY]);
+    let mut costs = p.objective().to_vec();
+    costs.push(0.);
+    let mut upper = p.var_bounds().upper().to_vec();
+    upper.push(f64::INFINITY);
+    let build = if p.sense() == crate::Sense::Minimize {
+        Problem::minimize
+    } else {
+        Problem::maximize
+    };
+    build(
+        costs,
+        Csr::from_triplets(m + 2, n + 1, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; n + 1], upper).unwrap(),
+    )
+    .unwrap()
+    .with_offset(p.offset())
+    .unwrap()
+}
+
+#[test]
+fn the_stock_price_counts_only_complete_supply_chains() {
+    let ids = (8..14).collect::<Vec<_>>();
+    let mut improved = 0;
+    for seed in 0_usize..64 {
+        let paired = seed % 4;
+        let repeat = seed.is_multiple_of(3);
+        let p = model(seed, paired, repeat);
+        let before = lower(&p, &ids, || false).unwrap();
+        for first in 0..=2 {
+            for second in 0..=2 {
+                for free in [false, true] {
+                    let q = stock(&p, first, second, free);
+                    let bound = lower(&q, &ids, || false).unwrap();
+                    let exact = limited(
+                        &q,
+                        paired,
+                        repeat,
+                        first,
+                        if free { 4 } else { first + second },
+                    );
+                    assert!(
+                        before <= bound && bound <= exact,
+                        "{seed} {first} {second} {free} {before} {bound} {exact}"
+                    );
+                    improved += usize::from(bound > before);
+                }
+            }
+        }
+    }
+    assert!(improved > 300);
 }
