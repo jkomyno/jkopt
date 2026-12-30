@@ -5,6 +5,7 @@
 use super::{Incumbent, Problem, candidate, units::quotient};
 
 mod cover;
+mod subsets;
 
 const SCALE: f64 = (1 << 20) as f64;
 
@@ -64,7 +65,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
     let m = rows.len();
 
     if !(2..=64).contains(&m)
-        || !(m..=(2 * m).min(64)).contains(&jobs)
+        || !(m..=(2 * m).clamp(subsets::JOBS, 64)).contains(&jobs)
         || job.iter().flatten().count() != ids.len()
         || ids.len() != jobs * m
         || ids.iter().any(|&j| job[j].is_none())
@@ -390,6 +391,34 @@ pub(super) fn evaluate(
 
     let bins = read(p, ids)?;
     let n = bins[0].column.len();
+    if n <= subsets::JOBS {
+        let (value, assigned) = subsets::solve(&bins, &stop)?;
+        let mut x = vec![0.; p.num_vars()];
+        for (bin, &mask) in bins.iter().zip(&assigned) {
+            for (i, &j) in bin.column.iter().enumerate() {
+                x[j] = f64::from((mask >> i) & 1 != 0);
+            }
+            for r in &bin.resources {
+                let terms = r
+                    .weight
+                    .iter()
+                    .zip(&bin.column)
+                    .map(|(&w, &j)| [w, x[j]])
+                    .chain([[-r.capacity, 1.]]);
+                let v = crate::pdlp::rounding::rounded_pairs(terms);
+                if v > 0. {
+                    x[r.slack] =
+                        if r.capacity.fract() == 0. && r.weight.iter().all(|w| w.fract() == 0.) {
+                            v
+                        } else {
+                            v.next_up()
+                        };
+                }
+            }
+        }
+        let lower = rounded_bound(&bins, value as f64 / SCALE);
+        return Some((lower, candidate(p, x, ids, 1e-10)));
+    }
     let mut ceiling = vec![i64::MAX; n];
     let cost = Costs::build(&bins, &mut ceiling);
     // All rounded overloads are multiples of this common unit.
