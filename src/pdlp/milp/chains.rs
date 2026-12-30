@@ -671,7 +671,7 @@ mod tests {
         for seed in 0..256 {
             let p = instance(seed, false, false);
             let mut rhs = p.row_bounds().lower().to_vec();
-            for pair in rhs[2..].chunks_exact_mut(2) {
+            for pair in rhs[2..].as_chunks_mut::<2>().0 {
                 pair[0] = lag() - 100.;
                 pair[1] = lag();
             }
