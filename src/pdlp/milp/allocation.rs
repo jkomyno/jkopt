@@ -13,9 +13,23 @@ mod bundles;
 
 #[derive(Clone, Copy)]
 struct Choice {
-    item: usize,
-    column: usize,
-    value: u64,
+    // At most 512 item rows and 65536 columns. Keep rewards up to
+    // 10^9 compact here and widen before adding across items.
+    item: u16,
+    column: u16,
+    value: u32,
+}
+
+impl Choice {
+    fn item(self) -> usize {
+        usize::from(self.item)
+    }
+    fn column(self) -> usize {
+        usize::from(self.column)
+    }
+    fn value(self) -> u64 {
+        u64::from(self.value)
+    }
 }
 
 pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> Option<Incumbent> {
@@ -70,7 +84,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             }
             for &j in cols {
                 let j = j as usize;
-                if j == level || item[j].replace(defaults.len()).is_some() {
+                if j == level || item[j].replace(defaults.len() as u16).is_some() {
                     return None;
                 }
             }
@@ -124,8 +138,8 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             }
             choices.push(Choice {
                 item: item[column].take()?,
-                column,
-                value: value as u64,
+                column: column as u16,
+                value: value as u32,
             });
         }
         // An empty preference list imposes a zero ceiling on the
@@ -165,7 +179,7 @@ fn allocate(
     let mut lower = 0;
     let mut upper = preferences
         .iter()
-        .map(|options| options.iter().map(|x| x.value).sum::<u64>())
+        .map(|options| options.iter().map(|x| x.value()).sum::<u64>())
         .min()?
         + 1;
 
@@ -177,7 +191,7 @@ fn allocate(
             let mut value = 0;
 
             for choice in options {
-                value += choice.value;
+                value += choice.value();
                 required += 1;
 
                 if value >= target {
@@ -204,8 +218,8 @@ fn allocate(
             if remaining == 0 {
                 break;
             }
-            let threshold = remaining.min(choice.value);
-            let end = options.partition_point(|x| x.value >= threshold);
+            let threshold = remaining.min(choice.value());
+            let end = options.partition_point(|x| x.value() >= threshold);
             slots.push(&options[..end]);
             remaining -= threshold;
         }
@@ -257,7 +271,7 @@ fn partition(
 
         for choice in options {
             let item = 1 << choice.item;
-            values[item] = choice.value.max(values[item]);
+            values[item] = choice.value().max(values[item]);
         }
 
         let mut next = vec![0; size];
@@ -295,7 +309,7 @@ fn partition(
             let bit = 1 << choice.item;
 
             if bundle & bit != 0 {
-                columns[choice.item] = choice.column;
+                columns[choice.item()] = choice.column();
                 bundle ^= bit;
             }
         }
@@ -310,14 +324,15 @@ fn augment(
     columns: &mut [usize],
     seen: &mut [bool],
 ) -> bool {
-    for &Choice { item, column, .. } in slots[slot] {
+    for &choice in slots[slot] {
+        let item = choice.item();
         if std::mem::replace(&mut seen[item], true) {
             continue;
         }
 
         if owners[item].is_none_or(|old| augment(old, slots, owners, columns, seen)) {
             owners[item] = Some(slot);
-            columns[item] = column;
+            columns[item] = choice.column();
             return true;
         }
     }
@@ -484,9 +499,9 @@ mod tests {
                     let value = ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
                     if value != 0 {
                         options.push(Choice {
-                            item: i,
-                            column: r * n + i,
-                            value,
+                            item: i as u16,
+                            column: (r * n + i) as u16,
+                            value: value as u32,
                         });
                     }
                 }

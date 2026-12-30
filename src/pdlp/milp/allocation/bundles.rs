@@ -40,8 +40,8 @@ impl<const K: usize> Search<K> {
         let items = &mut self.items[..self.count];
         for (r, choices) in preferences.iter().enumerate() {
             for c in choices {
-                let v = &mut items[c.item].value[r];
-                *v = (*v).max(c.value);
+                let v = &mut items[c.item()].value[r];
+                *v = (*v).max(c.value());
             }
         }
 
@@ -240,9 +240,9 @@ fn assign<const K: usize>(
     // the same recipient and item therefore use the best one.
     for (r, choices) in preferences.iter().enumerate() {
         for c in choices {
-            if usize::from(s.owner[c.item]) == r {
-                columns[c.item] = c.column;
-                s.owner[c.item] = FREE;
+            if usize::from(s.owner[c.item()]) == r {
+                columns[c.item()] = c.column();
+                s.owner[c.item()] = FREE;
             }
         }
     }
