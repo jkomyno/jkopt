@@ -1,0 +1,60 @@
+table	tool	baseline	candidate	options
+sample	jkopt	945bf78b	45e2eed5	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	945bf78b	45e2eed5	--panel sample --form mixed-shifted --orders 527189 222891 348119
+compact	jkopt	945bf78b	45e2eed5	--panel compact --orders original --rounds 3
+fixed	jkopt	945bf78b	45e2eed5	--panel compact --orders original --nodes 64
+compact-mixed	jkopt	945bf78b	45e2eed5	--panel compact --form mixed-shifted --orders 629413
+shipment	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --orders original reverse 174387 435511 470194 --rounds 2
+shipment-fixed	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --nodes 800 --orders original reverse 174387 --rounds 2
+rewrite-signed	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form signed --nodes 1 --orders 539073 700421 163441
+rewrite-redundant	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form redundant --nodes 1 --orders 539073 700421 163441
+rewrite-split	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form split --nodes 1 --orders 539073 700421 163441
+rewrite-odd	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form odd --nodes 1 --orders 539073 700421 163441
+rewrite-slack	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form slack --nodes 1 --orders 539073 700421 163441
+rewrite-mixed	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form mixed --nodes 1 --orders 539073 700421 163441
+rewrite-objective	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form objective --nodes 1 --orders 539073 700421 163441
+rewrite-mixed-objective	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form mixed-objective --nodes 1 --orders 539073 700421 163441
+rewrite-complement	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form complement --nodes 1 --orders 539073 700421 163441
+rewrite-mixed-complement	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form mixed-complement --nodes 1 --orders 539073 700421 163441
+rewrite-shifted	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form shifted --nodes 1 --orders 539073 700421 163441
+rewrite-mixed-shifted	jkopt	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --form mixed-shifted --nodes 1 --orders 539073 700421 163441
+degree	jkopt	945bf78b	45e2eed5	--panel sample --only bienst2 --orders original reverse 174387 756371 71053 --rounds 2
+cycles	jkopt	945bf78b	45e2eed5	--panel cycles --seed 979115 --count 10 --nodes 1 --orders original reverse 918581
+cycles-mixed	jkopt	945bf78b	45e2eed5	--panel cycles --seed 762439 --count 10 --nodes 1 --form mixed-shifted --orders 135781 793751
+other	jkopt	945bf78b	45e2eed5	--panel generated --form mixed-shifted --seed 565217 --count 32 --nodes 1 --orders 57871 539683
+transport	jkopt	945bf78b	45e2eed5	--panel transport --seed 482135 --count 12 --nodes 1 --orders original reverse 730753
+transportchange	jkopt	945bf78b	45e2eed5	--panel transport --seed 482147 --count 12 --nodes 1 --form mixed-shifted --orders 480707 973271
+lanes	jkopt	945bf78b	45e2eed5	--panel lanes --seed 482159 --count 12 --nodes 1 --orders original reverse 730753
+laneschange	jkopt	945bf78b	45e2eed5	--panel lanes --seed 482171 --count 12 --nodes 1 --form mixed-shifted --orders 480707 973271
+scaled	jkopt	945bf78b	45e2eed5	--panel scaled-transport --seed 797403 --count 12 --orders original reverse 174387 --nodes 1
+scaled-mixed	jkopt	945bf78b	45e2eed5	--panel scaled-transport --seed 498577 --count 16 --nodes 1 --form mixed-shifted --orders 944153 186431
+large-118731	jkopt	945bf78b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 118731 --count 16
+large-760137	jkopt	945bf78b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 760137 --count 64
+large-435303	jkopt	945bf78b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 435303 --count 80
+fresh-orig	jkopt	945bf78b	45e2eed5	--panel large-transport --orders original --seed 175847 --count 32 --nodes 1
+fresh-mixed	jkopt	945bf78b	45e2eed5	--panel large-transport --form mixed-shifted --orders 342117 --seed 718045 --count 32 --nodes 1
+repeat-gen-ip054	jkopt	945bf78b	45e2eed5	--panel compact --only gen-ip054 --orders original --nodes 60000 --rounds 2
+repeat-mas74	jkopt	945bf78b	45e2eed5	--panel compact --only mas74 --orders original --nodes 24000 --rounds 2
+repeat-tr12-30	jkopt	945bf78b	45e2eed5	--panel compact --only tr12-30 --orders original --nodes 1200 --rounds 2
+repeat-mixed-assign1-5-8	jkopt	945bf78b	45e2eed5	--panel compact --only assign1-5-8 --form mixed-shifted --orders 629413 --nodes 3200 --rounds 2
+repeat-mixed-gen-ip054	jkopt	945bf78b	45e2eed5	--panel compact --only gen-ip054 --form mixed-shifted --orders 629413 --nodes 54000 --rounds 2
+repeat-mixed-mas74	jkopt	945bf78b	45e2eed5	--panel compact --only mas74 --form mixed-shifted --orders 629413 --nodes 20000 --rounds 2
+repeat-mixed-supportcase20	jkopt	945bf78b	45e2eed5	--panel compact --only supportcase20 --form mixed-shifted --orders 629413 --nodes 320 --rounds 2
+heap-cycle	jkopt-heap	945bf78b	45e2eed5	--panel cycles --seed 979115 --count 5 --orders original --nodes 1
+heap-cycled	jkopt-heap	945bf78b	45e2eed5	--panel cycles --seed 762439 --count 5 --form mixed-shifted --orders 135781 --nodes 1
+heap-degree	jkopt-heap	945bf78b	45e2eed5	--panel sample --only bienst2 --orders original reverse 174387 --nodes 4
+heap-pub	jkopt-heap	945bf78b	45e2eed5	--panel compact --only ran14x18-disj-8 --nodes 800 --orders original reverse 174387
+heap-transport	jkopt-heap	945bf78b	45e2eed5	--panel transport --seed 790571 --count 4 --orders original --nodes 1
+heap-transportmix	jkopt-heap	945bf78b	45e2eed5	--panel transport --seed 790583 --count 4 --form mixed-shifted --orders 480707 --nodes 1
+heap-lanes	jkopt-heap	945bf78b	45e2eed5	--panel lanes --seed 790595 --count 4 --orders original --nodes 1
+heap-lanesmix	jkopt-heap	945bf78b	45e2eed5	--panel lanes --seed 790607 --count 4 --form mixed-shifted --orders 480707 --nodes 1
+heap-sample	jkopt-heap	945bf78b	45e2eed5	--panel sample --orders original --nodes 64
+heap-public	jkopt-heap	bb76af7b	45e2eed5	--panel compact --only ran14x18-disj-8 --orders original --nodes 1
+heap-narrow	jkopt-heap	bb76af7b	45e2eed5	--panel lanes --seed 928085 --count 16 --orders original --nodes 1
+heap-large-118731	jkopt-heap	bb76af7b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 118731 --count 16
+heap-large-760137	jkopt-heap	bb76af7b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 760137 --count 64
+heap-large-435303	jkopt-heap	bb76af7b	45e2eed5	--panel large-transport --orders original --nodes 1 --seed 435303 --count 80
+heap-fresh-orig	jkopt-heap	bb76af7b	45e2eed5	--panel large-transport --orders original --seed 175847 --count 32 --nodes 1
+heap-fresh-mixed	jkopt-heap	bb76af7b	45e2eed5	--panel large-transport --form mixed-shifted --orders 342117 --seed 718045 --count 32 --nodes 1
+heap-compact	jkopt-heap	945bf78b	45e2eed5	--panel compact --orders original --nodes 64
+heap-different	jkopt-heap	945bf78b	45e2eed5	--panel compact --only supportcase20 --form mixed-shifted --orders 629413 --nodes 320

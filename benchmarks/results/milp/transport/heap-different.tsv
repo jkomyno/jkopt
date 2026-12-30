@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-shifted	629413	320	jkopt	supportcase20	NodeLimit	70630	18588.02095785242	0.000000000029103830456733704	320	394847	3907169	39720518681	83078767
+1	mixed-shifted	629413	320	baseline	supportcase20	NodeLimit	70630	18588.02095785242	0.000000000029103830456733704	320	394847	3907169	39720518681	83078767

@@ -153,15 +153,64 @@ class SavedComparisons(unittest.TestCase):
             "routes": (0, 0, 0, 0),
             "neos-small": (0, 0, 0, 0),
         }
+        self.check_saved_suite("coordinates", expected)
+
+    def test_saved_transport(self):
+        expected = {
+            "sample": (138, 144, 138, 144),
+            "sample-mixed": (69, 72, 69, 72),
+            "compact": (159, 171, 156, 168),
+            "fixed": (48, 52, 47, 51),
+            "compact-mixed": (40, 42, 39, 41),
+            "shipment": (10, 10, 0, 0),
+            "shipment-fixed": (6, 6, 0, 0),
+            "rewrite-signed": (1, 1, 0, 0),
+            "rewrite-redundant": (1, 1, 0, 0),
+            "rewrite-split": (3, 3, 0, 0),
+            "rewrite-odd": (2, 2, 0, 0),
+            "rewrite-slack": (3, 3, 0, 0),
+            "rewrite-mixed": (2, 2, 0, 0),
+            "rewrite-objective": (3, 3, 0, 0),
+            "rewrite-mixed-objective": (2, 2, 0, 0),
+            "rewrite-complement": (3, 3, 0, 0),
+            "rewrite-mixed-complement": (2, 2, 0, 0),
+            "rewrite-shifted": (3, 3, 0, 0),
+            "rewrite-mixed-shifted": (2, 2, 0, 0),
+            "degree": (10, 10, 10, 10),
+            "cycles": (120, 120, 97, 97),
+            "cycles-mixed": (80, 80, 68, 68),
+            "other": (512, 512, 512, 512),
+            "transport": (144, 144, 144, 144),
+            "transportchange": (96, 96, 96, 96),
+            "lanes": (144, 144, 65, 65),
+            "laneschange": (96, 96, 47, 47),
+            "scaled": (288, 288, 12, 12),
+            "scaled-mixed": (256, 256, 6, 6),
+            "large-118731": (128, 128, 16, 16),
+            "large-760137": (512, 512, 65, 65),
+            "large-435303": (640, 640, 81, 81),
+            "fresh-orig": (256, 256, 33, 33),
+            "fresh-mixed": (256, 256, 34, 34),
+            "repeat-gen-ip054": (0, 0, 0, 0),
+            "repeat-mas74": (0, 0, 0, 0),
+            "repeat-tr12-30": (0, 0, 0, 0),
+            "repeat-mixed-assign1-5-8": (0, 0, 0, 0),
+            "repeat-mixed-gen-ip054": (0, 0, 0, 0),
+            "repeat-mixed-mas74": (0, 0, 0, 0),
+            "repeat-mixed-supportcase20": (0, 0, 0, 0),
+        }
+        self.check_saved_suite("transport", expected)
+
+    def check_saved_suite(self, suite, expected):
         directory = (
-            Path(__file__).resolve().parents[1] / "benchmarks/results/milp/coordinates"
+            Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite
         )
         with (directory / "runs.tsv").open() as stream:
             for run in csv.DictReader(stream, delimiter="\t"):
                 if run["tool"] == "jkopt":
                     name = run["table"]
                     check_saved(
-                        self, f"coordinates/{name}", run["options"], expected.pop(name)
+                        self, f"{suite}/{name}", run["options"], expected.pop(name)
                     )
         self.assertFalse(expected)
 
