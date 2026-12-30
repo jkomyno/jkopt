@@ -54,17 +54,22 @@ finite upper bounds must be nonnegative integers at most 65,535.
 A conservative sum of maximum costs, excluding the constant objective
 offset, must be below one billion.
 
-Native GPU paths allow inventory up to 127. The CPU allows at most
-4,194,304 cells in the table of periods by inventory levels. Its width
-is the largest carry capacity plus one. One additional row stores
-indices for a [moving minimum](regressions.md#one-inventory-update-for-all-cpu-widths).
+Native GPU paths allow inventory up to 127 and use fixed-width rows.
+The CPU accepts at most 4,194,304 cells when multiplying the number
+of periods by the largest carry capacity plus one. At widths of at
+least 32 it first tries an [interval bound](milp-inventory.md#pricing-before-the-stock-table).
+If needed, the CPU then packs rows of viable levels into one table.
+One additional row stores indices for a
+[moving minimum](regressions.md#one-inventory-update-for-all-cpu-widths).
 
 For demand `d` and ending stock `t`, a positive order requires previous
 stock `s` in `[d+t−capacity, d+t)`. The cheapest such order minimizes
 previous cost minus unit price times `s`. The alternative `s = d+t`
 avoids the setup charge. Each stock level enters and leaves the queue
-at most once per period. The CPU skips levels that even full production
-cannot reach.
+at most once per period. The CPU skips levels that full production
+cannot reach or remaining demand cannot consume. Balance and setup
+rows can be reversed independently. When a closed period has no
+setup coefficient, the unused switch can stay off at no cost.
 
 The CPU also recognizes a single path of 2 to 1,024 periods with
 cumulative balances. Each equality sums a growing prefix of production

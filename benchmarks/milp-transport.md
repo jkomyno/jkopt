@@ -187,8 +187,8 @@ at different times within the one-second budget.
 Without a deadline, both [allocation probes](results/milp/transport/heap-different.tsv)
 reached the same cost 70,630, bound 18,588.02 and 394,847 iterations
 at 320 LPs. They each requested 39.72 GB in total, peaking at 83.08 MB
-live. Finding the underlying inventory structure in this formulation
-would avoid substantial work.
+live. A [follow-up](milp-inventory.md#allocation-counts) recovered
+the inventory balances and reduced that solve to 2.91 MB of requests.
 
 ## Reproduce the comparison
 

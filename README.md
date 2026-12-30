@@ -153,7 +153,7 @@ confirms the disputed objective, giving **24/24** with audited references.
 
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls) and
-[53 of 72](benchmarks/milp-transport.md). The latest three rounds
+[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-inventory.md#wider-controls)
 each had 57 audited passes and 15 timeouts.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
@@ -163,8 +163,12 @@ At the one-LP cap jkopt matched every enumerated optimum in
 [1,200 small delivery trials](benchmarks/milp-delivery.md),
 [1,800 shared-vehicle trials](benchmarks/milp-fleet.md),
 [784 longer or rescaled schedules](benchmarks/milp-calendars.md),
-[1,504 trials including shifted integer domains](benchmarks/milp-coordinates.md)
-and [2,816 transport trials](benchmarks/milp-transport.md#generated-models).
+[1,504 trials including shifted integer domains](benchmarks/milp-coordinates.md),
+[2,816 transport trials](benchmarks/milp-transport.md#generated-models)
+and [1,536 inventory trials](benchmarks/milp-inventory.md#generated-models).
+On a 300-period schedule in 13 formulations and three orders each,
+passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
+on the combined rewrite fell from 83.64 to 2.66 MB.
 On `neos-4954672-berkel` it closed a 20.60% gap at 2,612,710.
 Reusing resource prices then cut the median from 38.54 to 9.85 ms
 and the relaxation count from 2,909 to 206.
