@@ -26,31 +26,26 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     let mut known = vec![false; m];
 
     let mut switches = vec![None; m];
-    let mut equations = Vec::new();
 
     for i in 0..p.num_rows() {
         if i.is_multiple_of(32) && expired() {
             return None;
         }
 
-        let (col, val) = a.row(i);
-
         if rows.lower()[i] == rows.upper()[i] {
-            let mut output = None;
-
-            for (&j, &v) in col.iter().zip(val) {
-                if v == -1. && output.is_none() {
-                    output = Some(j as usize);
-                } else {
-                    small(v)?;
-                }
-            }
-            equations.push((i, output?));
-        } else if val == [1.]
-            && rows.lower()[i] <= 0.
-            && rows.upper()[i] >= vars.upper()[col[0] as usize]
-        {
             continue;
+        }
+        let (cols, weights) = a.row(i);
+        if let [j] = cols {
+            let up = vars.upper()[*j as usize];
+            let (lo, hi) = match weights[0] {
+                1. => (0., up),
+                -1. => (-up, 0.),
+                _ => return None,
+            };
+            if rows.lower()[i] > lo || rows.upper()[i] < hi {
+                return None;
+            }
         } else {
             let (x, y, cap) = gate(p, i, &binary)?;
 
@@ -62,30 +57,40 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     }
 
     let mut prefixes = vec![None; n];
-    let mut bills = Vec::new();
+    let mut bills = Vec::with_capacity(m - 3 * n);
 
-    for (k, (i, s)) in equations.into_iter().enumerate() {
-        if k.is_multiple_of(32) && expired() {
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(32) && expired() {
             return None;
         }
-
-        if binary[s] || switches[s].is_some() {
-            return None;
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
         }
 
+        // Every production column has a gate. The one other column in
+        // a prefix is its inventory, even for zero demand in period one.
         let (col, val) = a.row(i);
-
+        let k = col.iter().position(|&j| switches[j as usize].is_none())?;
+        let s = col[k] as usize;
+        let sign = -val[k];
         if col.len() >= 2
+            && !binary[s]
+            && sign.abs() == 1.
             && col
                 .iter()
                 .zip(val)
-                .all(|(&j, &v)| j as usize == s || (v == 1. && switches[j as usize].is_some()))
+                .all(|(&j, &v)| j as usize == s || (v == sign && switches[j as usize].is_some()))
         {
-            if prefixes.get_mut(col.len() - 2)?.replace((i, s)).is_some() {
+            let total = small(sign * rows.lower()[i])?;
+            if prefixes
+                .get_mut(col.len() - 2)?
+                .replace((i, s, total))
+                .is_some()
+            {
                 return None;
             }
-        } else if rows.lower()[i] == 0. {
-            bills.push((i, s));
+        } else if rows.lower()[i] == 0. && bills.len() < m - 3 * n {
+            bills.push(i);
         } else {
             return None;
         }
@@ -100,7 +105,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
             return None;
         }
 
-        let (i, s) = prefix?;
+        let (i, s, total) = prefix?;
         let mut added = a
             .row(i)
             .0
@@ -115,7 +120,6 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         known[s] = true;
         known[x] = true;
         let (y, cap) = switches[x]?;
-        let total = small(rows.lower()[i])?;
         let demand = total.checked_sub(previous)?;
         previous = total;
 
@@ -169,7 +173,7 @@ type Totals = Vec<(usize, usize)>;
 // Expand nonnegative accounting equalities in reverse dependency order.
 // A positive effective price on each total bounds every intermediate
 // value by the same integer cost limit as the final objective.
-fn costs(p: &Problem, mut bills: Totals, mut known: Vec<bool>) -> Option<(Vec<u32>, Totals)> {
+fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Vec<u32>, Totals)> {
     let mut prices = p
         .objective()
         .iter()
@@ -179,40 +183,48 @@ fn costs(p: &Problem, mut bills: Totals, mut known: Vec<bool>) -> Option<(Vec<u3
     let mut totals = Vec::with_capacity(bills.len());
 
     while !bills.is_empty() {
-        let k = bills.iter().position(|&(i, s)| {
-            p.constraints()
+        // A bill is ready once only its output is still unknown.
+        // Store the position within the row to retain the output sign.
+        let (k, pos) = bills.iter().enumerate().find_map(|(k, &i)| {
+            let mut unknown = p
+                .constraints()
                 .row(i)
                 .0
                 .iter()
-                .all(|&j| j as usize == s || known[j as usize])
+                .enumerate()
+                .filter(|&(_, &j)| !known[j as usize]);
+            let (pos, _) = unknown.next()?;
+            unknown.next().is_none().then_some((k, pos))
         })?;
-        let (i, s) = bills.swap_remove(k);
-
-        if known[s] || p.var_bounds().upper()[s] != f64::INFINITY {
+        let i = bills.swap_remove(k);
+        let (cols, values) = p.constraints().row(i);
+        let s = cols[pos] as usize;
+        if values[pos].abs() != 1. || p.var_bounds().upper()[s] != f64::INFINITY {
             return None;
         }
         known[s] = true;
-        totals.push((i, s));
+        totals.push((i, pos));
     }
 
     if known.contains(&false) {
         return None;
     }
 
-    for &(i, s) in totals.iter().rev() {
+    for &(i, pos) in totals.iter().rev() {
+        let (col, val) = p.constraints().row(i);
+        let s = col[pos] as usize;
+        let sign = -val[pos];
         let rate = prices[s];
 
         if rate == 0 {
             return None;
         }
 
-        let (col, val) = p.constraints().row(i);
-
         for (&j, &v) in col.iter().zip(val) {
             let j = j as usize;
 
             if j != s {
-                let next = prices[j].checked_add(small(v)?.checked_mul(rate)?)?;
+                let next = prices[j].checked_add(small(sign * v)?.checked_mul(rate)?)?;
 
                 if next > 65535 {
                     return None;
@@ -230,15 +242,20 @@ mod tests {
     use crate::{Bounds, Csr};
 
     fn plan(change: &str) -> Problem {
+        signed_plan(change, 0)
+    }
+
+    fn signed_plan(change: &str, mask: u32) -> Problem {
         let mut entries = Vec::new();
         let mut lo = Vec::new();
         let mut hi = Vec::new();
-        let mut row = |l, h, terms: &[(usize, f64)]| {
+        let mut row = |l: f64, h: f64, terms: &[(usize, f64)]| {
+            let reverse = mask & (1 << lo.len()) != 0;
             for &(j, v) in terms {
-                entries.push((lo.len(), j, v));
+                entries.push((lo.len(), j, if reverse { -v } else { v }));
             }
-            lo.push(l);
-            hi.push(h);
+            lo.push(if reverse { -h } else { l });
+            hi.push(if reverse { -l } else { h });
         };
 
         let inf = f64::INFINITY;
@@ -250,7 +267,9 @@ mod tests {
         row(4., 4., &[(0, 1.), (1, 1.), (2, 1.), (6, -1.)]);
         row(-inf, 0., &[(1, 1.), (4, -9.)]);
         row(2., 2., &[(2, 1.), (8, -1.)]);
-        row(0., 0., &[(3, 8.), (4, 8.), (5, 8.), (9, -1.)]);
+        let fee = if change == "credit" { -8. } else { 8. };
+        let rate = if change == "half" { -2. } else { -1. };
+        row(0., 0., &[(3, fee), (4, 8.), (5, 8.), (9, rate)]);
         row(-inf, 0., &[(0, 1.), (3, -9.)]);
         row(0., if change == "side" { 1. } else { inf }, &[(8, 1.)]);
         let mut upper = vec![4., 4., 4., 1., 1., 1., 4., 4., 4., inf, inf];
@@ -281,6 +300,25 @@ mod tests {
         assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
         assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
         assert!(flow.cpu(|| true).is_none());
+    }
+
+    #[test]
+    fn production_and_cost_equations_have_independent_signs() {
+        for mask in 0..512 {
+            let p = signed_plan("base", mask);
+            let flow = read(&p, &[3, 4, 5], || false).unwrap_or_else(|| panic!("mask {mask}"));
+            let table = flow.cpu(|| false).unwrap();
+            let mut x = vec![0.; 11];
+            assert_eq!(flow.point(&p, &table, &mut x, || false), Some(11));
+            assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
+            assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
+        }
+        for change in [
+            "broken", "decrease", "side", "bill", "negative", "credit", "half",
+        ] {
+            let p = signed_plan(change, u32::MAX);
+            assert!(read(&p, &[3, 4, 5], || false).is_none(), "{change}");
+        }
     }
 
     #[test]

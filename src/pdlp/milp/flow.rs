@@ -26,7 +26,7 @@ pub(super) struct Flow {
     stages: Vec<Stage>,
     starts: Vec<usize>,
     width: usize,
-    // Defining row and output column of each cost total, in evaluation order.
+    // Defining row and output position in that row, in evaluation order.
     totals: Vec<(usize, usize)>,
 }
 
@@ -376,8 +376,9 @@ impl Flow {
     ) -> Option<u32> {
         let cost = self.recover(table, x, expired)?;
 
-        for &(i, j) in &self.totals {
-            x[j] = problem.constraints().row_dot(i, x);
+        for &(i, pos) in &self.totals {
+            let (cols, values) = problem.constraints().row(i);
+            x[cols[pos] as usize] = -values[pos] * problem.constraints().row_dot(i, x);
         }
 
         Some(cost)
