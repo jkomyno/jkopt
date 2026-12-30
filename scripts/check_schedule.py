@@ -8,9 +8,6 @@ import argparse
 from itertools import pairwise
 from pathlib import Path
 
-import highspy
-from check_activation import check_orders
-
 
 def minimum(release, due, length):
     """For each subset retain every nondominated (finish, cost) pair."""
@@ -37,6 +34,8 @@ def minimum(release, due, length):
 
 def lower_bound(path):
     """Verify the pinned MPS layout and price its scheduling relaxation."""
+    import highspy
+
     model = highspy.Highs()
     model.silent()
     if model.readModel(str(path)) == highspy.HighsStatus.kError:
@@ -94,6 +93,8 @@ def lower_bound(path):
 
 
 if __name__ == "__main__":
+    from check_activation import check_orders
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     check_orders(parser.parse_args().binary, "neos-3046615-murg", lower_bound)
