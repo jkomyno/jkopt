@@ -450,8 +450,19 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     let mut current = Vec::with_capacity(size.min(64));
     current.push(Prefix::default());
     let mut next = Vec::<Prefix>::with_capacity(size.min(64));
-    let mut index = vec![u16::MAX; size];
-    let mut memo = [0u8; 1 << WIDTH];
+    // A row check needs one byte per live mask. On narrower
+    // problems the unused pairs of bytes can hold the lookup table.
+    // The full key comparison below permits any initial slot value.
+    let mut scratch = [0u8; 1 << WIDTH];
+    let (memo, spare) = scratch.split_at_mut(1 << width);
+    let (pairs, _) = spare.as_chunks_mut::<2>();
+    let mut extra;
+    let index = if size <= pairs.len() {
+        &mut pairs[..size]
+    } else {
+        extra = vec![[0u8; 2]; size];
+        &mut extra[..]
+    };
     let mut work = 1usize << 19;
     for (k, step) in steps.iter().enumerate() {
         if stop() {
@@ -466,7 +477,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         let Counts { least, most, full } = counts[k];
         next.clear();
         if !here.is_empty() {
-            memo[..1 << width].fill(4);
+            memo.fill(4);
         }
         for prefix in &current {
             let mut allow = 3;
@@ -498,7 +509,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                 assignment[j / 64] |= u64::from(take) << (j % 64);
                 // Old slots can stay in the table across layers. Both
                 // the index and its entire key must still match.
-                if let Some(other) = next.get_mut(*slot as usize)
+                if let Some(other) = next.get_mut(usize::from(u16::from_ne_bytes(*slot)))
                     && other.active == active
                     && other.count == count as u8
                 {
@@ -510,7 +521,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                     if next.len() >= STATES {
                         return None;
                     }
-                    *slot = next.len() as u16;
+                    *slot = (next.len() as u16).to_ne_bytes();
                     next.push(Prefix {
                         assignment,
                         cost,
