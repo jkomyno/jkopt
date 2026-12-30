@@ -1,0 +1,49 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	shift_windows-units-408763	Optimal	70	70	0	0	0	15	36680	23336
+1	ordered	original	1	baseline	shift_windows-units-408763	NodeLimit		38		1	67472	16688	286166954	3128021
+1	ordered	original	1	baseline	shift_windows-direct-units-408763	NodeLimit	84	38	0	1	655	1544	980639	298454
+1	ordered	original	1	jkopt	shift_windows-direct-units-408763	Optimal	70	70	0	0	0	91	83959	37472
+1	ordered	original	1	jkopt	shift_windows-noisy-peak-408763	Optimal	10	10	0	0	0	17	39016	23468
+1	ordered	original	1	baseline	shift_windows-noisy-peak-408763	NodeLimit		5		1	4610	13902	235750443	3042984
+1	ordered	original	1	baseline	shift_windows-direct-noisy-408763	NodeLimit	23038.886041702568	38	0	1	1154	12468	216634726	3169469
+1	ordered	original	1	jkopt	shift_windows-direct-noisy-408763	Optimal	70	70	0	0	0	91	83959	37472
+1	ordered	original	1	jkopt	shift_windows-noisy-408763	Optimal	70	70	0	0	0	15	36680	23336
+1	ordered	original	1	baseline	shift_windows-noisy-408763	NodeLimit		38		1	78340	17509	293110729	3081933
+1	ordered	original	1	baseline	shift_windows-direct-units-peak-408763	NodeLimit	10	6	0	1	552	1572	888065	281860
+1	ordered	original	1	jkopt	shift_windows-direct-units-peak-408763	Optimal	10	10	0	0	0	93	86147	38644
+1	ordered	original	1	jkopt	shift_windows-units-408764	Optimal	62	62	0	0	0	16	56688	33744
+1	ordered	original	1	baseline	shift_windows-units-408764	NodeLimit		42		1	24921	14953	284208708	3444418
+1	ordered	original	1	baseline	shift_windows-direct-units-408764	NodeLimit	93	42	0	1	466	1566	1046040	304042
+1	ordered	original	1	jkopt	shift_windows-direct-units-408764	Optimal	62	62	0	0	0	95	105384	48544
+1	ordered	original	1	jkopt	shift_windows-noisy-peak-408764	Optimal	5	5	0	0	0	18	59200	33856
+1	ordered	original	1	baseline	shift_windows-noisy-peak-408764	NodeLimit		4		1	2830	13465	255732292	3282702
+1	ordered	original	1	baseline	shift_windows-direct-noisy-408764	NodeLimit	89	42	0	1	463	1579	1078896	321242
+1	ordered	original	1	jkopt	shift_windows-direct-noisy-408764	Optimal	62	62	0	0	0	95	105384	48544
+1	ordered	original	1	jkopt	shift_windows-noisy-408764	Optimal	62	62	0	0	0	16	56688	33744
+1	ordered	original	1	baseline	shift_windows-noisy-408764	NodeLimit		42		1	10722	13808	264472088	3420978
+1	ordered	original	1	baseline	shift_windows-direct-units-peak-408764	NodeLimit	9	4	0	1	306	1473	915550	276408
+1	ordered	original	1	jkopt	shift_windows-direct-units-peak-408764	Optimal	5	5	0	0	0	97	107736	49744
+1	ordered	original	1	jkopt	shift_windows-units-408765	Optimal	85	85	0	0	0	16	56848	33856
+1	ordered	original	1	baseline	shift_windows-units-408765	NodeLimit		52		1	263848	24017	409777782	3495494
+1	ordered	original	1	baseline	shift_windows-direct-units-408765	NodeLimit	4005.344388328598	52	0	1	1063	14028	271065222	3559212
+1	ordered	original	1	jkopt	shift_windows-direct-units-408765	Optimal	85	85	0	0	0	96	106794	49616
+1	ordered	original	1	jkopt	shift_windows-noisy-peak-408765	Optimal	8	8	0	0	0	18	59320	33916
+1	ordered	original	1	baseline	shift_windows-noisy-peak-408765	NodeLimit		6		1	15174	13513	261677570	3272228
+1	ordered	original	1	baseline	shift_windows-direct-noisy-408765	NodeLimit	13800.098501353088	52	0	1	1238	13533	250947250	3653688
+1	ordered	original	1	jkopt	shift_windows-direct-noisy-408765	Optimal	85	85	0	0	0	96	106794	49616
+1	ordered	original	1	jkopt	shift_windows-noisy-408765	Optimal	85	85	0	0	0	16	56848	33856
+1	ordered	original	1	baseline	shift_windows-noisy-408765	NodeLimit		52		1	324194	26074	430944258	3472190
+1	ordered	original	1	baseline	shift_windows-direct-units-peak-408765	NodeLimit	9	6	0	1	456	1668	972291	304980
+1	ordered	original	1	jkopt	shift_windows-direct-units-peak-408765	Optimal	8	8	0	0	0	98	109102	50636
+1	ordered	original	1	jkopt	shift_windows-units-408766	Optimal	52	52	0	0	0	15	33072	20556
+1	ordered	original	1	baseline	shift_windows-units-408766	NodeLimit	25792284358.5095	27	0	1	14398	13572	205297166	2606194
+1	ordered	original	1	baseline	shift_windows-direct-units-408766	NodeLimit	395.59484251272295	27	0	1	868	13925	202781062	2587794
+1	ordered	original	1	jkopt	shift_windows-direct-units-408766	Optimal	52	52	0	0	0	81	75934	32004
+1	ordered	original	1	jkopt	shift_windows-noisy-peak-408766	Optimal	7	7	0	0	0	17	34920	20572
+1	ordered	original	1	baseline	shift_windows-noisy-peak-408766	NodeLimit		3		1	5818	13606	198996053	2470068
+1	ordered	original	1	baseline	shift_windows-direct-noisy-408766	NodeLimit	658.249554113849	26	0	1	896	13843	201854782	2601970
+1	ordered	original	1	jkopt	shift_windows-direct-noisy-408766	Optimal	52	52	0	0	0	81	75934	32004
+1	ordered	original	1	jkopt	shift_windows-noisy-408766	Optimal	52	52	0	0	0	15	33072	20556
+1	ordered	original	1	baseline	shift_windows-noisy-408766	NodeLimit		26		1	11060	13280	201512366	2556434
+1	ordered	original	1	baseline	shift_windows-direct-units-peak-408766	NodeLimit	7	3	0	1	297	1233	711932	227644
+1	ordered	original	1	jkopt	shift_windows-direct-units-peak-408766	Optimal	7	7	0	0	0	83	77670	32780

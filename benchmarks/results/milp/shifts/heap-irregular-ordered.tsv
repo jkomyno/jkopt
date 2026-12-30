@@ -1,0 +1,49 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	shift_windows-random-314537	Optimal	71	71	0	0	0	18	59808	34268
+1	ordered	original	1	baseline	shift_windows-random-314537	NodeLimit		45		1	119365	21612	421318062	3358292
+1	ordered	original	1	baseline	shift_windows-direct-random-314537	NodeLimit	1511.5581766594453	45	0	1	1197	14355	272438910	3560940
+1	ordered	original	1	jkopt	shift_windows-direct-random-314537	Optimal	71	71	0	0	0	104	109482	49024
+1	ordered	original	1	jkopt	shift_windows-random-peak-314537	Optimal	6	6	0	0	0	22	62416	34952
+1	ordered	original	1	baseline	shift_windows-random-peak-314537	NodeLimit		4		1	59343	16933	317451416	3301102
+1	ordered	original	1	baseline	shift_windows-direct-random-peak-314537	NodeLimit	42	4	0	1	560	1688	998798	328268
+1	ordered	original	1	jkopt	shift_windows-direct-random-peak-314537	Optimal	6	6	0	0	0	108	111918	49116
+1	ordered	original	1	jkopt	shift_windows-similar-314537	Optimal	63	63	0	0	0	16	36008	21900
+1	ordered	original	1	baseline	shift_windows-similar-314537	NodeLimit		55		1	12429	14543	212578167	2697356
+1	ordered	original	1	baseline	shift_windows-direct-similar-peak-314537	NodeLimit	23.293489289731582	3	0	1	988	14334	196229416	2589664
+1	ordered	original	1	jkopt	shift_windows-direct-similar-peak-314537	Optimal	4	4	0	0	0	99	81928	36500
+1	ordered	original	1	jkopt	shift_windows-random-314538	Optimal	52	52	0	0	0	15	39920	25844
+1	ordered	original	1	baseline	shift_windows-random-314538	NodeLimit		31		1	50557	16097	322268462	3596248
+1	ordered	original	1	baseline	shift_windows-direct-random-314538	NodeLimit	86	31	0	1	678	1565	1085319	315594
+1	ordered	original	1	jkopt	shift_windows-direct-random-314538	Optimal	52	52	0	0	0	100	116126	51056
+1	ordered	original	1	jkopt	shift_windows-random-peak-314538	Optimal	5	5	0	0	0	17	42776	26148
+1	ordered	original	1	baseline	shift_windows-random-peak-314538	NodeLimit		4		1	47389	16153	309723958	3374788
+1	ordered	original	1	baseline	shift_windows-direct-random-peak-314538	NodeLimit	28.914516452004783	4	0	1	1055	14273	271187074	3458028
+1	ordered	original	1	jkopt	shift_windows-direct-random-peak-314538	Optimal	5	5	0	0	0	102	118806	50176
+1	ordered	original	1	jkopt	shift_windows-similar-314538	Optimal	69	69	0	0	0	16	36760	22424
+1	ordered	original	1	baseline	shift_windows-similar-314538	NodeLimit		47		1	137601	23025	350293010	2830296
+1	ordered	original	1	baseline	shift_windows-direct-similar-peak-314538	NodeLimit		3		1	1114	13902	200991894	2756020
+1	ordered	original	1	jkopt	shift_windows-direct-similar-peak-314538	Optimal	4	4	0	0	0	100	83160	37068
+1	ordered	original	1	jkopt	shift_windows-random-314539	Optimal	87	87	0	0	0	16	58056	34788
+1	ordered	original	1	baseline	shift_windows-random-314539	NodeLimit		54		1	70576	19955	410006408	3537673
+1	ordered	original	1	baseline	shift_windows-direct-random-314539	NodeLimit	300.82530815471495	54	0	1	717	1808	1160945	369781
+1	ordered	original	1	jkopt	shift_windows-direct-random-314539	Optimal	87	87	0	0	0	99	110071	52140
+1	ordered	original	1	jkopt	shift_windows-random-peak-314539	Optimal	6	6	0	0	0	18	60696	34892
+1	ordered	original	1	baseline	shift_windows-random-peak-314539	NodeLimit		5		1	23445	15110	304059790	3478103
+1	ordered	original	1	baseline	shift_windows-direct-random-peak-314539	NodeLimit	125.17153082807874	5	0	1	1048	14228	278546658	3542399
+1	ordered	original	1	jkopt	shift_windows-direct-random-peak-314539	Optimal	6	6	0	0	0	101	112535	53308
+1	ordered	original	1	jkopt	shift_windows-similar-314539	Optimal	65	65	0	0	0	16	36152	22024
+1	ordered	original	1	baseline	shift_windows-similar-314539	NodeLimit		52		1	54111	17397	259628006	2633736
+1	ordered	original	1	baseline	shift_windows-direct-similar-peak-314539	NodeLimit	2871744.0022914917	3	0	1	1141	12622	177401276	2600270
+1	ordered	original	1	jkopt	shift_windows-direct-similar-peak-314539	Optimal	5	5	0	0	0	100	81960	36304
+1	ordered	original	1	jkopt	shift_windows-random-314540	Optimal	73	73	0	0	0	16	59928	36180
+1	ordered	original	1	baseline	shift_windows-random-314540	NodeLimit		46		1	168465	22918	476474598	3935379
+1	ordered	original	1	baseline	shift_windows-direct-random-314540	NodeLimit	15247.932925023992	46	0	1	1453	13648	292528626	4132891
+1	ordered	original	1	jkopt	shift_windows-direct-random-314540	Optimal	73	73	0	0	0	101	139513	61156
+1	ordered	original	1	jkopt	shift_windows-random-peak-314540	Optimal	7	7	0	0	0	18	62840	36236
+1	ordered	original	1	baseline	shift_windows-random-peak-314540	NodeLimit		5		1	15166	13946	298465244	3786217
+1	ordered	original	1	baseline	shift_windows-direct-random-peak-314540	NodeLimit	3996.3193731700003	5	0	1	1389	14013	281513070	3993736
+1	ordered	original	1	jkopt	shift_windows-direct-random-peak-314540	Optimal	7	7	0	0	0	103	142249	60276
+1	ordered	original	1	jkopt	shift_windows-similar-314540	Optimal	84	84	0	0	0	16	37232	22732
+1	ordered	original	1	baseline	shift_windows-similar-314540	NodeLimit		44		1	27078	16148	256510351	2920916
+1	ordered	original	1	baseline	shift_windows-direct-similar-peak-314540	NodeLimit		4		1	911	14171	213450858	2876284
+1	ordered	original	1	jkopt	shift_windows-direct-similar-peak-314540	Optimal	6	6	0	0	0	100	85002	38620
