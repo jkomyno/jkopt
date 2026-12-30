@@ -136,7 +136,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         switches.push(Switch {
             bit: j,
             product: [None; 2],
-            losses: Vec::new(),
+            losses: 0..0,
         });
     }
 
@@ -208,6 +208,11 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         return None;
     }
 
+    let n = role
+        .iter()
+        .filter(|r| matches!(r, Role::Private(..)))
+        .count();
+    let mut losses = Vec::with_capacity(n);
     for (slack, &kind) in role.iter().enumerate() {
         let Role::Private(r, unit) = kind else {
             continue;
@@ -221,7 +226,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         };
         let exact = |v| quotient(v, unit).filter(|x| x.abs() <= 1e40);
         let mut loss = Loss {
-            slack,
+            slack: slack as u16,
             offset: exact(rhs)?,
             ..Loss::default()
         };
@@ -263,7 +268,20 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             return None;
         }
 
-        switches[group?].losses.push(loss);
+        loss.switch = group? as u8;
+        losses.push(loss);
+    }
+
+    // One contiguous block in switch order keeps the previous
+    // column order within each switch, including ties in loss value.
+    losses.sort_unstable_by_key(|r| (r.switch, r.slack));
+    let mut next = 0;
+    for (i, s) in switches.iter_mut().enumerate() {
+        let start = next;
+        while next < losses.len() && losses[next].switch as usize == i {
+            next += 1;
+        }
+        s.losses = start..next;
     }
 
     let mut budget = Budget {
@@ -312,6 +330,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         shared,
         threshold,
         switches,
+        losses,
         budget,
     })
 }

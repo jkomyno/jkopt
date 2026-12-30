@@ -200,7 +200,7 @@ pub(super) fn trial(
     for s in &model.switches {
         let mut losses = Vec::new();
 
-        for r in &s.losses {
+        for r in model.losses(s) {
             // The factors are nonnegative. Rounding each coefficient
             // downward gives a single lower plane valid on the box.
             let both = [
@@ -214,7 +214,7 @@ pub(super) fn trial(
                 },
             ];
             lines.extend(both);
-            losses.push((both, c[r.slack]));
+            losses.push((both, c[r.slack as usize]));
         }
 
         slots.push(Term {

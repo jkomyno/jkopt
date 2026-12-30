@@ -84,20 +84,20 @@ impl Region {
 
         // Consecutive pairs of lines also price each switch. The
         // initial zero line is the threshold boundary.
-        let n = model.loss_count();
+        let n = model.losses.len();
         let mut lines = Vec::with_capacity(2 * n + 1);
         lines.push(Line::default());
         let mut weights = Vec::with_capacity(n);
         let mut terms = Vec::with_capacity(model.switches.len());
 
         for s in &model.switches {
-            for r in &s.losses {
+            for r in model.losses(s) {
                 let both = [
                     Line::lower(axis, h, r.offset, 0., r.shared, [0.; 2]),
                     Line::lower(axis, h, r.offset, r.jump, r.shared, r.active),
                 ];
                 lines.extend(both);
-                weights.push(c[r.slack]);
+                weights.push(c[r.slack as usize]);
             }
             terms.push(Terms {
                 price: linear(s.product, c[s.bit]),

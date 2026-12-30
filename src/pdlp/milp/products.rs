@@ -21,6 +21,7 @@ struct Model {
     shared: [Option<usize>; 2],
     cap: [f64; 2],
     switches: Vec<Switch>,
+    losses: Vec<Loss>,
     threshold: usize,
     budget: Budget,
 }
@@ -33,12 +34,13 @@ struct Budget {
 struct Switch {
     bit: usize,
     product: [Option<usize>; 2],
-    losses: Vec<Loss>,
+    losses: std::ops::Range<usize>,
 }
 
 #[derive(Default)]
 struct Loss {
-    slack: usize,
+    slack: u16,
+    switch: u8,
     offset: f64,
     jump: f64,
     shared: [f64; 2],
@@ -104,8 +106,8 @@ struct Interval {
 }
 
 impl Model {
-    fn loss_count(&self) -> usize {
-        self.switches.iter().map(|s| s.losses.len()).sum()
+    fn losses(&self, s: &Switch) -> &[Loss] {
+        &self.losses[s.losses.clone()]
     }
 
     // The sum of the k largest positive losses changes slope when
@@ -122,12 +124,12 @@ impl Model {
             return mid;
         };
 
-        let mut lines = Vec::with_capacity(self.loss_count());
+        let mut lines = Vec::with_capacity(self.losses.len());
 
         for s in &self.switches {
             let on = pt.x[s.bit] == 1.;
 
-            for loss in &s.losses {
+            for loss in self.losses(s) {
                 lines.push(loss.line(on, mid));
             }
         }
@@ -172,7 +174,7 @@ impl Model {
             let mut rows = [None; 2];
             let mut values = [0.; 2];
 
-            for loss in &s.losses {
+            for loss in self.losses(s) {
                 for j in 0..2 {
                     let v = loss.line(j == 1, d).0;
 
@@ -199,7 +201,7 @@ impl Model {
 
     fn point(&self, p: &Problem, ids: &[usize], mask: u128, x: [f64; 2]) -> Option<Incumbent> {
         let mut z = vec![0.; p.num_vars()];
-        let mut residuals = Vec::with_capacity(self.loss_count());
+        let mut residuals = Vec::with_capacity(self.losses.len());
 
         for (j, v) in self.shared.iter().zip(x) {
             if let Some(j) = j {
@@ -218,8 +220,8 @@ impl Model {
                     }
                 }
             }
-            for loss in &s.losses {
-                residuals.push((loss.value(on, x).next_up().max(0.), loss.slack));
+            for loss in self.losses(s) {
+                residuals.push((loss.value(on, x).next_up().max(0.), loss.slack as usize));
             }
         }
 
@@ -321,7 +323,7 @@ pub(super) fn trial(
         bound: f64::NEG_INFINITY,
     };
 
-    let n = model.loss_count();
+    let n = model.losses.len();
     let result = if ids.len() <= 8 && n <= 12 {
         vertices::trial(&model, p, ids, &stop, &mut found)
     } else if n <= 128
