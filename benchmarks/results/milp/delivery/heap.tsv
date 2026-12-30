@@ -1,0 +1,17 @@
+name	build	iterations	allocations	total_bytes	peak_live_bytes
+supply-shared-804253	before	56	244	84678	32946
+supply-shared-804253	after	0	19	6395	4505
+supply-mixed-804253	before	45	196	89907	29726
+supply-mixed-804253	after	0	18	8302	5276
+supply-separate-804253	before	74	423	174570	61876
+supply-separate-804253	after	0	18	10697	6569
+supply-families-804253	before	41	293	94835	36643
+supply-families-804253	after	0	18	6988	4360
+supply-pooled-804253	before	44	340	105865	45389
+supply-pooled-804253	after	0	18	6699	4283
+backlogs-single-804253	before	18	166	28282	9834
+backlogs-single-804253	after	0	16	2728	1744
+backlogs-shared-804253	before	30	186	44286	16996
+backlogs-shared-804253	after	0	14	3304	2472
+backlogs-exclusive-804253	before	32	204	61830	23102
+backlogs-exclusive-804253	after	0	15	4332	2744

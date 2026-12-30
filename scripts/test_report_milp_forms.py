@@ -107,27 +107,53 @@ class RecountTest(unittest.TestCase):
 
 class SavedComparisons(unittest.TestCase):
     def test_completeness_and_pass_counts(self):
-        tables = Path(__file__).resolve().parents[1] / "benchmarks/results/milp/sample"
+        tables = Path(__file__).resolve().parents[1] / "benchmarks/results/milp"
         for name, options, counts in (
-            ("ordered", "--rounds 3", (207, 216, 93, 93)),
+            ("sample/ordered", "--rounds 3", (207, 216, 93, 93)),
             (
-                "compact",
+                "sample/compact",
                 "--panel compact --rounds 3 --orders original",
                 (153, 165, 99, 108),
             ),
             (
-                "generated",
+                "sample/generated",
                 "--panel generated --form mixed-complement --orders 851383 392561 --seed 237589 --count 32 --nodes 1",
                 (512, 512, 52, 52),
             ),
             (
-                "combined",
+                "sample/combined",
                 "--form mixed-complement --orders 893213 672317 583039 572839 103139",
                 (115, 120),
             ),
+            (
+                "delivery/orders",
+                "--panel delivery --form ordered --seed 804253 --count 30 --orders original reverse 102067 --nodes 1",
+                (720, 720, 15, 15),
+            ),
+            (
+                "delivery/rewrites",
+                "--panel delivery --form mixed-complement --seed 425936 --count 30 --orders 75449 670403 --nodes 1",
+                (480, 480, 10, 10),
+            ),
+            (
+                "delivery/sample",
+                "--panel sample --orders original reverse 174387",
+                (69, 72, 69, 72),
+            ),
+            ("delivery/compact", "--panel compact --orders original", (51, 55, 51, 55)),
+            (
+                "delivery/combined",
+                "--panel sample --form mixed-complement --orders 348703 184791",
+                (46, 48, 46, 48),
+            ),
+            (
+                "delivery/root",
+                "--panel compact --orders original --nodes 1",
+                (40, 44, 40, 44),
+            ),
         ):
             with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
-                mode = "--single" if name == "combined" else "--fail-on-loss"
+                mode = "--single" if name == "sample/combined" else "--fail-on-loss"
                 self.assertEqual(
                     main([str(tables / f"{name}.tsv"), mode, *options.split()]), 0
                 )
