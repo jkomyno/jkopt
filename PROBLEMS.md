@@ -236,11 +236,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   `tr12-30` still has an incumbent of 130,967 and a bound of 130,153.
   The supplied optimum is 130,596. Check both small enumerated cases
   and larger ones with independent capacity prices.
-- [ ] **Close [ten remaining cover trials](benchmarks/milp-choices.md#generated-models).**
-  The 64-LP cap stops three distinct models under different changes
-  of units and variable coordinates. Test fresh overlap patterns too.
+- [x] **Close the ten remaining cover trials.** Across
+  [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
+  passes rose from 2,069 to 2,736. All finished without an LP,
+  including the 480 checks on fresh chains and trees.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-choices.md#sample-and-wider-controls)
+  [latest three rounds](benchmarks/milp-frontiers.md#sample-and-wider-controls)
   reached 54/72 supplied and 58/72 audited. Fourteen inputs timed out.
   Signed copies alone reached 58 audited. Combined changes reduced
   this to 52 without copies and 51 with copies. Recover those passes

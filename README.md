@@ -157,9 +157,9 @@ references accepted 138. Across the 144 solves, time fell from 127.24
 to 9.47 seconds. On [two wider routing problems](benchmarks/milp-routes.md),
 passes rose from 110 to 196 of 196. All 196 finished before the first LP.
 
-The [latest sample comparison](benchmarks/milp-choices.md#sample-and-wider-controls)
+The [latest sample comparison](benchmarks/milp-frontiers.md#sample-and-wider-controls)
 kept 360/360 audited and 345/360 supplied passes, with every solve
-under 456 ms. On [seven wider models](benchmarks/milp-groups.md#public-models)
+under 457 ms. On [seven wider models](benchmarks/milp-groups.md#public-models)
 all 329 trials finished before the first LP. On [33 layouts of `aligninq`](benchmarks/milp-choices.md#public-models)
 the solver closed every gap in under 601 ms. All 33 had previously
 timed out.
@@ -167,9 +167,10 @@ timed out.
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls),
 [53](benchmarks/milp-transport.md) and [54 of 72](benchmarks/milp-choices.md#sample-and-wider-controls).
-The latest three rounds each had 58 audited passes and 14 timeouts.
-At 64 LPs [allocation requests](benchmarks/milp-choices.md#allocation-counts)
-fell from 535,610 to 513,301 and requested memory from 758 to 573 MB.
+The [latest three rounds](benchmarks/milp-frontiers.md#sample-and-wider-controls)
+each had 58 audited passes and 14 timeouts. At a 64-LP cap,
+[requested memory](benchmarks/milp-frontiers.md#allocation-counts) fell
+from 573 to 538 MB and the largest live total from 9.81 to 7.78 MB.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
 and requested bytes fell 55.3%.
@@ -185,8 +186,9 @@ At the one-LP cap jkopt matched every independent reference in
 [2,808 scheduling trials](benchmarks/milp-shifts.md#generated-models),
 [2,812 grouping, scheduling and binary choice trials](benchmarks/milp-groups.md#generated-models)
 and [1,748 selection and production trials](benchmarks/milp-choices.md#generated-models).
-Across 228 additional cover trials at a 64-LP cap, passes rose
-from 205 to 218.
+Across [2,736 cover and tree trials](benchmarks/milp-frontiers.md#generated-models)
+at caps of one or 64 LPs, passes rose from 2,069 to 2,736. The solver
+skipped all 11,362 LPs and 470,772 pivots in the earlier run.
 On a 300-period schedule in 13 formulations and three orders each,
 passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
 on the combined rewrite fell from 83.64 to 2.66 MB.

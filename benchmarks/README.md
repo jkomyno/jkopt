@@ -57,6 +57,9 @@ the quality of unfinished searches at fixed LP limits.
 The [binary choice and production study](milp-choices.md) revisits
 those limits, checks 364 generated models and reports which changes
 increased allocation counts, peak memory or search work.
+The [binary frontier study](milp-frontiers.md) checks independent
+answers on 1,014 cover and tree models, reports partial bounds and
+measures allocation reuse across 842 paired solves.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
