@@ -546,6 +546,10 @@ struct Pdhg {
     /// How long scaling and loading the engine took.
     setup: Duration,
     weight: PrimalWeight,
+    // The feasibility pump needs a rounding hint after a short pass.
+    // Avoid factoring the LP at every restart of a temporary projection.
+    #[cfg(feature = "direct")]
+    polish_restarts: bool,
     /// Whether an earlier solve has already restarted away from its start.
     restarted: bool,
 }
@@ -1570,6 +1574,8 @@ impl Pdhg {
             boosts,
             setup: start.elapsed(),
             weight: PrimalWeight::INITIAL,
+            #[cfg(feature = "direct")]
+            polish_restarts: true,
             restarted: false,
         }))
     }
@@ -2057,7 +2063,8 @@ impl Pdhg {
                     }
 
                     #[cfg(feature = "direct")]
-                    if (warm || iterations >= 64)
+                    if self.polish_restarts
+                        && (warm || iterations >= 64)
                         && kkt.worst() > settings.tolerance
                         && let Some(point) = boost.attempt(
                             problem,

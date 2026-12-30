@@ -35,9 +35,9 @@ const DECAY: f64 = 0.98;
 const FLOOR: f64 = 1e-4;
 // cuOpt caps every projection at one second of the remaining budget.
 const PROJECTION_TIME: Duration = Duration::from_secs(1);
-// Without a time limit, these caps keep the pump deterministic.
-const PROJECTION_ITERATIONS: u64 = 20_000;
-const UNTIMED_ROUNDS: usize = 50;
+// Even with time left the root search can make better use of more
+// iterations after two full redraws.
+const MAX_ROUNDS: usize = 50;
 // Fischetti, Glover and Lodi's T and R: a stalled round flips between T/2
 // and 3T/2 columns, and a perturbation is forced after R quiet rounds.
 const FLIPS: u64 = 20;
@@ -460,6 +460,10 @@ impl<'a> Pump<'a> {
     // Loads the targets and starts every lane at the root, with the
     // auxiliary columns at their distances and zero prices.
     fn start(&mut self, root: &[f64]) -> Option<()> {
+        #[cfg(feature = "direct")]
+        if let super::super::Backend::Pdhg(pdhg) = &mut self.solver.backend {
+            pdhg.polish_restarts = false;
+        }
         self.load();
 
         let k = TRAJECTORIES;
@@ -574,7 +578,10 @@ impl<'a> Pump<'a> {
         let settings = &mut self.solver.settings;
         settings.tolerance = self.tolerance;
         settings.time_limit = time;
-        settings.iteration_limit = self.limits.iterations.min(PROJECTION_ITERATIONS);
+        // The next target changes the objective. Reuse this pass as its
+        // warm start instead of solving the temporary relaxation to high
+        // accuracy. Only a separate, checked completion may be returned.
+        settings.iteration_limit = self.limits.iterations.min(u64::from(settings.check_every));
         self.tolerance = (self.tolerance * DECAY).max(FLOOR);
 
         let lp = self.solver.solve();
@@ -831,7 +838,8 @@ impl<'a> Pump<'a> {
 
         let mut rounds = 0;
 
-        while !stop() && (self.limits.deadline.is_some() || rounds < UNTIMED_ROUNDS) {
+        let mut improved = 0;
+        while !stop() && rounds < MAX_ROUNDS {
             rounds += 1;
             let Some(projected) = self.project() else {
                 break;
@@ -859,6 +867,7 @@ impl<'a> Pump<'a> {
                 }
 
                 if self.offer(found) {
+                    improved = rounds;
                     if constant {
                         return self.best();
                     }
@@ -867,6 +876,11 @@ impl<'a> Pump<'a> {
                 }
             }
 
+            // Once a feasible point exists, return to the search after a
+            // full history of targets without a better solution.
+            if self.best.is_some() && rounds - improved >= RECENT {
+                break;
+            }
             if rounds % REDRAW == 0 {
                 for t in &mut self.trajectories {
                     t.draw(&self.domains, |_| 0.5);
@@ -944,6 +958,30 @@ mod tests {
                 .iter()
                 .all(|&(i, j)| point.x[i] + point.x[j] <= 1.)
         );
+    }
+
+    #[test]
+    fn projections_reuse_short_passes_within_the_shared_budget() {
+        let p = triangle();
+        let b = p.var_bounds();
+        let mut limits = limits();
+        let root = [0.5; 3];
+        let mut pump = Pump::new(&p, &[0, 1, 2], b.lower(), b.upper(), &root, &mut limits).unwrap();
+        pump.start(&root).unwrap();
+
+        let pass = u64::from(pump.solver.settings.check_every);
+        for budget in [2 * pass, 1, 0] {
+            pump.limits.iterations = budget;
+            let x = pump.project();
+            assert_eq!(x.is_some(), budget != 0);
+            assert!(budget - pump.limits.iterations <= budget.min(pass));
+            if budget > 0 {
+                assert_eq!(pump.solver.settings.iteration_limit, budget.min(pass));
+                assert!(x.unwrap().iter().flatten().all(|v| v.is_finite()));
+            }
+        }
+        // A short projection can violate an original row.
+        assert!(pump.complete(&[1.; 3], &root).is_none());
     }
 
     #[test]
