@@ -19,24 +19,50 @@ fn decode(model: &Model, t: usize, mut state: usize, stock: &mut [u32]) {
 // One product can ship at most 65535 units over the horizon, with
 // unit, setup and holding charges at most 65535. Across 64 periods
 // and 32 products every attainable cost fits in 44 bits.
-fn cost(model: &Model, t: usize, from: &[u32], to: &[u32]) -> Option<u64> {
-    let mut left = model.capacity[t];
-    let mut value = 0;
-    for (j, (&start, &end)) in from.iter().zip(to).enumerate() {
-        let lot = model.at(j, t);
-        let [d, limit, setup, unit, hold, _] = lot.stage.data;
-        let q = (d + end).checked_sub(start)?;
+struct Moves<'a> {
+    model: &'a Model,
+    t: usize,
+    start: &'a [u32],
+    from: u16,
+    costs: &'a mut [u64],
+    back: &'a mut [u16],
+}
 
-        if q > limit {
-            return None;
+impl Moves<'_> {
+    // Enumerate only orders that can fit in the remaining line time.
+    // The closing inventory determines one digit of the successor.
+    fn extend(&mut self, j: usize, left: u32, cost: u64, index: usize, stride: usize) {
+        let lot = self.model.at(j, self.t);
+        let [d, limit, setup, unit, hold, largest] = lot.stage.data;
+        let stock = self.start[j];
+        let first = d.saturating_sub(stock);
+        let Some(room_for_stock) = (d + largest).checked_sub(stock) else {
+            return;
+        };
+        let last = room_for_stock.min(limit).min(left.saturating_sub(lot.time));
+        for q in first..=last {
+            let end = stock + q - d;
+            let position = index + stride * end as usize;
+            let mut value = cost + u64::from(hold) * u64::from(end);
+            let mut room = left;
+            if q != 0 {
+                room -= q + lot.time;
+                value += u64::from(setup) + u64::from(unit) * u64::from(q);
+            }
+            if j + 1 < self.start.len() {
+                self.extend(
+                    j + 1,
+                    room,
+                    value,
+                    position,
+                    stride * (largest as usize + 1),
+                );
+            } else if value < self.costs[position] {
+                self.costs[position] = value;
+                self.back[position] = self.from;
+            }
         }
-        if q != 0 {
-            left = left.checked_sub(q + lot.time)?;
-            value += u64::from(setup) + u64::from(q) * u64::from(unit);
-        }
-        value += u64::from(hold) * u64::from(end);
     }
-    Some(value)
 }
 
 pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> Option<u64> {
@@ -83,19 +109,15 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
                 decode(model, t - 1, i, &mut prev[..m]);
             }
 
-            for (k, best) in row.iter_mut().enumerate() {
-                if price >= *best {
-                    continue;
-                }
-
-                decode(model, t, k, &mut end[..m]);
-                if let Some(extra) = cost(model, t, &prev[..m], &end[..m])
-                    && price + extra < *best
-                {
-                    *best = price + extra;
-                    back[offset + k] = i as u16;
-                }
+            Moves {
+                model,
+                t,
+                start: &prev[..m],
+                from: i as u16,
+                costs: row,
+                back: &mut back[offset..],
             }
+            .extend(0, model.capacity[t], price, 0, 1);
         }
 
         offset += row.len();
