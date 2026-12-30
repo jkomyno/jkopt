@@ -28,15 +28,41 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         || p.offset() != 0.
         || n > 4608
         || p.num_rows() > 640
-        || n == ids.len()
+        || ids.len() < 4
+        || n < ids.len() + 2
+        || p.num_rows() > 128 + (n - ids.len())
         || p.var_bounds().lower().iter().any(|&v| v < 0.)
+        || p.objective().iter().any(|&v| v < 0.)
+    {
+        return None;
+    }
+
+    // One choice row per job, one nonempty row per bin and one
+    // private continuous charge per resource. Determine both sizes
+    // from a single choice before allocating per-column scratch.
+    let width = (0..p.num_rows()).find_map(|i| {
+        let v = bounds.lower()[i];
+        if v == 0. || v != bounds.upper()[i] {
+            return None;
+        }
+        let (_, values) = p.constraints().row(i);
+        values.iter().all(|&a| a == v).then_some(values.len())
+    })?;
+    if !(2..=64).contains(&width) || !ids.len().is_multiple_of(width) {
+        return None;
+    }
+
+    let count = ids.len() / width;
+    let charges = p.num_rows().checked_sub(count + width)?;
+    if !(width..=(2 * width).clamp(subsets::JOBS, 64)).contains(&count)
+        || !(width..=(8 * width).min(n - ids.len())).contains(&charges)
     {
         return None;
     }
     let mut job = vec![None; n];
     let mut jobs = 0;
-    let mut rows = Vec::new();
-    let mut resources = Vec::new();
+    let mut rows = Vec::with_capacity(width);
+    let mut resources = Vec::with_capacity(charges);
 
     for i in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(i);
@@ -48,6 +74,9 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         if ((unit > 0. && lo == unit) || (unit < 0. && hi == unit)) && a.iter().all(|&v| v == unit)
         {
             if lo == hi {
+                if cols.len() != width {
+                    return None;
+                }
                 for &j in cols {
                     if job[j as usize].replace(jobs).is_some() {
                         return None;
@@ -56,26 +85,28 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
 
                 jobs += 1;
             } else {
+                if cols.len() != count {
+                    return None;
+                }
                 rows.push(cols);
             }
         } else {
-            resources.push((cols, a, lo, hi));
+            resources.push(i);
         }
     }
 
     let m = rows.len();
 
-    if !(2..=64).contains(&m)
-        || !(m..=(2 * m).clamp(subsets::JOBS, 64)).contains(&jobs)
+    if m != width
+        || jobs != count
         || job.iter().flatten().count() != ids.len()
-        || ids.len() != jobs * m
         || ids.iter().any(|&j| job[j].is_none())
     {
         return None;
     }
 
     let mut owner = vec![None; n];
-    let mut bins = Vec::new();
+    let mut bins = Vec::with_capacity(m);
 
     for (b, cols) in rows.into_iter().enumerate() {
         let mut column = vec![n; jobs];
@@ -100,7 +131,10 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
 
     let mut charged = vec![false; n];
 
-    for (cols, a, lo, hi) in resources {
+    for i in resources {
+        let (cols, a) = p.constraints().row(i);
+        let lo = bounds.lower()[i];
+        let hi = bounds.upper()[i];
         // A unit increase in the private overload variable must buy
         // one unit of capacity. Its coefficient fixes the sign and
         // scaling of the whole row.
@@ -147,7 +181,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         });
     }
 
-    if p.objective().iter().any(|&v| v < 0.) || bins.iter().any(|b| b.resources.is_empty()) {
+    if bins.iter().any(|b| b.resources.is_empty()) {
         return None;
     }
 
