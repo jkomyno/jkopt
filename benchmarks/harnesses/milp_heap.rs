@@ -1,0 +1,78 @@
+//! Count single-threaded Rust heap requests during an MPS solve.
+//! Build separately with scripts/build_milp_heap.py. The main solver
+//! and its timing benchmarks keep their own allocator.
+#![forbid(unsafe_code)]
+
+use allocation_counter::measure;
+use jkopt::{MilpStatus, Settings, parse_mps};
+use std::error::Error;
+use std::path::Path;
+use std::{env, fs, hint::black_box};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let mut args = env::args().skip(1);
+    let limit = args
+        .next()
+        .ok_or("expected a node cap and MPS paths")?
+        .parse::<u64>()?;
+    let paths = args.collect::<Vec<_>>();
+    if limit == 0 || paths.is_empty() {
+        return Err("expected a positive node cap and at least one path".into());
+    }
+
+    // Large allocations need to be counted even when an OS profiler
+    // reports them only as virtual memory mappings.
+    let control = measure(|| drop(black_box(vec![0u8; 1_234_567])));
+    assert_eq!(control.bytes_max, 1_234_567);
+    assert_eq!(control.bytes_current, 0);
+
+    println!(
+        "name\tstatus\tobjective\tbound\tviolation\tnodes\titerations\tallocations\ttotal_bytes\tpeak_live_bytes"
+    );
+    for path in paths {
+        let name = Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("missing name")?;
+        if name.contains(['\t', '\n', '\r']) {
+            return Err("invalid TSV name".into());
+        }
+
+        let model = parse_mps(&fs::read_to_string(&path)?)?;
+        let settings = Settings {
+            tolerance: 1e-8,
+            threads: 1,
+            ..Settings::default()
+        };
+        let mut answer = None;
+        let stats = measure(|| answer = Some(model.solve_milp(settings, limit)));
+        let solution = answer.ok_or("missing solve")??;
+        match solution.status {
+            MilpStatus::Optimal | MilpStatus::Infeasible if solution.nodes <= limit => {}
+            MilpStatus::NodeLimit if solution.nodes == limit => {}
+            status => {
+                return Err(format!(
+                    "unexpected stop on {name} at {} nodes ({status:?})",
+                    solution.nodes
+                )
+                .into());
+            }
+        }
+
+        let field = |v: Option<f64>| v.map_or_else(String::new, |v| v.to_string());
+        let point = solution.incumbent.as_ref();
+        println!(
+            "{name}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            solution.status,
+            field(point.map(|p| p.objective)),
+            field(solution.best_bound),
+            field(point.map(|p| p.violation)),
+            solution.nodes,
+            solution.iterations,
+            stats.count_total,
+            stats.bytes_total,
+            stats.bytes_max
+        );
+    }
+    Ok(())
+}
