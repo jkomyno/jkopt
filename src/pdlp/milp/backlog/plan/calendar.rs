@@ -14,10 +14,12 @@ struct Supply {
 // A rectangular calendar has the same number of dates on every chain.
 pub(super) fn timeline(p: &Problem, o: &Orders, n: usize) -> Option<(Vec<Balance>, Vec<usize>)> {
     let m = o.stages.len();
+
     if !(1..=32).contains(&n) || !m.is_multiple_of(n) {
         return None;
     }
     let days = m / n;
+
     let mut slot = vec![NONE; m];
 
     for (k, (end, _)) in o.last.iter().enumerate().filter(|&(_, &b)| b).enumerate() {
@@ -72,13 +74,16 @@ pub(super) fn dimensions(
     if n > STREAMS {
         return None;
     }
+
     let mut width = 1;
+
     for k in 0..n {
         let size = 1 + balances[k..]
             .iter()
             .step_by(n)
             .map(|b| b.amount)
             .sum::<usize>();
+
         if size > 8192 / width {
             return None;
         }
@@ -123,19 +128,23 @@ fn individual(p: &Problem, o: &Orders, cell: &[usize], offers: &mut Offers<'_>) 
         let Some((gate, mut flows)) = gated_columns(p, &o.integer, i) else {
             continue;
         };
+
         if p.objective()[gate] == 0. {
             // A single unpriced switch can control several paid stops.
             // Even with unit loads these are not independent trips.
             let mut visits = flows
                 .filter(|&j| cell[j] != NONE && o.link[j].gate != NONE)
                 .map(|j| o.link[j].gate);
+
             if let Some(first) = visits.next()
                 && visits.any(|z| z != first)
             {
                 return None;
             }
+
             continue;
         }
+
         let Some(first) = flows.find(|&j| cell[j] != NONE && o.link[j].gate == gate) else {
             continue;
         };
@@ -214,6 +223,7 @@ fn individual(p: &Problem, o: &Orders, cell: &[usize], offers: &mut Offers<'_>) 
 impl Schedule {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
+
         if n > STREAMS {
             return None;
         }
@@ -228,6 +238,7 @@ impl Schedule {
             work: 0,
             fleet: Vec::new(),
         };
+
         if individual(p, o, &cell, &mut offers).is_none() {
             offers.fleet.clear();
             offers.work = 0;
@@ -293,6 +304,7 @@ pub(super) fn supplies(
 
         let day = cell[cols[at] as usize] / n;
         let sign = a[at];
+
         // Ignore separate limits on subsets of a shipment. Until
         // the final date a stock balance must carry stock forward.
         if seen[cols[at] as usize]
@@ -305,6 +317,7 @@ pub(super) fn supplies(
         {
             continue;
         }
+
         let rhs = small(if sign > 0. {
             rows.upper()[i]
         } else {

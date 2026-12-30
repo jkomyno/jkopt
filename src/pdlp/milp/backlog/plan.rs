@@ -104,6 +104,7 @@ impl Choices<'_> {
             let states = self.cost.len();
             let key = self.offer * states + source as usize;
             self.winner[i] = key as u16;
+
             if self.winner.len() > states {
                 self.winner[i + states] = (key >> 16) as u16;
             }
@@ -194,8 +195,10 @@ impl Dispatch {
                 }
             }
         }
+
         if let Some(mut out) = options {
             self.translate(axes, out.cost, 1);
+
             for (i, &from) in via.iter().enumerate() {
                 out.record(i, from, cost[from as usize] + self.fee);
             }
@@ -203,6 +206,7 @@ impl Dispatch {
         } else {
             for (i, v) in via.iter_mut().enumerate() {
                 let price = cost[*v as usize] + self.fee;
+
                 if price < cost[i] {
                     cost[i] = price;
                 } else {
@@ -210,6 +214,7 @@ impl Dispatch {
                 }
             }
         }
+
         self.translate(axes, cost, -1);
         Some(())
     }
@@ -244,6 +249,7 @@ impl Schedule {
         let mut cells = 0;
         let groups = || self.fleet.chunk_by(Dispatch::alternatives);
         let mut scratch = 0;
+
         for offers in groups() {
             while next_day <= offers[0].day {
                 active += sizes.next()?;
@@ -285,17 +291,21 @@ impl Schedule {
                     }
                 };
                 reset(&mut winner[..stride]);
+
                 if offers.len() == 1 {
                     offers[0].apply(&self.axes, &mut cost, None, winner, work, stop)?;
                     continue;
                 }
+
                 if options.capacity() == 0 {
                     options.reserve_exact(self.width);
                 }
                 options.clone_from(&cost);
                 let (via, reach) = work.split_at_mut(stride);
+
                 for (offer, d) in offers.iter().enumerate() {
                     reset(via);
+
                     let choices = Choices {
                         cost: &mut options,
                         winner,
@@ -354,13 +364,16 @@ impl Schedule {
                 let size = words(offers.len(), stride);
                 cursor -= size;
                 let mut key = trace[cursor + state] as usize;
+
                 if size > stride {
                     key |= (trace[cursor + state + stride] as usize) << 16;
                 }
                 let before = key % stride;
+
                 if state == before {
                     continue;
                 }
+
                 let d = &offers[key / stride];
                 x[d.gate as usize] = 1.;
 
@@ -371,6 +384,7 @@ impl Schedule {
 
                 state = before;
             }
+
             let shift = self.shift(today);
             state -= shift;
             stride -= shift;

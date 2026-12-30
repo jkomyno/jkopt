@@ -15,6 +15,7 @@ use super::{Balance, Problem, calendar, members};
 
 const ITEMS: usize = 4;
 const DATES: usize = 12;
+
 type Quantities = [i64; ITEMS];
 
 #[derive(Default, Clone, Copy)]
@@ -100,10 +101,12 @@ impl<F: Fn() -> bool> Search<'_, F> {
         let n = self.group.len;
         let mut load = [0; ITEMS];
         let mut gain = -offer.fee;
+
         for r in 0..n {
             let k = (first + r) % n;
             let source = self.group.sources[k];
             let mut available = day.supply[k];
+
             for j in 0..n {
                 if self.group.sources[j] == source {
                     available -= sent[j] + load[j];
@@ -124,6 +127,7 @@ impl<F: Fn() -> bool> Search<'_, F> {
             return;
         }
         self.left -= 1;
+
         if self.left.is_multiple_of(256) && (self.stop)() {
             self.left = 0;
             return;
@@ -141,13 +145,17 @@ impl<F: Fn() -> bool> Search<'_, F> {
         let remaining = (0..self.group.len)
             .map(|k| (last.demand[k].min(last.supply[k]) - sent[k]) * today.value[k])
             .sum::<i64>();
+
         if earned + remaining <= self.profit {
             return;
         }
+
         let mut largest = 0;
+
         for j in today.first..today.end {
             let offer = &self.fleet.stops[j];
             let carrier = self.fleet.vehicles[offer.vehicle];
+
             // Offers are in ascending fee order. Avoid retrying a
             // smaller vehicle after a no more expensive larger one.
             if carrier.free <= largest || (carrier.mode != 0 && carrier.mode != offer.mode) {
@@ -155,13 +163,16 @@ impl<F: Fn() -> bool> Search<'_, F> {
             }
             largest = carrier.free;
             let mut previous = [0; ITEMS];
+
             for first in 0..self.group.len {
                 let (gain, loads) = self.load(&today, offer, sent, carrier.free, first);
+
                 if gain <= 0 || loads == previous {
                     continue;
                 }
                 previous = loads;
                 let mut next = sent;
+
                 for (a, b) in next.iter_mut().zip(loads) {
                     *a += b;
                 }
@@ -169,6 +180,7 @@ impl<F: Fn() -> bool> Search<'_, F> {
                 self.extend(t + 1, next, earned + gain);
             }
         }
+
         self.current[t] = Pick::default();
         self.extend(t + 1, sent, earned);
     }
@@ -180,13 +192,16 @@ impl Fleet {
         let mut end = group.end;
         let mut free = [i64::MAX; ITEMS];
         let pools = self.stocks.len() / self.days;
+
         for t in (0..self.days).rev() {
             let day = &mut days[t];
             day.end = end;
+
             while end > group.first && self.stops[end - 1].day == t {
                 end -= 1;
             }
             day.first = end;
+
             // Deliveries today must also leave enough inventory to
             // honor every later reservation. Take the suffix minimum.
             for (k, v) in free.iter_mut().enumerate().take(group.len) {
@@ -213,13 +228,16 @@ impl Fleet {
 
     fn reserve(&mut self, g: usize, picks: &[Pick], x: &mut [f64]) {
         let pools = self.stocks.len() / self.days;
+
         for pick in picks {
             let offer = &self.stops[pick.stop];
+
             for (j, &q) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
                 let truck = &mut self.vehicles[offer.vehicle];
                 truck.free -= offer.weight[j] * q;
                 truck.mode = offer.mode;
                 x[offer.columns[j] as usize] = q as f64;
+
                 for t in offer.day..self.days {
                     self.stocks[t * pools + self.groups[g].sources[j]].available -= q;
                     x[self.balances[t * self.n + self.groups[g].streams[j]].column] -= q as f64;
@@ -236,7 +254,9 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     stop: &impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let mut fleet = Fleet::read(p, o)?;
+
     let mut x = vec![0.; p.num_vars()];
+
     for b in &fleet.balances {
         x[b.column] = b.amount as f64;
     }

@@ -464,14 +464,17 @@ fn one_of_several_offers_may_serve_both_streams() {
 #[test]
 fn separate_delivery_limits_do_not_hide_the_stock_balance() {
     let ids = (8..14).collect::<Vec<_>>();
+
     for seed in 0..64 {
         let mask = seed % 4;
         let p = stock(&model(seed, mask, false), 1, 2, false);
         let mut rows = vec![(0, 0, 1.), (1, 1, 1.), (2, 0, 1.), (2, 1, 1.)];
+
         for i in 0..p.num_rows() {
             let (cols, a) = p.constraints().row(i);
             rows.extend(cols.iter().zip(a).map(|(&j, &v)| (i + 3, j as usize, v)));
         }
+
         let mut low = vec![f64::NEG_INFINITY; 3];
         let mut high = vec![1.; 3];
         low.extend_from_slice(p.row_bounds().lower());
@@ -498,8 +501,10 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
     let first = 2 * (6 * n + 2);
     let count = first + 4 * (n + 3);
     let mut cost = vec![0.; count];
+
     let mut upper = vec![f64::INFINITY; count];
     upper[first..].fill(1.);
+
     let mut low = Vec::new();
     let mut high = Vec::new();
     let mut rows = Vec::new();
@@ -516,24 +521,32 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
         high.push((sign * l).max(sign * b));
         rows.extend(terms.iter().map(|&(j, v)| (i, j, sign * v)));
     };
+
     let mut visits = Vec::new();
     let mut empty = 0.;
+
     let mut outstanding = vec![0; n * 2];
     let mut ids = Vec::new();
+
     for day in 0..2 {
         let start = day * (6 * n + 2);
         let b = |j| start + 4 * n + j;
         let h = |k| start + 6 * n + k;
         let x = |v, j| start + 2 * n * v + j;
+
         for k in 0..2 {
             let supply = 1 + (seed + day + k) % 3;
+
             let mut stock = vec![(h(k), 1.)];
+
             if day > 0 {
                 stock.push((h(k) - (6 * n + 2), -1.));
             }
+
             for c in 0..n {
                 let j = k * n + c;
                 let mut demand = vec![(b(j), 1.)];
+
                 if day > 0 {
                     demand.push((b(j) - (6 * n + 2), -1.));
                 }
@@ -541,30 +554,38 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
                     demand.push((x(v, j), 1.));
                     stock.push((x(v, j), 1.));
                 }
+
                 let amount = (seed * (j + 1) + j + day) % 2 + 1;
                 cost[b(j)] = 7. + ((seed * 3 + j * 5 + day * 2) % 17) as f64;
                 outstanding[j] += amount;
                 empty += cost[b(j)] * outstanding[j] as f64;
+
                 add(amount, true, demand);
             }
+
             if day == 0 {
                 // Same width as a truck, but several carriers per order.
                 add(supply, false, stock[1..].to_vec());
             }
+
             add(supply, true, stock);
         }
+
         for v in 0..2 {
             let base = first + (2 * day + v) * (n + 3);
             let cap = 2 * (1 + (seed + v + day) % 2);
             let mut space = Vec::new();
+
             if !fixed {
                 ids.push(base);
                 space.push((base, -(cap as f64)));
             }
             ids.extend(base + 1..base + n + 3);
             add(1, false, vec![(base + 1, 1.), (base + 2, 1.)]);
+
             for k in 0..2 {
                 let mut mode = vec![(base + 1 + k, -(cap as f64))];
+
                 for c in 0..n {
                     let term = (x(v, k * n + c), [1., second][k]);
                     space.push(term);
@@ -572,6 +593,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
                 }
                 add(0, false, mode);
             }
+
             for c in 0..n {
                 let gate = base + 3 + c;
                 visits.push((gate, 1.));
@@ -582,22 +604,27 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
                     vec![(gate, -(cap as f64)), (x(v, c), 1.), (x(v, n + c), second)],
                 );
             }
+
             add(if fixed { cap } else { 0 }, false, space.clone());
             add(if fixed { cap } else { 0 }, false, space);
         }
     }
+
     if blocked {
         add(0, false, visits);
     }
+
     if fixed {
         // Vehicle discovery may visit later dates first. The dynamic
         // program and its predecessor table still use calendar order.
         low.reverse();
         high.reverse();
+
         for (i, _, _) in &mut rows {
             *i = low.len() - 1 - *i;
         }
     }
+
     let build = if seed.is_multiple_of(2) {
         Problem::minimize
     } else {
@@ -606,6 +633,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
         }
         Problem::maximize
     };
+
     let p = build(
         cost,
         Csr::from_triplets(low.len(), count, rows).unwrap(),
@@ -613,6 +641,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
         Bounds::new(vec![0.; count], upper).unwrap(),
     )
     .unwrap();
+
     (p, ids, empty)
 }
 
@@ -620,6 +649,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
 fn shared_capacity_survives_removal_of_the_unpriced_switch() {
     for seed in 0..32 {
         let mut previous = None;
+
         for fixed in [false, true] {
             let (p, ids, empty) = vehicles(5, seed, fixed, false);
             let (floor, point) = evaluate(&p, &ids, || false);
@@ -628,6 +658,7 @@ fn shared_capacity_survives_removal_of_the_unpriced_switch() {
             let cost = p.sense().sign() * point.objective;
             assert!(cost < empty);
             assert!(floor.unwrap() <= cost);
+
             if let Some(other) = previous {
                 assert_eq!(cost, other);
             }
@@ -643,6 +674,7 @@ fn shared_capacity_survives_removal_of_the_unpriced_switch() {
 fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
     for seed in 0..64 {
         let mut previous = None;
+
         for fixed in [false, true] {
             let (p, ids, empty) = vehicles(2, seed, fixed, false);
             let plan =
@@ -650,6 +682,7 @@ fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
             assert_eq!(plan.violation, 0.);
             let cost = p.sense().sign() * plan.objective;
             assert!(cost < empty);
+
             if let Some(other) = previous {
                 assert_eq!(cost, other);
             }
@@ -672,6 +705,7 @@ fn the_last_supplier_can_win_across_the_trace_word_boundary() {
         let mut rows = vec![(0, 0, 1.), (1, 1, 1.)];
         let mut lo = vec![63., 63., f64::NEG_INFINITY];
         let mut hi = vec![63., 63., 1.];
+
         for i in 0..n {
             let j = 2 + 2 * i;
             cost[gate + i] = if i == n - 1 { 1. } else { 20. };
@@ -686,6 +720,7 @@ fn the_last_supplier_can_win_across_the_trace_word_boundary() {
             lo.push(f64::NEG_INFINITY);
             hi.push(0.);
         }
+
         let mut upper = vec![f64::INFINITY; count];
         upper[gate..].fill(1.);
         let p = Problem::minimize(

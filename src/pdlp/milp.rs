@@ -2447,6 +2447,7 @@ fn search(
     let mut closed = f64::INFINITY;
 
     let (dispatch, schedule) = backlog::evaluate(original, integer_columns, expired);
+
     if let Some(point) = schedule
         && result.improves(&point, sign, bound)
     {
