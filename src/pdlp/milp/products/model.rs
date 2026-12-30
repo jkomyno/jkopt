@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::super::units::quotient;
 use super::{Budget, Loss, Model, Switch};
 use crate::{Problem, Sense};
@@ -19,28 +17,53 @@ enum Role {
 // the two row numbers preserves the original choice of products.
 fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(usize, usize)>> {
     let a = p.constraints();
-    let mut upper = BTreeMap::new();
+    // Both dimensions are bounded by 2048. Index only the two
+    // columns and the original row, leaving coefficients in the CSR.
+    let sides = p.row_bounds().upper();
+    let pairs = a
+        .row_ptr()
+        .windows(2)
+        .zip(sides)
+        .filter(|(range, rhs)| **rhs == 0. && range[1] - range[0] == 2)
+        .count();
+    if pairs < 2 {
+        return Some(Vec::new());
+    }
+    let mut upper = Vec::with_capacity(pairs);
 
-    for (r, &rhs) in p.row_bounds().upper().iter().enumerate() {
+    for (r, &rhs) in sides.iter().enumerate() {
         if r.is_multiple_of(128) && stop() {
             return None;
         }
         let (cols, vs) = a.row(r);
 
         if rhs == 0. && cols.len() == 2 {
-            let k = usize::from(vs[0] != 1.);
-
-            if vs[k] == 1. && vs[1 - k] < 0. {
-                upper
-                    .entry((cols[k], cols[1 - k], (-vs[1 - k]).to_bits()))
-                    .or_insert(r);
+            let k = usize::from(vs[0] < 0.);
+            if vs[k] > 0. && vs[1 - k] < 0. && roles[cols[k] as usize] == Role::Unknown {
+                upper.push((cols[k] as u16, cols[1 - k] as u16, r as u16));
             }
         }
     }
 
-    let mut found = Vec::new();
+    upper.sort_unstable();
+    let locate = |z: u32, other: u32, ratio: f64| {
+        let start = upper.partition_point(|&key| key < (z as u16, other as u16, 0));
+        for &(i, j, r) in &upper[start..] {
+            if u32::from(i) != z || u32::from(j) != other {
+                break;
+            }
+            let (_, values) = a.row(r as usize);
+            let k = usize::from(values[0] < 0.);
+            if quotient(-values[1 - k], values[k]) == Some(ratio) {
+                return Some(r as usize);
+            }
+        }
+        None
+    };
 
-    for (r, &rhs) in p.row_bounds().upper().iter().enumerate() {
+    let mut found = Vec::with_capacity(upper.len() / 2);
+
+    for (r, &rhs) in sides.iter().enumerate() {
         if r.is_multiple_of(128) && stop() {
             return None;
         }
@@ -57,14 +80,16 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
         for (&j, &v) in cols.iter().zip(vs) {
             match roles[j as usize] {
                 Role::Bit(_) if v == rhs => bit = Some(j),
-                Role::Unknown if v == 1. => x = Some(j),
-                Role::Unknown if v == -1. => z = Some(j),
+                Role::Unknown if v > 0. => x = Some((j, v)),
+                Role::Unknown if v < 0. => z = Some((j, -v)),
                 _ => {}
             }
         }
-        if let (Some(z), Some(x), Some(bit)) = (z, x, bit)
-            && let Some(&gate) = upper.get(&(z, bit, rhs.to_bits()))
-            && let Some(&link) = upper.get(&(z, x, 1_f64.to_bits()))
+        if let (Some((z, unit)), Some((x, weight)), Some(bit)) = (z, x, bit)
+            && weight == unit
+            && let Some(cap) = quotient(rhs, unit).filter(|v| *v <= 1e40)
+            && let Some(gate) = locate(z, bit, cap)
+            && let Some(link) = locate(z, x, 1.)
         {
             found.push((gate, link));
         }
@@ -120,13 +145,13 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
 
     for (gate, link) in facets(p, &role, &stop)? {
         let (cols, vs) = a.row(gate);
-        let k = usize::from(vs[0] != 1.);
+        let k = usize::from(vs[0] < 0.);
         let z = cols[k] as usize;
         let Role::Bit(i) = role[cols[1 - k] as usize] else {
             return None;
         };
 
-        let max = -vs[1 - k];
+        let max = quotient(-vs[1 - k], vs[k])?;
         let (pair, _) = a.row(link);
         let other = pair[usize::from(pair[0] as usize == z)] as usize;
 
