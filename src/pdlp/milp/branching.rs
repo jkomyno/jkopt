@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::super::{Solution, simplex::Simplex};
-use super::{
-    Bounds, Duration, Instant, MilpError, MilpSolution, Problem, Settings, SettingsError, Status,
-};
+use super::{Duration, Instant, MilpError, MilpSolution, Problem, Settings, SettingsError, Status};
 
 const RELIABLE: u32 = 2;
 const INITIAL_PROBES: usize = 24;
@@ -46,6 +44,12 @@ struct Probe {
     j: usize,
     value: f64,
     up: bool,
+}
+
+struct Workspace {
+    child: Problem,
+    simplex: Simplex,
+    column: usize,
 }
 
 struct Trial {
@@ -316,7 +320,7 @@ impl Brancher {
             let start = budget.start;
             // Siblings change only variable bounds. Restore the same
             // parent basis in a private LP for each sequential batch.
-            let probe = |workspace: &mut Option<Simplex>, v: &Probe| {
+            let probe = |workspace: &mut Option<Workspace>, v: &Probe| {
                 evaluate(
                     workspace,
                     p,
@@ -328,25 +332,26 @@ impl Brancher {
                 )
             };
 
-            let serial = || {
-                let mut workspace = None;
-                probes
-                    .iter()
-                    .map(|v| probe(&mut workspace, v))
-                    .collect::<Vec<_>>()
-            };
+            // Parallel probes return in split order. The serial loop
+            // can use each point immediately, releasing its vector
+            // before starting the next LP.
             #[cfg(feature = "threads")]
-            let trials: Vec<_> = if let Some(pool) = &self.pool {
+            let mut parallel = self.pool.as_ref().map(|pool| {
                 use rayon::prelude::*;
-                pool.install(|| probes.par_iter().map_init(|| None, probe).collect())
-            } else {
-                serial()
-            };
+                let batch: Vec<_> =
+                    pool.install(|| probes.par_iter().map_init(|| None, probe).collect());
+                batch.into_iter()
+            });
             #[cfg(not(feature = "threads"))]
-            let trials = serial();
-            self.remaining -= probes.len();
+            let mut parallel: Option<std::vec::IntoIter<Option<Trial>>> = None;
 
-            for (v, answer) in probes.into_iter().zip(trials) {
+            self.remaining -= probes.len();
+            let mut workspace = None;
+            for v in probes {
+                let answer = match &mut parallel {
+                    Some(batch) => batch.next().expect("one result per probe"),
+                    None => probe(&mut workspace, &v),
+                };
                 if let Some(trial) = answer {
                     budget.result.nodes += 1;
                     budget.result.iterations += trial.iterations;
@@ -406,7 +411,7 @@ impl Brancher {
 }
 
 fn evaluate(
-    workspace: &mut Option<Simplex>,
+    workspace: &mut Option<Workspace>,
     p: &Problem,
     parent: &Simplex,
     v: Probe,
@@ -418,21 +423,33 @@ fn evaluate(
         return None;
     }
 
-    let mut child = p.clone();
-    let mut lo = p.var_bounds().lower().to_vec();
-    let mut hi = p.var_bounds().upper().to_vec();
-
-    if v.up {
-        lo[v.j] = v.value.ceil();
-    } else {
-        hi[v.j] = v.value.floor();
-    }
-    child.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
-    let simplex = match workspace {
-        Some(simplex) => simplex,
-        None => workspace.insert(parent.probe(&child).ok()?),
+    // One workspace belongs to one parent batch. Restore the last
+    // change before applying this split, including both sides when
+    // trying the other direction of the same column.
+    let vars = p.var_bounds();
+    let Workspace {
+        child,
+        simplex,
+        column,
+    } = match workspace {
+        Some(work) => work,
+        None => workspace.insert(Workspace {
+            child: p.clone(),
+            simplex: parent.probe(p).ok()?,
+            column: v.j,
+        }),
     };
-    simplex.extend_basis(&child, parent);
+    if *column != v.j {
+        child.set_var_interval(*column, vars.lower()[*column], vars.upper()[*column])?;
+    }
+    let (lo, hi) = if v.up {
+        (v.value.ceil(), vars.upper()[v.j])
+    } else {
+        (vars.lower()[v.j], v.value.floor())
+    };
+    child.set_var_interval(v.j, lo, hi)?;
+    *column = v.j;
+    simplex.extend_basis(child, parent);
 
     let mut settings = settings.clone();
     settings.time_limit = settings
@@ -442,16 +459,16 @@ fn evaluate(
     if settings.time_limit == Some(Duration::ZERO) {
         return None;
     }
-    let mut lp = simplex.solve(&child, &settings);
+    let mut lp = simplex.solve(child, &settings);
     let lower = match lp.status {
-        Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(&child)) => {
+        Status::Infeasible if lp.certificate.as_ref().is_some_and(|c| c.verify(child)) => {
             f64::INFINITY
         }
         Status::Optimal | Status::IterationLimit | Status::TimeLimit => {
-            super::prices::project(&child, &mut lp.y);
+            super::prices::project(child, &mut lp.y);
             super::prices::bound_with(
                 Some(simplex.price_work()),
-                &child,
+                child,
                 child.var_bounds(),
                 &lp.y,
                 objective_step,
@@ -476,7 +493,7 @@ fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Csr, MilpStatus, solve_milp};
+    use crate::{Bounds, Csr, MilpStatus, solve_milp};
 
     #[test]
     fn history_follows_original_columns_and_expires_without_new_observations() {
@@ -682,6 +699,7 @@ mod tests {
 
         for (limit, j, up) in [
             (1, 2, true),
+            (48, 2, false),
             (48, 4, false),
             (1, 8, false),
             (48, 2, false),
@@ -694,7 +712,7 @@ mod tests {
                 up,
             };
 
-            let run = |scratch: &mut Option<Simplex>| {
+            let run = |scratch: &mut Option<Workspace>| {
                 evaluate(
                     scratch,
                     &p,
@@ -712,6 +730,18 @@ mod tests {
             assert_eq!(reused.objective, fresh.objective);
             assert_eq!(reused.lower, fresh.lower);
             assert_eq!(reused.primal, fresh.primal);
+            let work = workspace.as_ref().unwrap();
+            let b = work.child.var_bounds();
+            for k in 0..p.num_vars() {
+                let bounds = if k == j && up {
+                    (lp.x[j].ceil(), 2.)
+                } else if k == j {
+                    (0., lp.x[j].floor())
+                } else {
+                    (0., 2.)
+                };
+                assert_eq!((b.lower()[k], b.upper()[k]), bounds);
+            }
         }
 
         assert_eq!(parent.basis(), (status.0.as_slice(), status.1.as_slice()));

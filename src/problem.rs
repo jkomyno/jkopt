@@ -672,6 +672,19 @@ impl Problem {
         self.replace_var_bounds(vars).map(drop)
     }
 
+    // A tentative branch changes one interval. Keep the parent and
+    // the previous child intact on invalid input.
+    pub(crate) fn set_var_interval(&mut self, j: usize, lo: f64, hi: f64) -> Option<()> {
+        let ordered = lo <= hi;
+        if j >= self.num_vars() || !ordered || lo == f64::INFINITY || hi == f64::NEG_INFINITY {
+            return None;
+        }
+        let vars = Arc::make_mut(&mut self.vars);
+        vars.lower[j] = lo;
+        vars.upper[j] = hi;
+        Some(())
+    }
+
     // A dive changes only already validated binary columns. Detach
     // the session from its parent on the first write. All subsequent
     // fixings and reversals share the two private bound vectors.
