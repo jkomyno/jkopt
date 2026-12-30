@@ -341,11 +341,18 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
         return false;
     };
 
-    if result
-        .incumbent
-        .as_ref()
-        .is_some_and(|old| sign * old.objective < sign * point.objective)
+    // The two searches can contribute different sides of the gap.
+    // Compare the bound to both checked points before reusing it.
+    let price = sign * point.objective;
+    let previous = result.incumbent.as_ref().map(|old| sign * old.objective);
+    if let Some(b) = trial.best_bound.map(|b| sign * b)
+        && b.is_finite()
+        && b <= price
+        && previous.is_none_or(|cost| b <= cost)
     {
+        *bound = bound.max(b);
+    }
+    if previous.is_some_and(|old| old < price) {
         return false;
     }
 
@@ -361,9 +368,6 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
     result.incumbent = trial.incumbent;
     result.first_incumbent_time = trial.first_incumbent_time;
 
-    if let Some(b) = trial.best_bound {
-        *bound = bound.max(sign * b);
-    }
     false
 }
 
@@ -527,14 +531,48 @@ mod tests {
             trial.best_bound = Some(11.);
             assert!(!merge(&mut r, trial, -1., &mut bound));
             assert_eq!(r.incumbent.as_ref().unwrap().objective, best);
+            assert_eq!(bound, -11.);
         }
-        assert_eq!(bound, -11.);
         let mut solved = result(11., 3);
         solved.status = MilpStatus::Optimal;
         solved.best_bound = Some(11.);
         assert!(merge(&mut r, solved, -1., &mut bound));
         assert_eq!(r.first_incumbent_time, Some(Duration::from_millis(1)));
         assert_eq!((r.nodes, r.iterations), (8, 44));
+    }
+
+    #[test]
+    fn only_a_consistent_bound_survives_a_less_expensive_earlier_point() {
+        use crate::Incumbent;
+        use std::time::Duration;
+        for sign in [1., -1.] {
+            let at = |cost| {
+                let mut r = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
+                r.incumbent = Some(Incumbent {
+                    x: vec![cost],
+                    objective: sign * cost,
+                    violation: 0.,
+                });
+                r
+            };
+            let mut r = at(8.);
+            let mut bound = 2.;
+            for bad in [9., 11., f64::INFINITY, f64::NAN] {
+                let mut step = at(10.);
+                step.best_bound = Some(sign * bad);
+                assert!(!merge(&mut r, step, sign, &mut bound));
+                assert_eq!(bound, 2.);
+            }
+            let mut failed = MilpSolution::presolve(MilpStatus::NumericalError, Duration::ZERO);
+            failed.best_bound = Some(sign * 5.);
+            assert!(!merge(&mut r, failed, sign, &mut bound));
+            assert_eq!(bound, 2.);
+            let mut step = at(10.);
+            step.best_bound = Some(sign * 7.);
+            assert!(!merge(&mut r, step, sign, &mut bound));
+            assert_eq!(bound, 7.);
+            assert_eq!(r.incumbent.as_ref().unwrap().objective, sign * 8.);
+        }
     }
 
     #[test]

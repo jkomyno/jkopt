@@ -1119,8 +1119,14 @@ impl MilpSolution {
         self
     }
 
-    fn presolve_timeout(mut self, sign: f64, bound: f64, elapsed: Duration) -> Self {
-        self.status = MilpStatus::TimeLimit;
+    fn presolve_stopped(
+        mut self,
+        status: MilpStatus,
+        sign: f64,
+        bound: f64,
+        elapsed: Duration,
+    ) -> Self {
+        self.status = status;
         self.solve_time = elapsed;
         let cost = self.incumbent.as_ref().map(|p| sign * p.objective);
 
@@ -1937,7 +1943,12 @@ fn search(
     }
 
     if expired() {
-        return Ok(result.presolve_timeout(sign, bound.max(pooled), start.elapsed()));
+        return Ok(result.presolve_stopped(
+            MilpStatus::TimeLimit,
+            sign,
+            bound.max(pooled),
+            start.elapsed(),
+        ));
     }
 
     if recognition {
@@ -1964,10 +1975,9 @@ fn search(
                 return Ok(result.presolved(point, start.elapsed()));
             }
         }
-        // The retry has no budget for a generic tree.
-        result.status = NodeLimit;
-        result.solve_time = start.elapsed();
-        return Ok(result);
+        // A retry has no budget for a generic tree. Its bound is
+        // still valid when the original search resumes.
+        return Ok(result.presolve_stopped(NodeLimit, sign, bound.max(pooled), start.elapsed()));
     }
 
     // A removable slack can hide a common divisor or two parallel
@@ -2002,7 +2012,12 @@ fn search(
             return Ok(result);
         }
         if expired() {
-            return Ok(result.presolve_timeout(sign, bound.max(pooled), start.elapsed()));
+            return Ok(result.presolve_stopped(
+                MilpStatus::TimeLimit,
+                sign,
+                bound.max(pooled),
+                start.elapsed(),
+            ));
         }
     }
 
@@ -2112,7 +2127,12 @@ fn search(
         tightened = presolve::propagate(problem, None, expired);
 
         if expired() {
-            return Ok(result.presolve_timeout(sign, bound, start.elapsed()));
+            return Ok(result.presolve_stopped(
+                MilpStatus::TimeLimit,
+                sign,
+                bound,
+                start.elapsed(),
+            ));
         }
 
         if let presolve::Reduction::Conflict(y) = tightened {
@@ -2142,7 +2162,12 @@ fn search(
         domains::aggregate(problem, integer_columns, &lo, &mut hi, expired);
 
         if expired() {
-            return Ok(result.presolve_timeout(sign, bound, start.elapsed()));
+            return Ok(result.presolve_stopped(
+                MilpStatus::TimeLimit,
+                sign,
+                bound,
+                start.elapsed(),
+            ));
         }
     }
 
@@ -3737,7 +3762,7 @@ mod tests {
     fn interrupted_presolve_retains_the_bound_in_the_original_sense() {
         let time = Duration::from_millis(40);
         let initial = || MilpSolution::presolve(MilpStatus::Infeasible, Duration::ZERO);
-        let open = initial().presolve_timeout(1., -7., time);
+        let open = initial().presolve_stopped(MilpStatus::TimeLimit, 1., -7., time);
         assert_eq!(open.best_bound, Some(-7.));
         assert_eq!(open.gap, None);
 
@@ -3751,7 +3776,7 @@ mod tests {
 
             found.first_incumbent_time = Some(Duration::ZERO);
 
-            let stopped = found.presolve_timeout(sign, 6., time);
+            let stopped = found.presolve_stopped(MilpStatus::TimeLimit, sign, 6., time);
             assert_eq!(stopped.status, MilpStatus::TimeLimit);
             assert_eq!(stopped.first_incumbent_time, Some(Duration::ZERO));
             assert_eq!(stopped.best_bound, Some(sign * 6.));
@@ -3759,7 +3784,8 @@ mod tests {
             assert_eq!(stopped.solve_time, time);
         }
 
-        let unknown = initial().presolve_timeout(1., f64::NEG_INFINITY, time);
+        let unknown =
+            initial().presolve_stopped(MilpStatus::TimeLimit, 1., f64::NEG_INFINITY, time);
         assert_eq!(unknown.best_bound, None);
         assert_eq!(unknown.gap, None);
     }

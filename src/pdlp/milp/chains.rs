@@ -368,6 +368,36 @@ mod tests {
     }
 
     #[test]
+    fn a_structural_retry_preserves_the_directed_rounding_interval() {
+        use super::super::{Origin, search};
+        let p = instance(47, false, false);
+        let (point, Some(lower)) = trial(&p, &IDS, || false).unwrap() else {
+            panic!()
+        };
+        assert!(lower < point.objective);
+        let answer = search(
+            &p,
+            &IDS,
+            Settings {
+                tolerance: 1e-18,
+                ..Settings::default()
+            },
+            1,
+            &|_| {},
+            Origin::Recognition,
+        )
+        .unwrap();
+        assert_eq!(answer.status, MilpStatus::NodeLimit);
+        assert_eq!(answer.nodes, 0);
+        assert_eq!(answer.incumbent.unwrap().objective, point.objective);
+        assert_eq!(answer.best_bound, Some(lower));
+        assert_eq!(
+            answer.gap,
+            Some((point.objective - lower) / point.objective)
+        );
+    }
+
+    #[test]
     fn incomplete_order_or_non_difference_row_cannot_prove_a_bound() {
         for p in [instance(0, true, false), instance(0, false, true)] {
             assert!(trial(&p, &IDS, || false).is_none());
