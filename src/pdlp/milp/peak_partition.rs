@@ -279,6 +279,7 @@ impl Model {
 #[derive(Clone, Copy)]
 struct State {
     used: u32,
+    // Componentwise lower bound for every completion of this prefix.
     peak: Loads,
     remaining: Loads,
 }
@@ -588,16 +589,17 @@ impl Search<'_> {
         // The largest remaining load is at least the ceiling of its
         // average. With just one group left this bound is attained.
         let mut next = state;
-        let mut minimum = [0; WIDTH];
 
         for (r, &v) in load.iter().enumerate() {
             let peak = state.peak[r].max(v);
             let rest = state.remaining[r] - v;
-            next.peak[r] = peak;
             next.remaining[r] = rest;
-            minimum[r] = peak.max(rest.div_ceil((GROUPS - 1) as u8));
+            // Keep the bound for each resource. A partial subgroup can
+            // understate the final peak by using different completions
+            // for its lightest load and the heaviest load it removes.
+            next.peak[r] = peak.max(rest.div_ceil((GROUPS - 1) as u8));
         }
-        let cost = total(&minimum);
+        let cost = total(&next.peak);
 
         if self.skip(cost) {
             return true;
