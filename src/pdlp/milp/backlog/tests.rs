@@ -735,8 +735,10 @@ fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
 #[test]
 fn retry_small_calendars_when_whole_loads_do_not_fit() {
     let mut fractional = false;
+
     for seed in 0..32 {
         let mut previous = None;
+
         for fixed in [false, true] {
             let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 3.);
             let answer =
@@ -745,6 +747,7 @@ fn retry_small_calendars_when_whole_loads_do_not_fit() {
             let cost = p.sense().sign() * answer.objective;
             assert!(cost < empty);
             fractional |= cost.fract().abs() > 0.1;
+
             if let Some(other) = previous {
                 assert_eq!(cost, other);
             }

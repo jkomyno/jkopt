@@ -36,8 +36,10 @@ impl Visits<'_> {
         let mut fees = [0; VEHICLES];
         let mut due = [[0; PRODUCTS]; VEHICLES];
         let g = &f.groups[c.group];
+
         for (i, slot) in slots.slots[..slots.n].iter().enumerate() {
             fees[i] = f.stops[c.stops[slot.day][slot.id] as usize].fee * slots.units;
+
             for (k, v) in due[i][..c.count].iter_mut().enumerate() {
                 *v = f.balances[slot.day * f.n + g.streams[k]].amount as i64 * slots.units;
             }
@@ -63,6 +65,7 @@ impl Visits<'_> {
                     self.choices.push(p.index as u16);
                 }
                 self.best[p.index] = p.profit;
+
                 for (part, key) in self.products.chunks_exact_mut(self.best.len()).zip(p.codes) {
                     part[p.index] = key;
                 }
@@ -79,14 +82,18 @@ impl Visits<'_> {
         let s = self.slots.slots[i];
         let h = self.client.items[k].saved[s.day];
         let max = space.min(self.due[i][k] - p.sent[k]);
+
         for q in 0..=max {
             if *self.work == 0 {
                 return None;
             }
+
             *self.work -= 1;
+
             if (*self.work).is_multiple_of(4096) && (self.stop)() {
                 return None;
             }
+
             let mut next = p;
             next.amount += q;
             next.profit += q * h;
@@ -94,6 +101,7 @@ impl Visits<'_> {
             let code = s.stride * q as usize;
             next.index += code;
             next.codes[k] += code as u16;
+
             if k + 1 < self.client.count && space > q {
                 self.load(i, k + 1, space - q, next, old)?;
                 continue;
@@ -102,6 +110,7 @@ impl Visits<'_> {
             // this stride, and no later vehicle has a load yet.
             if next.index >= s.stride {
                 next.profit -= self.fees[i];
+
                 // Removing an unprofitable stop leaves more demand
                 // for later dates and releases capacity and inventory.
                 if next.profit <= old {

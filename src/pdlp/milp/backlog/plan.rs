@@ -422,7 +422,6 @@ pub(in crate::pdlp::milp) fn solve(
         };
         (schedule, orders.integer)
     };
-
     let shared = schedule.fleet.iter().any(|d| d.choice != 0);
     lift(schedule, integer, p, ids, &stop).or_else(|| {
         // Whole units can overstate capacity when an item occupies

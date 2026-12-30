@@ -256,6 +256,7 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
                 } else {
                     data.large[0]
                 };
+
                 bill += c.fee[usize::from(k != 0)][0] * data.scale;
             }
             for (i, g) in data.classes.iter().enumerate() {
@@ -334,15 +335,18 @@ fn proportional_rows_can_use_independent_space_units() {
         let mut f = fleet(seed);
         let before = Trucks::read(&f).unwrap();
         let factor = |i: usize| [2, 3, 5, 7][i % 4];
+
         for (i, v) in f.vehicles.iter_mut().enumerate() {
             v.free *= factor(i);
         }
+
         for s in &mut f.stops {
             for w in &mut s.weight {
                 *w *= factor(s.vehicle);
             }
         }
         let after = Trucks::read(&f).unwrap();
+
         for (a, b) in before.classes.iter().zip(&after.classes) {
             for (x, y) in a.customers.iter().zip(&b.customers) {
                 for (p, q) in x.products().iter().zip(y.products()) {
@@ -357,6 +361,7 @@ fn proportional_rows_can_use_independent_space_units() {
                 }
             }
         }
+
         let j = f.groups[1].first;
         f.stops[j].weight[0] += 1;
         assert!(Trucks::read(&f).is_none());

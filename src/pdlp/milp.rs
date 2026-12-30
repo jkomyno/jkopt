@@ -1104,17 +1104,21 @@ impl MilpSolution {
                     let distance = problem.sense().sign() * (cost - other);
                     distance >= 0. && distance <= limit
                 };
+
                 if !fits(point.objective) || optimal && !fits(bound?) {
                     return None;
                 }
+
                 adjusted = true;
             }
+
             Some(restored)
         });
 
         if adjusted && let Some(point) = &answer.incumbent {
             answer.gap = bound.map(|b| (point.objective - b).abs() / point.objective.abs().max(1.));
         }
+
         answer
     }
 

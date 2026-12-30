@@ -43,6 +43,7 @@ impl Layout {
         let first = &g.customers[0];
         let pool = first.items[0].stock;
         let size = g.weight[pool];
+
         if g.customers.iter().any(|c| {
             c.products()
                 .iter()
@@ -50,8 +51,10 @@ impl Layout {
         }) {
             return None;
         }
+
         let mut divisor = size;
         let mut n = 0;
+
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
             for &capacity in &data.capacity[t][..=regular as usize] {
                 n += 1;
@@ -61,6 +64,7 @@ impl Layout {
         if n > VEHICLES {
             return None;
         }
+
         // At fixed switches, a unit of flow is the greatest common
         // volume shared by an item and every physical vehicle limit.
         let units = size / divisor;
@@ -74,12 +78,15 @@ impl Layout {
             pool,
             units,
         };
+
         let pools = f.stocks.len() / data.days;
         let mut index = 0;
         let mut due = 0;
+
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
             let available = f.stocks[t * pools + pool].available * units;
             layout.stock[t] = available;
+
             for c in &g.customers {
                 for item in c.products() {
                     due += item.demand[t] * units;
@@ -93,6 +100,7 @@ impl Layout {
                     capacity: cap,
                     ..Slot::default()
                 };
+
                 index += 1;
             }
         }
@@ -101,9 +109,11 @@ impl Layout {
 
     pub(super) fn index(&mut self) -> Option<()> {
         let mut total = 0;
+
         for i in 0..self.n {
             let Slot { day, capacity, .. } = self.slots[i];
             let stride = self.width;
+
             if capacity >= WIDTH / stride {
                 return None;
             }
@@ -114,6 +124,7 @@ impl Layout {
             slot.unit = unit;
             slot.mask = (1 << self.high.ilog2()) - unit;
             total += capacity;
+
             if i + 1 < self.n && self.slots[i + 1].day == day {
                 continue;
             }
@@ -121,8 +132,10 @@ impl Layout {
             // An earlier delivery uses stock at each later date too.
             // No field is needed for a redundant prefix.
             let available = self.stock[day];
+
             if available < total as i64 {
                 let unit = self.field(available as usize, total)?;
+
                 for s in &mut self.slots[..=i] {
                     s.unit += unit;
                 }
@@ -133,6 +146,7 @@ impl Layout {
 
     pub(super) fn coded(&self, packed: &mut [u64]) {
         packed[0] = 0;
+
         for s in &self.slots[..self.n] {
             for j in s.stride..s.stride * (s.capacity + 1) {
                 packed[j] = packed[j - s.stride] + s.unit;
@@ -142,12 +156,14 @@ impl Layout {
 
     pub(super) fn used(&self, load: u64) -> usize {
         let mut set = 0;
+
         for (i, s) in self.slots[..self.n].iter().enumerate() {
             set |= usize::from(load & s.mask != 0) << i;
         }
         set
     }
 }
+
 impl Slot {
     pub(super) fn quantity(&self, index: usize) -> usize {
         index / self.stride % (self.capacity + 1)

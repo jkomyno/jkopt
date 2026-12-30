@@ -52,19 +52,24 @@ impl Model {
     ) -> Option<Self> {
         let n = layout.n;
         let mut stock = layout.stock;
+
         for t in (1..f.days).rev() {
             stock[t - 1] = stock[t - 1].min(stock[t]);
         }
+
         let mut axes = [Axis { step: 1, size: 1 }; 32];
         let mut field = [0; 32];
         let mut width = 1;
         let mut high = 0u64;
         let mut total = 0;
+
         for c in &g.customers {
             let group = &f.groups[c.group];
+
             for &k in &group.streams[..c.count] {
                 let b = &f.balances[(f.days - 1) * f.n + k];
                 let maximum = (b.amount as i64 * layout.units).min(stock[f.days - 1]);
+
                 if maximum >= (WIDTH / width) as i64 {
                     return None;
                 }
@@ -73,30 +78,39 @@ impl Model {
                     step: width,
                     size: maximum + 1,
                 };
+
                 width *= maximum + 1;
                 field[k] = super::layout::field(&mut high, maximum)?;
                 total += maximum;
             }
         }
         let sum = super::layout::field(&mut high, total)?;
+
         let mut packed = vec![0u64; width];
+
         for c in &g.customers {
             for &k in &f.groups[c.group].streams[..c.count] {
                 let axis = axes[k];
+
                 for j in axis.step..axis.step * axis.size {
                     packed[j] = packed[j - axis.step] + field[k] + sum;
                 }
             }
         }
+
         let mut trips = [Trip::default(); VEHICLES + 1];
         let mut cells = 0;
         let mut states = 1;
         let mut offers = Vec::new();
+
         for (i, s) in layout.slots[..n].iter().enumerate() {
             let t = s.day;
+
             work.charge(width * f.n)?;
+
             let mut end = 1;
             let mut room = high + sum * stock[t].min(total as i64) as u64;
+
             for c in &g.customers {
                 for &k in &f.groups[c.group].streams[..c.count] {
                     let demand = f.balances[t * f.n + k].amount as i64 * layout.units;
@@ -112,10 +126,13 @@ impl Model {
                 if (room - load) & high != high || load / sum > s.capacity as u64 {
                     continue;
                 }
+
                 let mut gain = 0;
+
                 for c in &g.customers {
                     let mut saving = 0;
                     let mut sent = false;
+
                     for &k in &f.groups[c.group].streams[..c.count] {
                         let amount = axes[k].amount(key) as i64;
                         sent |= amount != 0;
@@ -123,12 +140,14 @@ impl Model {
                     }
                     if sent {
                         saving -= f.stops[c.stops[t][s.id] as usize].fee * layout.units;
+
                         if saving <= 0 {
                             continue 'loads;
                         }
                         gain += saving;
                     }
                 }
+
                 if offers.len() >= WIDTH {
                     return None;
                 }
@@ -139,12 +158,14 @@ impl Model {
                 end: offers.len(),
                 offset: cells,
             };
+
             // Only orders already released can have been served.
             cells += states;
             states = end;
         }
         trips[n].offset = cells;
         let bits = i64::BITS - (g.base * scale).leading_zeros();
+
         Some(Self {
             axes,
             packed,
@@ -168,25 +189,32 @@ impl Model {
         } else {
             self.trips[i - 1].room
         };
+
         let (before, after) = self.upper.split_at_mut(self.trips[i + 1].offset);
         let here = &mut before[trip.offset..];
         let mut sum = 0i128;
         let mut count = 0;
+
         work.charge(here.len())?;
+
         for (k, v) in here.iter_mut().enumerate() {
             let load = self.packed[k];
+
             if (prev - load) & self.high != self.high {
                 continue;
             }
             let free = trip.room - load;
             let skip = i64::from(after[k]) << self.shift;
             let mut best = skip;
+
             work.charge(bids.len())?;
+
             for &(m, gain) in bids {
                 if (free - self.packed[m]) & self.high == self.high {
                     best = best.max(gain + (i64::from(after[k + m]) << self.shift));
                 }
             }
+
             // Round future savings up and tolls down. Both operations
             // can only loosen the upper bound. The actual path keeps
             // its exact integer gain throughout the joint search.
@@ -194,15 +222,19 @@ impl Model {
             sum += i128::from(best - skip);
             count += 1;
         }
+
         Some((sum / count) as i64)
     }
 
     fn charge(&mut self, i: usize, toll: i64) {
         let cost = (toll >> self.shift).min(i64::from(u16::MAX)) as u16;
+
         if cost == 0 {
             return;
         }
+
         let (before, after) = self.upper.split_at_mut(self.trips[i + 1].offset);
+
         for (v, &skip) in before[self.trips[i].offset..].iter_mut().zip(after.iter()) {
             *v = v.saturating_sub(cost).max(skip);
         }
@@ -234,6 +266,7 @@ impl Search<'_> {
             // nonnegative choice is valid, including the overflow cap.
             let toll = a.min(b).min((1 << 62) - self.prices[i + 1]);
             self.prices[i] = toll + self.prices[i + 1];
+
             for g in &mut self.sides {
                 g.charge(i, toll);
             }
@@ -252,6 +285,7 @@ impl Search<'_> {
         self.work.charge(1)?;
         let mut idle = gain + self.prices[i + 1];
         let mut extra = [0; 2];
+
         for (j, m) in self.sides.iter().enumerate() {
             let skip = m.bound(i + 1, pos[j]);
             idle += skip;
@@ -260,11 +294,13 @@ impl Search<'_> {
         // One class can improve on skipping this vehicle. Take the
         // larger opportunity and leave the other class unchanged.
         let first = usize::from(extra[0] < extra[1]);
+
         if idle + extra[first] <= self.best {
             return Some(());
         }
         self.current[0][i] = 0;
         self.current[1][i] = 0;
+
         if idle > self.best {
             self.visit(i + 1, pos, gain)?;
         }
@@ -280,19 +316,23 @@ impl Search<'_> {
             let rest = idle - m.bound(i + 1, k);
             let start = m.start(i);
             self.work.charge(trip.end - start)?;
+
             for bid in (start..trip.end).rev() {
                 let m = &self.sides[j];
                 let (q, v) = m.offers[bid];
+
                 if (free - m.packed[q]) & m.high != m.high
                     || rest + v + m.bound(i + 1, k + q) <= self.best
                 {
                     continue;
                 }
+
                 let mut next = pos;
                 next[j] += q;
                 self.current[j][i] = q as u16;
                 self.visit(i + 1, next, gain + v)?;
                 self.current[j][i] = 0;
+
                 if idle + extra[j] <= self.best {
                     break;
                 }
@@ -325,10 +365,12 @@ pub(super) fn allocate(
     };
     search.price()?;
     search.visit(0, [0, 0], 0)?;
+
     for (i, layout) in layouts.iter().enumerate() {
         layout.lift(&data.classes[i], f, x, data.scale, |v, k| {
             search.sides[i].axes[k].amount(search.answer[i][v] as usize)
         });
     }
+
     Some((data.classes[0].base + data.classes[1].base) * data.scale - search.best)
 }

@@ -489,6 +489,7 @@ mod tests {
         // neighbor of -52 - 2^-48 produces it after adding 84.
         let tail = 2f64.powi(-48);
         let target = 32f64.next_down();
+
         for sense in [1., -1.] {
             for price in [1., -1.] {
                 let build = if sense > 0. {
@@ -496,6 +497,7 @@ mod tests {
                 } else {
                     Problem::maximize
                 };
+
                 let p = build(
                     vec![0., 0., price],
                     Csr::from_triplets(
@@ -517,6 +519,7 @@ mod tests {
                 .unwrap()
                 .with_offset(84.)
                 .unwrap();
+
                 let ids = &[0, 1];
                 let reduced = project(&p, ids, || false).unwrap();
                 assert_eq!(reduced.problem.objective_value(&[1., 1.]), target);
@@ -558,6 +561,7 @@ mod tests {
         .unwrap()
         .with_offset(price)
         .unwrap();
+
         let ids = &[0, 1];
         let reduced = project(&p, ids, || false).unwrap();
         let mut cost = reduced.problem.objective_value(&[1., 1.]);

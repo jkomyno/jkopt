@@ -45,22 +45,28 @@ impl Trucks {
             // scaled rows have lost different common factors.
             let weight = stop.weight[0];
             unit = unit / gcd(unit, weight) * weight;
+
             if unit > 1 << 20 {
                 return None;
             }
+
             scale[t][idx] = weight;
         }
+
         for (t, &n) in sizes.iter().enumerate().take(days) {
             if n < 2 {
                 return None;
             }
+
             for (id, multiple) in scale[t].iter_mut().enumerate().take(n) {
                 *multiple = unit / *multiple;
                 let capacity = f.vehicles[carrier[t][id]].free * *multiple;
+
                 if capacity > 1 << 20 {
                     return None;
                 }
                 data.capacity[t][id] = capacity;
+
                 if id > 0 {
                     data.large[t] = data.large[t].max(capacity);
                 }
@@ -115,6 +121,7 @@ impl Trucks {
 
                 for (p, &weight) in customer.items[..g.len].iter_mut().zip(&stop.weight) {
                     let weight = weight * scale[t][id];
+
                     if weight > 1 << 20 || (p.weight != 0 && p.weight != weight) {
                         return None;
                     }
