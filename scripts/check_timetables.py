@@ -7,7 +7,8 @@
 Run with mise exec -- uv run --no-project scripts/check_timetables.py.
 Use --suite development or --suite transfer for five repetitions of
 six larger schedules. Pass --baseline PATH to compare two release builds.
-Use --suite public for cached timetables and reordered copies. Supply
+Use --suite public for cached timetables and reordered copies. Add
+--exact-references to apply independently checked objectives. Supply
 --timtab2 PATH to include the MIPLIB 2003 timtab2.mps.gz archive.
 Use --suite prices to perturb the fares on a cached timetable or
 --suite generated for 30 new networks. Use --seed to change the draw.
@@ -28,6 +29,7 @@ from random import Random
 from tempfile import TemporaryDirectory
 
 from compare_miplib import solve_checked
+from report_miplib import reference_option, reference_rows
 from run_stress import ROOT
 
 DEFAULT_SEED = 59971
@@ -159,23 +161,21 @@ def read(row, path):
     return gzip.decompress(raw).decode()
 
 
-def cached(suite, name):
-    with (ROOT / "benchmarks" / f"{suite}.tsv").open() as manifest:
-        row = next(
-            r for r in csv.DictReader(manifest, delimiter="\t") if r["name"] == name
-        )
+def cached(suite, name, *, exact=False):
+    rows = reference_rows(ROOT / "benchmarks" / f"{suite}.tsv", exact)
+    row = next(r for r in rows if r["name"] == name)
     text = read(row, ROOT / ".cache/benchmarks" / suite / f"{name}.mps.gz")
     return row, text
 
 
-def public(timtab2):
+def public(timtab2, *, exact=False):
     copies = []
     for suite, name in [
         ("miplib", "timtab1"),
         ("unseen", "timtab1CUTS"),
         ("miplib", "ic97_potential"),
     ]:
-        row, text = cached(suite, name)
+        row, text = cached(suite, name, exact=exact)
         yield row, text
         if name.startswith("timtab"):
             copies.append(
@@ -259,7 +259,10 @@ def main():
     parser.add_argument("--timtab2", type=Path)
     parser.add_argument("--nodes", type=int, default=1_000_000_000)
     parser.add_argument("--rounds", type=int)
+    reference_option(parser)
     args = parser.parse_args()
+    if args.exact_references and args.suite != "public":
+        parser.error("--exact-references needs --suite public")
     if args.timtab2 and (args.suite != "public" or not args.timtab2.is_file()):
         parser.error("--timtab2 needs --suite public and the MIPLIB 2003 .mps.gz file")
     if args.seed is not None and (
@@ -308,7 +311,7 @@ def main():
     output.writeheader()
     totals = defaultdict(Counter)
     cases = list(
-        public(args.timtab2)
+        public(args.timtab2, exact=args.exact_references)
         if args.suite == "public"
         else models(args.suite, args.seed or DEFAULT_SEED)
     )

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import compare_miplib as miplib
-from check_timetables import fares, models
+from check_timetables import cached, fares, models
 
 MODEL = """NAME clock
 ROWS
@@ -25,6 +25,16 @@ ENDATA
 
 
 class TimetableTest(unittest.TestCase):
+    def test_public_reference_corrections_are_opt_in(self):
+        with patch("check_timetables.read", return_value=MODEL):
+            raw, _ = cached("miplib", "ic97_potential")
+            audited, _ = cached("miplib", "ic97_potential", exact=True)
+            unchanged, _ = cached("miplib", "timtab1")
+            same, _ = cached("miplib", "timtab1", exact=True)
+        self.assertEqual(raw["objective"], "3941.99993090225")
+        self.assertEqual(audited, dict(raw, objective="3942"))
+        self.assertEqual(unchanged, same)
+
     def test_fare_changes_preserve_feasibility_and_leave_offsets_alone(self):
         source = MODEL.replace("obj 1 start 1", "start 1 obj 10000").replace(
             "RHS\n", "    extra obj 0 start -2\nRHS\n    rhs obj 10000\n"
