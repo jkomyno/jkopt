@@ -180,7 +180,7 @@ fn transport_cost_matches_all_two_by_two_allocations() {
     assert_eq!(b.nodes, u64::MAX - 1);
 }
 
-fn single_date(seed: i64) -> Trucks {
+pub(super) fn single_date(seed: i64) -> Trucks {
     let mut data = Trucks {
         days: 1,
         classes: Default::default(),

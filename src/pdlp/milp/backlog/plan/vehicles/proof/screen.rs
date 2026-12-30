@@ -4,7 +4,9 @@
 
 use super::{Budget, CLIENTS, Class, Plan, Prices, Trucks, UNIT, assign::Assignment};
 
-const TESTS: usize = 64;
+const STOCK: [i64; 4] = [6, 7, 9, 10];
+const TRUCK: usize = 5;
+const TESTS: usize = 1 + super::PRODUCTS * STOCK.len() + super::PERIODS * TRUCK;
 type Bills = [i64; TESTS];
 struct OptionCost {
     plan: Plan,
@@ -35,7 +37,7 @@ impl Screen {
         self.prices.push(base);
         for (j, &stock) in base.stock.iter().enumerate() {
             if stock > 0 {
-                for factor in [6, 7, 9, 10] {
+                for factor in STOCK {
                     let mut p = base;
                     p.stock[j] = stock * factor / 8;
                     self.prices.push(p);
@@ -49,13 +51,14 @@ impl Screen {
             let rate = model.customers.iter().map(|c| c.fee[0][t]).min().unwrap() * UNIT
                 / data.small[t].max(1);
             let stock = base.truck[t];
-            for v in [
+            let changes: [i64; TRUCK] = [
                 0,
                 stock / 2,
                 stock + rate / 4,
                 stock + rate * 3 / 4,
                 stock + rate * 2,
-            ] {
+            ];
+            for v in changes {
                 let mut p = base;
                 p.truck[t] = v;
                 self.prices.push(p);
@@ -150,6 +153,7 @@ impl Screen {
             cutoff,
             k,
             visits: 0,
+            truck: k - TRUCK * allow.count_ones() as usize,
             allocation: Assignment::default(),
             stop: budget.stop,
         };
@@ -163,14 +167,19 @@ struct Walk<'a> {
     cutoff: i64,
     k: usize,
     visits: usize,
+    truck: usize,
     stop: &'a dyn Fn() -> bool,
     allocation: Assignment,
 }
 impl Walk<'_> {
     fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16) -> Option<()> {
         let Some((line, other)) = lines.split_first() else {
+            let price = combine(&cost[..self.k], self.truck);
+            if price >= self.cutoff {
+                return Some(());
+            }
             self.answers.push(Candidate {
-                price: *cost[..self.k].iter().max()?,
+                price,
                 used,
                 assignment: self.allocation,
             });
@@ -196,5 +205,83 @@ impl Walk<'_> {
             self.visit(other, &next, used | p.plan.full)?;
         }
         Some(())
+    }
+}
+
+// Once every visit is fixed, simultaneous capacity tariff increases
+// lose at least the sum of the separate losses in savings. For each
+// demand only a unique favorite date can lose anything on its own.
+// For decreases the gain is the largest gain among individual dates,
+// at most their sum. The rebates are linear. Stock changes on different
+// products are independent. Never add changes with opposite signs.
+fn combine(cost: &[i64], truck: usize) -> i64 {
+    let base = cost[0];
+    let mut stock = base;
+    let mut increase = base;
+    let mut decrease = base;
+    for &[a, b, c, d] in cost[1..truck].as_chunks::<4>().0 {
+        stock += a.max(b).max(c).max(d).max(base) - base;
+    }
+    for &[a, b, c, d, e] in cost[truck..].as_chunks::<5>().0 {
+        decrease += a.max(b).max(base) - base;
+        increase += c.max(d).max(e).max(base) - base;
+    }
+    stock.max(increase).max(decrease)
+}
+
+#[test]
+fn same_direction_prices_bound_every_fixed_stop_plan() {
+    // All four demands can wait for any of the later visits.
+    // Test inactive dates, tied best dates and several stock pools.
+    let mut screen = Screen::default();
+    for seed in 0..96 {
+        let mut data = super::tests::single_date(seed);
+        data.days = 4;
+        let mut customer = super::Customer {
+            count: 3,
+            ..Default::default()
+        };
+        let mut base = Prices::default();
+        for (j, u) in customer.items.iter_mut().enumerate().take(3) {
+            u.stock = j % 2;
+            u.weight = j as i64 + 1;
+            base.stock[u.stock] = seed * 11;
+            for k in 0..4 {
+                u.demand[k] = (seed + 3 * k as i64 + j as i64) % 4;
+                u.saved[k] = 2 + (seed + 2 * k as i64 + j as i64) % 8;
+                base.truck[k] = (seed * 37 + 3 * k as i64) % 512;
+            }
+        }
+        let model = &data.classes[0];
+        let allow = 15;
+        screen.scenarios(model, &data, allow, base);
+        let tests = &screen.prices;
+        let truck = tests.len() - 4 * TRUCK;
+        customer.profiles(4, allow, base, |plan, _| {
+            let bill = |p: Prices| -p.rebate(model, &data, allow) - customer.evaluate(4, plan, p);
+            let costs = tests.iter().copied().map(bill).collect::<Vec<_>>();
+            let bound = combine(&costs, truck);
+            assert!(costs.iter().all(|&b| b <= bound));
+            let select = |first: usize, len: usize| {
+                let j = (first..first + len)
+                    .chain([0])
+                    .max_by_key(|&j| costs[j])
+                    .unwrap();
+                tests[j]
+            };
+            let mut up = base;
+            let mut down = base;
+            let mut stock = base;
+            for k in 0..4 {
+                let start = truck + k * TRUCK;
+                up.truck[k] = select(start + 2, 3).truck[k];
+                down.truck[k] = select(start, 2).truck[k];
+            }
+            if truck > 1 {
+                stock.stock[0] = select(1, 4).stock[0];
+                stock.stock[1] = select(5, 4).stock[1];
+            }
+            assert!(bound <= bill(up).max(bill(down)).max(bill(stock)));
+        });
     }
 }
