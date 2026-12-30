@@ -68,10 +68,19 @@ impl<'a> Row<'a> {
         }
 
         let mut supplies = vals.iter().enumerate().filter(|(_, v)| sign * **v < 0.);
-        let (a, &u) = supplies.next()?;
-        let (b, &v) = supplies.next()?;
+        // A reversed binary demand has a negative coefficient too.
+        // When signs alone are ambiguous, distinguish the two supplies
+        // by their domains. The lifting pass accepts signed weights.
+        let mut bulk = supplies.clone().filter(|(k, _)| {
+            let j = cols[*k] as usize;
+            !ids[j] || p.var_bounds().lower()[j] < 0. || p.var_bounds().upper()[j] > 1.
+        });
+        let ((a, &u), (b, &v)) = match (supplies.next()?, supplies.next()?, supplies.next()) {
+            (first, second, None) => (first, second),
+            _ => (bulk.next()?, bulk.next()?),
+        };
 
-        if supplies.next().is_some() || !small(u) || !small(v) {
+        if !small(u) || !small(v) {
             return None;
         }
         let (unit, large, lo, hi) = if u.abs() < v.abs() {
@@ -112,7 +121,7 @@ impl<'a> Row<'a> {
             }
 
             let weight = (sign * v) as i64 / lo;
-            let chosen = x[k] > 0.5;
+            let chosen = x[k] > 0.5 || (x[k] == 0.5 && weight < 0);
 
             if chosen {
                 start += weight;
@@ -129,7 +138,7 @@ impl<'a> Row<'a> {
         inputs.sort_unstable_by(|a, b| {
             b.fraction
                 .total_cmp(&a.fraction)
-                .then_with(|| b.weight.cmp(&a.weight))
+                .then_with(|| b.weight.abs().cmp(&a.weight.abs()))
         });
 
         Some(Self {
@@ -313,12 +322,19 @@ mod tests {
     fn valid_on_every_binary_slice_and_both_sides_of_each_lot_boundary() {
         let mut checked = 0;
 
-        for seed in 0..96_i64 {
+        for seed in 0..192_i64 {
             let m = 2 + seed % 17;
             let cap = ((seed * 11) % m) as f64 + 0.25;
             let b = seed % 19 - 8;
             let weights: Vec<_> = (0..6)
-                .map(|k| 1 + (seed * 13 + k * 7) % (2 * m + 1))
+                .map(|k| {
+                    let weight = 1 + (seed * 13 + k * 7) % (2 * m + 1);
+                    if seed >= 96 && seed >> k & 1 != 0 {
+                        -weight
+                    } else {
+                        weight
+                    }
+                })
                 .collect();
 
             let factor = if seed % 2 == 0 { 3. } else { -5. };
@@ -378,6 +394,17 @@ mod tests {
             assert!(candidates(&p, &ids, &x, 1, &|| false).is_empty());
         }
         assert!(checked > 20);
+    }
+
+    #[test]
+    fn complements_lift_the_same_lot_inequality_at_the_halfway_point() {
+        let ids = [false, true, true];
+        let x = [0., 13. / 16., 0.5];
+        for factor in [1., -7.] {
+            let p = model(&[-13], 8, 4., -13, factor);
+            let cuts = candidates(&p, &ids, &x, 1, &|| false);
+            assert!(cuts.contains(&((vec![1, 2], vec![-1., -2.]), -2.)));
+        }
     }
 
     #[test]
