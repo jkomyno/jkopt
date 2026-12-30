@@ -135,6 +135,7 @@ pub(in super::super) fn read(
         return None;
     }
 
+    let capacity = capacity?;
     let mut jobs = Vec::with_capacity(count);
     let mut columns = vec![usize::MAX; groups.iter().map(|g| g.len()).sum()];
     let mut offset = 0;
@@ -160,6 +161,7 @@ pub(in super::super) fn read(
             let end = if c.end == 0 { slots } else { c.end as usize };
             let due = start as i32 - c.time - price as i32;
             if c.load == 0
+                || usize::from(c.load) > capacity
                 || end > HORIZON
                 || end <= start
                 || start > latest
@@ -186,7 +188,7 @@ pub(in super::super) fn read(
     Some(Schedule {
         model: Calendar {
             jobs,
-            capacity: capacity?,
+            capacity,
             horizon,
         },
         columns,
@@ -274,6 +276,7 @@ mod tests {
         WrongTime,
         WrongEnd,
         ExtraLimit,
+        Oversize,
     }
 
     // Six jobs, six possible starts, two units of capacity. Each run
@@ -335,14 +338,19 @@ mod tests {
                 } else {
                     0
                 };
-                matrix.push((slots - 1 - start, j, -sign(start)));
+                let load = if layout == Layout::Oversize && g == 0 {
+                    4.
+                } else {
+                    1.
+                };
+                matrix.push((slots - 1 - start, j, -sign(start) * load));
                 if start + 2 < slots {
                     let end = if j == 0 && layout == Layout::WrongEnd {
                         3
                     } else {
                         start + 2
                     };
-                    matrix.push((slots - 1 - end, j, sign(end)));
+                    matrix.push((slots - 1 - end, j, sign(end) * load));
                 }
                 if t == 0 {
                     matrix.push((last, j, 1.));
@@ -395,6 +403,13 @@ mod tests {
             assert!(read(&p, &groups, &map, &|| false).is_none());
         }
         assert!(solve(&example(false, Layout::ExtraLimit), &ids, || false).is_none());
+    }
+
+    #[test]
+    fn oversized_jobs_cannot_index_the_event_table() {
+        let ids = (0..36).collect::<Vec<_>>();
+        let p = example(false, Layout::Oversize);
+        assert!(solve(&p, &ids, || false).is_none());
     }
 
     #[test]
