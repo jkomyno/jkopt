@@ -20,17 +20,39 @@ impl Budget {
 
         let mut best = f64::NEG_INFINITY;
         let mut prices = [0.; 2];
+        // A mask minimizing the Lagrangian at one price gives an
+        // affine upper estimate at every other price. Screen new
+        // proposals against the four most recent masks. Rounding
+        // here only affects the price we try. The bound is computed
+        // separately below from that nonnegative price.
+        let mut planes = [(f64::INFINITY, [0.; 2]); 4];
+        let mut slot = 0;
         let mut try_price = |mu: [f64; 2]| {
-            if mu.iter().all(|v| (0. ..=1e80).contains(v)) {
-                let mut value = -lagrange(self.upper, mu);
+            if !mu.iter().all(|v| (0. ..=1e80).contains(v))
+                || planes
+                    .iter()
+                    .any(|&(base, slope)| base + lagrange(slope, mu) < best)
+            {
+                return;
+            }
 
-                for &(delta, b) in terms.iter() {
-                    value += (delta + lagrange(b, mu)).min(0.);
+            let mut value = -lagrange(self.upper, mu);
+            let mut slope = self.upper.map(|b| -b);
+            let mut base = 0.;
+            for &(delta, b) in terms.iter() {
+                let v = delta + lagrange(b, mu);
+                if v < 0. {
+                    value += v;
+                    base += delta;
+                    slope[0] += b[0];
+                    slope[1] += b[1];
                 }
-                if value > best {
-                    best = value;
-                    prices = mu;
-                }
+            }
+            planes[slot] = (base, slope);
+            slot = (slot + 1) % planes.len();
+            if value > best {
+                best = value;
+                prices = mu;
             }
         };
         try_price([0.; 2]);
