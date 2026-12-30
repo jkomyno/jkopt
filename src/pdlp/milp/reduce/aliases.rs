@@ -75,6 +75,7 @@ fn matrix(
     p: &Problem,
     links: &[Link],
     removed: usize,
+    work: &mut [f64],
     stop: &impl Fn() -> bool,
 ) -> Option<(Csr<f64>, Bounds)> {
     let a = p.constraints();
@@ -86,7 +87,6 @@ fn matrix(
     let mut values = Vec::with_capacity(size);
     let mut lower = Vec::with_capacity(m);
     let mut upper = Vec::with_capacity(m);
-    let mut terms = Vec::new();
 
     ptr.push(0);
 
@@ -96,29 +96,48 @@ fn matrix(
         }
         let (cols, coeff) = a.row(i);
 
-        terms.clear();
-
-        for (&j, &value) in cols.iter().zip(coeff) {
-            let t = links[j as usize];
-            terms.push((t.source, t.apply(value)));
-        }
-
-        terms.sort_unstable_by_key(|t| t.0);
-        let start = values.len();
-
-        for group in terms.chunk_by(|a, b| a.0 == b.0) {
-            let value = group[1..]
-                .iter()
-                .try_fold(group[0].1, |v, t| exact(sum(v, t.1)))?;
-
-            if value != 0. {
-                columns.push(group[0].0);
-                values.push(value);
+        // Skip a defining equality before adding either index. This
+        // keeps the original storage bound even for a trailing link.
+        if let [j, k] = *cols {
+            let a = links[j as usize];
+            let b = links[k as usize];
+            if a.source == b.source
+                && a.apply(coeff[0]) == -b.apply(coeff[1])
+                && rows.lower()[i] <= 0.
+                && rows.upper()[i] >= 0.
+            {
+                continue;
             }
         }
 
-        // This drops definitions and redundant copies. A conflicting
-        // cycle leaves a restriction on the representative.
+        // Reuse the zeroed objective for one sparse row at a time.
+        // Sort only indices. Taking the sum at its first occurrence
+        // leaves zero for duplicates and for the next row.
+        let start = values.len();
+        for (&j, &value) in cols.iter().zip(coeff) {
+            let t = links[j as usize];
+            let slot = &mut work[t.source as usize];
+            let v = t.apply(value);
+            *slot = if *slot == 0. {
+                v
+            } else {
+                exact(sum(*slot, v))?
+            };
+            columns.push(t.source);
+        }
+
+        columns[start..].sort_unstable();
+        for k in start..columns.len() {
+            let j = columns[k];
+            let value = std::mem::take(&mut work[j as usize]);
+            if value != 0. {
+                columns[values.len()] = j;
+                values.push(value);
+            }
+        }
+        columns.truncate(values.len());
+
+        // Keep conflicting cycles and impossible constant rows.
         let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
 
         if values.len() == start && lo <= 0. && hi >= 0. {
@@ -226,6 +245,7 @@ pub(in crate::pdlp::milp) fn aliases(
     }
 
     let mut cost = vec![0.; columns.len()];
+    let (a, rows) = matrix(p, &links, removed, &mut cost, &stop)?;
 
     for (&v, t) in p.objective().iter().zip(&links) {
         if v != 0. {
@@ -234,7 +254,6 @@ pub(in crate::pdlp::milp) fn aliases(
         }
     }
 
-    let (a, rows) = matrix(p, &links, removed, &stop)?;
     let pick = |v: &[f64]| columns.iter().map(|&j| v[j]).collect();
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
@@ -393,6 +412,49 @@ mod tests {
             .unwrap();
             assert!(aliases(&p, &[0], || false).is_none());
         }
+    }
+
+    #[test]
+    fn cancellation_in_one_row_never_erases_a_later_sum_or_the_objective() {
+        // y = x and z = -x. The first row contains three contributions
+        // to x, the second loses x, and the final link follows both.
+        let p = Problem::minimize(
+            vec![1., -3., 2., -4.],
+            Csr::from_triplets(
+                5,
+                4,
+                [
+                    (0, 0, 2.),
+                    (0, 1, 3.),
+                    (0, 2, -2.),
+                    (0, 3, 5.),
+                    (1, 0, 7.),
+                    (1, 1, 4.),
+                    (1, 3, 7.),
+                    (2, 0, 1.),
+                    (2, 2, -1.),
+                    (3, 2, -3.),
+                    (3, 3, -2.),
+                    (4, 0, -4.),
+                    (4, 3, -4.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![0., 0., 0., -1., 0.], vec![8., 8., 0., 0., 0.]).unwrap(),
+            Bounds::new(
+                vec![0., 0., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                vec![1., 2., f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let r = aliases(&p, &[0], || false).unwrap();
+        let a = r.problem.constraints();
+        assert_eq!(a.row_ptr(), [0, 2, 3, 4]);
+        assert_eq!(a.col_idx(), [0, 1, 1, 0]);
+        assert_eq!(a.values(), [-5., 3., 4., -1.]);
+        assert_eq!(r.problem.objective(), [7., -3.]);
+        assert_eq!(r.expand(&p, vec![1., 2.]), [1., 2., 1., -1.]);
     }
 
     #[test]
