@@ -109,9 +109,6 @@ impl Dispatch {
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
         self.translate(axes, cost, 1);
-        for (i, v) in via.iter_mut().enumerate() {
-            *v = i as u16;
-        }
         for mode in self.modes {
             if mode == 0 {
                 continue;
@@ -128,7 +125,7 @@ impl Dispatch {
                     let mut source = reach[i];
                     for j in members(mode) {
                         let a = axes[j];
-                        if a.amount(i) + 1 < a.size {
+                        if i + a.step < reach.len() && a.amount(i) + 1 < a.size {
                             let from = reach[i + a.step];
                             if cost[from as usize] < cost[source as usize] {
                                 source = from;
@@ -189,15 +186,26 @@ impl Schedule {
 
     fn fill(&self, x: &mut [f64], stop: &impl Fn() -> bool) -> Option<i64> {
         let n = self.axes.len();
-        let stride = self.width;
         let per_day = self.pools.len() / (self.balances.len() / n);
-        let mut cost = vec![INF; stride];
-        cost[0] = 0;
-        let mut trace = vec![0_u16; stride * self.fleet.len()];
-        let mut reach = vec![0_u16; stride];
+        let mut cost = Vec::with_capacity(self.width);
+        cost.push(0);
+        // No date can end with more unserved units than have arrived.
+        // The encoded cumulative demand bounds the entire active prefix.
+        let mut sizes = self.balances.chunks_exact(n).map(|day| self.shift(day));
+        let mut next_day = 0;
+        let mut active = 1;
+        let mut cells = 0;
+        for d in &self.fleet {
+            while next_day <= d.day {
+                active += sizes.next()?;
+                next_day += 1;
+            }
+            cells += active;
+        }
+        let mut trace = Vec::with_capacity(cells);
+        let mut reach = vec![0_u16; self.width];
         let mut options = Vec::new();
         let mut groups = self.fleet.chunk_by(Dispatch::alternatives).peekable();
-        let mut next = 0;
         for (day, today) in self.balances.chunks_exact(n).enumerate() {
             if stop() {
                 return None;
@@ -205,26 +213,32 @@ impl Schedule {
             // Each coordinate is bounded by the cumulative demand
             // so adding today's demand cannot carry into another axis.
             let shift = self.shift(today);
-            cost.copy_within(..stride - shift, shift);
+            let previous = cost.len();
+            cost.resize(previous + shift, INF);
+            cost.copy_within(..previous, shift);
             cost[..shift].fill(INF);
             while let Some(offers) = groups.next_if(|group| group[0].day == day) {
                 // Alternatives read the same incoming prices and
                 // compete for a single outgoing price per state.
                 let exclusive = offers.len() > 1;
                 if exclusive {
+                    if options.capacity() == 0 {
+                        options.reserve_exact(self.width);
+                    }
                     options.clone_from(&cost);
                 }
                 for d in offers {
-                    let via = &mut trace[next * stride..][..stride];
+                    let start = trace.len();
+                    let stride = cost.len();
+                    trace.extend(0..stride as u16);
                     d.apply(
                         &self.axes,
                         &mut cost,
                         exclusive.then_some(options.as_mut_slice()),
-                        via,
-                        &mut reach,
+                        &mut trace[start..],
+                        &mut reach[..stride],
                         stop,
                     )?;
-                    next += 1;
                 }
                 if exclusive {
                     std::mem::swap(&mut cost, &mut options);
@@ -253,6 +267,9 @@ impl Schedule {
         if best == INF {
             return None;
         }
+        let mut next = self.fleet.len();
+        let mut limit = trace.len();
+        let mut stride = self.width;
         for (day, today) in self.balances.chunks_exact(n).enumerate().rev() {
             for (b, a) in today.iter().zip(&self.axes) {
                 x[b.column] = a.amount(state) as f64;
@@ -265,7 +282,8 @@ impl Schedule {
             let mut selected = 0;
             while next > 0 && self.fleet[next - 1].day == day {
                 next -= 1;
-                let before = trace[next * stride + state] as usize;
+                limit -= stride;
+                let before = trace[limit + state] as usize;
                 let d = &self.fleet[next];
                 // The last improving offer won. Earlier offers in
                 // that group all came from the same input states.
@@ -280,7 +298,9 @@ impl Schedule {
                 }
                 state = before;
             }
-            state -= self.shift(today);
+            let shift = self.shift(today);
+            state -= shift;
+            stride -= shift;
         }
         Some(best)
     }
