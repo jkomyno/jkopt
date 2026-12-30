@@ -62,18 +62,22 @@ fn intervals(events: &[Event], fees: &[i64], price: i64) -> (i64, i64) {
     let n = fees.len();
     let mut best = [(0_i64, 0_i64); DAYS + 1];
     let mut delayed = 0;
+
     for i in 0..n {
         best[i + 1] = best[i + 1].min(best[i]);
         let mut next = (best[i].0 + fees[i], best[i].1);
+
         for k in i..n {
             for line in events.chunks_exact(n) {
                 let start = &line[i];
                 let net = start.saved - if start.charged { price } else { 0 };
+
                 if k == i {
                     delayed += start.saved * start.demand;
                 }
                 if net > 0 {
                     next.0 -= net * line[k].demand;
+
                     if start.charged {
                         next.1 += line[k].demand;
                     }
@@ -92,29 +96,36 @@ fn bill(
     stop: &impl Fn() -> bool,
 ) -> Option<(i64, i64)> {
     let mut best = (i64::MAX, 0);
+
     for mask in 0_u16..1 << fees.len() {
         if mask.is_multiple_of(128) && stop() {
             return None;
         }
+
         let mut cost = 0;
         let mut usage = 0;
         let mut rest = mask;
+
         while rest != 0 {
             cost += fees[rest.trailing_zeros() as usize];
             rest &= rest - 1;
         }
+
         let mut savings = (0, false);
+
         for e in events {
             if e.last {
                 savings = (0, false);
             }
             if mask & (1 << e.dispatch) != 0 {
                 let net = e.saved - if e.charged { price } else { 0 };
+
                 if net > savings.0 {
                     savings = (net, e.charged);
                 }
             }
             cost += e.demand * (e.saved - savings.0);
+
             if savings.1 {
                 usage += e.demand;
             }
@@ -129,27 +140,36 @@ impl Series {
         let mut events = Vec::with_capacity(self.stages.len());
         let mut fees = Vec::with_capacity(self.stages.len());
         let mut groups = Vec::new();
+
         let mut slots = vec![u8::MAX; self.stages.len()];
         let mut work = 0;
         let mut upper = 0;
+
         for ends in self.ends.chunk_by(|x, y| x.0 == y.0) {
             let from = events.len();
             let start = fees.len();
+
             for &(_, end) in ends {
                 let mut tail = Some(end);
                 let mut saved = 0;
+
                 while let Some(i) = tail {
                     let s = &self.stages[i];
                     let slot = &mut slots[s.group];
+
                     if *slot == u8::MAX {
                         let j = fees.len() - start;
+
                         if j >= DAYS {
                             return None;
                         }
+
                         *slot = j as u8;
                         fees.push(self.fees[s.group]);
                     }
+
                     saved += s.penalty;
+
                     if s.charged {
                         upper = upper.max(saved);
                     }
@@ -163,6 +183,7 @@ impl Series {
                     tail = s.previous;
                 }
             }
+
             let n = fees.len() - start;
             let aligned = regular(&events[from..], n);
             let per_event = if aligned {
@@ -175,6 +196,7 @@ impl Series {
             work += (events.len() - from) * per_event;
             groups.push((from..events.len(), start..fees.len(), aligned));
         }
+
         // Charging any nonnegative price per scarce unit and rebating
         // the supply limit gives a lower bound. The minimum over all
         // schedules is concave in the price. Excess use is a supergradient.
@@ -182,10 +204,12 @@ impl Series {
         let mut lower = 0;
         let mut price = 0;
         let mut remaining = 1_000_000;
+
         while work <= remaining {
             remaining -= work;
             let mut cost = -price * self.supply;
             let mut units = 0;
+
             for (range, charges, aligned) in &groups {
                 let jobs = &events[range.clone()];
                 let prices = &fees[charges.clone()];
@@ -193,6 +217,7 @@ impl Series {
                     if stop() {
                         return best;
                     }
+
                     intervals(jobs, prices, price)
                 } else {
                     let Some(pair) = bill(jobs, prices, price, stop) else {
@@ -204,6 +229,7 @@ impl Series {
                 units += amount;
             }
             best = best.max(Some(cost));
+
             if units > self.supply {
                 lower = price + 1;
             } else {

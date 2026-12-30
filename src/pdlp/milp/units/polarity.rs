@@ -220,20 +220,26 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             let (cols, a) = p.constraints().row(i);
             let &[j, k] = cols else { continue };
             let (j, k) = (j as usize, k as usize);
+
             if !votes[j].binary || !votes[k].binary || a[0].abs() != a[1].abs() || a[0] == 0. {
                 continue;
             }
+
             let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
             let lower = lo.is_finite();
+
             if lower == hi.is_finite()
                 || (if lower { lo } else { hi }) != a[0].min(0.) + a[1].min(0.) + a[0].abs()
             {
                 continue;
             }
+
             let forbidden = |v: f64| (v < 0.) == lower;
+
             for (s, t, b, c) in [(j, k, a[0], a[1]), (k, j, a[1], a[0])] {
                 let source = votes[s];
                 let target = &mut votes[t];
+
                 if source.level >= Signal::Capacity
                     && source.direction == Some(!forbidden(b))
                     && (target.level == Signal::Implication
@@ -244,6 +250,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             }
         }
     }
+
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
@@ -337,13 +344,16 @@ mod tests {
             (0., [(1, 1.), (3, -1.)]),
             (0., [(5, 1.), (1, -6.)]),
         ];
+
         for bits in 0..16_usize {
             for signs in 0..32_usize {
                 let mut entries = Vec::new();
                 let mut lo = Vec::new();
                 let mut hi = Vec::new();
+
                 for (i, &(mut rhs, terms)) in rows.iter().enumerate() {
                     let sign = if signs & (1 << i) != 0 { -2. } else { 1. };
+
                     for (j, mut coef) in terms {
                         if bits & (1 << j) != 0 {
                             rhs -= coef;
@@ -358,6 +368,7 @@ mod tests {
                     });
                     hi.push(if sign < 0. { f64::INFINITY } else { sign * rhs });
                 }
+
                 let p = Problem::minimize(
                     vec![0.; 6],
                     Csr::from_triplets(5, 6, entries).unwrap(),
@@ -366,6 +377,7 @@ mod tests {
                 )
                 .unwrap();
                 let votes = advise(&p, &[0, 1, 2, 3], &|| false);
+
                 for j in 0..4 {
                     let actual = votes.as_ref().is_some_and(|v| v[j].reverse());
                     assert_eq!(actual, bits & (1 << j) != 0, "{bits} {signs} {j}");

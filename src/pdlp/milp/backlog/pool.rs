@@ -28,6 +28,7 @@ pub(super) fn select(
     let a = p.constraints();
     let is_flow = |j: usize| position[j] != NONE && cost[j] == 0.;
     let mut group = Signs::new(n);
+
     let mut net = vec![0_i32; n];
     let mut right = Vec::new();
 
@@ -47,6 +48,7 @@ pub(super) fn select(
             };
             let sign = values[at];
             let pivot = cols[at] as usize;
+
             if net[pivot] != 0 || sign.abs() != 1. {
                 continue;
             }
@@ -72,13 +74,17 @@ pub(super) fn select(
                 net[j] += if v == sign { 1 } else { -1 };
                 group.join(pivot, j, false);
             }
+
             right.push((pivot, rhs));
         }
     }
+
     if right.is_empty() {
         return Some(0);
     }
+
     let mut total = vec![Total::default(); n];
+
     for (j, amount) in right {
         total[group.root(j).0].supply += amount;
     }
@@ -86,29 +92,36 @@ pub(super) fn select(
     // Only charge periods for which every delivery alternative
     // draws from the same complete pool.
     let mut source = vec![NONE; stages.len()];
+
     for (j, &v) in net.iter().enumerate() {
         if v < 0 {
             total[group.root(j).0].missing = true;
         }
+
         if !is_flow(j) {
             continue;
         }
         let key = &mut source[position[j]];
         let pool = group.root(j).0;
+
         if v != 1 || (*key != NONE && *key != pool) {
             *key = n;
         } else {
             *key = pool;
         }
     }
+
     for (s, &pool) in stages.iter().zip(&source) {
         if let Some(t) = total.get_mut(pool) {
             t.demand += s.demand;
         }
     }
+
     let limited = |t: &Total| !t.missing && t.demand > t.supply;
+
     for (s, &pool) in stages.iter_mut().zip(&source) {
         s.charged = total.get(pool).is_some_and(limited);
     }
+
     Some(total.iter().filter(|t| limited(t)).map(|t| t.supply).sum())
 }

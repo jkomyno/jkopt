@@ -88,6 +88,7 @@ impl Dispatch {
         for (&rate, a) in self.rates.iter().zip(axes) {
             if rate != 0 {
                 let step = sign * i64::from(rate);
+
                 for (i, c) in cost.iter_mut().enumerate() {
                     *c += step * a.amount(i) as i64;
                 }
@@ -114,13 +115,18 @@ impl Dispatch {
                 if pass.is_multiple_of(32) && stop() {
                     return None;
                 }
+
                 let mut better = false;
+
                 for i in 0..reach.len() {
                     let mut source = reach[i];
+
                     for j in members(mode) {
                         let a = axes[j];
+
                         if i + a.step < reach.len() && a.amount(i) + 1 < a.size {
                             let from = reach[i + a.step];
+
                             if cost[from as usize] < cost[source as usize] {
                                 source = from;
                             }
@@ -138,12 +144,15 @@ impl Dispatch {
         // Use the predecessor slice as the working table. A second
         // table is needed only for a competing incompatible mode.
         extend(self.modes[0], via)?;
+
         if self.modes[1] != 0 {
             let other = &mut reach[..via.len()];
+
             for (i, v) in other.iter_mut().enumerate() {
                 *v = i as u16;
             }
             extend(self.modes[1], other)?;
+
             for (v, &from) in via.iter_mut().zip(other.iter()) {
                 if cost[from as usize] < cost[*v as usize] {
                     *v = from;
@@ -153,18 +162,21 @@ impl Dispatch {
         if let Some(out) = options.as_deref_mut() {
             self.translate(axes, out, 1);
         }
+
         for (i, v) in via.iter_mut().enumerate() {
             let price = cost[*v as usize] + self.fee;
             let target = match &mut options {
                 Some(out) => &mut out[i],
                 None => &mut cost[i],
             };
+
             if price < *target {
                 *target = price;
             } else {
                 *v = i as u16;
             }
         }
+
         if let Some(out) = options {
             self.translate(axes, out, -1);
         }
@@ -201,24 +213,29 @@ impl Schedule {
         let mut active = 1;
         let mut cells = 0;
         let mut split = 0;
+
         for d in &self.fleet {
             while next_day <= d.day {
                 active += sizes.next()?;
                 next_day += 1;
             }
             cells += active;
+
             if d.modes[1] != 0 {
                 split = active;
             }
         }
         let mut trace = Vec::with_capacity(cells);
+
         let mut reach = vec![0_u16; split];
         let mut options = Vec::new();
         let mut groups = self.fleet.chunk_by(Dispatch::alternatives).peekable();
+
         for (day, today) in self.balances.chunks_exact(n).enumerate() {
             if stop() {
                 return None;
             }
+
             // Each coordinate is bounded by the cumulative demand
             // so adding today's demand cannot carry into another axis.
             let shift = self.shift(today);
@@ -226,10 +243,12 @@ impl Schedule {
             cost.resize(previous + shift, INF);
             cost.copy_within(..previous, shift);
             cost[..shift].fill(INF);
+
             while let Some(offers) = groups.next_if(|group| group[0].day == day) {
                 // Alternatives read the same incoming prices and
                 // compete for a single outgoing price per state.
                 let exclusive = offers.len() > 1;
+
                 if exclusive {
                     if options.capacity() == 0 {
                         options.reserve_exact(self.width);
@@ -253,32 +272,42 @@ impl Schedule {
                     std::mem::swap(&mut cost, &mut options);
                 }
             }
+
             let pools = &self.pools[day * per_day..][..per_day];
+
             for (i, bill) in cost.iter_mut().enumerate() {
                 if *bill == INF {
                     continue;
                 }
+
                 if pools.iter().any(|pool| self.stock(pool, i) < 0) {
                     *bill = INF;
                     continue;
                 }
+
                 for (b, a) in today.iter().zip(&self.axes) {
                     let q = a.amount(i);
+
                     if q > b.limit {
                         *bill = INF;
                         break;
                     }
+
                     *bill += q as i64 * b.penalty;
                 }
             }
         }
+
         let (mut state, &best) = cost.iter().enumerate().min_by_key(|&(_, v)| v)?;
+
         if best == INF {
             return None;
         }
+
         let mut next = self.fleet.len();
         let mut limit = trace.len();
         let mut stride = self.width;
+
         for (day, today) in self.balances.chunks_exact(n).enumerate().rev() {
             for (b, a) in today.iter().zip(&self.axes) {
                 x[b.column] = a.amount(state) as f64;
@@ -288,12 +317,15 @@ impl Schedule {
                     x[pool.column] = self.stock(pool, state) as f64;
                 }
             }
+
             let mut selected = 0;
+
             while next > 0 && self.fleet[next - 1].day == day {
                 next -= 1;
                 limit -= stride;
                 let before = trace[limit + state] as usize;
                 let d = &self.fleet[next];
+
                 // The last improving offer won. Earlier offers in
                 // that group all came from the same input states.
                 if state == before || (selected != 0 && selected == d.choice) {
@@ -301,16 +333,19 @@ impl Schedule {
                 }
                 selected = d.choice;
                 x[d.gate as usize] = 1.;
+
                 for j in members(d.modes[0] | d.modes[1]) {
                     let a = self.axes[j];
                     x[d.deliveries[j] as usize] = (a.amount(before) - a.amount(state)) as f64;
                 }
+
                 state = before;
             }
             let shift = self.shift(today);
             state -= shift;
             stride -= shift;
         }
+
         Some(best)
     }
 }
@@ -329,8 +364,10 @@ pub(in crate::pdlp::milp) fn solve(
         let orders = read::orders(p, ids, true, &stop)?;
         (Schedule::read(p, &orders)?, orders.integer)
     };
+
     let mut x = vec![0.; p.num_vars()];
     let price = schedule.fill(&mut x, &stop)?;
+
     for i in 0..p.num_rows() {
         if let Some((gate, mut flows)) = gated_columns(p, &integer, i)
             && flows.any(|j| x[j] > 0.)
@@ -342,6 +379,7 @@ pub(in crate::pdlp::milp) fn solve(
     // Check the linear part first. An offset large enough to round
     // away a missed fee must never turn a relaxation into a proof.
     let mut bill = 0;
+
     for (&c, &q) in p.objective().iter().zip(&x) {
         if c != 0. && q != 0. {
             bill += read::small(sign * c)? * read::small(q)?;
@@ -350,6 +388,7 @@ pub(in crate::pdlp::milp) fn solve(
     if bill != price || stop() {
         return None;
     }
+
     let point = candidate(p, x, ids, 0.)?;
     (sign * point.objective == price as f64 + sign * p.offset()).then_some(point)
 }

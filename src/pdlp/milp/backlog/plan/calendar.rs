@@ -14,16 +14,20 @@ impl Schedule {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
         let m = o.stages.len();
+
         if !(1..=STREAMS).contains(&n) || !m.is_multiple_of(n) {
             return None;
         }
         let days = m / n;
+
         let mut slot = vec![NONE; m];
         let mut axes = Vec::with_capacity(n);
         let mut width = 1;
+
         for (k, (end, _)) in o.last.iter().enumerate().filter(|&(_, &b)| b).enumerate() {
             let mut tail = Some(end);
             let mut size = 1;
+
             for t in (0..days).rev() {
                 let i = tail?;
                 slot[i] = t * n + k;
@@ -39,15 +43,19 @@ impl Schedule {
         }
 
         let mut cell = vec![NONE; p.num_vars()];
+
         let mut column = vec![NONE; m];
+
         for (j, &i) in o.position.iter().enumerate() {
             if i != NONE {
                 cell[j] = slot[i];
+
                 if o.link[j].gate == NONE {
                     column[slot[i]] = j;
                 }
             }
         }
+
         let balances = column
             .into_iter()
             .map(|j| {
@@ -60,9 +68,12 @@ impl Schedule {
                 }
             })
             .collect::<Vec<_>>();
+
         let mut fleet = Vec::new();
+
         let mut covered = vec![false; p.num_vars()];
         let mut work = 0;
+
         for i in 0..p.num_rows() {
             let Some((gate, mut flows)) = gated_columns(p, &o.integer, i) else {
                 continue;
@@ -70,9 +81,11 @@ impl Schedule {
             let Some(first) = flows.find(|&j| cell[j] != NONE && o.link[j].gate == gate) else {
                 continue;
             };
+
             if std::mem::replace(&mut covered[gate], true) {
                 return None;
             }
+
             let (cols, a) = p.constraints().row(i);
             let mut d = Dispatch {
                 gate: gate as u16,
@@ -84,10 +97,13 @@ impl Schedule {
                 modes: [0; 2],
                 capacity: 0,
             };
+
             let mode = o.link[first].mode;
             let mut split = mode != 0;
+
             for (&j, &v) in cols.iter().zip(a) {
                 let j = j as usize;
+
                 if j == gate {
                     d.capacity = small(v.abs())? as usize;
                     continue;
@@ -100,9 +116,11 @@ impl Schedule {
                     return None;
                 }
                 let k = cell[j] % n;
+
                 if d.deliveries[k] != u16::MAX {
                     return None;
                 }
+
                 covered[j] = true;
                 d.deliveries[k] = j as u16;
                 d.rates[k] = small(p.sense().sign() * p.objective()[j])? as u32;
@@ -117,17 +135,22 @@ impl Schedule {
             let demand = members(active).map(|k| axes[k].size - 1).sum::<usize>();
             d.capacity = d.capacity.min(demand);
             work += width * (d.capacity + 1) * active.count_ones() as usize;
+
             if work > 4_000_000 || (fleet.len() + 1) * width > 512_000 {
                 return None;
             }
             fleet.push(d);
         }
+
         let flow = |j: usize| cell[j] != NONE && o.link[j].gate != NONE;
+
         if (0..p.num_vars()).any(|j| flow(j) && !covered[j]) {
             return None;
         }
+
         let member = |d: &Dispatch| o.link[d.gate as usize].member;
         fleet.sort_unstable_by_key(|d| (d.day, d.choice, member(d)));
+
         for offers in fleet.chunk_by_mut(Dispatch::alternatives) {
             // Several payments activated by the same member are not
             // mutually exclusive. Relax the whole choice in that case.
@@ -137,10 +160,12 @@ impl Schedule {
                 }
             }
         }
+
         let pools = supplies(p, o, &cell, n, &balances, flow)?;
         // Otherwise fixing a dispatch mode would still leave a
         // coupling capacity across several source pools.
         let first = &pools[..pools.len() / days];
+
         if !first.is_empty()
             && fleet.iter().any(|d| {
                 d.modes
@@ -150,6 +175,7 @@ impl Schedule {
         {
             return None;
         }
+
         Some(Self {
             width,
             axes,
@@ -173,29 +199,36 @@ fn supplies(
 ) -> Option<Vec<Pool>> {
     let rows = p.row_bounds();
     let mut stocks = Vec::new();
+
     let mut seen = vec![false; p.num_vars()];
+
     for i in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(i);
         let Some(at) = cols.iter().position(|&j| flow(j as usize)) else {
             continue;
         };
+
         if cols.iter().any(|&j| {
             o.integer[j as usize] || (!flow(j as usize) && p.objective()[j as usize] != 0.)
         }) {
             continue;
         }
+
         let sign = a[at];
         let rhs = small(if sign > 0. {
             rows.upper()[i]
         } else {
             -rows.lower()[i]
         })?;
+
         let day = cell[cols[at] as usize] / n;
         let mut incoming = NONE;
         let mut end = NONE;
         let mut streams = 0;
+
         for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
+
             if v.abs() != 1. {
                 return None;
             }
@@ -222,20 +255,26 @@ fn supplies(
             },
         });
     }
+
     if stocks.is_empty() {
         return Some(Vec::new());
     }
+
     let days = balances.len() / n;
+
     if !stocks.len().is_multiple_of(days) || (0..p.num_vars()).any(|j| flow(j) && !seen[j]) {
         return None;
     }
+
     stocks.sort_unstable_by_key(|s| (s.day, s.pool.streams));
     let count = stocks.len() / days;
     let mut pools = Vec::<Pool>::with_capacity(stocks.len());
     let mut used = 0;
+
     for (i, s) in stocks.into_iter().enumerate() {
         let day = i / count;
         let mut pool = s.pool;
+
         if i.is_multiple_of(count) {
             used = 0;
         }
@@ -243,15 +282,18 @@ fn supplies(
             return None;
         }
         used |= pool.streams;
+
         if day == 0 {
             if s.incoming != NONE {
                 return None;
             }
         } else {
             let last = &pools[i - count];
+
             if last.streams != pool.streams || s.incoming != last.column || s.incoming == NONE {
                 return None;
             }
+
             pool.deficit += last.deficit;
         }
         for j in members(pool.streams) {

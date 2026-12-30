@@ -17,22 +17,28 @@ fn model(seed: usize, paired: usize, repeat: bool) -> Problem {
         let lo = if eq { b } else { f64::NEG_INFINITY };
         low.push((scale * lo).min(scale * b));
         high.push((scale * lo).max(scale * b));
+
         for &(j, x) in terms {
             entries.push((i, j, scale * x));
         }
     };
+
     for t in 0..2 {
         let mut loads = vec![(if repeat { 8 } else { 8 + t }, -8.)];
+
         for k in 0..2 {
             let i = 2 * t + k;
             let mut terms = vec![(i, 1.), (4 + i, 1.)];
+
             if t == 1 {
                 terms.push((2 + i, -1.));
             }
             row(1., true, &terms);
+
             loads.push((i, 1.));
             row(0., false, &[(i, 1.), (10 + i, -4.)]);
         }
+
         row(0., false, &loads);
         row(
             if paired & (1 << t) != 0 { 1. } else { 2. },
@@ -40,10 +46,13 @@ fn model(seed: usize, paired: usize, repeat: bool) -> Problem {
             &[(10 + 2 * t, 1.), (11 + 2 * t, 1.)],
         );
     }
+
     let mut cost = vec![0.; 14];
+
     for (j, p) in cost[4..10].iter_mut().enumerate() {
         *p = 1. + ((seed * (j + 1) + j * 7) % 13) as f64;
     }
+
     let build = if seed & 1 == 0 {
         Problem::minimize
     } else {
@@ -52,8 +61,10 @@ fn model(seed: usize, paired: usize, repeat: bool) -> Problem {
         }
         Problem::maximize
     };
+
     let mut upper = vec![f64::INFINITY; 14];
     upper[8..].fill(1.);
+
     build(
         cost,
         Csr::from_triplets(low.len(), 14, entries).unwrap(),
@@ -72,6 +83,7 @@ fn best(p: &Problem, paired: usize, repeat: bool) -> f64 {
 fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: i32) -> f64 {
     let c = p.objective();
     let mut best = f64::INFINITY;
+
     // Enumerate each feasible integral allocation on both dates.
     for a in 0..=1 {
         for b in 0..=1 {
@@ -93,6 +105,7 @@ fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: 
                         i32::from(first || (repeat && last)),
                         i32::from(last && !repeat),
                     ];
+
                     if qty[..4]
                         .iter()
                         .zip(&p.var_bounds().upper()[4..8])
@@ -100,11 +113,13 @@ fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: 
                     {
                         continue;
                     }
+
                     let freight = [a, b, x, y]
                         .into_iter()
                         .zip(&c[..4])
                         .map(|(q, v)| f64::from(q) * v.abs())
                         .sum::<f64>();
+
                     let bill: f64 = qty
                         .into_iter()
                         .zip(&c[4..])
@@ -115,6 +130,7 @@ fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: 
             }
         }
     }
+
     best + p.offset() * p.sense().sign()
 }
 
@@ -122,14 +138,17 @@ fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: 
 fn one_fee_can_pay_for_multiple_dates_and_compatible_loads() {
     let ids = (8..14).collect::<Vec<_>>();
     let mut improved = 0;
+
     for seed in 0..96 {
         for repeat in [false, true] {
             let mut joint = None;
+
             for paired in 0..4 {
                 let p = model(seed, paired, repeat);
                 let bound = lower(&p, &ids, || false).unwrap();
                 let exact = best(&p, paired, repeat);
                 assert!(bound <= exact);
+
                 if paired == 0 {
                     assert_eq!(bound, exact);
                     joint = Some(bound);
@@ -156,6 +175,7 @@ fn stock(p: &Problem, first: i32, second: i32, unlimited: bool) -> Problem {
     let mut entries = Vec::new();
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
+
     for i in 0..m {
         let (cols, a) = p.constraints().row(i);
         entries.extend(cols.iter().zip(a).map(|(&j, &v)| (i, j as usize, v)));
@@ -169,20 +189,26 @@ fn stock(p: &Problem, first: i32, second: i32, unlimited: bool) -> Problem {
         (m + 1, 3, -1.),
         (m + 1, n, 1.),
     ]);
+
     if !unlimited {
         entries.push((m, n, 1.));
     }
+
     lo.extend([f64::NEG_INFINITY, -f64::from(second)]);
     hi.extend([f64::from(first), f64::INFINITY]);
+
     let mut costs = p.objective().to_vec();
     costs.push(0.);
+
     let mut upper = p.var_bounds().upper().to_vec();
     upper.push(f64::INFINITY);
+
     let build = if p.sense() == crate::Sense::Minimize {
         Problem::minimize
     } else {
         Problem::maximize
     };
+
     build(
         costs,
         Csr::from_triplets(m + 2, n + 1, entries).unwrap(),
@@ -198,11 +224,13 @@ fn stock(p: &Problem, first: i32, second: i32, unlimited: bool) -> Problem {
 fn the_stock_price_counts_only_complete_supply_chains() {
     let ids = (8..14).collect::<Vec<_>>();
     let mut improved = 0;
+
     for seed in 0_usize..64 {
         let paired = seed % 4;
         let repeat = seed.is_multiple_of(3);
         let p = model(seed, paired, repeat);
         let before = lower(&p, &ids, || false).unwrap();
+
         for first in 0..=2 {
             for second in 0..=2 {
                 for free in [false, true] {
@@ -230,13 +258,16 @@ fn the_stock_price_counts_only_complete_supply_chains() {
 #[test]
 fn interval_partition_matches_all_dispatch_subsets_and_tied_prices() {
     let mut draw = crate::pdlp::milp::random_index(148277);
+
     for seed in 0..256 {
         let n = 1 + draw(10);
         let fees = (0..n).map(|_| 1 + draw(90) as i64).collect::<Vec<_>>();
         let mut events = Vec::new();
+
         for _ in 0..1 + draw(4) {
             let charged = draw(2) == 1;
             let mut saved = 0;
+
             for i in 0..n {
                 saved += 1 + draw(20) as i64;
                 events.push(Event {
@@ -249,10 +280,12 @@ fn interval_partition_matches_all_dispatch_subsets_and_tied_prices() {
             }
         }
         assert!(regular(&events, n));
+
         for price in [0, events[0].saved, draw(70) as i64, 300] {
             let expected = bill(&events, &fees, price, &|| false).unwrap();
             assert_eq!(intervals(&events, &fees, price), expected, "{seed} {price}");
         }
+
         if n > 1 {
             events[1].charged = !events[0].charged;
             assert!(!regular(&events, n));
@@ -266,12 +299,14 @@ fn interval_partition_matches_all_dispatch_subsets_and_tied_prices() {
 #[test]
 fn integral_delivery_plan_matches_all_shared_and_incompatible_loads() {
     let ids = (8..14).collect::<Vec<_>>();
+
     for seed in 0..64 {
         for paired in 0..4 {
             let p = model(seed, paired, false);
             let opt = solve(&p, &ids, || false).unwrap();
             assert_eq!(opt.objective * p.sense().sign(), best(&p, paired, false));
             assert_eq!(opt.violation, 0.);
+
             for first in 0..=2 {
                 for second in 0..=2 {
                     let q = stock(&p, first, second, false);
@@ -285,6 +320,7 @@ fn integral_delivery_plan_matches_all_shared_and_incompatible_loads() {
             }
         }
     }
+
     let repeated = model(3, 3, true);
     assert!(solve(&repeated, &ids, || false).is_none());
     assert!(solve(&model(3, 3, false), &ids, || true).is_none());
@@ -312,25 +348,31 @@ fn an_offset_must_not_hide_the_price_of_an_extra_required_switch() {
 fn positive_unit_rates_and_delivery_deadlines_match_all_shipments() {
     let ids = (8..14).collect::<Vec<_>>();
     let mut draw = crate::pdlp::milp::random_index(183779);
+
     for seed in 0..192 {
         for paired in 0..4 {
             let p = model(seed, paired, false);
             let mut prices = p.objective().to_vec();
+
             for c in &mut prices[..4] {
                 *c = p.sense().sign() * draw(20) as f64;
             }
+
             let mut hi = p.var_bounds().upper().to_vec();
+
             if seed % 3 != 0 {
                 hi[6] = 0.;
             }
             if paired & 2 == 0 {
                 hi[7] = 0.;
             }
+
             let build = if seed % 2 == 0 {
                 Problem::minimize
             } else {
                 Problem::maximize
             };
+
             let q = build(
                 prices,
                 p.constraints().clone(),
@@ -350,6 +392,7 @@ fn positive_unit_rates_and_delivery_deadlines_match_all_shipments() {
 #[test]
 fn one_of_several_offers_may_serve_both_streams() {
     let mut draw = crate::pdlp::milp::random_index(821107);
+
     for seed in 0..256 {
         let n = 2 + draw(5);
         let indirect = seed % 2 == 0;
@@ -362,6 +405,7 @@ fn one_of_several_offers_may_serve_both_streams() {
         let mut lo = vec![5., 6., f64::NEG_INFINITY];
         let mut hi = vec![5., 6., 1.];
         let mut best = 131.;
+
         for j in 0..n {
             let k = 2 + 2 * j;
             let cap = 1 + draw(8);
@@ -380,11 +424,13 @@ fn one_of_several_offers_may_serve_both_streams() {
             ]);
             lo.push(f64::NEG_INFINITY);
             hi.push(0.);
+
             if indirect {
                 triplets.extend([(i + 1, gate + j, 1.), (i + 1, choice + j, -1.)]);
                 lo.push(f64::NEG_INFINITY);
                 hi.push(0.);
             }
+
             for a in 0..=cap.min(5) {
                 for b in 0..=(cap - a).min(6) {
                     let price =
@@ -393,6 +439,7 @@ fn one_of_several_offers_may_serve_both_streams() {
                 }
             }
         }
+
         let mut upper = vec![f64::INFINITY; count];
         upper[gate..].fill(1.);
         let p = Problem::minimize(
@@ -402,6 +449,7 @@ fn one_of_several_offers_may_serve_both_streams() {
             Bounds::new(vec![0.; count], upper).unwrap(),
         )
         .unwrap();
+
         let ids = (gate..count).collect::<Vec<_>>();
         let point = solve(&p, &ids, || false).unwrap();
         assert_eq!(point.objective, best, "{seed}");

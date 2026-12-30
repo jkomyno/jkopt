@@ -51,6 +51,7 @@ impl Pool {
 
         for &j in &self.front {
             let row = &self.rows[j];
+
             // Only the current basis can confirm that a cut is tight.
             // A stale slot just costs an extra dot product.
             if basis.tight[row.slot as usize] == j {
@@ -257,21 +258,26 @@ mod tests {
             steps: 100,
             stop: &|| false,
         };
+
         let mut cut = Row::new(2);
         cut.push(1, 1).unwrap();
         let cut = cut.finish().unwrap();
+
         for recent in [true, false] {
             let mut rows = model.bounds();
             let index = rows.len();
+
             if recent {
                 rows.push(cut);
             }
             let mut pool = Pool::new(&model, rows);
+
             if recent {
                 pool.touch(index);
             } else {
                 pool.rows.push(cut);
             }
+
             basis.save();
             assert_eq!(pool.closed(&model, &mut basis, 5, &mut budget), Some(false));
             assert_eq!(pool.rows[index].slot, 1);
