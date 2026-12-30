@@ -19,14 +19,17 @@ impl Calendar {
             // total q <= k fits in the original resource, and a total
             // q >= k+1 exceeds it. This also handles unequal batch sizes.
             let scaled = |k: usize, w: usize| (k * w).div_ceil(capacity);
-            let k = (1..=CAPACITY).find(|&k| {
+            if let Some(k) = (1..=CAPACITY).find(|&k| {
                 jobs.iter()
                     .all(|j| capacity * scaled(k, j.load) < (k + 1) * j.load)
-            })?;
-            for j in &mut jobs {
-                j.load = scaled(k, j.load);
+            }) {
+                for j in &mut jobs {
+                    j.load = scaled(k, j.load);
+                }
+                k
+            } else {
+                capacity
             }
-            k
         };
         jobs.sort_unstable_by_key(|j| (j.release, j.latest, j.duration, j.load, j.due));
         let horizon = jobs.iter().map(|j| j.latest + j.duration).max()?;

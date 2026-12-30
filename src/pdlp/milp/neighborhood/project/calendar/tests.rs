@@ -83,10 +83,14 @@ fn event_search_matches_arbitrary_slot_enumeration() {
         (state >> 32) as usize % size
     };
 
-    for trial in 0..128 {
-        let capacity = 1 + sample(5);
+    for trial in 0..256 {
+        let capacity = if trial < 128 {
+            1 + sample(5)
+        } else {
+            65 + sample(131008)
+        };
         let mut jobs = Vec::new();
-        let priced = trial >= 96;
+        let priced = trial % 128 >= 96;
         let count = if priced { 9 + sample(3) } else { 4 + sample(4) };
 
         for _ in 0..count {
@@ -342,8 +346,8 @@ fn scaled_capacity_preserves_every_simultaneous_set() {
     // possible difference between an upper bound and a row origin.
     for (capacity, loads, expected) in [
         (2013, [996, 1000, 1002, 2001], Some(2)),
-        (2000, [1000, 1001, 2000, 1000], None),
-        (65, [1, 2, 63, 64], None),
+        (2000, [1000, 1001, 2000, 1000], Some(2000)),
+        (65, [1, 2, 63, 64], Some(65)),
         (131072, [65536, 32768, 32768, 32768], Some(4)),
         (100, [101, 2, 3, 4], None),
     ] {
@@ -363,4 +367,34 @@ fn scaled_capacity_preserves_every_simultaneous_set() {
             }
         }
     }
+}
+
+#[test]
+fn irregular_capacity_handles_ties_and_single_unit_differences() {
+    // At 2000, the middle pair fits exactly while a 1001 cannot run
+    // with either 1000. All sixty-four entries participate in the lookup.
+    let mut jobs = [(0, 1, 1, 1001, 0); N];
+    jobs[0].3 = 1000;
+    jobs[1].3 = 1000;
+    jobs[63].3 = 2000;
+    let model = make(2000, &jobs);
+    let events = Events::new(&model);
+    for room in 0..=2000 {
+        let expected = model
+            .jobs
+            .iter()
+            .enumerate()
+            .filter(|(_, job)| job.load <= room)
+            .fold(0, |mask, (i, _)| mask | (1 << i));
+        assert_eq!(events.fits::<true>(room), expected);
+    }
+    let model = make(
+        2000,
+        &[(0, 2, 1, 1000, 0), (0, 2, 1, 1000, 0), (0, 2, 1, 1001, 0)],
+    );
+    assert_eq!(model.minimum(&|| false).unwrap().1, 1);
+    let full = make(131072, &[(0, 1, 1, 131072, -65536), (0, 1, 1, 1, -65536)]);
+    let prices = bound::Prices::new(&full, &|| false, Vec::new()).unwrap();
+    assert!(i64::from(prices.sum[full.horizon]) * 131072 <= 64 * 1024 * i64::from(SCALE));
+    assert_eq!(full.minimum(&|| false).unwrap().1, 131073);
 }

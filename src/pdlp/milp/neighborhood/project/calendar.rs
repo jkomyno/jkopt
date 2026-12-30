@@ -12,7 +12,9 @@ use super::{Csr, Pricing, Row};
 pub(super) const N: usize = 64;
 const WORK: usize = 60_000_000;
 const HORIZON: usize = 256;
-const CAPACITY: usize = 64;
+// Use the capacity itself as a table index when it fits. Otherwise
+// there are at most N distinct demands or future completion events.
+const CAPACITY: usize = N;
 const SCALE: i32 = 128;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -43,6 +45,7 @@ struct Events {
     new: [u64; HORIZON + 1],
     due: [u64; HORIZON + 1],
     fits: [u64; CAPACITY + 1],
+    loads: [u32; N],
     finish: [usize; HORIZON + 1],
 }
 
@@ -55,9 +58,17 @@ impl Events {
             new: [0; HORIZON + 1],
             due: [0; HORIZON + 1],
             fits: [0; CAPACITY + 1],
+            loads: [u32::MAX; N],
             finish: [n; HORIZON + 1],
         };
 
+        let wide = model.capacity > CAPACITY;
+        if wide {
+            for (load, job) in events.loads.iter_mut().zip(&model.jobs) {
+                *load = job.load as u32;
+            }
+            events.loads.sort_unstable();
+        }
         for (i, job) in model.jobs.iter().enumerate() {
             let bit = 1u64 << i;
             events.new[job.release] |= bit;
@@ -70,7 +81,12 @@ impl Events {
                 *set |= bit;
             }
 
-            for set in &mut events.fits[job.load..=model.capacity] {
+            let first = if wide {
+                events.loads.partition_point(|&w| w < job.load as u32) + 1
+            } else {
+                job.load
+            };
+            for set in &mut events.fits[first..] {
                 *set |= bit;
             }
 
@@ -80,6 +96,16 @@ impl Events {
         }
 
         events
+    }
+
+    fn fits<const WIDE: bool>(&self, room: usize) -> u64 {
+        // Count all demands at or below room, including tied loads.
+        let index = if WIDE {
+            self.loads.partition_point(|&w| w <= room as u32)
+        } else {
+            room
+        };
+        self.fits[index]
     }
 }
 
@@ -137,7 +163,7 @@ impl Search<'_> {
     /// job starting after release must have been blocked immediately
     /// before its start. Otherwise shifting it one period earlier is
     /// feasible, with a nonincreasing cost and a smaller sum of starts.
-    fn visit<const PRICED: bool>(&mut self, state: State) -> Option<()> {
+    fn visit<const PRICED: bool, const WIDE: bool>(&mut self, state: State) -> Option<()> {
         if state.lower > (self.ceiling - 1) * SCALE {
             return Some(());
         }
@@ -152,14 +178,16 @@ impl Search<'_> {
 
         let t = state.time;
         let waiting = state.pending & self.events.arrived[t];
-        let newly_possible = self.events.new[t] | !self.events.fits[state.previous];
-        let eligible = waiting & self.events.fits[state.room] & newly_possible;
+        let newly_possible = self.events.new[t] | !self.events.fits::<WIDE>(state.previous);
+        let eligible = waiting & self.events.fits::<WIDE>(state.room) & newly_possible;
         let eligible =
             self.order
                 .adjacent(self.model, &self.events, self.finishing[t], t, eligible);
         let mut next = self.model.horizon;
         let mut completion = self.events.finish[t];
         let mut freed = [self.model.horizon as u16; CAPACITY + 1];
+        let mut amounts = [0u32; N];
+        let mut changes = 0;
 
         // Collect the first releases of capacity from jobs in service.
         // No pending job needs more than the maximum individual load.
@@ -174,7 +202,16 @@ impl Search<'_> {
                         completion = completion.min(q);
                     }
                     let more = quantity + self.ending[q];
-                    freed[quantity + 1..=more.min(load)].fill(q as u16);
+                    if WIDE {
+                        // Each distinct completion raises available room.
+                        // A deficit needs the first cumulative release at
+                        // least that large, or the horizon sentinel.
+                        amounts[changes] = more as u32;
+                        freed[changes] = q as u16;
+                        changes += 1;
+                    } else {
+                        freed[quantity + 1..=more.min(load)].fill(q as u16);
+                    }
                     quantity = more;
 
                     if quantity >= load || state.room + quantity == self.model.capacity {
@@ -215,7 +252,7 @@ impl Search<'_> {
             first = first.min(t + job.duration);
         }
 
-        let mut choices = (eligible ^ forced) & self.events.fits[capacity];
+        let mut choices = (eligible ^ forced) & self.events.fits::<WIDE>(capacity);
 
         // Propagate prices before generating exponentially many subsets.
         // Each job either starts now or waits for at least one completion.
@@ -249,7 +286,7 @@ impl Search<'_> {
                 }
                 margin -= start.min(wait);
             }
-            choices &= self.events.fits[capacity];
+            choices &= self.events.fits::<WIDE>(capacity);
         }
         let mut subset = choices;
 
@@ -294,7 +331,7 @@ impl Search<'_> {
                 // Until the next completion, free capacity cannot
                 // increase. Skip releases that cannot start a job.
                 // The lowest bit has the earliest release.
-                let future = self.events.fits[room] & !self.events.arrived[t];
+                let future = self.events.fits::<WIDE>(room) & !self.events.arrived[t];
                 let mut event = next.min(finish);
 
                 if future != 0 {
@@ -306,7 +343,8 @@ impl Search<'_> {
                     estimate += (self.prices.sum[event] - self.prices.sum[t]) * room as i32;
                 }
                 let delayed = waiting ^ selected;
-                let free = (state.free | self.events.new[t]) & delayed & self.events.fits[room];
+                let free =
+                    (state.free | self.events.new[t]) & delayed & self.events.fits::<WIDE>(room);
                 let mut bound = estimate;
 
                 for i in bits(delayed) {
@@ -314,7 +352,13 @@ impl Search<'_> {
                     let mut begin = finish.min(completion);
 
                     if job.load > room {
-                        begin = begin.max(usize::from(freed[job.load - room]).min(finish));
+                        let deficit = job.load - room;
+                        let index = if WIDE {
+                            amounts[..changes].partition_point(|&a| a < deficit as u32)
+                        } else {
+                            deficit
+                        };
+                        begin = begin.max(usize::from(freed[index]).min(finish));
                     } else {
                         // Free capacity stays constant until the next event.
                         // A waiting job that fits now could move left one
@@ -342,7 +386,7 @@ impl Search<'_> {
                         self.ending[t + job.duration] += job.load;
                         self.finishing[t + job.duration] |= 1 << i;
                     }
-                    let result = self.visit::<PRICED>(State {
+                    let result = self.visit::<PRICED, WIDE>(State {
                         time: event,
                         pending: state.pending ^ selected,
                         room: room + self.ending[event],
@@ -387,7 +431,11 @@ impl Search<'_> {
 
         while bound <= maximum {
             self.ceiling = (bound + step).min(maximum + 1);
-            self.visit::<PRICED>(first)?;
+            if self.model.capacity <= CAPACITY {
+                self.visit::<PRICED, false>(first)?;
+            } else {
+                self.visit::<PRICED, true>(first)?;
+            }
 
             if self.found {
                 break;

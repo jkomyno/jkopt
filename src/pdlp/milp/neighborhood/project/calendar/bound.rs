@@ -1,7 +1,7 @@
 //! Price the cumulative resource. Floating point is only a way to
 //! propose prices. The bound is recomputed using integer arithmetic.
 
-use super::{Calendar, HORIZON, SCALE};
+use super::{CAPACITY, Calendar, HORIZON, SCALE};
 
 pub(super) struct Prices {
     pub lower: i32,
@@ -20,8 +20,9 @@ impl Prices {
         // For each job charge its minimum adjusted cost. Subtract the
         // cost of the available capacity. Actual cost equals this bound
         // plus the chosen reduced costs and the prices of idle capacity.
-        // At most 64 jobs with cost <= 65536 + 256 and load <= 64,
-        // and cumulative prices <= 1024 before scaling by 128.
+        // At most 64 jobs with cost <= 65536 + 256 each. Total
+        // capacity times total price never exceeds 64 * 1024 * SCALE,
+        // so all 64 reduced costs and all idle charges fit in i32.
         let mut lower = -(model.capacity as i32) * sum[model.horizon];
         let count = model.jobs.iter().map(|j| j.latest + 1 - j.release).sum();
         cost.resize(count, (0, 0));
@@ -92,7 +93,11 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
         return (!stop()).then_some(best);
     }
     let end = n - usize::from(feasibility);
-    let cap = if feasibility { 512. } else { 1024. };
+    // Round down in the same fixed-point units used by the bound.
+    // Wide resources need smaller prices to bound the integer product.
+    let units = if feasibility { 512 } else { 1024 };
+    let scaled = units * CAPACITY * SCALE as usize / model.capacity.max(CAPACITY);
+    let cap = scaled as f64 / f64::from(SCALE);
     // Discrete loads often leave small gaps in an otherwise full
     // calendar. Nudge the price proposal toward scarcer capacity by
     // a quarter of one load unit. Prices::new still pays for every
@@ -109,15 +114,16 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     let mut level = previous;
     let mut begin = [0usize; HORIZON + 1];
     let mut values = [0.; HORIZON];
-    let mut degree = [0usize; HORIZON + 1];
+    let mut degree = [0u64; HORIZON + 1];
     let mut width = 0;
 
     for job in &model.jobs {
         width = width.max(job.latest + 1 - job.release);
 
+        let square = (job.load as u64).pow(2);
         for t in job.release..=job.latest {
-            degree[t] += job.load * job.load;
-            degree[t + job.duration] += job.load * job.load;
+            degree[t] += square;
+            degree[t + job.duration] += square;
         }
     }
 
