@@ -89,6 +89,11 @@ fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
 }
 
 fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u32)> {
+    let (x, y, upper) = gate_bound(problem, i, binary)?;
+    Some((x, y, small(upper)?))
+}
+
+fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, f64)> {
     let (col, val) = problem.constraints().row(i);
     let rows = problem.row_bounds();
 
@@ -111,8 +116,8 @@ fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u
     }
     // The gate can provide a finite capacity even if the flow
     // column has no separate upper bound.
-    let cap = small((-sign * val[b]).min(problem.var_bounds().upper()[x]))?;
-    Some((x, y, cap))
+    let cap = (-sign * val[b]).min(problem.var_bounds().upper()[x]);
+    (cap >= 0.).then_some((x, y, cap))
 }
 
 impl Flow {

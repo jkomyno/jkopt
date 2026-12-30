@@ -251,3 +251,24 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
         }
     }
 }
+
+#[test]
+fn enlarged_margins_and_individual_gates_share_the_shipment_unit() {
+    let mut draw = random_index(732117);
+    for _ in 0..256 {
+        let amounts = [4, 6, 2, 5, 3];
+        let costs = std::array::from_fn(|_| [draw(24) as i32, draw(9) as i32 - 2]);
+        let cap = 1 + draw(2) as i32;
+        let expected = enumerate(amounts, costs, cap).unwrap();
+        let scale = 17 + draw(128) as i32;
+        let p = instance(
+            amounts.map(|i| i * scale),
+            costs.map(|[fee, rate]| [fee * scale, rate]),
+            cap * scale,
+            1e6,
+        );
+        let point = solve(&p, &IDS, 0., || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, f64::from(expected * scale) + 0.625);
+    }
+}

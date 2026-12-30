@@ -3,7 +3,7 @@
 //! are checked on the original model before a shipment becomes a hint.
 
 use super::super::{Incumbent, Problem, binary_mask, candidate};
-use super::{gate, small};
+use super::{gate_bound, small};
 use crate::Sense;
 
 mod proof;
@@ -15,7 +15,7 @@ struct Lane {
     switch: usize,
     rate: f64,
     setup: f64,
-    cap: u32,
+    cap: f64,
     // Unit price assuming the largest possible load on this lane.
     unit: f64,
 }
@@ -168,7 +168,11 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
             if sign.abs() != 1. {
                 return None;
             }
-            amounts.push(f64::from(small(sign * rows.lower()[i])?));
+            let amount = sign * rows.lower()[i];
+            if amount < 0. || !amount.is_finite() {
+                return None;
+            }
+            amounts.push(amount);
 
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
@@ -183,7 +187,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
                     return None;
                 }
             }
-        } else if let Some((flow, switch, cap)) = gate(p, i, &binary) {
+        } else if let Some((flow, switch, cap)) = gate_bound(p, i, &binary) {
             links[flow] = Some((switch, cap));
         }
     }
@@ -211,7 +215,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
                 switch,
                 rate,
                 setup,
-                cap,
+                cap: cap.min(load),
                 unit: rate + setup / load.max(1.),
             });
         }
@@ -235,7 +239,8 @@ pub(in crate::pdlp::milp) fn shipments(
         return None;
     }
     // The greedy exchanges assume no lane-specific limit can bind.
-    if lanes.iter().any(|a| f64::from(a.cap) < a.load(&amounts)) {
+    if amounts.iter().any(|&v| small(v).is_none()) || lanes.iter().any(|a| a.cap < a.load(&amounts))
+    {
         return None;
     }
     let n = amounts.len();

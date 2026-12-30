@@ -19,6 +19,7 @@ mod profiles;
 mod search;
 #[cfg(test)]
 mod tests;
+mod units;
 
 const N: usize = 64;
 const SCALE: i64 = 4096;
@@ -175,7 +176,7 @@ fn connect(
     let empty = closed(p);
     for lane in &lanes {
         let [i, j] = lane.ends;
-        let cap = amounts[i].min(amounts[j]).min(lane.cap as usize);
+        let cap = amounts[i].min(amounts[j]).min(small(lane.cap)? as usize);
         if cap == 0 || empty[lane.flow] || empty[lane.switch] {
             continue;
         }
@@ -225,9 +226,13 @@ pub(in crate::pdlp::milp) fn solve(
     if ids.len() > 1024 || 2 * ids.len() != p.num_vars() || stop() {
         return None;
     }
-    let (lanes, margins) = read(p, ids)?;
+    let (mut lanes, mut margins) = read(p, ids)?;
     let n = margins.len();
-    if !(4..=N).contains(&n) || margins.iter().any(|&v| v >= N as f64) {
+    if !(4..=N).contains(&n) {
+        return None;
+    }
+    let (volume, currency) = units::normalize(&mut lanes, &mut margins)?;
+    if margins.iter().any(|&v| v >= N as f64) {
         return None;
     }
     let mut amounts = [0; N];
@@ -242,10 +247,18 @@ pub(in crate::pdlp::milp) fn solve(
     if stop() {
         return None;
     }
+    let lift = |edges: &[Edge], mut x: Vec<f64>, value: i64| {
+        if volume != 1. {
+            for edge in edges {
+                x[usize::from(edge.flow)] *= volume;
+            }
+        }
+        let cost = units::exact_product(value as f64, currency)?;
+        let point = candidate(p, x, ids, tol.min(1e-8))?;
+        (point.objective == p.offset() + cost && !stop()).then_some(point)
+    };
     if let Some((x, total)) = forest::allocate(&edges, amounts, sides, p.num_vars(), &stop)
-        && let Some(point) = candidate(p, x, ids, tol.min(1e-8))
-        && point.objective == p.offset() + f64::from(total)
-        && !stop()
+        && let Some(point) = lift(&edges, x, i64::from(total))
     {
         return Some(point);
     }
@@ -286,9 +299,7 @@ pub(in crate::pdlp::milp) fn solve(
             if total != lower + loss || stop() {
                 return None;
             }
-            let point = candidate(p, x, ids, tol.min(1e-8))?;
-            return (point.objective == p.offset() + (total / SCALE) as f64 && !stop())
-                .then_some(point);
+            return lift(&edges, x, total / SCALE);
         }
         slack *= 2;
     }
