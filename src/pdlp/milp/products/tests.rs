@@ -69,6 +69,45 @@ fn product_trial_brackets_a_loss_crossing_and_returns_original_units() {
     }
 }
 
+fn scaled_losses(units: [f64; 2], change: f64) -> Problem {
+    let p = example(1., 5.);
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+    let mut data = Vec::new();
+    for r in 0..p.num_rows() {
+        let scale = if (12..=13).contains(&r) {
+            units[r - 12]
+        } else {
+            1.
+        };
+        let (cols, values) = p.constraints().row(r);
+        for (&j, &a) in cols.iter().zip(values) {
+            let v = if r == 12 && j == 9 { change } else { scale * a };
+            data.push((r, j as usize, v));
+        }
+        lo[r] *= scale;
+        hi[r] *= scale;
+        if scale < 0. {
+            std::mem::swap(&mut lo[r], &mut hi[r]);
+        }
+    }
+    let a = Csr::from_triplets(p.num_rows(), p.num_vars(), data).unwrap();
+    p.with_linear_rows(a, Bounds::new(lo, hi).unwrap()).unwrap()
+}
+
+#[test]
+fn loss_floors_follow_the_signed_slack_units() {
+    for units in [[-7., 0.25], [8., -3.], [-2., -4.]] {
+        let p = scaled_losses(units, 5. * units[0]);
+        let (pt, bound) = trial(&p, &[9, 10], 1e-8, || false, || {}).unwrap();
+        assert_eq!(pt.violation, 0.);
+        assert!((3.0..=3.000001).contains(&pt.objective));
+        assert!(bound.unwrap() <= 3.);
+    }
+    let p = scaled_losses([3., 1.], 15_f64.next_up());
+    assert!(model::read(&p, &[9, 10], || false).is_none());
+}
+
 #[test]
 fn product_equalities_need_all_three_facets() {
     assert!(model::read(&example(1., 5.), &[9, 10], || false).is_some());

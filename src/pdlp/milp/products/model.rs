@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use super::super::units::quotient;
 use super::{Budget, Loss, Model, Switch};
 use crate::{Problem, Sense};
 
@@ -168,8 +169,8 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             if costs[j] < 1. {
                 return None;
             }
-            if rows.len() == 1 && values[0] == 1. {
-                slacks.push((rows[0] as usize, j));
+            if rows.len() == 1 {
+                slacks.push((rows[0] as usize, j, values[0]));
             } else {
                 if threshold.replace(j).is_some() {
                     return None;
@@ -180,13 +181,18 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     }
     let threshold = threshold?;
 
-    for (r, slack) in slacks {
-        if !bounds.lower()[r].is_finite() {
-            return None;
-        }
+    for (r, slack, unit) in slacks {
+        // The private slack identifies the side giving the loss floor.
+        // Express the row in slack units only if every ratio is exact.
+        let rhs = if unit > 0. {
+            bounds.lower()[r]
+        } else {
+            bounds.upper()[r]
+        };
+        let exact = |v| quotient(v, unit).filter(|x| x.abs() <= 1e40);
         let mut loss = Loss {
             slack,
-            offset: bounds.lower()[r],
+            offset: exact(rhs)?,
             ..Loss::default()
         };
 
@@ -195,6 +201,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         let (cols, vs) = a.row(r);
 
         for (&j, &v) in cols.iter().zip(vs) {
+            let v = exact(v)?;
             let j = j as usize;
             let index = match role[j] {
                 Role::Threshold if v == 1. => {
