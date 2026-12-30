@@ -1074,6 +1074,50 @@ impl MilpSolution {
         self
     }
 
+    // A free cost variable can skip the projected value when adding
+    // an offset. Check both the reconstructed price and its distance
+    // from the original bound before accepting an adjacent value.
+    fn postsolve_projection(
+        self,
+        start: Instant,
+        setup: Duration,
+        problem: &Problem,
+        integers: &[usize],
+        tolerance: f64,
+        expand: impl FnOnce(Vec<f64>, &mut f64) -> Vec<f64>,
+    ) -> Self {
+        let bound = self.best_bound;
+        let optimal = self.status == MilpStatus::Optimal;
+        let mut adjusted = false;
+        let mut answer = self.postsolve(start, setup, |point| {
+            let mut cost = point.objective;
+            let x = expand(point.x, &mut cost);
+            let restored = candidate(problem, x, integers, tolerance)?;
+
+            if restored.objective != cost {
+                return None;
+            }
+
+            if cost != point.objective {
+                let limit = tolerance * cost.abs().max(1.);
+                let fits = |other: f64| {
+                    let distance = problem.sense().sign() * (cost - other);
+                    distance >= 0. && distance <= limit
+                };
+                if !fits(point.objective) || optimal && !fits(bound?) {
+                    return None;
+                }
+                adjusted = true;
+            }
+            Some(restored)
+        });
+
+        if adjusted && let Some(point) = &answer.incumbent {
+            answer.gap = bound.map(|b| (point.objective - b).abs() / point.objective.abs().max(1.));
+        }
+        answer
+    }
+
     fn postsolve(
         mut self,
         start: Instant,
@@ -1975,15 +2019,14 @@ fn search(
         answer.nodes += result.nodes;
         answer.iterations += result.iterations;
 
-        return Ok(answer.postsolve(start, setup, |point| {
-            candidate(
-                problem,
-                smaller.expand_at(problem, point.x, Some(point.objective)),
-                integer_columns,
-                tolerance,
-            )
-            .filter(|p| p.objective == point.objective)
-        }));
+        return Ok(answer.postsolve_projection(
+            start,
+            setup,
+            problem,
+            integer_columns,
+            tolerance,
+            |x, cost| smaller.expand_at(problem, x, Some(cost)),
+        ));
     }
 
     if result.incumbent.is_none() && grid::conflict(problem, integer_columns, expired) {

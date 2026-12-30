@@ -12,7 +12,7 @@ pub(super) struct Singleton {
 }
 
 impl Singleton {
-    pub(super) fn restore(self, p: &Problem, x: &mut [f64], cost: Option<f64>) {
+    pub(super) fn restore(self, p: &Problem, x: &mut [f64], cost: Option<&mut f64>) {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
         let (cols, values) = p.constraints().row(self.row);
@@ -25,8 +25,9 @@ impl Singleton {
         let mut value = residual.value() / self.coefficient;
         // A priced singleton is free and the only objective term.
         // Rounding its definition before adding the offset can change
-        // the rounded cost. Use an adjacent value only if it preserves
-        // that cost exactly. The parent still checks the defining row.
+        // the rounded cost. Prefer the exact target. If consecutive
+        // coordinates straddle it, only the conservative endpoint can
+        // stand in for the primal cost. The dual bound stays unchanged.
         let price = p.objective()[self.column];
 
         if price != 0.
@@ -35,15 +36,24 @@ impl Singleton {
         {
             let actual = price.mul_add(value, p.offset());
 
-            if actual != target {
-                let other = if (actual < target) == (price > 0.) {
+            if actual != *target && actual.is_finite() {
+                let other = if (actual < *target) == (price > 0.) {
                     value.next_up()
                 } else {
                     value.next_down()
                 };
 
-                if price.mul_add(other, p.offset()) == target {
+                let alternate = price.mul_add(other, p.offset());
+
+                if alternate == *target {
                     value = other;
+                } else if alternate.is_finite() && (actual < *target) != (alternate < *target) {
+                    if p.sense().sign() * actual < p.sense().sign() * *target {
+                        value = other;
+                        *target = alternate;
+                    } else {
+                        *target = actual;
+                    }
                 }
             }
         }
@@ -460,7 +470,9 @@ mod tests {
             let reduced = project(&p, ids, || false).unwrap();
             let cost = reduced.problem.objective_value(&[1., 1.]);
             assert_eq!(cost, 3f64.next_up());
-            let x = reduced.expand_at(&p, vec![1., 1.], Some(cost));
+            let mut expected = cost;
+            let x = reduced.expand_at(&p, vec![1., 1.], Some(&mut expected));
+            assert_eq!(expected, cost);
             assert_eq!(p.objective_value(&x), cost);
             let result = solve_milp(&p, ids, Settings::default(), 64).unwrap();
             assert_eq!(result.status, MilpStatus::Optimal);
@@ -469,6 +481,92 @@ mod tests {
             assert_eq!(point.objective, cost);
             assert!(point.violation <= f64::EPSILON);
         }
+    }
+
+    #[test]
+    fn a_free_cost_column_can_skip_the_projected_objective() {
+        // 84 - 52 - 2^-48 is representable. Neither binary64
+        // neighbor of -52 - 2^-48 produces it after adding 84.
+        let tail = 2f64.powi(-48);
+        let target = 32f64.next_down();
+        for sense in [1., -1.] {
+            for price in [1., -1.] {
+                let build = if sense > 0. {
+                    Problem::minimize
+                } else {
+                    Problem::maximize
+                };
+                let p = build(
+                    vec![0., 0., price],
+                    Csr::from_triplets(
+                        2,
+                        3,
+                        [
+                            (0, 0, -52.),
+                            (0, 1, -tail),
+                            (0, 2, -price),
+                            (1, 0, 1.),
+                            (1, 1, 1.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::equal_to(vec![0., 2.]).unwrap(),
+                    Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY])
+                        .unwrap(),
+                )
+                .unwrap()
+                .with_offset(84.)
+                .unwrap();
+                let ids = &[0, 1];
+                let reduced = project(&p, ids, || false).unwrap();
+                assert_eq!(reduced.problem.objective_value(&[1., 1.]), target);
+                let result = solve_milp(&p, ids, Settings::default(), 64).unwrap();
+                assert_eq!(result.status, MilpStatus::Optimal);
+                assert_eq!(result.best_bound, Some(target));
+                let point = result.incumbent.unwrap();
+                assert_eq!(point.objective, p.objective_value(&point.x));
+                assert_eq!(sense * (point.objective - target), tail);
+                assert!(point.violation <= tail);
+                assert_eq!(result.gap, Some(tail / point.objective));
+            }
+        }
+    }
+
+    #[test]
+    fn an_adjacent_cost_must_still_close_the_gap() {
+        // The defining equality misses by less than 10^-17, but
+        // adjoining values of the cost column give 0 or 128 for a
+        // projected objective of 1. Neither justifies an optimum.
+        let price = 2f64.powi(60);
+        let p = Problem::minimize(
+            vec![0., 0., price],
+            Csr::from_triplets(
+                2,
+                3,
+                [
+                    (0, 0, 1.),
+                    (0, 1, -price.recip()),
+                    (0, 2, 1.),
+                    (1, 0, 1.),
+                    (1, 1, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![0., 2.]).unwrap(),
+            Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(price)
+        .unwrap();
+        let ids = &[0, 1];
+        let reduced = project(&p, ids, || false).unwrap();
+        let mut cost = reduced.problem.objective_value(&[1., 1.]);
+        assert_eq!(cost, 1.);
+        let x = reduced.expand_at(&p, vec![1., 1.], Some(&mut cost));
+        assert_eq!(p.objective_value(&x), 128.);
+        let result = solve_milp(&p, ids, Settings::default(), 64).unwrap();
+        assert_eq!(result.status, MilpStatus::NumericalError);
+        assert!(result.incumbent.is_none() && result.gap.is_none());
     }
 
     #[test]

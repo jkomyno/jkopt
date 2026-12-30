@@ -4,7 +4,7 @@
 
 use super::{
     Bounds, Instant, MilpError, MilpSolution, MilpStatus, Origin, Problem, Progress, Settings,
-    candidate, reduce, search,
+    reduce, search,
 };
 
 mod polarity;
@@ -272,19 +272,25 @@ pub(super) fn trial(
         })?;
 
         // Feasibility tolerances are absolute in the original row units.
-        let checked = answer.postsolve(start, setup, |point| {
-            let mut x = match reduced {
-                Some(r) => r.expand_at(target, point.x, Some(point.objective)),
-                None => point.x,
-            };
+        let checked = answer.postsolve_projection(
+            start,
+            setup,
+            problem,
+            ids,
+            settings.tolerance.min(1e-8),
+            |x, cost| {
+                let mut x = match reduced {
+                    Some(r) => r.expand_at(target, x, Some(cost)),
+                    None => x,
+                };
 
-            if let Some(c) = change {
-                c.expand(&mut x);
-            }
+                if let Some(c) = change {
+                    c.expand(&mut x);
+                }
 
-            candidate(problem, x, ids, settings.tolerance.min(1e-8))
-                .filter(|p| p.objective == point.objective)
-        });
+                x
+            },
+        );
 
         Ok(merge(prior, checked, problem.sense().sign(), bound))
     };

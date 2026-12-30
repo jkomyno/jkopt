@@ -36,7 +36,12 @@ impl Reduced {
         self.expand_at(parent, free, None)
     }
 
-    pub fn expand_at(mut self, parent: &Problem, free: Vec<f64>, cost: Option<f64>) -> Vec<f64> {
+    pub fn expand_at(
+        mut self,
+        parent: &Problem,
+        free: Vec<f64>,
+        mut cost: Option<&mut f64>,
+    ) -> Vec<f64> {
         for (j, x) in self.columns.into_iter().zip(free) {
             self.values[j] = x;
         }
@@ -44,7 +49,7 @@ impl Reduced {
             self.values[j] = self.values[source];
         }
         for pivot in self.singletons {
-            pivot.restore(parent, &mut self.values, cost);
+            pivot.restore(parent, &mut self.values, cost.as_deref_mut());
         }
         self.values
     }
