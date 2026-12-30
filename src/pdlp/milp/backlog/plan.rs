@@ -80,6 +80,37 @@ fn members(set: impl Into<u32>) -> impl Iterator<Item = usize> {
     })
 }
 
+// A group of competing offers reads a common set of prices. Only
+// the cheapest offer and its input state matter for reconstruction.
+// Encode (offer, state) in one word when possible, two otherwise.
+fn words(offers: usize, states: usize) -> usize {
+    if offers * states <= 1 << 16 {
+        states
+    } else {
+        2 * states
+    }
+}
+
+struct Choices<'a> {
+    cost: &'a mut [i64],
+    winner: &'a mut [u16],
+    offer: usize,
+}
+
+impl Choices<'_> {
+    fn record(&mut self, i: usize, source: u16, price: i64) {
+        if price < self.cost[i] {
+            self.cost[i] = price;
+            let states = self.cost.len();
+            let key = self.offer * states + source as usize;
+            self.winner[i] = key as u16;
+            if self.winner.len() > states {
+                self.winner[i + states] = (key >> 16) as u16;
+            }
+        }
+    }
+}
+
 impl Dispatch {
     fn alternatives(&self, other: &Self) -> bool {
         self.choice != 0 && self.day == other.day && self.choice == other.choice
@@ -108,7 +139,7 @@ impl Dispatch {
         &self,
         axes: &[Axis],
         cost: &mut [i64],
-        mut options: Option<&mut [i64]>,
+        options: Option<Choices<'_>>,
         via: &mut [u16],
         reach: &mut [u16],
         stop: &impl Fn() -> bool,
@@ -163,26 +194,21 @@ impl Dispatch {
                 }
             }
         }
-        if let Some(out) = options.as_deref_mut() {
-            self.translate(axes, out, 1);
-        }
-
-        for (i, v) in via.iter_mut().enumerate() {
-            let price = cost[*v as usize] + self.fee;
-            let target = match &mut options {
-                Some(out) => &mut out[i],
-                None => &mut cost[i],
-            };
-
-            if price < *target {
-                *target = price;
-            } else {
-                *v = i as u16;
+        if let Some(mut out) = options {
+            self.translate(axes, out.cost, 1);
+            for (i, &from) in via.iter().enumerate() {
+                out.record(i, from, cost[from as usize] + self.fee);
             }
-        }
-
-        if let Some(out) = options {
-            self.translate(axes, out, -1);
+            self.translate(axes, out.cost, -1);
+        } else {
+            for (i, v) in via.iter_mut().enumerate() {
+                let price = cost[*v as usize] + self.fee;
+                if price < cost[i] {
+                    cost[i] = price;
+                } else {
+                    *v = i as u16;
+                }
+            }
         }
         self.translate(axes, cost, -1);
         Some(())
@@ -216,24 +242,22 @@ impl Schedule {
         let mut next_day = 0;
         let mut active = 1;
         let mut cells = 0;
-        let mut split = 0;
-
-        for d in &self.fleet {
-            while next_day <= d.day {
+        let groups = || self.fleet.chunk_by(Dispatch::alternatives);
+        let mut scratch = 0;
+        for offers in groups() {
+            while next_day <= offers[0].day {
                 active += sizes.next()?;
                 next_day += 1;
             }
-            cells += active;
-
-            if d.modes[1] != 0 {
-                split = active;
-            }
+            cells += words(offers.len(), active);
+            let split = offers.iter().any(|d| d.modes[1] != 0);
+            scratch = scratch.max(active * (usize::from(split) + usize::from(offers.len() > 1)));
         }
-        let mut trace = Vec::with_capacity(cells);
-
-        let mut reach = vec![0_u16; split];
+        let mut trace = vec![0u16; cells + scratch];
+        let (trace, work) = trace.split_at_mut(cells);
+        let mut cursor = 0;
         let mut options = Vec::new();
-        let mut groups = self.fleet.chunk_by(Dispatch::alternatives).peekable();
+        let mut forward = groups().peekable();
 
         for (day, today) in self.balances.chunks_exact(n).enumerate() {
             if stop() {
@@ -248,33 +272,38 @@ impl Schedule {
             cost.copy_within(..previous, shift);
             cost[..shift].fill(INF);
 
-            while let Some(offers) = groups.next_if(|group| group[0].day == day) {
+            while let Some(offers) = forward.next_if(|group| group[0].day == day) {
                 // Alternatives read the same incoming prices and
                 // compete for a single outgoing price per state.
-                let exclusive = offers.len() > 1;
-
-                if exclusive {
-                    if options.capacity() == 0 {
-                        options.reserve_exact(self.width);
+                let stride = cost.len();
+                let start = cursor;
+                cursor += words(offers.len(), stride);
+                let winner = &mut trace[start..cursor];
+                let reset = |v: &mut [u16]| {
+                    for (i, word) in v.iter_mut().enumerate() {
+                        *word = i as u16;
                     }
-                    options.clone_from(&cost);
+                };
+                reset(&mut winner[..stride]);
+                if offers.len() == 1 {
+                    offers[0].apply(&self.axes, &mut cost, None, winner, work, stop)?;
+                    continue;
                 }
-                for d in offers {
-                    let start = trace.len();
-                    let stride = cost.len();
-                    trace.extend(0..stride as u16);
-                    d.apply(
-                        &self.axes,
-                        &mut cost,
-                        exclusive.then_some(options.as_mut_slice()),
-                        &mut trace[start..],
-                        &mut reach,
-                        stop,
-                    )?;
+                if options.capacity() == 0 {
+                    options.reserve_exact(self.width);
                 }
-                if exclusive {
-                    std::mem::swap(&mut cost, &mut options);
+                options.clone_from(&cost);
+                let (via, reach) = work.split_at_mut(stride);
+                for (offer, d) in offers.iter().enumerate() {
+                    reset(via);
+                    let choices = Choices {
+                        cost: &mut options,
+                        winner,
+                        offer,
+                    };
+                    d.apply(&self.axes, &mut cost, Some(choices), via, reach, stop)?;
                 }
+                std::mem::swap(&mut cost, &mut options);
             }
 
             let pools = &self.pools[day * per_day..][..per_day];
@@ -308,8 +337,7 @@ impl Schedule {
             return None;
         }
 
-        let mut next = self.fleet.len();
-        let mut limit = trace.len();
+        let mut reverse = groups().rev().peekable();
         let mut stride = self.width;
 
         for (day, today) in self.balances.chunks_exact(n).enumerate().rev() {
@@ -322,20 +350,18 @@ impl Schedule {
                 }
             }
 
-            let mut selected = 0;
-
-            while next > 0 && self.fleet[next - 1].day == day {
-                next -= 1;
-                limit -= stride;
-                let before = trace[limit + state] as usize;
-                let d = &self.fleet[next];
-
-                // The last improving offer won. Earlier offers in
-                // that group all came from the same input states.
-                if state == before || (selected != 0 && selected == d.choice) {
+            while let Some(offers) = reverse.next_if(|g| g[0].day == day) {
+                let size = words(offers.len(), stride);
+                cursor -= size;
+                let mut key = trace[cursor + state] as usize;
+                if size > stride {
+                    key |= (trace[cursor + state + stride] as usize) << 16;
+                }
+                let before = key % stride;
+                if state == before {
                     continue;
                 }
-                selected = d.choice;
+                let d = &offers[key / stride];
                 x[d.gate as usize] = 1.;
 
                 for j in members(d.modes[0] | d.modes[1]) {

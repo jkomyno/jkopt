@@ -656,3 +656,44 @@ fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
         }
     }
 }
+
+#[test]
+fn the_last_supplier_can_win_across_the_trace_word_boundary() {
+    // At 64 × 64 states the last predecessor fits in exactly 16
+    // bits with sixteen choices. A seventeenth needs another word.
+    for n in [16, 17] {
+        let gate = 2 + 2 * n;
+        let count = gate + n;
+        let mut cost = vec![0.; count];
+        cost[..2].copy_from_slice(&[13., 11.]);
+        let mut rows = vec![(0, 0, 1.), (1, 1, 1.)];
+        let mut lo = vec![63., 63., f64::NEG_INFINITY];
+        let mut hi = vec![63., 63., 1.];
+        for i in 0..n {
+            let j = 2 + 2 * i;
+            cost[gate + i] = if i == n - 1 { 1. } else { 20. };
+            rows.extend([
+                (0, j, 1.),
+                (1, j + 1, 1.),
+                (2, gate + i, 1.),
+                (3 + i, j, 1.),
+                (3 + i, j + 1, 1.),
+                (3 + i, gate + i, -1.),
+            ]);
+            lo.push(f64::NEG_INFINITY);
+            hi.push(0.);
+        }
+        let mut upper = vec![f64::INFINITY; count];
+        upper[gate..].fill(1.);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(n + 3, count, rows).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; count], upper).unwrap(),
+        )
+        .unwrap();
+        let point = solve(&p, &(gate..count).collect::<Vec<_>>(), || false).unwrap();
+        assert_eq!(point.objective, 62. * 13. + 63. * 11. + 1.);
+        assert_eq!(point.x[count - 1], 1.);
+    }
+}
