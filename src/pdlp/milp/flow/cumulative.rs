@@ -4,6 +4,43 @@
 
 use super::{Flow, Gates, INF, Problem, Role, Stage, gates, small};
 
+// Each prefix has one inventory with the opposite sign. Once rows
+// are in length order, it must also have exactly one new product.
+// Only an equality with zero RHS could be an accounting row, so
+// other prefixes need to be read just once, in order.
+fn prefix(
+    row: (&[u32], &[f64]),
+    role: &[Role],
+    known: Option<&[bool]>,
+) -> Option<(usize, usize, f64)> {
+    let (col, val) = row;
+    let sign = if role[*col.first()? as usize] == Role::Other {
+        -val[0]
+    } else {
+        val[0]
+    };
+    if sign.abs() != 1. {
+        return None;
+    }
+    let (mut stock, mut product) = (None, None);
+    for (&j, &v) in col.iter().zip(val) {
+        let j = j as usize;
+        match role[j] {
+            Role::Product(..) if v == sign => {
+                if known.is_none_or(|used| !used[j]) {
+                    if product.is_some() && known.is_some() {
+                        return None;
+                    }
+                    product = Some(j);
+                }
+            }
+            Role::Other if v == -sign && stock.is_none() => stock = Some(j),
+            _ => return None,
+        }
+    }
+    Some((stock?, product?, sign))
+}
+
 pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) -> Option<Flow> {
     let n = integers.len();
     let m = p.num_vars();
@@ -37,32 +74,14 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
             continue;
         }
 
-        // Every production column has a gate. The one other column in
-        // a prefix is its inventory, even for zero demand in period one.
-        let (col, val) = a.row(i);
-        let k = col
-            .iter()
-            .position(|&j| !matches!(role[j as usize], Role::Product(..)))?;
-        let s = col[k] as usize;
-        let sign = -val[k];
-        if col.len() >= 2
-            && role[s] == Role::Other
-            && sign.abs() == 1.
-            && col.iter().zip(val).all(|(&j, &v)| {
-                j as usize == s || (v == sign && matches!(role[j as usize], Role::Product(..)))
-            })
-        {
-            let total = small(sign * rows.lower()[i])?;
-            if prefixes
-                .get_mut(col.len() - 2)?
-                .replace((i, s, total))
-                .is_some()
-            {
-                return None;
-            }
-        } else if rows.lower()[i] == 0. && bills.len() < m - 3 * n {
+        let row = a.row(i);
+        if rows.lower()[i] == 0. && bills.len() < m - 3 * n && prefix(row, &role, None).is_none() {
             bills.push(i);
-        } else {
+        } else if prefixes
+            .get_mut(row.0.len().checked_sub(2)?)?
+            .replace(i)
+            .is_some()
+        {
             return None;
         }
     }
@@ -71,21 +90,15 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     let mut previous = 0;
     let mut width = 1;
 
-    for (k, prefix) in prefixes.into_iter().enumerate() {
+    for (k, index) in prefixes.into_iter().enumerate() {
         if k.is_multiple_of(32) && expired() {
             return None;
         }
 
-        let (i, s, total) = prefix?;
-        let mut added = a
-            .row(i)
-            .0
-            .iter()
-            .map(|&j| j as usize)
-            .filter(|&j| j != s && !known[j]);
-        let x = added.next()?;
-
-        if added.next().is_some() || known[s] {
+        let i = index?;
+        let (s, x, sign) = prefix(a.row(i), &role, Some(&known))?;
+        let total = small(sign * rows.lower()[i])?;
+        if known[s] {
             return None;
         }
         known[s] = true;
@@ -234,7 +247,9 @@ mod tests {
         let inf = f64::INFINITY;
         let d = if change == "decrease" { 1. } else { 3. };
         let pair = if change == "broken" { 0 } else { 2 };
-        row(d, d, &[(pair, 1.), (1, 1.), (7, -1.)]);
+        let stock = if change == "same-stock" { 8 } else { 7 };
+        let weight = if change == "sign" { -1. } else { 1. };
+        row(d, d, &[(pair, 1.), (1, weight), (stock, -1.)]);
         row(-inf, 0., &[(2, 1.), (5, -9.)]);
         row(0., 0., &[(9, 1.), (6, 1.), (7, 1.), (8, 1.), (10, -1.)]);
         row(4., 4., &[(0, 1.), (1, 1.), (2, 1.), (6, -1.)]);
@@ -287,7 +302,15 @@ mod tests {
             assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
         }
         for change in [
-            "broken", "decrease", "side", "bill", "negative", "credit", "half",
+            "broken",
+            "decrease",
+            "side",
+            "bill",
+            "negative",
+            "credit",
+            "half",
+            "same-stock",
+            "sign",
         ] {
             let p = signed_plan(change, u32::MAX);
             assert!(read(&p, &[3, 4, 5], || false).is_none(), "{change}");
