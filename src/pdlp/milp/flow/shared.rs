@@ -227,12 +227,9 @@ impl Model {
                     return None;
                 }
 
-                let mut lot = entry.lot;
+                let lot = entry.lot;
                 demand += lot.stage.data[0];
                 next = lot.stage.stock.and_then(|s| cols[usize::from(s)].next);
-                if next.is_none() {
-                    lot.stage.data[5] = 0;
-                }
                 lots.push(lot);
             }
 
@@ -241,7 +238,46 @@ impl Model {
             }
         }
         let capacity = slots[..periods].iter().map(|&t| limits[t]).collect();
-        Some(Self { lots, capacity })
+        let mut model = Self { lots, capacity };
+        model.tighten()?;
+        Some(model)
+    }
+
+    // Surplus at the end can be removed at its source, so no useful
+    // stock exceeds the sum of all outstanding orders. Then work forward
+    // reserving setup time and production that cannot come from stock.
+    fn tighten(&mut self) -> Option<()> {
+        let n = self.capacity.len();
+        let m = self.lots.len() / n;
+        for path in self.lots.chunks_exact_mut(n) {
+            let mut left = 0;
+            for step in path.iter_mut().rev() {
+                let data = &mut step.stage.data;
+                data[5] = data[5].min(left);
+                left += data[0];
+            }
+        }
+
+        let mut stock = [0; PRODUCTS];
+        let mut reserved = [0; PRODUCTS];
+        for (t, &capacity) in self.capacity.iter().enumerate() {
+            let mut room = capacity;
+            for j in 0..m {
+                let lot = self.at(j, t);
+                let need = lot.stage.data[0].saturating_sub(stock[j]);
+                reserved[j] = if need > 0 { need + lot.time } else { 0 };
+                room = room.checked_sub(reserved[j])?;
+            }
+            for j in 0..m {
+                let lot = &mut self.lots[j * n + t];
+                let data = &mut lot.stage.data;
+                let available = (room + reserved[j]).saturating_sub(lot.time);
+                data[1] = data[1].min(available);
+                stock[j] = (stock[j] + data[1]).checked_sub(data[0])?.min(data[5]);
+                data[5] = stock[j];
+            }
+        }
+        Some(())
     }
 
     fn at(&self, product: usize, t: usize) -> &Lot {

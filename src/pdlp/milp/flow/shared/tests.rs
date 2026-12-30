@@ -102,3 +102,23 @@ fn a_large_cartesian_product_exits_before_reserving_the_table() {
     }
     assert!(stock::solve(&model, &mut [], &|| false).is_none());
 }
+
+#[test]
+fn required_setups_bound_other_products_even_with_unlimited_storage() {
+    let (p, ids) = instance(true, true);
+    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    for lot in &mut model.lots {
+        lot.stage.data[5] = LIMIT;
+    }
+    model.tighten().unwrap();
+    // B needs one unit and its own setup in both periods. Only
+    // one unit of A can be carried into period two.
+    assert_eq!(model.at(0, 0).stage.data[5], 1);
+    assert_eq!(model.at(1, 0).stage.data[5], 0);
+    assert_eq!(model.at(0, 1).stage.data[5], 0);
+    assert_eq!(model.at(1, 1).stage.data[5], 0);
+    let mut x = vec![0.; p.num_vars()];
+    assert_eq!(stock::solve(&model, &mut x, &|| false), Some(19));
+    model.capacity[0] = 1;
+    assert!(model.tighten().is_none());
+}
