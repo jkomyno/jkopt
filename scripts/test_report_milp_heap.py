@@ -198,6 +198,65 @@ class HeapRecord(unittest.TestCase):
                 self.assertEqual(b["objective"], b["bound"])
                 self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
 
+    def test_saved_groups_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 12, 12, 1),
+            "heap-mixed": (24, 6, 8, 1),
+            "heap-copies": (24, 6, 7, 1),
+            "heap-public-ordered": (14, 0, 0, 0),
+            "heap-public-signed": (21, 0, 0, 0),
+            "heap-public-mixed-shifted": (21, 0, 0, 0),
+            "heap-public-mixed-copies": (21, 0, 0, 0),
+            "heap-public-mixed-complement": (21, 0, 0, 0),
+            "heap-sequences-ordered": (16, 0, 0, 0),
+            "heap-sequences-mixed-copies": (16, 0, 0, 0),
+            "heap-selections-ordered": (12, 0, 0, 0),
+            "heap-selections-mixed-copies": (12, 0, 0, 0),
+            "heap-group-costs-ordered": (12, 0, 0, 0),
+            "heap-group-costs-mixed-copies": (12, 0, 0, 0),
+            "heap-partitions-ordered": (12, 0, 0, 0),
+            "heap-partitions-mixed-copies": (12, 0, 0, 0),
+            "heap-job-starts-ordered": (12, 0, 0, 0),
+            "heap-job-starts-mixed-copies": (12, 0, 0, 0),
+            "heap-start-windows-ordered": (12, 0, 0, 0),
+            "heap-start-windows-mixed-copies": (12, 0, 0, 0),
+            "heap-products-ordered": (16, 0, 0, 0),
+            "heap-products-mixed-copies": (16, 0, 0, 0),
+            "heap-weighted-products-ordered": (12, 0, 0, 0),
+            "heap-weighted-products-mixed-copies": (12, 0, 0, 0),
+            "heap-overloads-ordered": (16, 0, 0, 0),
+            "heap-overloads-mixed-copies": (16, 0, 0, 0),
+            "heap-allocations-ordered": (16, 0, 0, 0),
+            "heap-allocations-mixed-copies": (16, 0, 0, 0),
+            "heap-large-allocations-ordered": (12, 0, 0, 0),
+            "heap-large-allocations-mixed-copies": (12, 0, 0, 0),
+            "heap-check-spread": (1, 1, 1, 0),
+        }
+        controls = {"heap-original", "heap-mixed", "heap-copies", "heap-check-spread"}
+        for run, case, a, b in self.saved_pairs("groups", expected):
+            name = run["table"]
+            instance = case["name"]
+            if name == "heap-original" and instance == "22433":
+                self.assertEqual((a["status"], b["status"]), ("NodeLimit", "Optimal"))
+                self.assertEqual((b["objective"], b["bound"]), ("21477", "21477"))
+                self.assertLess(int(b["nodes"]), int(a["nodes"]))
+            elif name == "heap-original" and instance == "supportcase26":
+                self.assertEqual(b["status"], "Optimal")
+                self.assertAlmostEqual(float(b["objective"]), float(a["objective"]))
+                self.assertAlmostEqual(float(b["bound"]), float(a["bound"]))
+            elif name == "heap-original" and instance == "tr12-30":
+                self.assertEqual((a["objective"], b["objective"]), ("172791", "175319"))
+                self.assertEqual((a["bound"], b["bound"]), ("123558", "123558"))
+            elif name in controls:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (name, instance, key))
+            else:
+                self.assertEqual(b["status"], "Optimal", case["name"])
+                self.assertAlmostEqual(float(b["objective"]), float(b["bound"]))
+                self.assertLessEqual(float(b["violation"]), 1e-8, instance)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+
     def saved_pairs(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite
