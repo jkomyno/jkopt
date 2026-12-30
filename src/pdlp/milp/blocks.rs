@@ -4,6 +4,8 @@
 use super::Problem;
 use crate::Csr;
 
+mod suffix;
+
 #[derive(Default)]
 pub(super) struct Block {
     pub cols: Vec<usize>,
@@ -418,6 +420,9 @@ pub(super) fn solve(
         .iter()
         .map(|b| model.plans(b, &mut x, &stop))
         .collect::<Option<Vec<_>>>()?;
+    if stop() {
+        return None;
+    }
     let (shape, lower) = dimensions(&model, &mut plans)?;
 
     // With only upper limits, a cheaper plan using no more of any
@@ -453,10 +458,21 @@ pub(super) fn solve(
     // can cost more than solving a small root relaxation directly.
     let budget = (16384 * p.num_vars()).min(12_000_000);
 
-    if size > STATES
+    if stop()
+        || size > STATES
         || size * plans.len() > 1_000_000
         || plans.iter().map(Vec::len).sum::<usize>() > budget / size
     {
+        return None;
+    }
+
+    if let Some((best, picks)) = suffix::best(&plans, shape, lower, &stop) {
+        for ((block, list), slot) in model.blocks.iter().zip(&plans).zip(picks) {
+            block.decode(p, &model.widths, list[usize::from(slot)].code, &mut x);
+        }
+        return checked(&model, x, ids, best);
+    }
+    if stop() {
         return None;
     }
 
@@ -541,6 +557,11 @@ pub(super) fn solve(
         state = prev;
     }
 
+    checked(&model, x, ids, best)
+}
+
+fn checked(model: &Model<'_>, x: Vec<f64>, ids: &[usize], best: i64) -> Option<super::Incumbent> {
+    let p = model.p;
     let point = super::candidate(p, x, ids, 0.)?;
     (point.objective == p.offset() + p.sense().sign() * best as f64 / model.scale).then_some(point)
 }
