@@ -205,7 +205,7 @@ impl<'a> Model<'a> {
 
         for count in required..=choices {
             let shared = &rows[..count];
-            let blocks = split(p, &columns, shared, n, stop)?;
+            let mut blocks = split(p, &columns, shared, n, stop)?;
 
             if blocks.len() < 2 || blocks.iter().all(|b| b.rows.is_empty()) {
                 continue;
@@ -240,6 +240,13 @@ impl<'a> Model<'a> {
                 }
             }
 
+            // The first columns vary fastest in the local code. Put
+            // decisions that consume no shared resources first, so
+            // all completions of one shared assignment are adjacent.
+            for b in &mut blocks {
+                b.cols.sort_unstable_by_key(|&j| weights[j] != [0; LINKS]);
+            }
+
             return Some(Self {
                 p,
                 widths,
@@ -256,45 +263,58 @@ impl<'a> Model<'a> {
     // Local plans depend only on their own columns. Equal resource
     // vectors are interchangeable in every completion of the master.
     fn plans(&self, b: &Block, x: &mut [f64], stop: &impl Fn() -> bool) -> Option<Vec<Plan>> {
-        let mut plans = Vec::new();
         let p = self.p;
         let rows = p.row_bounds();
+        let size = b.assignments(&self.widths)?;
+        let local = b.cols.partition_point(|&j| self.weights[j] == [0; LINKS]);
+        let stride = b.cols[..local]
+            .iter()
+            .map(|&j| self.widths[j])
+            .product::<usize>();
+        let mut plans = Vec::with_capacity((size / stride).min(16));
 
-        for code in 0..b.assignments(&self.widths)? {
-            if code % 128 == 0 && stop() {
-                return None;
-            }
-            b.decode(p, &self.widths, code, x);
+        for base in (0..size).step_by(stride) {
+            let mut best = None;
+            for code in base..base + stride {
+                if code % 128 == 0 && stop() {
+                    return None;
+                }
+                b.decode(p, &self.widths, code, x);
 
-            if !b.rows.iter().all(|&i| {
-                let (js, vs) = p.constraints().row(i);
-                let value = js
+                if !b.rows.iter().all(|&i| {
+                    let (js, vs) = p.constraints().row(i);
+                    let value = js
+                        .iter()
+                        .zip(vs)
+                        .map(|(&j, &a)| a * x[j as usize])
+                        .sum::<f64>();
+                    rows.lower()[i] <= value && value <= rows.upper()[i]
+                }) {
+                    continue;
+                }
+
+                let cost = b
+                    .cols
                     .iter()
-                    .zip(vs)
-                    .map(|(&j, &a)| a * x[j as usize])
-                    .sum::<f64>();
-                rows.lower()[i] <= value && value <= rows.upper()[i]
-            }) {
-                continue;
-            }
-
-            let mut usage = [0; LINKS];
-            let mut cost = 0;
-
-            for &j in &b.cols {
-                let v = x[j] as i64;
-                cost += v * self.costs[j];
-
-                for (t, a) in usage.iter_mut().zip(self.weights[j]) {
-                    *t += v * a;
+                    .map(|&j| x[j] as i64 * self.costs[j])
+                    .sum::<i64>()
+                    * p.sense().sign() as i64;
+                if best.is_none_or(|(v, _)| cost < v) {
+                    best = Some((cost, code));
                 }
             }
 
-            plans.push(Plan {
-                usage,
-                cost: cost * p.sense().sign() as i64,
-                code,
-            });
+            let Some((cost, code)) = best else {
+                continue;
+            };
+            let mut usage = [0; LINKS];
+            for &j in &b.cols[local..] {
+                for (t, a) in usage.iter_mut().zip(self.weights[j]) {
+                    *t += x[j] as i64 * a;
+                }
+            }
+
+            plans.push(Plan { usage, cost, code });
         }
 
         plans.sort_unstable_by_key(|p| (p.usage, p.cost, p.code));
