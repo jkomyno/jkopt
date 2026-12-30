@@ -56,7 +56,7 @@ impl Line {
 
 struct Terms {
     price: Line,
-    losses: Vec<([Line; 2], f64)>,
+    losses: usize,
 }
 
 struct Region {
@@ -64,6 +64,7 @@ struct Region {
     threshold: f64,
     terms: Vec<Terms>,
     lines: Vec<Line>,
+    weights: Vec<f64>,
 }
 
 impl Region {
@@ -81,23 +82,26 @@ impl Region {
             )
         };
 
-        let mut lines = vec![Line::default()];
-        let mut terms = Vec::new();
+        // Consecutive pairs of lines also price each switch. The
+        // initial zero line is the threshold boundary.
+        let n = model.loss_count();
+        let mut lines = Vec::with_capacity(2 * n + 1);
+        lines.push(Line::default());
+        let mut weights = Vec::with_capacity(n);
+        let mut terms = Vec::with_capacity(model.switches.len());
 
         for s in &model.switches {
-            let mut losses = Vec::new();
-
             for r in &s.losses {
                 let both = [
                     Line::lower(axis, h, r.offset, 0., r.shared, [0.; 2]),
                     Line::lower(axis, h, r.offset, r.jump, r.shared, r.active),
                 ];
                 lines.extend(both);
-                losses.push((both, c[r.slack]));
+                weights.push(c[r.slack]);
             }
             terms.push(Terms {
                 price: linear(s.product, c[s.bit]),
-                losses,
+                losses: s.losses.len(),
             });
         }
         Self {
@@ -105,6 +109,7 @@ impl Region {
             threshold: c[model.threshold],
             terms,
             lines,
+            weights,
         }
     }
 
@@ -130,10 +135,11 @@ impl Region {
         costs.clear();
         let mut free = 0.;
 
+        let mut pairs = self.lines[1..].as_chunks::<2>().0.iter().zip(&self.weights);
         for t in &self.terms {
             let mut price = [0., t.price.minimum(d)];
 
-            for &(pair, weight) in &t.losses {
+            for (&pair, &weight) in pairs.by_ref().take(t.losses) {
                 for (value, l) in price.iter_mut().zip(pair) {
                     let excess = (l.minimum(d) - high).next_down().max(0.);
                     *value = weight.mul_add(excess, *value).next_down();
