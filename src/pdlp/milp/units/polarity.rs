@@ -10,6 +10,7 @@ use super::{Bounds, Problem, flip};
 enum Signal {
     #[default]
     Unknown,
+    Monotone,
     Price,
     Clause,
     Implication,
@@ -151,9 +152,22 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         let mut max = 0.;
         let mut count = 0;
         let mut uniform = true;
+        let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
 
         for (&j, &v) in cols.iter().zip(a) {
-            if votes[j as usize].binary {
+            let vote = &mut votes[j as usize];
+            if vote.binary {
+                // A zero-price bit that always relaxes the same side
+                // can start at its favorable endpoint. A second side
+                // or an opposite occurrence cancels this weak signal.
+                if vote.level <= Signal::Monotone && c[j as usize] == 0. {
+                    if hi.is_finite() {
+                        vote.record(Signal::Monotone, v < 0.);
+                    }
+                    if lo.is_finite() {
+                        vote.record(Signal::Monotone, v > 0.);
+                    }
+                }
                 count += 1;
                 let start = v * vars.lower()[j as usize];
                 min += start + v.min(0.);
@@ -165,7 +179,6 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             continue;
         }
 
-        let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
         let eq = lo == hi;
 
         if !eq && lo.is_finite() && hi.is_finite() {
@@ -391,6 +404,58 @@ pub(super) fn restore<'a>(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn zero_price_switch_needs_full_agreement_to_prefer_one_endpoint() {
+        // Both inequalities can be relaxed by x0 = 1. The two sides
+        // disagree on x1 and changing x2 has a nonzero cost.
+        let p = Problem::minimize(
+            vec![0., 0., 1., 0., 0.],
+            Csr::from_triplets(
+                3,
+                5,
+                [
+                    (0, 0, -1.),
+                    (0, 1, -1.),
+                    (0, 2, -1.),
+                    (0, 3, -1.),
+                    (0, 4, 1.),
+                    (1, 0, 1.),
+                    (1, 1, -1.),
+                    (1, 2, 1.),
+                    (1, 3, 1.),
+                    (1, 4, 1.),
+                    (2, 3, 1.),
+                    (2, 4, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, 1., 1.],
+                vec![-2., f64::INFINITY, 1.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+        )
+        .unwrap();
+        let change = restore(&p, &[0, 1, 2, 3, 4], &|| false).unwrap();
+        let mut point = [0.; 5];
+        change.expand(&mut point);
+        assert_eq!(point, [1., 0., 0., 0., 0.]);
+        assert_eq!(change.problem.objective(), p.objective());
+        let holds = |q: &Problem, i, x: &[f64]| {
+            let b = q.row_bounds();
+            (b.lower()[i]..=b.upper()[i]).contains(&q.constraints().row_dot(i, x))
+        };
+        for mask in 0..32_u32 {
+            let y: [f64; 5] = std::array::from_fn(|j| f64::from((mask >> j) & 1));
+            let mut x = y;
+            change.expand(&mut x);
+            for i in 0..p.num_rows() {
+                assert_eq!(holds(&p, i, &x), holds(&change.problem, i, &y));
+            }
+        }
+    }
 
     #[test]
     fn free_price_signs_need_no_shift_or_binary_decision() {
