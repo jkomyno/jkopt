@@ -11,7 +11,7 @@ from itertools import product
 from random import Random
 from typing import NamedTuple
 
-SUITES = ("single", "double", "triple")
+SUITES = ("single", "double", "triple", "spread")
 
 
 class Site(NamedTuple):
@@ -27,16 +27,20 @@ class Case(NamedTuple):
 
 
 def generate(seed, suite):
-    resources = 1 + SUITES.index(suite)
-    rng = Random(seed + 5003 * resources)
+    family = 1 + SUITES.index(suite)
+    resources = min(family, 3)
+    rng = Random(seed + 5003 * family)
+    # Large, independent coefficients can expand the joint capacity
+    # table even though the number of local decisions stays small.
+    budget, weight = ((43, 78), 9) if suite == "spread" else ((10, 21), 3)
     count = rng.randint(4, 6)
     return Case(
-        tuple(rng.randint(10, 21) for _ in range(resources)),
+        tuple(rng.randint(*budget) for _ in range(resources)),
         tuple(
             Site(
                 rng.randint(8, 13),
                 rng.randint(4, 14),
-                tuple(rng.randint(1, 3) for _ in range(resources)),
+                tuple(rng.randint(1, weight) for _ in range(resources)),
                 tuple(
                     (rng.randint(1, 5), rng.randint(1, 22))
                     for _ in range(count + rng.randint(0, 1))
