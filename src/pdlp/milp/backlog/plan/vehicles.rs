@@ -4,7 +4,10 @@
 //! against the unused space and inventory left by all other groups.
 //! This is an incumbent heuristic and contributes no bound.
 
+mod combinations;
 mod read;
+
+pub(super) use combinations::combinations;
 
 use super::super::super::{Incumbent, candidate};
 use super::read::{NONE, Orders};

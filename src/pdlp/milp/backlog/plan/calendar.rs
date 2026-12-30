@@ -89,6 +89,115 @@ pub(super) fn dimensions(
     Some(width)
 }
 
+pub(super) struct Offers<'a> {
+    axes: &'a [Axis],
+    width: usize,
+    work: usize,
+    fleet: Vec<Dispatch>,
+}
+
+impl Offers<'_> {
+    pub(super) fn add(&mut self, mut d: Dispatch) -> Option<()> {
+        let active = d.modes[0] | d.modes[1];
+        let demand = members(active)
+            .map(|k| self.axes[k].size - 1)
+            .sum::<usize>();
+        d.capacity = d.capacity.min(demand);
+        self.work += self.width * (d.capacity + 1) * active.count_ones() as usize;
+
+        if self.work > 4_000_000 || (self.fleet.len() + 1) * self.width > 512_000 {
+            return None;
+        }
+
+        self.fleet.push(d);
+        Some(())
+    }
+}
+
+fn individual(p: &Problem, o: &Orders, cell: &[usize], offers: &mut Offers<'_>) -> Option<()> {
+    let n = offers.axes.len();
+
+    let mut covered = vec![false; p.num_vars()];
+
+    for i in 0..p.num_rows() {
+        let Some((gate, mut flows)) = gated_columns(p, &o.integer, i) else {
+            continue;
+        };
+        let Some(first) = flows.find(|&j| cell[j] != NONE && o.link[j].gate == gate) else {
+            continue;
+        };
+
+        if std::mem::replace(&mut covered[gate], true) {
+            return None;
+        }
+
+        let (cols, a) = p.constraints().row(i);
+        let mut d = Dispatch {
+            gate: gate as u16,
+            choice: o.link[gate].choice,
+            fee: small(p.sense().sign() * p.objective()[gate])?,
+            day: cell[first] / n,
+            deliveries: [u16::MAX; STREAMS],
+            rates: [0; STREAMS],
+            modes: [0; 2],
+            capacity: 0,
+        };
+
+        let mode = o.link[first].mode;
+        let mut split = mode != 0;
+
+        for (&j, &v) in cols.iter().zip(a) {
+            let j = j as usize;
+
+            if j == gate {
+                d.capacity = small(v.abs())? as usize;
+                continue;
+            }
+            if cell[j] == NONE || o.link[j].gate != gate || v.abs() != 1. || cell[j] / n != d.day {
+                return None;
+            }
+            let k = cell[j] % n;
+
+            if d.deliveries[k] != u16::MAX {
+                return None;
+            }
+
+            covered[j] = true;
+            d.deliveries[k] = j as u16;
+            d.rates[k] = small(p.sense().sign() * p.objective()[j])? as u32;
+            let other = o.link[j].mode;
+            split &= mode.abs() == other.abs();
+            d.modes[usize::from(mode != other)] |= 1 << k;
+        }
+        if !split {
+            d.modes = [d.modes[0] | d.modes[1], 0];
+        }
+        offers.add(d)?;
+    }
+
+    let flow = |j: usize| cell[j] != NONE && o.link[j].gate != NONE;
+
+    if (0..p.num_vars()).any(|j| flow(j) && !covered[j]) {
+        return None;
+    }
+
+    let fleet = &mut offers.fleet;
+    let member = |d: &Dispatch| o.link[d.gate as usize].member;
+    fleet.sort_unstable_by_key(|d| (d.day, d.choice, member(d)));
+
+    for offers in fleet.chunk_by_mut(Dispatch::alternatives) {
+        // Several payments activated by the same member are not
+        // mutually exclusive. Relax the whole choice in that case.
+        if offers.windows(2).any(|w| member(&w[0]) == member(&w[1])) {
+            for d in offers {
+                d.choice = 0;
+            }
+        }
+    }
+
+    Some(())
+}
+
 impl Schedule {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
@@ -100,97 +209,20 @@ impl Schedule {
         let mut axes = Vec::with_capacity(n);
         let width = dimensions(n, &balances, |a| axes.push(a))?;
 
-        let mut fleet = Vec::new();
-
-        let mut covered = vec![false; p.num_vars()];
-        let mut work = 0;
-
-        for i in 0..p.num_rows() {
-            let Some((gate, mut flows)) = gated_columns(p, &o.integer, i) else {
-                continue;
-            };
-            let Some(first) = flows.find(|&j| cell[j] != NONE && o.link[j].gate == gate) else {
-                continue;
-            };
-
-            if std::mem::replace(&mut covered[gate], true) {
-                return None;
-            }
-
-            let (cols, a) = p.constraints().row(i);
-            let mut d = Dispatch {
-                gate: gate as u16,
-                choice: o.link[gate].choice,
-                fee: small(p.sense().sign() * p.objective()[gate])?,
-                day: cell[first] / n,
-                deliveries: [u16::MAX; STREAMS],
-                rates: [0; STREAMS],
-                modes: [0; 2],
-                capacity: 0,
-            };
-
-            let mode = o.link[first].mode;
-            let mut split = mode != 0;
-
-            for (&j, &v) in cols.iter().zip(a) {
-                let j = j as usize;
-
-                if j == gate {
-                    d.capacity = small(v.abs())? as usize;
-                    continue;
-                }
-                if cell[j] == NONE
-                    || o.link[j].gate != gate
-                    || v.abs() != 1.
-                    || cell[j] / n != d.day
-                {
-                    return None;
-                }
-                let k = cell[j] % n;
-
-                if d.deliveries[k] != u16::MAX {
-                    return None;
-                }
-
-                covered[j] = true;
-                d.deliveries[k] = j as u16;
-                d.rates[k] = small(p.sense().sign() * p.objective()[j])? as u32;
-                let other = o.link[j].mode;
-                split &= mode.abs() == other.abs();
-                d.modes[usize::from(mode != other)] |= 1 << k;
-            }
-            if !split {
-                d.modes = [d.modes[0] | d.modes[1], 0];
-            }
-            let active = d.modes[0] | d.modes[1];
-            let demand = members(active).map(|k| axes[k].size - 1).sum::<usize>();
-            d.capacity = d.capacity.min(demand);
-            work += width * (d.capacity + 1) * active.count_ones() as usize;
-
-            if work > 4_000_000 || (fleet.len() + 1) * width > 512_000 {
-                return None;
-            }
-            fleet.push(d);
+        let mut offers = Offers {
+            axes: &axes,
+            width,
+            work: 0,
+            fleet: Vec::new(),
+        };
+        if individual(p, o, &cell, &mut offers).is_none() {
+            offers.fleet.clear();
+            offers.work = 0;
+            super::vehicles::combinations(p, o, n, &cell, &mut offers)?;
+            offers.fleet.sort_unstable_by_key(|d| (d.day, d.choice));
         }
-
+        let fleet = offers.fleet;
         let flow = |j: usize| cell[j] != NONE && o.link[j].gate != NONE;
-
-        if (0..p.num_vars()).any(|j| flow(j) && !covered[j]) {
-            return None;
-        }
-
-        let member = |d: &Dispatch| o.link[d.gate as usize].member;
-        fleet.sort_unstable_by_key(|d| (d.day, d.choice, member(d)));
-
-        for offers in fleet.chunk_by_mut(Dispatch::alternatives) {
-            // Several payments activated by the same member are not
-            // mutually exclusive. Relax the whole choice in that case.
-            if offers.windows(2).any(|w| member(&w[0]) == member(&w[1])) {
-                for d in offers {
-                    d.choice = 0;
-                }
-            }
-        }
 
         let pools = supplies(p, o, &cell, n, &balances, flow)?;
         // Otherwise fixing a dispatch mode would still leave a

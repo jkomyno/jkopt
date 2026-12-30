@@ -8,16 +8,20 @@ use super::{
 use std::cmp::Reverse;
 
 #[derive(Default, Clone, Copy)]
-struct Space {
-    vehicle: u16,
+pub(super) struct Space {
+    pub(super) vehicle: u16,
     width: u16,
-    weight: u32,
+    pub(super) weight: u32,
 }
 
 // An unpriced activation may already be fixed open by presolve.
 // Prefer the row covering the most shipments. Assign each load to
 // one row only, even when capacities are duplicated or overlap.
-fn carriers(p: &Problem, o: &Orders, cell: &[usize]) -> Option<(Vec<Space>, Vec<Vehicle>)> {
+pub(super) fn carriers(
+    p: &Problem,
+    o: &Orders,
+    cell: &[usize],
+) -> Option<(Vec<Space>, Vec<Vehicle>)> {
     let mut space = vec![Space::default(); p.num_vars()];
     let mut vehicles = Vec::new();
     let rows = p.row_bounds();

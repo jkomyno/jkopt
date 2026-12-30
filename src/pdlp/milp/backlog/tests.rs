@@ -587,6 +587,15 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
     if blocked {
         add(0, false, visits);
     }
+    if fixed {
+        // Vehicle discovery may visit later dates first. The dynamic
+        // program and its predecessor table still use calendar order.
+        low.reverse();
+        high.reverse();
+        for (i, _, _) in &mut rows {
+            *i = low.len() - 1 - *i;
+        }
+    }
     let build = if seed.is_multiple_of(2) {
         Problem::minimize
     } else {
@@ -624,6 +633,26 @@ fn shared_capacity_survives_removal_of_the_unpriced_switch() {
             assert!(evaluate(&p, &ids, || true).1.is_none());
             let (q, ids, _) = vehicles(5, seed, fixed, true);
             assert!(evaluate(&q, &ids, || false).1.is_none());
+        }
+    }
+}
+
+#[test]
+fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
+    for seed in 0..24 {
+        let mut previous = None;
+        for fixed in [false, true] {
+            let (p, ids, empty) = vehicles(2, seed, fixed, false);
+            let plan = solve(&p, &ids, || false).unwrap();
+            assert_eq!(plan.violation, 0.);
+            let cost = p.sense().sign() * plan.objective;
+            assert!(cost < empty);
+            if let Some(other) = previous {
+                assert_eq!(cost, other);
+            }
+            previous = Some(cost);
+            let (q, ids, _) = vehicles(2, seed, fixed, true);
+            assert!(solve(&q, &ids, || false).is_none());
         }
     }
 }
