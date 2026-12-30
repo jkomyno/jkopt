@@ -56,12 +56,24 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 
     // Every binary belongs to exactly one item. A zero-value assignment
     // can appear in the item row alone.
-    let mut item = vec![None; n];
-    let mut defaults = Vec::new();
-    let mut copies = Vec::new();
-    let mut recipients = Vec::new();
-    let mut exponent = 0;
     let bounds = p.row_bounds();
+    let mut count = 0;
+    for (&lo, &hi) in bounds.lower().iter().zip(bounds.upper()) {
+        if lo == hi {
+            count += 1;
+        } else if !matches!((lo, hi), (0., f64::INFINITY) | (f64::NEG_INFINITY, 0.)) {
+            return None;
+        }
+    }
+    if count == 0 || count == p.num_rows() {
+        return None;
+    }
+    let mut item = vec![None; n];
+    let mut defaults = Vec::with_capacity(count);
+    let mut copies = Vec::new();
+    let mut recipients = Vec::with_capacity(p.num_rows() - count);
+    let mut choice_count = 0;
+    let mut exponent = 0;
 
     for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
@@ -94,9 +106,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             // and the unit of the entire recipient inequality.
             let k = cols.iter().position(|&j| j as usize == level)?;
             let scale = -values[k];
-            if !(scale > 0. && lo == 0. && hi == f64::INFINITY
-                || scale < 0. && hi == 0. && lo == f64::NEG_INFINITY)
-            {
+            if (scale > 0.) != (lo == 0.) {
                 return None;
             }
             // Quotients must be exact. The powers of two in any
@@ -107,11 +117,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             }
             let smallest = values.iter().map(|&a| parts(a).1).min()?;
             exponent = exponent.min(smallest - parts(scale).1);
+            choice_count += cols.len() - 1;
             recipients.push((i, scale));
         }
     }
 
-    if recipients.is_empty() || defaults.is_empty() {
+    if choice_count > ids.len() {
         return None;
     }
 
@@ -119,11 +130,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     if !unit.is_normal() {
         return None;
     }
-    let mut preferences = Vec::new();
-
-    for (row, scale) in recipients {
+    // Every utility row has one level entry and one entry per
+    // valued option. Store each sorted list in the same allocation.
+    let mut choices = Vec::with_capacity(choice_count);
+    for &(row, scale) in &recipients {
         let (cols, values) = p.constraints().row(row);
-        let mut choices = Vec::new();
+        let start = choices.len();
 
         for (&j, &a) in cols.iter().zip(values) {
             let column = j as usize;
@@ -144,8 +156,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         }
         // An empty preference list imposes a zero ceiling on the
         // common utility. Allocation then uses the item defaults.
-        choices.sort_unstable_by_key(|x| (std::cmp::Reverse(x.value), x.item));
-        preferences.push(choices);
+        choices[start..].sort_unstable_by_key(|x| (std::cmp::Reverse(x.value), x.item));
+    }
+    let mut tail = choices.as_slice();
+    let mut preferences = Vec::with_capacity(recipients.len());
+    for (row, _) in recipients {
+        let (list, rest) = tail.split_at(p.constraints().row(row).0.len() - 1);
+        preferences.push(list);
+        tail = rest;
     }
 
     for (spare, active) in &mut copies {
@@ -156,7 +174,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             std::mem::swap(spare, active);
         }
     }
+    drop(item);
     let (value, columns) = allocate(&preferences, defaults, expired)?;
+    drop(choices);
 
     let mut x = vec![0.; n];
     x[level] = value as f64 * unit;
@@ -172,11 +192,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 }
 
 fn allocate(
-    preferences: &[Vec<Choice>],
+    preferences: &[&[Choice]],
     mut columns: Vec<usize>,
     expired: impl Fn() -> bool,
 ) -> Option<(u64, Vec<usize>)> {
     let mut lower = 0;
+    let mut slot_count = 0;
     let mut upper = preferences
         .iter()
         .map(|options| options.iter().map(|x| x.value()).sum::<u64>())
@@ -187,7 +208,7 @@ fn allocate(
         let target = lower + (upper - lower) / 2;
         let mut required = 0;
 
-        for options in preferences {
+        for &options in preferences {
             let mut value = 0;
 
             for choice in options {
@@ -203,15 +224,19 @@ fn allocate(
             upper = target;
         } else {
             lower = target;
+            slot_count = required;
         }
     }
 
     // Each slot accepts an item at least as valuable as its prefix
     // entry. Only the last slot needs the remaining value. A failed
     // matching says nothing about feasibility of other bundles.
-    let mut slots = Vec::new();
+    if lower == 0 {
+        return Some((0, columns));
+    }
+    let mut slots = Vec::with_capacity(slot_count);
 
-    for options in preferences {
+    for &options in preferences {
         let mut remaining = lower;
 
         for choice in options {
@@ -251,7 +276,7 @@ fn allocate(
 // items, with at most 16 * 3^10 transitions. Each prefix maximizes the
 // minimum value over its recipients. Unused items keep a legal default.
 fn partition(
-    preferences: &[Vec<Choice>],
+    preferences: &[&[Choice]],
     mut columns: Vec<usize>,
     expired: impl Fn() -> bool,
 ) -> Option<(u64, Vec<usize>)> {
@@ -262,7 +287,7 @@ fn partition(
     let mut best = vec![u64::MAX; size];
     let mut history = Vec::new();
 
-    for options in preferences {
+    for &options in preferences {
         if expired() {
             return None;
         }
@@ -299,7 +324,7 @@ fn partition(
 
     let mut mask = size - 1;
 
-    for (options, chosen) in preferences.iter().zip(history).rev() {
+    for (&options, chosen) in preferences.iter().zip(history).rev() {
         let mut bundle = chosen[mask];
         mask ^= bundle;
 
@@ -508,6 +533,7 @@ mod tests {
                 options.sort_unstable_by_key(|x| std::cmp::Reverse(x.value));
                 preferences.push(options);
             }
+            let preferences = preferences.iter().map(Vec::as_slice).collect::<Vec<_>>();
             let mut columns = (0..n).collect::<Vec<_>>();
             let mut best = 0;
             for mut assignment in 0..people.pow(n as u32) {

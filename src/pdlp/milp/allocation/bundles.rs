@@ -35,10 +35,10 @@ struct Search<const K: usize> {
 }
 
 impl<const K: usize> Search<K> {
-    fn prepare(&mut self, preferences: &[Vec<Choice>]) {
+    fn prepare(&mut self, preferences: &[&[Choice]]) {
         let n = self.people;
         let items = &mut self.items[..self.count];
-        for (r, choices) in preferences.iter().enumerate() {
+        for (r, &choices) in preferences.iter().enumerate() {
             for c in choices {
                 let v = &mut items[c.item()].value[r];
                 *v = (*v).max(c.value());
@@ -206,7 +206,7 @@ impl<const K: usize> Search<K> {
 }
 
 fn assign<const K: usize>(
-    preferences: &[Vec<Choice>],
+    preferences: &[&[Choice]],
     columns: &mut [usize],
     upper: u64,
     stop: &impl Fn() -> bool,
@@ -238,7 +238,7 @@ fn assign<const K: usize>(
     }
     // Preferences are in nonincreasing order. Multiple columns for
     // the same recipient and item therefore use the best one.
-    for (r, choices) in preferences.iter().enumerate() {
+    for (r, &choices) in preferences.iter().enumerate() {
         for c in choices {
             if usize::from(s.owner[c.item()]) == r {
                 columns[c.item()] = c.column();
@@ -250,7 +250,7 @@ fn assign<const K: usize>(
 }
 
 pub(super) fn solve(
-    preferences: &[Vec<Choice>],
+    preferences: &[&[Choice]],
     columns: &mut [usize],
     upper: u64,
     stop: &impl Fn() -> bool,
