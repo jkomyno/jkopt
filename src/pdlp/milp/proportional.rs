@@ -127,13 +127,16 @@ const INF: usize = usize::MAX / 4;
 
 // Ignoring overlap, minimize the remaining loss for each exact number
 // of jobs. A finite answer is a lower bound, even with repeated jobs.
-fn rows<'a>(
+// Rank totals with the min-cost convolution alone. The bound is
+// independent of bin order. Build the sorted mask groups and suffix
+// bounds in the same workspace only for a total we actually visit.
+fn rows<'a, const PLAN: bool>(
     model: &Model,
     patterns: &'a [Patterns],
     target: usize,
     limit: usize,
-) -> Option<Vec<Row<'a>>> {
-    let mut rows = Vec::new();
+    rows: &mut [Row<'a>],
+) -> Option<usize> {
     let mut lower = 0;
 
     for (index, (bin, p)) in model.bins.iter().zip(patterns).enumerate() {
@@ -141,13 +144,11 @@ fn rows<'a>(
         let radius = (limit - 1) / 2;
         let lo = center.saturating_sub(radius).div_ceil(model.denominator);
         let hi = ((center + radius) / model.denominator).min(p.masks.len() - 1);
-        let mut row = Row {
-            index,
-            groups: Vec::new(),
-            total: 0,
-            suffix: [INF; JOBS + 1],
-        };
-
+        let row = &mut rows[index];
+        row.index = index;
+        row.groups.clear();
+        row.total = 0;
+        row.suffix.fill(INF);
         let mut cheap = INF;
 
         for q in lo..=hi {
@@ -161,8 +162,10 @@ fn rows<'a>(
             for count in bits(p.counts[q]) {
                 row.suffix[count] = row.suffix[count].min(price);
             }
-            row.groups.push((delta, p.masks[q].as_slice()));
-            row.total += p.masks[q].len();
+            if PLAN {
+                row.groups.push((delta, p.masks[q].as_slice()));
+                row.total += p.masks[q].len();
+            }
         }
         lower += cheap;
 
@@ -170,11 +173,14 @@ fn rows<'a>(
             return None;
         }
 
-        row.groups.sort_unstable_by_key(|g| g.0.unsigned_abs());
-        rows.push(row);
+        if PLAN {
+            row.groups.sort_unstable_by_key(|g| g.0.unsigned_abs());
+        }
     }
 
-    rows.sort_unstable_by_key(|g| g.total);
+    if PLAN {
+        rows.sort_unstable_by_key(|g| g.total);
+    }
     let mut next = [INF; JOBS + 1];
     next[0] = 0;
 
@@ -192,7 +198,7 @@ fn rows<'a>(
         }
         next = row.suffix;
     }
-    (next[model.jobs] < limit).then_some(rows)
+    (next[model.jobs] < limit).then_some(next[model.jobs])
 }
 
 struct Search<'a, F> {
@@ -352,7 +358,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         let (lo, hi) = self.model.range();
         let d = self.model.denominator;
         let mut left = MAX_PATTERNS;
-        let mut patterns = Vec::new();
+        let mut patterns = Vec::with_capacity(self.model.bins.len());
 
         for bin in &self.model.bins {
             let Some(p) = Patterns::new(bin, (bin.part * hi) / d + 8, &mut left, stop) else {
@@ -364,29 +370,49 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         let mut lower = 0;
         let mut limit = (self.model.bins.len() * d / 3).max(d) + 1;
 
+        let mut queue = Vec::new();
+        let mut plan: Vec<_> = (0..patterns.len())
+            .map(|index| Row {
+                index,
+                groups: Vec::new(),
+                total: 0,
+                suffix: [INF; JOBS + 1],
+            })
+            .collect();
+
         while limit <= 16 * d + 1 {
             self.gap = limit;
-            let mut queue = Vec::new();
 
             for target in lo..=hi {
                 if target.is_multiple_of(64) && stop() {
                     return lower;
                 }
-                if let Some(plan) = rows(self.model, &patterns, target, limit) {
-                    queue.push((plan[0].suffix[self.model.jobs], target, plan));
+                if let Some(bound) = rows::<false>(self.model, &patterns, target, limit, &mut plan)
+                {
+                    queue.push((bound, target));
                 }
             }
 
-            queue.sort_unstable_by_key(|item| item.0);
+            queue.sort_unstable();
 
-            for (bound, target, plan) in queue {
+            for (bound, target) in queue.drain(..) {
                 if bound >= self.gap {
                     break;
                 }
                 self.target = target;
                 lower = lower.max(bound);
 
-                if stop() || !self.visit(&plan, (1 << self.model.jobs) - 1, 0, 0, stop) {
+                if stop() {
+                    return lower;
+                }
+                // A tighter incumbent can remove an entire total.
+                let Some(tighter) =
+                    rows::<true>(self.model, &patterns, target, self.gap, &mut plan)
+                else {
+                    continue;
+                };
+                debug_assert!(tighter >= bound);
+                if !self.visit(&plan, (1 << self.model.jobs) - 1, 0, 0, stop) {
                     return lower;
                 }
             }

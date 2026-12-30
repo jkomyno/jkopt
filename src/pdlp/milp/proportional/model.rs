@@ -5,13 +5,13 @@ use crate::Sense;
 // All terms except one in a placement column have the form s_i w,
 // where the desired load shares sum to 1. Its own term is (s_j - 1)w.
 // Two different destinations and one common share fix the scale.
-fn shares(columns: &[Vec<f64>], owners: &[Option<usize>]) -> Option<(usize, Vec<usize>)> {
+fn shares(columns: &[f64], m: usize, owners: &[Option<usize>]) -> Option<(usize, Vec<usize>)> {
     let a = owners.iter().position(Option::is_some)?;
     let b = owners.iter().position(|o| o.is_some() && *o != owners[a])?;
     let i = owners[a]?;
     let j = owners[b]?;
-    let v = &columns[a];
-    let u = &columns[b];
+    let v = &columns[a * m..][..m];
+    let u = &columns[b * m..][..m];
     let shared = (0..v.len()).find(|&r| r != i && r != j && u[r] > 0.)?;
     let weight = v[shared] / u[shared] * u[i] - v[i];
 
@@ -136,12 +136,12 @@ impl Model {
         if losses.len() != m || !(2..=20).contains(&jobs) || jobs * m != ids.len() {
             return None;
         }
-        let mut columns = vec![vec![0.; m]; n];
+        let mut columns = vec![0.; n * m];
         for (i, &(r, _, unit)) in losses.iter().enumerate() {
             let (cols, vs) = p.constraints().row(r);
             for (&j, &a) in cols.iter().zip(vs) {
                 if bits[j as usize] {
-                    columns[j as usize][i] = quotient(a, unit)?;
+                    columns[j as usize * m + i] = quotient(a, unit)?;
                 }
             }
         }
@@ -151,9 +151,8 @@ impl Model {
         // other shares, hence larger than any of them for m >= 3.
         // Use one placement to orient whole rows. Only the pricing
         // model changes signs. Reconstruction uses the original rows.
-        let first = ids
-            .iter()
-            .map(|&j| &columns[j])
+        let first = columns
+            .chunks_exact(m)
             .find(|c| c.iter().all(|&a| a != 0.))?;
         let own = (0..m).max_by(|&a, &b| first[a].abs().total_cmp(&first[b].abs()))?;
         let mut reverse = 0u16;
@@ -165,7 +164,7 @@ impl Model {
 
         let mut owner = vec![None; n];
         for &j in ids {
-            for (i, a) in columns[j].iter_mut().enumerate() {
+            for (i, a) in columns[j * m..][..m].iter_mut().enumerate() {
                 if reverse & (1 << i) != 0 {
                     *a = -*a;
                 }
@@ -174,7 +173,7 @@ impl Model {
                 }
             }
         }
-        let (d, parts) = shares(&columns, &owner)?;
+        let (d, parts) = shares(&columns, m, &owner)?;
         let mut bins: Vec<_> = parts
             .into_iter()
             .zip(losses)
@@ -242,7 +241,7 @@ impl Model {
             .iter()
             .map(|&j| {
                 let i = owner[j].unwrap();
-                -columns[j][i] * d as f64 / (d - bins[i].part) as f64
+                -columns[j * m + i] * d as f64 / (d - bins[i].part) as f64
             })
             .collect();
         let unit = denominator(&weights)?;
@@ -262,7 +261,7 @@ impl Model {
 
             for (g, b) in bins.iter().enumerate() {
                 let want = weight as f64 * (b.part as f64 - if g == i { d as f64 } else { 0. });
-                let delta = columns[j][g].mul_add(scale, -want).abs().next_up();
+                let delta = columns[j * m + g].mul_add(scale, -want).abs().next_up();
                 error = (error + delta).next_up();
             }
         }

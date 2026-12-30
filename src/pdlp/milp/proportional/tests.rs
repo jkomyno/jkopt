@@ -204,6 +204,46 @@ fn rounded_weights_include_the_discrepancy_in_the_bound() {
 }
 
 #[test]
+fn ranking_totals_agrees_with_materialized_plans_after_reordering_bins() {
+    for seed in 0..12 {
+        let (p, ids, _) = fixture(seed, 0.);
+        let model = Model::read(&p, &ids).unwrap();
+        let mut left = super::MAX_PATTERNS;
+        let patterns: Vec<_> = model
+            .bins
+            .iter()
+            .map(|b| super::Patterns::new(b, 64, &mut left, &|| false).unwrap())
+            .collect();
+        let mut plan: Vec<_> = (0..patterns.len())
+            .map(|index| super::Row {
+                index,
+                groups: Vec::new(),
+                total: 0,
+                suffix: [0; super::JOBS + 1],
+            })
+            .collect();
+        let d = model.denominator;
+        for target in 1..=64 {
+            for limit in [1, d, 2 * d + 1, 8 * d + 1] {
+                let ranked = super::rows::<false>(&model, &patterns, target, limit, &mut plan);
+                let actual = super::rows::<true>(&model, &patterns, target, limit, &mut plan);
+                assert_eq!(ranked, actual);
+                if let Some(cost) = actual {
+                    assert_eq!(plan[0].suffix[model.jobs], cost);
+                    assert!(plan.is_sorted_by_key(|r| r.total));
+                    for row in &plan {
+                        assert_eq!(
+                            row.total,
+                            row.groups.iter().map(|g| g.1.len()).sum::<usize>()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_partial_cover_cannot_charge_for_totals_it_has_not_excluded() {
     let (p, ids, expected) = fixture(11, 0.);
     let model = Model::read(&p, &ids).unwrap();
