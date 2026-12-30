@@ -351,7 +351,14 @@ pub(in crate::pdlp::milp) fn solve(
             return lift(&edges, x, total / SCALE);
         }
         first = target + 1;
-        width *= 2;
+        // When each group already has many choices, doubling
+        // the search radius can be much more expensive than
+        // adding one intermediate price level.
+        width += if options.len() > n * n {
+            (width / 4).max(SCALE)
+        } else {
+            width
+        };
     }
     None
 }

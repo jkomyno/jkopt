@@ -93,7 +93,8 @@ pub(super) fn price(
         table.advance(edge, amounts);
     }
     let mut previous = None;
-    for _ in 0..24 {
+    let mut pair = 0;
+    for pass in 1..=24 {
         budget.take(2 * cells)?;
         table.clear();
         for edge in &*edges {
@@ -115,6 +116,15 @@ pub(super) fn price(
         let lower = table.total(amounts)?;
         if previous == Some(lower) {
             break;
+        }
+        if pass % 2 == 0 {
+            // Compare whole forward/backward pairs after the first
+            // two pairs. A small gain suggests trying to match now.
+            // Every attempted allocation is priced again below.
+            if pass >= 6 && lower - pair <= lower.abs() / 1024 {
+                break;
+            }
+            pair = lower;
         }
         previous = Some(lower);
     }
