@@ -244,6 +244,31 @@ fn ranking_totals_agrees_with_materialized_plans_after_reordering_bins() {
 }
 
 #[test]
+fn the_load_range_contains_every_assignment_with_a_nonzero_origin() {
+    let (p, ids, _) = fixture(13, 0.);
+    let mut model = Model::read(&p, &ids).unwrap();
+    let m = model.bins.len();
+    for step in [0, 1, 3, 7, 32] {
+        for (i, b) in model.bins.iter_mut().enumerate() {
+            for (j, w) in b.weight.iter_mut().enumerate() {
+                *w = 1 + j + step * ((i + j) % m);
+            }
+        }
+        let (lo, hi, stride) = model.range();
+        assert_eq!(stride, step.max(1));
+        for mut assignment in 0..m.pow(model.jobs as u32) {
+            let mut weight = 0;
+            for j in 0..model.jobs {
+                weight += model.bins[assignment % m].weight[j];
+                assignment /= m;
+            }
+            assert!((lo..=hi).contains(&weight));
+            assert!((weight - lo).is_multiple_of(stride));
+        }
+    }
+}
+
+#[test]
 fn a_partial_cover_cannot_charge_for_totals_it_has_not_excluded() {
     let (p, ids, expected) = fixture(11, 0.);
     let model = Model::read(&p, &ids).unwrap();

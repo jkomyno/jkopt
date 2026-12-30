@@ -46,17 +46,28 @@ impl Model {
         candidate(p, x, ids, tol)
     }
 
-    fn range(&self) -> (usize, usize) {
+    fn range(&self) -> (usize, usize, usize) {
         let mut lo = 0;
         let mut hi = 0;
+        let mut step = 0;
 
         for j in 0..self.jobs {
             let weights = self.bins.iter().map(|b| b.weight[j]);
-            lo += weights.clone().min().unwrap();
-            hi += weights.max().unwrap();
+            let low = weights.clone().min().unwrap();
+            lo += low;
+            hi += weights.clone().max().unwrap();
+
+            // Each assignment differs from the cheapest load for
+            // this job by a multiple of the common step. Ignoring
+            // capacities here can only add candidate totals.
+            if step != 1 {
+                for w in weights {
+                    step = super::integral::gcd(step, (w - low) as i64);
+                }
+            }
         }
 
-        (lo, hi)
+        (lo, hi, step.max(1) as usize)
     }
 }
 
@@ -405,7 +416,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
     }
 
     fn by_total(&mut self, stop: &impl Fn() -> bool) -> usize {
-        let (lo, hi) = self.model.range();
+        let (lo, hi, step) = self.model.range();
         let d = self.model.denominator;
         let mut left = MAX_PATTERNS;
         let mut patterns = Vec::with_capacity(self.model.bins.len());
@@ -433,8 +444,8 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
         while limit <= 16 * d + 1 {
             self.gap = limit;
 
-            for target in lo..=hi {
-                if target.is_multiple_of(64) && stop() {
+            for (i, target) in (lo..=hi).step_by(step).enumerate() {
+                if i.is_multiple_of(64) && stop() {
                     return lower;
                 }
                 if let Some(bound) = rows::<false>(self.model, &patterns, target, limit, &mut plan)
