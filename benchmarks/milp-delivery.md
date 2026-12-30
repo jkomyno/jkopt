@@ -86,6 +86,10 @@ other timed bounds weakened on `gen-ip002`, `mas74` and `neos17`.
 The timed comparison has one round and the builds completed different
 amounts of search before the deadline.
 
+The [next comparison](milp-fleet.md#larger-deliveries) resolves
+`berkel` in about 38 ms. It also checks the weaker bounds at fixed
+node limits in three orders.
+
 ## Reproduce the comparison
 
 Use the [sample build instructions](milp-sample.md#reproduce-the-comparison)

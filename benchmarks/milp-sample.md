@@ -34,8 +34,10 @@ within known families.
 
 ## Why the scores differ
 
-For `ic97_potential`, the supplied cost is 3941.99993090225. Its
-distance from 3,942 is about 0.0000691. The allowed difference is
+The [MIPLIB page for `ic97_potential`](https://miplib.zib.de/instance_details_ic97_potential.html)
+lists 3941.99993090225 in the header and 3,942 in both exact solution
+entries. The supplied cost is the header value. Its distance from
+3,942 is about 0.0000691. The allowed difference is
 about 0.0000394. The solution satisfies every constraint. Its bound
 correctly fails the supplied-reference test in all nine ordered runs.
 The [separate checker](../scripts/prove_periods.py) reads the archived
@@ -157,8 +159,9 @@ The incumbent on `neos-4954672-berkel` improved from 3,004,124 to
 2,929,313. Its relative gap decreased. The other two gaps increased.
 
 A [later comparison](milp-delivery.md#public-controls) raises the
-first bound on `neos-4954672-berkel` to 2,325,968. The larger
-delivery model still reaches the deadline.
+first bound on `neos-4954672-berkel` to 2,325,968. A subsequent
+[shared-vehicle proof](milp-fleet.md#larger-deliveries) closes
+the remaining gap in all three ordinary runs and five rewrites.
 
 ## Reproduce the comparison
 

@@ -180,15 +180,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [Eight independent families](benchmarks/milp-delivery.md) passed
   1,200/1,200 trials before the first LP, up from 25 at the one-LP
   cap. On eight memory controls, allocations fell from 2,052 to 136.
-- [ ] **Close more of the compact panel.** [The December 30 comparison](benchmarks/milp-sample.md#what-remains-open)
-  reached 51/72 supplied and 55/72 audited in each of three rounds.
-  Seventeen inputs timed out. At [one LP](benchmarks/milp-delivery.md#public-controls),
-  the bound on `neos-4954672-berkel` rose from 1,150,229.18 to
-  2,325,968. Improve the timed incumbent cost, which rose by 61,529.
-  Compare `mas76` and `ran14x18-disj-8` at equal node caps and
-  additional orderings. Reduce the remaining simplex work
-  on periodic schedules and measure CPU cost even when a structural
-  method uses no pivots.
+- [x] **Resolve shared-vehicle deliveries and divisible loads.**
+  [Eighteen families](benchmarks/milp-fleet.md) passed 1,800/1,800
+  trials at the one-LP cap, up from 160. On `neos-4954672-berkel`,
+  the solver closed the 20.60% gap at 2,612,710 in three ordinary
+  runs and five rewrites.
+- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-fleet.md#public-controls)
+  reached 52/72 supplied and 56/72 audited. Sixteen inputs timed out.
+  All 48 matched searches preserved objective and bound. Improve
+  `mas76` and `ran14x18-disj-8` across orderings, reduce simplex work
+  on periodic schedules and address the [4,096-node allocation increase](benchmarks/milp-fleet.md#memory)
+  on the larger delivery problem. Measure CPU cost even when a
+  structural method uses no pivots.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

@@ -151,17 +151,17 @@ All 24 MILPs finished within one second each. The supplied references
 accepted **23/24**. An independent integer proof confirms the one
 disputed objective, giving **24/24** with audited references.
 
-In [three paired MILP rounds](benchmarks/milp-sample.md), the wider
-panel rose from 33 to 51 passes out of 72 with the supplied references.
-Every earlier pass held. Seventeen models timed out and three median
-bounds weakened. On six [equal-work controls](benchmarks/milp-sample.md#heap-measurements),
+The wider panel rose from [33 to 51](benchmarks/milp-sample.md)
+and then to [52 of 72](benchmarks/milp-fleet.md#public-controls)
+with supplied references. The latest three rounds each had 56 audited
+passes and 16 timeouts. On six [equal-work controls](benchmarks/milp-sample.md#heap-measurements),
 solver allocations fell 78% with identical pivot counts.
 
-On [eight small delivery families](benchmarks/milp-delivery.md), jkopt
-matched all 1,200 enumerated optima across five input layouts, up
-from 25 at the one-LP cap. On the larger `neos-4954672-berkel`
-the first lower bound more than doubled. The one-second gap improved
-from 30.74% to 20.60%, with a higher incumbent cost.
+At the one-LP cap jkopt matched every enumerated optimum in
+[1,200 small delivery trials](benchmarks/milp-delivery.md) and
+[1,800 shared-vehicle trials](benchmarks/milp-fleet.md). On the
+larger `neos-4954672-berkel`, it closed a 20.60% gap and returned
+2,612,710 in about 38 ms.
 
 ### December 28 regression comparison
 
