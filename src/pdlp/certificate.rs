@@ -199,7 +199,10 @@ fn separates(problem: &Problem, vars: &Bounds, y: &[f64]) -> bool {
         return super::socp_certificate::separates(problem, y)
             || (problem.cones().is_empty() && balance::verifies(problem, y));
     }
-    let (gap, magnitude) = box_minimum(problem, vars, y, &[], None);
+    separation_gap(box_minimum(problem, vars, y, &[], None))
+}
+
+fn separation_gap((gap, magnitude): (f64, f64)) -> bool {
     gap.is_finite() && gap > 1e-10 * magnitude
 }
 
@@ -496,7 +499,10 @@ fn displacement(before: &[f64], after: &[f64], bounds: &Bounds) -> Vec<f64> {
 
 /// Try simpler representatives of a noisy ray. Even a tiny coefficient
 /// with the wrong sign on an unbounded variable invalidates a certificate.
-pub(super) fn checked_ray(mut ray: Vec<f64>, valid: impl Fn(&[f64]) -> bool) -> Option<Vec<f64>> {
+pub(super) fn checked_ray(
+    mut ray: Vec<f64>,
+    mut valid: impl FnMut(&[f64]) -> bool,
+) -> Option<Vec<f64>> {
     let norm = ray.iter().map(|v| v.abs()).fold(0.0, f64::max);
 
     if norm == 0.0 || ray.iter().any(|v| !v.is_finite()) {

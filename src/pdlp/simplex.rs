@@ -2622,7 +2622,7 @@ impl Simplex {
     // basic column can still select an infinite endpoint. Try an interior
     // price on one-sided basic columns before giving up on the witness.
     fn separate(
-        &self,
+        &mut self,
         problem: &Problem,
         settings: &Settings,
         start: Instant,
@@ -2631,18 +2631,28 @@ impl Simplex {
         (row, sign): (usize, f64),
     ) -> Option<Certificate> {
         let n = problem.num_vars();
-        let y: Vec<_> = inverse
-            .iter()
-            .zip(&self.matrix.scale[n..])
-            .map(|(a, d)| a * sign / d)
-            .collect();
-
+        let original = || {
+            inverse
+                .iter()
+                .zip(&self.matrix.scale[n..])
+                .map(|(a, d)| a * sign / d)
+                .collect::<Vec<_>>()
+        };
         let vars = problem.var_bounds();
 
-        if let Some(proof) = certificate::farkas(problem, vars, y.clone()) {
+        // The current pivot row can still be needed for repair. KKT
+        // products are dead here and recomputed after leaving the loop.
+        let kkt::Products { aty, qx, activity } = &mut self.work.products;
+        if aty.capacity() >= n && qx.capacity() >= n && activity.capacity() >= n {
+            aty.resize(n, 0.);
+            qx.resize(n, 0.);
+            activity.resize(n, 0.);
+        }
+        let mut prices = certificate::BoxPrices([aty, qx, activity]);
+        if let Some(proof) = prices.farkas(problem, vars, original()) {
             return Some(proof);
         }
-
+        let y = original();
         let expired = || settings.expired(start);
 
         if let Some(proof) = certificate::recover_ratio(problem, &y, expired) {
@@ -2651,7 +2661,7 @@ impl Simplex {
         let reduction = presolve::propagate(problem, None, expired);
         let bounds = match &reduction {
             presolve::Reduction::Conflict(ray) => {
-                if let Some(proof) = certificate::farkas(problem, vars, ray.clone()) {
+                if let Some(proof) = prices.farkas(problem, vars, ray.clone()) {
                     return Some(proof);
                 }
                 vars
@@ -2661,7 +2671,7 @@ impl Simplex {
         };
 
         if let presolve::Reduction::Tightened(_) = reduction
-            && let Some(proof) = certificate::farkas(problem, bounds, y.clone())
+            && let Some(proof) = prices.farkas(problem, bounds, y.clone())
         {
             return Some(proof);
         }
@@ -2686,7 +2696,8 @@ impl Simplex {
             .zip(&self.matrix.scale[n..])
             .map(|((&a, b), d)| a + 1e-9 * b / d)
             .collect();
-        let proof = certificate::farkas(problem, bounds, shifted)
+        let proof = prices
+            .farkas(problem, bounds, shifted)
             .or_else(|| self.project_ray(problem, bounds, y, expired));
         #[cfg(feature = "direct")]
         let proof = proof.or_else(|| super::phase1::recover(problem, settings, start));

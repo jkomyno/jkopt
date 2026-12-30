@@ -97,17 +97,35 @@ impl BoxPrices<'_> {
         vars: &Bounds,
         y: &[f64],
     ) -> Option<f64> {
-        let n = p.num_vars();
-
-        if self.0.iter().any(|v| v.len() < n) {
-            return super::lower_bound(p, vars, y);
-        }
-
-        let rates = self.0.each_mut().map(|v| &mut **v);
-        let cost = Some(p.sense().sign());
-        let (estimate, _) = minimum::<true>(p, vars, y, &[], cost, rates);
-        let bound = resolve(p, vars, y, &[], cost, estimate);
+        let (bound, _) = self.minimum(p, vars, y, Some(p.sense().sign()));
         bound.is_finite().then_some(bound)
+    }
+
+    pub(in crate::pdlp) fn farkas(
+        &mut self,
+        p: &Problem,
+        vars: &Bounds,
+        ray: Vec<f64>,
+    ) -> Option<crate::Certificate> {
+        if ray.len() != p.num_rows() {
+            return None;
+        }
+        if !p.cones().is_empty() || p.quadratic().is_some() {
+            return super::farkas(p, vars, ray);
+        }
+        let y = super::checked_ray(ray, |y| {
+            super::separation_gap(self.minimum(p, vars, y, None))
+        })?;
+        Some(crate::Certificate::Infeasible { y })
+    }
+
+    fn minimum(&mut self, p: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -> (f64, f64) {
+        if self.0.iter().any(|v| v.len() < p.num_vars()) {
+            return box_minimum(p, vars, y, &[], cost);
+        }
+        let rates = self.0.each_mut().map(|v| &mut **v);
+        let (estimate, magnitude) = minimum::<true>(p, vars, y, &[], cost, rates);
+        (resolve(p, vars, y, &[], cost, estimate), magnitude)
     }
 }
 
@@ -141,9 +159,12 @@ fn minimum<const BORROWED: bool>(
     let [sums, errors, remainders] = rates.map(|v| &mut v[..n]);
 
     if BORROWED {
-        // A node check uses the unrefined row prices and the signed
-        // objective. Writing its costs resets all leading sums.
-        debug_assert!(tail.is_empty() && cost == Some(p.sense().sign()));
+        // A Farkas ray starts from zero. For an objective bound
+        // the signed costs below overwrite all leading sums.
+        debug_assert!(tail.is_empty() && cost.is_none_or(|v| v == p.sense().sign()));
+        if cost.is_none() {
+            sums.fill(0.);
+        }
         errors.fill(0.);
         remainders.fill(0.);
     }
@@ -440,6 +461,38 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn farkas_reuses_columns_after_objectives_and_failed_rays() {
+        let mut scratch = [[f64::NAN; 256]; 3];
+        let mut work = BoxPrices(scratch.each_mut().map(|v| &mut v[..]));
+        for n in [41, 256, 257, 129, 12, 212] {
+            let p = Problem::minimize(
+                vec![3.; n],
+                Csr::from_triplets(2, n, (0..n).flat_map(|j| [(0, j, 1.), (1, j, -1.)])).unwrap(),
+                Bounds::at_least(vec![3., -2.]).unwrap(),
+                Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            )
+            .unwrap();
+            let b = p.var_bounds();
+            for y in [
+                [1., 1.],
+                [1., 0.],
+                [0., 0.],
+                [0., 1.],
+                [3., 3.],
+                [1e-25, 1e-25],
+                [1., -1.],
+            ] {
+                let bound = work.lower_bound(&p, b, &y);
+                assert_eq!(bound, super::super::lower_bound(&p, b, &y));
+                let a = work.farkas(&p, b, y.to_vec());
+                let expected = super::super::farkas(&p, b, y.to_vec());
+                assert_eq!(a, expected);
+            }
+            assert!(work.farkas(&p, b, vec![1.]).is_none());
         }
     }
 
