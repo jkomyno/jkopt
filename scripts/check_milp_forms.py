@@ -51,6 +51,7 @@ GENERATED = (
     "start-windows",
     "selections",
     "products",
+    "weighted-products",
     "group-costs",
     "partitions",
     "shifts",
@@ -151,6 +152,10 @@ def generated(seed, count, panel="generated"):
             "irregular-shifts": shifts.IRREGULAR,
         }[panel]
         families = [(shifts, suite) for suite in suites]
+    elif panel == "weighted-products":
+        import check_weighted_products as weighted
+
+        families = [(weighted, suite) for suite in weighted.SUITES]
     elif panel == "products":
         import check_product_bounds as products
 

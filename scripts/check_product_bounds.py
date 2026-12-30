@@ -159,16 +159,14 @@ def grouped(seed, count):
     return Case(caps, k, cost(0), switches, budgets)
 
 
-def sorted_optimum(problem):
-    """Enumerate (u-v, threshold) intersections, including all box boundaries.
+def joint_prices(problem):
+    """Price switches at all vertices of the difference and threshold plane.
 
     Every loss depends on the difference. Increasing u and v together
-    cannot reduce the cost. At a fixed difference and threshold we can
-    sort the incremental costs in each group and try each allowed count.
+    cannot reduce the cost. The cost is affine in each region with fixed
+    switches. All regions use the same set of possible boundaries.
     """
-    caps, k, base, switches, ((all_bits, lower), (group, upper)) = problem
-    if not (all(w == -1 for w in all_bits) and set(group) <= {0, 1}):
-        raise ValueError("expected count and subgroup budgets")
+    caps, k, base, switches, _ = problem
     if any(b + c < 0 for _, b, c in [base, *(s.cost for s in switches)]):
         raise ValueError("negative joint slope")
     lines = [(caps[1], 1, 0), (0, 1, 0), (-caps[0], 1, 0), (0, 0, 1)]
@@ -179,7 +177,6 @@ def sorted_optimum(problem):
                     raise ValueError("loss depends on the sum")
                 lines.append((a, b, -1))
 
-    best = None
     for d, t, scale in vertices(lines):
         if t < 0 or d < -caps[1] * scale or d > caps[0] * scale:
             continue
@@ -189,12 +186,25 @@ def sorted_optimum(problem):
             return a * scale + b * max(d, 0) + c * max(-d, 0)
 
         fixed_cost = value(base) + k * t
-        changes = ([], [])
-        for g, s in zip(group, switches, strict=True):
+        changes = []
+        for s in switches:
             off = sum(max(0, value(loss) - t) for loss, _ in s.losses)
             on = sum(max(0, value(loss) - t) for _, loss in s.losses)
             fixed_cost += off
-            changes[g].append(value(s.cost) + on - off)
+            changes.append(value(s.cost) + on - off)
+        yield fixed_cost, changes, scale
+
+
+def sorted_optimum(problem):
+    """For each vertex sort the increments and try every allowed count."""
+    (all_bits, lower), (group, upper) = problem.budgets
+    if not (all(w == -1 for w in all_bits) and set(group) <= {0, 1}):
+        raise ValueError("expected count and subgroup budgets")
+    best = None
+    for fixed_cost, prices, scale in joint_prices(problem):
+        changes = ([], [])
+        for g, price in zip(group, prices, strict=True):
+            changes[g].append(price)
         free, limited = (list(accumulate(sorted(q), initial=0)) for q in changes)
         # With at least j unrestricted switches, any longer prefix is legal.
         for j in range(len(free) - 2, -1, -1):
