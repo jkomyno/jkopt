@@ -9,7 +9,8 @@ mod read;
 
 use super::{Problem, rounding};
 
-const DAYS: usize = 12;
+const DAYS: usize = 64;
+const MASK_LIMIT: usize = 12;
 const LIMIT: usize = 512;
 
 struct Stage {
@@ -33,9 +34,53 @@ struct Series {
 struct Event {
     demand: i64,
     saved: i64,
-    opening: u16,
+    dispatch: u8,
     last: bool,
     charged: bool,
+}
+
+// Days run from the final date back to the first. A regular group
+// has one dispatch per date, in the same order for every stream,
+// and the same stock tariff at every date of a given stream.
+fn regular(events: &[Event], days: usize) -> bool {
+    events.len().is_multiple_of(days)
+        && events.chunks_exact(days).all(|line| {
+            line.iter().enumerate().all(|(i, e)| {
+                e.dispatch as usize == i && e.last == (i == 0) && e.charged == line[0].charged
+            })
+        })
+}
+
+// When the stock tariff stays constant, the earliest available
+// dispatch saves the most. Thus dates served by the same dispatch
+// form an interval in every stream. A unit with nonpositive savings
+// may remain unserved. Keep the cheapest partition of each suffix,
+// recording consumption to price the next supply bound.
+fn intervals(events: &[Event], fees: &[i64], price: i64) -> (i64, i64) {
+    let n = fees.len();
+    let mut best = [(0_i64, 0_i64); DAYS + 1];
+    let mut delayed = 0;
+    for i in 0..n {
+        best[i + 1] = best[i + 1].min(best[i]);
+        let mut next = (best[i].0 + fees[i], best[i].1);
+        for k in i..n {
+            for line in events.chunks_exact(n) {
+                let start = &line[i];
+                let net = start.saved - if start.charged { price } else { 0 };
+                if k == i {
+                    delayed += start.saved * start.demand;
+                }
+                if net > 0 {
+                    next.0 -= net * line[k].demand;
+                    if start.charged {
+                        next.1 += line[k].demand;
+                    }
+                }
+            }
+            best[k + 1] = best[k + 1].min(next);
+        }
+    }
+    (delayed + best[n].0, best[n].1)
 }
 
 fn bill(
@@ -61,7 +106,7 @@ fn bill(
             if e.last {
                 savings = (0, false);
             }
-            if e.opening & mask != 0 {
+            if mask & (1 << e.dispatch) != 0 {
                 let net = e.saved - if e.charged { price } else { 0 };
                 if net > savings.0 {
                     savings = (net, e.charged);
@@ -82,7 +127,7 @@ impl Series {
         let mut events = Vec::with_capacity(self.stages.len());
         let mut fees = Vec::with_capacity(self.stages.len());
         let mut groups = Vec::new();
-        let mut bits = vec![0_u16; self.stages.len()];
+        let mut slots = vec![u8::MAX; self.stages.len()];
         let mut work = 0;
         let mut upper = 0;
         for ends in self.ends.chunk_by(|x, y| x.0 == y.0) {
@@ -93,13 +138,13 @@ impl Series {
                 let mut saved = 0;
                 while let Some(i) = tail {
                     let s = &self.stages[i];
-                    let bit = &mut bits[s.group];
-                    if *bit == 0 {
+                    let slot = &mut slots[s.group];
+                    if *slot == u8::MAX {
                         let j = fees.len() - start;
                         if j >= DAYS {
                             return None;
                         }
-                        *bit = 1 << j;
+                        *slot = j as u8;
                         fees.push(self.fees[s.group]);
                     }
                     saved += s.penalty;
@@ -109,15 +154,24 @@ impl Series {
                     events.push(Event {
                         demand: s.demand,
                         saved,
-                        opening: *bit,
+                        dispatch: *slot,
                         last: i == end,
                         charged: s.charged,
                     });
                     tail = s.previous;
                 }
             }
-            work += (events.len() - from) << (fees.len() - start);
-            groups.push((from..events.len(), start..fees.len()));
+            let n = fees.len() - start;
+            let aligned = regular(&events[from..], n);
+            let per_event = if aligned {
+                n
+            } else if n <= MASK_LIMIT {
+                1 << n
+            } else {
+                return None;
+            };
+            work += (events.len() - from) * per_event;
+            groups.push((from..events.len(), start..fees.len(), aligned));
         }
         // Charging any nonnegative price per scarce unit and rebating
         // the supply limit gives a lower bound. The minimum over all
@@ -130,11 +184,19 @@ impl Series {
             remaining -= work;
             let mut cost = -price * self.supply;
             let mut units = 0;
-            for (range, charges) in &groups {
-                let Some((value, amount)) =
-                    bill(&events[range.clone()], &fees[charges.clone()], price, stop)
-                else {
-                    return best;
+            for (range, charges, aligned) in &groups {
+                let jobs = &events[range.clone()];
+                let prices = &fees[charges.clone()];
+                let (value, amount) = if *aligned {
+                    if stop() {
+                        return best;
+                    }
+                    intervals(jobs, prices, price)
+                } else {
+                    let Some(pair) = bill(jobs, prices, price, stop) else {
+                        return best;
+                    };
+                    pair
                 };
                 cost += value;
                 units += amount;

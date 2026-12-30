@@ -214,3 +214,39 @@ fn the_stock_price_counts_only_complete_supply_chains() {
     }
     assert!(improved > 300);
 }
+
+#[test]
+fn interval_partition_matches_all_dispatch_subsets_and_tied_prices() {
+    let mut draw = crate::pdlp::milp::random_index(148277);
+    for seed in 0..256 {
+        let n = 1 + draw(10);
+        let fees = (0..n).map(|_| 1 + draw(90) as i64).collect::<Vec<_>>();
+        let mut events = Vec::new();
+        for _ in 0..1 + draw(4) {
+            let charged = draw(2) == 1;
+            let mut saved = 0;
+            for i in 0..n {
+                saved += 1 + draw(20) as i64;
+                events.push(Event {
+                    demand: draw(7) as i64,
+                    saved,
+                    dispatch: i as u8,
+                    last: i == 0,
+                    charged,
+                });
+            }
+        }
+        assert!(regular(&events, n));
+        for price in [0, events[0].saved, draw(70) as i64, 300] {
+            let expected = bill(&events, &fees, price, &|| false).unwrap();
+            assert_eq!(intervals(&events, &fees, price), expected, "{seed} {price}");
+        }
+        if n > 1 {
+            events[1].charged = !events[0].charged;
+            assert!(!regular(&events, n));
+            events[1].charged = events[0].charged;
+            events.swap(0, 1);
+            assert!(!regular(&events, n));
+        }
+    }
+}
