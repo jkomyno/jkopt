@@ -56,7 +56,7 @@ impl Model {
         if p.sense() != Sense::Minimize
             || cols > MAX * (MAX + 1) + 2
             || p.num_rows() > 2 * MAX * MAX + 2
-            || integers.len() < 2
+            || integers.is_empty()
         {
             return None;
         }
@@ -120,19 +120,25 @@ impl Model {
                     if !binary[z] {
                         return None;
                     }
-                    // In upper form a positive switch coefficient
-                    // relaxes at zero, a negative one at one. Read
-                    // the required delay at the opposite endpoint.
-                    let big = small(sign * vs[k])?;
-                    let duration = big.max(0) - small(rhs)?;
-                    if duration <= 0 || duration > LIMIT as i64 {
-                        return None;
+                    // Normalization can merge the two directions of
+                    // a shared switch into opposite sides of one row.
+                    for (sign, rhs) in [(1., hi), (-1., -lo)] {
+                        if !rhs.is_finite() {
+                            continue;
+                        }
+                        // In upper form a positive switch coefficient
+                        // relaxes at zero, a negative one at one.
+                        let big = small(sign * vs[k])?;
+                        let duration = big.max(0) - small(rhs)?;
+                        if duration <= 0 || duration > LIMIT as i64 {
+                            return None;
+                        }
+                        let bit = Switch {
+                            column: z as u16,
+                            relaxed: big < 0,
+                        };
+                        edges.push((col(sign)?, col(-sign)?, bit, duration));
                     }
-                    let bit = Switch {
-                        column: z as u16,
-                        relaxed: big < 0,
-                    };
-                    edges.push((col(sign)?, col(-sign)?, bit, duration));
                 }
                 _ if totals.len() < 2 => {
                     let k = vs.iter().position(|&v| v == -sign)?;
@@ -149,7 +155,7 @@ impl Model {
 
         let n = jobs.len();
 
-        if n < 2 || edges.len() != n * (n - 1) || cols != n * (n + 1) + totals.len() {
+        if n < 2 || edges.len() != n * (n - 1) {
             return None;
         }
         let mut used = vec![false; cols];
@@ -194,7 +200,6 @@ impl Model {
             let (i, j) = (index[a]?, index[b]?);
 
             if i == j
-                || std::mem::replace(&mut used[z], true)
                 || cost[z] != 0.
                 || switch[i * n + j].is_some()
                 || (jobs[i].duration != 0 && jobs[i].duration != duration)
@@ -209,12 +214,26 @@ impl Model {
             for j in 0..i {
                 let a = switch[i * n + j]?;
                 let b = switch[j * n + i]?;
-                // Exactly one separation must be active. Equal
-                // bit values therefore need opposite polarities.
-                if mate[a.column as usize] != Some((b.column, a.relaxed != b.relaxed)) {
+                // Exactly one direction must be active. A shared
+                // switch takes opposite values. Separate switches
+                // need a matching equality or complement relation.
+                let col = a.column as usize;
+                if std::mem::replace(&mut used[col], true) {
+                    return None;
+                }
+                if a.column == b.column {
+                    if a.relaxed == b.relaxed || mate[col].is_some() {
+                        return None;
+                    }
+                } else if std::mem::replace(&mut used[b.column as usize], true)
+                    || mate[col] != Some((b.column, a.relaxed != b.relaxed))
+                {
                     return None;
                 }
             }
+        }
+        if used.contains(&false) {
+            return None;
         }
 
         Some(Self {
@@ -505,6 +524,63 @@ mod tests {
             order.swap(k, i);
         }
         best
+    }
+
+    #[test]
+    fn one_bit_can_control_a_pair_of_sides_or_rows() {
+        // Start 0 after start 1 plus 3 when x=0, and before
+        // start 1 minus 5 when x=1.
+        for merged in [true, false] {
+            for broken in [true, false] {
+                let mut entries = vec![
+                    (0, 0, 1.),
+                    (0, 2, -1.),
+                    (1, 1, 1.),
+                    (1, 3, -1.),
+                    (2, 0, 1.),
+                    (2, 1, -1.),
+                    (2, 4, 50.),
+                ];
+                let mut lo = vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 3.];
+                let mut hi = vec![2., 20., f64::INFINITY];
+                if merged {
+                    hi[2] = if broken { 50. } else { 45. };
+                } else {
+                    entries.extend([
+                        (3, 0, -1.),
+                        (3, 1, 1.),
+                        (3, 4, if broken { 50. } else { -50. }),
+                    ]);
+                    lo.push(if broken { 5. } else { -45. });
+                    hi.push(f64::INFINITY);
+                }
+                let p = Problem::minimize(
+                    vec![1., 1., 1., 1., 0.],
+                    Csr::from_triplets(lo.len(), 5, entries).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                    Bounds::new(
+                        vec![0.; 5],
+                        vec![
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            1.,
+                        ],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                if broken {
+                    assert!(Model::read(&p, &[4]).is_none());
+                } else {
+                    let (point, bound) = trial(&p, &[4], || false, || {}).unwrap();
+                    assert_eq!(point.violation, 0.);
+                    assert_eq!(point.objective, 4.);
+                    assert_eq!(bound, Some(4.));
+                }
+            }
+        }
     }
 
     #[test]
