@@ -46,6 +46,8 @@ GENERATED = (
     "long-branches",
     "terminals",
     "distribution",
+    "sequences",
+    "group-costs",
     "shifts",
     "large-shifts",
     "irregular-shifts",
@@ -144,6 +146,14 @@ def generated(seed, count, panel="generated"):
             "irregular-shifts": shifts.IRREGULAR,
         }[panel]
         families = [(shifts, suite) for suite in suites]
+    elif panel == "sequences":
+        import check_merges
+
+        families = [(check_merges, suite) for suite in check_merges.SUITES]
+    elif panel == "group-costs":
+        import check_group_costs as costs
+
+        families = [(costs, suite) for suite in costs.SUITES]
     elif panel == "large-transport":
         import check_transport_scale
 
