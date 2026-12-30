@@ -2,20 +2,20 @@
 //! a joint cost threshold. Taking the best matching allocation at
 //! each neighbor independently can only underestimate its loss.
 
-use super::{Budget, Edge, INF, N, Pattern, Row, prices};
+use super::{Budget, Edge, INF, N, Pattern, Tables, prices};
 
 const MAX_PROFILES: usize = 16_384;
 
 struct Choice<'a> {
     other: usize,
-    cap: usize,
-    price: &'a Row,
-    with_neighbor: Row,
+    price: &'a [i64],
+    with_neighbor: &'a [i64],
 }
 
 struct List<'a> {
-    entries: Vec<Choice<'a>>,
-    suffix: Vec<Row>,
+    entries: &'a [Choice<'a>],
+    suffix: &'a [i64],
+    width: usize,
 }
 
 impl List<'_> {
@@ -39,12 +39,12 @@ impl List<'_> {
             return Some(());
         }
         let choice = &self.entries[i];
-        let limit = units.min(choice.cap);
+        let limit = units.min(choice.price.len() - 1);
         budget.take(limit + 1)?;
         let prior = point.loss;
         for k in 0..=limit {
             let next = room - choice.with_neighbor[k];
-            if self.suffix[i + 1][units - k] <= next {
+            if self.suffix[(i + 1) * self.width + units - k] <= next {
                 point.quantity[choice.other] = k as u8;
                 point.loss = prior + choice.price[k];
                 self.append(i + 1, units - k, next, point, out, budget)?;
@@ -60,18 +60,16 @@ pub(super) fn build(
     amounts: &[usize],
     edges: &[Edge],
     best: &[i64],
+    table: &mut Tables,
     slack: i64,
     out: &mut Vec<Pattern>,
     budget: &mut Budget<'_>,
 ) -> Option<[usize; N + 1]> {
     out.clear();
     let mut start = [0; N + 1];
-    let mut list = List {
-        entries: Vec::new(),
-        suffix: Vec::new(),
-    };
+    let mut entries = Vec::with_capacity(amounts.len());
     for (i, &units) in amounts.iter().enumerate() {
-        list.entries.clear();
+        entries.clear();
         // Parallel edges are excluded, so these losses refer to
         // distinct neighbors. Charge them only for this local test.
         for edge in edges {
@@ -79,34 +77,43 @@ pub(super) fn build(
                 continue;
             }
             let side = usize::from(edge.ends[1] == i);
-            let mut augmented = edge.price[side];
-            for (v, &loss) in augmented[..=edge.cap].iter_mut().zip(&edge.tail[1 - side]) {
-                *v = if loss == INF { INF } else { *v + loss };
-            }
-            list.entries.push(Choice {
+            let from = edge.tails[1 - side];
+            entries.push(Choice {
                 other: edge.ends[1 - side],
-                cap: edge.cap,
-                price: &edge.price[side],
-                with_neighbor: augmented,
+                price: &table.prices[edge.prices(side)],
+                with_neighbor: &table.tails[from..=from + edge.cap],
             });
         }
-        budget.take((units + 1) * (units + 1) * list.entries.len())?;
-        list.entries
-            .sort_unstable_by_key(|e| e.with_neighbor[e.cap] / e.cap as i64);
-        list.suffix.resize(list.entries.len() + 1, prices::EMPTY);
-        list.suffix[list.entries.len()] = prices::EMPTY;
-        for (j, a) in list.entries.iter().enumerate().rev() {
-            list.suffix[j] = prices::extend(&list.suffix[j + 1], &a.with_neighbor, units, a.cap);
+        budget.take((units + 1) * (units + 1) * entries.len())?;
+        entries.sort_unstable_by_key(|e| {
+            let cap = e.price.len() - 1;
+            e.with_neighbor[cap] / cap as i64
+        });
+        // There are at most n-1 neighbors. The n scratch rows from
+        // pricing also hold the terminal row for the empty suffix.
+        let width = units + 1;
+        let suffix = &mut table.rows[..(entries.len() + 1) * width];
+        let last = &mut suffix[entries.len() * width..];
+        last.fill(INF);
+        last[0] = 0;
+        for (j, a) in entries.iter().enumerate().rev() {
+            let (left, right) = suffix.split_at_mut((j + 1) * width);
+            prices::extend(&right[..width], a.with_neighbor, &mut left[j * width..]);
         }
         let limit = best[i] + slack;
-        if list.suffix[0][units] > limit {
+        if suffix[units] > limit {
             return Some(start);
         }
         let mut point = Pattern {
             quantity: [0; N],
             loss: -best[i],
         };
-        list.append(0, units, limit, &mut point, out, budget)?;
+        List {
+            entries: &entries,
+            suffix,
+            width,
+        }
+        .append(0, units, limit, &mut point, out, budget)?;
         out[start[i]..].sort_unstable_by_key(|p| p.loss);
         start[i + 1] = out.len();
     }

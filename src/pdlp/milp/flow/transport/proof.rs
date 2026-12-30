@@ -11,7 +11,7 @@
 //! whole relaxation. Accept only if the lift also passes every original
 //! row, including any extra restrictions omitted from the bound.
 
-use super::{Incumbent, Lane, Problem, candidate, read, small};
+use super::{Incumbent, Problem, candidate, read, small};
 
 mod prices;
 mod profiles;
@@ -22,7 +22,6 @@ mod tests;
 const N: usize = 64;
 const SCALE: i64 = 4096;
 const INF: i64 = 1 << 57;
-type Row = [i64; N];
 
 struct Budget<'a> {
     remaining: usize,
@@ -66,8 +65,8 @@ struct Edge {
     cap: usize,
     fixed: i64,
     rate: i64,
-    price: [Row; 2],
-    tail: [Row; 2],
+    shares: usize,
+    tails: [usize; 2],
 }
 
 impl Edge {
@@ -78,22 +77,48 @@ impl Edge {
             self.fixed + self.rate * q as i64
         }
     }
-    fn new(index: usize, lane: &Lane, cap: usize) -> Option<Self> {
-        let mut edge = Self {
-            ends: lane.ends,
-            lane: index,
-            cap,
-            fixed: i64::from(small(lane.setup)?) * SCALE,
-            rate: i64::from(small(lane.rate.abs())?) * lane.rate.signum() as i64 * SCALE,
-            price: [[0; N]; 2],
-            tail: [[0; N]; 2],
-        };
-        for k in 1..=cap {
-            let half = edge.cost(k) / 2;
-            edge.price[0][k] = half;
-            edge.price[1][k] = half;
+    fn prices(&self, side: usize) -> std::ops::Range<usize> {
+        let start = self.shares + side * (self.cap + 1);
+        start..start + self.cap + 1
+    }
+}
+
+// One price per possible shipment and one suffix per possible
+// remainder at each endpoint. Reuse the suffixes for conditional
+// costs and the working rows for listing compatible allocations.
+struct Tables {
+    prices: Vec<i64>,
+    tails: Vec<i64>,
+    width: usize,
+    rows: Vec<i64>,
+}
+
+impl Tables {
+    fn new(edges: &mut [Edge], amounts: &[usize]) -> Self {
+        let (mut prices, mut tails) = (0, 0);
+        for edge in &mut *edges {
+            edge.shares = prices;
+            prices += 2 * (edge.cap + 1);
+            for (s, i) in edge.ends.into_iter().enumerate() {
+                edge.tails[s] = tails;
+                tails += amounts[i] + 1;
+            }
         }
-        Some(edge)
+        let width = amounts.iter().max().copied().unwrap_or(0) + 1;
+        let mut table = Self {
+            prices: vec![0; prices],
+            tails: vec![0; tails],
+            width,
+            rows: vec![0; width * amounts.len()],
+        };
+        for edge in edges {
+            for s in 0..2 {
+                for (k, v) in table.prices[edge.prices(s)].iter_mut().enumerate() {
+                    *v = edge.cost(k) / 2;
+                }
+            }
+        }
+        table
     }
 }
 
@@ -148,8 +173,12 @@ pub(in crate::pdlp::milp) fn solve(
     if !(4..=N).contains(&n) || margins.iter().any(|&v| v >= N as f64) {
         return None;
     }
-    let amounts = margins.into_iter().map(|q| q as usize).collect::<Vec<_>>();
-    let mut neighbors = vec![0u64; n];
+    let mut amounts = [0; N];
+    for (q, v) in amounts.iter_mut().zip(margins) {
+        *q = v as usize;
+    }
+    let amounts = &amounts[..n];
+    let mut neighbors = [0u64; N];
     let mut edges = Vec::with_capacity(lanes.len());
     let empty = closed(p);
     for (index, lane) in lanes.iter().enumerate() {
@@ -163,7 +192,15 @@ pub(in crate::pdlp::milp) fn solve(
         }
         neighbors[i] |= 1 << j;
         neighbors[j] |= 1 << i;
-        edges.push(Edge::new(index, lane, cap)?);
+        edges.push(Edge {
+            ends: lane.ends,
+            lane: index,
+            cap,
+            fixed: i64::from(small(lane.setup)?) * SCALE,
+            rate: i64::from(small(lane.rate.abs())?) * lane.rate.signum() as i64 * SCALE,
+            shares: 0,
+            tails: [0; 2],
+        });
     }
     if lanes.len() != ids.len() {
         // With a zero capacity the opening coefficient vanishes.
@@ -183,21 +220,31 @@ pub(in crate::pdlp::milp) fn solve(
             return None;
         }
     }
-    if !bipartite(&neighbors) || stop() {
+    let neighbors = &neighbors[..n];
+    if !bipartite(neighbors) || stop() {
         return None;
     }
-    edges.sort_by_cached_key(|e| std::cmp::Reverse(e.cost(e.cap) / e.cap as i64));
+    edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.cost(e.cap) / e.cap as i64), e.lane));
+    let mut table = Tables::new(&mut edges, amounts);
     let mut budget = Budget {
         remaining: 80_000_000,
         stop: &stop,
     };
-    let (lower, minima) = prices::price(&mut edges, &amounts, &mut budget)?;
-    let mut options = Vec::new();
+    let (lower, minima) = prices::price(&mut edges, amounts, &mut table, &mut budget)?;
+    let mut options = Vec::with_capacity(n);
     let mut slack = (lower.abs() / 64).max(SCALE);
     for _ in 0..6 {
-        let start = profiles::build(&amounts, &edges, &minima, slack, &mut options, &mut budget)?;
+        let start = profiles::build(
+            amounts,
+            &edges,
+            &minima,
+            &mut table,
+            slack,
+            &mut options,
+            &mut budget,
+        )?;
         if let Some((loss, selection)) =
-            search::join(&neighbors, &options, &start, slack, &mut budget)?
+            search::join(neighbors, &options, &start, slack, &mut budget)?
         {
             let mut x = vec![0.; p.num_vars()];
             let mut total = 0;
