@@ -18,6 +18,14 @@ class Supply(KnownOptimum):
         with self.assertRaises(ValueError):
             optimum([period._replace(stock=(2, 2))])
 
+    def test_a_mode_can_mix_streams_in_the_same_family(self):
+        period = Period((2, 1, 1), (6, 8, 4), (3, 1), (Vehicle(4, 5, True),))
+        self.assertEqual(optimum([period]), 13)
+        self.assert_highs_optimum(mps([period]), 13)
+        common = period._replace(stock=(4,), vehicles=(Vehicle(4, 5, False),))
+        self.assertEqual(optimum([common]), 5)
+        self.assert_highs_optimum(mps([common]), 5)
+
     def test_waiting_cannot_borrow_future_inventory(self):
         first = Period((2, 1), (3, 1), (0,), (Vehicle(3, 3, False),))
         last = Period((0, 0), (6, 2), (3,), first.vehicles)
