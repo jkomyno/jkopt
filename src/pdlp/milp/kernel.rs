@@ -109,15 +109,24 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     if conflicts.is_empty() || equations.is_empty() {
         return false;
     }
+    // Every nonzero column must have its own gate. Most unrelated
+    // models fail this test, so check the sparse rows before allocating
+    // a dense table with one column per decision.
+    for &i in &equations {
+        let (cols, values) = a.row(i);
+        if cols.iter().zip(values).any(|(&j, &v)| {
+            v.fract() != 0. || v.abs() >= PRIME as f64 || (v != 0. && gates[j as usize].is_none())
+        }) {
+            return false;
+        }
+    }
+
     let mut columns = vec![vec![0i64; equations.len()]; n];
 
     for (r, &i) in equations.iter().enumerate() {
         let (cols, values) = a.row(i);
 
         for (&j, &v) in cols.iter().zip(values) {
-            if v.fract() != 0. || v.abs() >= PRIME as f64 {
-                return false;
-            }
             columns[j as usize][r] = v as i64;
         }
     }
@@ -210,6 +219,16 @@ mod tests {
         assert!(!conflict(&model(3., 2.), &ids, || false));
         assert!(!conflict(&model(2., 1.), &ids, || false));
         assert!(!conflict(&model(0.5, 1.), &ids, || false));
+
+        // Dropping one gate leaves the same equality and conflict
+        // rows but no justification for pairing that column.
+        let mut ungated = p;
+        let mut hi = ungated.row_bounds().upper().to_vec();
+        hi[1] = 0.5;
+        ungated
+            .set_row_bounds(Bounds::new(ungated.row_bounds().lower().to_vec(), hi).unwrap())
+            .unwrap();
+        assert!(!conflict(&ungated, &ids, || false));
     }
 
     #[test]
