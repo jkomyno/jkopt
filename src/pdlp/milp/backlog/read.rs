@@ -104,6 +104,31 @@ fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(us
     ))
 }
 
+// A finite chain must start with an equality containing a priced
+// backlog and one or more unpriced deliveries, all on the same side.
+// Rule out unrelated models before allocating column maps.
+fn starts(p: &Problem) -> bool {
+    let rows = p.row_bounds();
+    (0..p.num_rows()).any(|i| {
+        if rows.lower()[i] != rows.upper()[i] {
+            return false;
+        }
+        let (cols, a) = p.constraints().row(i);
+        if cols.len() < 2
+            || a[0].abs() != 1.
+            || !a.iter().all(|&v| v == a[0])
+            || small(a[0] * rows.lower()[i]).is_none()
+        {
+            return false;
+        }
+        let mut priced = cols
+            .iter()
+            .map(|&j| p.objective()[j as usize])
+            .filter(|&v| v != 0.);
+        priced.next().is_some_and(|v| small(v.abs()).is_some()) && priced.next().is_none()
+    })
+}
+
 pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Series> {
     let n = p.num_vars();
     let cost = p.objective();
@@ -115,6 +140,7 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         || p.constraints().nnz() > 65536
         || !ids.iter().any(|&j| cost[j] != 0.)
         || !cost.contains(&0.)
+        || !starts(p)
         || cost.iter().any(|&c| sign * c < 0.)
         || p.var_bounds().lower().iter().any(|&v| v < 0.)
         || stop()
