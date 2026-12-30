@@ -89,7 +89,8 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     if let Some(signs) = super::super::renewal::orientations(p, ids, stop) {
         for (vote, reverse) in votes.iter_mut().zip(signs) {
             if vote.binary {
-                vote.direction = Some(reverse);
+                vote.binary = reverse.is_some();
+                vote.direction = reverse;
             }
         }
 

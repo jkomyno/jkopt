@@ -423,6 +423,50 @@ fn an_empty_complete_period_proves_infeasibility_but_a_cutoff_does_not() {
 }
 
 #[test]
+fn keep_only_the_opening_credit_that_would_round_the_budget() {
+    // At a zero balance, moving the paid switch costs 3 * 0.1. Of
+    // the two opening credits (1 and 9 times that unit), only moving
+    // the first alone leaves a representable balance, -2 * 0.1.
+    let p = fixture(0, false);
+    let mut a = p.constraints().clone();
+    let mut hi = p.row_bounds().upper().to_vec();
+    let mut lower = p.var_bounds().lower().to_vec();
+    let mut upper = p.var_bounds().upper().to_vec();
+    for (j, start) in [(3, 1.), (5, 3.), (10, 9.)] {
+        lower[j] = start;
+        upper[j] = start + 1.;
+    }
+    for (r, side) in hi.iter_mut().enumerate() {
+        let (ix, values) = a.row_mut(r);
+        if ix.len() > 3 && ix.contains(&5) {
+            *side = 0.;
+            for (&j, v) in ix.iter().zip(values) {
+                if j == 5 {
+                    *v = 0.1;
+                } else if j == 3 || j == 10 {
+                    *v = -0.1;
+                }
+            }
+        }
+    }
+    let p = Problem::minimize(
+        p.objective().to_vec(),
+        a,
+        Bounds::new(p.row_bounds().lower().to_vec(), hi).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+    )
+    .unwrap();
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let flags = super::orientations(&p, &ids, &|| false)
+        .unwrap()
+        .collect::<Vec<_>>();
+    assert_eq!(flags[3], Some(false));
+    assert_eq!(flags[5], Some(false));
+    assert_eq!(flags[10], None);
+    assert!(super::orientations(&p, &ids, &|| true).is_none());
+}
+
+#[test]
 fn inventory_signs_follow_the_same_flows_in_either_coordinate_system() {
     let source = fixture(3, false);
     let n = source.num_vars();
@@ -486,6 +530,6 @@ fn inventory_signs_follow_the_same_flows_in_either_coordinate_system() {
         .with_offset(offset)
         .unwrap();
         let flags = super::orientations(&p, &ids, &|| false).unwrap();
-        assert!(flags.eq(reversed));
+        assert!(flags.eq(reversed.into_iter().map(Some)));
     }
 }

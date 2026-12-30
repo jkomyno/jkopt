@@ -2,6 +2,7 @@
 //! from their incidence in service and spending rows. These hints
 //! select coordinates only. The reader still checks the entire model.
 
+use super::super::reduce::{consecutive, shifted};
 use super::{LIFE, Problem, model::shape};
 
 // The reader caps both dimensions at 2048 and service life at LIFE.
@@ -9,6 +10,7 @@ use super::{LIFE, Problem, model::shape};
 struct Item {
     period: Option<u16>,
     next: Option<u16>,
+    credit: u16,
     ages: u8,
     reverse: bool,
 }
@@ -17,7 +19,7 @@ pub(in crate::pdlp::milp) fn orientations(
     p: &Problem,
     ids: &[usize],
     stop: &dyn Fn() -> bool,
-) -> Option<impl Iterator<Item = bool>> {
+) -> Option<impl Iterator<Item = Option<bool>>> {
     if !shape(p, ids) || p.objective().iter().filter(|&&c| c != 0.).take(4).count() < 4 {
         return None;
     }
@@ -99,6 +101,10 @@ pub(in crate::pdlp::milp) fn orientations(
         cols[old].next = Some(kept as u16);
     }
 
+    let vars = p.var_bounds();
+    let mut opening = None;
+    let mut credits = 0_u16;
+
     for r in 0..p.num_rows() {
         let (ix, v) = a.row(r);
         let &[x, y] = ix else { continue };
@@ -125,7 +131,52 @@ pub(in crate::pdlp::milp) fn orientations(
                     .try_fold(active, |j, _| cols[j].next.map(usize::from))
                     .is_none());
         cols[other].reverse ^= sale;
+
+        if sale
+            && !previous[usize::from(t)]
+            && cols[active].period == Some(t)
+            && !cols[other].reverse
+            && vars.lower()[other] > 0.
+            && consecutive(vars.lower()[other], vars.upper()[other])
+        {
+            // A mandatory sale of opening stock can keep its original
+            // origin. In later periods the preceding stock is variable.
+            if *opening.get_or_insert(t) != t || credits.count_ones() as usize >= 2 * (LIFE - 1) {
+                return None;
+            }
+            cols[other].credit = credits.checked_add(1)?;
+            credits |= cols[other].credit;
+        }
     }
 
-    Some(cols.into_iter().map(|c| c.reverse))
+    // Removing compulsory sales can make the opening balance
+    // unrepresentable. Try moving all endpoints, then leaving
+    // opening sales in place. At most two classes of LIFE ages.
+    let mut keep = 0;
+    if let Some(t) = opening {
+        let r = usize::from(t);
+        let (ix, w) = a.row(r);
+        let side = if rows.upper()[r].is_finite() {
+            rows.upper()[r]
+        } else {
+            rows.lower()[r]
+        };
+        keep = std::iter::once(0)
+            .chain((1..=credits).rev())
+            .take_while(|_| !stop())
+            .find(|&mask| {
+                let terms = ix.iter().zip(w).filter_map(|(&j, &v)| {
+                    let j = j as usize;
+                    let (l, h) = (vars.lower()[j], vars.upper()[j]);
+                    let origin = if cols[j].reverse { h } else { l };
+                    (origin != 0. && consecutive(l, h) && cols[j].credit & mask == 0)
+                        .then_some([origin, v])
+                });
+                shifted(side, terms).is_some()
+            })?;
+    }
+    Some(
+        cols.into_iter()
+            .map(move |c| (c.credit & keep == 0).then_some(c.reverse)),
+    )
 }
