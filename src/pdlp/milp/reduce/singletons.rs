@@ -34,7 +34,7 @@ impl Singleton {
 // Only a free column can absorb either sign without adding another
 // restriction. A single objective term also avoids cancellation with
 // existing prices when substituting its definition.
-fn total_column(p: &Problem) -> Option<usize> {
+pub(in crate::pdlp::milp) fn total_column(p: &Problem) -> Option<usize> {
     let mut priced = p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
     let (j, _) = priced.next()?;
     let bounds = p.var_bounds();

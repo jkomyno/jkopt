@@ -2,12 +2,12 @@
 //! and the objective must be representable exactly after substitution.
 
 use super::rounding::{product, quotient, sum};
-use super::{Bounds, Problem};
+use super::{Bounds, MilpError, Problem};
 use crate::{Csr, Sense};
 
 mod singletons;
 
-pub(super) use singletons::project;
+pub(super) use singletons::{project, total_column};
 
 const MAX: f64 = (1_u64 << 53) as f64;
 
@@ -23,6 +23,13 @@ pub(super) struct Reduced {
 impl Reduced {
     pub fn removed_singletons(&self) -> bool {
         !self.singletons.is_empty()
+    }
+
+    pub fn expand_error(&self, error: MilpError) -> MilpError {
+        match error {
+            MilpError::InvalidDomain(j) => MilpError::InvalidDomain(self.columns[j]),
+            other => other,
+        }
     }
 
     pub fn expand(mut self, parent: &Problem, free: Vec<f64>) -> Vec<f64> {

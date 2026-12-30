@@ -1832,17 +1832,16 @@ fn search(
         && indicators.is_none()
         && result.nodes < node_limit
         && result.iterations < settings.iteration_limit
-        && let Some(answer) = units::trial(
+    {
+        if units::trial(
             problem,
             integer_columns,
-            &settings,
+            (&settings, node_limit),
             start,
-            node_limit,
-            &result,
+            &mut result,
+            &mut bound,
             report,
-        )?
-    {
-        if units::merge(&mut result, answer, sign, &mut bound) {
+        )? {
             result.solve_time = start.elapsed();
             return Ok(result);
         }
@@ -1920,10 +1919,7 @@ fn search(
             report,
             origin,
         )
-        .map_err(|error| match error {
-            MilpError::InvalidDomain(j) => MilpError::InvalidDomain(smaller.columns[j]),
-            other => other,
-        })?;
+        .map_err(|error| smaller.expand_error(error))?;
 
         // A pricing LP can fail to lift even when the original model
         // subsequently compresses. Charge its work exactly once.

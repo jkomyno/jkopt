@@ -158,3 +158,74 @@ fn rejecting_an_order_preserves_cost_for_every_outside_fee_set() {
         }
     }
 }
+
+#[test]
+fn recover_split_and_nested_total_prices_before_the_first_lp() {
+    use crate::{MilpStatus, Settings, solve_milp};
+
+    let original = instance(1, NONE, false);
+    let best = solve(&original, &IDS, || false).unwrap();
+    let m = original.num_rows();
+    let inf = f64::INFINITY;
+
+    for (split, nested) in [(true, false), (false, true), (true, true)] {
+        let n = N + 1 + usize::from(nested);
+        let mut terms = Vec::new();
+        let mut lower = original.row_bounds().lower().to_vec();
+        let mut upper = original.row_bounds().upper().to_vec();
+        for i in 0..m {
+            let (cols, values) = original.constraints().row(i);
+            terms.extend(cols.iter().zip(values).map(|(&j, &a)| (i, j as usize, a)));
+        }
+        let mut define = |scale: f64, hi: f64| {
+            let r = lower.len();
+            for (j, &c) in original.objective().iter().enumerate() {
+                if c != 0. {
+                    terms.push((r, j, -scale * c));
+                }
+            }
+            terms.push((r, N, scale));
+            lower.push(0.);
+            upper.push(hi);
+        };
+        if split {
+            define(7., inf);
+            define(-3., inf);
+        } else {
+            define(1., 0.);
+        }
+        if nested {
+            let r = lower.len();
+            terms.extend([(r, N, 2.), (r, N + 1, 1.)]);
+            lower.push(4.);
+            upper.push(4.);
+        }
+        let mut price = vec![0.; n];
+        price[n - 1] = if nested { -0.5 } else { 1. };
+        let mut lo = vec![0.; n];
+        let mut hi = vec![1.; n];
+        lo[N..].fill(-inf);
+        hi[N..].fill(inf);
+        let p = Problem::minimize(
+            price,
+            Csr::from_triplets(lower.len(), n, terms).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap()
+        .with_offset(original.offset() + if nested { 2. } else { 0. })
+        .unwrap();
+        let result = solve_milp(&p, &IDS, Settings::default(), 1).unwrap();
+        assert_eq!(
+            result.status,
+            MilpStatus::Optimal,
+            "split {split} nested {nested}"
+        );
+        assert_eq!((result.nodes, result.iterations), (0, 0));
+        assert_eq!(result.best_bound, Some(best.objective));
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, best.objective);
+        assert_eq!(point.x.len(), n);
+    }
+}

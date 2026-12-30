@@ -4,7 +4,7 @@
 
 use super::{
     Bounds, Instant, MilpError, MilpSolution, MilpStatus, Origin, Problem, Progress, Settings,
-    candidate, search,
+    candidate, reduce, search,
 };
 
 // Decompose a nonzero normal magnitude as odd * 2^exponent. The
@@ -224,48 +224,76 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
 pub(super) fn trial(
     problem: &Problem,
     ids: &[usize],
-    settings: &Settings,
+    limits: (&Settings, u64),
     start: Instant,
-    node_limit: u64,
-    prior: &MilpSolution,
+    prior: &mut MilpSolution,
+    bound: &mut f64,
     report: &dyn Fn(Progress),
-) -> Result<Option<MilpSolution>, MilpError> {
-    let Some(normal) = restore(problem, || settings.expired(start)) else {
-        return Ok(None);
+) -> Result<bool, MilpError> {
+    let (settings, node_limit) = limits;
+    let expired = || settings.expired(start);
+    let normal = restore(problem, expired);
+    let target = normal.as_ref().unwrap_or(problem);
+
+    let mut visit = |reduced: Option<reduce::Reduced>| -> Result<bool, MilpError> {
+        if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
+            return Ok(false);
+        }
+        let (model, columns) = reduced
+            .as_ref()
+            .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
+        let setup = start.elapsed();
+        let mut trial = settings.clone();
+        trial.iteration_limit -= prior.iterations;
+        trial.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        let answer = search(
+            model,
+            columns,
+            trial,
+            node_limit - prior.nodes,
+            &|mut progress| {
+                progress.nodes += prior.nodes;
+                progress.iterations += prior.iterations;
+                report(progress);
+            },
+            Origin::Recognition,
+        )
+        .map_err(|error| match &reduced {
+            Some(r) => r.expand_error(error),
+            None => error,
+        })?;
+
+        // Feasibility tolerances are absolute in the original row units.
+        let checked = answer.postsolve(start, setup, |point| {
+            let x = match reduced {
+                Some(r) => r.expand(target, point.x),
+                None => point.x,
+            };
+            candidate(problem, x, ids, settings.tolerance.min(1e-8))
+                .filter(|p| p.objective == point.objective)
+        });
+        Ok(merge(prior, checked, problem.sense().sign(), bound))
     };
 
-    let setup = start.elapsed();
-    let mut trial = settings.clone();
-    trial.iteration_limit -= prior.iterations;
-    trial.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-    let answer = search(
-        &normal,
-        ids,
-        trial,
-        node_limit - prior.nodes,
-        &|mut progress| {
-            progress.nodes += prior.nodes;
-            progress.iterations += prior.iterations;
-            report(progress);
-        },
-        Origin::Recognition,
-    )?;
+    // Some structures require an explicit price equation. Try them first.
+    if normal.is_some() && visit(None)? {
+        return Ok(true);
+    }
 
-    // Feasibility tolerances are absolute in the original row units.
-    Ok(Some(answer.postsolve(start, setup, |point| {
-        candidate(problem, point.x, ids, settings.tolerance.min(1e-8))
-            .filter(|p| p.objective == point.objective)
-    })))
+    // Intersecting one-sided rows or removing an outer total can expose
+    // a new definition. Substitute once, with the remaining budget.
+    if ids.len() < target.num_vars()
+        && reduce::total_column(target).is_some()
+        && let Some(reduced) = reduce::project(target, ids, expired)
+    {
+        return visit(Some(reduced));
+    }
+    Ok(false)
 }
 
 // Keep the earliest verified point time, the cheaper assignment and
 // both attempts' LP charges. Only a completed proof can end the solve.
-pub(super) fn merge(
-    result: &mut MilpSolution,
-    mut trial: MilpSolution,
-    sign: f64,
-    bound: &mut f64,
-) -> bool {
+fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &mut f64) -> bool {
     result.nodes += trial.nodes;
     result.iterations += trial.iterations;
 
