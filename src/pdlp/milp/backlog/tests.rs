@@ -11,6 +11,7 @@ fn evaluate(
         ids,
         &mut Budget {
             nodes: u64::MAX,
+            tolerance: 1e-8,
             iterations: u64::MAX,
             stop: &stop,
             start: Instant::now(),

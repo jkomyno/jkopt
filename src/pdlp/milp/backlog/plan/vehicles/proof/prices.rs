@@ -55,6 +55,30 @@ impl Prices {
 }
 
 impl Customer {
+    pub(super) fn evaluate(&self, days: usize, plan: Plan, price: Prices) -> i64 {
+        let mut earned = 0;
+        for t in 0..days {
+            if plan.visits(t) {
+                earned -= UNIT * self.fee[usize::from(!plan.small(t))][t];
+            }
+        }
+        for item in self.products() {
+            let mut best = 0;
+            for t in (0..days).rev() {
+                if plan.visits(t) {
+                    let toll = if plan.small(t) {
+                        price.truck[t] * item.weight
+                    } else {
+                        0
+                    };
+                    best = best.max(item.saved[t] * UNIT - price.stock[item.stock] - toll);
+                }
+                earned += best * item.demand[t];
+            }
+        }
+        earned
+    }
+
     pub(super) fn usage(&self, days: usize, plan: Plan, price: Prices) -> Demand {
         let mut load = Demand::default();
         for t in 0..days {

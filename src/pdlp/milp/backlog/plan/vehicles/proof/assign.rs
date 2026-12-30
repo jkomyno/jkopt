@@ -1,0 +1,253 @@
+//! Use the same volume network to bound a schedule and to recover
+//! shipments after selecting a particular vehicle at each stop.
+
+use super::{
+    Budget, CLIENTS, Class, Fleet, PERIODS, PRODUCTS, Plan, Trucks,
+    flow::{Flow, NONE},
+};
+const INF: i64 = i64::MAX / 4;
+
+#[derive(Default, Clone, Copy, Debug)]
+pub(super) struct Assignment {
+    pub(super) stops: [Plan; CLIENTS],
+    pub(super) second: [u16; PERIODS],
+    pub(super) bill: i64,
+}
+
+pub(super) struct Trip<'a> {
+    pub(super) trucks: &'a Trucks,
+    pub(super) class: &'a Class,
+    pub(super) reserved: u16,
+    pub(super) plan: Assignment,
+    pub(super) fixed: u16,
+}
+type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
+impl Trip<'_> {
+    fn run(&self, flow: &mut Flow, arcs: &mut Owners, budget: &mut Budget<'_>) -> Option<i64> {
+        flow.clear();
+        let data = self.trucks;
+        let s = self.class;
+        let mut trip = [[0usize; 3]; PERIODS];
+        let mut price = s.base;
+        for (t, row) in trip.iter_mut().enumerate().take(data.days) {
+            let bit = 1 << t;
+            row[0] = flow.node();
+            flow.arc(row[0], 1, data.small[t], 0);
+            let count = data.regular[t] - i64::from(self.reserved & bit != 0);
+            row[1] = flow.node();
+            if self.fixed & bit != 0 {
+                row[2] = flow.node();
+                flow.arc(row[1], 1, data.large[t], 0);
+                flow.arc(row[2], 1, data.large[t], 0);
+            } else {
+                flow.arc(row[1], 1, data.large[t] * count, 0);
+            }
+        }
+        for j in 0..PRODUCTS {
+            if s.supply[j] > 0 {
+                flow.arc(0, 2 + j, s.supply[j] * s.weight[j], 0);
+            }
+        }
+        for (i, c) in s.customers.iter().enumerate() {
+            let plan = self.plan.stops[i];
+            for t in 0..data.days {
+                if plan.visits(t) {
+                    price += c.fee[usize::from(!plan.small(t))][t];
+                }
+            }
+            for (j, p) in c.products().iter().enumerate() {
+                let mut last = None;
+                let mut demand = 0;
+                for (t, row) in trip.iter().enumerate().take(data.days) {
+                    demand += p.demand[t] * p.weight;
+                    if !plan.visits(t) {
+                        continue;
+                    }
+                    let node = flow.node();
+                    let at = if plan.small(t) {
+                        0
+                    } else if self.fixed & (1 << t) != 0 && self.plan.second[t] & (1 << i) != 0 {
+                        2
+                    } else {
+                        1
+                    };
+                    if demand > 0 {
+                        flow.arc(2 + p.stock, node, demand, 0);
+                        demand = 0;
+                    }
+                    if let Some(from) = last {
+                        flow.arc(from, node, INF, 0);
+                    }
+                    arcs[i][j][t] =
+                        flow.arc(node, row[at], INF, -p.saved[t] * (data.scale / p.weight));
+                    last = Some(node);
+                }
+            }
+        }
+        flow.cost(price * data.scale, budget)
+    }
+
+    pub(super) fn fit(
+        &mut self,
+        flow: &mut Flow,
+        limit: i64,
+        budget: &mut Budget<'_>,
+    ) -> Option<Option<Assignment>> {
+        let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
+        let bill = self.run(flow, &mut arcs, budget)?;
+        if bill >= limit {
+            return Some(None);
+        }
+        let mut answer = self.plan;
+        answer.bill = bill;
+        for t in 0..self.trucks.days {
+            let bit = 1 << t;
+            if self.fixed & bit != 0 || self.reserved & bit != 0 || self.trucks.regular[t] < 2 {
+                continue;
+            }
+            let mut used = 0;
+            let mut total = 0;
+            let mut weight = [0i64; CLIENTS];
+            for (i, c) in self.class.customers.iter().enumerate() {
+                if self.plan.stops[i].full & bit != 0 {
+                    used |= 1u16 << i;
+                    for p in &arcs[i][..c.count] {
+                        weight[i] += flow.amount(p[t]);
+                    }
+                    total += weight[i];
+                }
+            }
+            let cap = self.trucks.large[t];
+            if total <= cap {
+                answer.second[t] = 0;
+                continue;
+            }
+            // Both regular vehicles are interchangeable. Keep a
+            // representative of each unordered bipartition of stops.
+            let mut part = used & (used - 1);
+            let mut fits = false;
+            while part != 0 {
+                let mut sum = 0;
+                let mut bits = part;
+                while bits != 0 {
+                    sum += weight[bits.trailing_zeros() as usize];
+                    bits &= bits - 1;
+                }
+                if sum <= cap && total - sum <= cap {
+                    fits = true;
+                    answer.second[t] = part;
+                    break;
+                }
+                part = (part - 1) & used & (used - 1);
+            }
+            if fits {
+                continue;
+            }
+            let mut best = None;
+            let mut cap = limit;
+            let other = used & (used - 1);
+            // A single vehicle can serve all visits as well. A
+            // partition with an empty part still limits total volume.
+            let mut part = other;
+            self.fixed |= bit;
+            loop {
+                self.plan.second[t] = part;
+                if let Some(hit) = self.fit(flow, cap, budget)? {
+                    cap = hit.bill;
+                    best = Some(hit);
+                }
+                if part == 0 {
+                    break;
+                }
+                part = (part - 1) & other;
+            }
+            self.fixed &= !bit;
+            self.plan.second[t] = 0;
+            return Some(best);
+        }
+        Some(Some(answer))
+    }
+}
+
+impl Trucks {
+    pub(super) fn lift(
+        &self,
+        f: &Fleet,
+        answer: &[Assignment; 2],
+        flow: &mut Flow,
+        budget: &mut Budget<'_>,
+        width: usize,
+    ) -> Option<Vec<f64>> {
+        let mut x = vec![0.; width];
+        let mut stocks = [[0i64; PRODUCTS]; PERIODS];
+        let mut weight = [0; PRODUCTS];
+        let used = answer.map(|a| a.stops.iter().fold(0, |mask, p| mask | p.full));
+        for (i, &plan) in answer.iter().enumerate() {
+            let reserved = if i == 0 { used[1] } else { 0 };
+            let class = &self.classes[i];
+            let mut fixed = 0;
+            for (t, &count) in self.regular.iter().enumerate().take(self.days) {
+                if count == 2 && reserved & (1 << t) == 0 {
+                    fixed |= 1 << t;
+                }
+            }
+            let trip = Trip {
+                trucks: self,
+                class,
+                reserved,
+                plan,
+                fixed,
+            };
+            let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
+            if trip.run(flow, &mut arcs, budget)? != plan.bill {
+                return None;
+            }
+            for (j, c) in class.customers.iter().enumerate() {
+                let group = &f.groups[c.group];
+                for (k, p) in c.products().iter().enumerate() {
+                    weight[p.stock] = p.weight;
+                    let mut sent = 0;
+                    for (t, row) in stocks.iter_mut().enumerate().take(self.days) {
+                        let b = &f.balances[t * f.n + group.streams[k]];
+                        if plan.stops[j].visits(t) {
+                            let volume = flow.amount(arcs[j][k][t]);
+                            // A shared date leaves each class just one
+                            // regular vehicle. The bound allowed the
+                            // smaller class to use both. Any failure to
+                            // lift leaves the valid lower bound intact.
+                            let second = plan.second[t] & (1 << j) != 0;
+                            let id = if plan.stops[j].small(t) {
+                                0
+                            } else if used[0] & used[1] & (1 << t) != 0 {
+                                if second || self.regular[t] != 2 {
+                                    return None;
+                                }
+                                2 - i
+                            } else {
+                                1 + usize::from(second)
+                            };
+                            let offer = &f.stops[c.stops[t][id] as usize];
+                            x[offer.columns[k] as usize] = volume as f64 / p.weight as f64;
+                            row[p.stock] += volume;
+                            sent += volume;
+                        }
+                        x[b.column] = (b.amount as i64 * p.weight - sent) as f64 / p.weight as f64;
+                    }
+                }
+            }
+        }
+        let pools = f.stocks.len() / f.days;
+        let mut sent = [0; PRODUCTS];
+        for (i, s) in f.stocks.iter().enumerate() {
+            let k = i % pools;
+            sent[k] += stocks[i / pools][k];
+            if s.column != super::super::NONE {
+                if weight[k] == 0 {
+                    return None;
+                }
+                x[s.column] = (s.available * weight[k] - sent[k]) as f64 / weight[k] as f64;
+            }
+        }
+        Some(x)
+    }
+}

@@ -2,6 +2,7 @@
 //! Infer the classes from signed links, with no row order convention.
 
 use super::{CLIENTS, Customer, Fleet, PERIODS, PRODUCTS, Trucks};
+use crate::pdlp::milp::integral::gcd;
 
 impl Trucks {
     pub(super) fn read(f: &Fleet) -> Option<Self> {
@@ -17,6 +18,9 @@ impl Trucks {
         let mut data = Trucks {
             days,
             small: [0; PERIODS],
+            large: [0; PERIODS],
+            regular: [0; PERIODS],
+            scale: 1,
             classes: Default::default(),
         };
         let mut seen = vec![false; f.vehicles.len()];
@@ -31,20 +35,25 @@ impl Trucks {
             sizes[t] += 1;
             if idx == 0 {
                 data.small[t] = f.vehicles[stop.vehicle].free;
+            } else {
+                data.regular[t] += 1;
+                data.large[t] = data.large[t].max(f.vehicles[stop.vehicle].free);
             }
         }
         if sizes[..days].iter().any(|&v| v < 2) {
             return None;
         }
         let mut gates = vec![u16::MAX; f.stops.iter().map(|s| s.gate as usize + 1).max()?];
-        for g in &f.groups {
+        let mut weights = [0; PRODUCTS];
+        for (index, g) in f.groups.iter().enumerate() {
             let mut customer = Customer {
                 count: g.len,
+                group: index,
                 ..Default::default()
             };
             let mut assigned = [0u8; PERIODS];
             let mut class = None;
-            for stop in &f.stops[g.first..g.end] {
+            for (j, stop) in f.stops[g.first..g.end].iter().enumerate() {
                 let t = stop.day;
                 let id = carrier[t].iter().position(|&id| id == stop.vehicle)?;
                 let bit = 1 << id;
@@ -68,6 +77,7 @@ impl Trucks {
                     customer.fee[i][t] = customer.fee[i][t].min(stop.fee);
                 }
                 assigned[t] |= bit;
+                customer.stops[t][id] = (g.first + j) as u16;
                 for (p, &weight) in customer.items[..g.len].iter_mut().zip(&stop.weight) {
                     if p.weight != 0 && p.weight != weight {
                         return None;
@@ -84,6 +94,13 @@ impl Trucks {
             }
             for (j, p) in customer.items[..g.len].iter_mut().enumerate() {
                 p.stock = g.sources[j];
+                // Flow capacities use volume. Every unit in the same
+                // inventory pool must occupy the same space.
+                let old = std::mem::replace(&mut weights[p.stock], p.weight);
+                if old != 0 && old != p.weight {
+                    data.scale = 0;
+                }
+                side.weight[p.stock] = p.weight;
                 side.supply[p.stock] = f.stocks[(days - 1) * pools + p.stock].available;
                 let mut total = 0;
                 for t in 0..days {
@@ -99,6 +116,22 @@ impl Trucks {
         }
         if data.classes.iter().any(|g| g.customers.is_empty()) {
             return None;
+        }
+        // Measure the exact cost per unit of volume in a common
+        // currency. Keep every scaled objective below 2^61, including
+        // at most 2 * CLIENTS * PERIODS fees of at most 2^20 each.
+        for w in weights.into_iter().filter(|&w| w > 0) {
+            let next = data.scale / gcd(data.scale, w) * w;
+            data.scale = if next <= 1 << 20 { next } else { 0 };
+        }
+        let base = data.classes[0].base + data.classes[1].base;
+        if i128::from(base) * i128::from(data.scale) > 1 << 60 {
+            data.scale = 0;
+        }
+        // Enumerate the side with fewer products first.
+        let width = |c: &super::Class| c.customers.iter().map(|u| u.count).sum::<usize>();
+        if width(&data.classes[1]) > width(&data.classes[0]) {
+            data.classes.swap(0, 1);
         }
         Some(data)
     }

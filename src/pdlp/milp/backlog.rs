@@ -246,6 +246,7 @@ impl Series {
 
 pub(super) struct Budget<'a> {
     pub(super) nodes: u64,
+    pub(super) tolerance: f64,
     pub(super) iterations: u64,
     pub(super) stop: &'a dyn Fn() -> bool,
     pub(super) start: Instant,

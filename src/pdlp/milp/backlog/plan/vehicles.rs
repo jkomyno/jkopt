@@ -2,7 +2,8 @@
 //! capacity and the full backlog table would be too wide. Group
 //! compatible loads that can share a stop fee. Replan one group
 //! against the unused space and inventory left by all other groups.
-//! This is an incumbent heuristic and contributes no bound.
+//! This initial solution is a heuristic. A separate pricing pass
+//! proves bounds when two classes share compatible fleets.
 
 mod combinations;
 mod exchange;
@@ -294,14 +295,28 @@ pub(in crate::pdlp::milp::backlog) fn trial(
         candidate(p, x, ids, 0.)
     };
     fleet.seed(best, &stop)?;
-    let first = point(&fleet, best)?;
+    let mut first = point(&fleet, best)?;
     budget.found();
     let mut lower = None;
     if proof::ready(fleet.days, budget) {
         for (g, plan) in best.iter().enumerate() {
             fleet.reserve(g, &plan.picks, -1);
         }
-        lower = proof::price(&fleet, budget);
+        if let Some((value, witness)) = proof::price(&fleet, budget, p.num_vars()) {
+            lower = Some(value);
+            if let Some(mut x) = witness {
+                super::activate(p, &o.integer, &mut x);
+                let sign = p.sense().sign();
+                if let Some(point) = candidate(p, x, ids, budget.tolerance.min(1e-8))
+                    && sign * (point.objective - first.objective) < 0.
+                {
+                    first = point;
+                }
+            }
+            if p.sense().sign() * (first.objective - p.offset()) <= value {
+                return Some((first, None, lower));
+            }
+        }
         for (g, plan) in best.iter().enumerate() {
             fleet.reserve(g, &plan.picks, 1);
         }

@@ -13,6 +13,7 @@ fn fleet(seed: usize) -> Fleet {
 fn budget() -> Budget<'static> {
     Budget {
         nodes: u64::MAX,
+        tolerance: 1e-8,
         iterations: u64::MAX,
         start: Instant::now(),
         first: None,
@@ -50,13 +51,13 @@ fn pricing_never_spends_a_short_tree_or_reports_a_partial_partition() {
     b.iterations = 0;
     assert!(!ready(f.days, &b));
     b.iterations = 1;
-    assert!(price(&f, &mut b).is_none());
+    assert!(price(&f, &mut b, 256).is_none());
     assert_eq!(b.iterations, 0);
     let mut b = budget();
     b.stop = &|| true;
-    assert!(price(&f, &mut b).is_none());
+    assert!(price(&f, &mut b, 256).is_none());
     let mut b = budget();
-    assert!(price(&f, &mut b).unwrap() > 0.);
+    assert!(price(&f, &mut b, 256).unwrap().0 > 0.);
     assert!(b.nodes < u64::MAX && b.iterations < u64::MAX);
 }
 
@@ -129,4 +130,170 @@ fn all_profiles_match_independent_delivery_dates() {
             3usize.pow(allow.count_ones()) << (days - allow.count_ones() as usize)
         );
     }
+}
+
+#[test]
+fn transport_cost_matches_all_two_by_two_allocations() {
+    let mut f = flow::Flow::default();
+    for seed in 0i64..512 {
+        f.clear();
+        let caps = [seed % 4, (seed / 4) % 4, (seed / 16) % 4, (seed / 64) % 4];
+        let costs = [
+            (seed * 3) % 19 - 12,
+            (seed * 7) % 13 - 10,
+            (seed * 11) % 23 - 17,
+            (seed * 17) % 11 - 6,
+        ];
+        for i in 0..2 {
+            f.arc(0, 2 + i, caps[i], 0);
+            f.arc(4 + i, 1, caps[2 + i], 0);
+        }
+        let mut arcs = [0; 4];
+        for (i, &cost) in costs.iter().enumerate() {
+            arcs[i] = f.arc(2 + i / 2, 4 + i % 2, 3, cost);
+        }
+        let mut best = 0;
+        for a in 0..=caps[0].min(caps[2]) {
+            for b in 0..=(caps[0] - a).min(caps[3]) {
+                for c in 0..=caps[1].min(caps[2] - a) {
+                    for d in 0..=(caps[1] - c).min(caps[3] - b) {
+                        best = best.min(a * costs[0] + b * costs[1] + c * costs[2] + d * costs[3]);
+                    }
+                }
+            }
+        }
+        let base = 1000;
+        assert_eq!(f.cost(base, &mut budget()), Some(base + best));
+        assert_eq!(
+            arcs.iter()
+                .zip(costs)
+                .map(|(&edge, rate)| f.amount(edge) * rate)
+                .sum::<i64>(),
+            best
+        );
+    }
+    let mut b = budget();
+    b.iterations = 0;
+    f.clear();
+    f.arc(0, 1, 1, -1);
+    assert!(f.cost(0, &mut b).is_none());
+    assert_eq!(b.nodes, u64::MAX - 1);
+}
+
+fn single_date(seed: i64) -> Trucks {
+    let mut data = Trucks {
+        days: 1,
+        classes: Default::default(),
+        scale: 6,
+        small: [1 + seed % 5; PERIODS],
+        large: [2 + seed / 5 % 5; PERIODS],
+        regular: [1 + seed % 2; PERIODS],
+    };
+    for (i, g) in data.classes.iter_mut().enumerate() {
+        let mut c = Customer {
+            count: 1,
+            ..Default::default()
+        };
+        let k = i as i64;
+        c.fee[0][0] = 1 + (seed * 7 + 3 * k) % 11;
+        c.fee[1][0] = 1 + (seed * 11 + 5 * k) % 13;
+        let item = &mut c.items[0];
+        item.stock = i;
+        item.weight = 2 + k;
+        item.demand[0] = 1 + (seed / 7 + k) % 4;
+        item.saved[0] = 1 + (3 * seed + 11 * k) % 23;
+        g.weight[i] = item.weight;
+        g.demand[i] = item.demand[0];
+        g.supply[i] = 1 + (seed / 11 + 3 * k) % 5;
+        g.base = item.demand[0] * item.saved[0];
+        g.customers.push(c);
+    }
+    data
+}
+
+#[test]
+fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
+    let mut w = search::Workspace::default();
+    for seed in 0..768 {
+        let data = single_date(seed);
+        // Give every available vehicle to either customer or neither.
+        // Several stops on the same date can split a delivery.
+        let mut best = i64::MAX;
+        for mut choice in 0..3u32.pow(1 + data.regular[0] as u32) {
+            let mut space = [0; 2];
+            let mut bill = 0;
+            for k in 0..=data.regular[0] {
+                let id = (choice % 3) as usize;
+                choice /= 3;
+                if id == 2 {
+                    continue;
+                }
+                let c = &data.classes[id].customers[0];
+                space[id] += if k == 0 { data.small[0] } else { data.large[0] };
+                bill += c.fee[usize::from(k != 0)][0] * data.scale;
+            }
+            for (i, g) in data.classes.iter().enumerate() {
+                let item = g.customers[0].items[0];
+                let delivered = space[i].min(g.supply[i].min(g.demand[i]) * item.weight);
+                bill +=
+                    g.base * data.scale - delivered * item.saved[0] * (data.scale / item.weight);
+            }
+            best = best.min(bill);
+        }
+        let offers = data.offers(&mut budget()).unwrap();
+        let (value, _) = data.search(&offers, &mut w, &mut budget()).unwrap();
+        assert!(offers[0].0 * data.scale <= best * UNIT);
+        // With only one customer on each side and a single date,
+        // there are no other inventory or packing relaxations.
+        let fee = data
+            .classes
+            .iter()
+            .flat_map(|g| g.customers[0].fee.iter())
+            .map(|r| r[0])
+            .min()
+            .unwrap();
+        let cutoff = offers[0].0 * data.scale / UNIT + fee * data.scale;
+        assert_eq!(value, best.min(cutoff), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_regular_vehicle_cannot_split_a_single_stop() {
+    let mut data = single_date(1);
+    data.large[0] = 5;
+    let g = &mut data.classes[0];
+    g.weight[0] = 2;
+    g.supply[0] = 6;
+    g.base = 0;
+    g.customers.clear();
+    let mut plan = assign::Assignment::default();
+    for stop in plan.stops.iter_mut().take(3) {
+        let mut c = Customer {
+            count: 1,
+            ..Default::default()
+        };
+        c.fee[1][0] = 1;
+        c.items[0].weight = 2;
+        c.items[0].demand[0] = 2;
+        c.items[0].saved[0] = 6;
+        g.base += 12;
+        g.customers.push(c);
+        stop.full = 1;
+    }
+    let mut trip = assign::Trip {
+        trucks: &data,
+        class: &data.classes[0],
+        reserved: 0,
+        plan,
+        fixed: 0,
+    };
+    let mut f = flow::Flow::default();
+    let mut b = budget();
+    // Two trucks can take volumes 4 and 5. The aggregated bill
+    // would fit 10 by splitting a stop across the two trucks.
+    let answer = trip.fit(&mut f, i64::MAX, &mut b).unwrap().unwrap();
+    assert_eq!(answer.bill, (3 + 3 * 3) * 6);
+    assert_ne!(answer.second[0], 0);
+    b.nodes = 1;
+    assert!(trip.fit(&mut f, i64::MAX, &mut b).is_none());
 }

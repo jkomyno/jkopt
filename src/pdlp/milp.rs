@@ -168,9 +168,11 @@ pub struct MilpSolution {
     pub best_bound: Option<f64>,
     /// Absolute objective gap divided by max(1, |incumbent objective|).
     pub gap: Option<f64>,
-    /// LP solves started, including the root and each round of cuts.
+    /// LP solves started, including the root, each round of cuts,
+    /// restricted pricing problems and transportation relaxations.
     pub nodes: u64,
-    /// Total simplex iterations, sequential crossover pushes, pricing passes and projection sweeps.
+    /// Total simplex iterations, sequential crossover pushes, pricing passes,
+    /// transport augmentations and projection sweeps.
     /// Root activation charges up to eight propagation sweeps and one
     /// demand pricing pass, including work that yields no stronger bound.
     pub iterations: u64,
@@ -2447,6 +2449,7 @@ fn search(
     let mut closed = f64::INFINITY;
 
     let mut budget = backlog::Budget {
+        tolerance: settings.tolerance,
         nodes: node_limit.saturating_sub(result.nodes),
         iterations: settings.iteration_limit.saturating_sub(result.iterations),
         stop: &expired,

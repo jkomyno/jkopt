@@ -13,9 +13,13 @@
 //! Prices are suggested by small packing LPs. Only exhaustive pricing
 //! with nonnegative integer tariffs contributes to the bound.
 
+mod assign;
+mod flow;
 mod master;
 mod prices;
 mod read;
+mod screen;
+mod search;
 
 use super::Fleet;
 use crate::pdlp::milp::{backlog::Budget, rounding};
@@ -40,6 +44,8 @@ struct Customer {
     count: usize,
     items: [Product; PRODUCTS],
     fee: [Times; 2],
+    group: usize,
+    stops: [[u16; 3]; PERIODS],
 }
 
 impl Customer {
@@ -54,25 +60,32 @@ struct Class {
     supply: [i64; PRODUCTS],
     demand: [i64; PRODUCTS],
     base: i64,
+    weight: [i64; PRODUCTS],
 }
 
 struct Trucks {
     classes: [Class; 2],
     days: usize,
     small: Times,
+    large: Times,
+    regular: Times,
+    scale: i64,
 }
 
+type Offer = (i64, u16, Prices, Prices);
+
 impl Trucks {
-    fn lower(&self, budget: &mut Budget<'_>) -> Option<i64> {
+    fn offers(&self, budget: &mut Budget<'_>) -> Option<Vec<Offer>> {
         let full = (1 << self.days) - 1;
         let mut work = master::Work::default();
-        let mut best = i64::MAX;
+        let mut all = Vec::with_capacity(1 << self.days);
         for mask in 0..=full {
             let a = self.classes[0].price(self, mask, &mut work, budget)?;
             let b = self.classes[1].price(self, mask ^ full, &mut work, budget)?;
-            best = best.min(a.bound + b.bound);
+            all.push((a.bound + b.bound, mask, a, b));
         }
-        Some(best)
+        all.sort_unstable_by_key(|r| r.0);
+        Some(all)
     }
 }
 
@@ -84,11 +97,29 @@ pub(super) fn ready(days: usize, budget: &Budget<'_>) -> bool {
         && budget.iterations >= (2 << days)
 }
 
-pub(super) fn price(fleet: &Fleet, budget: &mut Budget<'_>) -> Option<f64> {
-    let bill = Trucks::read(fleet)?.lower(budget)?;
-    let v = bill as f64;
-    let down = if v as i64 > bill { v.next_down() } else { v };
-    Some(rounding::quotient(down, UNIT as f64).0)
+fn lower(raw: i64, scale: i64) -> f64 {
+    let v = raw as f64;
+    let down = if v as i64 > raw { v.next_down() } else { v };
+    rounding::quotient(down, scale as f64).0
+}
+
+pub(super) fn price(
+    fleet: &Fleet,
+    budget: &mut Budget<'_>,
+    width: usize,
+) -> Option<(f64, Option<Vec<f64>>)> {
+    let data = Trucks::read(fleet)?;
+    let offers = data.offers(budget)?;
+    let floor = lower(offers[0].0, UNIT);
+    if data.scale == 0 {
+        return Some((floor, None));
+    }
+    let mut w = search::Workspace::default();
+    let Some((cost, answer)) = data.search(&offers, &mut w, budget) else {
+        return Some((floor, None));
+    };
+    let point = answer.and_then(|a| data.lift(fleet, &a, &mut w.flow, budget, width));
+    Some((floor.max(lower(cost, data.scale)), point))
 }
 
 #[cfg(test)]
