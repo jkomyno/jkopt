@@ -370,8 +370,13 @@ mod tests {
 
     #[test]
     fn disjoint_vehicle_plans_match_joint_volume_tables() {
-        for seed in 0..64 {
-            let (f, n) = input(seed);
+        for seed in 0..192 {
+            let (mut f, n) = input(seed % 64);
+            // Exercise exact bounds and compressed bounds with many
+            // discarded low bits. Prices stay integral.
+            for (i, b) in f.balances.iter_mut().enumerate() {
+                b.penalty *= [1, 4117, 1_000_003][seed / 64] + (i * 163 + seed) as i64 % 7;
+            }
             let d = Trucks::read(&f).unwrap();
             let layouts = d
                 .classes

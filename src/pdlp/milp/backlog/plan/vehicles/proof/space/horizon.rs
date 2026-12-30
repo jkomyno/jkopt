@@ -3,47 +3,42 @@
 //! vehicles a class needs only cumulative deliveries. They determine
 //! both the unserved orders and remaining stock at every date.
 //!
-//! The sum of the two independent optima bounds the joint savings.
-//! If both use a vehicle, at least one must give it up. Split on that
-//! conflict and solve only the side losing the vehicle. Disjoint paths
-//! attain their bound. Exhaustion of the work budget abandons the proof.
+//! Price the remaining trucks backward. Each class can use any truck
+//! after paying its toll. Add each remaining toll back just once, since
+//! at most one class can use it. The two independent savings tables
+//! therefore bound all joint continuations of a partial schedule.
+//! Enumerate only those that can still improve the best joint cost.
 
 use super::{Class, Fleet, Layout, Trucks, VEHICLES, WIDTH, WORK};
 use crate::pdlp::milp::backlog::plan::Axis;
 
 #[derive(Clone, Copy, Default)]
-struct Plan {
-    used: u16,
-    gain: i64,
-    keys: [u16; VEHICLES],
-}
-
-#[derive(Clone, Copy, Default)]
 struct Trip {
     room: u64,
     end: usize,
+    offset: usize,
 }
 
 struct Model {
     axes: [Axis; 32],
     packed: Vec<u64>,
     high: u64,
-    trips: [Trip; VEHICLES],
+    trips: [Trip; VEHICLES + 1],
     offers: Vec<(usize, i64)>,
-    cache: Vec<(u16, Plan)>,
+    upper: Vec<u16>,
+    shift: u32,
 }
 
 struct Work<'a> {
-    score: Vec<i64>,
-    steps: Vec<u16>,
     left: usize,
     stop: &'a dyn Fn() -> bool,
 }
 
 impl Work<'_> {
     fn charge(&mut self, n: usize) -> Option<()> {
+        let before = self.left;
         self.left = self.left.checked_sub(n)?;
-        (!(self.stop)()).then_some(())
+        (before / 4096 == self.left / 4096 || !(self.stop)()).then_some(())
     }
 }
 
@@ -93,16 +88,21 @@ impl Model {
                 }
             }
         }
-        let mut trips = [Trip::default(); VEHICLES];
+        let mut trips = [Trip::default(); VEHICLES + 1];
+        let mut cells = 0;
+        let mut states = 1;
         let mut offers = Vec::new();
         for (i, s) in layout.slots[..n].iter().enumerate() {
             let t = s.day;
             work.charge(width * f.n)?;
+            let mut end = 1;
             let mut room = high + sum * stock[t].min(total as i64) as u64;
             for c in &g.customers {
                 for &k in &f.groups[c.group].streams[..c.count] {
                     let demand = f.balances[t * f.n + k].amount as i64 * layout.units;
-                    room += field[k] * demand.min(axes[k].size as i64 - 1) as u64;
+                    let due = demand.min(axes[k].size as i64 - 1) as usize;
+                    room += field[k] * due as u64;
+                    end += axes[k].step * due;
                 }
             }
             // One truck can make several stops. Charge its fee once
@@ -137,98 +137,79 @@ impl Model {
             trips[i] = Trip {
                 room,
                 end: offers.len(),
+                offset: cells,
             };
+            // Only orders already released can have been served.
+            cells += states;
+            states = end;
         }
+        trips[n].offset = cells;
+        let bits = i64::BITS - (g.base * scale).leading_zeros();
         Some(Self {
             axes,
             packed,
             high,
             trips,
             offers,
-            cache: Vec::new(),
+            upper: vec![0; cells + states],
+            shift: bits.saturating_sub(15),
         })
     }
 
-    fn best(&mut self, n: usize, banned: u16, work: &mut Work<'_>) -> Option<Plan> {
-        // A plan optimal on a superset remains optimal as long as
-        // all vehicles it actually used are still permitted.
-        if let Some((_, plan)) = self
-            .cache
-            .iter()
-            .rev()
-            .find(|(old, p)| old & !banned == 0 && p.used & banned == 0)
-        {
-            return Some(*plan);
-        }
-        let width = self.packed.len();
-        let score = &mut work.score[..width];
-        score.fill(-1);
-        score[0] = 0;
-        let mut end = 1;
-        let mut best = (0, 0);
-        let mut begin = 0;
-        let mut active = 0u16;
-        for (i, trip) in self.trips[..n].iter().enumerate() {
-            let offers = &self.offers[begin..trip.end];
-            begin = trip.end;
-            if banned & (1 << i) != 0 || offers.is_empty() {
-                continue;
-            }
-            if (work.stop)() {
-                return None;
-            }
-            active |= 1 << i;
-            let step = &mut work.steps[i * width..(i + 1) * width];
-            step.fill(0);
-            work.left = work.left.checked_sub(width)?;
-            for k in (0..end).rev() {
-                let old = score[k];
-                if old < 0 {
-                    continue;
-                }
-                work.left = work.left.checked_sub(offers.len())?;
-                if k.is_multiple_of(256) && (work.stop)() {
-                    return None;
-                }
-                let free = trip.room - self.packed[k];
-                for &(key, gain) in offers {
-                    if (free - self.packed[key]) & self.high != self.high {
-                        continue;
-                    }
-                    let next = k + key;
-                    let value = old + gain;
-                    if value > score[next] {
-                        score[next] = value;
-                        step[next] = key as u16;
-                        end = end.max(next + 1);
-                        if value > best.0 {
-                            best = (value, next);
-                        }
-                    }
-                }
-            }
-        }
-        let mut plan = Plan {
-            gain: best.0,
-            ..Plan::default()
+    fn start(&self, i: usize) -> usize {
+        if i == 0 { 0 } else { self.trips[i - 1].end }
+    }
+
+    fn price(&mut self, i: usize, work: &mut Work<'_>) -> Option<i64> {
+        let trip = self.trips[i];
+        let bids = &self.offers[self.start(i)..trip.end];
+        let prev = if i == 0 {
+            self.high
+        } else {
+            self.trips[i - 1].room
         };
-        let mut state = best.1;
-        for i in (0..n).rev() {
-            if active & (1 << i) == 0 {
+        let (before, after) = self.upper.split_at_mut(self.trips[i + 1].offset);
+        let here = &mut before[trip.offset..];
+        let mut sum = 0i128;
+        let mut count = 0;
+        work.charge(here.len())?;
+        for (k, v) in here.iter_mut().enumerate() {
+            let load = self.packed[k];
+            if (prev - load) & self.high != self.high {
                 continue;
             }
-            let key = work.steps[i * width + state];
-            if key != 0 {
-                state -= key as usize;
-                plan.keys[i] = key;
-                plan.used |= 1 << i;
+            let free = trip.room - load;
+            let skip = i64::from(after[k]) << self.shift;
+            let mut best = skip;
+            work.charge(bids.len())?;
+            for &(m, gain) in bids {
+                if (free - self.packed[m]) & self.high == self.high {
+                    best = best.max(gain + (i64::from(after[k + m]) << self.shift));
+                }
             }
+            // Round future savings up and tolls down. Both operations
+            // can only loosen the upper bound. The actual path keeps
+            // its exact integer gain throughout the joint search.
+            *v = u16::try_from((best + ((1 << self.shift) - 1)) >> self.shift).ok()?;
+            sum += i128::from(best - skip);
+            count += 1;
         }
-        debug_assert_eq!(state, 0);
-        if self.cache.len() < 128 {
-            self.cache.push((banned, plan));
+        Some((sum / count) as i64)
+    }
+
+    fn charge(&mut self, i: usize, toll: i64) {
+        let cost = (toll >> self.shift).min(i64::from(u16::MAX)) as u16;
+        if cost == 0 {
+            return;
         }
-        Some(plan)
+        let (before, after) = self.upper.split_at_mut(self.trips[i + 1].offset);
+        for (v, &skip) in before[self.trips[i].offset..].iter_mut().zip(after.iter()) {
+            *v = v.saturating_sub(cost).max(skip);
+        }
+    }
+
+    fn bound(&self, i: usize, k: usize) -> i64 {
+        i64::from(self.upper[self.trips[i].offset + k]) << self.shift
     }
 }
 
@@ -236,34 +217,86 @@ struct Search<'a> {
     sides: [Model; 2],
     work: Work<'a>,
     n: usize,
+    prices: [i64; VEHICLES + 1],
     best: i64,
-    answer: [Plan; 2],
+    answer: [[u16; VEHICLES]; 2],
+    current: [[u16; VEHICLES]; 2],
 }
 
 impl Search<'_> {
-    fn visit(&mut self, banned: [u16; 2], pair: [Plan; 2]) -> Option<()> {
-        let gain = pair[0].gain + pair[1].gain;
-        if gain <= self.best {
+    fn price(&mut self) -> Option<()> {
+        for i in (0..self.n).rev() {
+            let a = self.sides[0].price(i, &mut self.work)?;
+            let b = self.sides[1].price(i, &mut self.work)?;
+            // Each class estimates the opportunity cost of removing
+            // this vehicle over all permissible incoming loads. Use
+            // the lower of those averages as a shared price. Any
+            // nonnegative choice is valid, including the overflow cap.
+            let toll = a.min(b).min((1 << 62) - self.prices[i + 1]);
+            self.prices[i] = toll + self.prices[i + 1];
+            for g in &mut self.sides {
+                g.charge(i, toll);
+            }
+        }
+        Some(())
+    }
+
+    fn visit(&mut self, i: usize, pos: [usize; 2], gain: i64) -> Option<()> {
+        if i == self.n {
+            if gain > self.best {
+                self.best = gain;
+                self.answer = self.current;
+            }
             return Some(());
         }
-        let both = pair[0].used & pair[1].used;
-        if both == 0 {
-            self.best = gain;
-            self.answer = pair;
+        self.work.charge(1)?;
+        let mut idle = gain + self.prices[i + 1];
+        let mut extra = [0; 2];
+        for (j, m) in self.sides.iter().enumerate() {
+            let skip = m.bound(i + 1, pos[j]);
+            idle += skip;
+            extra[j] = m.bound(i, pos[j]) - skip + self.prices[i] - self.prices[i + 1];
+        }
+        // One class can improve on skipping this vehicle. Take the
+        // larger opportunity and leave the other class unchanged.
+        let first = usize::from(extra[0] < extra[1]);
+        if idle + extra[first] <= self.best {
             return Some(());
         }
-        let bit = both.isolate_lowest_one();
-        let mut alt = [Plan::default(); 2];
-        for i in 0..2 {
-            alt[i] = self.sides[i].best(self.n, banned[i] | bit, &mut self.work)?;
+        self.current[0][i] = 0;
+        self.current[1][i] = 0;
+        if idle > self.best {
+            self.visit(i + 1, pos, gain)?;
         }
-        let first = usize::from(pair[0].gain - alt[0].gain > pair[1].gain - alt[1].gain);
-        for i in [first, first ^ 1] {
-            let mut next = pair;
-            next[i] = alt[i];
-            let mut ban = banned;
-            ban[i] |= bit;
-            self.visit(ban, next)?;
+
+        for j in [first, first ^ 1] {
+            if idle + extra[j] <= self.best {
+                break;
+            }
+            let m = &self.sides[j];
+            let k = pos[j];
+            let trip = m.trips[i];
+            let free = trip.room - m.packed[k];
+            let rest = idle - m.bound(i + 1, k);
+            let start = m.start(i);
+            self.work.charge(trip.end - start)?;
+            for bid in (start..trip.end).rev() {
+                let m = &self.sides[j];
+                let (q, v) = m.offers[bid];
+                if (free - m.packed[q]) & m.high != m.high
+                    || rest + v + m.bound(i + 1, k + q) <= self.best
+                {
+                    continue;
+                }
+                let mut next = pos;
+                next[j] += q;
+                self.current[j][i] = q as u16;
+                self.visit(i + 1, next, gain + v)?;
+                self.current[j][i] = 0;
+                if idle + extra[j] <= self.best {
+                    break;
+                }
+            }
         }
         Some(())
     }
@@ -276,34 +309,25 @@ pub(super) fn allocate(
     x: &mut [f64],
     stop: &dyn Fn() -> bool,
 ) -> Option<i64> {
-    let n = layouts[0].n;
-    let mut work = Work {
-        score: Vec::new(),
-        steps: Vec::new(),
-        left: WORK,
-        stop,
-    };
+    if stop() {
+        return None;
+    }
+    let mut work = Work { left: WORK, stop };
     let mut read = |i: usize| Model::read(f, &data.classes[i], layouts[i], data.scale, &mut work);
-    let mut sides = [read(0)?, read(1)?];
-    let width = sides[0].packed.len().max(sides[1].packed.len());
-    work.score.resize(width, 0);
-    work.steps.resize(width * n, 0);
-    let pair = [
-        sides[0].best(n, 0, &mut work)?,
-        sides[1].best(n, 0, &mut work)?,
-    ];
     let mut search = Search {
-        sides,
+        sides: [read(0)?, read(1)?],
         work,
-        n,
+        n: layouts[0].n,
+        prices: [0; VEHICLES + 1],
         best: 0,
-        answer: [Plan::default(); 2],
+        answer: [[0; VEHICLES]; 2],
+        current: [[0; VEHICLES]; 2],
     };
-    search.visit([0; 2], pair)?;
+    search.price()?;
+    search.visit(0, [0, 0], 0)?;
     for (i, layout) in layouts.iter().enumerate() {
-        let plan = search.answer[i];
         layout.lift(&data.classes[i], f, x, data.scale, |v, k| {
-            search.sides[i].axes[k].amount(plan.keys[v] as usize)
+            search.sides[i].axes[k].amount(search.answer[i][v] as usize)
         });
     }
     Some((data.classes[0].base + data.classes[1].base) * data.scale - search.best)
