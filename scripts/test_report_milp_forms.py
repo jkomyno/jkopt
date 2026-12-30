@@ -105,9 +105,21 @@ class RecountTest(unittest.TestCase):
             validate(self.rows, self.grid)
 
 
+def check_saved(test, name, options, counts):
+    tables = Path(__file__).resolve().parents[1] / "benchmarks/results/milp"
+    with test.subTest(name=name), redirect_stdout(io.StringIO()) as output:
+        mode = "--single" if len(counts) == 2 else "--fail-on-loss"
+        test.assertEqual(main([str(tables / f"{name}.tsv"), mode, *options.split()]), 0)
+        scores = tuple(
+            int(fields[1])
+            for line in output.getvalue().splitlines()
+            if len(fields := line.split()) == 2 and fields[0] in ("accepted", "audited")
+        )
+        test.assertEqual(scores, counts)
+
+
 class SavedComparisons(unittest.TestCase):
     def test_completeness_and_pass_counts(self):
-        tables = Path(__file__).resolve().parents[1] / "benchmarks/results/milp"
         for name, options, counts in (
             ("sample/ordered", "--rounds 3", (207, 216, 93, 93)),
             (
@@ -151,19 +163,53 @@ class SavedComparisons(unittest.TestCase):
                 "--panel compact --orders original --nodes 1",
                 (40, 44, 40, 44),
             ),
+            (
+                "fleet/sample",
+                "--panel sample --orders original reverse 174387 --rounds 2",
+                (138, 144, 138, 144),
+            ),
+            (
+                "fleet/combined",
+                "--panel sample --form mixed-complement --orders 241937 728711 500471",
+                (69, 72, 69, 72),
+            ),
+            (
+                "fleet/root",
+                "--panel compact --orders original --nodes 1",
+                (40, 44, 40, 44),
+            ),
+            (
+                "fleet/compact",
+                "--panel compact --orders original --rounds 3",
+                (156, 168, 153, 165),
+            ),
+            (
+                "fleet/fixed800",
+                "--panel compact --only aligninq ran14x18-disj-8 --nodes 800 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "fleet/fixed32000",
+                "--panel compact --only mas74 mas76 --nodes 32000 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "fleet/fixed1600",
+                "--panel compact --only neos17 tr12-30 --nodes 1600 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "fleet/fixed48000",
+                "--panel compact --only gen-ip002 gen-ip054 --nodes 48000 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "fleet/berkel",
+                "--panel compact --only neos-4954672-berkel --form mixed-complement --orders 491117 201919 359237 611623 920573",
+                (5, 5, 0, 0),
+            ),
         ):
-            with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
-                mode = "--single" if name == "sample/combined" else "--fail-on-loss"
-                self.assertEqual(
-                    main([str(tables / f"{name}.tsv"), mode, *options.split()]), 0
-                )
-                scores = tuple(
-                    int(fields[1])
-                    for line in output.getvalue().splitlines()
-                    if len(fields := line.split()) == 2
-                    and fields[0] in ("accepted", "audited")
-                )
-                self.assertEqual(scores, counts)
+            check_saved(self, name, options, counts)
 
 
 if __name__ == "__main__":

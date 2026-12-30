@@ -8,6 +8,7 @@ import check_shared_vehicles as whole
 import check_vehicle_volumes as volume
 from check_fleet_horizons import SUITES, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
+from test_report_milp_forms import check_saved
 
 
 class FleetHorizons(KnownOptimum):
@@ -29,6 +30,46 @@ class FleetHorizons(KnownOptimum):
             for seed in range(1827, 1831):
                 model = generate(seed, suite)
                 self.assert_highs_optimum(mps(model, 283091), optimum(model))
+
+    def test_generated_comparisons(self):
+        for name, options, counts in (
+            (
+                "fleet/shared",
+                "--panel fleet --seed 780263 --count 20 --orders original reverse 250919 --nodes 1",
+                (360, 360, 57, 57),
+            ),
+            (
+                "fleet/shared-rewrites",
+                "--panel fleet --form mixed-complement --seed 142817 --count 20 --orders 823117 172033 --nodes 1",
+                (240, 240, 51, 51),
+            ),
+            (
+                "fleet/volume",
+                "--panel volume --seed 113513 --count 20 --orders original reverse 903541 --nodes 1",
+                (300, 300, 26, 26),
+            ),
+            (
+                "fleet/volume-rewrites",
+                "--panel volume --form mixed-complement --seed 930737 --count 20 --orders 481043 105319 --nodes 1",
+                (200, 200, 21, 21),
+            ),
+            (
+                "fleet/horizon",
+                "--panel horizon --seed 201733 --count 20 --orders original reverse 613519 --nodes 1",
+                (420, 420, 3, 3),
+            ),
+            (
+                "fleet/horizon-rewrites",
+                "--panel horizon --form mixed-complement --seed 382043 --count 20 --orders 918713 633071 --nodes 1",
+                (280, 280, 2, 2),
+            ),
+            (
+                "fleet/horizon-full",
+                "--panel horizon --seed 201733 --count 20 --orders original --nodes 4096",
+                (140, 140, 140, 140),
+            ),
+        ):
+            check_saved(self, name, options, counts)
 
 
 if __name__ == "__main__":
