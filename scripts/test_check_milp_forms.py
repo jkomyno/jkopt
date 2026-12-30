@@ -306,6 +306,15 @@ class FormsTest(unittest.TestCase):
             self.model.write_text(case["original"])
             form(self.model, self.changed, "mixed-complement", 43103)
 
+    def test_fleet_targets_survive_permutation_and_sign_changes(self):
+        cases = list(generated(517987, 1, "fleet"))
+        self.assertEqual(len({case["name"] for case, _ in cases}), 6)
+        for case, exact in cases:
+            self.assertEqual(case, exact)
+            self.assertTrue(math.isfinite(float(case["objective"])))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "mixed-complement", 713901)
+
     def test_frozen_inputs(self):
         self.assertEqual(len(inputs("sample")), 24)
         self.assertEqual(len(inputs("compact")), 72)

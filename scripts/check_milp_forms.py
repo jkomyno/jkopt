@@ -86,11 +86,18 @@ def generated(seed, count, panel="generated"):
             *((check_supply, suite) for suite in check_supply.SUITES),
             *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
         ]
+    elif panel == "fleet":
+        import check_shared_vehicles
+
+        families = [
+            (check_shared_vehicles, suite) for suite in check_shared_vehicles.SUITES
+        ]
+
     for k in range(seed, seed + count):
         for module, suite in families:
             model = module.generate(k, suite)
             name = suite
-            if panel == "delivery":
+            if panel in ("delivery", "fleet"):
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
             reference = {
                 "manifest": "generated",
@@ -229,7 +236,7 @@ def selection(parser, argv=None):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
-        choices=("sample", "compact", "generated", "delivery"),
+        choices=("sample", "compact", "generated", "delivery", "fleet"),
         default="sample",
     )
     parser.add_argument(
@@ -257,7 +264,7 @@ def selection(parser, argv=None):
                 int(order)
             except ValueError:
                 parser.error(f"{args.form} requires integer seeds")
-    if args.panel in ("generated", "delivery"):
+    if args.panel in ("generated", "delivery", "fleet"):
         count = args.count if args.count is not None else 24
         if count < 1:
             parser.error("--count must be positive")
@@ -266,7 +273,9 @@ def selection(parser, argv=None):
         )
     else:
         if args.seed is not None or args.count is not None:
-            parser.error("--seed and --count require --panel generated or delivery")
+            parser.error(
+                "--seed and --count require --panel generated, delivery or fleet"
+            )
         cases = inputs(args.panel)
     return args, cases, orders
 

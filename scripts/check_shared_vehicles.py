@@ -11,7 +11,7 @@ from typing import NamedTuple
 from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
-SUITES = ("shared", "grouped", "copies")
+SUITES = ("shared", "grouped", "copies", "uniform", "towns", "regional")
 
 
 class Truck(NamedTuple):
@@ -36,17 +36,22 @@ class Schedule(NamedTuple):
 def generate(seed, suite):
     rng = Random(seed)
     sizes = (rng.choice((1, 2)), rng.choice((2, 3)))
+    if suite == "uniform":
+        sizes = (1, 1)
     step = lcm(*sizes)
-    n = 2
-    goods = 2 if suite == "shared" else 3
+    n = {"towns": 3, "regional": 4}.get(suite, 2)
+    goods = 3 if suite in ("grouped", "copies") else 2
     days = []
-    for _ in range(rng.randint(2, 3)):
-        demand = tuple(rng.randint(0, 4 - goods) for _ in range(n * goods))
+    dates = 2 if suite == "regional" else rng.randint(2, 3)
+    for _ in range(dates):
+        demand = tuple(
+            rng.randint(0, 4 - goods if n == 2 else 1) for _ in range(n * goods)
+        )
         penalty = tuple(rng.randint(2, 25) for _ in demand)
         supply = (rng.randint(0, 5), rng.randint(0, 4))
         trucks = tuple(
             Truck(step * rng.randint(1, 2), tuple(rng.randint(5, 38) for _ in range(n)))
-            for _ in range(rng.randint(1, 3))
+            for _ in range(rng.randint(1, 2 if n > 2 else 3))
         )
         days.append(Date(demand, penalty, supply, trucks))
     return Schedule(n, sizes, days, suite == "copies")
