@@ -144,10 +144,17 @@ impl Basis {
     // With a proposed infeasibility ray, use objective zero and give
     // the violated row multiplier one. A positive result contradicts
     // feasibility. Fixed rows are equalities and allow signed prices.
-    fn bound(&self, model: &Model, rows: &[Row], ray: Option<(&Point, &Row)>) -> i128 {
+    fn combination(
+        &self,
+        model: &Model,
+        rows: &[Row],
+        objective: bool,
+        price: impl Fn(usize) -> f64,
+        additional: Option<(&Row, f64)>,
+    ) -> i128 {
         let mut cost = [0_i128; MAX];
 
-        if ray.is_none() {
+        if objective {
             for (i, e) in model.edges.iter().enumerate() {
                 cost[i] = SCALE * i128::from(e.price);
             }
@@ -162,13 +169,13 @@ impl Basis {
             }
         };
 
-        if let Some((_, r)) = ray {
-            add(r, SCALE);
+        let round = |v: f64| (v * SCALE as f64).round() as i64;
+        if let Some((r, y)) = additional {
+            add(r, i128::from(round(y).max(0)));
         }
 
         for i in 0..model.edges.len() {
-            let price = ray.map_or(self.price[i], |(a, _)| -a[i]);
-            let y = (price * SCALE as f64).round() as i64;
+            let y = round(price(i));
 
             if y > 0 || (y < 0 && self.stride[i] == 0) {
                 add(&rows[self.tight(i)], i128::from(y));
@@ -180,14 +187,45 @@ impl Basis {
         bound
     }
 
-    pub(super) fn certify(&self, model: &Model, rows: &[Row]) -> i64 {
+    fn bound(&self, model: &Model, rows: &[Row]) -> i128 {
+        self.combination(model, rows, true, |i| self.price[i], None)
+    }
+
+    fn integral(bound: i128) -> i64 {
         // Every admissible integral schedule has integral scaled cost.
-        let bound = self.bound(model, rows, None);
         ((bound.max(0) + SCALE - 1) / SCALE).min(i128::from(i64::MAX)) as i64
     }
 
+    pub(super) fn certify(&self, model: &Model, rows: &[Row]) -> i64 {
+        Self::integral(self.bound(model, rows))
+    }
+
     pub(super) fn contradicts(&self, model: &Model, rows: &[Row], a: &Point, r: &Row) -> bool {
-        self.bound(model, rows, Some((a, r))) > 0
+        self.combination(model, rows, false, |i| -a[i], Some((r, 1.))) > 0
+    }
+
+    // Price the unvisited side of a split without pivoting. If a
+    // expresses r in the basis, adding r at price y and subtracting
+    // y*a from the old prices preserves their column combination.
+    // The ratio only proposes y. Check every coefficient as usual.
+    pub(super) fn alternative(&self, model: &Model, rows: &[Row], r: &Row, target: i64) -> i64 {
+        let a = self.direction(r);
+        let Some(k) = self.leaving(&a[..self.n]) else {
+            return if self.contradicts(model, rows, &a, r) {
+                target
+            } else {
+                0
+            };
+        };
+        let y = (self.price[k] / a[k]).max(0.);
+        let bound = self.combination(
+            model,
+            rows,
+            true,
+            |i| self.price[i] - y * a[i],
+            Some((r, y)),
+        );
+        Self::integral(bound).min(target)
     }
 
     // If even one step of slack rules out all costs strictly better
@@ -204,9 +242,8 @@ impl Basis {
                 continue;
             }
 
-            let need = *threshold.get_or_insert_with(|| {
-                i128::from(target - 1) * SCALE - self.bound(model, rows, None)
-            });
+            let need = *threshold
+                .get_or_insert_with(|| i128::from(target - 1) * SCALE - self.bound(model, rows));
 
             let y = (self.price[i] * SCALE as f64).round() as i64;
 

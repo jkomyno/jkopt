@@ -143,6 +143,14 @@ impl Pool {
     }
 }
 
+struct Sibling {
+    choice: split::Choice,
+    len: usize,
+    target: i64,
+    // Minimum of the certified bounds of this and all earlier siblings.
+    lower: i64,
+}
+
 pub(super) fn prove(
     original: &Model,
     root: (Vec<Row>, Basis),
@@ -173,7 +181,7 @@ pub(super) fn prove(
     }
 
     let mut pool = Pool::new(model, rows);
-    let mut pending = Vec::new();
+    let mut pending: Vec<Sibling> = Vec::new();
 
     let mut closed = false;
 
@@ -181,18 +189,18 @@ pub(super) fn prove(
         // Save on the first child and roll back before the second.
         // Changes in the second child belong to the next outer fork.
         let (choice, first) = if closed {
-            let Some((choice, len, old_target)) = pending.pop() else {
+            let Some(sibling) = pending.pop() else {
                 *lower = target;
                 return Some(());
             };
-            pool.rows.truncate(len);
+            pool.rows.truncate(sibling.len);
             current.restore();
 
-            if target < old_target {
+            if target < sibling.target {
                 current.fix(model, &pool.rows, target);
             }
 
-            (choice, false)
+            (sibling.choice, false)
         } else {
             if pool.rows.len() - pool.end >= 256 || pending.len() >= 96 {
                 return None;
@@ -225,8 +233,31 @@ pub(super) fn prove(
         let row = choice.branch(&splits, high);
         let z = current.z;
 
+        // The global bound can rise only when every other open
+        // subtree also has a stronger bound. As soon as one blocks
+        // an increase, skip pricing siblings until its rollback.
+        let mut other = pending.last().map_or(target, |s| s.lower.min(target));
+        if first && other > *lower {
+            let alternative = choice.branch(&splits, !high);
+            other = other.min(current.alternative(model, &pool.rows, &alternative, target));
+        }
+
         pool.rows.push(row);
-        closed = pool.closed(model, &mut current, target, first, budget)?;
+        let outcome = pool.closed(model, &mut current, target, first, budget);
+        if other > *lower {
+            // Even a partially optimized basis can supply a checked
+            // dual bound. A closed subtree has no cheaper schedule.
+            let certified = if outcome == Some(true) {
+                target
+            } else {
+                current.certify(model, &pool.rows)
+            };
+            *lower = (*lower).max(other.min(certified));
+            if *lower >= target {
+                return Some(());
+            }
+        }
+        closed = outcome?;
         let gap = target as f64 - z;
         let gain = if closed {
             gap
@@ -236,14 +267,12 @@ pub(super) fn prove(
         choice.record(&mut splits, high, gain, closed);
 
         if first {
-            pending.push((choice, pool.rows.len() - 1, target));
-        } else if pending.is_empty() && !closed {
-            // Every discarded sibling excluded all costs below this
-            // target or an earlier, higher one. This is the only live
-            // subtree, so its checked bound is global up to the target.
-            // Keep it even if the next pivot exhausts the budget.
-            let certified = current.certify(model, &pool.rows);
-            *lower = (*lower).max(certified.min(target));
+            pending.push(Sibling {
+                choice,
+                len: pool.rows.len() - 1,
+                target,
+                lower: other,
+            });
         }
     }
 }

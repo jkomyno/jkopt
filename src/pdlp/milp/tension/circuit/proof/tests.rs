@@ -259,7 +259,7 @@ fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
 }
 
 #[test]
-fn interrupted_bounds_survive_only_completed_siblings() {
+fn interrupted_bounds_account_for_every_pending_sibling() {
     let mut advances = 0;
     for seed in 1..=384 {
         let model = free_chords(seed);
@@ -296,6 +296,59 @@ fn interrupted_bounds_survive_only_completed_siblings() {
         }
     }
     assert!(advances > 0, "all certified progress was lost at the limit");
+}
+
+#[test]
+fn the_unvisited_winding_participates_in_the_lower_bound() {
+    let model = Model {
+        n: 3,
+        period: 10,
+        edges: vec![
+            Edge {
+                a: 0,
+                b: 1,
+                origin: 0,
+                width: 9,
+                price: 2,
+                column: 0,
+            },
+            Edge {
+                a: 1,
+                b: 2,
+                origin: 0,
+                width: 9,
+                price: 3,
+                column: 1,
+            },
+            Edge {
+                a: 0,
+                b: 2,
+                origin: 4,
+                width: 9,
+                price: 1,
+                column: 2,
+            },
+        ],
+    };
+    let mut optimum = i64::MAX;
+    enumerate(&model, |_, cost| optimum = optimum.min(cost));
+    // x0+x1-x2 = 4 mod 10. Paying for the shorter move costs
+    // 8, the unvisited longer move costs 6.
+    assert_eq!(optimum, 6);
+    let mut lower = 0;
+    let mut budget = Budget { nodes: 2, ..full() };
+    let result = search::prove(
+        &model,
+        (model.bounds(0), Basis::new(&model)),
+        9,
+        &mut budget,
+        &mut lower,
+        |_| None,
+    );
+    assert!(result.is_none());
+    assert_eq!(budget.nodes, 0);
+    assert_eq!(full().steps - budget.steps, 1);
+    assert_eq!(lower, 6);
 }
 
 #[test]
