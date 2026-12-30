@@ -1401,6 +1401,13 @@ fn search(
         return Ok(result.presolved(point, start.elapsed()));
     }
 
+    if (main_tree || recognition)
+        && indicators.is_none()
+        && let Some(point) = flow::shared_inventory(problem, integer_columns, expired)
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     if indicators.is_none()
         && let Some(outcome) =
             cardinality::select(problem, integer_columns, settings.iteration_limit, &|| {

@@ -5,9 +5,11 @@
 mod cumulative;
 mod cyclic;
 mod intervals;
+mod shared;
 mod transport;
 
 pub(super) use cyclic::solve as cyclic_inventory;
+pub(super) use shared::solve as shared_inventory;
 pub(super) use transport::{optimize as transport_cost, shipments};
 
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
