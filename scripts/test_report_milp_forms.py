@@ -1,5 +1,6 @@
 """Controls for the separately scored MILP trials."""
 
+import csv
 import io
 import unittest
 from contextlib import redirect_stdout
@@ -129,6 +130,41 @@ def check_saved(test, name, options, counts):
 
 
 class SavedComparisons(unittest.TestCase):
+    def test_saved_coordinates(self):
+        expected = {
+            "sample": (138, 144, 138, 144),
+            "shift": (23, 24, 4, 4),
+            "mixed": (46, 48, 7, 7),
+            "controls": (46, 48, 46, 48),
+            "core": (512, 512, 30, 30),
+            "renew": (288, 288, 288, 288),
+            "move": (224, 224, 10, 10),
+            "sites": (288, 288, 46, 46),
+            "prices": (192, 192, 25, 25),
+            "full": (96, 96, 96, 96),
+            "stock": (40, 40, 40, 40),
+            "compact": (156, 168, 156, 168),
+            "fixed": (0, 0, 0, 0),
+            "cap": (47, 51, 47, 51),
+            "fresh": (115, 120),
+            "zero-two": (0, 0, 0, 0),
+            "mas": (0, 0, 0, 0),
+            "neos": (0, 0, 0, 0),
+            "routes": (0, 0, 0, 0),
+            "neos-small": (0, 0, 0, 0),
+        }
+        directory = (
+            Path(__file__).resolve().parents[1] / "benchmarks/results/milp/coordinates"
+        )
+        with (directory / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                if run["tool"] == "jkopt":
+                    name = run["table"]
+                    check_saved(
+                        self, f"coordinates/{name}", run["options"], expected.pop(name)
+                    )
+        self.assertFalse(expected)
+
     def test_completeness_and_pass_counts(self):
         for name, options, counts in (
             ("sample/ordered", "--rounds 3", (207, 216, 93, 93)),

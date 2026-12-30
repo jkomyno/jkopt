@@ -1,0 +1,13 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	neos-2626858-aoos	Infeasible				0	0	490	930142	136240
+1	ordered	original	1	baseline	neos-2626858-aoos	Infeasible				0	0	2916	1044536	146152
+1	ordered	original	1	baseline	neos-2656603-coxs	Infeasible				0	0	13464	7058584	1150528
+1	ordered	original	1	jkopt	neos-2656603-coxs	Infeasible				0	0	1331	5488284	922784
+1	ordered	reverse	1	baseline	neos-2626858-aoos	Infeasible				0	0	2916	1044536	146152
+1	ordered	reverse	1	jkopt	neos-2626858-aoos	Infeasible				0	0	490	930142	136240
+1	ordered	reverse	1	jkopt	neos-2656603-coxs	Infeasible				0	0	1331	5488284	922784
+1	ordered	reverse	1	baseline	neos-2656603-coxs	Infeasible				0	0	13464	7058584	1150528
+1	ordered	174387	1	jkopt	neos-2626858-aoos	Infeasible				0	0	490	930142	136240
+1	ordered	174387	1	baseline	neos-2626858-aoos	Infeasible				0	0	2916	1044536	146152
+1	ordered	174387	1	baseline	neos-2656603-coxs	Infeasible				0	0	13464	7058584	1150528
+1	ordered	174387	1	jkopt	neos-2656603-coxs	Infeasible				0	0	1331	5488284	922784

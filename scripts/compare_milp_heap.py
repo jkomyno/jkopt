@@ -30,14 +30,14 @@ FIELDS = (
 def record(text, name, cap):
     rows = csv.DictReader(text.splitlines(), delimiter="\t")
     row = next(rows, {})
-    if (
-        rows.fieldnames != list(FIELDS)
-        or row.get("name") != name
-        or None in row
-        or None in row.values()
-        or next(rows, None) is not None
-    ):
+    if rows.fieldnames != list(FIELDS) or next(rows, None) is not None:
         raise ValueError(f"expected a single allocation record for {name}")
+    return validate(row, name, cap)
+
+
+def validate(row, name, cap):
+    if row.get("name") != name or None in row or None in row.values():
+        raise ValueError(f"mismatched allocation record for {name}")
     nodes, steps, calls, total, peak = (int(row[k]) for k in FIELDS[5:])
     if (
         not 0 <= nodes <= cap

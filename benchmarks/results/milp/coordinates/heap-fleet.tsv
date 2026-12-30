@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	4096	jkopt	neos-4954672-berkel	Optimal	2612710	2612710	0.00000000000028421709430404007	206	18697	424	1380541	734282
+1	ordered	original	4096	baseline	neos-4954672-berkel	NodeLimit	2657414	2325968	0	4096	138339	655552	999984237	7727954

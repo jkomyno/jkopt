@@ -1,0 +1,33 @@
+table	tool	baseline	candidate	options
+sample	jkopt	cb7ec97f	945bf78b	--panel sample --orders original reverse 174387 --rounds 2
+shift	jkopt	cb7ec97f	945bf78b	--panel sample --form shifted --orders 721413
+mixed	jkopt	cb7ec97f	945bf78b	--panel sample --form mixed-shifted --orders 721413 893287
+controls	jkopt	cb7ec97f	945bf78b	--panel sample --form mixed-complement --orders 280797 265693
+core	jkopt	cb7ec97f	945bf78b	--panel generated --form mixed-shifted --seed 565217 --count 32 --nodes 1 --orders 57871 539683
+renew	jkopt	cb7ec97f	945bf78b	--panel renewal --seed 821213 --count 24 --nodes 1 --orders original reverse 342791
+move	jkopt	cb7ec97f	945bf78b	--panel renewal --form mixed-shifted --seed 234197 --count 28 --nodes 1 --orders 77893 751911
+sites	jkopt	cb7ec97f	945bf78b	--panel limits --seed 184783 --count 24 --nodes 1 --orders original reverse 570407
+prices	jkopt	cb7ec97f	945bf78b	--panel limits --form mixed-shifted --seed 615713 --count 24 --nodes 1 --orders 529073 706217
+full	jkopt	cb7ec97f	945bf78b	--panel limits --seed 184783 --count 24 --nodes 4096 --orders original
+stock	jkopt	cb7ec97f	945bf78b	--panel sample --only neos-2626858-aoos neos-2656603-coxs --orders original reverse 174387 819777 219671 --rounds 4
+compact	jkopt	cb7ec97f	945bf78b	--panel compact --orders original --rounds 3
+fixed	jkopt	cb7ec97f	945bf78b	--panel compact --only gen-ip054 --nodes 48000 --orders original reverse 174387 --rounds 2
+cap	jkopt	cb7ec97f	945bf78b	--panel compact --orders original --nodes 64
+fresh	jkopt	-	945bf78b	--panel sample --form mixed-shifted --orders 756241 615377 704621 113587 533131
+zero-two	jkopt	cb7ec97f	945bf78b	--panel compact --only gen-ip002 --nodes 60000 --orders original reverse 174387 --rounds 2
+mas	jkopt	cb7ec97f	945bf78b	--panel compact --only mas74 --nodes 36000 --orders original reverse 174387 --rounds 2
+neos	jkopt	cb7ec97f	945bf78b	--panel compact --only neos17 --nodes 3200 --orders original reverse 174387 --rounds 2
+routes	jkopt	cb7ec97f	945bf78b	--panel compact --only neos-1396125 --nodes 160 --orders original reverse 174387 --rounds 2
+neos-small	jkopt	cb7ec97f	945bf78b	--panel compact --only neos17 --nodes 1200 --orders original reverse 174387 --rounds 2
+heap-64	jkopt-heap	3f92de56	945bf78b	--panel compact --orders original --nodes 64 --only 22433 aligninq berlin_5_8_0 neos17 tr12-30 ran14x18-disj-8
+heap-512	jkopt-heap	3f92de56	945bf78b	--panel sample --orders original --nodes 512 --only bienst2 csched007 graphdraw-domain ic97_potential markshare2 neos-1430701 neos-4338804-snowy neos-480878 neos-860300 pb-market-split8-70-4 qnet1 timtab1
+heap-10000	jkopt-heap	3f92de56	945bf78b	--panel sample --orders original --nodes 10000 --only qnet1 timtab1
+heap-limits	jkopt-heap	ca087487	945bf78b	--panel limits --seed 910451 --count 3 --nodes 1 --orders original
+heap-renewal	jkopt-heap	ca087487	945bf78b	--panel renewal --seed 910451 --count 3 --nodes 1 --orders original
+heap-shift	jkopt-heap	ca087487	945bf78b	--panel limits --seed 910451 --count 3 --nodes 1 --form mixed-shifted --orders 135641
+heap-periods	jkopt-heap	ca087487	945bf78b	--panel sample --only neos-2626858-aoos neos-2656603-coxs --nodes 1 --orders original reverse 174387
+heap-fleet	jkopt-heap	70991771	945bf78b	--panel compact --only neos-4954672-berkel --nodes 4096 --orders original
+heap-grid	jkopt-heap	2b420a8a	945bf78b	--panel limits --seed 910451 --count 3 --nodes 1 --orders original
+repeat-heap-64	jkopt-heap	3f92de56	a75faf14	--panel compact --orders original --nodes 64 --only 22433 aligninq berlin_5_8_0 neos17 tr12-30 ran14x18-disj-8
+repeat-heap-512	jkopt-heap	3f92de56	a75faf14	--panel sample --orders original --nodes 512 --only bienst2 csched007 graphdraw-domain ic97_potential markshare2 neos-1430701 neos-4338804-snowy neos-480878 neos-860300 pb-market-split8-70-4 qnet1 timtab1
+repeat-heap-10000	jkopt-heap	3f92de56	a75faf14	--panel sample --orders original --nodes 10000 --only qnet1 timtab1
