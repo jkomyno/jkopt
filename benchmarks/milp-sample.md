@@ -42,10 +42,12 @@ about 0.0000394. The solution satisfies every constraint. Its bound
 correctly fails the supplied-reference test in all nine ordered runs.
 The [separate checker](../scripts/prove_periods.py) reads the archived
 input and [solution vector](results/milp/periods/ic97_potential.tsv).
-HiGHS proposes splits and multipliers. Integer combinations of the
-original rows bound or exclude every remaining branch. The
-[replay](results/milp/periods/proof.tsv) visits 5,335 nodes and proves
-that no smaller value is possible.
+The [saved proof](results/milp/periods/tree.txt) rules out any smaller
+value. Replay uses HiGHS to parse the MPS file and solves no LPs.
+The checker reconstructs each split from the original interval and
+visits both branches. It verifies [2,357 objective bounds and 311
+contradictions](results/milp/periods/proof.tsv) by integer addition
+across 5,335 nodes. This proof applies only to this input.
 
 The audited column uses [MIPLIB](exact/miplib.tsv) and
 [holdout](exact/holdout.tsv) corrections only for matching archive
@@ -201,9 +203,19 @@ mise exec -- uv run scripts/check_milp_forms.py "$NEW" \
   --form mixed-complement --orders 893213 672317 583039 572839 103139 > combined.tsv
 mise exec -- uv run scripts/prove_periods.py \
   .cache/benchmarks/miplib/ic97_potential.mps.gz \
-  benchmarks/results/milp/periods/ic97_potential.tsv
+  benchmarks/results/milp/periods/ic97_potential.tsv \
+  --replay benchmarks/results/milp/periods/tree.txt
 mise exec -- python3 scripts/prove_renewals.py --case aoos --case coxs
 ```
+
+To regenerate the tree, replace `--replay` and its path with
+`--write-tree /tmp/periods.txt`. HiGHS proposes steps in this mode.
+The file lists nodes in preorder. `S r q` splits row `r` between
+periods `q` and `q+1`. A `B` line gives a lower bound and an `R`
+line proves infeasibility. Each `index:value` pair replaces a signed
+row multiplier. Each kind starts from its own all-zero vector and
+retains unchanged entries across leaves. Replay rejects an invalid
+multiplier, a missing child or any extra node.
 
 For the memory comparison on macOS, use `leaks` and `malloc_history`.
 The following example expands the original files for the 64-LP table.
