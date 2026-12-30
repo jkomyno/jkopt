@@ -6,6 +6,7 @@ import unittest
 from itertools import product
 
 from check_mixed_covers import Cover, generate, mps, optimum
+from compare_known_milp import highs_objective
 from test_compare_known_milp import KnownOptimum
 
 
@@ -24,11 +25,17 @@ class MixedCoverChecks(KnownOptimum):
             optimum(case._replace(rows=[(1, 0, 3)]))
 
     def test_wide_models_do_not_use_the_small_oracle(self):
-        for suite in ("clusters", "linked", "scattered"):
+        for suite in ("clusters", "linked", "scattered", "wide"):
             case = generate(429073, suite)
             with self.assertRaises(ValueError):
                 optimum(case)
             self.assertGreater(case.divisible, 3)
+            if suite == "wide":
+                self.assertGreater(case.binary, 32)
+                self.assertLessEqual(case.binary + case.divisible, 64)
+                self.assertAlmostEqual(
+                    highs_objective(mps(case)), highs_objective(mps(case, "reverse"))
+                )
             if suite == "clusters":
                 for _, mask, _ in case.rows:
                     blocks = sum(

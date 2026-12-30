@@ -11,7 +11,7 @@ from typing import NamedTuple
 from compare_known_milp import highs_objective, panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
-NUMERICAL = ("clusters", "linked", "scattered")
+NUMERICAL = ("clusters", "linked", "scattered", "wide")
 
 
 class Cover(NamedTuple):
@@ -30,6 +30,8 @@ def generate(seed, suite):
         divisible = rng.randint(4, 10)
     if suite == "clusters":
         divisible = 3 * rng.randint(2, 4)
+    if suite == "wide":
+        binary = rng.randint(33, 40)
     rows = []
 
     def add(items, resources):
