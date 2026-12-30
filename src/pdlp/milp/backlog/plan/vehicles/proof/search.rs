@@ -14,6 +14,7 @@
 use super::{
     Budget, Offers, Trucks, UNIT,
     assign::{Assignment, Trip},
+    dual::History,
     flow::Flow,
     screen::{Candidate, Screen},
 };
@@ -21,6 +22,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Workspace {
     pub(super) flow: Flow,
+    history: [History; 2],
     pub(super) screen: Screen,
     pub(super) cheap: Vec<Candidate>,
     pub(super) other: Vec<Candidate>,
@@ -108,7 +110,7 @@ impl Trucks {
 
                 let limit = best - self.down(a.bound);
 
-                if let Some(b) = trip.fit(&mut w.flow, limit, budget)? {
+                if let Some(b) = trip.fit(&mut w.flow, &mut w.history[1], limit, budget)? {
                     w.rows
                         .retain(|&(u, v)| u & c.used != c.used || v.bill < b.bill);
 
@@ -149,7 +151,9 @@ impl Trucks {
                         fixed: 0,
                     };
 
-                    if let Some(x) = trip.fit(&mut w.flow, best - second.bill, budget)? {
+                    if let Some(x) =
+                        trip.fit(&mut w.flow, &mut w.history[0], best - second.bill, budget)?
+                    {
                         best = x.bill + second.bill;
                         answer = Some([x, second]);
                     }

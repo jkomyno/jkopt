@@ -322,11 +322,12 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
     let mut b = budget();
     // Two trucks can take volumes 4 and 5. The aggregated bill
     // would fit 10 by splitting a stop across the two trucks.
-    let answer = trip.fit(&mut f, i64::MAX, &mut b).unwrap().unwrap();
+    let mut h = dual::History::default();
+    let answer = trip.fit(&mut f, &mut h, i64::MAX, &mut b).unwrap().unwrap();
     assert_eq!(answer.bill, (3 + 3 * 3) * 6);
     assert_ne!(answer.second[0], 0);
     b.nodes = 1;
-    assert!(trip.fit(&mut f, i64::MAX, &mut b).is_none());
+    assert!(trip.fit(&mut f, &mut h, i64::MAX, &mut b).is_none());
 }
 
 #[test]
@@ -427,6 +428,105 @@ fn shared_tariffs_recover_every_restricted_profit() {
             let mut b = budget();
             b.iterations = 0;
             assert!(side.reprice(&data, p, &mut values, &mut b).is_none());
+        }
+    }
+}
+
+#[test]
+fn transferred_prices_never_exclude_a_better_fractional_load() {
+    let mut history = dual::History::default();
+    let mut flow = flow::Flow::default();
+    let mut b = budget();
+
+    for seed in 0..256 {
+        let d = single_date(seed);
+        for g in &d.classes {
+            let item = g.customers[0].items[0];
+            let qty = g.supply[item.stock].min(g.demand[item.stock]);
+            for cheap in [true, false] {
+                for reserve in [0, 1] {
+                    let mut trip = assign::Trip {
+                        trucks: &d,
+                        class: g,
+                        reserved: reserve,
+                        fixed: 0,
+                        plan: assign::Assignment::default(),
+                    };
+                    if cheap {
+                        trip.plan.stops[0].cheap = 1;
+                    } else {
+                        trip.plan.stops[0].full = 1;
+                    }
+                    // A single paid stop can use only one regular truck.
+                    let available = if cheap {
+                        d.capacity[0][0]
+                    } else if d.regular[0] > i64::from(reserve) {
+                        d.large[0]
+                    } else {
+                        0
+                    };
+                    let volume = available.min(qty * item.weight);
+                    let exact = trip.base() - volume * item.saved[0] * (d.scale / item.weight);
+
+                    assert_eq!(history.excludes(&trip, exact + 1, &mut b), Some(false));
+                    let found = trip
+                        .fit(&mut flow, &mut history, exact + 1, &mut b)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(found.bill, exact);
+
+                    if cheap || d.regular[0] - i64::from(reserve) <= 1 {
+                        assert_eq!(history.excludes(&trip, exact, &mut b), Some(true));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn later_shipments_can_replace_a_stop_after_prices_change() {
+    let mut history = dual::History::default();
+    let mut flow = flow::Flow::default();
+    let mut b = budget();
+
+    for seed in 0..32 {
+        let d = Trucks::read(&fleet(seed)).unwrap();
+        for g in &d.classes {
+            for s in 0..16 {
+                let mut trip = assign::Trip {
+                    trucks: &d,
+                    class: g,
+                    reserved: (s % 4) as u16,
+                    fixed: 0,
+                    plan: assign::Assignment::default(),
+                };
+                for (j, p) in trip
+                    .plan
+                    .stops
+                    .iter_mut()
+                    .take(g.customers.len())
+                    .enumerate()
+                {
+                    let code = (s * 5 + j * 7 + seed * 3) % 9;
+                    for (t, choice) in [code / 3, code % 3].into_iter().enumerate() {
+                        match choice {
+                            1 => p.cheap |= 1 << t,
+                            2 => p.full |= 1 << t,
+                            _ => (),
+                        }
+                    }
+                }
+                let a = trip
+                    .fit(&mut flow, &mut history, i64::MAX, &mut b)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(history.excludes(&trip, a.bill + 1, &mut b), Some(false));
+                assert_eq!(history.excludes(&trip, a.bill, &mut b), Some(true));
+                let mut limited = budget();
+                limited.iterations = 0;
+                assert_eq!(history.excludes(&trip, a.bill, &mut limited), None);
+            }
         }
     }
 }

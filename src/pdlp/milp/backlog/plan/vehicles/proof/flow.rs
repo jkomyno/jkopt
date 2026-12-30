@@ -42,6 +42,13 @@ impl Default for Flow {
 }
 
 impl Flow {
+    // A saturated zero-cost resource arc can carry a positive
+    // shadow price. Capping it affects only the strength of the
+    // next bound, since all nonnegative rates are admissible.
+    pub(super) fn price(&self, from: usize, to: usize) -> u32 {
+        u32::try_from((self.dist[to] - self.dist[from]).max(0)).unwrap_or(u32::MAX)
+    }
+
     pub(super) fn clear(&mut self) {
         self.n = 2 + PRODUCTS;
         self.first[..self.n].fill(NONE);

@@ -14,6 +14,7 @@
 //! with nonnegative integer tariffs contributes to the bound.
 
 mod assign;
+mod dual;
 mod flow;
 mod master;
 mod prices;

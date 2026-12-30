@@ -3,6 +3,7 @@
 
 use super::{
     Budget, CLIENTS, Class, Fleet, PERIODS, PRODUCTS, Plan, Trucks,
+    dual::History,
     flow::{Flow, NONE},
 };
 
@@ -26,13 +27,30 @@ pub(super) struct Trip<'a> {
 type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
 
 impl Trip<'_> {
-    fn run(&self, flow: &mut Flow, arcs: &mut Owners, budget: &mut Budget<'_>) -> Option<i64> {
+    pub(super) fn base(&self) -> i64 {
+        let mut price = self.class.base;
+        for (c, &plan) in self.class.customers.iter().zip(&self.plan.stops) {
+            for t in 0..self.trucks.days {
+                if plan.visits(t) {
+                    price += c.fee[usize::from(!plan.small(t))][t];
+                }
+            }
+        }
+        price * self.trucks.scale
+    }
+
+    fn run(
+        &self,
+        flow: &mut Flow,
+        arcs: &mut Owners,
+        history: Option<&mut History>,
+        budget: &mut Budget<'_>,
+    ) -> Option<i64> {
         flow.clear();
 
         let data = self.trucks;
         let s = self.class;
         let mut trip = [[0usize; 3]; PERIODS];
-        let mut price = s.base;
 
         for (t, row) in trip.iter_mut().enumerate().take(data.days) {
             let bit = 1 << t;
@@ -57,11 +75,6 @@ impl Trip<'_> {
         for (i, c) in s.customers.iter().enumerate() {
             let plan = self.plan.stops[i];
 
-            for t in 0..data.days {
-                if plan.visits(t) {
-                    price += c.fee[usize::from(!plan.small(t))][t];
-                }
-            }
             for (j, p) in c.products().iter().enumerate() {
                 let mut last = None;
                 let mut demand = 0;
@@ -96,17 +109,26 @@ impl Trip<'_> {
                 }
             }
         }
-        flow.cost(price * data.scale, budget)
+        let bill = flow.cost(self.base(), budget)?;
+        if let Some(h) = history {
+            h.record(flow, &trip[..data.days]);
+        }
+        Some(bill)
     }
 
     pub(super) fn fit(
         &mut self,
         flow: &mut Flow,
+        history: &mut History,
         limit: i64,
         budget: &mut Budget<'_>,
     ) -> Option<Option<Assignment>> {
+        if self.fixed == 0 && history.excludes(self, limit, budget)? {
+            return Some(None);
+        }
         let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
-        let bill = self.run(flow, &mut arcs, budget)?;
+        let learn = (self.fixed == 0).then_some(&mut *history);
+        let bill = self.run(flow, &mut arcs, learn, budget)?;
 
         if bill >= limit {
             return Some(None);
@@ -179,7 +201,7 @@ impl Trip<'_> {
             loop {
                 self.plan.second[t] = part;
 
-                if let Some(hit) = self.fit(flow, cap, budget)? {
+                if let Some(hit) = self.fit(flow, history, cap, budget)? {
                     cap = hit.bill;
                     best = Some(hit);
                 }
@@ -232,7 +254,7 @@ impl Trucks {
 
             let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
 
-            if trip.run(flow, &mut arcs, budget)? != plan.bill {
+            if trip.run(flow, &mut arcs, None, budget)? != plan.bill {
                 return None;
             }
             for (j, c) in class.customers.iter().enumerate() {
