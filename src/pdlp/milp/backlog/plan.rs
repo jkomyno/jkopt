@@ -14,6 +14,9 @@
 //! to an exactly feasible point at the same cost on all original rows.
 
 mod calendar;
+mod vehicles;
+
+pub(super) use vehicles::trial;
 
 use super::super::{Incumbent, candidate, links::gated_columns};
 use super::{Problem, read};
@@ -351,6 +354,16 @@ impl Schedule {
     }
 }
 
+fn activate(p: &Problem, integer: &[bool], x: &mut [f64]) {
+    for i in 0..p.num_rows() {
+        if let Some((gate, mut flows)) = gated_columns(p, integer, i)
+            && flows.any(|j| x[j] > 0.)
+        {
+            x[gate] = 1.;
+        }
+    }
+}
+
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
@@ -369,13 +382,7 @@ pub(in crate::pdlp::milp) fn solve(
     let mut x = vec![0.; p.num_vars()];
     let price = schedule.fill(&mut x, &stop)?;
 
-    for i in 0..p.num_rows() {
-        if let Some((gate, mut flows)) = gated_columns(p, &integer, i)
-            && flows.any(|j| x[j] > 0.)
-        {
-            x[gate] = 1.;
-        }
-    }
+    activate(p, &integer, &mut x);
     let sign = p.sense().sign();
     // Check the linear part first. An offset large enough to round
     // away a missed fee must never turn a relaxation into a proof.

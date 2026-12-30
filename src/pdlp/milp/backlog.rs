@@ -8,7 +8,7 @@ mod plan;
 mod pool;
 mod read;
 
-use super::{Problem, rounding};
+use super::{Incumbent, Problem, rounding};
 pub(super) use plan::solve;
 
 const DAYS: usize = 64;
@@ -244,13 +244,25 @@ impl Series {
     }
 }
 
-pub(super) fn lower(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
-    let series = read::series(p, ids, &stop)?;
+pub(super) fn evaluate(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> (Option<f64>, Option<Incumbent>) {
+    let Some(orders) = read::orders(p, ids, false, &stop) else {
+        return (None, None);
+    };
+    let point = plan::trial(p, ids, &orders, &stop);
+    (lower(p, orders, &stop), point)
+}
+
+fn lower(p: &Problem, orders: read::Orders, stop: &impl Fn() -> bool) -> Option<f64> {
+    let series = read::series(p, orders, stop)?;
     // No more than 512 demands, each at most 2^20, charged at most
     // 512 penalties of 2^20 each plus a single fee per event.
     // The highest tariff is one chain of penalties. The rebate
     // uses at most the sum of demands in the selected pools.
-    let bound = series.price(&stop)?;
+    let bound = series.price(stop)?;
     let value = bound as f64;
     let down = if value as i64 > bound {
         value.next_down()

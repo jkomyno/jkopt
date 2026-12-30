@@ -266,14 +266,14 @@ pub(super) fn orders(
     })
 }
 
-pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Series> {
+pub(super) fn series(p: &Problem, orders: Orders, stop: &impl Fn() -> bool) -> Option<Series> {
     let Orders {
         integer,
         mut stages,
         position,
         link,
         last,
-    } = orders(p, ids, false, stop)?;
+    } = orders;
 
     let cost = p.objective();
     let sign = p.sense().sign();

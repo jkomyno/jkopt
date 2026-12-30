@@ -1,6 +1,10 @@
 use super::*;
 use crate::{Bounds, Csr};
 
+fn lower(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
+    evaluate(p, ids, stop).0
+}
+
 fn model(seed: usize, paired: usize, repeat: bool) -> Problem {
     // At each date two streams can share a vehicle. Either, both
     // or neither date may forbid carrying both products at once.
@@ -483,5 +487,143 @@ fn separate_delivery_limits_do_not_hide_the_stock_balance() {
             q.sense().sign() * point.objective,
             limited(&q, mask, false, 1, 3)
         );
+    }
+}
+
+// Two carriers each day. Each can stop at several customers but
+// cannot share its space across the two incompatible classes.
+fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<usize>, f64) {
+    let first = 2 * (6 * n + 2);
+    let count = first + 4 * (n + 3);
+    let mut cost = vec![0.; count];
+    let mut upper = vec![f64::INFINITY; count];
+    upper[first..].fill(1.);
+    let mut low = Vec::new();
+    let mut high = Vec::new();
+    let mut rows = Vec::new();
+    let mut add = |rhs: usize, eq: bool, terms: Vec<(usize, f64)>| {
+        let i = low.len();
+        let b = rhs as f64;
+        let l = if eq { b } else { f64::NEG_INFINITY };
+        let sign = if (seed + i).is_multiple_of(2) {
+            1.
+        } else {
+            -1.
+        };
+        low.push((sign * l).min(sign * b));
+        high.push((sign * l).max(sign * b));
+        rows.extend(terms.iter().map(|&(j, v)| (i, j, sign * v)));
+    };
+    let mut visits = Vec::new();
+    let mut empty = 0.;
+    let mut outstanding = vec![0; n * 2];
+    let mut ids = Vec::new();
+    for day in 0..2 {
+        let start = day * (6 * n + 2);
+        let b = |j| start + 4 * n + j;
+        let h = |k| start + 6 * n + k;
+        let x = |v, j| start + 2 * n * v + j;
+        for k in 0..2 {
+            let supply = 1 + (seed + day + k) % 3;
+            let mut stock = vec![(h(k), 1.)];
+            if day > 0 {
+                stock.push((h(k) - (6 * n + 2), -1.));
+            }
+            for c in 0..n {
+                let j = k * n + c;
+                let mut demand = vec![(b(j), 1.)];
+                if day > 0 {
+                    demand.push((b(j) - (6 * n + 2), -1.));
+                }
+                for v in 0..2 {
+                    demand.push((x(v, j), 1.));
+                    stock.push((x(v, j), 1.));
+                }
+                let amount = (seed * (j + 1) + j + day) % 2 + 1;
+                cost[b(j)] = 7. + ((seed * 3 + j * 5 + day * 2) % 17) as f64;
+                outstanding[j] += amount;
+                empty += cost[b(j)] * outstanding[j] as f64;
+                add(amount, true, demand);
+            }
+            if day == 0 {
+                // Same width as a truck, but several carriers per order.
+                add(supply, false, stock[1..].to_vec());
+            }
+            add(supply, true, stock);
+        }
+        for v in 0..2 {
+            let base = first + (2 * day + v) * (n + 3);
+            let cap = 2 * (1 + (seed + v + day) % 2);
+            let mut space = Vec::new();
+            if !fixed {
+                ids.push(base);
+                space.push((base, -(cap as f64)));
+            }
+            ids.extend(base + 1..base + n + 3);
+            add(1, false, vec![(base + 1, 1.), (base + 2, 1.)]);
+            for k in 0..2 {
+                let mut mode = vec![(base + 1 + k, -(cap as f64))];
+                for c in 0..n {
+                    let term = (x(v, k * n + c), (1 + k) as f64);
+                    space.push(term);
+                    mode.push(term);
+                }
+                add(0, false, mode);
+            }
+            for c in 0..n {
+                let gate = base + 3 + c;
+                visits.push((gate, 1.));
+                cost[gate] = 1. + ((seed + c + v * 3) % 6) as f64;
+                add(
+                    0,
+                    false,
+                    vec![(gate, -(cap as f64)), (x(v, c), 1.), (x(v, n + c), 2.)],
+                );
+            }
+            add(if fixed { cap } else { 0 }, false, space.clone());
+            add(if fixed { cap } else { 0 }, false, space);
+        }
+    }
+    if blocked {
+        add(0, false, visits);
+    }
+    let build = if seed.is_multiple_of(2) {
+        Problem::minimize
+    } else {
+        for c in &mut cost {
+            *c = -*c;
+        }
+        Problem::maximize
+    };
+    let p = build(
+        cost,
+        Csr::from_triplets(low.len(), count, rows).unwrap(),
+        Bounds::new(low, high).unwrap(),
+        Bounds::new(vec![0.; count], upper).unwrap(),
+    )
+    .unwrap();
+    (p, ids, empty)
+}
+
+#[test]
+fn shared_capacity_survives_removal_of_the_unpriced_switch() {
+    for seed in 0..32 {
+        let mut previous = None;
+        for fixed in [false, true] {
+            let (p, ids, empty) = vehicles(5, seed, fixed, false);
+            let (floor, point) = evaluate(&p, &ids, || false);
+            let point = point.unwrap();
+            assert_eq!(point.violation, 0.);
+            let cost = p.sense().sign() * point.objective;
+            assert!(cost < empty);
+            assert!(floor.unwrap() <= cost);
+            if let Some(other) = previous {
+                assert_eq!(cost, other);
+            }
+            previous = Some(cost);
+            assert!(evaluate(&p, &ids, || true).1.is_none());
+            let (q, ids, _) = vehicles(5, seed, fixed, true);
+            assert!(evaluate(&q, &ids, || false).1.is_none());
+        }
     }
 }

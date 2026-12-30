@@ -2446,6 +2446,13 @@ fn search(
     let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
 
+    let (dispatch, schedule) = backlog::evaluate(original, integer_columns, expired);
+    if let Some(point) = schedule
+        && result.improves(&point, sign, bound)
+    {
+        result.set_incumbent(point, start);
+    }
+
     let mut root_start = hint.filter(|point| {
         result
             .incumbent
@@ -2467,7 +2474,6 @@ fn search(
 
     // A dispatch price applies to the whole tree. Keep local LP
     // prices distinct for ordering nodes and testing improvements.
-    let dispatch = backlog::lower(original, integer_columns, expired);
     let floor = |best: f64| {
         dispatch
             .filter(|&b| b <= best || b - best <= settings.tolerance * best.abs().max(1.))

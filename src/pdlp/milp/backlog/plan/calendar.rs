@@ -64,6 +64,31 @@ pub(super) fn timeline(p: &Problem, o: &Orders, n: usize) -> Option<(Vec<Balance
     Some((balances, cell))
 }
 
+pub(super) fn dimensions(
+    n: usize,
+    balances: &[Balance],
+    mut record: impl FnMut(Axis),
+) -> Option<usize> {
+    if n > STREAMS {
+        return None;
+    }
+    let mut width = 1;
+    for k in 0..n {
+        let size = 1 + balances[k..]
+            .iter()
+            .step_by(n)
+            .map(|b| b.amount)
+            .sum::<usize>();
+        if size > 8192 / width {
+            return None;
+        }
+        record(Axis { step: width, size });
+        width *= size;
+    }
+
+    Some(width)
+}
+
 impl Schedule {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
@@ -73,19 +98,7 @@ impl Schedule {
         let (balances, cell) = timeline(p, o, n)?;
         let days = balances.len() / n;
         let mut axes = Vec::with_capacity(n);
-        let mut width = 1;
-        for k in 0..n {
-            let size = 1 + balances[k..]
-                .iter()
-                .step_by(n)
-                .map(|b| b.amount)
-                .sum::<usize>();
-            if size > 8192 / width {
-                return None;
-            }
-            axes.push(Axis { step: width, size });
-            width *= size;
-        }
+        let width = dimensions(n, &balances, |a| axes.push(a))?;
 
         let mut fleet = Vec::new();
 
