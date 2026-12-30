@@ -32,8 +32,9 @@ struct Budget<'a> {
 
 impl Budget<'_> {
     fn take(&mut self, n: usize) -> Option<()> {
-        self.remaining = self.remaining.checked_sub(n)?;
-        if self.remaining % 8192 < n && (self.stop)() {
+        let prior = self.remaining;
+        self.remaining = prior.checked_sub(n)?;
+        if prior / 8192 != self.remaining / 8192 && (self.stop)() {
             return None;
         }
         Some(())

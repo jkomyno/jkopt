@@ -466,3 +466,22 @@ fn matching_intersects_all_words_and_treats_zero_as_a_quantity() {
         }
     }
 }
+
+#[test]
+fn cancellation_detects_an_uneven_batch_crossing_the_poll_boundary() {
+    let calls = std::cell::Cell::new(0);
+    let cancel = || {
+        calls.set(calls.get() + 1);
+        true
+    };
+    let mut budget = Budget {
+        remaining: 8192 + 5,
+        stop: &cancel,
+    };
+    assert!(budget.take(2).is_some());
+    assert_eq!(calls.get(), 0);
+    assert!(budget.take(4).is_none());
+    assert_eq!(calls.get(), 1);
+    assert!(budget.take(8192).is_none());
+    assert_eq!(budget.remaining, 8191);
+}
