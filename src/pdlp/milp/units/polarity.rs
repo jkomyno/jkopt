@@ -12,6 +12,7 @@ enum Signal {
     Unknown,
     Price,
     Clause,
+    Implication,
     Capacity,
     Activation,
     Assignment,
@@ -205,6 +206,44 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         }
     }
 
+    // A selector often appears in both an implication and a packing
+    // constraint. When these disagree about its orientation, use the
+    // value forced by activating a switch with independent evidence.
+    if votes
+        .iter()
+        .any(|v| v.level == Signal::Clause && v.direction.is_none())
+    {
+        for i in 0..p.num_rows() {
+            if i.is_multiple_of(256) && stop() {
+                return None;
+            }
+            let (cols, a) = p.constraints().row(i);
+            let &[j, k] = cols else { continue };
+            let (j, k) = (j as usize, k as usize);
+            if !votes[j].binary || !votes[k].binary || a[0].abs() != a[1].abs() || a[0] == 0. {
+                continue;
+            }
+            let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+            let lower = lo.is_finite();
+            if lower == hi.is_finite()
+                || (if lower { lo } else { hi }) != a[0].min(0.) + a[1].min(0.) + a[0].abs()
+            {
+                continue;
+            }
+            let forbidden = |v: f64| (v < 0.) == lower;
+            for (s, t, b, c) in [(j, k, a[0], a[1]), (k, j, a[1], a[0])] {
+                let source = votes[s];
+                let target = &mut votes[t];
+                if source.level >= Signal::Capacity
+                    && source.direction == Some(!forbidden(b))
+                    && (target.level == Signal::Implication
+                        || (target.level == Signal::Clause && target.direction.is_none()))
+                {
+                    target.record(Signal::Implication, forbidden(c));
+                }
+            }
+        }
+    }
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
@@ -285,6 +324,55 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn ambiguous_choice_bits_follow_the_switches_they_enable() {
+        // Two paid switches each imply a selection bit, and at most
+        // one of the selections can be active. A selection occurs in
+        // two binary clauses with opposite signs.
+        let rows = [
+            (0., [(4, 1.), (0, -7.)]),
+            (0., [(0, 1.), (2, -1.)]),
+            (1., [(2, 1.), (3, 1.)]),
+            (0., [(1, 1.), (3, -1.)]),
+            (0., [(5, 1.), (1, -6.)]),
+        ];
+        for bits in 0..16_usize {
+            for signs in 0..32_usize {
+                let mut entries = Vec::new();
+                let mut lo = Vec::new();
+                let mut hi = Vec::new();
+                for (i, &(mut rhs, terms)) in rows.iter().enumerate() {
+                    let sign = if signs & (1 << i) != 0 { -2. } else { 1. };
+                    for (j, mut coef) in terms {
+                        if bits & (1 << j) != 0 {
+                            rhs -= coef;
+                            coef = -coef;
+                        }
+                        entries.push((i, j, sign * coef));
+                    }
+                    lo.push(if sign < 0. {
+                        sign * rhs
+                    } else {
+                        f64::NEG_INFINITY
+                    });
+                    hi.push(if sign < 0. { f64::INFINITY } else { sign * rhs });
+                }
+                let p = Problem::minimize(
+                    vec![0.; 6],
+                    Csr::from_triplets(5, 6, entries).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                    Bounds::new(vec![0.; 6], vec![1., 1., 1., 1., 20., 20.]).unwrap(),
+                )
+                .unwrap();
+                let votes = advise(&p, &[0, 1, 2, 3], &|| false);
+                for j in 0..4 {
+                    let actual = votes.as_ref().is_some_and(|v| v[j].reverse());
+                    assert_eq!(actual, bits & (1 << j) != 0, "{bits} {signs} {j}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn reorienting_an_assignment_preserves_costs_and_both_row_sides() {
