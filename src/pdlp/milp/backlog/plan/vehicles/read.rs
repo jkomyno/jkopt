@@ -83,7 +83,11 @@ pub(super) fn carriers(
             }
         }
         if used {
-            vehicles.push(Vehicle { free, mode: 0 });
+            vehicles.push(Vehicle {
+                free,
+                mode: 0,
+                used: 0,
+            });
         }
     }
 

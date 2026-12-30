@@ -495,7 +495,12 @@ fn separate_delivery_limits_do_not_hide_the_stock_balance() {
 
 // Two carriers each day. Each can stop at several customers but
 // cannot share its space across the two incompatible classes.
-fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<usize>, f64) {
+pub(super) fn vehicles(
+    n: usize,
+    seed: usize,
+    fixed: bool,
+    blocked: bool,
+) -> (Problem, Vec<usize>, f64) {
     // With equal volumes a stop row can resemble an individual dispatch.
     let second = if seed >= 32 { 1. } else { 2. };
     let first = 2 * (6 * n + 2);
@@ -652,7 +657,7 @@ fn shared_capacity_survives_removal_of_the_unpriced_switch() {
 
         for fixed in [false, true] {
             let (p, ids, empty) = vehicles(5, seed, fixed, false);
-            let (floor, point) = evaluate(&p, &ids, || false);
+            let (floor, point, _) = evaluate(&p, &ids, || false);
             let point = point.unwrap();
             assert_eq!(point.violation, 0.);
             let cost = p.sense().sign() * point.objective;

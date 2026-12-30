@@ -2446,7 +2446,7 @@ fn search(
     let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
 
-    let (dispatch, schedule) = backlog::evaluate(original, integer_columns, expired);
+    let (dispatch, schedule, repacked) = backlog::evaluate(original, integer_columns, expired);
 
     if let Some(point) = schedule
         && result.improves(&point, sign, bound)
@@ -3506,6 +3506,18 @@ fn search(
     }
 
     if let Some(global) = lowest(bound, closed, best, &path, &queue, &pool) {
+        // A stronger start can change the plunge order and lose a
+        // proof under a fixed node budget. Keep the repacked schedule
+        // for the final comparison against the entire frontier.
+        if let Some(point) = repacked
+            && result.improves(&point, sign, global)
+        {
+            best = sign * point.objective;
+            result.set_incumbent(point, start);
+            if matches!(result.status, NodeLimit | IterationLimit) && dominated(global, best) {
+                result.status = Optimal;
+            }
+        }
         result.best_bound = Some(sign * global);
 
         if best.is_finite() {

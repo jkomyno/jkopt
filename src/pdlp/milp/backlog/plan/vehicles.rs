@@ -5,6 +5,7 @@
 //! This is an incumbent heuristic and contributes no bound.
 
 mod combinations;
+mod exchange;
 mod read;
 
 pub(super) use combinations::combinations;
@@ -22,6 +23,7 @@ type Quantities = [i64; ITEMS];
 struct Vehicle {
     free: i64,
     mode: i32,
+    used: i32,
 }
 
 struct Stop {
@@ -187,7 +189,7 @@ impl<F: Fn() -> bool> Search<'_, F> {
 }
 
 impl Fleet {
-    fn schedule(&self, group: &Group, stop: &impl Fn() -> bool) -> [Pick; DATES] {
+    fn schedule(&self, group: &Group, stop: &impl Fn() -> bool) -> (i64, [Pick; DATES], usize) {
         let mut days = [Day::default(); DATES];
         let mut end = group.end;
         let mut free = [i64::MAX; ITEMS];
@@ -223,25 +225,44 @@ impl Fleet {
             stop,
         };
         search.extend(0, [0; ITEMS], 0);
-        search.best
+        (search.profit, search.best, 8192 - search.left)
     }
 
-    fn reserve(&mut self, g: usize, picks: &[Pick], x: &mut [f64]) {
+    fn reserve(&mut self, g: usize, picks: &[Pick], factor: i32) {
         let pools = self.stocks.len() / self.days;
-
         for pick in picks {
             let offer = &self.stops[pick.stop];
-
-            for (j, &q) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
+            for (j, &load) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
+                let q = load * i64::from(factor);
                 let truck = &mut self.vehicles[offer.vehicle];
                 truck.free -= offer.weight[j] * q;
-                truck.mode = offer.mode;
-                x[offer.columns[j] as usize] = q as f64;
-
+                truck.used += factor;
+                truck.mode = if truck.used == 0 { 0 } else { offer.mode };
                 for t in offer.day..self.days {
                     self.stocks[t * pools + self.groups[g].sources[j]].available -= q;
-                    x[self.balances[t * self.n + self.groups[g].streams[j]].column] -= q as f64;
                 }
+            }
+        }
+    }
+
+    fn lift(&self, x: &mut [f64], plans: &[exchange::Plan]) {
+        for b in &self.balances {
+            x[b.column] = b.amount as f64;
+        }
+        for (g, plan) in plans.iter().enumerate() {
+            for pick in &plan.picks {
+                let offer = &self.stops[pick.stop];
+                for (j, &q) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
+                    x[offer.columns[j] as usize] = q as f64;
+                    for t in offer.day..self.days {
+                        x[self.balances[t * self.n + self.groups[g].streams[j]].column] -= q as f64;
+                    }
+                }
+            }
+        }
+        for stock in &self.stocks {
+            if stock.column != NONE {
+                x[stock.column] = stock.available as f64;
             }
         }
     }
@@ -252,26 +273,23 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     ids: &[usize],
     o: &Orders,
     stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<(Incumbent, Option<Incumbent>)> {
     let mut fleet = Fleet::read(p, o)?;
-
-    let mut x = vec![0.; p.num_vars()];
-
-    for b in &fleet.balances {
-        x[b.column] = b.amount as f64;
-    }
-    for g in 0..fleet.groups.len() {
-        if stop() {
-            return None;
-        }
-        let plan = fleet.schedule(&fleet.groups[g], stop);
-        fleet.reserve(g, &plan, &mut x);
-    }
-    for stock in &fleet.stocks {
-        if stock.column != NONE {
-            x[stock.column] = stock.available as f64;
-        }
-    }
-    super::activate(p, &o.integer, &mut x);
-    candidate(p, x, ids, 0.)
+    let n = fleet.groups.len();
+    let mut plans = vec![exchange::Plan::default(); 3 * n];
+    let (best, scratch) = plans.split_at_mut(n);
+    let point = |fleet: &Fleet, plans: &[exchange::Plan]| {
+        let mut x = vec![0.; p.num_vars()];
+        fleet.lift(&mut x, plans);
+        super::activate(p, &o.integer, &mut x);
+        candidate(p, x, ids, 0.)
+    };
+    fleet.seed(best, stop)?;
+    let first = point(&fleet, best)?;
+    let extra = if fleet.exchange(best, scratch, stop) {
+        point(&fleet, best)
+    } else {
+        None
+    };
+    Some((first, extra))
 }

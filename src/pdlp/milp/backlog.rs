@@ -248,12 +248,13 @@ pub(super) fn evaluate(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
-) -> (Option<f64>, Option<Incumbent>) {
+) -> (Option<f64>, Option<Incumbent>, Option<Incumbent>) {
     let Some(orders) = read::orders(p, ids, false, &stop) else {
-        return (None, None);
+        return (None, None, None);
     };
-    let point = plan::trial(p, ids, &orders, &stop);
-    (lower(p, orders, &stop), point)
+    let (point, extra) =
+        plan::trial(p, ids, &orders, &stop).map_or((None, None), |(x, y)| (Some(x), y));
+    (lower(p, orders, &stop), point, extra)
 }
 
 fn lower(p: &Problem, orders: read::Orders, stop: &impl Fn() -> bool) -> Option<f64> {
