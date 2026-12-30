@@ -56,19 +56,44 @@ fn add(a: f64, b: f64) -> f64 {
     }
 }
 
-fn value(terms: [[f64; 3]; 6], integral: bool) -> f64 {
-    if integral {
+// Every determinant term uses the same three columns. Factor an
+// independent power of two out of each column conceptually. If the
+// remaining magnitudes are at most 2^16, all six products and every
+// partial sum fit in 51 bits. The exponent limits keep intermediate
+// products and sums normal or zero without rescaling the rows.
+fn exact_determinants(rows: impl Iterator<Item = [f64; 4]>) -> bool {
+    let mut unit = [300; 4];
+    let mut largest = [0_f64; 4];
+    for row in rows {
+        for (j, x) in row.into_iter().enumerate() {
+            if x == 0. {
+                continue;
+            }
+            if !x.is_normal() {
+                return false;
+            }
+            unit[j] = unit[j].min(super::super::units::parts(x).1);
+            largest[j] = largest[j].max(x.abs());
+        }
+    }
+    unit.into_iter()
+        .zip(largest)
+        .all(|(e, a)| e >= -300 && a <= 2_f64.powi(e + 16))
+}
+
+fn value(terms: [[f64; 3]; 6], exact: bool) -> f64 {
+    if exact {
         terms.into_iter().map(|[a, b, c]| a * b * c).sum()
     } else {
         rounded_dot(terms.into_iter())
     }
 }
 
-fn meet(rows: [[f64; 4]; 3], cap: [f64; 2], integral: bool) -> Option<Rectangle> {
+fn meet(rows: [[f64; 4]; 3], cap: [f64; 2], exact: bool) -> Option<Rectangle> {
     let terms = determinant(rows, [0, 1, 2]);
-    let den = value(terms, integral);
+    let den = value(terms, exact);
 
-    if den == 0. && (integral || product_sum_sign(terms.into_iter()) == Ordering::Equal) {
+    if den == 0. && (exact || product_sum_sign(terms.into_iter()) == Ordering::Equal) {
         return None;
     }
 
@@ -79,7 +104,7 @@ fn meet(rows: [[f64; 4]; 3], cap: [f64; 2], integral: bool) -> Option<Rectangle>
         return Some(bounds);
     }
     for (j, cols) in [[3, 1, 2], [0, 3, 2]].into_iter().enumerate() {
-        let y = value(determinant(rows, cols), integral) * den.signum();
+        let y = value(determinant(rows, cols), exact) * den.signum();
 
         if y < 0. {
             return None;
@@ -198,13 +223,7 @@ pub(super) fn trial(
         });
     }
 
-    // A six-term determinant of these integers fits within 52 bits.
-    let integral = rows
-        .iter()
-        .flatten()
-        .copied()
-        .chain(lines.iter().flat_map(|l| l.row()))
-        .all(|x| x.fract() == 0. && x.abs() <= 65536.);
+    let exact = exact_determinants(rows.iter().copied().chain(lines.iter().map(|l| l.row())));
 
     let total = 1usize << ids.len();
     let masks: Vec<_> = (0..total).filter(|&m| model.budget.feasible(m)).collect();
@@ -226,7 +245,7 @@ pub(super) fn trial(
             }
 
             for &a in &rows[..j] {
-                let Some(bounds) = meet([a, b, k], model.cap, integral) else {
+                let Some(bounds) = meet([a, b, k], model.cap, exact) else {
                     continue;
                 };
                 let high = line.at(bounds, true);
@@ -269,7 +288,34 @@ pub(super) fn trial(
 
 #[cfg(test)]
 mod tests {
-    use super::{add, meet};
+    use super::{add, determinant, exact_determinants, meet, value};
+
+    #[test]
+    fn separate_dyadic_units_can_certify_all_three_determinants() {
+        for exp in [-300, -19, 0, 23, 300] {
+            let units = [2_f64.powi(exp), 2_f64.powi(-exp), 0.125, 64.];
+            let mut rows = [
+                [1., 65536., -1., -11.],
+                [65536., -4., -1., 3.],
+                [9., 1., -1., -65536.],
+            ];
+            for row in &mut rows {
+                for (a, scale) in row.iter_mut().zip(units) {
+                    *a *= scale;
+                }
+            }
+            assert!(exact_determinants(rows.into_iter()));
+            for cols in [[0, 1, 2], [3, 1, 2], [0, 3, 2]] {
+                let t = determinant(rows, cols);
+                assert_eq!(value(t, true), value(t, false));
+            }
+            rows[1][0] = rows[1][0].next_up();
+            assert!(!exact_determinants(rows.into_iter()));
+        }
+        for tiny in [f64::from_bits(1), 2_f64.powi(-301)] {
+            assert!(!exact_determinants([[tiny; 4]].into_iter()));
+        }
+    }
 
     #[test]
     fn exact_coefficients_stay_exact_and_lost_negative_terms_round_down() {
@@ -282,11 +328,11 @@ mod tests {
 
     #[test]
     fn vertex_of_three_losses_is_enclosed_in_both_paths() {
-        for integral in [false, true] {
+        for exact in [false, true] {
             let vertex = meet(
                 [[3., 0., -1., 0.], [0., 3., -1., 0.], [-1., -1., -1., -3.]],
                 [2.; 2],
-                integral,
+                exact,
             )
             .unwrap();
 

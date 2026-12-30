@@ -11,7 +11,7 @@ mod polarity;
 
 // Decompose a nonzero normal magnitude as odd * 2^exponent. The
 // significand fits in 53 bits, including the implicit leading bit.
-fn parts(x: f64) -> (i64, i32) {
+pub(super) fn parts(x: f64) -> (i64, i32) {
     let bits = x.abs().to_bits();
     let mantissa = (bits & ((1 << 52) - 1)) | (1 << 52);
     let shift = mantissa.trailing_zeros();
