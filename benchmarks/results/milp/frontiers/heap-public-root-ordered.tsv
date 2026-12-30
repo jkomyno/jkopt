@@ -1,0 +1,13 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	64	jkopt	aligninq	NodeLimit	2713	2682	0	64	4828	23555	33742157	3338825
+1	ordered	original	64	baseline	aligninq	NodeLimit	2713	2682	0	64	4828	23787	40410541	3842766
+1	ordered	original	64	baseline	22433	Optimal	21477	21477	0	55	2844	14693	10267955	1237513
+1	ordered	original	64	jkopt	22433	Optimal	21477	21477	0	55	2844	14565	9695083	1237353
+1	ordered	reverse	64	baseline	aligninq	NodeLimit	2713	2682	0	64	4828	23787	40410541	3842766
+1	ordered	reverse	64	jkopt	aligninq	NodeLimit	2713	2682	0	64	4828	23555	33742157	3338825
+1	ordered	reverse	64	jkopt	22433	Optimal	21477	21477	0	55	2844	14564	9694987	1237353
+1	ordered	reverse	64	baseline	22433	Optimal	21477	21477	0	55	2844	14692	10267859	1237513
+1	ordered	174387	64	jkopt	aligninq	NodeLimit	2713	2682	0	64	4828	23555	33742157	3338825
+1	ordered	174387	64	baseline	aligninq	NodeLimit	2713	2682	0	64	4828	23787	40410541	3842766
+1	ordered	174387	64	baseline	22433	Optimal	21477	21477	0	55	2844	14694	10268051	1237513
+1	ordered	174387	64	jkopt	22433	Optimal	21477	21477	0	55	2844	14566	9695179	1237353

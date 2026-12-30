@@ -342,6 +342,66 @@ class HeapRecord(unittest.TestCase):
                 elif not name.startswith("heap-adjacent-covers-"):
                     self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
 
+    def test_saved_frontiers_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 0, 0, 0),
+            "heap-public-root-ordered": (6, 0, 0, 0),
+            "heap-public-root-signed": (4, 0, 0, 0),
+            "heap-public-root-mixed-shifted": (4, 0, 0, 0),
+            "heap-public-root-mixed-copies": (4, 0, 0, 0),
+            "heap-public-close": (6, 0, 0, 0),
+            "heap-public-close-mixed": (2, 0, 0, 0),
+            "heap-check-spread": (1, 0, 0, 0),
+            "heap-check-roots": (18, 0, 0, 0),
+            "heap-trees-ordered": (15, 0, 0, 0),
+            "heap-trees-mixed-shifted": (15, 0, 0, 0),
+            "heap-trees-mixed-copies": (15, 0, 0, 0),
+            "heap-extra-tree-ordered": (24, 0, 0, 2),
+            "heap-extra-tree-signed": (24, 0, 0, 0),
+            "heap-extra-tree-mixed-shifted": (24, 0, 0, 0),
+            "heap-extra-tree-mixed-copies": (24, 0, 0, 0),
+            "heap-extra-tree-mixed-complement": (24, 0, 0, 0),
+            "heap-extra-tree-mixed-objective": (24, 0, 0, 0),
+            "heap-costed-covers-ordered": (30, 0, 0, 0),
+            "heap-costed-covers-mixed-shifted": (15, 0, 0, 0),
+            "heap-costed-covers-mixed-copies": (15, 0, 0, 0),
+            "heap-adjacent-covers-ordered": (30, 0, 0, 0),
+            "heap-adjacent-covers-mixed-shifted": (15, 0, 0, 0),
+            "heap-adjacent-covers-mixed-copies": (15, 0, 0, 0),
+            "heap-adjacent-extended": (30, 0, 0, 0),
+            "heap-blind-adjacent-covers-expanded": (15, 0, 0, 0),
+            "heap-blind-tree-choices-expanded": (15, 0, 0, 0),
+            "heap-blind-adjacent-covers-mixed": (15, 0, 0, 0),
+            "heap-blind-tree-choices-mixed": (15, 0, 0, 0),
+            "heap-blind-adjacent-covers-redundant": (15, 0, 0, 0),
+            "heap-blind-tree-choices-redundant": (15, 0, 0, 0),
+            "heap-blind-adjacent-covers-complement": (15, 0, 0, 0),
+            "heap-blind-tree-choices-complement": (15, 0, 0, 0),
+            "heap-adjacent-last-mixed-copies": (48, 0, 0, 0),
+            "heap-adjacent-last-mixed-shifted": (48, 0, 0, 0),
+            "heap-adjacent-next-odd": (36, 0, 0, 0),
+            "heap-adjacent-next-mixed-objective": (36, 0, 0, 0),
+            "heap-check-berkel": (2, 0, 0, 0),
+            "heap-check-heap-hard": (42, 0, 0, 0),
+            "heap-check-guard-mixed-complement": (2, 0, 0, 0),
+            "heap-check-guard-mixed-copies": (2, 0, 0, 0),
+            "heap-check-guard-mixed-shifted": (2, 0, 0, 0),
+        }
+        for run, case, a, b in self.saved_pairs("frontiers", expected):
+            instance = case["name"]
+            if case["manifest"] == "generated":
+                self.assertEqual(b["status"], "Optimal", instance)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), instance)
+                self.assertAlmostEqual(float(b["objective"]), float(case["objective"]))
+                self.assertAlmostEqual(float(b["bound"]), float(case["objective"]))
+                self.assertLessEqual(float(b["violation"]), 1e-8, instance)
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (run["table"], instance, key))
+
     def saved_pairs(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite
