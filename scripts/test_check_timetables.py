@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import compare_miplib as miplib
-from check_timetables import cached, fares, models
+from check_timetables import cached, fares, models, schedule
 
 MODEL = """NAME clock
 ROWS
@@ -57,6 +57,31 @@ class TimetableTest(unittest.TestCase):
         self.assertTrue(
             all(r["status"] == "best" and not r["objective"] for r, _ in cases)
         )
+
+    def test_bounds_keep_isolated_zero_cost_events(self):
+        for flip in (False, True):
+            _, text = schedule(6, 4, 1, 3, tiny=True, flip=flip)
+            self.assertIn(" bnd e1 ", text)
+            self.assertIn("    e1 obj 0\n", text)
+
+    def test_grid_pairs_use_exhaustive_objectives_in_both_coordinate_systems(self):
+        specs = []
+
+        def record(seed, events, links, period, *, tiny, flip):
+            specs.append((seed, events, links, period, tiny, flip))
+            return {}, ""
+
+        with patch("check_timetables.schedule", side_effect=record):
+            self.assertEqual(len(list(models("grid", 52677))), 96)
+        self.assertEqual({s[1] for s in specs}, {5, 6, 7, 8})
+        self.assertTrue(all(s[4] for s in specs))
+        for i, (a, b) in enumerate(zip(specs[::2], specs[1::2], strict=True)):
+            self.assertEqual(a[0], 52677 + i)
+            self.assertEqual(a[:-1], b[:-1])
+            self.assertEqual((a[-1], b[-1]), (False, True))
+        first = next(models("grid", 52677))
+        self.assertEqual(first, schedule(52677, 5, 18, 8, tiny=True))
+        self.assertEqual(first[0]["status"], "opt")
 
     def test_new_networks_have_a_planted_upper_bound_per_seed(self):
         group = list(models("generated", 293813))

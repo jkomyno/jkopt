@@ -12,6 +12,8 @@ Use --suite public for cached timetables and reordered copies. Add
 --timtab2 PATH to include the MIPLIB 2003 timtab2.mps.gz archive.
 Use --suite prices to perturb the fares on a cached timetable or
 --suite generated for 30 new networks. Use --seed to change the draw.
+Use --suite grid for 48 larger exhaustive schedules and their shifted,
+reflected counterparts. Its seed selects the first schedule.
 Only the small and public suites have independent optimum references.
 The default suite checks 96 small timetables against exhaustive enumeration.
 """
@@ -107,6 +109,12 @@ def schedule(seed, events, links, period, *, tiny=False, flip=False):
         rhs = {r: signs[r] * value for r, value in rhs.items()}
     else:
         bounds = [f" UP bnd {j} {v}" for j, v in upper.items()]
+
+    # An isolated, free-of-charge event still has explicit bounds.
+    # Give its column a record even when it touches no row.
+    for j in upper:
+        if not columns.get(j):
+            columns[j] = {"obj": 0}
 
     lines = [f"NAME {name}", "ROWS", " N obj", *(f" E {r}" for r in order), "COLUMNS"]
     for integer in (False, True):
@@ -224,6 +232,13 @@ def models(suite, seed=DEFAULT_SEED):
         ]:
             for draw in range(start, start + 32):
                 yield schedule(draw, 4, links, 5 + draw % 3, tiny=True, flip=flip)
+    elif suite == "grid":
+        # At most 32,768 assignments. Enumerate the complete phase
+        # grid before applying a change of coordinates to the MPS.
+        sizes = [(5, 18, 8), (6, 22, 5), (7, 26, 4), (8, 31, 3)]
+        for i in range(48):
+            for flip in (False, True):
+                yield schedule(seed + i, *sizes[i % len(sizes)], tiny=True, flip=flip)
     elif suite == "prices":
         # Only the objective changes. The original feasible set survives,
         # but its published optimal cost no longer applies.
@@ -247,7 +262,15 @@ def main():
     parser.add_argument("--baseline", type=Path)
     parser.add_argument(
         "--suite",
-        choices=["tiny", "development", "transfer", "public", "prices", "generated"],
+        choices=[
+            "tiny",
+            "grid",
+            "development",
+            "transfer",
+            "public",
+            "prices",
+            "generated",
+        ],
         default="tiny",
     )
     parser.add_argument("--seed", type=int)
@@ -266,13 +289,13 @@ def main():
     if args.timtab2 and (args.suite != "public" or not args.timtab2.is_file()):
         parser.error("--timtab2 needs --suite public and the MIPLIB 2003 .mps.gz file")
     if args.seed is not None and (
-        args.suite not in ("prices", "generated") or args.seed < 1
+        args.suite not in ("grid", "prices", "generated") or args.seed < 1
     ):
         parser.error(
-            "--seed needs a positive integer and the prices or generated suite"
+            "--seed needs a positive integer and the grid, prices or generated suite"
         )
-    tiny = args.suite == "tiny"
-    default_rounds = 1 if args.suite in ("tiny", "prices", "generated") else 5
+    tiny = args.suite in ("tiny", "grid")
+    default_rounds = 1 if tiny or args.suite in ("prices", "generated") else 5
     rounds = args.rounds if args.rounds is not None else default_rounds
     binaries = [("jkopt", args.binary)]
     if args.baseline:
