@@ -109,13 +109,7 @@ impl Dispatch {
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
         self.translate(axes, cost, 1);
-        for mode in self.modes {
-            if mode == 0 {
-                continue;
-            }
-            for (i, v) in reach.iter_mut().enumerate() {
-                *v = i as u16;
-            }
+        let extend = |mode, reach: &mut [u16]| {
             for pass in 0..self.capacity {
                 if pass.is_multiple_of(32) && stop() {
                     return None;
@@ -139,7 +133,18 @@ impl Dispatch {
                     break;
                 }
             }
-            for (v, &from) in via.iter_mut().zip(reach.iter()) {
+            Some(())
+        };
+        // Use the predecessor slice as the working table. A second
+        // table is needed only for a competing incompatible mode.
+        extend(self.modes[0], via)?;
+        if self.modes[1] != 0 {
+            let other = &mut reach[..via.len()];
+            for (i, v) in other.iter_mut().enumerate() {
+                *v = i as u16;
+            }
+            extend(self.modes[1], other)?;
+            for (v, &from) in via.iter_mut().zip(other.iter()) {
                 if cost[from as usize] < cost[*v as usize] {
                     *v = from;
                 }
@@ -195,15 +200,19 @@ impl Schedule {
         let mut next_day = 0;
         let mut active = 1;
         let mut cells = 0;
+        let mut split = 0;
         for d in &self.fleet {
             while next_day <= d.day {
                 active += sizes.next()?;
                 next_day += 1;
             }
             cells += active;
+            if d.modes[1] != 0 {
+                split = active;
+            }
         }
         let mut trace = Vec::with_capacity(cells);
-        let mut reach = vec![0_u16; self.width];
+        let mut reach = vec![0_u16; split];
         let mut options = Vec::new();
         let mut groups = self.fleet.chunk_by(Dispatch::alternatives).peekable();
         for (day, today) in self.balances.chunks_exact(n).enumerate() {
@@ -236,7 +245,7 @@ impl Schedule {
                         &mut cost,
                         exclusive.then_some(options.as_mut_slice()),
                         &mut trace[start..],
-                        &mut reach[..stride],
+                        &mut reach,
                         stop,
                     )?;
                 }
@@ -316,12 +325,14 @@ pub(in crate::pdlp::milp) fn solve(
     if p.num_vars() > 1024 {
         return None;
     }
-    let orders = read::orders(p, ids, true, &stop)?;
-    let schedule = Schedule::read(p, &orders)?;
+    let (schedule, integer) = {
+        let orders = read::orders(p, ids, true, &stop)?;
+        (Schedule::read(p, &orders)?, orders.integer)
+    };
     let mut x = vec![0.; p.num_vars()];
     let price = schedule.fill(&mut x, &stop)?;
     for i in 0..p.num_rows() {
-        if let Some((gate, mut flows)) = gated_columns(p, &orders.integer, i)
+        if let Some((gate, mut flows)) = gated_columns(p, &integer, i)
             && flows.any(|j| x[j] > 0.)
         {
             x[gate] = 1.;
