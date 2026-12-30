@@ -2,6 +2,8 @@
 //! Ignoring capacities gives a lower bound. Keep enough information
 //! to recover a flow attaining it when the cheapest routes have room.
 
+mod capacity;
+
 use super::Network;
 
 #[derive(Clone, Copy)]
@@ -31,14 +33,19 @@ struct Step {
 
 impl Step {
     fn restore(&self, x: &mut [f64]) {
+        let limit = match self.split {
+            Split::Parallel { right_max, .. } => right_max,
+            _ => 0,
+        };
+        self.restore_limit(x, limit)
+    }
+
+    fn restore_limit(&self, x: &mut [f64], limit: i64) {
         let amount = x[self.left] as i64;
         let right = match self.split {
             Split::Series { net } => amount - net,
-            Split::Parallel {
-                left_min,
-                right_max,
-            } => {
-                let sent = (amount - left_min).min(right_max);
+            Split::Parallel { left_min, .. } => {
+                let sent = (amount - left_min).min(limit);
                 x[self.left] = (amount - sent) as f64;
                 sent
             }
@@ -230,15 +237,19 @@ impl Network {
             return None;
         }
         let price = edge.cost + if input > edge.minimum { edge.extra } else { 0 };
-        if input - edge.minimum > edge.spare {
-            return Some((price, None));
-        }
-
-        let mut x = vec![0.; 2 * self.arcs.len()];
-        x[edge.column] = input as f64;
-        for step in history.iter().rev() {
-            step.restore(&mut x);
-        }
+        let (price, mut x) = if input - edge.minimum > edge.spare {
+            let Some(answer) = capacity::expand(self, &history, edge.column, input, stop) else {
+                return Some((price, None));
+            };
+            answer
+        } else {
+            let mut x = vec![0.; 2 * self.arcs.len()];
+            x[edge.column] = input as f64;
+            for step in history.iter().rev() {
+                step.restore(&mut x);
+            }
+            (price, x)
+        };
         for arc in &self.arcs {
             if x[arc.flow] > 0. {
                 x[arc.switch] = 1.;

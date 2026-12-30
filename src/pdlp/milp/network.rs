@@ -739,9 +739,9 @@ mod tests {
     }
 
     #[test]
-    fn parallel_fees_choose_a_wide_branch_and_only_split_free_excess() {
+    fn parallel_fees_choose_a_wide_branch_and_pay_for_every_additional_open_lane() {
         for reverse in [false, true] {
-            for (fee, demand, fits) in [(0, 5, true), (3, 4, true), (3, 5, false)] {
+            for (fee, demand, total) in [(0, 5, 0), (3, 4, 3), (3, 5, 6)] {
                 let (mut p, ids) = instance(&[(0, 1, fee), (0, 1, fee)], &[-demand, demand], 4.);
                 let mut upper = p.var_bounds().upper().to_vec();
                 upper[usize::from(reverse)] = 1.;
@@ -749,12 +749,68 @@ mod tests {
                     .unwrap();
                 let g = Network::read(&p, &ids).unwrap();
                 let (price, plan) = g.series(&|| false).unwrap();
-                assert_eq!(price, fee);
-                assert_eq!(plan.is_some(), fits);
+                assert_eq!(price, total);
+                let point = candidate(&p, plan.unwrap(), &ids, 0.).unwrap();
+                assert_eq!(point.objective, total as f64 - 7.);
+            }
+        }
+    }
 
-                if let Some(x) = plan {
-                    let point = candidate(&p, x, &ids, 0.).unwrap();
-                    assert_eq!(point.objective, fee as f64 - 7.);
+    #[test]
+    fn bounded_component_prices_match_every_available_split() {
+        // Two branches consume or inject a unit, with a direct route
+        // in parallel. Exercise zero fees and both contraction orders.
+        for seed in 0..384 {
+            let fees = [1, 5, 7, 9, 13].map(|v| ((seed * v / 7) % 6) as u64);
+            let limits = [7, 11, 13, 17, 19].map(|v| (seed * v / 5) % 6);
+            let take = seed % 3;
+            let give = seed / 3 % 3;
+            let input = take + seed / 9 % 6;
+            let mut expected = u64::MAX;
+            for left in take..=input {
+                for right in 0..=input - left {
+                    let flow = [left, left - take, right, right + give, input - left - right];
+                    if flow.iter().zip(limits).all(|(&x, c)| x <= c) {
+                        let value = flow
+                            .iter()
+                            .zip(fees)
+                            .filter(|&(&x, _)| x != 0)
+                            .map(|(_, c)| c)
+                            .sum();
+                        expected = expected.min(value);
+                    }
+                }
+            }
+
+            for reverse in [false, true] {
+                let mut edges = [
+                    (0, 1, fees[0]),
+                    (1, 3, fees[1]),
+                    (0, 2, fees[2]),
+                    (2, 3, fees[3]),
+                    (0, 3, fees[4]),
+                ];
+                let mut upper = limits.map(|u| u as f64);
+                if reverse {
+                    edges.reverse();
+                    upper.reverse();
+                }
+                let (mut p, ids) =
+                    instance(&edges, &[-input, take, -give, input - take + give], 10.);
+                let mut hi = p.var_bounds().upper().to_vec();
+                hi[..5].copy_from_slice(&upper);
+                p.set_var_bounds(Bounds::new(vec![0.; 10], hi).unwrap())
+                    .unwrap();
+
+                let g = Network::read(&p, &ids).unwrap();
+                let (lower, plan) = g.series(&|| false).unwrap();
+                assert!(lower <= expected);
+                if expected == u64::MAX {
+                    assert!(plan.is_none());
+                } else {
+                    assert_eq!(lower, expected, "seed {seed}");
+                    let checked = candidate(&p, plan.unwrap(), &ids, 0.).unwrap();
+                    assert_eq!(checked.objective, expected as f64 - 7.);
                 }
             }
         }
