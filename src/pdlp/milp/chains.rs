@@ -18,22 +18,23 @@ struct Arc {
     lag: f64,
 }
 
-impl Arc {
-    fn upper(self) -> f64 {
-        if self.raised {
-            self.lag.next_up()
-        } else {
-            self.lag
-        }
-    }
+// The order table is indexed by the position of each job in its
+// own chain. The bit value at which the left job runs second also
+// fixes the orientation when the right job runs second.
+#[derive(Clone, Copy)]
+struct Crossing {
+    column: u16,
+    left_second: bool,
+    raised: [bool; 2],
+    delay: [f64; 2],
 }
 
 struct Merge {
     chains: [Vec<usize>; 2],
     release: Vec<f64>,
     lag: Vec<f64>,
-    // For each switch the first arc is required at zero, the second at one.
-    pairs: Vec<[Arc; 2]>,
+    pairs: Vec<Option<Crossing>>,
+    separation: Vec<f64>,
 }
 
 impl Merge {
@@ -163,7 +164,7 @@ impl Merge {
         for (s, chain) in chains.iter_mut().enumerate() {
             let mut job = Some(roots.next()?);
             while let Some(j) = job {
-                if side[j].replace(s).is_some()
+                if side[j].replace((s, chain.len())).is_some()
                     || !release[j].is_finite()
                     || p.sense().sign() * p.objective()[j] < 0.
                 {
@@ -180,26 +181,51 @@ impl Merge {
             return None;
         }
 
-        let mut pairs = Vec::with_capacity(ids.len());
-        let mut seen = std::collections::BTreeSet::new();
+        // The inverse index and next pointers have served their
+        // purpose. Reclaim both before allocating the crossing table.
+        drop(index);
+        drop(next);
+        let mut pairs = vec![None; ids.len()];
+        let mut separation = vec![f64::INFINITY; n];
 
-        for [a, b] in switches {
+        for (&column, [a, b]) in ids.iter().zip(switches) {
             let (a, b) = (a?, b?);
+            let ((u, i), (v, j)) = (side[a.from as usize]?, side[a.to as usize]?);
 
-            if a.from != b.to
-                || a.to != b.from
-                || side[a.from as usize] == side[a.to as usize]
-                || !seen.insert((a.from.min(a.to), a.from.max(a.to)))
+            if a.from != b.to || a.to != b.from || u == v {
+                return None;
+            }
+            let (left, right) = if u == 0 { (i, j) } else { (j, i) };
+            let mut delay = [0.; 2];
+            delay[v] = a.lag;
+            delay[u] = b.lag;
+            let mut raised = [false; 2];
+            raised[v] = a.raised;
+            raised[u] = b.raised;
+            let crossing = Crossing {
+                column: column as u16,
+                left_second: u == 0,
+                raised,
+                delay,
+            };
+
+            if pairs[left * chains[1].len() + right]
+                .replace(crossing)
+                .is_some()
             {
                 return None;
             }
-            pairs.push([a, b]);
+            for arc in [a, b] {
+                let j = arc.to as usize;
+                separation[j] = separation[j].min(arc.lag);
+            }
         }
         Some(Self {
             chains,
             release,
             lag,
             pairs,
+            separation,
         })
     }
 }
@@ -226,29 +252,28 @@ pub(super) fn trial(
     let [a, b] = &model.chains;
     let sign = p.sense().sign();
 
-    let mut separation = vec![f64::INFINITY; p.num_vars()];
-
-    // At a fixed pair of prefix lengths only the last job on each side
-    // is needed if we relax each incoming cross lag to its minimum.
-    for arc in model.pairs.iter().flatten() {
-        let j = arc.to as usize;
-        separation[j] = separation[j].min(arc.lag);
-    }
-
+    // At fixed prefix lengths the last job on each side suffices
+    // when each incoming cross lag is relaxed to its minimum.
+    let separation = &model.separation;
     let mut layer = vec![Vec::new(); a.len() + 1];
-    layer[0].push(Label {
+    let mut incoming = Vec::<Label>::new();
+    let mut ahead = Vec::<Label>::new();
+    layer[0] = vec![Label {
         last: [f64::NEG_INFINITY; 2],
         cost: sign * p.offset(),
         order: 0,
-    });
+    }];
 
     let mut work = 1_000_000usize;
 
     for depth in 0..a.len() + b.len() {
-        let mut next = vec![Vec::<Label>::new(); a.len() + 1];
-
-        for (i, labels) in layer.into_iter().enumerate() {
-            for label in labels {
+        let first = depth.saturating_sub(b.len());
+        let end = depth.min(a.len());
+        for (i, bucket) in layer.iter_mut().enumerate().take(end + 1).skip(first) {
+            // A prefix with i left jobs can only reach i and i+1.
+            // Keep the latter until the next bucket is consumed.
+            std::mem::swap(bucket, &mut incoming);
+            for label in incoming.drain(..) {
                 if stop() {
                     return None;
                 }
@@ -276,26 +301,31 @@ pub(super) fn trial(
                         return None;
                     }
 
-                    let bucket = &mut next[i + usize::from(s == 0)];
+                    let bucket = if s == 0 { &mut ahead } else { &mut *bucket };
                     work = work.checked_sub(bucket.len() + 1)?;
 
                     if !bucket.iter().any(|old| old.dominates(&value)) {
                         bucket.retain(|old| !value.dominates(old));
+                        if bucket.capacity() == 0 {
+                            bucket.reserve_exact(1);
+                        }
                         bucket.push(value);
                     }
                 }
             }
+            std::mem::swap(&mut incoming, &mut ahead);
         }
-        layer = next;
+        if end < a.len() {
+            std::mem::swap(&mut incoming, &mut layer[end + 1]);
+        }
+        debug_assert!(incoming.is_empty());
     }
 
     let best = layer[a.len()]
         .iter()
         .min_by(|u, v| u.cost.total_cmp(&v.cost))?;
 
-    let mut x = model.release.clone();
-
-    let mut placed = vec![false; p.num_vars()];
+    let mut x = model.release;
     let mut count = [0; 2];
 
     for depth in 0..a.len() + b.len() {
@@ -306,17 +336,24 @@ pub(super) fn trial(
         if count[s] != 0 {
             x[j] = x[j].max(sum(x[chain[count[s] - 1]], model.lag[j]).1);
         }
-        for (&k, pair) in ids.iter().zip(&model.pairs) {
-            for (bit, arc) in pair.iter().enumerate() {
-                if arc.to as usize == j && placed[arc.from as usize] {
-                    x[k] = bit as f64;
-                    x[j] = x[j].max(sum(x[arc.from as usize], arc.upper()).1);
-                }
-            }
+        // Each switch is decided once, when its second job is placed.
+        for other in 0..count[1 - s] {
+            let (left, right) = if s == 0 {
+                (count[0], other)
+            } else {
+                (other, count[1])
+            };
+            let pair = model.pairs[left * b.len() + right]?;
+            let previous = model.chains[1 - s][other];
+            x[pair.column as usize] = f64::from(pair.left_second == (s == 0));
+            let delay = if pair.raised[s] {
+                pair.delay[s].next_up()
+            } else {
+                pair.delay[s]
+            };
+            x[j] = x[j].max(sum(x[previous], delay).1);
         }
-
         count[s] += 1;
-        placed[j] = true;
     }
     Some((candidate(p, x, ids, 0.)?, Some(best.cost)))
 }
