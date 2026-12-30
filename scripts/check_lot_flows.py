@@ -13,6 +13,7 @@ from generate_lots import Period
 from mps_order import ordered_names
 
 SUITES = ("narrow", "wide", "cumulative", "combined")
+PRICE_SUITES = ("steady", "discounts", "intermittent", "bottlenecks")
 
 
 class Plan(NamedTuple):
@@ -42,7 +43,47 @@ def optimum(plan):
     return int(costs[0])
 
 
+def priced_plan(seed, suite):
+    """Vary the cost of ordering early and the need to hold inventory."""
+    rng = Random(seed)
+    n = rng.choice((24, 36, 48, 60))
+    ceiling = rng.randint(96, 240)
+    demand = [rng.randint(0, 22) for _ in range(n)]
+    common = rng.randint(0, 8)
+    stages = []
+    storage = []
+    for t, amount in enumerate(demand):
+        cap = rng.randint(ceiling, 2 * ceiling)
+        limit = ceiling
+        setup, unit, holding = rng.randint(10, 360), common, rng.randint(0, 5)
+        if suite == "discounts":
+            unit = rng.randint(0, 25)
+        elif suite == "intermittent":
+            if rng.randrange(3):
+                amount = 0
+            setup = rng.choice((0, 50, 100, 250))
+            holding = rng.randint(0, 1)
+        elif suite == "bottlenecks":
+            # Room to supply each three-period block at its start, but
+            # later production may cover only a fraction of demand.
+            if t % 3:
+                cap = rng.randint(0, amount // 2)
+            limit = max(sum(demand[t + 1 : t + 3 - t % 3]), rng.randint(0, ceiling))
+        storage.append(limit)
+        stages.append(Period(amount, cap, setup, unit, holding))
+    cumulative = bool(seed % 2)
+    return Plan(
+        tuple(stages),
+        tuple(storage),
+        cumulative,
+        cumulative and seed % 4 == 1,
+        seed % 3 == 0,
+    )
+
+
 def generate(seed, suite):
+    if suite in PRICE_SUITES:
+        return priced_plan(seed, suite)
     rng = Random(seed)
     wide = suite in ("wide", "combined")
     cumulative = suite in ("cumulative", "combined")
@@ -159,5 +200,5 @@ def dimensions(plan):
 
 
 if __name__ == "__main__":
-    options = panel_options(__doc__, SUITES, 619201)
+    options = panel_options(__doc__, SUITES + PRICE_SUITES, 619201)
     run_panel(options, panel, mps, dimensions)

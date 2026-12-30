@@ -4,7 +4,7 @@
 # ///
 import unittest
 
-from check_lot_flows import Plan, generate, mps, optimum
+from check_lot_flows import PRICE_SUITES, Plan, generate, mps, optimum
 from generate_lots import STORAGE, Period, periods
 from generate_lots import optimum as lot_cost
 from test_compare_known_milp import KnownOptimum
@@ -33,6 +33,17 @@ class LotTest(KnownOptimum):
                 self.assertEqual(
                     sorted(text.splitlines()), sorted(lines[0].splitlines())
                 )
+
+    def test_price_changes_and_forced_stock_match_highs(self):
+        for suite in PRICE_SUITES:
+            for seed in range(938412, 938416):
+                with self.subTest(suite=suite, seed=seed):
+                    case = generate(seed, suite)
+                    if suite == "bottlenecks":
+                        self.assertTrue(
+                            any(p.capacity < p.demand for p in case.periods)
+                        )
+                    self.assert_highs_optimum(mps(case), optimum(case), places=5)
 
     def test_combinations_match_highs(self):
         for i, order in enumerate((None, "reverse", 942311)):

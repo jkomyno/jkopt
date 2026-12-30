@@ -36,6 +36,7 @@ GENERATED = (
     "limits",
     "cycles",
     "inventory",
+    "stock-prices",
     "transport",
     "lanes",
     "scaled-transport",
@@ -116,10 +117,15 @@ def generated(seed, count, panel="generated"):
         families = [
             (check_transport_scale, suite) for suite in check_transport_scale.SHAPES
         ]
-    elif panel == "inventory":
+    elif panel in ("inventory", "stock-prices"):
         import check_lot_flows
 
-        families = [(check_lot_flows, suite) for suite in check_lot_flows.SUITES]
+        suites = (
+            check_lot_flows.SUITES
+            if panel == "inventory"
+            else check_lot_flows.PRICE_SUITES
+        )
+        families = [(check_lot_flows, suite) for suite in suites]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
     elif panel == "limits":

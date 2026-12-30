@@ -411,6 +411,7 @@ class FormsTest(unittest.TestCase):
             ("limits", 4),
             ("cycles", 4),
             ("inventory", 4),
+            ("stock-prices", 4),
             ("transport", 4),
             ("lanes", 4),
             ("scaled-transport", 8),
