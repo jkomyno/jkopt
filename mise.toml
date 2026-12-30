@@ -245,7 +245,7 @@ dir = "bench"
 run = [
     "bunx tsc --noEmit -p .",
     "bun test src",
-    "uv run --no-project --python 3.12 python -B -m unittest discover -s ../scripts -p 'test_report_*.py'",
+    "uv run --isolated --no-project --python 3.12 --with numpy==2.5.5 python -B -m unittest discover -s ../scripts -p 'test_report_*.py'",
 ]
 
 [tasks.check-web]
