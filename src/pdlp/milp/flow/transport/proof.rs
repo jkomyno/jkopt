@@ -270,9 +270,20 @@ pub(in crate::pdlp::milp) fn solve(
     };
     let (lower, minima) = prices::price(&mut edges, amounts, &mut table, &mut budget)?;
     let mut options = Vec::with_capacity(n);
-    let mut slack = (lower.abs() / 64).max(SCALE);
+    // A complete, unmatched list excludes every cost through the
+    // current target. A full buffer excludes nothing. Bisect between
+    // the two results on the integral cost grid, including for credits.
+    let mut first = (lower + SCALE - 1).div_euclid(SCALE);
+    let mut full = None;
+    let mut width = (lower.abs() / 64).max(SCALE);
     for _ in 0..6 {
-        let start = profiles::build(
+        let target = match full {
+            Some(end) if first >= end => return None,
+            Some(end) => first + (end - first - 1) / 2,
+            None => (lower + width).div_euclid(SCALE),
+        };
+        let slack = target * SCALE - lower;
+        let start = match profiles::build(
             amounts,
             &edges,
             &minima,
@@ -280,7 +291,14 @@ pub(in crate::pdlp::milp) fn solve(
             slack,
             &mut options,
             &mut budget,
-        )?;
+        ) {
+            Ok(start) => start,
+            Err(profiles::Limit::Work) => return None,
+            Err(profiles::Limit::Space) => {
+                full = Some(target);
+                continue;
+            }
+        };
         if let Some((loss, selection)) =
             search::join(neighbors, &options, &start, slack, &mut budget)?
         {
@@ -301,7 +319,8 @@ pub(in crate::pdlp::milp) fn solve(
             }
             return lift(&edges, x, total / SCALE);
         }
-        slack *= 2;
+        first = target + 1;
+        width *= 2;
     }
     None
 }

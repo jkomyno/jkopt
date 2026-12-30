@@ -6,6 +6,11 @@ use super::{Budget, Edge, INF, N, Pattern, Tables, prices};
 
 const MAX_PROFILES: usize = 16_384;
 
+pub(super) enum Limit {
+    Space,
+    Work,
+}
+
 struct Choice<'a> {
     other: usize,
     price: &'a [i64],
@@ -27,20 +32,20 @@ impl List<'_> {
         point: &mut Pattern,
         out: &mut Vec<Pattern>,
         budget: &mut Budget<'_>,
-    ) -> Option<()> {
+    ) -> Result<(), Limit> {
         // A zero remainder forces all other quantities to zero.
         // Their own prices are zero. The suffix test has charged
         // all the corresponding neighbor penalties already.
         if units == 0 {
             if out.len() == MAX_PROFILES {
-                return None;
+                return Err(Limit::Space);
             }
             out.push(*point);
-            return Some(());
+            return Ok(());
         }
         let choice = &self.entries[i];
         let limit = units.min(choice.price.len() - 1);
-        budget.take(limit + 1)?;
+        budget.take(limit + 1).ok_or(Limit::Work)?;
         let prior = point.loss;
         for k in 0..=limit {
             let next = room - choice.with_neighbor[k];
@@ -52,7 +57,7 @@ impl List<'_> {
         }
         point.quantity[choice.other] = 0;
         point.loss = prior;
-        Some(())
+        Ok(())
     }
 }
 
@@ -64,7 +69,7 @@ pub(super) fn build(
     slack: i64,
     out: &mut Vec<Pattern>,
     budget: &mut Budget<'_>,
-) -> Option<[usize; N + 1]> {
+) -> Result<[usize; N + 1], Limit> {
     out.clear();
     let mut start = [0; N + 1];
     let mut entries = Vec::with_capacity(amounts.len());
@@ -84,7 +89,9 @@ pub(super) fn build(
                 with_neighbor: &table.tails[from..=from + edge.cap],
             });
         }
-        budget.take((units + 1) * (units + 1) * entries.len())?;
+        budget
+            .take((units + 1) * (units + 1) * entries.len())
+            .ok_or(Limit::Work)?;
         entries.sort_unstable_by_key(|e| {
             let cap = e.price.len() - 1;
             e.with_neighbor[cap] / cap as i64
@@ -102,7 +109,7 @@ pub(super) fn build(
         }
         let limit = best[i] + slack;
         if suffix[units] > limit {
-            return Some(start);
+            return Ok(start);
         }
         let mut point = Pattern {
             quantity: [0; N],
@@ -117,5 +124,5 @@ pub(super) fn build(
         out[start[i]..].sort_unstable_by_key(|p| p.loss);
         start[i + 1] = out.len();
     }
-    Some(start)
+    Ok(start)
 }

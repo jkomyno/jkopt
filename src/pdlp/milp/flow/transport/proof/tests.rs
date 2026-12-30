@@ -314,3 +314,56 @@ fn a_rounded_capacity_is_not_an_exact_gate() {
     assert_eq!(exact_ratio(2_f64.next_down(), 3.), None);
     assert_eq!(exact_ratio(1., 0.), None);
 }
+
+#[test]
+fn an_incomplete_margin_list_never_reaches_matching() {
+    // More than 16,384 ways to spread 20 units over seven lanes.
+    let mut edges = (1..=7)
+        .map(|i| Edge {
+            ends: [0, i],
+            flow: 0,
+            switch: 1,
+            cap: 20,
+            fixed: 0,
+            rate: 0,
+            shares: 0,
+            tails: [0; 2],
+        })
+        .collect::<Vec<_>>();
+    let amounts = [20; 8];
+    let mut table = Tables::new(&mut edges, &amounts);
+    table.tails.fill(0);
+    table.prices.fill(0);
+    let mut budget = Budget {
+        remaining: 1_000_000,
+        stop: &|| false,
+    };
+    let mut out = Vec::new();
+    assert!(matches!(
+        profiles::build(
+            &amounts,
+            &edges,
+            &[0; 8],
+            &mut table,
+            0,
+            &mut out,
+            &mut budget
+        ),
+        Err(profiles::Limit::Space)
+    ));
+    assert_eq!(out.len(), 16_384);
+    budget.remaining = 1;
+    assert!(matches!(
+        profiles::build(
+            &amounts,
+            &edges,
+            &[0; 8],
+            &mut table,
+            0,
+            &mut out,
+            &mut budget
+        ),
+        Err(profiles::Limit::Work)
+    ));
+    assert!(out.is_empty());
+}
