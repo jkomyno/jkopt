@@ -13,6 +13,7 @@ from compare_known_milp import panel_options, run_panel, seeded_panel
 SMALL = ("nested", "ties", "shared", "pinched")
 LARGE = ("corridor", "detours", "bottlenecks", "forks")
 TERMINALS = ("feeder", "crossing")
+DISTRIBUTION = ("stations", "ladders")
 
 
 def shortcuts(rng, suite):
@@ -88,7 +89,7 @@ def terminals(rng, suite):
     # One supplier and several delivery sites, or the reverse. Bypasses
     # either nest or cross, so only some networks reduce to one lane.
     n = rng.randint(42, 130)
-    volume = rng.randint(3, 8)
+    volume = rng.randint(10, 22) if suite == "stations" else rng.randint(3, 8)
     demand = [-volume] + [0] * (n - 1)
     for i in [*rng.sample(range(1, n - 1), volume - 1), n - 1]:
         demand[i] = 1
@@ -106,11 +107,32 @@ def terminals(rng, suite):
     return demand, arcs
 
 
+def ladders(rng):
+    # Two parallel routes with diagonal links between successive
+    # stops. Some deliveries need two units and some stops are free.
+    stages = rng.randint(10, 19)
+    demand = [0] * (2 * stages + 1)
+    pairs = [(0, 1), (0, 2)]
+    for i in range(stages):
+        a, b = 2 * i + 1, 2 * i + 2
+        demand[rng.choice((a, b))] = rng.choice((1, 1, 2))
+        if i:
+            pairs.extend([(a - 2, a), (b - 2, b)])
+            pairs.append(rng.choice(((a - 2, b), (b - 2, a))))
+        if rng.getrandbits(1):
+            pairs.append((a, b))
+    demand[0] = -sum(demand)
+    arcs = [Arc(u, v, -demand[0], 0, rng.randint(0, 12)) for u, v in pairs]
+    return demand, arcs
+
+
 def generate(seed, suite):
-    if suite not in SMALL + LARGE + TERMINALS:
+    if suite not in SMALL + LARGE + TERMINALS + DISTRIBUTION:
         raise ValueError(f"unknown route family {suite}")
     rng = Random(seed)
-    if suite in TERMINALS:
+    if suite == "ladders":
+        demand, arcs = ladders(rng)
+    elif suite in TERMINALS or suite == "stations":
         demand, arcs = terminals(rng, suite)
     elif suite == "forks":
         demand, arcs = forks(rng)
@@ -169,7 +191,7 @@ def optimum(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, SMALL + LARGE + TERMINALS, 485063)
+    opts = panel_options(__doc__, SMALL + LARGE + TERMINALS + DISTRIBUTION, 485063)
     run_panel(
         opts,
         seeded_panel(generate, optimum),

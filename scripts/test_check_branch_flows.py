@@ -7,6 +7,7 @@
 import unittest
 
 from check_branch_flows import (
+    DISTRIBUTION,
     LARGE,
     SMALL,
     TERMINALS,
@@ -32,7 +33,7 @@ class BranchFlows(KnownOptimum):
                         self.assert_highs_optimum(mps(case, order), best)
 
     def test_larger_bills(self):
-        for suite in LARGE + TERMINALS:
+        for suite in LARGE + TERMINALS + DISTRIBUTION:
             for seed in (904441, 904442):
                 case = generate(seed, suite)
                 self.assert_highs_optimum(mps(case), optimum(case))
