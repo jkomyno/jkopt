@@ -123,16 +123,14 @@ struct Selection {
 }
 
 impl Selection {
-    fn prepare(&mut self, from: usize, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
+    fn prepare(&mut self, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
         let stride = (self.n + 1) * self.m;
 
         // With no further choices the activity itself must fit.
-        if from == 0 {
-            for j in 1..=self.n {
-                self.suffix.copy_within(0..self.m, j * self.m);
-            }
+        for j in 1..=self.n {
+            self.suffix.copy_within(0..self.m, j * self.m);
         }
-        for left in from.max(1)..k {
+        for left in 1..k {
             if stop() {
                 return None;
             }
@@ -161,10 +159,27 @@ impl Selection {
         Some(())
     }
 
-    fn visit(
+    // For a count range, bound the activity of any subset of the
+    // suffix. This visits each prefix once for all allowable counts.
+    // The last block holds the original limits for a completed prefix.
+    fn any_count(&mut self) {
+        let m = self.m;
+        self.suffix.copy_within(0..m, self.n * m);
+        for r in (0..self.n * m).rev() {
+            let prev = self.suffix[r + m];
+            let a = self.weights[r];
+            self.suffix[r] = Interval {
+                lo: prev.lo - a.max(0),
+                hi: prev.hi - a.min(0),
+            };
+        }
+    }
+
+    fn visit<const RANGE: bool>(
         &mut self,
         first: usize,
         left: usize,
+        allowed: usize,
         chosen: u64,
         cost: i64,
         stop: &impl Fn() -> bool,
@@ -180,20 +195,33 @@ impl Selection {
                 break;
             }
             let a = j * self.m;
-            let b = ((left - 1) * (self.n + 1) + j + 1) * self.m;
+            let b = if RANGE {
+                if allowed == 1 {
+                    self.n * self.m
+                } else {
+                    (j + 1) * self.m
+                }
+            } else {
+                ((left - 1) * (self.n + 1) + j + 1) * self.m
+            };
 
-            if (0..self.m).any(|i| {
-                let s = self.activity[i] + self.weights[a + i];
-                let limit = self.suffix[b + i];
-                s < limit.lo || s > limit.hi
-            }) {
+            let fits = |offset: usize| {
+                (0..self.m).all(|i| {
+                    let s = self.activity[i] + self.weights[a + i];
+                    let limit = self.suffix[offset + i];
+                    limit.lo <= s && s <= limit.hi
+                })
+            };
+            if !fits(b) {
                 continue;
             }
 
             let next = cost + self.prefix[j + 1] - self.prefix[j];
             let mask = chosen ^ (1u64 << self.columns[j]);
 
-            if left == 1 {
+            // A feasible prefix at this count beats all of its
+            // supersets and all later choices of the last item.
+            if left == 1 && (!RANGE || allowed == 1 || fits(self.n * self.m)) {
                 self.best = next;
                 self.point = mask;
                 break;
@@ -201,7 +229,7 @@ impl Selection {
             for i in 0..self.m {
                 self.activity[i] += self.weights[a + i];
             }
-            self.visit(j + 1, left - 1, mask, next, stop)?;
+            self.visit::<RANGE>(j + 1, (left - 1).max(1), allowed - 1, mask, next, stop)?;
 
             for i in 0..self.m {
                 self.activity[i] -= self.weights[a + i];
@@ -238,7 +266,7 @@ pub(in crate::pdlp::milp) fn solve(
     if work < k || p.objective().iter().all(|&v| v == 0.) {
         return None;
     }
-    let size = (n + 1) * k * m;
+    let size = (n + 1) * m * if k == maximum { k } else { 1 };
 
     // Keep at most half a MiB of intervals. A stopped or incomplete
     // search leaves the full problem to the ordinary solver.
@@ -329,22 +357,12 @@ pub(in crate::pdlp::milp) fn solve(
         point: 0,
         work,
     };
-    search.prepare(0, k, stop)?;
-    search.visit(0, k, negative, 0, stop)?;
-    // Every larger selection costs at least its sorted prefix. Add
-    // just the missing layer of row bounds while that can improve.
-    for take in k + 1..=maximum {
-        if search.prefix[take] >= search.best {
-            break;
-        }
-        let needed = (n + 1) * m * take;
-        if needed > INTERVALS || search.work < take {
-            return None;
-        }
-        search.suffix.reserve_exact(needed - search.suffix.len());
-        search.suffix.resize(needed, Interval::default());
-        search.prepare(take - 1, take, stop)?;
-        search.visit(0, take, negative, 0, stop)?;
+    if k == maximum {
+        search.prepare(k, stop)?;
+        search.visit::<false>(0, k, k, negative, 0, stop)?;
+    } else {
+        search.any_count();
+        search.visit::<true>(0, k, maximum, negative, 0, stop)?;
     }
 
     if stop() {
@@ -586,6 +604,28 @@ mod tests {
             solve(&p, &ids, 4, &|| false),
             Some(Outcome::Infeasible)
         ));
+    }
+
+    #[test]
+    fn one_suffix_layer_covers_the_full_range_through_bit_63() {
+        let ids = (0..WIDTH).collect::<Vec<_>>();
+        let count = (0..WIDTH).map(|j| (0, j, 1.));
+        let required = (0..ROWS).map(|i| (1 + i, i % WIDTH, 1.));
+        let mut lower = vec![1.; ROWS + 1];
+        lower[0] = (WIDTH - 1) as f64;
+        let p = Problem::minimize(
+            (1..=WIDTH).map(|v| v as f64).collect(),
+            Csr::from_triplets(ROWS + 1, WIDTH, count.chain(required)).unwrap(),
+            Bounds::new(lower, vec![f64::INFINITY; ROWS + 1]).unwrap(),
+            Bounds::new(vec![0.; WIDTH], vec![1.; WIDTH]).unwrap(),
+        )
+        .unwrap();
+        assert!(solve(&p, &ids, WIDTH as u64 - 1, &|| false).is_none());
+        let Some(Outcome::Optimal(point)) = solve(&p, &ids, u64::MAX, &|| false) else {
+            panic!("expected every item");
+        };
+        assert_eq!(point.objective, 2080.);
+        assert_eq!(point.x, vec![1.; WIDTH]);
     }
 
     #[test]
