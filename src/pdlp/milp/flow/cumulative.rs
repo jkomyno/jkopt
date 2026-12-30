@@ -104,9 +104,9 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         };
         width = width.max(limit as usize + 1);
         stages.push(Stage {
-            produce: x,
-            switch: usize::from(y),
-            stock: Some(s),
+            produce: x as u16,
+            switch: y,
+            stock: Some(s as u16),
             data: [demand, u32::from(cap), 0, 0, 0, limit],
         });
     }
@@ -118,9 +118,9 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     let mut maximum = 0_u64;
 
     for stage in &mut stages {
-        let fixed = prices[stage.switch];
-        let unit = prices[stage.produce];
-        let hold = prices[stage.stock?];
+        let fixed = prices[usize::from(stage.switch)];
+        let unit = prices[usize::from(stage.produce)];
+        let hold = prices[usize::from(stage.stock?)];
         stage.data[2..5].copy_from_slice(&[fixed, unit, hold]);
         maximum += u64::from(fixed)
             + u64::from(unit) * u64::from(stage.data[1])

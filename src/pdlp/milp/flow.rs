@@ -16,11 +16,23 @@ const INF: u32 = 1_000_000_000;
 
 #[derive(Clone, Copy)]
 struct Stage {
-    produce: usize,
-    switch: usize,
-    stock: Option<usize>,
+    // Path recognition admits at most three columns per period plus
+    // accounting totals. Even the longest path fits 16-bit indices.
+    produce: u16,
+    switch: u16,
+    stock: Option<u16>,
     // demand, capacity, setup charge, unit cost, holding cost, stock limit
     data: [u32; 6],
+}
+
+impl Stage {
+    fn assign(&self, x: &mut [f64], amount: u32, stock: u32) {
+        x[usize::from(self.produce)] = f64::from(amount);
+        x[usize::from(self.switch)] = f64::from(amount != 0);
+        if let Some(j) = self.stock {
+            x[usize::from(j)] = f64::from(stock);
+        }
+    }
 }
 
 pub(super) struct Flow {
@@ -257,7 +269,7 @@ impl Flow {
         } = gates(problem, integers, &expired)?;
 
         let mut next = vec![None; m];
-        let mut roots = Vec::new();
+        let mut roots = 0;
         let mut width = 1;
         let mut maximum = 0_u64;
 
@@ -320,9 +332,9 @@ impl Flow {
             }
 
             let stage = Stage {
-                produce: x,
-                switch: y,
-                stock: output,
+                produce: x as u16,
+                switch: y as u16,
+                stock: output.map(|j| j as u16),
                 data: [demand, cap, fixed, unit, hold, limit],
             };
 
@@ -331,7 +343,10 @@ impl Flow {
                     return None;
                 }
             } else {
-                roots.push(stage);
+                // A switch never supplies inventory to another period.
+                // Its unused successor slot can hold the start of a path.
+                next[y] = Some(stage);
+                roots += 1;
             }
         }
         if used.contains(&false) {
@@ -339,9 +354,12 @@ impl Flow {
         }
 
         let mut stages = Vec::with_capacity(n);
-        let mut starts = Vec::new();
+        let mut starts = Vec::with_capacity(roots + 1);
 
-        for mut stage in roots {
+        for &j in integers {
+            let Some(mut stage) = next[j].take() else {
+                continue;
+            };
             starts.push(stages.len());
 
             loop {
@@ -349,7 +367,7 @@ impl Flow {
                 let Some(j) = stage.stock else {
                     break;
                 };
-                stage = next[j].take()?;
+                stage = next[usize::from(j)].take()?;
             }
         }
         starts.push(stages.len());
@@ -439,13 +457,7 @@ impl Flow {
                                 + hold * end
                                 == cost
                     })?;
-                x[stage.produce] = (required - start) as f64;
-                x[stage.switch] = f64::from(required != start);
-
-                if let Some(j) = stage.stock {
-                    x[j] = end as f64;
-                }
-
+                stage.assign(x, required - start, end);
                 end = start;
             }
         }

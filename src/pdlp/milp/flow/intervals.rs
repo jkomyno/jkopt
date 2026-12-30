@@ -170,11 +170,7 @@ pub(super) fn solve(
     let mut x = vec![0.; columns];
     for (stage, slot) in flow.stages.iter().zip(slots) {
         let order = slot.order;
-        x[stage.produce] = f64::from(order.fixed);
-        x[stage.switch] = f64::from(order.fixed != 0);
-        if let Some(j) = stage.stock {
-            x[j] = f64::from(order.carry);
-        }
+        stage.assign(&mut x, u32::from(order.fixed), u32::from(order.carry));
     }
     Some((x, cost))
 }
