@@ -274,6 +274,39 @@ impl Search<'_> {
         Some(())
     }
 
+    // Build a feasible schedule before branching. The two tables
+    // estimate the value of keeping orders for later. Prefer a load
+    // with the largest gain over skipping, breaking ties in favor
+    // of earlier savings. Only the exact gains set the incumbent.
+    fn seed(&mut self) -> Option<()> {
+        let mut pos = [0; 2];
+
+        for i in 0..self.n {
+            let mut choice = (0, 0, 0, 0);
+            for (j, m) in self.sides.iter().enumerate() {
+                let k = pos[j];
+                let trip = m.trips[i];
+                let free = trip.room - m.packed[k];
+                let skip = m.bound(i + 1, k);
+                let bids = &m.offers[m.start(i)..trip.end];
+                self.work.charge(bids.len())?;
+
+                for &(q, v) in bids {
+                    if (free - m.packed[q]) & m.high == m.high {
+                        let gain = v + m.bound(i + 1, k + q) - skip;
+                        choice = choice.max((gain, v, j, q));
+                    }
+                }
+            }
+
+            let (_, v, j, q) = choice;
+            self.best += v;
+            self.answer[j][i] = q as u16;
+            pos[j] += q;
+        }
+        Some(())
+    }
+
     fn visit(&mut self, i: usize, pos: [usize; 2], gain: i64) -> Option<()> {
         if i == self.n {
             if gain > self.best {
@@ -364,6 +397,7 @@ pub(super) fn allocate(
         current: [[0; VEHICLES]; 2],
     };
     search.price()?;
+    search.seed()?;
     search.visit(0, [0, 0], 0)?;
 
     for (i, layout) in layouts.iter().enumerate() {
