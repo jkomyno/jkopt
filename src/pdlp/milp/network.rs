@@ -1,6 +1,7 @@
 //! Fixed-charge transshipment. Route demand on shared arcs and pack
 //! directed cuts against the activation costs using integer arithmetic.
 
+mod chains;
 mod forest;
 mod series;
 
@@ -77,6 +78,15 @@ impl Network {
             }
         }
 
+        Self::lanes(p, &binary, None).or_else(|| {
+            let chains = chains::Chains::new(p, &binary)?;
+            Self::lanes(p, &binary, Some(chains))
+        })
+    }
+
+    fn lanes(p: &Problem, binary: &[bool], mut chains: Option<chains::Chains>) -> Option<Self> {
+        let n = p.num_vars() / 2;
+        let m = p.num_rows() - n;
         let mut balance = Vec::with_capacity(m);
         let mut signs = Signs::new(m);
 
@@ -124,6 +134,10 @@ impl Network {
                     if binary[j] || a.abs() != 1. {
                         return None;
                     }
+                    let j = match &mut chains {
+                        Some(c) => c.balance(p, i, j)?,
+                        None => j,
+                    };
                     let entry = &mut columns[j];
                     if let Some((u, positive)) = entry.first {
                         if entry.second.replace(node as u16).is_some()
@@ -142,12 +156,16 @@ impl Network {
                     return None;
                 }
 
-                let (z, mut flows) = gated_columns(p, &binary, i)?;
+                let (z, mut flows) = gated_columns(p, binary, i)?;
                 let j = flows.next()?;
                 let k = usize::from(js[0] as usize != j);
                 // Rounding the limit outwards preserves a relaxation.
                 let cap = (vs[1 - k].abs() as u32).div_ceil(vs[k].abs() as u32);
 
+                let j = match &mut chains {
+                    Some(c) => c.gate(j)?,
+                    None => j,
+                };
                 if binary[j]
                     || columns[j].paired.replace(z as u16).is_some()
                     || columns[z].paired.replace(j as u16).is_some()
@@ -739,6 +757,36 @@ mod tests {
         .unwrap();
 
         (p, (n..2 * n).rev().collect())
+    }
+
+    #[test]
+    fn equal_flows_can_share_one_column_for_all_gates_and_balances() {
+        let (p, ids) = instance(&[(0, 1, 7), (1, 2, 2), (2, 3, 6)], &[-3, 0, 0, 3], 4.);
+        // All three gates and both end balances were placed on x0.
+        // Either equality may be oriented in either direction.
+        for hub in 0..3 {
+            for signs in 0..4 {
+                let mut entries = vec![(0, hub, -1.), (3, hub, 1.)];
+                for (r, member) in (0..3).filter(|&j| j != hub).enumerate() {
+                    let a = if signs & (1 << r) == 0 { 1. } else { -1. };
+                    entries.extend([(r + 1, hub, a), (r + 1, member, -a)]);
+                }
+                for k in 0..3 {
+                    entries.extend([(4 + k, hub, 1.), (4 + k, 3 + k, -4.)]);
+                }
+                let make = |e| {
+                    p.with_linear_rows(Csr::from_triplets(7, 6, e).unwrap(), p.row_bounds().clone())
+                        .unwrap()
+                };
+                let same = make(entries.clone());
+                let (point, bound) = trial(&same, &ids, || false, None, || {}).unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, 8.);
+                assert_eq!(bound, Some(8.));
+                entries[2].2 *= 2.;
+                assert!(Network::read(&make(entries), &ids).is_none());
+            }
+        }
     }
 
     #[test]
