@@ -214,12 +214,7 @@ def form(original, target, style, order):
     return target, flipped
 
 
-def main():
-    from compare_miplib import run_local, unpack
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
-    parser.add_argument("--baseline", type=Path)
+def selection(parser, argv=None):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel", choices=("sample", "compact", "generated"), default="sample"
@@ -237,12 +232,9 @@ def main():
     )
     parser.add_argument("--orders", nargs="+")
     parser.add_argument("--nodes", type=int, default=1_000_000_000)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.rounds < 1 or args.nodes < 1:
         parser.error("rounds and node limits must be positive")
-    builds = [("jkopt", args.binary.resolve())]
-    if args.baseline:
-        builds.append(("baseline", args.baseline.resolve()))
     orders = args.orders or (
         ["original", "reverse", "174387"] if args.form == "ordered" else ["174387"]
     )
@@ -261,58 +253,83 @@ def main():
         if args.seed is not None or args.count is not None:
             parser.error("--seed and --count require --panel generated")
         cases = inputs(args.panel)
+    return args, cases, orders
+
+
+def trials(args, cases, orders, *, paired):
+    """Keep the saved references and alternating order identical on replay."""
+    labels = ("jkopt", "baseline") if paired else ("jkopt",)
+    for trial in range(1, args.rounds + 1):
+        for k, order in enumerate(orders):
+            for i, (case, exact) in enumerate(cases):
+                pair = labels if (i + k + trial) % 2 else labels[::-1]
+                fields = {
+                    "round": trial,
+                    "form": args.form,
+                    "order": order,
+                    "manifest": case["manifest"],
+                    "name": case["name"],
+                    "reference_status": case["status"],
+                    "node_limit": args.nodes,
+                    "limit_s": 1,
+                    "tolerance": TOL,
+                    "reference": case["objective"],
+                    "audited_reference": exact["objective"],
+                }
+                yield case, exact, fields, pair
+
+
+def main():
+    from compare_miplib import run_local, unpack
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    args, cases, orders = selection(parser)
+    builds = {"jkopt": args.binary.resolve()}
+    if args.baseline:
+        builds["baseline"] = args.baseline.resolve()
     out = csv.DictWriter(
         sys.stdout, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore"
     )
     out.writeheader()
-    for trial in range(1, args.rounds + 1):
-        for k, order in enumerate(orders):
-            for i, (case, exact) in enumerate(cases):
-                with tempfile.TemporaryDirectory() as tmp:
-                    group, name = case["manifest"], case["name"]
-                    original = Path(tmp) / f"{name}.mps"
-                    if group == "generated":
-                        original.write_text(case["original"])
-                    elif not unpack(
-                        case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
-                    ):
-                        raise ValueError(f"input too large for {name}")
-                    path, flipped = form(
-                        original, Path(tmp) / "variant.mps", args.form, order
+    for case, exact, fields, pair in trials(
+        args, cases, orders, paired=bool(args.baseline)
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            group, name = case["manifest"], case["name"]
+            original = Path(tmp) / f"{name}.mps"
+            if group == "generated":
+                original.write_text(case["original"])
+            elif not unpack(
+                case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
+            ):
+                raise ValueError(f"input too large for {name}")
+            path, flipped = form(
+                original, Path(tmp) / "variant.mps", args.form, fields["order"]
+            )
+            for position, label in enumerate(pair, 1):
+                point = Path(tmp) / f"{label}.tsv"
+                run = run_local(builds[label], path, args.nodes, point, counters=True)
+                check(
+                    run,
+                    original,
+                    point,
+                    case,
+                    exact,
+                    flipped=flipped,
+                    expanded=path if args.form in PROJECTED else None,
+                )
+                out.writerow(
+                    dict(
+                        run,
+                        **fields,
+                        complemented=len(flipped),
+                        build=label,
+                        position=position,
                     )
-                    pair = builds if (i + k + trial) % 2 else builds[::-1]
-                    for pos, (label, binary) in enumerate(pair, 1):
-                        point = Path(tmp) / f"{label}.tsv"
-                        run = run_local(binary, path, args.nodes, point, counters=True)
-                        check(
-                            run,
-                            original,
-                            point,
-                            case,
-                            exact,
-                            flipped=flipped,
-                            expanded=path if args.form in PROJECTED else None,
-                        )
-                        out.writerow(
-                            dict(
-                                run,
-                                round=trial,
-                                form=args.form,
-                                order=order,
-                                complemented=len(flipped),
-                                manifest=group,
-                                name=name,
-                                build=label,
-                                position=pos,
-                                reference_status=case["status"],
-                                node_limit=args.nodes,
-                                limit_s=1,
-                                tolerance=TOL,
-                                reference=case["objective"],
-                                audited_reference=exact["objective"],
-                            )
-                        )
-                        sys.stdout.flush()
+                )
+                sys.stdout.flush()
 
 
 if __name__ == "__main__":
