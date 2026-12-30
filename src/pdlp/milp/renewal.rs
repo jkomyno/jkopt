@@ -208,10 +208,12 @@ impl Prices {
 
     fn entry(&mut self, index: usize) -> &mut i64 {
         let page = index / PAGE;
+
         if page < INLINE {
             return &mut self.first[page].get_or_insert([i64::MIN; PAGE])[index % PAGE];
         }
         let number = &mut self.pages[page - INLINE];
+
         if *number == 0 {
             if self.assigned.is_multiple_of(CHUNK) {
                 self.chunks.push(Box::new([[i64::MIN; PAGE]; CHUNK]));

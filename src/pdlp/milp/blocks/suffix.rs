@@ -111,13 +111,16 @@ pub(super) fn best(
     // to the nearest step. Only the bound uses the rounded values.
     let mut base = [0; MAX + 1];
     let mut range = 0;
+
     for (i, list) in plans.iter().enumerate().rev() {
         let low = list.iter().map(|p| p.cost).min()?;
         base[i] = base[i + 1] + low;
         range += list.iter().map(|p| p.cost).max()? - low;
     }
+
     let limit = i64::from(u16::MAX - 1);
     let step = ((range + limit - 1) / limit).max(1);
+
     let mut table = vec![u16::MAX; (plans.len() + 1) * span];
     let room = shape.map(|n| n - 1);
 
@@ -145,6 +148,7 @@ pub(super) fn best(
 
                 if use_r < width {
                     let excess = ((plan.cost - low) / step) as u16;
+
                     for (dst, &v) in out[use_r..].iter_mut().zip(&after[at..]) {
                         *dst = (*dst).min(v.saturating_add(excess));
                     }

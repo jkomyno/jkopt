@@ -573,12 +573,14 @@ fn visiting_out_of_order_preserves_cash_across_chunks() {
     let n = 1 << 20;
     prices.extend(n);
     let slot = |i: usize| (i * 193 + 7) % n;
+
     for i in 0..n {
         let key = slot(i);
         let entry = prices.entry(key);
         assert_eq!(*entry, i64::MIN);
         *entry = i as i64;
     }
+
     for i in (0..n).rev() {
         assert_eq!(*prices.entry(slot(i)), i as i64);
     }
@@ -600,8 +602,10 @@ fn each_resale_vector_is_reached_once_per_parent_or_dominated() {
         work: 0,
         stop: || false,
     };
+
     let mut expected = std::collections::HashMap::<Stock, i64>::new();
     let mut draw = crate::pdlp::milp::random_index(152163);
+
     for parent in 0..96 {
         // With negative cash throughout, the only work is visiting
         // resale vectors. Vary opening cash to exercise dominance
@@ -610,6 +614,7 @@ fn each_resale_vector_is_reached_once_per_parent_or_dominated() {
         let cash = -800 + draw(400) as i64;
         let mut stock = Stock::default();
         stock[0][1..4].copy_from_slice(&counts);
+
         let before = frontier.work;
         frontier
             .retain(parent, parent as f64, cash, &mut stock, None, 1)
@@ -620,8 +625,10 @@ fn each_resale_vector_is_reached_once_per_parent_or_dominated() {
             .into_iter()
             .product::<usize>();
         assert!(frontier.work - before <= size);
+
         for mut word in 0..size {
             let mut value = cash;
+
             for (j, &n) in counts.iter().enumerate() {
                 let k = word % (usize::from(n) + 1);
                 word /= usize::from(n) + 1;
