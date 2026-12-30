@@ -3,8 +3,8 @@
 //! structure. The suggestions only choose coordinates. Every accepted
 //! substitution must preserve the linear model exactly.
 
-use super::super::rounding;
 use super::{Bounds, Problem, flip};
+use crate::scalar::products::{product_sum_sign, rounded_dot};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Signal {
@@ -159,24 +159,29 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
-fn exact(a: f64, b: f64) -> Option<f64> {
-    if a.is_infinite() {
-        return Some(a);
+// Intermediate subtraction can round even when the complete change
+// of coordinates is exact. In that case compute the entire sum and
+// require its exact residual to vanish.
+fn shifted(side: f64, terms: impl Iterator<Item = f64> + Clone) -> Option<f64> {
+    if side.is_infinite() {
+        return Some(side);
     }
-    let (lo, hi) = rounding::sum(a, b);
-    (lo == hi && lo.is_finite()).then_some(lo)
+    if let Some(value) = terms.clone().try_fold(side, super::reduce::shift) {
+        return Some(value);
+    }
+    let signed = terms.map(|v| [-1., v]).chain([[1., side]]);
+    let value = rounded_dot(signed.clone());
+    (value.is_finite() && product_sum_sign(signed.chain([[-1., value]])).is_eq()).then_some(value)
 }
 
 pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Change> {
     let votes = advise(p, ids, stop)?;
-    let mut offset = p.offset();
-    let mut cost = p.objective().to_vec();
-    for (&vote, c) in votes.iter().zip(&mut cost) {
-        if vote.reverse() {
-            offset = exact(offset, *c)?;
-            *c = -*c;
-        }
-    }
+    let prices = p.objective();
+    let changed = ids
+        .iter()
+        .copied()
+        .filter(|&j| votes[j].reverse() && prices[j] != 0.);
+    let offset = shifted(p.offset(), changed.clone().map(|j| -prices[j]))?;
 
     let mut matrix = p.constraints().clone();
     let mut lo = p.row_bounds().lower().to_vec();
@@ -186,10 +191,14 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
             return None;
         }
         let (cols, a) = matrix.row_mut(i);
+        let moved = cols
+            .iter()
+            .zip(a.iter())
+            .filter_map(|(&j, &v)| votes[j as usize].reverse().then_some(v));
+        lo[i] = shifted(lo[i], moved.clone())?;
+        hi[i] = shifted(hi[i], moved)?;
         for (&j, v) in cols.iter().zip(a.iter_mut()) {
             if votes[j as usize].reverse() {
-                lo[i] = exact(lo[i], -*v)?;
-                hi[i] = exact(hi[i], -*v)?;
                 *v = -*v;
             }
         }
@@ -204,7 +213,14 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         .with_linear_rows(matrix, Bounds::new(lo, hi).ok()?)?
         .with_offset(offset)
         .ok()?;
-    problem.set_objective(cost).ok()?;
+    let mut changed = changed.peekable();
+    if changed.peek().is_some() {
+        let mut cost = prices.to_vec();
+        for j in changed {
+            cost[j] = -cost[j];
+        }
+        problem.set_objective(cost).ok()?;
+    }
     Some(Change { problem, votes })
 }
 
@@ -341,6 +357,35 @@ mod tests {
             assert_eq!(q.constraints().row(i).1, &[1., -1., -4.]);
             assert_eq!(q.row_bounds().upper()[i], -1.5);
         }
+    }
+
+    #[test]
+    fn intermediate_rounding_can_cancel_on_an_exact_total() {
+        let base = (1_u64 << 53) as f64;
+        let p = Problem::minimize(
+            vec![-0.5, -0.5, 0.],
+            Csr::from_triplets(
+                2,
+                3,
+                [
+                    (0, 0, -1.),
+                    (0, 1, -1.),
+                    (0, 2, 1.),
+                    (1, 0, 0.5),
+                    (1, 1, 0.5),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![-1., f64::NEG_INFINITY], vec![-1., base]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(base)
+        .unwrap();
+        let change = restore(&p, &[0, 1, 2], &|| false).unwrap();
+        assert_eq!(change.problem.objective(), &[0.5, 0.5, 0.]);
+        assert_eq!(change.problem.offset(), base - 1.);
+        assert_eq!(change.problem.row_bounds().lower()[1], -(base - 1.));
     }
 
     #[test]

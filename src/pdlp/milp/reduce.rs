@@ -54,7 +54,7 @@ fn exact((l, u): (f64, f64)) -> Option<f64> {
     (l == u && l.is_finite()).then_some(l)
 }
 
-fn shift(side: f64, value: f64) -> Option<f64> {
+pub(super) fn shift(side: f64, value: f64) -> Option<f64> {
     if side.is_infinite() {
         Some(side)
     } else {
