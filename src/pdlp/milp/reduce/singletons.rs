@@ -78,6 +78,13 @@ pub(in crate::pdlp::milp) fn total_column(p: &Problem) -> Option<usize> {
     .then_some(j)
 }
 
+// a*x + v*z = b, so c*z = (c/v)*b - (c/v)*a*x.
+pub(super) fn direct_cost(p: &Problem, column: usize, v: f64, b: f64) -> Option<(f64, f64)> {
+    let ratio = exact(quotient(p.objective()[column], v))?;
+    let offset = exact(sum(p.offset(), exact(product(ratio, b))?))?;
+    Some((ratio, offset))
+}
+
 pub(in crate::pdlp::milp) fn project(
     p: &Problem,
     ids: &[usize],
@@ -183,9 +190,9 @@ pub(in crate::pdlp::milp) fn project(
 
     for pivot in &singletons {
         if Some(pivot.row) == definition {
-            // a*x + v*z = b, so c*z = (c/v)*b - (c/v)*a*x.
-            let ratio = exact(quotient(p.objective()[pivot.column], pivot.coefficient))?;
-            offset = exact(sum(offset, exact(product(ratio, lower[pivot.row]))?))?;
+            let (ratio, constant) =
+                direct_cost(p, pivot.column, pivot.coefficient, lower[pivot.row])?;
+            offset = constant;
             let (cols, values) = a.row(pivot.row);
             nnz -= cols.len() - 1;
 

@@ -71,6 +71,7 @@ pub(in crate::pdlp::milp) fn translate(
             .enumerate()
             .filter_map(|(j, &c)| term(j, -c)),
     )?;
+    let total = super::total_column(p);
     let mut a = p.row_bounds().lower().to_vec();
     let mut b = p.row_bounds().upper().to_vec();
     for i in 0..p.num_rows() {
@@ -84,6 +85,17 @@ pub(in crate::pdlp::milp) fn translate(
             .filter_map(|(&j, &v)| term(j as usize, v));
         a[i] = shifted(a[i], terms.clone())?;
         b[i] = shifted(b[i], terms)?;
+
+        // If a translated price equation would round the constant
+        // when eliminating its free column, recover direct costs
+        // first. The structural retry can still change coordinates.
+        if a[i] == b[i]
+            && a[i] != p.row_bounds().lower()[i]
+            && let Some(j) = total
+            && let Ok(k) = cols.binary_search(&(j as u32))
+        {
+            super::singletons::direct_cost(p, j, values[k], a[i])?;
+        }
     }
 
     // Only bounds and the constant moved. Keep the existing matrix,
@@ -154,6 +166,32 @@ mod tests {
         assert_eq!(x, [1., 0., 5.5]);
         move_point(&moved, &p, &mut x);
         assert_eq!(x, [-2., 3., 5.5]);
+    }
+
+    #[test]
+    fn defer_a_shift_that_would_prevent_recovering_direct_prices() {
+        let p = Problem::minimize(
+            vec![0., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, -0.1), (0, 1, 1.)]).unwrap(),
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::new(vec![1., f64::NEG_INFINITY], vec![2., f64::INFINITY]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.2)
+        .unwrap();
+
+        // z = 0.1 x. Translating first creates an inexact constant
+        // 0.1 + 0.2 when eliminating z, even though its new RHS fits.
+        assert!(translate(&p, &[0], || false).is_none());
+        let direct = super::super::project(&p, &[0], || false).unwrap();
+        assert_eq!(direct.problem.offset(), 0.2);
+        assert_eq!(direct.problem.objective(), &[0.1]);
+
+        let p = p.with_offset(0.1).unwrap();
+        let moved = translate(&p, &[0], || false).unwrap();
+        let direct = super::super::project(&moved, &[0], || false).unwrap();
+        assert_eq!(direct.problem.offset(), 0.2);
+        assert_eq!(direct.problem.objective(), &[0.1]);
     }
 
     #[test]
