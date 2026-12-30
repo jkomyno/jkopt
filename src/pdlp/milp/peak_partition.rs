@@ -199,11 +199,16 @@ impl Model {
         let mut floor = allowance;
 
         for (r, &j) in peaks.iter().enumerate() {
-            let mut values: Vec<_> = weights.iter().map(|w| w[r]).collect();
+            let mut buffer = [0; WIDTH];
+            let values = &mut buffer[..weights.len()];
+
+            for (v, w) in values.iter_mut().zip(&weights) {
+                *v = w[r];
+            }
             values.sort_unstable_by(|a, b| b.cmp(a));
             let sum = |v: &[u8]| v.iter().map(|&x| u16::from(x)).sum::<u16>();
 
-            if sum(&values) > u16::from(u8::MAX)
+            if sum(values) > u16::from(u8::MAX)
                 || f64::from(sum(&values[..largest]).saturating_sub(u16::from(allowance[r])))
                     > vars.upper()[j]
             {
@@ -213,7 +218,7 @@ impl Model {
             // Among the m*(k-1)+1 heaviest jobs, one group must take
             // at least k. Price the lightest such k and fill its mandatory
             // remaining slots with the globally lightest companions.
-            floor[r] = floor[r].max(sum(&values).div_ceil(m as u16) as u8);
+            floor[r] = floor[r].max(sum(values).div_ceil(m as u16) as u8);
 
             for k in 1..=largest {
                 let end = m * (k - 1) + 1;
@@ -241,27 +246,33 @@ impl Model {
     // Swapping two jobs is safe only if it permutes the *whole*
     // multiset of load rows, including their allowances. Original upper
     // bounds are redundant by the largest-group check above.
-    fn twins(&self) -> Vec<u32> {
+    fn twins(&self, totals: &[u32; WIDTH]) -> [u32; WIDTH] {
         let n = self.weights.len();
-        let mut rows: Vec<_> = (0..self.peaks.len())
-            .map(|r| {
-                let mut row = [0; WIDTH];
+        let mut rows = [(0, [0; WIDTH]); WIDTH];
+        let mut swapped = rows;
+        let rows = &mut rows[..self.peaks.len()];
+        let swapped = &mut swapped[..rows.len()];
 
-                for (v, w) in row.iter_mut().zip(&self.weights) {
-                    *v = w[r];
-                }
-                (self.allowance[r], row)
-            })
-            .collect();
+        for (r, (free, row)) in rows.iter_mut().enumerate() {
+            *free = self.allowance[r];
+
+            for (v, w) in row.iter_mut().zip(&self.weights) {
+                *v = w[r];
+            }
+        }
         rows.sort_unstable();
-        let mut twins = vec![0u32; n];
-        let mut swapped = rows.clone();
+        let mut twins = [0; WIDTH];
 
         for i in 0..n {
             for j in 0..i {
-                swapped.copy_from_slice(&rows);
+                // A permutation cannot change either job's total load.
+                if totals[i] != totals[j] {
+                    continue;
+                }
 
-                for (_, v) in &mut swapped {
+                swapped.copy_from_slice(rows);
+
+                for (_, v) in swapped.iter_mut() {
                     v.swap(i, j);
                 }
                 swapped.sort_unstable();
@@ -648,14 +659,16 @@ pub(super) fn trial(
         return None;
     }
 
-    let twins = model.twins();
-    let mut order: Vec<_> = (0..twins.len()).collect();
-    order.sort_by_key(|&j| {
-        (
-            twins[j].count_ones(),
-            std::cmp::Reverse(total(&model.weights[j])),
-        )
-    });
+    let n = model.weights.len();
+    let mut totals = [0; WIDTH];
+
+    for (v, w) in totals.iter_mut().zip(&model.weights) {
+        *v = total(w);
+    }
+    let twins = model.twins(&totals);
+    let mut order = std::array::from_fn::<_, WIDTH, _>(|j| j);
+    let order = &mut order[..n];
+    order.sort_by_key(|&j| (twins[j].count_ones(), std::cmp::Reverse(totals[j])));
 
     if stop() {
         return None;
@@ -675,7 +688,6 @@ pub(super) fn trial(
         }
     }
 
-    let n = order.len();
     let m = model.columns.len();
     let weights: Vec<_> = order.iter().map(|&j| model.weights[j]).collect();
     let mut search = Search {
