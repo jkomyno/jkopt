@@ -325,7 +325,116 @@ def reindex(source, target, seed, domains, *, shift=False, reverse=True):
     return changes
 
 
-def signature(path, *, project=None, changes=None):
+def add_copies(source, target, seed, original):
+    """Split occurrences between x and a free column z with z = x or -x."""
+    lines = source.read_text().splitlines()
+    section = ""
+    pool = {}
+    bound = "bnd"
+    has_bounds = False
+    for line in lines:
+        words = line.split()
+        if not words or line.startswith("*"):
+            continue
+        if not line[0].isspace():
+            section = words[0].upper()
+            has_bounds |= section == "BOUNDS"
+        elif (
+            section == "COLUMNS"
+            and words[0] in original
+            and words[1].upper() != "'MARKER'"
+        ):
+            pool[words[0]] = pool.get(words[0], 0) + len(words[1::2])
+        elif section == "BOUNDS":
+            bound = words[1]
+
+    rng = Random(seed + 47)
+    eligible = [name for name, count in pool.items() if count >= 2]
+    rng.shuffle(eligible)
+    moved = {}
+    definitions = {}
+    copies = {}
+    rows = []
+    columns = {}
+    bounds = []
+    for i, name in enumerate(eligible[: (len(eligible) + 2) // 3]):
+        key, row = f"copy_{i}", f"join_{i}"
+        if key in original:
+            raise ValueError(f"duplicate column {key}")
+        sign = rng.choice((-1, 1))
+        weight = rng.choice((-7, -3, -1, 0.5, 1, 4))
+        copies[key] = (name, sign)
+        count = pool[name]
+        chosen = [False] * count
+        for k in rng.sample(range(count), rng.randrange(1, count)):
+            chosen[k] = True
+        moved[name] = (key, sign, iter(chosen))
+        definitions[name] = f"    {name} {row} {-sign * weight}"
+        rows.append(f" E {row}")
+        columns[key] = [f"    {key} {row} {weight}"]
+        bounds.append(f" FR {bound} {key}")
+
+    collisions = {row.split()[1] for row in rows}
+    section = ""
+    body = []
+    for line in lines:
+        words = line.split()
+        if words and not line.startswith("*"):
+            if not line[0].isspace():
+                section = words[0].upper()
+                if section == "COLUMNS":
+                    body.extend(rows)
+                    insertion = len(body) + 1
+                elif section == "ENDATA" and bounds:
+                    if not has_bounds:
+                        body.append("BOUNDS")
+                    body.extend(bounds)
+            elif section == "ROWS" and words[1] in collisions:
+                raise ValueError(f"duplicate row {words[1]}")
+            elif section == "COLUMNS" and words[1].upper() != "'MARKER'":
+                name = words[0]
+                if name in copies:
+                    raise ValueError(f"duplicate column {name}")
+                if name in moved:
+                    if name in definitions:
+                        body.append(definitions.pop(name))
+                    key, sign, choices = moved[name]
+                    for r, value in zip(words[1::2], words[2::2], strict=True):
+                        if next(choices):
+                            columns[key].append(f"    {key} {r} {scaled(value, sign)}")
+                        else:
+                            body.append(f"    {name} {r} {value}")
+                    continue
+        body.append(line)
+    body[insertion:insertion] = itertools.chain.from_iterable(columns.values())
+    target.write_text("\n".join(body) + "\n")
+    reorder_rows(target, target, seed + 7)
+    reorder_columns(target, target, seed + 9)
+    return copies
+
+
+def original_terms(terms, lo, hi, copies, links):
+    """Check defining rows separately from all other uses of the copy."""
+    if len(terms) == 2 and lo == hi == 0:
+        for i in (0, 1):
+            name, a = terms[i]
+            other, b = terms[1 - i]
+            if (
+                name in copies
+                and copies[name][0] == other
+                and a
+                and b == -copies[name][1] * a
+            ):
+                links.add(name)
+                return None
+    restored = []
+    for key, value in terms:
+        base, sign = copies.get(key, (key, 1))
+        restored.append((base, sign * value))
+    return sorted(restored)
+
+
+def signature(path, *, project=None, changes=None, copies=None):
     """Independently compare domains, objective and exact rational inequalities."""
     import highspy
 
@@ -351,6 +460,23 @@ def signature(path, *, project=None, changes=None):
     )
     if len(columns) != p.num_col_:
         raise ValueError("ambiguous MPS columns")
+    links = set()
+    for name, (base, sign) in (copies or {}).items():
+        if (
+            name not in columns
+            or base not in columns
+            or base in copies
+            or sign not in (-1, 1)
+        ):
+            raise ValueError(f"invalid copy {name}")
+        kind, lo, hi, cost = columns.pop(name)
+        if kind != highspy.HighsVarType.kContinuous or (lo, hi) != (
+            -math.inf,
+            math.inf,
+        ):
+            raise ValueError(f"invalid copy domain {name}")
+        kind, lo, hi, price = columns[base]
+        columns[base] = kind, lo, hi, Fraction(price) + sign * Fraction(cost)
     extra = set(columns).difference(project) if project is not None else set()
     seen = set()
     prices = {}
@@ -368,6 +494,10 @@ def signature(path, *, project=None, changes=None):
     for i, (start, end) in enumerate(itertools.pairwise(ptr)):
         terms = sorted((names[indices[k]], float(values[k])) for k in range(start, end))
         lo, hi = float(lower[i]), float(upper[i])
+        if copies:
+            terms = original_terms(terms, lo, hi, copies, links)
+            if terms is None:
+                continue
         if extra:
             auxiliary = [(n, v) for n, v in terms if n in extra]
             if auxiliary:
@@ -429,6 +559,8 @@ def signature(path, *, project=None, changes=None):
                     # Express each constant side as 0 <= -1, 0 or 1.
                     slack = value if bound == "upper" else -value
                     rows.add((key, "upper", (slack > 0) - (slack < 0)))
+    if copies and links != set(copies):
+        raise ValueError("missing copy definition")
     if seen != extra:
         raise ValueError("unused auxiliary column")
     offset = Fraction(p.offset_)

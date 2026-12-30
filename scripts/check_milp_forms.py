@@ -14,7 +14,7 @@ import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from mps_forms import add_objective, add_slacks, reindex, signature, vary
+from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
 from report_miplib import TOL, audit, reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
@@ -22,8 +22,9 @@ from report_miplib_progress import BENCH, ROOT, manifest
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
-SHIFTED = ("shifted", "mixed-shifted")
-PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED)
+COPIED = ("copies", "mixed-copies")
+SHIFTED = ("shifted", "mixed-shifted", "mixed-copies")
+PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies")
 GENERATED = (
     "generated",
     "delivery",
@@ -80,7 +81,8 @@ FIELDS = (
 
 
 def fields_for(style):
-    return (*FIELDS, "translated") if style in SHIFTED else FIELDS
+    fields = (*FIELDS, "translated") if style in SHIFTED else FIELDS
+    return (*fields, "copies") if style in COPIED else fields
 
 
 def generated(seed, count, panel="generated"):
@@ -271,7 +273,7 @@ def check(run, original, point, case, exact, *, expanded=None, changes=None):
         run["gap"] = sign * (cost - bound) / max(1.0, abs(cost))
 
 
-def form(original, target, style, order):
+def form(original, target, style, order, *, fields=None):
     if style == "ordered" and order == "original":
         return original, {}
     expected = signature(original)
@@ -287,9 +289,12 @@ def form(original, target, style, order):
             reverse=style != "shifted",
         )
         source = target
+    copies = {}
     if style in ("ordered", "complement", "shifted"):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
+    elif style == "copies":
+        copies = add_copies(original, target, int(order), expected[2])
     elif style == "objective":
         add_objective(original, target, int(order))
     elif style in PROJECTED:
@@ -299,6 +304,8 @@ def form(original, target, style, order):
         add_slacks(source, target, int(order), partial=style.startswith("mixed"))
         if style.startswith("mixed-"):
             add_objective(target, target, int(order))
+        if style in COPIED:
+            copies = add_copies(target, target, int(order), expected[2])
     elif style in ("split", "odd"):
         vary(
             original, target, int(order), duplicate=True, split=True, odd=style == "odd"
@@ -306,7 +313,9 @@ def form(original, target, style, order):
     else:
         vary(original, target, int(order), duplicate=style == "redundant")
     keep = expected[2] if style in PROJECTED else None
-    if expected != signature(target, project=keep, changes=changes):
+    if fields is not None and style in COPIED:
+        fields["copies"] = len(copies)
+    if expected != signature(target, project=keep, changes=changes, copies=copies):
         raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
     return target, changes
 
@@ -403,7 +412,7 @@ def executable(name):
     return binary
 
 
-def prepare(case, tmp, style, order):
+def prepare(case, tmp, style, order, *, fields=None):
     """Read the pinned input and validate any changes to its coordinates."""
     from compare_miplib import unpack
 
@@ -413,7 +422,7 @@ def prepare(case, tmp, style, order):
         original.write_text(case["original"])
     elif not unpack(case, original, 128 << 20, ROOT / ".cache/benchmarks" / group):
         raise ValueError(f"input too large for {name}")
-    path, changes = form(original, tmp / "variant.mps", style, order)
+    path, changes = form(original, tmp / "variant.mps", style, order, fields=fields)
     return original, path, changes
 
 
@@ -440,7 +449,7 @@ def main():
     ):
         with tempfile.TemporaryDirectory() as tmp:
             original, path, changes = prepare(
-                case, Path(tmp), args.form, fields["order"]
+                case, Path(tmp), args.form, fields["order"], fields=fields
             )
             for position, label in enumerate(pair, 1):
                 point = Path(tmp) / f"{label}.tsv"

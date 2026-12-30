@@ -24,7 +24,7 @@ from check_milp_forms import (
     score,
     selection,
 )
-from mps_forms import Coordinate, scaled, signature, vary
+from mps_forms import Coordinate, add_copies, scaled, signature, vary
 
 MODEL = """NAME tiny
 ROWS
@@ -211,6 +211,50 @@ class FormsTest(unittest.TestCase):
         self.assertEqual(scaled("-1.25D+1", -0.5), "6.25")
         with self.assertRaises(ValueError):
             scaled("5e-324", 0.25)
+
+    def test_column_copies_can_carry_either_sign_and_the_cost(self):
+        for text in (MODEL, MODEL.split("BOUNDS")[0] + "ENDATA\n"):
+            self.model.write_text(text)
+            before = signature(self.model)
+            seen = set()
+            for seed in range(10):
+                copies = add_copies(self.model, self.changed, seed, before[2])
+                self.assertEqual(signature(self.changed, copies=copies), before)
+                seen.update(copies.values())
+            self.assertEqual(seen, {("x", 1), ("x", -1), ("y", 1), ("y", -1)})
+        self.model.write_text(MODEL.replace("BND x 4", "BND x 1"))
+        for style in ("copies", "mixed-copies"):
+            for seed in range(10):
+                fields = {}
+                form(self.model, self.changed, style, seed, fields=fields)
+                self.assertEqual(fields, {"copies": 1})
+
+    def test_copy_requires_a_free_domain_and_exact_signed_equality(self):
+        before = signature(self.model)
+        copies = add_copies(self.model, self.changed, 1, before[2])
+        text = self.changed.read_text()
+        self.assertIn("copy_0 cost 1", text)
+        for old, new in (
+            ("FR BND copy_0", "LO BND copy_0 0"),
+            ("copy_0 join_0 1", "copy_0 join_0 -1"),
+            (" E join_0", " L join_0"),
+            ("rhs fix 0", "rhs fix 0 join_0 1"),
+        ):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                self.changed.write_text(text.replace(old, new))
+                signature(self.changed, copies=copies)
+        self.changed.write_text(text.replace("copy_0 cost 1", "copy_0 cost 2"))
+        self.assertNotEqual(signature(self.changed, copies=copies), before)
+
+    def test_copy_is_checked_before_discarding_it(self):
+        form(self.model, self.changed, "copies", 0)
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-2"}
+        for value, expected in ((-2, 1), (-1, 0)):
+            point.write_text(f"x\t2\ny\t0\ncopy_0\t{value}\n")
+            run = {"status": "Optimal", "objective": -2, "bound": -2, "solve_s": 0.1}
+            check(run, self.model, point, reference, reference, expanded=self.changed)
+            self.assertEqual((run["accepted"], run["audited"]), (expected, expected))
 
     def test_split_equalities_need_both_sides_even_after_reordering(self):
         for rhs in ("0", "7", "-1.25"):

@@ -41,6 +41,7 @@ def recount(row, case, exact):
     for key in (
         "complemented",
         "translated",
+        "copies",
         "nodes",
         "iterations",
         "instructions",
@@ -73,13 +74,13 @@ def validate(rows, schedule):
                     )
             if int(row["nodes"] or 0) > fields["node_limit"]:
                 raise ValueError("invalid node count")
-            if not row["complemented"] or (
-                "translated" in row and not row["translated"]
+            if not row["complemented"] or any(
+                key in row and not row[key] for key in ("translated", "copies")
             ):
                 raise ValueError("missing coordinate count")
             if pos > 1 and any(
                 groups[pair[0]][-1].get(key) != row.get(key)
-                for key in ("complemented", "translated", "sense")
+                for key in ("complemented", "translated", "copies", "sense")
             ):
                 raise ValueError("mismatched formulations")
             recount(row, case, exact)
