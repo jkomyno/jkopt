@@ -4,7 +4,7 @@
 # ///
 import unittest
 
-from check_transport import Case, generate, mps, optimum
+from check_transport import EXTENDED, SUITES, Case, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
 
 
@@ -17,8 +17,21 @@ class Transport(KnownOptimum):
         with self.assertRaises(ValueError):
             optimum(case._replace(supply=(2, 3)))
 
+    def test_signed_sparse_and_capacitated_designs(self):
+        for suite in EXTENDED:
+            for seed in range(568821, 568825):
+                case = generate(seed, suite)
+                self.assert_highs_optimum(mps(case), optimum(case))
+        regular = generate(528731, "setup")
+        prices = dict(regular.prices)
+        del prices[0, 0]
+        self.assertEqual(
+            optimum(regular._replace(prices=prices)),
+            optimum(regular._replace(blocked=True)),
+        )
+
     def test_enumeration_matches_highs_in_each_order(self):
-        for suite in ("setup", "freight", "blocked", "loose"):
+        for suite in SUITES:
             for seed in (1764, 1769):
                 case = generate(seed, suite)
                 expected = optimum(case)
@@ -28,7 +41,9 @@ class Transport(KnownOptimum):
                 original = mps(case)
                 for order in ("original", "reverse", 73181):
                     text = mps(case, order)
-                    self.assertEqual(sorted(original.splitlines()), sorted(text.splitlines()))
+                    self.assertEqual(
+                        sorted(original.splitlines()), sorted(text.splitlines())
+                    )
                     self.assert_highs_optimum(text, expected)
 
 

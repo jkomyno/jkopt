@@ -12,6 +12,9 @@ from typing import NamedTuple
 from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
+SUITES = ("setup", "freight", "blocked", "loose")
+EXTENDED = ("sparse", "capped", "signed", "regional")
+
 
 class Case(NamedTuple):
     supply: tuple[int, ...]
@@ -19,9 +22,48 @@ class Case(NamedTuple):
     prices: dict[tuple[int, int], tuple[int, int]]
     blocked: bool
     loose: bool = False
+    limits: dict[tuple[int, int], int] | None = None
+
+    def cap(self, i, j):
+        if (i, j) not in self.prices or (self.blocked and (i, j) == (0, 0)):
+            return 0
+        available = min(self.supply[i], self.demand[j])
+        return available if not self.limits else self.limits.get((i, j), available)
+
+
+def extended(seed, suite):
+    # Plant a shipment only to establish feasible margins. Generate
+    # prices afterward and enumerate the optimum independently.
+    rng = Random(seed)
+    many = suite == "regional"
+    buyers = 3 if many else 3 + seed % 2
+    suppliers = rng.randint(10, 14) if many else rng.randint(6, 9)
+    supply = tuple(rng.randint(1, 3 if many else 5) for _ in range(suppliers))
+    demand = [0] * buyers
+    shipments = {}
+    for i, available in enumerate(supply):
+        for k in range(available):
+            j = i % buyers if not k else rng.randrange(buyers)
+            demand[j] += 1
+            shipments[i, j] = shipments.get((i, j), 0) + 1
+    prices = {}
+    limits = {}
+    for i, total in enumerate(supply):
+        for j, need in enumerate(demand):
+            units = shipments.get((i, j), 0)
+            if not units and suite == "sparse" and rng.randrange(3):
+                continue
+            if suite == "capped":
+                limits[i, j] = rng.randint(max(1, units), min(total, need))
+            setup = rng.randint(0, 40 if many else 24)
+            rate = rng.randint(-8 if suite == "signed" else 0, 14)
+            prices[i, j] = setup, rate
+    return Case(supply, tuple(demand), prices, False, many, limits or None)
 
 
 def generate(seed, suite):
+    if suite in EXTENDED:
+        return extended(seed, suite)
     rng = Random(seed)
     supply = tuple(rng.randint(3, 6) for _ in range(4 + seed % 3))
     n = 3 + seed // 3 % 2
@@ -43,18 +85,21 @@ def generate(seed, suite):
 def optimum(case):
     # For any set of open lanes the integral margins admit an integral
     # optimal transportation plan. Enumerate every allocation by supplier.
+    caps = [
+        [case.cap(i, j) for j in range(len(case.demand))]
+        for i in range(len(case.supply))
+    ]
+
     @cache
     def cost(i, remaining):
         if i == len(case.supply):
             return 0
         supply = case.supply[i]
-        options = [range(min(q, supply) + 1) for q in remaining[:-1]]
-        if case.blocked and i == 0:
-            options[0] = range(1)
+        options = [range(min(q, caps[i][j]) + 1) for j, q in enumerate(remaining[:-1])]
         best = float("inf")
         for amounts in product(*options):
             last = supply - sum(amounts)
-            if not 0 <= last <= remaining[-1]:
+            if not 0 <= last <= min(remaining[-1], caps[i][-1]):
                 continue
             shipments = (*amounts, last)
             bill = 0
@@ -80,6 +125,8 @@ def mps(case, order=None):
         # The margins imply the smaller limit even when only total
         # supply appears in the gate and the flow has no explicit cap.
         cap = sum(case.supply) if case.loose else min(case.supply[i], case.demand[j])
+        if case.limits:
+            cap = case.limits.get((i, j), cap)
         sign = 1 if (i + j) % 2 else -1
         rows[gate] = ("L" if sign == 1 else "G", 0)
         cols[x] = {"obj": setup, gate: -sign * cap}
@@ -96,5 +143,10 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("setup", "freight", "blocked", "loose"), 316800)
-    run_panel(opts, panel, mps, lambda p: {"suppliers": len(p.supply), "buyers": len(p.demand)})
+    opts = panel_options(__doc__, (*SUITES, *EXTENDED), 316800)
+    run_panel(
+        opts,
+        panel,
+        mps,
+        lambda p: {"suppliers": len(p.supply), "buyers": len(p.demand)},
+    )
