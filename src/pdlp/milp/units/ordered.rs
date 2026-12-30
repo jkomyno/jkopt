@@ -259,6 +259,14 @@ impl Prices {
                 continue;
             }
 
+            // Every term outside the account equation is integral on
+            // binary assignments. A scaled row can still have fractional
+            // endpoints even after the coefficients share a unit.
+            let (lo, hi) = (lo.ceil(), hi.floor());
+            if lo > hi {
+                return None;
+            }
+
             // Keep both nonredundant sides in a single row. When
             // both are active, prefer the side with smaller signed
             // right hand side and break ties with the box interval.
@@ -556,56 +564,79 @@ mod tests {
         (p, (0..8).map(index).collect())
     }
 
+    fn check_views(p: &Problem, ids: &[usize], mask: usize, total: bool) {
+        assert!(Ordered::build(p, ids, || true).is_none());
+        let order = Ordered::build(p, ids, || false).unwrap();
+
+        for choice in 0..256 {
+            let mut x = vec![0.; p.num_vars()];
+            let mut bill = 0.;
+
+            for (j, &col) in ids.iter().enumerate() {
+                let on = (choice >> j) & 1;
+                bill += PRICE[j] * on as f64;
+                x[col] = (on ^ ((mask >> j) & 1)) as f64;
+            }
+
+            if total {
+                let z = (0..x.len()).find(|j| !ids.contains(j)).unwrap();
+                x[z] = bill;
+            }
+
+            let view = order
+                .columns
+                .iter()
+                .map(|&j| {
+                    let col = order.projection.as_ref().map_or(j, |(_, r)| r.columns[j]);
+
+                    if order.reverse[j] {
+                        1. - x[col]
+                    } else {
+                        x[col]
+                    }
+                })
+                .collect();
+
+            let a = candidate(p, x, ids, 0.);
+            let b = candidate(&order.problem, view, &order.ids, 0.);
+            assert_eq!(a.map(|v| v.objective), b.map(|v| v.objective));
+        }
+    }
+
     #[test]
     fn reordering_preserves_every_subset_under_signed_equations() {
         for total in [false, true] {
             for maximize in [false, true] {
                 for mask in [0, 1, 7, 93, 169, 255] {
                     let (p, ids) = example(mask, total, maximize);
-                    assert!(Ordered::build(&p, &ids, || true).is_none());
-                    let order = Ordered::build(&p, &ids, || false).unwrap();
-
-                    for choice in 0..256 {
-                        let mut x = vec![0.; p.num_vars()];
-                        let mut bill = 0.;
-
-                        for (j, &col) in ids.iter().enumerate() {
-                            let on = (choice >> j) & 1;
-                            bill += PRICE[j] * on as f64;
-                            x[col] = (on ^ ((mask >> j) & 1)) as f64;
-                        }
-
-                        if total {
-                            let z = (0..x.len()).find(|j| !ids.contains(j)).unwrap();
-                            x[z] = bill;
-                        }
-
-                        let view = order
-                            .columns
-                            .iter()
-                            .map(|&j| {
-                                let col =
-                                    order.projection.as_ref().map_or(j, |(_, r)| r.columns[j]);
-
-                                if order.reverse[j] {
-                                    1. - x[col]
-                                } else {
-                                    x[col]
-                                }
-                            })
-                            .collect();
-
-                        let a = candidate(&p, x, &ids, 0.);
-                        let b = candidate(&order.problem, view, &order.ids, 0.);
-                        assert_eq!(a.map(|v| v.objective), b.map(|v| v.objective));
-                    }
+                    check_views(&p, &ids, mask, total);
                 }
             }
         }
     }
 
     #[test]
-    fn nonintegral_endpoints_or_weights_fall_back() {
+    fn integer_activities_round_both_sides_inward() {
+        for total in [false, true] {
+            for mask in [0, 1, 7, 93, 169, 255] {
+                let (mut p, ids) = example(mask, total, false);
+                let mut lo = p.row_bounds().lower().to_vec();
+                let mut hi = p.row_bounds().upper().to_vec();
+                // The second row has coefficients of magnitude 3 or
+                // 1/2. Keep the middle of its three integer levels.
+                let i = (mask + 1) % p.num_rows();
+                let mid = (lo[i] + hi[i]) * 0.5;
+                let unit = (hi[i] - lo[i]) * 0.5;
+                lo[i] = mid - 0.5 * unit;
+                hi[i] = mid + 0.5 * unit;
+                p.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+                check_views(&p, &ids, mask, total);
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_prices_or_unrecognized_count_rows_fall_back() {
         let (mut p, ids) = example(0, false, false);
         let (lo, mut hi) = (
             p.row_bounds().lower().to_vec(),
