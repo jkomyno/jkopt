@@ -157,21 +157,24 @@ references accepted 138. Across the 144 solves, time fell from 127.24
 to 9.47 seconds. On [two wider routing problems](benchmarks/milp-routes.md),
 passes rose from 110 to 196 of 196. All 196 finished before the first LP.
 
-The [latest sample comparison](benchmarks/milp-groups.md#sample-and-wider-controls)
-kept 360/360 audited and 345/360 supplied passes. Solver time was
-nearly unchanged at 21.37 seconds. On [seven public models](benchmarks/milp-groups.md#public-models)
-audited passes at a one-LP cap rose from 101 to 329 of 329. The
-supplied score rose from 70 to 235. All 329 finished before the first LP.
+The [latest sample comparison](benchmarks/milp-choices.md#sample-and-wider-controls)
+kept 360/360 audited and 345/360 supplied passes, with every solve
+under 456 ms. On [seven wider models](benchmarks/milp-groups.md#public-models)
+all 329 trials finished before the first LP. On [33 layouts of `aligninq`](benchmarks/milp-choices.md#public-models)
+the solver closed every gap in under 601 ms. All 33 had previously
+timed out.
 
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
-then [52](benchmarks/milp-fleet.md#public-controls) and
-[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-groups.md#sample-and-wider-controls)
-each had 57 audited passes and 15 timeouts.
+then [52](benchmarks/milp-fleet.md#public-controls),
+[53](benchmarks/milp-transport.md) and [54 of 72](benchmarks/milp-choices.md#sample-and-wider-controls).
+The latest three rounds each had 58 audited passes and 14 timeouts.
+At 64 LPs [allocation requests](benchmarks/milp-choices.md#allocation-counts)
+fell from 535,610 to 513,301 and requested memory from 758 to 573 MB.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
 and requested bytes fell 55.3%.
 
-At the one-LP cap jkopt matched every independent optimum in
+At the one-LP cap jkopt matched every independent reference in
 [1,200 small delivery trials](benchmarks/milp-delivery.md),
 [1,800 shared-vehicle trials](benchmarks/milp-fleet.md),
 [784 longer or rescaled schedules](benchmarks/milp-calendars.md),
@@ -179,8 +182,11 @@ At the one-LP cap jkopt matched every independent optimum in
 [2,816 transport trials](benchmarks/milp-transport.md#generated-models),
 [1,536 inventory trials](benchmarks/milp-inventory.md#generated-models),
 [3,868 route and control trials](benchmarks/milp-routes.md#generated-models),
-[2,808 scheduling trials](benchmarks/milp-shifts.md#generated-models)
-and [2,812 grouping, scheduling and binary choice trials](benchmarks/milp-groups.md#generated-models).
+[2,808 scheduling trials](benchmarks/milp-shifts.md#generated-models),
+[2,812 grouping, scheduling and binary choice trials](benchmarks/milp-groups.md#generated-models)
+and [1,748 selection and production trials](benchmarks/milp-choices.md#generated-models).
+Across 228 additional cover trials at a 64-LP cap, passes rose
+from 205 to 218.
 On a 300-period schedule in 13 formulations and three orders each,
 passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
 on the combined rewrite fell from 83.64 to 2.66 MB.

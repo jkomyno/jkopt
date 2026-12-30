@@ -54,6 +54,9 @@ and resource scales against an independent enumeration of future loads.
 The [grouping study](milp-groups.md) compares schedules, partitions,
 allocations and binary products on 518 generated models. It also checks
 the quality of unfinished searches at fixed LP limits.
+The [binary choice and production study](milp-choices.md) revisits
+those limits, checks 364 generated models and reports which changes
+increased allocation counts, peak memory or search work.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

@@ -228,16 +228,22 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   Across [seven public models](benchmarks/milp-groups.md#public-models)
   audited passes rose from 101 to 329 of 329. The solver matched
   all 2,812 independent checks on 518 generated inputs without an LP.
-- [ ] **Improve partial searches at fixed LP limits.** On
-  [two rewrites](benchmarks/milp-groups.md#partial-searches) of `22433`,
-  the solver found the optimum but returned weaker bounds after 64 LPs.
-  On `tr12-30` the untimed allocation probe found a more expensive
-  incumbent after the same number of LPs.
+- [x] **Improve partial searches at fixed LP limits.** The
+  [64-LP comparison](benchmarks/milp-choices.md#progress-at-fixed-limits)
+  now proves 21,477 on both rewrites of `22433`. The untimed probe
+  on `tr12-30` improved the incumbent from 175,319 to 130,967.
+- [ ] **Strengthen shared production schedules.** At 1,800 LPs
+  `tr12-30` still has an incumbent of 130,967 and a bound of 130,153.
+  The supplied optimum is 130,596. Check both small enumerated cases
+  and larger ones with independent capacity prices.
+- [ ] **Close [ten remaining cover trials](benchmarks/milp-choices.md#generated-models).**
+  The 64-LP cap stops three distinct models under different changes
+  of units and variable coordinates. Test fresh overlap patterns too.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-groups.md#sample-and-wider-controls)
-  reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
+  [latest three rounds](benchmarks/milp-choices.md#sample-and-wider-controls)
+  reached 54/72 supplied and 58/72 audited. Fourteen inputs timed out.
   Signed copies alone reached 58 audited. Combined changes reduced
-  this to 51 without copies and 50 with copies. Recover those passes
+  this to 52 without copies and 51 with copies. Recover those passes
   and investigate numerical errors on `glass4` and `sp98ir`. Reduce
   the 169,133 pivots on `timtab1` and close the remaining six timeouts
   on fresh networks and fare changes.
