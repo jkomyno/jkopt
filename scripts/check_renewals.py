@@ -224,6 +224,9 @@ def dimensions(case):
     return {"periods": len(case.periods), "life_a": life_a, "life_b": life_b}
 
 
+SUITES = ("small", "longer", "capped", "ageing")
+
+
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("small", "longer", "capped", "ageing"), 971501)
+    opts = panel_options(__doc__, SUITES, 971501)
     run_panel(opts, panel, mps, dimensions)
