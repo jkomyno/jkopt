@@ -12,6 +12,7 @@ from compare_known_milp import panel_options, run_panel, seeded_panel
 
 SMALL = ("nested", "ties", "shared", "pinched")
 LARGE = ("corridor", "detours", "bottlenecks", "forks")
+TERMINALS = ("feeder", "crossing")
 
 
 def shortcuts(rng, suite):
@@ -83,11 +84,38 @@ def forks(rng):
     return demand, arcs
 
 
+def terminals(rng, suite):
+    # One supplier and several delivery sites, or the reverse. Bypasses
+    # either nest or cross, so only some networks reduce to one lane.
+    n = rng.randint(42, 130)
+    volume = rng.randint(3, 8)
+    demand = [-volume] + [0] * (n - 1)
+    for i in [*rng.sample(range(1, n - 1), volume - 1), n - 1]:
+        demand[i] = 1
+    arcs = [Arc(i, i + 1, volume, 0, rng.randint(1, 18)) for i in range(n - 1)]
+    start = 0
+    while start + 3 < n:
+        end = min(start + rng.randint(3, 10), n - 1)
+        a, b = sorted(rng.sample(range(start + 1, end), 2))
+        bypasses = (
+            [(start, end), (a, b)] if suite == "feeder" else [(start, b), (a, end)]
+        )
+        for u, v in bypasses:
+            arcs.append(Arc(u, v, volume, 0, rng.randint(1, 12 * (v - u))))
+        start = end
+    return demand, arcs
+
+
 def generate(seed, suite):
-    if suite not in SMALL + LARGE:
+    if suite not in SMALL + LARGE + TERMINALS:
         raise ValueError(f"unknown route family {suite}")
     rng = Random(seed)
-    demand, arcs = forks(rng) if suite == "forks" else shortcuts(rng, suite)
+    if suite in TERMINALS:
+        demand, arcs = terminals(rng, suite)
+    elif suite == "forks":
+        demand, arcs = forks(rng)
+    else:
+        demand, arcs = shortcuts(rng, suite)
     if seed % 2:
         demand = [-b for b in demand]
         arcs = [edge._replace(tail=edge.head, head=edge.tail) for edge in arcs]
@@ -141,7 +169,7 @@ def optimum(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, SMALL + LARGE, 485063)
+    opts = panel_options(__doc__, SMALL + LARGE + TERMINALS, 485063)
     run_panel(
         opts,
         seeded_panel(generate, optimum),

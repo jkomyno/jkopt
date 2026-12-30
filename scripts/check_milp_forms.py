@@ -44,6 +44,7 @@ GENERATED = (
     "large-transport",
     "branches",
     "long-branches",
+    "terminals",
     "reserves",
 )
 FIELDS = (
@@ -120,10 +121,14 @@ def generated(seed, count, panel="generated"):
         families = [
             (check_depots, suite) for suite in ("dense-reserves", "sparse-reserves")
         ]
-    elif panel in ("branches", "long-branches"):
+    elif panel in ("branches", "long-branches", "terminals"):
         import check_branch_flows as routes
 
-        suites = routes.SMALL if panel == "branches" else routes.LARGE
+        suites = {
+            "branches": routes.SMALL,
+            "long-branches": routes.LARGE,
+            "terminals": routes.TERMINALS,
+        }[panel]
         families = [(routes, suite) for suite in suites]
     elif panel == "large-transport":
         import check_transport_scale

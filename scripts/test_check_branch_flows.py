@@ -6,7 +6,16 @@
 
 import unittest
 
-from check_branch_flows import LARGE, SMALL, Arc, Case, generate, mps, optimum
+from check_branch_flows import (
+    LARGE,
+    SMALL,
+    TERMINALS,
+    Arc,
+    Case,
+    generate,
+    mps,
+    optimum,
+)
 from check_network_charges import optimum as enumerate_shortcuts
 from test_compare_known_milp import KnownOptimum
 
@@ -23,7 +32,7 @@ class BranchFlows(KnownOptimum):
                         self.assert_highs_optimum(mps(case, order), best)
 
     def test_larger_bills(self):
-        for suite in LARGE:
+        for suite in LARGE + TERMINALS:
             for seed in (904441, 904442):
                 case = generate(seed, suite)
                 self.assert_highs_optimum(mps(case), optimum(case))
