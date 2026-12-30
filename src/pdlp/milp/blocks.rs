@@ -69,8 +69,7 @@ pub(super) fn split(
     Some(blocks)
 }
 
-// The coupling rows are the only interface between blocks. Rank wider
-// rows first, trying successively larger separators (including none).
+// The coupling rows are the only interface between blocks.
 const LINKS: usize = 3;
 const LOCAL: usize = 4096;
 const STATES: usize = 65536;
@@ -83,18 +82,20 @@ struct Plan {
     code: usize,
 }
 
+fn assignments(widths: impl Iterator<Item = usize>) -> Option<usize> {
+    let mut count = 1;
+    for width in widths {
+        count *= width;
+        if count > LOCAL {
+            return None;
+        }
+    }
+    Some(count)
+}
+
 impl Block {
     fn assignments(&self, widths: &[usize]) -> Option<usize> {
-        let mut count = 1;
-
-        for &j in &self.cols {
-            count *= widths[j];
-
-            if count > LOCAL {
-                return None;
-            }
-        }
-        Some(count)
+        assignments(self.cols.iter().map(|&j| widths[j]))
     }
 
     fn decode(&self, p: &Problem, widths: &[usize], mut code: usize, x: &mut [f64]) {
@@ -170,13 +171,39 @@ impl<'a> Model<'a> {
             widths[j] = (hi - lo) as usize + 1;
         }
 
-        let mut rows = (0..p.num_rows())
-            .filter(|&i| a.row(i).0.len() >= 2)
-            .collect::<Vec<_>>();
-        rows.sort_by_key(|&i| std::cmp::Reverse(a.row(i).0.len()));
+        // An unshared row places all its variables in the same block.
+        // If that row alone exceeds the local table limit, it must be
+        // shared. Discard impossible splits before transposing. Fill
+        // the remaining places with the widest rows in input order.
+        let mut rows = [0; LINKS];
+        let mut scores = [0; LINKS];
+        let mut required = 0;
+
+        for i in 0..p.num_rows() {
+            let ids = a.row(i).0;
+            if ids.len() < 2 {
+                continue;
+            }
+            let mut score = ids.len();
+            if assignments(ids.iter().map(|&j| widths[j as usize])).is_none() {
+                required += 1;
+                if required > LINKS {
+                    return None;
+                }
+                score = usize::MAX;
+            }
+            if score > scores[LINKS - 1] {
+                let k = scores.partition_point(|&v| v >= score);
+                scores.copy_within(k..LINKS - 1, k + 1);
+                rows.copy_within(k..LINKS - 1, k + 1);
+                scores[k] = score;
+                rows[k] = i;
+            }
+        }
+        let choices = scores.partition_point(|&v| v > 0);
         let columns = a.transpose();
 
-        for count in 0..=LINKS.min(rows.len()) {
+        for count in required..=choices {
             let shared = &rows[..count];
             let blocks = split(p, &columns, shared, n, stop)?;
 
@@ -525,6 +552,44 @@ mod tests {
             Problem::maximize
         };
         make(cost, a, rows, vars).unwrap().with_offset(11.).unwrap()
+    }
+
+    #[test]
+    fn a_narrow_row_can_require_more_assignments_than_any_local_table() {
+        // Four independent sites. The short shared capacity row
+        // admits 10^4 values before filtering. The longer site rows
+        // need only 10 * 2^4 assignments each.
+        let mut entries = Vec::new();
+        let mut cost = vec![0.; 20];
+        let mut upper = vec![1.; 20];
+        for i in 0..4 {
+            let j = 5 * i;
+            cost[j] = -((i + 1) as f64);
+            upper[j] = 9.;
+            entries.push((4, j, 1.));
+            entries.push((i, j, 1.));
+            entries.extend((1..=4).map(|k| (i, j + k, -1.)));
+        }
+        let a = Csr::from_triplets(5, 20, entries).unwrap();
+        let ids = (0..20).collect::<Vec<_>>();
+        let bounds = Bounds::new(vec![0.; 20], upper).unwrap();
+        for capacity in 0..=16 {
+            let p = Problem::minimize(
+                cost.clone(),
+                a.clone(),
+                Bounds::new(
+                    vec![f64::NEG_INFINITY; 5],
+                    vec![0., 0., 0., 0., capacity as f64],
+                )
+                .unwrap(),
+                bounds.clone(),
+            )
+            .unwrap();
+            let expected = (0..capacity).map(|k| 4 - k / 4).sum::<i32>();
+            let point = solve(&p, &ids, || false).unwrap();
+            assert_eq!(point.objective, -f64::from(expected));
+            assert_eq!(point.violation, 0.);
+        }
     }
 
     #[test]
