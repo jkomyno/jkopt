@@ -4,6 +4,7 @@
 mod chains;
 mod forest;
 mod series;
+mod tree;
 
 use super::{Duration, Incumbent, Problem, candidate, integral::Signs, links::gated_columns};
 use crate::Sense;
@@ -250,226 +251,6 @@ impl Network {
             offsets,
             incident,
         })
-    }
-
-    // Kahn's algorithm reuses the incoming degree array for ranks.
-    // Once enqueued, a vertex has no unprocessed predecessors.
-    fn order(&self, reverse: bool) -> Option<(Vec<usize>, Vec<usize>)> {
-        let n = self.balance.len();
-        let mut rank = Vec::with_capacity(n);
-        let mut order = Vec::with_capacity(n);
-        for v in 0..n {
-            let count = if reverse {
-                self.outgoing(v)
-            } else {
-                self.incoming(v)
-            }
-            .len();
-            rank.push(count);
-            if count == 0 {
-                order.push(v);
-            }
-        }
-
-        for i in 0..n {
-            let v = *order.get(i)?;
-            rank[v] = i;
-            let next = if reverse {
-                self.incoming(v)
-            } else {
-                self.outgoing(v)
-            };
-            for &k in next {
-                let arc = &self.arcs[k];
-                let neighbor = if reverse { arc.from } else { arc.to };
-                rank[neighbor] -= 1;
-                if rank[neighbor] == 0 {
-                    order.push(neighbor);
-                }
-            }
-        }
-        Some((order, rank))
-    }
-
-    // Directed Steiner tree relaxation for a single source. Every feasible
-    // support contains a rooted tree reaching all positive demands. Drop
-    // capacities here, then check the reconstructed flow in the original LP.
-    fn tree(&self, stop: &impl Fn() -> bool) -> Option<(Vec<f64>, u64)> {
-        // At most eight terminals and 10,000 arcs. The choices
-        // fit in four bytes even on a 64-bit target.
-        const LIMIT: usize = 8;
-        #[derive(Clone, Copy)]
-        enum Step {
-            Terminal,
-            Split(u8),
-            Arc(u16),
-        }
-
-        // Reversing all lanes and balances preserves every fixed
-        // charge and lane limit. Either sign can be the single root.
-        let mut positive = self.balance.iter().enumerate().filter(|&(_, &v)| v > 0);
-        let mut negative = self.balance.iter().enumerate().filter(|&(_, &v)| v < 0);
-        let from = negative.next()?.0;
-        let to = positive.next()?.0;
-        let reverse = negative.next().is_some();
-        if (reverse && positive.next().is_some()) || stop() {
-            return None;
-        }
-        let root = if reverse { to } else { from };
-        let mut sinks = [0; LIMIT];
-        let mut count = 0;
-        for (i, &value) in self.balance.iter().enumerate() {
-            if value != 0 && (value < 0) == reverse {
-                *sinks.get_mut(count)? = i;
-                count += 1;
-            }
-        }
-        let n = self.balance.len();
-        let subsets = 1usize << count;
-
-        let dag = self.order(reverse);
-        let rank = |v: usize| dag.as_ref().map_or(v, |(_, rank)| rank[v]);
-        // In a DAG a tree serving a set must begin no later than its
-        // first terminal. Store just that prefix of the topological
-        // order. Removing a terminal can only extend this prefix, so
-        // both sides of a split include every index we need.
-        let mut offset = [0usize; (1 << LIMIT) + 1];
-        for mask in 1..subsets {
-            let rest = mask & (mask - 1);
-            let width = if rest == 0 {
-                n
-            } else {
-                offset[rest + 1] - offset[rest]
-            };
-            let t = sinks[mask.trailing_zeros() as usize];
-            let end = if dag.is_some() {
-                width.min(rank(t) + 1)
-            } else {
-                width
-            };
-            offset[mask + 1] = offset[mask] + end;
-        }
-        let size = offset[subsets];
-        if size > 131_072 || rank(root) >= size - offset[subsets - 1] || stop() {
-            return None;
-        }
-        let mut cost = vec![u64::MAX; size];
-        let mut step = vec![Step::Terminal; size];
-        let mut demand = [0; 1 << LIMIT];
-        let mut heap = BinaryHeap::with_capacity(if dag.is_some() { 0 } else { n });
-
-        for mask in 1..subsets {
-            if stop() {
-                return None;
-            }
-
-            let base = offset[mask];
-            let width = offset[mask + 1] - base;
-            let t = sinks[mask.trailing_zeros() as usize];
-            demand[mask] = demand[mask & (mask - 1)] + self.balance[t].abs();
-
-            if mask.is_power_of_two() {
-                cost[base + rank(t)] = 0;
-            }
-            // At the first branching vertex the two subtrees pay for
-            // disjoint edges. A terminal can itself be the branch point.
-            for (left, right) in splits(mask) {
-                for v in 0..width {
-                    let split = cost[offset[left] + v].saturating_add(cost[offset[right] + v]);
-
-                    // On a tie keep the largest left mask, as in
-                    // the descending tree search.
-                    if split <= cost[base + v] {
-                        cost[base + v] = split;
-                        step[base + v] = Step::Split(left as u8);
-                    }
-                }
-            }
-            // A single reverse sweep settles all predecessors on a
-            // DAG. Only a cycle needs the shortest-path heap.
-            if dag.is_none() {
-                for v in 0..n {
-                    if cost[base + v] != u64::MAX {
-                        heap.push(Reverse((cost[base + v], v)));
-                    }
-                }
-            }
-
-            let mut cursor = width;
-            loop {
-                let (d, v) = if let Some((order, _)) = &dag {
-                    if cursor == 0 {
-                        break;
-                    }
-                    cursor -= 1;
-                    let price = cost[base + cursor];
-                    if price == u64::MAX {
-                        continue;
-                    }
-                    (price, order[cursor])
-                } else if let Some(Reverse((d, v))) = heap.pop() {
-                    if d != cost[base + v] {
-                        continue;
-                    }
-                    (d, v)
-                } else {
-                    break;
-                };
-                let lanes = if reverse {
-                    self.outgoing(v)
-                } else {
-                    self.incoming(v)
-                };
-                for &k in lanes {
-                    let a = &self.arcs[k];
-                    let prev = if reverse { a.to } else { a.from };
-                    let u = base + rank(prev);
-
-                    if d + a.cost < cost[u] {
-                        cost[u] = d + a.cost;
-                        step[u] = Step::Arc(k as u16);
-                        if dag.is_none() {
-                            heap.push(Reverse((cost[u], prev)));
-                        }
-                    }
-                }
-            }
-        }
-        let best = cost[offset[subsets - 1] + rank(root)];
-
-        if best == u64::MAX {
-            return None;
-        }
-
-        let mut x = vec![0.; self.arcs.len() * 2];
-
-        // Live masks are nonempty and disjoint. Following a lane
-        // preserves one mask. A split leaves only one side to revisit.
-        let mut pending = [(0, 0); LIMIT];
-        pending[0] = (subsets - 1, root);
-        let mut len = 1;
-        while len != 0 {
-            len -= 1;
-            let (mut mask, mut v) = pending[len];
-            loop {
-                match step[offset[mask] + rank(v)] {
-                    Step::Terminal => break,
-                    Step::Split(left) => {
-                        let left = usize::from(left);
-                        pending[len] = (left, v);
-                        len += 1;
-                        mask ^= left;
-                    }
-                    Step::Arc(k) => {
-                        let arc = &self.arcs[usize::from(k)];
-                        x[arc.flow] += demand[mask] as f64;
-                        x[arc.switch] = 1.;
-                        v = if reverse { arc.from } else { arc.to };
-                    }
-                }
-            }
-        }
-        Some((x, best))
     }
 
     // A positive net demand inside S forces at least one active arc
@@ -975,6 +756,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn tree_prices_span_the_longest_simple_path() {
+        let edges: Vec<_> = (0..2047).map(|i| (i, i + 1, 1_000_000)).collect();
+        let mut b = [0; 2048];
+        b[0] = -1;
+        b[2047] = 1;
+        let (p, ids) = instance(&edges, &b, 1.);
+        let g = Network::read(&p, &ids).unwrap();
+        let (x, price) = g.tree(&|| false).unwrap();
+        assert_eq!(price, 2_047_000_000);
+        assert_eq!(
+            candidate(&p, x, &ids, 0.).unwrap().objective,
+            price as f64 - 7.
+        );
     }
 
     #[test]
