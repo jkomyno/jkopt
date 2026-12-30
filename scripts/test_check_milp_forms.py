@@ -106,6 +106,24 @@ class FormsTest(unittest.TestCase):
             )
             self.assertEqual((run["accepted"], run["audited"]), (want, want))
 
+    def test_reversed_endpoint_never_changes_the_optimization_sense(self):
+        self.model.write_text(MODEL.replace("BND x 4", "BND x 1"))
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-1"}
+        model, changes = form(self.model, self.changed, "complement", 0)
+        point.write_text("x\t0\ny\t0\n")
+        run = {"status": "NodeLimit", "objective": -1, "bound": -1.5, "solve_s": 0.1}
+        check(
+            run,
+            self.model,
+            point,
+            reference,
+            reference,
+            expanded=model,
+            changes=changes,
+        )
+        self.assertEqual((run["sense"], run["gap"]), ("min", 0.5))
+
     def test_shifted_integer_bounds_include_implicit_and_explicit_bits(self):
         for bounds in ("", "BOUNDS\n BV BND x\n", "BOUNDS\n UP BND x 1\n"):
             self.model.write_text(MODEL.split("BOUNDS")[0] + bounds + "ENDATA\n")

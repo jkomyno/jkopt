@@ -205,8 +205,8 @@ def check(run, original, point, case, exact, *, expanded=None, changes=None):
                 for line in point.read_text().splitlines():
                     key, value = line.split("\t")
                     if changes and key in changes:
-                        sign, origin = changes[key]
-                        value = str(sign * (float(value) - origin))
+                        move = changes[key]
+                        value = str(move.sign * (float(value) - move.origin))
                     if key in names:
                         projected.append(f"{key}\t{value}\n")
                 reduced.write_text("".join(projected))
