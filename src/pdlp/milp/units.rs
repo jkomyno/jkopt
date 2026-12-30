@@ -7,7 +7,10 @@ use super::{
     reduce, search,
 };
 
+mod ordered;
 mod polarity;
+
+pub(super) use ordered::Ordered;
 
 // Decompose a nonzero normal magnitude as odd * 2^exponent. The
 // significand fits in 53 bits, including the implicit leading bit.

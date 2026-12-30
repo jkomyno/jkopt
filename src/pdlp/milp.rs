@@ -1232,6 +1232,7 @@ enum Origin<'a> {
         hint: Option<&'a Incumbent>,
         learning: Option<warm::Learning<'a>>,
     },
+    Ordered,
     Projection,
     // Try the same structural solvers in exact row units without
     // starting a second branch-and-bound tree.
@@ -1312,7 +1313,9 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
-    let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
+    let ordered_cover = matches!(origin, Origin::Ordered);
+    let main_tree =
+        ordered_cover || matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
     let recognition = matches!(origin, Origin::Recognition);
 
@@ -1328,7 +1331,7 @@ fn search(
             ..
         } => (indicators, hint, None, learning),
         Origin::Reduced { hint, learning, .. } => (None, hint, None, learning),
-        Origin::Projection | Origin::Recognition => (None, None, None, None),
+        Origin::Projection | Origin::Recognition | Origin::Ordered => (None, None, None, None),
         Origin::Neighborhood(point) => (None, None, Some(point), None),
     };
 
@@ -2033,6 +2036,40 @@ fn search(
     } else {
         None
     };
+
+    // When every bit has both a count and a price, settle equivalent
+    // representations before choosing the LP basis and branching ties.
+    if can_reduce
+        && projection.is_none()
+        && indicators.is_none()
+        && hint.is_none()
+        && learning.is_none()
+        && result.incumbent.is_none()
+        && result.nodes == 0
+        && result.iterations == 0
+        && let Some(order) = units::Ordered::build(problem, integer_columns, expired)
+    {
+        let setup = start.elapsed();
+        let tolerance = settings.tolerance.min(1e-8);
+        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        settings.threads = threads;
+        let answer = search(
+            &order.problem,
+            &order.ids,
+            settings,
+            node_limit,
+            report,
+            Origin::Ordered,
+        )?;
+        return Ok(answer.postsolve_projection(
+            start,
+            setup,
+            problem,
+            integer_columns,
+            tolerance,
+            |x, cost| order.expand(x, cost),
+        ));
+    }
 
     // Keep the native basis and cuts for the general LP when only
     // changing units. Even a failed retry must debit all budgets.
@@ -3220,13 +3257,26 @@ fn search(
                         && !dominated(bound, best)
                     {
                         let begin = observer.map(|_| Instant::now());
-                        let next = mir::separate(
-                            &mut solver,
-                            integer_columns,
-                            &lp.x,
-                            original_rows,
-                            cut_stop,
-                        );
+                        let half = if ordered_cover && result.nodes <= mir::half::ROUNDS {
+                            mir::half::separate(
+                                &mut solver,
+                                integer_columns,
+                                &lp.x,
+                                original_rows,
+                                cut_stop,
+                            )
+                        } else {
+                            None
+                        };
+                        let next = half.or_else(|| {
+                            mir::separate(
+                                &mut solver,
+                                integer_columns,
+                                &lp.x,
+                                original_rows,
+                                cut_stop,
+                            )
+                        });
 
                         if let (Some(control), Some(begin)) = (observer, begin) {
                             control.record_mir(begin.elapsed(), next.is_some());

@@ -9,6 +9,7 @@ mod aggregate;
 mod cover;
 mod demand;
 mod flow;
+pub(super) mod half;
 mod implied;
 mod lots;
 mod periodic;
