@@ -206,12 +206,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   rewrite at 320 LPs, requested bytes fell from 39.72 GB to 2.91 MB.
   All 1,536 generated trials matched the reference before the first LP.
   Short schedules still cost slightly more time in one comparison.
-- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-inventory.md#wider-controls)
+- [x] **Keep useful bounds during periodic scheduling.** In the
+  [timetable study](benchmarks/milp-windings.md) the bounds on all 52
+  unfinished schedules improved at equal LP limits. All 60 completed
+  public trials used fewer instructions at unchanged pivot counts.
+  The original `timtab1` solve needed 117 allocations, down from 266.
+- [ ] **Close more of the compact panel.** The
+  [latest three rounds](benchmarks/milp-windings.md#wider-controls)
   reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
   Combined changes of units, coordinates and row form cut the audited
   count to 43. Recover the remaining 14 passes after these changes.
-  Reduce simplex work on periodic schedules and measure CPU cost even
-  when a structural method uses no pivots.
+  Reduce the 169,133 pivots on `timtab1` and close the remaining
+  six timeouts on fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

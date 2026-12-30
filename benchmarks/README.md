@@ -40,7 +40,9 @@ prices, exact reference checks, CPU work and memory. It also examines
 a public model whose cheapest plan passes only within tolerance.
 The [inventory study](milp-inventory.md) checks direct and cumulative
 balances, changing tariffs and tight capacity against exhaustive
-stock transitions.
+stock transitions. The [periodic timetable study](milp-windings.md)
+measures CPU work on complete solves and lower bounds on interrupted
+searches. It also checks 192 schedules by exhaustive enumeration.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

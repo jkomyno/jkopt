@@ -86,6 +86,8 @@ relaxation. The newer build solved 448 trials without a relaxation
 and 64 with one. None required a simplex pivot. Larger generated
 models can still be difficult. In a separate [timetable study](results/milp/timetables/README.md),
 seven of 42 larger cases reached the deadline.
+A [later comparison](milp-windings.md#independent-and-generated-schedules)
+uses fresh seeds, larger exhaustive grids and matched LP limits.
 
 ## Where the work went
 

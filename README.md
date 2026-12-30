@@ -153,7 +153,7 @@ confirms the disputed objective, giving **24/24** with audited references.
 
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls) and
-[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-inventory.md#wider-controls)
+[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-windings.md#wider-controls)
 each had 57 audited passes and 15 timeouts.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
@@ -172,6 +172,12 @@ on the combined rewrite fell from 83.64 to 2.66 MB.
 On `neos-4954672-berkel` it closed a 20.60% gap at 2,612,710.
 Reusing resource prices then cut the median from 38.54 to 9.85 ms
 and the relaxation count from 2,909 to 206.
+
+On [60 periodic timetable trials](benchmarks/milp-windings.md),
+CPU instructions fell from 581.31 to 563.88 billion at the same pivot count.
+On `timtab1` the solver requested 8.12 MB in 117 allocations, down
+from 11.47 MB in 266. At matched limits every unfinished schedule
+in a separate 77-pair comparison gained a tighter lower bound.
 
 ### December 28 regression comparison
 
