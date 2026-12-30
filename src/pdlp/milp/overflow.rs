@@ -231,9 +231,9 @@ impl Costs {
 fn lower(
     cost: &Costs,
     ceiling: &[i64],
-    target: Option<f64>,
+    mut matched: impl FnMut(i64, &[i64]) -> bool,
     stop: &impl Fn() -> bool,
-) -> (i64, [i64; 64]) {
+) -> i64 {
     let n = ceiling.len();
     let mut price = ceiling.to_vec();
 
@@ -242,7 +242,10 @@ fn lower(
     let mut best = 0;
     let scale = *ceiling.iter().max().unwrap() as f64;
     let steps = (320_000_000 / (cost.owner.len() * n * n)).min(12000);
-    let goal = target.map(|v| v * SCALE);
+    let mut direction = [0.; 64];
+    let mut extra = scale;
+    let mut level = 0;
+    let mut last = 0;
 
     for step in 0..steps {
         if stop() {
@@ -279,28 +282,43 @@ fn lower(
             best = value;
             best_price[..n].copy_from_slice(&price);
         }
-        let norm = gradient.iter().map(|&g| g * g).sum::<i64>();
-
-        if norm == 0 {
+        // Try the best prices at geometric intervals. Even when
+        // the assignment fails, the dual bound remains valid.
+        let stationary = gradient.iter().all(|&g| g == 0);
+        let done = step + 1;
+        if (stationary || done == steps || (done >= 512 && done.is_power_of_two()))
+            && matched(best, &best_price[..n])
+        {
+            break;
+        }
+        if stationary {
             break;
         }
 
-        let extra = scale * (1. - step as f64 / steps as f64).powi(3);
-
-        // A near-cent bound can already suffice after outward rounding.
-        // The incumbent is only a stopping hint, never a proof.
-        if goal.is_some_and(|v| v - (best as f64) < 0.00999 * SCALE) {
-            break;
+        // Halve the target improvement after a plateau. Keep at least
+        // one tick per job since prices round to integers each step.
+        if (best - level) as f64 >= extra * 0.5 {
+            level = best;
+            last = step;
+        } else if step - last >= 128 {
+            last = step;
+            level = best;
+            extra = (extra * 0.5).max(n as f64);
         }
-
-        let rate = ((best - value) as f64 + extra) / norm as f64;
-
+        // Smooth changes in the cheapest pattern, then project the
+        // proposed prices back onto the proven marginal bounds.
+        let mut length = 0.;
         for i in 0..n {
-            price[i] = (price[i] + (rate * gradient[i] as f64).round() as i64).clamp(0, ceiling[i]);
+            direction[i] = gradient[i] as f64 + 0.875 * direction[i];
+            length += direction[i] * direction[i];
+        }
+        let rate = ((best - value) as f64 + extra) / length.max(1.);
+        for i in 0..n {
+            price[i] = (price[i] + (rate * direction[i]).round() as i64).clamp(0, ceiling[i]);
         }
     }
 
-    (best, best_price)
+    best
 }
 
 fn pairs(
@@ -471,19 +489,31 @@ pub(super) fn evaluate(
     // exchange search if the dual-guided cover misses the target.
     let steps = (n * 24_000).min(800_000);
     let mut point = candidate_for(pairs(&cost, n, temperature, 4096, &stop));
-    let (raw, price) = lower(&cost, &ceiling, point.as_ref().map(|p| p.objective), &stop);
-    let rounded = (raw + unit - 1) / unit * unit;
-    let bound = rounded_bound(&bins, rounded as f64 / SCALE);
-    let room = ((bound * SCALE).ceil() as i64 - raw).max(0);
-    if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
-        && !stop()
-        && let Some(matched) = cover::find(&cost, &price[..n], room, &stop).and_then(candidate_for)
-        && point
-            .as_ref()
-            .is_none_or(|old| matched.objective < old.objective)
-    {
-        point = Some(matched);
-    }
+    let lift = |raw: i64| {
+        let rounded = (raw + unit - 1) / unit * unit;
+        rounded_bound(&bins, rounded as f64 / SCALE)
+    };
+    let raw = lower(
+        &cost,
+        &ceiling,
+        |raw, price| {
+            let bound = lift(raw);
+            if point.as_ref().is_some_and(|p| p.objective - bound <= 1e-8) {
+                return true;
+            }
+            let room = ((bound * SCALE).ceil() as i64 - raw).max(0);
+            if let Some(matched) = cover::find(&cost, price, room, &stop).and_then(candidate_for)
+                && point
+                    .as_ref()
+                    .is_none_or(|old| matched.objective < old.objective)
+            {
+                point = Some(matched);
+            }
+            point.as_ref().is_some_and(|p| p.objective - bound <= 1e-8)
+        },
+        &stop,
+    );
+    let bound = lift(raw);
     if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
         && !stop()
         && let Some(swapped) = candidate_for(pairs(&cost, n, temperature, steps, &stop))
@@ -537,7 +567,7 @@ mod tests {
 
             let mut ceiling = [i64::MAX; 4];
             let tables = Costs::build(&bins, &mut ceiling);
-            let bound = lower(&tables, &ceiling, None, &|| false).0 as f64 / SCALE;
+            let bound = lower(&tables, &ceiling, |_, _| false, &|| false) as f64 / SCALE;
 
             for mask in 1..15 {
                 let mut value = 0.;
@@ -572,7 +602,7 @@ mod tests {
         assert_eq!(cost.profiles[0].copies, 3);
         assert_eq!(cost.owner, [0, 0, 1, 0]);
         assert_eq!(
-            lower(&cost, &ceiling, Some(5.), &|| false).0,
+            lower(&cost, &ceiling, |v, _| v == 5 * SCALE as i64, &|| false),
             5 * SCALE as i64
         );
     }
@@ -594,6 +624,41 @@ mod tests {
         assert_eq!(point, [0, 1, 2, 3, 4, 5]);
         assert!(cover::find(&costs, &[0; 5], 3, &|| false).is_none());
         assert!(cover::find(&costs, &[0; 5], 4, &|| true).is_none());
+    }
+
+    #[test]
+    fn matching_counts_singletons_and_distinct_jobs_per_profile_at_full_width() {
+        let mut singles = vec![1; 65 * 65];
+        let mut pairs = singles.clone();
+        for j in 0..24 {
+            singles[65 * j + j] = 0;
+        }
+        for j in (24..64).step_by(2) {
+            pairs[65 * j + j + 1] = 0;
+            pairs[65 * (j + 1) + j] = 0;
+        }
+        let mut cost = Costs {
+            profiles: vec![
+                Profile {
+                    table: singles,
+                    copies: 24,
+                },
+                Profile {
+                    table: pairs,
+                    copies: 20,
+                },
+            ],
+            owner: (0..44).map(|k| usize::from(k >= 24)).collect(),
+        };
+        let mut slots = cover::find(&cost, &[0; 64], 0, &|| false).unwrap();
+        slots.sort_unstable();
+        assert_eq!(&slots[..64], (0..64).collect::<Vec<_>>());
+        assert_eq!(slots[64..], [64; 24]);
+        // More singleton bins than eligible jobs, even though each job
+        // still has a placement in an available profile.
+        cost.profiles[0].copies += 1;
+        cost.owner.push(0);
+        assert!(cover::find(&cost, &[0; 64], 0, &|| false).is_none());
     }
 
     #[test]

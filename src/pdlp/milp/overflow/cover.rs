@@ -53,6 +53,11 @@ impl Search<'_> {
 
         // Branch on the job with the fewest remaining placements.
         let mut jobs = open;
+        // Each remaining copy needs a distinct job. A job can only
+        // fill a singleton or pair if some open pattern contains it.
+        let mut support = [0u64; 64];
+        let mut singles = 0u64;
+        let mut doubles = 0u64;
         let mut least = u32::MAX;
         let mut first = 0;
         while jobs != 0 {
@@ -62,10 +67,11 @@ impl Search<'_> {
             let filter = allowed(i);
             for k in 0..size {
                 if self.available[k] != 0 {
-                    degree += (self.partners[i * size + k] & filter).count_ones();
-                    if degree >= least {
-                        break;
-                    }
+                    let visible = self.partners[i * size + k] & filter;
+                    degree += visible.count_ones();
+                    support[k] |= visible;
+                    singles |= visible & (1 << i);
+                    doubles |= visible & !(1 << i);
                 }
             }
             if degree == 0 {
@@ -75,6 +81,19 @@ impl Search<'_> {
                 first = i;
                 least = degree;
             }
+        }
+
+        if (singles.count_ones() as usize) < 2 * bins - count
+            || (doubles.count_ones() as usize) < 2 * (count - bins)
+        {
+            return false;
+        }
+        if support[..size]
+            .iter()
+            .zip(&self.available)
+            .any(|(&jobs, &need)| jobs.count_ones() < u32::from(need))
+        {
+            return false;
         }
 
         for k in 0..size {
