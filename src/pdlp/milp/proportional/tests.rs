@@ -118,6 +118,77 @@ fn absolute_deviations_match_all_feasible_assignments() {
 }
 
 #[test]
+fn each_deviation_equation_can_be_reversed_independently() {
+    for seed in 0..12 {
+        let (p, ids, expected) = fixture(seed, 0.);
+        for signs in 0..8 {
+            let mut rows = Vec::new();
+            for i in 0..p.num_rows() {
+                let (cols, vs) = p.constraints().row(i);
+                let sign = if i >= 9 && signs & (1 << (i - 9)) != 0 {
+                    -1.
+                } else {
+                    1.
+                };
+                rows.extend(
+                    cols.iter()
+                        .zip(vs)
+                        .map(|(&j, &v)| (i, j as usize, sign * v)),
+                );
+            }
+            let other = p
+                .with_linear_rows(
+                    Csr::from_triplets(p.num_rows(), p.num_vars(), rows).unwrap(),
+                    p.row_bounds().clone(),
+                )
+                .unwrap();
+            let (point, bound) = trial(&other, &ids, 1e-8, || false, || {}).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected);
+            assert!(bound.unwrap() <= expected && expected - bound.unwrap() < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn the_two_slack_columns_define_a_common_unit() {
+    let (p, ids, expected) = fixture(19, 0.);
+    for scale in [0.125, 7., 1024.] {
+        for corrupt in [false, true] {
+            let mut rows = Vec::new();
+            for i in 0..p.num_rows() {
+                let (cols, vs) = p.constraints().row(i);
+                for (&j, &v) in cols.iter().zip(vs) {
+                    let unit = if i < 9 {
+                        1.
+                    } else if corrupt && j == 18 {
+                        scale * 2.
+                    } else {
+                        scale
+                    };
+                    rows.push((i, j as usize, unit * v));
+                }
+            }
+            let other = p
+                .with_linear_rows(
+                    Csr::from_triplets(p.num_rows(), p.num_vars(), rows).unwrap(),
+                    p.row_bounds().clone(),
+                )
+                .unwrap();
+            let answer = trial(&other, &ids, 1e-8, || false, || {});
+            if corrupt {
+                assert!(answer.is_none());
+            } else {
+                let (point, bound) = answer.unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, expected);
+                assert!(bound.unwrap() <= expected && expected - bound.unwrap() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
 fn rounded_weights_include_the_discrepancy_in_the_bound() {
     for delta in [-1e-12, 1e-12] {
         let (p, ids, expected) = fixture(7, delta);

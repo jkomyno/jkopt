@@ -1,3 +1,4 @@
+use super::super::units::quotient;
 use super::{Bin, Model, Problem};
 use crate::Sense;
 
@@ -110,6 +111,7 @@ impl Model {
                 }
             } else if lo == 0. && hi == 0. {
                 let mut pair = [None; 2];
+                let mut unit = None;
 
                 for (&j, &a) in cols.iter().zip(vs) {
                     let j = j as usize;
@@ -118,7 +120,8 @@ impl Model {
                         continue;
                     }
                     if slacks[j]
-                        || a.abs() != 1.
+                        || a == 0.
+                        || unit.replace(a.abs()).is_some_and(|s| s != a.abs())
                         || p.objective()[j] != 1.
                         || pair[usize::from(a < 0.)].replace(j).is_some()
                     {
@@ -126,7 +129,7 @@ impl Model {
                     }
                     slacks[j] = true;
                 }
-                losses.push((r, [pair[0]?, pair[1]?]));
+                losses.push((r, [pair[0]?, pair[1]?], unit?));
             }
         }
 
@@ -134,32 +137,52 @@ impl Model {
             return None;
         }
         let mut columns = vec![vec![0.; m]; n];
+        for (i, &(r, _, unit)) in losses.iter().enumerate() {
+            let (cols, vs) = p.constraints().row(r);
+            for (&j, &a) in cols.iter().zip(vs) {
+                if bits[j as usize] {
+                    columns[j as usize][i] = quotient(a, unit)?;
+                }
+            }
+        }
+
+        // A nonzero placement contributes its entire weight minus
+        // one share to its own bin. Its magnitude is the sum of all
+        // other shares, hence larger than any of them for m >= 3.
+        // Use one placement to orient whole rows. Only the pricing
+        // model changes signs. Reconstruction uses the original rows.
+        let first = ids
+            .iter()
+            .map(|&j| &columns[j])
+            .find(|c| c.iter().all(|&a| a != 0.))?;
+        let own = (0..m).max_by(|&a, &b| first[a].abs().total_cmp(&first[b].abs()))?;
+        let mut reverse = 0u16;
+        for (i, &v) in first.iter().enumerate() {
+            if (v < 0.) != (i == own) {
+                reverse |= 1 << i;
+            }
+        }
 
         let mut owner = vec![None; n];
-
-        for (i, &(r, _)) in losses.iter().enumerate() {
-            let (cols, vs) = p.constraints().row(r);
-
-            for (&j, &a) in cols.iter().zip(vs) {
-                let j = j as usize;
-
-                if !bits[j] {
-                    continue;
+        for &j in ids {
+            for (i, a) in columns[j].iter_mut().enumerate() {
+                if reverse & (1 << i) != 0 {
+                    *a = -*a;
                 }
-                if a < 0. && owner[j].replace(i).is_some() {
+                if *a < 0. && owner[j].replace(i).is_some() {
                     return None;
                 }
-                columns[j][i] = a;
             }
         }
         let (d, parts) = shares(&columns, &owner)?;
         let mut bins: Vec<_> = parts
             .into_iter()
             .zip(losses)
-            .map(|(part, (row, slack))| Bin {
+            .map(|(part, (row, slack, unit))| Bin {
                 part,
                 row,
                 slack,
+                unit,
                 capacity: jobs,
                 columns: vec![usize::MAX; jobs],
                 weight: vec![0; jobs],

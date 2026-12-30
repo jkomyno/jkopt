@@ -10,6 +10,7 @@ mod model;
 struct Bin {
     row: usize,
     slack: [usize; 2],
+    unit: f64,
     part: usize,
     capacity: usize,
     columns: Vec<usize>,
@@ -39,7 +40,7 @@ impl Model {
         for bin in &self.bins {
             let (cols, vs) = p.constraints().row(bin.row);
             let residual = rounded_dot(cols.iter().zip(vs).map(|(&j, &a)| [a, x[j as usize]]));
-            x[bin.slack[usize::from(residual > 0.)]] = residual.abs();
+            x[bin.slack[usize::from(residual > 0.)]] = residual.abs() / bin.unit;
         }
 
         candidate(p, x, ids, tol)
