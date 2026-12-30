@@ -52,6 +52,7 @@ GENERATED = (
     "selections",
     "products",
     "weighted-products",
+    "overloads",
     "group-costs",
     "partitions",
     "shifts",
@@ -152,6 +153,10 @@ def generated(seed, count, panel="generated"):
             "irregular-shifts": shifts.IRREGULAR,
         }[panel]
         families = [(shifts, suite) for suite in suites]
+    elif panel == "overloads":
+        import check_overloads
+
+        families = [(check_overloads, suite) for suite in check_overloads.SUITES]
     elif panel == "weighted-products":
         import check_weighted_products as weighted
 
