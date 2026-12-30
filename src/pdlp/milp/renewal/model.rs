@@ -490,7 +490,9 @@ impl Model {
 
             // Unused nonnegative spending and any additional constraints
             // can only restrict these choices in the original problem.
-            if budget < 0 || ledger.prices.iter().flatten().any(|&v| v < 0.) {
+            // The opening balance may be negative. Sales are
+            // credited before testing whether purchases are affordable.
+            if ledger.prices.iter().flatten().any(|&v| v < 0.) {
                 return None;
             }
 

@@ -176,6 +176,40 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
 }
 
 #[test]
+fn required_resales_can_pay_a_negative_opening_budget() {
+    // Add three units to the opening stock. They must be resold for
+    // four each. Deduct those receipts from the available cash.
+    for seed in 0..6 {
+        let mut p = fixture(seed, false);
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+        let mut lower = p.var_bounds().lower().to_vec();
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[2] = 1.;
+        lower[3] = 3.;
+        upper[3] = 4.;
+        for r in 0..p.num_rows() {
+            let (cols, a) = p.constraints().row(r);
+            if let Ok(i) = cols.binary_search(&3) {
+                lo[r] += a[i] * 3.;
+                hi[r] += a[i] * 3.;
+            }
+        }
+        p.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+        p.set_var_bounds(Bounds::new(lower, upper).unwrap())
+            .unwrap();
+        let ids = (0..p.num_vars()).collect::<Vec<_>>();
+        let expected = enumerate(seed, 0, [1, 0, 1, 0], [[4, 4], [3, 3]]) as f64;
+        let Some(Outcome::Schedule(point, bound)) = trial(&p, &ids, 1e-9, |_| false, || {}) else {
+            panic!("expected opening credits to be included")
+        };
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected);
+        assert!(bound <= expected && expected - bound < 1e-12);
+    }
+}
+
+#[test]
 fn a_new_stock_of_one_is_distinct_from_its_setup_flag() {
     let p = fixture(5, false);
     let mut a = p.constraints().clone();
