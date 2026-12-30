@@ -95,6 +95,10 @@ impl Model {
                 incoming: [0; N],
                 edge: [[usize::MAX; N]; N],
                 demand: [[0; N]; N],
+                columns: super::cycle::Columns {
+                    peak: z,
+                    ..Default::default()
+                },
             };
 
             let mut endpoint = vec![None; p.num_vars()];
@@ -189,9 +193,12 @@ impl Model {
                 }
             }
 
-            if std::mem::replace(&mut covered[link?], true) {
+            let x = link?;
+            if std::mem::replace(&mut covered[x], true) {
                 return None;
             }
+            let (s, t) = endpoint[x]?;
+            self.columns.load[s][t] = j as u16;
         }
 
         if covered.iter().filter(|&&b| b).count() != n * (n - 1) {
@@ -266,6 +273,8 @@ impl Model {
                 if owner[j].replace(s).is_some_and(|k| k != s) {
                     return None;
                 }
+                let (u, v) = flow[j]?;
+                self.columns.flow[s][u][v] = j as u16;
             }
         }
 

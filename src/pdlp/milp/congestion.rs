@@ -4,6 +4,7 @@
 //! Dividing this total by the number of charged links bounds the peak.
 //! The thresholds used to discard designs come from other designs.
 
+mod cycle;
 mod read;
 
 use super::{Bounds, Incumbent, Problem, candidate, certificate, presolve, reduce, rounding};
@@ -26,6 +27,7 @@ struct Model {
     incoming: [u8; N],
     edge: [[usize; N]; N],
     demand: [[u32; N]; N],
+    columns: cycle::Columns,
 }
 
 struct Distances {
@@ -293,6 +295,14 @@ pub(super) fn trial(
     mut solve: impl FnMut(&Problem) -> Option<super::super::Solution>,
 ) -> Option<(Incumbent, f64)> {
     let model = Model::read(p, ids)?;
+    if stop() {
+        return None;
+    }
+    if let Some(point) = model.routed(p, ids) {
+        let price = point.objective;
+        found();
+        return Some((point, price));
+    }
     let (cutoff, choices) = model.designs(&stop)?;
     let mut bound = lower(cutoff);
     let mut best: Option<Incumbent> = None;

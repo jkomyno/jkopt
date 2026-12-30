@@ -77,7 +77,7 @@ fn network(n: usize, whole: usize, degree: usize, missing_gate: bool) -> (Proble
 }
 
 #[test]
-fn cycles_close_after_one_continuous_routing_problem() {
+fn whole_cycles_close_without_a_continuous_routing_problem() {
     for n in 3..=6 {
         let (p, ids) = network(n, n, 1, false);
         let model = Model::read(&p, &ids).unwrap();
@@ -87,7 +87,7 @@ fn cycles_close_after_one_continuous_routing_problem() {
         let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
         let expected = (n * (n - 1) / 2) as f64;
         assert_eq!(result.status, MilpStatus::Optimal);
-        assert!(result.nodes <= 1);
+        assert_eq!(result.nodes, 0);
         assert!((result.incumbent.unwrap().objective - expected).abs() < 1e-8);
         assert!((result.best_bound.unwrap() - expected).abs() < 1e-8);
     }
@@ -131,6 +131,7 @@ fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
             out: [1; N],
             incoming: [1; N],
             edge: [[0; N]; N],
+            columns: cycle::Columns::default(),
             demand: std::array::from_fn(|s| {
                 std::array::from_fn(|t| if s == t { 0 } else { (next() >> 61) as u32 })
             }),
@@ -191,4 +192,75 @@ fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
             );
         }
     }
+}
+
+// Independently score every directed cycle by sending each
+// commodity along its whole path, without prefix arguments.
+fn best_round_trip(demand: &[[u32; N]; N], stops: &mut [usize], at: usize) -> u32 {
+    if at < stops.len() {
+        let mut best = u32::MAX;
+        for i in at..stops.len() {
+            stops.swap(i, at);
+            best = best.min(best_round_trip(demand, stops, at + 1));
+            stops.swap(i, at);
+        }
+        return best;
+    }
+    let mut load = [0u32; N];
+    let n = stops.len();
+    for (i, &s) in stops.iter().enumerate() {
+        for j in i + 1..i + n {
+            let q = demand[s][stops[j % n]];
+            for k in i..j {
+                load[k % n] += q;
+            }
+        }
+    }
+    *load.iter().max().unwrap()
+}
+
+#[test]
+fn prefix_costs_agree_with_every_order_for_asymmetric_and_sparse_demand() {
+    let mut draw = crate::pdlp::milp::random_index(487115);
+    for n in 3..=N {
+        let (p, ids) = network(n, n - 1, 1, false);
+        let mut model = Model::read(&p, &ids).unwrap();
+        for _ in 0..if n == N { 4 } else { 40 } {
+            for (s, row) in model.demand[..n].iter_mut().enumerate() {
+                for (t, value) in row[..n].iter_mut().enumerate() {
+                    *value = if s == t {
+                        0
+                    } else if t == (s + 1) % n {
+                        1 + draw(5) as u32
+                    } else {
+                        (draw(36) as u32).saturating_sub(20)
+                    };
+                }
+            }
+            let mut stops = (0..n).collect::<Vec<_>>();
+            assert_eq!(
+                model.cycles().unwrap().0,
+                best_round_trip(&model.demand, &mut stops, 1)
+            );
+        }
+    }
+}
+
+#[test]
+fn disjoint_groups_and_idle_vertices_do_not_force_a_longer_cycle() {
+    let (p, ids) = network(7, 7, 1, false);
+    let mut model = Model::read(&p, &ids).unwrap();
+    model.demand = [[0; N]; N];
+    assert_eq!(model.cycles().unwrap().0, 0);
+    for (s, t, d) in [(0, 1, 7), (1, 0, 9), (3, 4, 4), (4, 5, 4), (5, 3, 4)] {
+        model.demand[s][t] = d;
+    }
+    let (price, next) = model.cycles().unwrap();
+    assert_eq!(price, 9);
+    for (i, &v) in next[..7].iter().enumerate() {
+        assert_ne!(i, v);
+        assert!(v < 7);
+    }
+    model.fixed = 5;
+    assert!(model.cycles().is_none());
 }
