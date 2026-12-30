@@ -46,6 +46,9 @@ searches. It also checks 192 schedules by exhaustive enumeration.
 The [signed column study](milp-copies.md) splits a decision across
 two variables. It checks projected points, exact generated optima
 and cumulative allocation counts across three builds.
+The [route study](milp-routes.md) checks fixed fees, bottlenecks
+and optional reserves against independent enumeration, then measures
+how much search and memory the solver saves on rewritten inputs.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

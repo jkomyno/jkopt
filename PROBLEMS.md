@@ -215,15 +215,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [sets of signed copies](benchmarks/milp-copies.md) audited passes
   rose from 19 to 144 of 144. All 3,904 generated trials matched
   independent optima without an LP.
+- [x] **Recover route costs after reformulation.** On
+  [`misc07` and `sp150x300d`](benchmarks/milp-routes.md), 196 of 196
+  trials passed, up from 110. All 3,868 generated trials matched
+  independent optima before the first LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-copies.md#wider-controls)
+  [latest three rounds](benchmarks/milp-routes.md#sample-and-wider-controls)
   reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
-  Combined changes of units, coordinates and row form cut the audited
-  count to 43. Adding signed copies left 41. Recover these passes,
-  including the route on `sp150x300d`. Improve the bound on the
-  rewritten `misc07`. Reduce the 169,133 pivots and recent 9 ms
-  slowdown on `timtab1` and close the remaining six timeouts on
-  fresh networks and fare changes.
+  Signed copies alone reached 58 audited. Combined changes reduced
+  this to 44 without copies and 43 with copies. Recover those passes
+  and investigate numerical errors on `glass4` and `sp98ir`. Reduce
+  the 169,133 pivots on `timtab1` and close the remaining six timeouts
+  on fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.
