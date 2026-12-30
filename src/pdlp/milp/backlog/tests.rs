@@ -456,3 +456,32 @@ fn one_of_several_offers_may_serve_both_streams() {
         assert_eq!(point.violation, 0.);
     }
 }
+
+#[test]
+fn separate_delivery_limits_do_not_hide_the_stock_balance() {
+    let ids = (8..14).collect::<Vec<_>>();
+    for seed in 0..64 {
+        let mask = seed % 4;
+        let p = stock(&model(seed, mask, false), 1, 2, false);
+        let mut rows = vec![(0, 0, 1.), (1, 1, 1.), (2, 0, 1.), (2, 1, 1.)];
+        for i in 0..p.num_rows() {
+            let (cols, a) = p.constraints().row(i);
+            rows.extend(cols.iter().zip(a).map(|(&j, &v)| (i + 3, j as usize, v)));
+        }
+        let mut low = vec![f64::NEG_INFINITY; 3];
+        let mut high = vec![1.; 3];
+        low.extend_from_slice(p.row_bounds().lower());
+        high.extend_from_slice(p.row_bounds().upper());
+        let q = p
+            .with_linear_rows(
+                Csr::from_triplets(low.len(), p.num_vars(), rows).unwrap(),
+                Bounds::new(low, high).unwrap(),
+            )
+            .unwrap();
+        let point = solve(&q, &ids, || false).unwrap();
+        assert_eq!(
+            q.sense().sign() * point.objective,
+            limited(&q, mask, false, 1, 3)
+        );
+    }
+}

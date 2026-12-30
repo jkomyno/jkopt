@@ -41,7 +41,7 @@ struct Balance {
 }
 
 struct Pool {
-    streams: u8,
+    streams: u32,
     column: usize,
     deficit: i64,
 }
@@ -65,7 +65,8 @@ struct Schedule {
     fleet: Vec<Dispatch>,
 }
 
-fn members(mut set: u8) -> impl Iterator<Item = usize> {
+fn members(set: impl Into<u32>) -> impl Iterator<Item = usize> {
+    let mut set = set.into();
     std::iter::from_fn(move || {
         if set == 0 {
             return None;

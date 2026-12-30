@@ -10,64 +10,82 @@ struct Supply {
     pool: Pool,
 }
 
+// Follow the backlog columns rather than assuming input order.
+// A rectangular calendar has the same number of dates on every chain.
+pub(super) fn timeline(p: &Problem, o: &Orders, n: usize) -> Option<(Vec<Balance>, Vec<usize>)> {
+    let m = o.stages.len();
+    if !(1..=32).contains(&n) || !m.is_multiple_of(n) {
+        return None;
+    }
+    let days = m / n;
+    let mut slot = vec![NONE; m];
+
+    for (k, (end, _)) in o.last.iter().enumerate().filter(|&(_, &b)| b).enumerate() {
+        let mut tail = Some(end);
+
+        for t in (0..days).rev() {
+            let i = tail?;
+            slot[i] = t * n + k;
+            let b = &o.stages[i];
+            tail = b.previous;
+        }
+        if tail.is_some() {
+            return None;
+        }
+    }
+
+    let mut cell = vec![NONE; p.num_vars()];
+
+    let mut column = vec![NONE; m];
+
+    for (j, &i) in o.position.iter().enumerate() {
+        if i != NONE {
+            cell[j] = slot[i];
+
+            if o.link[j].gate == NONE {
+                column[slot[i]] = j;
+            }
+        }
+    }
+
+    let balances = column
+        .into_iter()
+        .map(|j| {
+            let b = &o.stages[o.position[j]];
+            Balance {
+                column: j,
+                amount: b.demand as usize,
+                penalty: b.penalty,
+                limit: p.var_bounds().upper()[j].ceil() as usize,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    Some((balances, cell))
+}
+
 impl Schedule {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
-        let m = o.stages.len();
-
-        if !(1..=STREAMS).contains(&n) || !m.is_multiple_of(n) {
+        if n > STREAMS {
             return None;
         }
-        let days = m / n;
-
-        let mut slot = vec![NONE; m];
+        let (balances, cell) = timeline(p, o, n)?;
+        let days = balances.len() / n;
         let mut axes = Vec::with_capacity(n);
         let mut width = 1;
-
-        for (k, (end, _)) in o.last.iter().enumerate().filter(|&(_, &b)| b).enumerate() {
-            let mut tail = Some(end);
-            let mut size = 1;
-
-            for t in (0..days).rev() {
-                let i = tail?;
-                slot[i] = t * n + k;
-                let b = &o.stages[i];
-                size += b.demand as usize;
-                tail = b.previous;
-            }
-            if tail.is_some() || size > 8192 / width {
+        for k in 0..n {
+            let size = 1 + balances[k..]
+                .iter()
+                .step_by(n)
+                .map(|b| b.amount)
+                .sum::<usize>();
+            if size > 8192 / width {
                 return None;
             }
             axes.push(Axis { step: width, size });
             width *= size;
         }
-
-        let mut cell = vec![NONE; p.num_vars()];
-
-        let mut column = vec![NONE; m];
-
-        for (j, &i) in o.position.iter().enumerate() {
-            if i != NONE {
-                cell[j] = slot[i];
-
-                if o.link[j].gate == NONE {
-                    column[slot[i]] = j;
-                }
-            }
-        }
-
-        let balances = column
-            .into_iter()
-            .map(|j| {
-                let b = &o.stages[o.position[j]];
-                Balance {
-                    column: j,
-                    amount: b.demand as usize,
-                    penalty: b.penalty,
-                    limit: p.var_bounds().upper()[j].ceil() as usize,
-                }
-            })
-            .collect::<Vec<_>>();
 
         let mut fleet = Vec::new();
 
@@ -170,7 +188,7 @@ impl Schedule {
             && fleet.iter().any(|d| {
                 d.modes
                     .iter()
-                    .any(|&mode| !first.iter().any(|s| mode & !s.streams == 0))
+                    .any(|&mode| !first.iter().any(|s| u32::from(mode) & !s.streams == 0))
             })
         {
             return None;
@@ -189,7 +207,7 @@ impl Schedule {
 // For each pool add the stock balances through the current date.
 // Remaining stock equals its streams' total backlog minus the
 // cumulative excess demand. Each delivery must occur exactly once.
-fn supplies(
+pub(super) fn supplies(
     p: &Problem,
     o: &Orders,
     cell: &[usize],
@@ -198,6 +216,7 @@ fn supplies(
     flow: impl Fn(usize) -> bool,
 ) -> Option<Vec<Pool>> {
     let rows = p.row_bounds();
+    let days = balances.len() / n;
     let mut stocks = Vec::new();
 
     let mut seen = vec![false; p.num_vars()];
@@ -214,14 +233,26 @@ fn supplies(
             continue;
         }
 
+        let day = cell[cols[at] as usize] / n;
         let sign = a[at];
+        // Ignore separate limits on subsets of a shipment. Until
+        // the final date a stock balance must carry stock forward.
+        if seen[cols[at] as usize]
+            || (days > 1 && cols.iter().all(|&j| flow(j as usize)))
+            || (day + 1 < days
+                && !cols
+                    .iter()
+                    .zip(a)
+                    .any(|(&j, &v)| !flow(j as usize) && v == sign))
+        {
+            continue;
+        }
         let rhs = small(if sign > 0. {
             rows.upper()[i]
         } else {
             -rows.lower()[i]
         })?;
 
-        let day = cell[cols[at] as usize] / n;
         let mut incoming = NONE;
         let mut end = NONE;
         let mut streams = 0;
@@ -259,8 +290,6 @@ fn supplies(
     if stocks.is_empty() {
         return Some(Vec::new());
     }
-
-    let days = balances.len() / n;
 
     if !stocks.len().is_multiple_of(days) || (0..p.num_vars()).any(|j| flow(j) && !seen[j]) {
         return None;
