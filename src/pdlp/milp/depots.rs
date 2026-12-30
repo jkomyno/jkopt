@@ -70,7 +70,8 @@ struct Route {
     flags: u64,
     price: u64,
     columns: [u16; VISITS],
-    len: usize,
+    len: u16,
+    previous: u16,
 }
 
 struct Trips<'a> {
@@ -78,10 +79,39 @@ struct Trips<'a> {
     p: &'a Problem,
     cost: &'a [u64],
     start: usize,
+    heads: &'a mut [u16],
     options: Vec<Route>,
 }
 
 impl Trips<'_> {
+    // At equal coverage, a cheaper route requiring a subset of the
+    // charges wins for every possible choice of the other vehicles.
+    // Link the alternatives in place. Index zero is the unused vehicle.
+    fn keep(&mut self, mut route: Route, budget: &mut Budget<'_>) -> Option<()> {
+        let head = &mut self.heads[route.clients];
+        let mut i = *head;
+        while i != 0 {
+            budget.spend(1)?;
+            let previous = &mut self.options[i as usize];
+            if previous.price <= route.price && previous.flags & !route.flags == 0 {
+                return Some(());
+            }
+            if route.price <= previous.price && route.flags & !previous.flags == 0 {
+                route.previous = previous.previous;
+                *previous = route;
+                return Some(());
+            }
+            i = previous.previous;
+        }
+        if self.options.len() >= 16_384 {
+            return None;
+        }
+        route.previous = *head;
+        *head = self.options.len() as u16;
+        self.options.push(route);
+        Some(())
+    }
+
     // Start at the depot immediately before the first customer.
     // Once back among depots, close the cycle without a second trip.
     fn extend(
@@ -117,7 +147,7 @@ impl Trips<'_> {
 
             let mut next = route;
             next.clients = clients;
-            next.columns[next.len] = j as u16;
+            next.columns[next.len as usize] = j as u16;
             next.len += 1;
             next.price += self.cost[j];
             next.flags |= edge.direct;
@@ -133,10 +163,7 @@ impl Trips<'_> {
                     next.flags |= more;
                     pending = (pending & (pending - 1)) | more;
                 }
-                if self.options.len() >= 16_384 {
-                    return None;
-                }
-                self.options.push(next);
+                self.keep(next, budget)?;
             } else {
                 self.extend(to, seen | 1 << to, pairs | edge.pair, next, budget)?;
             }
@@ -254,13 +281,18 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     };
     let nvehicles = g.allowed.len() / g.size;
     let mut routes = Vec::with_capacity(nvehicles);
-    for k in 0..nvehicles {
+    let mut heads = vec![0; g.size];
+    for (k, allowed) in g.allowed.chunks_exact(g.size).enumerate() {
+        heads.fill(0);
+        let mut options = Vec::with_capacity(allowed.iter().filter(|&&a| a).count());
+        options.push(Route::default());
         let mut trips = Trips {
             model: &g,
             p,
             cost: &cost,
             start: 0,
-            options: vec![Route::default()],
+            heads: &mut heads,
+            options,
         };
         for (i, node) in g.nodes.iter().enumerate() {
             if node.vehicle == k && node.customer == 0 {
@@ -268,15 +300,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 trips.extend(i, 1 << i, 0, Route::default(), &mut budget)?;
             }
         }
-        // The relaxation distinguishes only customers and activation
-        // sets. Keep one cheapest realization for each pair.
-        trips
-            .options
-            .sort_unstable_by_key(|r| (r.clients, r.flags, r.price));
-        trips.options.dedup_by_key(|r| (r.clients, r.flags));
         routes.push(trips.options);
     }
-    let charges: Vec<_> = g.flags.iter().map(|&j| cost[j]).collect();
+    let mut charges = [0; 64];
+    for (charge, &j) in charges.iter_mut().zip(&g.flags) {
+        *charge = cost[j];
+    }
     let mut plan = Partition {
         routes,
         size: g.size,
@@ -294,7 +323,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let mut x = vec![0.; n];
     for (k, options) in plan.routes.iter().enumerate() {
         let route = &options[plan.solution[k]];
-        for &j in &route.columns[..route.len] {
+        for &j in &route.columns[..route.len as usize] {
             x[j as usize] = 1.;
         }
         for i in bits(route.flags) {

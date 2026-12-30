@@ -107,3 +107,54 @@ fn a_missing_cut_or_return_limit_abandons_the_proof() {
     assert!(solve(&p, &IDS, || true).is_none());
     assert!(solve(&p, &IDS[1..], || false).is_none());
 }
+
+#[test]
+fn rejecting_an_order_preserves_cost_for_every_outside_fee_set() {
+    let p = instance(1, NONE, false);
+    let g = Fleet::read(&p, &|| false).unwrap();
+    let mut budget = Budget {
+        remaining: 100_000,
+        stop: &|| false,
+    };
+    let mut heads = vec![0; g.size];
+    let mut trips = Trips {
+        model: &g,
+        p: &p,
+        cost: &[],
+        start: 0,
+        heads: &mut heads,
+        options: vec![Route::default()],
+    };
+
+    let cost = |r: &Route, paid: u64| {
+        r.price
+            + bits(r.flags & !paid)
+                .map(|k| [2, 7, 17, 1, 29, 5][k])
+                .sum::<u64>()
+    };
+    let mut best = [[INF; 64]; 4];
+    for i in 1..=240 {
+        let r = Route {
+            clients: 1 + i % 3,
+            flags: (i * 37 % 64) as u64,
+            price: (i * 17 % 43) as u64,
+            ..Route::default()
+        };
+        for (paid, old) in best[r.clients].iter_mut().enumerate() {
+            *old = (*old).min(cost(&r, paid as u64));
+        }
+        trips.keep(r, &mut budget).unwrap();
+    }
+    assert!(trips.options.len() < 120);
+    for (clients, row) in best.iter().enumerate().skip(1) {
+        for (paid, &value) in row.iter().enumerate() {
+            let found = trips
+                .options
+                .iter()
+                .filter(|r| r.clients == clients)
+                .map(|r| cost(r, paid as u64))
+                .min();
+            assert_eq!(found, Some(value));
+        }
+    }
+}
