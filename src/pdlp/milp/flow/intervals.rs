@@ -19,25 +19,36 @@ struct Offer {
     from: u32,
 }
 
-fn insert(hull: &mut Vec<Offer>, demand: u32, cost: u64) {
+// The envelope contains the empty suffix and at most one line per
+// later period. Overlay its lifetime with reconstruction in one buffer.
+// Fields at a given index need not refer to the same period.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    offer: Offer,
+    order: Order,
+}
+
+fn insert(hull: &mut [Slot], mut n: usize, demand: u32, cost: u64) -> usize {
     let mut from = 0;
-    while let Some(last) = hull.last() {
+    while n != 0 {
+        let last = hull[n - 1].offer;
         if cost > last.cost {
             if demand == last.demand {
-                return;
+                return n;
             }
             let cross = (cost - last.cost).div_ceil(u64::from(demand - last.demand));
             if cross > u64::from(last.from) {
                 let Ok(start) = u32::try_from(cross) else {
-                    return;
+                    return n;
                 };
                 from = start;
                 break;
             }
         }
-        hull.pop();
+        n -= 1;
     }
-    hull.push(Offer { cost, demand, from });
+    hull[n].offer = Offer { cost, demand, from };
+    n + 1
 }
 
 #[derive(Clone, Copy, Default)]
@@ -47,14 +58,9 @@ struct Order {
     carry: u16,
 }
 
-fn price(
-    stages: &[Stage],
-    orders: &mut [Order],
-    hull: &mut Vec<Offer>,
-    stop: &impl Fn() -> bool,
-) -> Option<u32> {
-    hull.clear();
-    hull.push(Offer::default());
+fn price(stages: &[Stage], slots: &mut [Slot], stop: &impl Fn() -> bool) -> Option<u32> {
+    slots[0].offer = Offer::default();
+    let mut len = 1;
 
     // Need is the least possible closing stock. For a required amount
     // d + need, production at capacity still needs opening stock L.
@@ -95,7 +101,7 @@ fn price(
         remaining += demand;
         adjustment += u64::from(holding) * u64::from(demand);
         let p = unit + holding;
-        let best = hull[hull.partition_point(|v| v.from <= p) - 1];
+        let best = slots[slots[..len].partition_point(|v| v.offer.from <= p) - 1].offer;
         let q = remaining - best.demand;
         let fee = if fixed == 0 { setup } else { 0 };
         let cost = best.cost + u64::from(p) * u64::from(q) + u64::from(fee);
@@ -105,12 +111,14 @@ fn price(
             suffix = cost;
             q
         };
-        orders[i] = Order {
+        slots[i].order = Order {
             extra,
             fixed: fixed as u16,
             carry: need as u16,
         };
-        insert(hull, remaining, suffix);
+        if i > 0 {
+            len = insert(slots, len, remaining, suffix);
+        }
         need = lower;
     }
     u32::try_from(paid + suffix.checked_sub(adjustment)?).ok()
@@ -118,10 +126,11 @@ fn price(
 
 // The relaxation chooses an additional order only when the extra
 // stock runs out. Restore the actual stock and reject every overload.
-fn lift(stages: &[Stage], orders: &mut [Order]) -> Option<()> {
+fn lift(stages: &[Stage], slots: &mut [Slot]) -> Option<()> {
     let mut stock = 0;
     let mut minimum = 0;
-    for (stage, order) in stages.iter().zip(orders) {
+    for (stage, slot) in stages.iter().zip(slots) {
+        let order = &mut slot.order;
         let [d, cap, _, _, _, limit] = stage.data;
         let quantity = u32::from(order.fixed) + if stock == minimum { order.extra } else { 0 };
         stock = (stock + quantity).checked_sub(d)?;
@@ -141,20 +150,26 @@ pub(super) fn solve(
     stop: &impl Fn() -> bool,
 ) -> Option<(Vec<f64>, u32)> {
     let n = flow.stages.len();
-    let mut orders = vec![Order::default(); n];
-    let mut hull = Vec::with_capacity(n + 1);
+    // Bound the local buffer at 1.5 KiB, independent of the stock limit.
+    let mut heap;
+    let slots = if n <= 64 {
+        &mut [Slot::default(); 64][..n]
+    } else {
+        heap = vec![Slot::default(); n];
+        heap.as_mut_slice()
+    };
     let mut cost = 0u32;
 
     for pair in flow.starts.windows(2) {
         let stages = &flow.stages[pair[0]..pair[1]];
-        let path = &mut orders[pair[0]..pair[1]];
-        cost = cost.checked_add(price(stages, path, &mut hull, stop)?)?;
+        let path = &mut slots[pair[0]..pair[1]];
+        cost = cost.checked_add(price(stages, path, stop)?)?;
         lift(stages, path)?;
     }
-    drop(hull);
 
     let mut x = vec![0.; columns];
-    for (stage, order) in flow.stages.iter().zip(orders) {
+    for (stage, slot) in flow.stages.iter().zip(slots) {
+        let order = slot.order;
         x[stage.produce] = f64::from(order.fixed);
         x[stage.switch] = f64::from(order.fixed != 0);
         if let Some(j) = stage.stock {
@@ -203,7 +218,6 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             (seed >> 32) as u32 % end
         };
-        let mut hull = Vec::new();
         let mut counts = [0usize; 3];
 
         for t in 0..4096 {
@@ -218,8 +232,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let expected = enumerate(&stages);
-            let mut orders = vec![Order::default(); stages.len()];
-            let Some(bound) = price(&stages, &mut orders, &mut hull, &|| false) else {
+            let mut orders = vec![Slot::default(); stages.len()];
+            let Some(bound) = price(&stages, &mut orders, &|| false) else {
                 assert_eq!(expected, INF);
                 counts[0] += 1;
                 continue;
@@ -231,7 +245,8 @@ mod tests {
             }
             let mut value = 0;
             let mut prior = 0;
-            for (stage, o) in stages.iter().zip(orders) {
+            for (stage, slot) in stages.iter().zip(orders) {
+                let o = slot.order;
                 let [d, cap, setup, unit, hold, limit] = stage.data;
                 let q = u32::from(o.fixed);
                 let stock = u32::from(o.carry);
@@ -251,11 +266,10 @@ mod tests {
     #[test]
     fn force_early_production_and_charge_each_setup_only_once() {
         let p = [stage([1, 8, 90, 4, 2, 7]), stage([7, 2, 50, 5, 0, 0])];
-        let mut orders = [Order::default(); 2];
-        let mut hull = Vec::new();
-        assert_eq!(price(&p, &mut orders, &mut hull, &|| false), Some(136));
+        let mut orders = [Slot::default(); 2];
+        assert_eq!(price(&p, &mut orders, &|| false), Some(136));
         lift(&p, &mut orders).unwrap();
-        assert_eq!(orders[0].fixed, 8);
-        assert!(price(&p, &mut orders, &mut hull, &|| true).is_none());
+        assert_eq!(orders[0].order.fixed, 8);
+        assert!(price(&p, &mut orders, &|| true).is_none());
     }
 }
