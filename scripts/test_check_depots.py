@@ -21,9 +21,13 @@ class DepotChecks(KnownOptimum):
             optimum(case._replace(capacity=[0] * len(case.costs)))
 
     def test_generated_inputs_match_an_independent_mps_solver(self):
-        for suite in ("dense", "sparse"):
+        for suite in ("dense", "sparse", "dense-reserves", "sparse-reserves"):
             for i, order in enumerate(("original", "reverse", "703581")):
                 case = generate(35108 + i, suite)
+                if case.reserves:
+                    base = generate(35108 + i, suite.removesuffix("-reserves"))
+                    self.assertEqual(case._replace(reserves=False), base)
+                    self.assertIn("reserve0_0", mps(case, order))
                 self.assert_highs_optimum(mps(case, order), optimum(case), places=8)
 
 

@@ -42,6 +42,7 @@ GENERATED = (
     "lanes",
     "scaled-transport",
     "large-transport",
+    "reserves",
 )
 FIELDS = (
     "round",
@@ -113,6 +114,10 @@ def generated(seed, count, panel="generated"):
             "scaled-transport": check_transport.SUITES + check_transport.EXTENDED,
         }[panel]
         families = [(check_transport, suite) for suite in suites]
+    elif panel == "reserves":
+        families = [
+            (check_depots, suite) for suite in ("dense-reserves", "sparse-reserves")
+        ]
     elif panel == "large-transport":
         import check_transport_scale
 

@@ -19,6 +19,7 @@ class Distribution(NamedTuple):
     opening: list[int]
     handling: list[list[int]]
     costs: list[dict[tuple[int, int], int]]
+    reserves: bool = False
 
 
 def generate(seed, suite):
@@ -26,7 +27,7 @@ def generate(seed, suite):
     n = rng.randint(3, 7)
     depots = rng.randint(1, 3)
     fleet = rng.randint(2, 3)
-    sparse = suite == "sparse"
+    sparse = suite in ("sparse", "sparse-reserves")
     loads = [rng.randint(1, 3) if sparse else 1 for _ in range(n)]
     opening = [rng.randint(5, 65) for _ in range(depots)]
     handling = [[rng.randint(0, 15) for _ in loads] for _ in opening]
@@ -51,7 +52,9 @@ def generate(seed, suite):
                 elif u < n or v < n:
                     edges[u, v] = rng.randint(1, 85)
         costs.append(edges)
-    return Distribution(loads, capacity, opening, handling, costs)
+    return Distribution(
+        loads, capacity, opening, handling, costs, suite.endswith("-reserves")
+    )
 
 
 def optimum(case):
@@ -111,6 +114,11 @@ def mps(case, order=None):
         for i in range(n + len(case.opening)):
             rows[f"flow{k}_{i}"] = ("E", 0)
         for d in range(len(case.opening)):
+            # Reserving a van for an extra job consumes a service slot at
+            # this site. It is optional and saves no money. Every original
+            # plan extends with zero reserves, so the optimum is unchanged.
+            if case.reserves:
+                cols[f"reserve{k}_{d}"] = {f"serve{k}_{d}_{i}": 1 for i in range(n)}
             for i in range(n):
                 trigger = f"serve{k}_{d}_{i}"
                 rows[trigger] = ("L", 1)
@@ -138,7 +146,9 @@ def mps(case, order=None):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ["dense", "sparse"], 386195)
+    opts = panel_options(
+        __doc__, ["dense", "sparse", "dense-reserves", "sparse-reserves"], 386195
+    )
     run_panel(
         opts,
         seeded_panel(generate, optimum),
