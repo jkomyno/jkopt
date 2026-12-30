@@ -237,6 +237,7 @@ pub(super) fn prove(
         // subtree also has a stronger bound. As soon as one blocks
         // an increase, skip pricing siblings until its rollback.
         let mut other = pending.last().map_or(target, |s| s.lower.min(target));
+
         if first && other > *lower {
             let alternative = choice.branch(&splits, !high);
             other = other.min(current.alternative(model, &pool.rows, &alternative, target));
@@ -244,6 +245,7 @@ pub(super) fn prove(
 
         pool.rows.push(row);
         let outcome = pool.closed(model, &mut current, target, first, budget);
+
         if other > *lower {
             // Even a partially optimized basis can supply a checked
             // dual bound. A closed subtree has no cheaper schedule.
@@ -253,10 +255,12 @@ pub(super) fn prove(
                 current.certify(model, &pool.rows)
             };
             *lower = (*lower).max(other.min(certified));
+
             if *lower >= target {
                 return Some(());
             }
         }
+
         closed = outcome?;
         let gap = target as f64 - z;
         let gain = if closed {

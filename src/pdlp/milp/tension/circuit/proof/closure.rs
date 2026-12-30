@@ -362,6 +362,7 @@ mod tests {
                 })
                 .collect(),
         };
+
         let mut rows = Vec::new();
         Paths::new(&model).seed(&model, &mut rows);
 
@@ -369,6 +370,7 @@ mod tests {
         // The last group runs back to the first event.
         let copies = MAX / LIMIT;
         assert_eq!(rows.len(), MAX * (copies - 1));
+
         for row in &rows {
             let [a, b] = row.entries() else {
                 panic!("expected pair")
@@ -378,6 +380,7 @@ mod tests {
             assert_eq!(a.coeff, -b.coeff);
             assert_eq!(row.rhs, 0);
         }
+
         let first = rows[..copies - 1]
             .iter()
             .map(|r| r.entries()[1].col)

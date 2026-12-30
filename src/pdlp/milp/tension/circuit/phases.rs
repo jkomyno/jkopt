@@ -76,9 +76,11 @@ struct Shift {
 fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<u16>) {
     let mut near = [0_u64; LIMIT];
     let mut neighbors = [0_u64; LIMIT];
+
     for e in links {
         neighbors[e.a] |= 1 << e.b;
         neighbors[e.b] |= 1 << e.a;
+
         if e.narrow {
             near[e.a] |= 1 << e.b;
             near[e.b] |= 1 << e.a;
@@ -144,10 +146,12 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<u16>) {
                 // integral, so their order within each part is free.
                 let last = terms.len();
                 terms.push(i as u16);
+
                 if a == 0 {
                     terms.swap(reverse, last);
                     reverse += 1;
                 }
+
                 touched |= 1_u64 << e.a | 1_u64 << e.b;
             }
         }
@@ -246,6 +250,7 @@ impl Search {
         // End a reversed window at residue d. Its first lookup uses
         // (end-1) mod p, and at least LIMIT elements precede end.
         let reverse_end = std::array::from_fn(|d| (LIMIT + (d + p + 1 - LIMIT % p) % p) as u8);
+
         Self {
             period,
             reverse_end,
@@ -289,7 +294,9 @@ impl Search {
                 }
             }
         }
+
         let best = *score[..p].iter().min().unwrap();
+
         // Zero shift wins ties when no random choice is requested.
         if temp == 0 && score[0] == best {
             return false;
@@ -307,6 +314,7 @@ impl Search {
         } else {
             draw(options.count_ones() as usize)
         };
+
         let dx = bits(options).nth(rank).expect("minimum is eligible") as i32;
 
         if dx != 0 {
@@ -318,6 +326,7 @@ impl Search {
                 }
             }
         }
+
         dx != 0
     }
 
@@ -335,6 +344,7 @@ impl Search {
                 changed |= cut.events;
             }
         }
+
         changed
     }
 
@@ -389,6 +399,7 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
                 previous = search.settle(&mut x, &moves, previous);
             } else {
                 let temp = heat * (10 - r as i32).pow(2) / 100;
+
                 for cut in &moves {
                     search.move_set(&mut x, cut, r, temp, &mut draw);
                 }
@@ -443,6 +454,7 @@ mod tests {
             }
 
             let engine = Search::new(p as i32, vec![link], vec![0]);
+
             for (d, &end) in engine.reverse_end[..p].iter().enumerate() {
                 let end = end as usize;
                 assert_eq!((end - 1) % p, d);
@@ -490,6 +502,7 @@ mod tests {
                 {
                     let table = &search.tables[link.table[i] as usize];
                     assert_eq!(*table, profile(link, p, rate));
+
                     if rate == BLOCKED {
                         assert_eq!(table[..p], link.cost[..p]);
                     }
@@ -504,6 +517,7 @@ mod tests {
 
         for p in 2..=LIMIT {
             let score = std::array::from_fn(|i| if i < p { draw(7) as i32 } else { 0 });
+
             for limit in -1..=7 {
                 let expected = (0..p).filter(|&j| score[j] <= limit);
                 assert!(bits(choices(&score, p, limit)).eq(expected));
@@ -514,6 +528,7 @@ mod tests {
     #[test]
     fn skipping_unchanged_cuts_preserves_every_shuffled_sweep() {
         let mut draw = random_index(973453);
+
         for p in 2..=LIMIT {
             let links = (0..LIMIT)
                 .map(|a| Link {
@@ -525,8 +540,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let (mut moves, terms) = shifts(&links, LIMIT);
+
             for cut in &moves {
                 let mut seen = 0_u64;
+
                 for (offset, &i) in terms[cut.start..cut.end].iter().enumerate() {
                     let i = i as usize;
                     let edge = &links[i];
@@ -536,12 +553,14 @@ mod tests {
                     assert_eq!(seen >> i & 1, 0);
                     seen |= 1 << i;
                 }
+
                 let crossing = links
                     .iter()
                     .filter(|e| (cut.events >> e.a ^ cut.events >> e.b) & 1 != 0)
                     .count();
                 assert_eq!(seen.count_ones() as usize, crossing);
             }
+
             let search = Search::new(p as i32, links, terms);
             let mut expected = std::array::from_fn(|_| draw(p) as i32);
             let mut actual = expected;
@@ -553,6 +572,7 @@ mod tests {
                 }
                 let changed = search.settle(&mut actual, &moves, previous);
                 let mut all = 0;
+
                 for cut in &moves {
                     if search.move_set(&mut expected, cut, LEVELS.len() - 1, 0, &mut |_| {
                         panic!("deterministic sweep used randomness")

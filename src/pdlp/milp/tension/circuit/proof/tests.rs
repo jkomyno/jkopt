@@ -121,12 +121,14 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
         removed += model.edges.len() - small.edges.len();
         projected += projection.rows.len() - 2 * small.edges.len();
         assert_eq!(splits.len(), model.edges.len() + 1 - model.n);
+
         for c in &splits {
             let mut r = c.row;
             assert_eq!(r.stride, r.stride(small));
             r.rhs += model.period - c.lag;
             assert_eq!(r.stride, r.stride(small));
         }
+
         enumerate(&model, |x, cost| {
             let mut y = [0.; MAX];
 
@@ -261,19 +263,24 @@ fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
 #[test]
 fn interrupted_bounds_account_for_every_pending_sibling() {
     let mut advances = 0;
+
     for seed in 1..=384 {
         let model = free_chords(seed);
         let mut optimum = i64::MAX;
         enumerate(&model, |_, cost| optimum = optimum.min(cost));
+
         for stop_at_node in [true, false] {
             let mut last = 0;
+
             for k in 1..=10 {
                 let mut budget = full();
+
                 if stop_at_node {
                     budget.nodes = k;
                 } else {
                     budget.steps = k;
                 }
+
                 let mut lower = 0;
                 // Withhold the witness to force an incomplete proof.
                 // Even at the last pivot it cannot justify best+1.
@@ -330,6 +337,7 @@ fn the_unvisited_winding_participates_in_the_lower_bound() {
             },
         ],
     };
+
     let mut optimum = i64::MAX;
     enumerate(&model, |_, cost| optimum = optimum.min(cost));
     // x0+x1-x2 = 4 mod 10. Paying for the shorter move costs

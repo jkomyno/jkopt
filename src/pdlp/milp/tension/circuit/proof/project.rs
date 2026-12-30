@@ -150,10 +150,12 @@ fn closest(model: &Model, rows: Vec<Row>, basis: &Basis) -> Vec<Row> {
 
     for (i, &price) in basis.price[..n].iter().enumerate() {
         let j = basis.tight(i);
+
         if j >= first && price > 1e-6 {
             active.push(rows[j]);
         }
     }
+
     // After saving the active cuts, compact the remaining candidates
     // in the original allocation. The initial box rows are redundant.
     let mut selected: Vec<_> = rows
@@ -162,6 +164,7 @@ fn closest(model: &Model, rows: Vec<Row>, basis: &Basis) -> Vec<Row> {
         .filter_map(|r| combine(model, &r, &r, 1, 0))
         .collect();
     unique(&mut selected);
+
     let limit = 4 * n;
 
     if selected.len() > limit {

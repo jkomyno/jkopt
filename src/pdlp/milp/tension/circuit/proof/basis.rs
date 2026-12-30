@@ -170,6 +170,7 @@ impl Basis {
         };
 
         let round = |v: f64| (v * SCALE as f64).round() as i64;
+
         if let Some((r, y)) = additional {
             add(r, i128::from(round(y).max(0)));
         }
@@ -225,6 +226,7 @@ impl Basis {
             |i| self.price[i] - y * a[i],
             Some((r, y)),
         );
+
         Self::integral(bound).min(target)
     }
 
@@ -478,6 +480,7 @@ mod tests {
             let mut basis = basis_with_size(n);
             let before = basis.inverse.clone();
             basis.save();
+
             for k in 0..n {
                 let mut row = Row::new(1);
                 row.push(k, 2).unwrap();
