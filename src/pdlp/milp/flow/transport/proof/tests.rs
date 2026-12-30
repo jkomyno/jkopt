@@ -367,3 +367,46 @@ fn an_incomplete_margin_list_never_reaches_matching() {
     ));
     assert!(out.is_empty());
 }
+
+#[test]
+fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
+    // Two sites at either end of a complete bipartite graph. Include
+    // missing shipments, conflicting sites and ties across the cutoff.
+    let mut draw = random_index(735619);
+    let links = [12, 12, 3, 3];
+    for run in 0..512 {
+        let mut start = [0; N + 1];
+        let mut patterns = Vec::new();
+        for (i, &set) in links.iter().enumerate() {
+            for _ in 0..4 {
+                let mut quantity = [0; N];
+                for j in members(set) {
+                    quantity[j] = if draw(2) == 0 { 0 } else { 1 + draw(2) as u8 };
+                }
+                patterns.push(Pattern {
+                    loss: draw(12) as i64,
+                    quantity,
+                });
+            }
+            patterns[start[i]..].sort_unstable_by_key(|p| p.loss);
+            start[i + 1] = patterns.len();
+        }
+        let slack = if run % 2 == 0 { 44 } else { draw(20) as i64 };
+        let expected = (0..256)
+            .filter_map(|index: usize| {
+                let at = |i: usize| patterns[4 * i + ((index >> (2 * i)) & 3)];
+                if (0..2).any(|i| (2..4).any(|j| at(i).quantity[j] != at(j).quantity[i])) {
+                    return None;
+                }
+                let loss = (0..4).map(|i| at(i).loss).sum::<i64>();
+                (loss <= slack).then_some(loss)
+            })
+            .min();
+        let mut budget = Budget {
+            remaining: 100_000,
+            stop: &|| false,
+        };
+        let got = search::join(&links, &patterns, &start, slack, &mut budget).unwrap();
+        assert_eq!(got.map(|(price, _)| price), expected);
+    }
+}

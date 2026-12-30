@@ -62,7 +62,13 @@ impl Search<'_> {
                 break;
             }
             let mut filtered = *domains;
-            for j in members(remaining & self.neighbors[i]) {
+            // Positive shipments have fewer compatible choices on
+            // most lanes. Detect their contradictions first.
+            let links = remaining & self.neighbors[i];
+            let used = members(links).fold(0u64, |set, j| {
+                set | (u64::from(choice.quantity[j] != 0) << j)
+            });
+            for j in members(used).chain(members(links ^ used)) {
                 let d = domains[j];
                 let prior = self.minimum(d);
                 let limit = self.best - floor + prior;
