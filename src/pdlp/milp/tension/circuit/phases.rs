@@ -7,13 +7,16 @@ use crate::pdlp::milp::random_index;
 
 // At most 512 closing arcs and 63 tree edges contribute at once.
 const BLOCKED: i32 = 3_000_000;
-const LEVELS: [i32; 9] = [2400, 3700, 5500, 8500, 13000, 23000, 44000, 90000, BLOCKED];
+const NARROW_RATE: i32 = 50_000;
+// One entry per annealing sweep, followed by the exact tariffs.
+const LEVELS: [i32; 7] = [2400, 3700, 5500, 13000, 23000, 44000, BLOCKED];
 
 struct Link {
     a: usize,
     b: usize,
     cost: Phases,
     narrow: bool,
+    table: [u16; LEVELS.len()],
 }
 
 fn links(graph: &Graph) -> Option<Vec<Link>> {
@@ -33,6 +36,7 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
                 a,
                 b,
                 cost: [0; LIMIT],
+                table: [0; LEVELS.len()],
                 narrow: false,
             });
         }
@@ -137,7 +141,7 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
 fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
     let mut c = [0; LIMIT * 2];
     let rate = if link.narrow {
-        level.max(50_000)
+        level.max(NARROW_RATE)
     } else {
         level
     };
@@ -161,12 +165,46 @@ fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
 
 struct Search {
     period: i32,
+    reverse_end: [u8; LIMIT],
     links: Vec<Link>,
     terms: Vec<(u16, bool)>,
     tables: Vec<[i32; LIMIT * 2]>,
 }
 
 impl Search {
+    fn new(period: i32, mut links: Vec<Link>, terms: Vec<(u16, bool)>) -> Self {
+        let p = period as usize;
+        let size = links
+            .iter()
+            .map(|e| if e.narrow { 2 } else { LEVELS.len() })
+            .sum();
+        let mut tables = Vec::with_capacity(size);
+
+        for (level, rate) in LEVELS.into_iter().enumerate() {
+            for link in &mut links {
+                // Several sweeps can use the same slope on narrow links.
+                // All links together need at most (512+63)*7 entries.
+                if link.narrow && level > 0 && rate <= NARROW_RATE {
+                    link.table[level] = link.table[0];
+                } else {
+                    link.table[level] = tables.len() as u16;
+                    tables.push(profile(link, p, rate));
+                }
+            }
+        }
+
+        // End a reversed window at residue d. Its first lookup uses
+        // (end-1) mod p, and at least LIMIT elements precede end.
+        let reverse_end = std::array::from_fn(|d| (LIMIT + (d + p + 1 - LIMIT % p) % p) as u8);
+        Self {
+            period,
+            reverse_end,
+            links,
+            terms,
+            tables,
+        }
+    }
+
     fn move_set(
         &self,
         time: &mut Phases,
@@ -176,17 +214,16 @@ impl Search {
         draw: &mut impl FnMut(usize) -> usize,
     ) {
         let mut score = [0; LIMIT];
-        let base = level * self.links.len();
         let p = self.period as usize;
 
         for &(i, reverse) in &self.terms[cut.start..cut.end] {
             let link = &self.links[i as usize];
             let diff = (time[link.b] - time[link.a] + self.period) as usize;
             let d = if diff >= p { diff - p } else { diff };
-            let table = &self.tables[base + i as usize];
+            let table = &self.tables[link.table[level] as usize];
 
             if reverse {
-                let end = LIMIT + (d + p + 1 - LIMIT % p) % p;
+                let end = self.reverse_end[d] as usize;
 
                 for (v, &c) in score.iter_mut().zip(table[end - LIMIT..end].iter().rev()) {
                     *v += c;
@@ -199,6 +236,10 @@ impl Search {
         }
 
         let best = *score[..p].iter().min().unwrap();
+        // Zero shift wins ties when no random choice is requested.
+        if temp == 0 && score[0] == best {
+            return;
+        }
         let limit = if temp > 0 {
             let sample = (draw(1 << 24) + 1) as f64 / (1 << 24) as f64;
             best.saturating_add((-sample.ln() * f64::from(temp)) as i32)
@@ -246,17 +287,7 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
     let links = links(graph)?;
     let (mut moves, terms) = shifts(&links, graph.n);
     let p = graph.period as usize;
-    let tables = LEVELS
-        .into_iter()
-        .flat_map(|level| links.iter().map(move |link| profile(link, p, level)))
-        .collect();
-
-    let search = Search {
-        period: graph.period,
-        links,
-        terms,
-        tables,
-    };
+    let search = Search::new(graph.period, links, terms);
 
     let mut draw = random_index(714729);
     let mut best = None;
@@ -281,7 +312,7 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
                 moves.swap(k, draw(k + 1));
             }
 
-            let level = (r * (LEVELS.len() - 1) / 6).min(LEVELS.len() - 1);
+            let level = r.min(LEVELS.len() - 1);
             let temp = if r >= 7 {
                 0
             } else {
@@ -325,6 +356,7 @@ mod tests {
                 b: 1,
                 cost,
                 narrow: false,
+                table: [0; LEVELS.len()],
             };
             let profile = profile(&link, p, LEVELS[0]);
 
@@ -339,12 +371,12 @@ mod tests {
                 assert_eq!(v, best);
             }
 
-            let mut engine = Search {
-                period: p as i32,
-                links: vec![link],
-                terms: vec![(0, false)],
-                tables: vec![profile],
-            };
+            let mut engine = Search::new(p as i32, vec![link], vec![(0, false)]);
+            for d in 0..p {
+                let end = engine.reverse_end[d] as usize;
+                assert_eq!((end - 1) % p, d);
+                assert!((LIMIT..2 * LIMIT).contains(&end));
+            }
 
             for i in [0, 1] {
                 let mut x = std::array::from_fn(|_| draw(p) as i32);
@@ -357,6 +389,39 @@ mod tests {
                 engine.move_set(&mut x, &cut, 0, 0, &mut draw);
                 let delta = (x[1] - x[0]).rem_euclid(p as i32) as usize;
                 assert_eq!(profile[delta], *cost[..p].iter().min().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn shared_profiles_match_direct_prices_at_every_sweep() {
+        for p in 2..=LIMIT {
+            let links = [true, false]
+                .into_iter()
+                .map(|narrow| Link {
+                    a: 0,
+                    b: 1,
+                    narrow,
+                    table: [0; LEVELS.len()],
+                    cost: std::array::from_fn(
+                        |j| if j < p / 2 { j as i32 * 27000 } else { BLOCKED },
+                    ),
+                })
+                .collect();
+            let search = Search::new(p as i32, links, Vec::new());
+            assert_eq!(search.tables.len(), LEVELS.len() + 2);
+
+            for link in &search.links {
+                for (i, &rate) in [2400, 3700, 5500, 13000, 23000, 44000, BLOCKED]
+                    .iter()
+                    .enumerate()
+                {
+                    let table = &search.tables[link.table[i] as usize];
+                    assert_eq!(*table, profile(link, p, rate));
+                    if rate == BLOCKED {
+                        assert_eq!(table[..p], link.cost[..p]);
+                    }
+                }
             }
         }
     }
