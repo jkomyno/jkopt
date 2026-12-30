@@ -11,6 +11,7 @@ mod frontier;
 mod ordered;
 mod polarity;
 
+pub(super) use frontier::binary_selection;
 pub(super) use ordered::Ordered;
 
 // Decompose a nonzero normal magnitude as odd * 2^exponent. The

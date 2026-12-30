@@ -1444,6 +1444,16 @@ fn search(
         return Ok(result.presolved(point, start.elapsed()));
     }
 
+    if original_search
+        && indicators.is_none()
+        && hint.is_none()
+        && learning.is_none()
+        && let Some(point) = units::binary_selection(problem, integer_columns, expired)
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     let ordered = if original_search && indicators.is_none() {
         ordered_packing(problem, integer_columns)
     } else {

@@ -1,4 +1,4 @@
-//! Optimize a sparse binary selection with a global count. At a cut
+//! Optimize a sparse binary selection with an optional global count. At a cut
 //! in the variable order, remember only bits used by unfinished rows,
 //! together with the count so far. Cheaper prefixes with the same
 //! information admit every continuation of their more expensive peers.
@@ -49,6 +49,37 @@ fn distances(adj: &[u128], mut left: u128, start: usize, d: &mut [u8]) -> usize 
     }
 }
 
+// When a cut separates several branches, finish small ones first.
+// Only choices touching the prefix compete. As soon as they are all
+// connected, the rest of that component cannot break the tie.
+fn sizes(adj: &[u128], left: u128, mut fringe: u128) -> [u8; N] {
+    let mut size = [0; N];
+    let all = fringe;
+    while fringe != 0 {
+        let mut wave = fringe.isolate_lowest_one();
+        let mut seen = wave;
+        loop {
+            if all & !seen == 0 {
+                return size;
+            }
+            let mut next = 0;
+            for j in bits(wave) {
+                next |= adj[j];
+            }
+            wave = next & left & !seen;
+            if wave == 0 {
+                break;
+            }
+            seen |= wave;
+        }
+        for j in bits(fringe & seen) {
+            size[j] = seen.count_ones() as u8;
+        }
+        fringe &= !seen;
+    }
+    size
+}
+
 fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usize)> {
     let mut cost = 0;
     let mut left = u128::MAX >> (N - adj.len());
@@ -76,10 +107,12 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
                 retire[next.trailing_zeros() as usize] += 1;
             }
         }
+        let size = sizes(adj, left, fringe);
         let j = bits(fringe).min_by_key(|&j| {
             let add = i32::from(adj[j] & left != 0);
             (
                 add - i32::from(retire[j]),
+                size[j],
                 distance[j],
                 (adj[j] & active).count_zeros(),
                 (adj[j] & left).count_ones(),
@@ -190,12 +223,15 @@ fn quotas(
     order: &[usize],
     lower: usize,
     upper: usize,
+    reversed: u128,
     counts: &mut [Counts],
 ) -> Option<usize> {
     let n = counts.len();
     let mut prefix = [0usize; N + 1];
     let mut suffix = prefix;
-    let mut used = 0u128;
+    // A selected bit with reversed polarity contributes zero to
+    // this count. Give all such bits their full possible gain.
+    let mut used = reversed;
     let b = p.row_bounds();
     for row in local {
         let i = usize::from(row.id);
@@ -212,7 +248,10 @@ fn quotas(
         let mut last = 0;
         let mut max = 0;
         let mut support = 0u128;
-        let mut need = limit as usize;
+        if limit > (N * 65535) as f64 {
+            return None;
+        }
+        let mut need = limit.ceil() as usize;
         for (&j, &w) in cols.iter().zip(v) {
             let gain = (sign * w).max(0.) as usize;
             if gain == 0 {
@@ -263,6 +302,40 @@ fn quotas(
     Some(stride)
 }
 
+// The generic search needs no price row, prescribed grouping or
+// sign convention. Keep tiny models with the existing solvers. A
+// single full row can count literals in either polarity.
+pub(in crate::pdlp::milp) fn binary_selection(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<crate::Incumbent> {
+    let n = p.num_vars();
+    let m = p.num_rows();
+    let small = |v: &f64| v.fract() == 0. && v.abs() <= 65535.;
+    // Search has already made the integer list unique and checked
+    // each index. With n entries it covers every column.
+    if !(WIDTH + 1..=N).contains(&n)
+        || n != ids.len()
+        || !(1..=2048).contains(&m)
+        || p.quadratic().is_some()
+        || !p.cones().is_empty()
+        || stop()
+        || !p.var_bounds().lower().iter().all(|&v| v == 0.)
+        || !p.var_bounds().upper().iter().all(|&v| v == 1.)
+        || !p.objective().iter().all(small)
+        || (0..m).any(|i| {
+            let (cols, vs) = p.constraints().row(i);
+            cols.len() > WIDTH + 1 && (cols.len() != n || !vs.iter().all(|v| v.abs() == 1.))
+        })
+        || !p.constraints().values().iter().all(small)
+    {
+        return None;
+    }
+    let x = optimize(p, n, m, &stop)?;
+    crate::pdlp::milp::candidate(p, x, ids, 0.)
+}
+
 // The caller has already oriented the binary columns by cost and
 // placed the price equation or budget at the end. Dropping its limits
 // is a relaxation. Only a minimum satisfying them can close the gap.
@@ -270,7 +343,11 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
     if !(1..=N).contains(&n) || !(1..=2048).contains(&p.num_rows()) || stop() {
         return None;
     }
-    let price_row = p.num_rows() - 1;
+    optimize(p, n, p.num_rows() - 1, stop)
+}
+
+fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) -> Option<Vec<f64>> {
+    let mut polarity = None;
     let a = p.constraints();
     let bounds = p.row_bounds();
     let mut lower = 0;
@@ -279,15 +356,25 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
     let mut local = Vec::with_capacity(price_row);
     for i in 0..price_row {
         let (cols, vs) = a.row(i);
-        if cols.len() == n && vs[0].abs() == 1. && vs.iter().all(|&v| v == vs[0]) {
+        if cols.len() == n && vs.iter().all(|v| v.abs() == 1.) {
+            // Orient on the first column. Opposite sides, including
+            // split equalities, must describe the same literals.
             let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
             let (lo, hi) = if vs[0] > 0. { (lo, hi) } else { (-hi, -lo) };
-            if hi < 0. || lo > n as f64 {
-                return None;
+            let mask = vs
+                .iter()
+                .enumerate()
+                .fold(0u128, |m, (j, v)| m | (u128::from(*v != vs[0]) << j));
+            if *polarity.get_or_insert(mask) == mask {
+                let shift = f64::from(mask.count_ones());
+                let (lo, hi) = (lo.ceil() + shift, hi.floor() + shift);
+                if hi < 0. || lo > n as f64 {
+                    return None;
+                }
+                lower = lower.max(lo as usize);
+                upper = upper.min(hi as usize);
+                continue;
             }
-            lower = lower.max(lo as usize);
-            upper = upper.min(hi as usize);
-            continue;
         }
         if cols.is_empty() || cols.len() > WIDTH + 1 {
             return None;
@@ -320,7 +407,17 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
     let mut rows = local.as_slice();
 
     let mut counts = [Counts::default(); N];
-    let stride = quotas(p, &local, &order, lower, upper, &mut counts[..n])?;
+    let reversed = polarity.unwrap_or(0);
+    let stride = if lower == 0 && upper == n {
+        counts[..n].fill(Counts {
+            least: 0,
+            most: n + 1,
+            full: 0,
+        });
+        1
+    } else {
+        quotas(p, &local, &order, lower, upper, reversed, &mut counts[..n])?
+    };
     let size = stride << width;
     if size > 1 << 17 {
         return None;
@@ -341,8 +438,8 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
         }
     }
 
-    // A witness needs two words. Up to 128 positive unit prices
-    // of at most 65535 fit safely in an i32, including every prefix.
+    // A witness needs two words. The sum of 128 signed prices of
+    // magnitude at most 65535 fits in an i32, including every prefix.
     let mut current = Vec::with_capacity(size.min(64));
     current.push(Prefix::default());
     let mut next = Vec::<Prefix>::with_capacity(size.min(64));
@@ -355,6 +452,7 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
         }
         work = work.checked_sub(current.len())?;
         let j = step.column as usize;
+        let flip = reversed & (1u128 << j) != 0;
         let (here, rest) = rows.split_at(rows.partition_point(|row| usize::from(row.at) == k));
         rows = rest;
 
@@ -377,7 +475,7 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
                 if allow & (1 << usize::from(take)) == 0 {
                     continue;
                 }
-                let count = prefix.count as usize + usize::from(take);
+                let count = prefix.count as usize + usize::from(take ^ flip);
                 if count < least || count > most {
                     continue;
                 }
@@ -485,6 +583,89 @@ mod tests {
             Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn branch_sizes_follow_unprocessed_paths_beyond_the_fringe() {
+        let mut adj = [0u128; N];
+        // Deleting 0 leaves a path, an isolated bit and a second
+        // path with its interior outside the current fringe.
+        for (i, j) in [
+            (0, 1),
+            (0, 3),
+            (0, 4),
+            (0, 5),
+            (0, 127),
+            (1, 2),
+            (2, 3),
+            (5, 6),
+            (6, 7),
+            (7, 127),
+            (8, 9),
+        ] {
+            adj[i] |= 1 << j;
+            adj[j] |= 1 << i;
+        }
+        let left = !1u128;
+        let size = sizes(&adj, left, adj[0]);
+        assert_eq!(
+            [size[1], size[3], size[4], size[5], size[127]],
+            [3, 3, 1, 4, 4]
+        );
+        // A connected fringe has no size preference. Unrelated
+        // components and the removed vertex cannot affect the tie.
+        let size = sizes(&adj, left, (1 << 1) | (1 << 3));
+        assert_eq!(size[1], size[3]);
+    }
+
+    #[test]
+    fn signed_counts_and_mixed_prices_match_all_subsets() {
+        let n = WIDTH + 2;
+        let ids: Vec<_> = (0..n).rev().collect();
+        for seed in 0..18 {
+            // Change the meaning of selected independently of the
+            // objective signs. Represent the count by opposite rows.
+            let reverse = |j: usize| (j * 37 + seed * 19) % 11 < seed % 12;
+            let negatives = (0..n).filter(|&j| reverse(j)).count() as f64;
+            let mut rows = Vec::new();
+            let mut hi = Vec::new();
+            for j in 1..n {
+                let i = hi.len();
+                rows.push((i, j - 1, 2.));
+                rows.push((i, j, -3.));
+                hi.push(if j % 3 == 0 { 1.25 } else { 2. });
+            }
+            if seed % 3 != 0 {
+                for sign in [1., -1.] {
+                    let i = hi.len();
+                    rows.extend((0..n).map(|j| (i, j, if reverse(j) { -sign } else { sign })));
+                    let k = if sign > 0. && seed % 3 == 1 {
+                        n as f64
+                    } else {
+                        7.
+                    };
+                    hi.push(sign * (k - negatives) + 0.25);
+                }
+            }
+            let fees = (0..n).map(|j| ((19 * j + seed) % 13) as f64 - 6.).collect();
+            let p = Problem::maximize(
+                fees,
+                Csr::from_triplets(hi.len(), n, rows).unwrap(),
+                Bounds::at_most(hi).unwrap(),
+                Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            )
+            .unwrap();
+            let best = (0usize..1 << n)
+                .filter_map(|mask| {
+                    let x = (0..n).map(|j| ((mask >> j) & 1) as f64).collect();
+                    candidate(&p, x, &ids, 0.).map(|q| q.objective)
+                })
+                .max_by(f64::total_cmp)
+                .unwrap();
+            let point = binary_selection(&p, &ids, || false).unwrap();
+            assert_eq!(point.objective, best, "seed {seed}");
+            assert!(binary_selection(&p, &ids, || true).is_none());
+        }
     }
 
     #[test]
