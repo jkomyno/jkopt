@@ -493,6 +493,8 @@ fn separate_delivery_limits_do_not_hide_the_stock_balance() {
 // Two carriers each day. Each can stop at several customers but
 // cannot share its space across the two incompatible classes.
 fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<usize>, f64) {
+    // With equal volumes a stop row can resemble an individual dispatch.
+    let second = if seed >= 32 { 1. } else { 2. };
     let first = 2 * (6 * n + 2);
     let count = first + 4 * (n + 3);
     let mut cost = vec![0.; count];
@@ -564,7 +566,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
             for k in 0..2 {
                 let mut mode = vec![(base + 1 + k, -(cap as f64))];
                 for c in 0..n {
-                    let term = (x(v, k * n + c), (1 + k) as f64);
+                    let term = (x(v, k * n + c), [1., second][k]);
                     space.push(term);
                     mode.push(term);
                 }
@@ -577,7 +579,7 @@ fn vehicles(n: usize, seed: usize, fixed: bool, blocked: bool) -> (Problem, Vec<
                 add(
                     0,
                     false,
-                    vec![(gate, -(cap as f64)), (x(v, c), 1.), (x(v, n + c), 2.)],
+                    vec![(gate, -(cap as f64)), (x(v, c), 1.), (x(v, n + c), second)],
                 );
             }
             add(if fixed { cap } else { 0 }, false, space.clone());
@@ -639,11 +641,12 @@ fn shared_capacity_survives_removal_of_the_unpriced_switch() {
 
 #[test]
 fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
-    for seed in 0..24 {
+    for seed in 0..64 {
         let mut previous = None;
         for fixed in [false, true] {
             let (p, ids, empty) = vehicles(2, seed, fixed, false);
-            let plan = solve(&p, &ids, || false).unwrap();
+            let plan =
+                solve(&p, &ids, || false).unwrap_or_else(|| panic!("seed {seed} fixed {fixed}"));
             assert_eq!(plan.violation, 0.);
             let cost = p.sense().sign() * plan.objective;
             assert!(cost < empty);

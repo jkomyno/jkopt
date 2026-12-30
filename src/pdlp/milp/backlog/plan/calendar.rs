@@ -123,6 +123,19 @@ fn individual(p: &Problem, o: &Orders, cell: &[usize], offers: &mut Offers<'_>) 
         let Some((gate, mut flows)) = gated_columns(p, &o.integer, i) else {
             continue;
         };
+        if p.objective()[gate] == 0. {
+            // A single unpriced switch can control several paid stops.
+            // Even with unit loads these are not independent trips.
+            let mut visits = flows
+                .filter(|&j| cell[j] != NONE && o.link[j].gate != NONE)
+                .map(|j| o.link[j].gate);
+            if let Some(first) = visits.next()
+                && visits.any(|z| z != first)
+            {
+                return None;
+            }
+            continue;
+        }
         let Some(first) = flows.find(|&j| cell[j] != NONE && o.link[j].gate == gate) else {
             continue;
         };
