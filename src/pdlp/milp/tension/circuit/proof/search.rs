@@ -108,7 +108,7 @@ impl Pool {
         let mut scan = true;
 
         for _ in 0..4096 {
-            if basis.z >= target as f64 - 0.5 {
+            if basis.at_cutoff(target) {
                 return (basis.certify(model, &self.rows) >= target).then_some(true);
             }
 
@@ -125,7 +125,7 @@ impl Pool {
             };
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
-            basis.replace(a, delta, j, r.stride, k);
+            basis.replace(a, delta, j, r.stride, k, Some(target));
             self.rows[j].slot = k as u8;
         }
         None
@@ -287,6 +287,21 @@ mod tests {
             assert_ne!(basis.tight[1], index);
             let mut scan = false;
             assert_eq!(pool.violated(&model, &basis, &mut scan), Some(index));
+
+            // The very same pivot now proves the cutoff. Leave the
+            // primal point alone and certify from the new dual basis.
+            basis.save();
+            assert_eq!(pool.closed(&model, &mut basis, 2, &mut budget), Some(true));
+            assert_eq!(basis.certify(&model, &pool.rows), 2);
+            assert_eq!(basis.x[1], 0.);
+            basis.restore();
+            assert_eq!(basis.certify(&model, &pool.rows), 0);
+
+            // A floating estimate by itself cannot close a branch.
+            basis.save();
+            basis.z = 1.75;
+            assert_eq!(pool.closed(&model, &mut basis, 2, &mut budget), None);
+            basis.restore();
         }
     }
 }

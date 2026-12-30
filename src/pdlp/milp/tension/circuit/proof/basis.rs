@@ -258,7 +258,20 @@ impl Basis {
         best
     }
 
-    pub(super) fn replace(&mut self, mut a: Point, delta: f64, row: usize, stride: u8, k: usize) {
+    // A numerical cutoff only triggers the integer certificate.
+    pub(super) fn at_cutoff(&self, target: i64) -> bool {
+        self.z >= target as f64 - 0.5
+    }
+
+    pub(super) fn replace(
+        &mut self,
+        mut a: Point,
+        delta: f64,
+        row: usize,
+        stride: u8,
+        k: usize,
+        target: Option<i64>,
+    ) {
         let cost = self.price[k];
         let scale = 1. / a[k];
         let dx = delta * scale;
@@ -273,6 +286,13 @@ impl Basis {
 
         for (w, &v) in self.price.iter_mut().zip(&a[..self.pitch]) {
             *w += cost * v;
+        }
+
+        // A terminal dual step requires just the new prices and rows.
+        // The caller must certify and then restore or discard this basis
+        // before reading the primal point or pivoting again.
+        if target.is_some_and(|t| self.at_cutoff(t)) {
+            return;
         }
 
         // Separate the scan down the pivot column from the contiguous
@@ -331,7 +351,7 @@ impl Basis {
 
             let a = self.direction(&rows[j]);
             let k = self.leaving(&a[..n])?;
-            self.replace(a, most / rows[j].norm, j, rows[j].stride, k);
+            self.replace(a, most / rows[j].norm, j, rows[j].stride, k, None);
         }
         None
     }
@@ -409,7 +429,7 @@ mod tests {
         let pivot = |b: &mut Basis, k: usize| {
             let mut r = Row::new(1);
             r.push(k, 2).unwrap();
-            b.replace(b.direction(&r), 1., 2 * MAX + k, 2, k);
+            b.replace(b.direction(&r), 1., 2 * MAX + k, 2, k, None);
         };
 
         let state = |b: &Basis| (b.z, b.x, b.price, b.stride, b.tight, b.inverse.clone());
