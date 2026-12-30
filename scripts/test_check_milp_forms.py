@@ -24,7 +24,7 @@ from check_milp_forms import (
     score,
     selection,
 )
-from mps_forms import scaled, signature, vary
+from mps_forms import Coordinate, scaled, signature, vary
 
 MODEL = """NAME tiny
 ROWS
@@ -64,15 +64,15 @@ class FormsTest(unittest.TestCase):
         )
         expected = signature(self.model)
         for style in ("complement", "mixed-complement"):
-            model, flipped = form(self.model, self.changed, style, 0)
-            self.assertEqual(flipped, {"x"})
+            model, changes = form(self.model, self.changed, style, 0)
+            self.assertEqual(changes, {"x": Coordinate(-1, 1)})
             self.assertNotEqual(signature(model)[1], expected[1])
             self.assertEqual(
-                signature(model, project=expected[2], flipped=flipped), expected
+                signature(model, project=expected[2], changes=changes), expected
             )
             self.assertNotEqual(signature(model, project=expected[2]), expected)
             with self.assertRaises(ValueError):
-                signature(model, project=expected[2], flipped={"y"})
+                signature(model, project=expected[2], changes={"y": Coordinate(-1, 1)})
 
     def test_inexact_shift_keeps_whole_column_in_its_original_orientation(self):
         # The decimal side 0.1 and its binary64 representation shift by
@@ -82,17 +82,17 @@ class FormsTest(unittest.TestCase):
             MODEL.replace("BND x 4", "BND x 1").replace("cap 5", "cap 0.1"),
         ):
             self.model.write_text(text)
-            _, flipped = form(self.model, self.changed, "complement", 0)
-            self.assertEqual(flipped, set())
+            _, changes = form(self.model, self.changed, "complement", 0)
+            self.assertEqual(changes, {})
             self.assertEqual(signature(self.model), signature(self.changed))
 
     def test_check_both_coordinates_of_complemented_solutions(self):
         self.model.write_text(MODEL.replace("BND x 4", "BND x 1"))
-        model, flipped = form(self.model, self.changed, "complement", 0)
-        self.assertEqual(flipped, {"x"})
+        model, changes = form(self.model, self.changed, "complement", 0)
+        self.assertEqual(changes, {"x": Coordinate(-1, 1)})
         point = self.model.with_suffix(".tsv")
         reference = {"status": "opt", "objective": "-1"}
-        for x, mapping, want in [(0, flipped, 1), (0, set(), 0), (1, flipped, 0)]:
+        for x, mapping, want in [(0, changes, 1), (0, {}, 0), (1, changes, 0)]:
             point.write_text(f"x\t{x}\ny\t0\n")
             run = {"status": "Optimal", "objective": -1, "bound": -1, "solve_s": 0.1}
             check(
@@ -102,9 +102,73 @@ class FormsTest(unittest.TestCase):
                 reference,
                 reference,
                 expanded=model,
-                flipped=mapping,
+                changes=mapping,
             )
             self.assertEqual((run["accepted"], run["audited"]), (want, want))
+
+    def test_shifted_integer_bounds_include_implicit_and_explicit_bits(self):
+        for bounds in ("", "BOUNDS\n BV BND x\n", "BOUNDS\n UP BND x 1\n"):
+            self.model.write_text(MODEL.split("BOUNDS")[0] + bounds + "ENDATA\n")
+            expected = signature(self.model)
+            for style, seed, move in [
+                ("shifted", 0, Coordinate(1, 2)),
+                ("shifted", 7, Coordinate(1, -3)),
+                ("mixed-shifted", 0, Coordinate(-1, -6)),
+                ("mixed-shifted", 5, Coordinate(-1, 10)),
+            ]:
+                path, changes = form(self.model, self.changed, style, seed)
+                self.assertEqual(changes, {"x": move})
+                self.assertEqual(
+                    signature(path, project=expected[2], changes=changes), expected
+                )
+                self.assertNotEqual(signature(path, project=expected[2]), expected)
+                with self.assertRaisesRegex(ValueError, "domain"):
+                    signature(
+                        path,
+                        project=expected[2],
+                        changes={"x": Coordinate(move.sign, move.origin + 1)},
+                    )
+
+    def test_translation_rejects_rounding_on_rows_and_prices(self):
+        base = MODEL.replace("BND x 4", "BND x 1")
+        for text in (
+            base.replace("cap 5", "cap 0.1"),
+            base.replace("rhs fix 0", "rhs fix 0 cost 0.1"),
+        ):
+            self.model.write_text(text)
+            path, changes = form(self.model, self.changed, "shifted", 0)
+            self.assertFalse(changes)
+            self.assertEqual(signature(path), signature(self.model))
+
+    def test_shifted_solution_checked_before_and_after_translation(self):
+        self.model.write_text(MODEL.replace("BND x 4", "BND x 1"))
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-1"}
+        for seed in (0, 7):
+            model, changes = form(self.model, self.changed, "shifted", seed)
+            lower = changes["x"].lower
+            for value, mapping, want in [
+                (lower + 1, changes, 1),
+                (lower + 1, {}, 0),
+                (lower, changes, 0),
+            ]:
+                point.write_text(f"x\t{value}\ny\t0\n")
+                run = {
+                    "status": "Optimal",
+                    "objective": -1,
+                    "bound": -1,
+                    "solve_s": 0.1,
+                }
+                check(
+                    run,
+                    self.model,
+                    point,
+                    reference,
+                    reference,
+                    expanded=model,
+                    changes=mapping,
+                )
+                self.assertEqual((run["accepted"], run["audited"]), (want, want))
 
     def test_empty_rows_keep_zero_slack_and_the_sign_of_any_constant(self):
         def empty(kind, side):

@@ -10,7 +10,7 @@ import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from check_milp_forms import FIELDS, TOL, score, selection, trials
+from check_milp_forms import TOL, fields_for, score, selection, trials
 
 
 def recount(row, case, exact):
@@ -38,7 +38,14 @@ def recount(row, case, exact):
     for key in ("solve_s", "wall_s", "first_incumbent_s", "peak_mib"):
         if key in run and not 0 <= float(run[key]) < math.inf:
             raise ValueError(f"invalid {key}")
-    for key in ("complemented", "nodes", "iterations", "instructions", "cycles"):
+    for key in (
+        "complemented",
+        "translated",
+        "nodes",
+        "iterations",
+        "instructions",
+        "cycles",
+    ):
         if key in run and int(run[key]) < 0:
             raise ValueError(f"negative {key}")
     for reference, flag, reason in (
@@ -66,11 +73,13 @@ def validate(rows, schedule):
                     )
             if int(row["nodes"] or 0) > fields["node_limit"]:
                 raise ValueError("invalid node count")
-            if not row["complemented"]:
-                raise ValueError("missing complement count")
+            if not row["complemented"] or (
+                "translated" in row and not row["translated"]
+            ):
+                raise ValueError("missing coordinate count")
             if pos > 1 and any(
-                groups[pair[0]][-1][key] != row[key]
-                for key in ("complemented", "sense")
+                groups[pair[0]][-1].get(key) != row.get(key)
+                for key in ("complemented", "translated", "sense")
             ):
                 raise ValueError("mismatched formulations")
             recount(row, case, exact)
@@ -124,7 +133,7 @@ def main(argv=None):
     schedule = trials(args, cases, orders, paired=not args.single)
     with args.table.open(newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        if tuple(reader.fieldnames or ()) != FIELDS:
+        if tuple(reader.fieldnames or ()) != fields_for(args.form):
             raise ValueError("unexpected header")
         groups = validate(reader, schedule)
     lost = summary(groups)

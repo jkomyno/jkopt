@@ -70,6 +70,16 @@ class RecountTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate(bad, self.grid)
 
+    def test_shift_counts_must_be_present_and_match(self):
+        for row in self.rows:
+            row["translated"] = "23"
+        validate(self.rows, self.grid)
+        for value in ("", "22", "-1"):
+            with self.assertRaises(ValueError):
+                validate(
+                    [dict(self.rows[0], translated=value), *self.rows[1:]], self.grid
+                )
+
     def test_invalid_claims_and_counters(self):
         for key, value in (
             ("reference", "11"),

@@ -14,7 +14,7 @@ import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from mps_forms import add_objective, add_slacks, complement, signature, vary
+from mps_forms import add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
 from report_miplib import TOL, audit, reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
@@ -22,7 +22,8 @@ from report_miplib_progress import BENCH, ROOT, manifest
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
-PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED)
+SHIFTED = ("shifted", "mixed-shifted")
+PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED)
 GENERATED = (
     "generated",
     "delivery",
@@ -67,6 +68,10 @@ FIELDS = (
     "detail",
     "complemented",
 )
+
+
+def fields_for(style):
+    return (*FIELDS, "translated") if style in SHIFTED else FIELDS
 
 
 def generated(seed, count, panel="generated"):
@@ -182,7 +187,7 @@ def measure(problem, solution, objective):
     return checked.getvalue().strip().split("\t")[-1]
 
 
-def check(run, original, point, case, exact, *, expanded=None, flipped=frozenset()):
+def check(run, original, point, case, exact, *, expanded=None, changes=None):
     from compare_miplib import maximizes
 
     sign = -1 if maximizes(original) else 1
@@ -199,8 +204,9 @@ def check(run, original, point, case, exact, *, expanded=None, flipped=frozenset
                 projected = []
                 for line in point.read_text().splitlines():
                     key, value = line.split("\t")
-                    if key in flipped:
-                        value = str(1 - float(value))
+                    if changes and key in changes:
+                        sign, origin = changes[key]
+                        value = str(sign * (float(value) - origin))
                     if key in names:
                         projected.append(f"{key}\t{value}\n")
                 reduced.write_text("".join(projected))
@@ -221,28 +227,31 @@ def check(run, original, point, case, exact, *, expanded=None, flipped=frozenset
 
 def form(original, target, style, order):
     if style == "ordered" and order == "original":
-        return original, set()
+        return original, {}
     expected = signature(original)
-    flipped = set()
+    changes = {}
     source = original
-    if style in COMPLEMENTED:
-        flipped = complement(original, target, int(order), expected[2])
+    if style in COMPLEMENTED or style in SHIFTED:
+        changes = reindex(
+            original,
+            target,
+            int(order),
+            expected[2],
+            shift=style in SHIFTED,
+            reverse=style != "shifted",
+        )
         source = target
-    if style in ("ordered", "complement"):
+    if style in ("ordered", "complement", "shifted"):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
     elif style == "objective":
         add_objective(original, target, int(order))
-    elif style in SLACK_FORMS or style == "mixed-complement":
+    elif style in PROJECTED:
         if style != "slack":
             vary(source, target, int(order), duplicate=True, split=True, odd=True)
-        add_slacks(
-            original if style == "slack" else target,
-            target,
-            int(order),
-            partial=style in ("mixed", "mixed-objective", "mixed-complement"),
-        )
-        if style in ("mixed-objective", "mixed-complement"):
+            source = target
+        add_slacks(source, target, int(order), partial=style.startswith("mixed"))
+        if style.startswith("mixed-"):
             add_objective(target, target, int(order))
     elif style in ("split", "odd"):
         vary(
@@ -251,9 +260,9 @@ def form(original, target, style, order):
     else:
         vary(original, target, int(order), duplicate=style == "redundant")
     keep = expected[2] if style in PROJECTED else None
-    if expected != signature(target, project=keep, flipped=flipped):
+    if expected != signature(target, project=keep, changes=changes):
         raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
-    return target, flipped
+    return target, changes
 
 
 def selection(parser, argv=None):
@@ -359,7 +368,11 @@ def main():
     if args.baseline:
         builds["baseline"] = args.baseline
     out = csv.DictWriter(
-        sys.stdout, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore"
+        sys.stdout,
+        fields_for(args.form),
+        delimiter="\t",
+        lineterminator="\n",
+        extrasaction="ignore",
     )
     out.writeheader()
     for case, exact, fields, pair in trials(
@@ -374,7 +387,7 @@ def main():
                 case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
             ):
                 raise ValueError(f"input too large for {name}")
-            path, flipped = form(
+            path, changes = form(
                 original, Path(tmp) / "variant.mps", args.form, fields["order"]
             )
             for position, label in enumerate(pair, 1):
@@ -386,14 +399,15 @@ def main():
                     point,
                     case,
                     exact,
-                    flipped=flipped,
+                    changes=changes,
                     expanded=path if args.form in PROJECTED else None,
                 )
                 out.writerow(
                     dict(
                         run,
                         **fields,
-                        complemented=len(flipped),
+                        complemented=sum(v.sign < 0 for v in changes.values()),
+                        translated=sum(v.lower != 0 for v in changes.values()),
                         build=label,
                         position=position,
                     )

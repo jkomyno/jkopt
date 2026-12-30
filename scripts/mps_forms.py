@@ -5,6 +5,7 @@ import math
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from random import Random
+from typing import NamedTuple
 
 from mps_order import reorder_columns, reorder_rows
 
@@ -200,19 +201,31 @@ def add_objective(source, target, seed):
     reorder_columns(target, target, seed + 3)
 
 
-def complement(source, target, seed, domains):
-    """Replace a random subset of binary variables by 1 - x without rounding."""
+class Coordinate(NamedTuple):
+    """The transformed decision equals sign * x + origin."""
+
+    sign: int
+    origin: int
+
+    @property
+    def lower(self):
+        return self.origin + min(self.sign, 0)
+
+
+def reindex(source, target, seed, domains, *, shift=False, reverse=True):
+    """Move binary variables to consecutive integer endpoints without rounding."""
     import highspy
 
     rng = Random(seed)
-    candidates = {
-        name: []
-        for name, (kind, lo, hi, _) in domains.items()
-        if kind == highspy.HighsVarType.kInteger
-        and lo == 0
-        and hi == 1
-        and rng.randrange(2)
-    }
+    plan = {}
+    for name, (kind, lo, hi, _) in domains.items():
+        if kind != highspy.HighsVarType.kInteger or (lo, hi) != (0, 1):
+            continue
+        sign = -1 if reverse and rng.randrange(2) else 1
+        lower = rng.choice((-7, -3, -2, 2, 4, 9)) if shift and rng.randrange(2) else 0
+        if sign < 0 or lower:
+            plan[name] = Coordinate(sign, lower - min(sign, 0))
+    candidates = {name: [] for name in plan}
     source_lines = source.read_text().splitlines()
     section = ""
     rhs = {}
@@ -252,39 +265,56 @@ def complement(source, target, seed, domains):
 
     # Each changed side (including the negated objective offset) must
     # remain exact in decimal and after parsing into binary64.
-    flipped = set()
+    changes = {}
     with localcontext() as ctx:
         ctx.prec = 800
         for column, terms in candidates.items():
+            move = plan[column]
+            multiple = move.sign * move.origin
             updates = {}
             for name, value in terms:
                 old = updates.get(name, rhs.get(name, Decimal(0)))
-                new = old - value
+                new = old + multiple * value
                 if (
                     not math.isfinite(float(new))
-                    or Fraction(new) != Fraction(old) - Fraction(value)
+                    or Fraction(new) != Fraction(old) + multiple * Fraction(value)
                     or Fraction(float(new))
-                    != Fraction(float(old)) - Fraction(float(value))
+                    != Fraction(float(old)) + multiple * Fraction(float(value))
                 ):
                     break
                 updates[name] = new
             else:
                 rhs.update(updates)
-                flipped.add(column)
+                changes[column] = move
 
     lines[position:position] = [
         f"    {label or 'rhs'} {name} {value}" for name, value in rhs.items()
     ]
     output = []
     section = ""
+    bounds = None
+    moved = {name: move.lower for name, move in changes.items() if move.lower}
     for line in lines:
         words = line.split()
         if words and not line.startswith("*"):
             if not line[0].isspace():
                 section = words[0].upper()
+                if section == "BOUNDS":
+                    bounds = "bnd"
+                if section == "ENDATA" and moved:
+                    if bounds is None:
+                        output.append("BOUNDS")
+                    for name, lower in moved.items():
+                        output.append(f" LI {bounds or 'bnd'} {name} {lower}")
+                        output.append(f" UI {bounds or 'bnd'} {name} {lower + 1}")
+            elif section == "BOUNDS":
+                bounds = words[1]
+                if words[2] in moved:
+                    continue
             elif (
                 section == "COLUMNS"
-                and words[0] in flipped
+                and words[0] in changes
+                and changes[words[0]].sign < 0
                 and words[1].upper() != "'MARKER'"
             ):
                 for name, value in zip(words[1::2], words[2::2], strict=True):
@@ -292,10 +322,10 @@ def complement(source, target, seed, domains):
                 continue
         output.append(line)
     target.write_text("\n".join(output) + "\n")
-    return flipped
+    return changes
 
 
-def signature(path, *, project=None, flipped=frozenset()):
+def signature(path, *, project=None, changes=None):
     """Independently compare domains, objective and exact rational inequalities."""
     import highspy
 
@@ -361,13 +391,21 @@ def signature(path, *, project=None, flipped=frozenset()):
                     lo = -math.inf
                 else:
                     hi = math.inf
-        if flipped:
+        if changes:
             # Convert the parsed constraint back using exact rationals,
             # independently of the generator's decimal arithmetic.
             shift = sum(
-                (Fraction(x) for name, x in terms if name in flipped), Fraction()
+                (
+                    Fraction(x) * changes[name].origin
+                    for name, x in terms
+                    if name in changes
+                ),
+                Fraction(),
             )
-            terms = [(name, -x if name in flipped else x) for name, x in terms]
+            terms = [
+                (name, changes[name].sign * x if name in changes else x)
+                for name, x in terms
+            ]
             if math.isfinite(lo):
                 lo = Fraction(lo) - shift
             if math.isfinite(hi):
@@ -394,10 +432,13 @@ def signature(path, *, project=None, flipped=frozenset()):
     if seen != extra:
         raise ValueError("unused auxiliary column")
     offset = Fraction(p.offset_)
-    for name in flipped:
+    for name, move in (changes or {}).items():
         kind, lo, hi, price = columns[name]
-        if kind != highspy.HighsVarType.kInteger or (lo, hi) != (0, 1):
-            raise ValueError(f"complemented a nonbinary column {name}")
-        offset += Fraction(price)
-        columns[name] = kind, lo, hi, -price
+        if kind != highspy.HighsVarType.kInteger or (lo, hi) != (
+            move.lower,
+            move.lower + 1,
+        ):
+            raise ValueError(f"invalid transformed domain {name}")
+        offset += Fraction(price) * move.origin
+        columns[name] = kind, 0, 1, move.sign * price
     return p.sense_, offset, columns, rows
