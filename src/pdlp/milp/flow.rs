@@ -125,6 +125,7 @@ fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, us
     let (y, x) = (col[b] as usize, col[1 - b] as usize);
 
     let weight = sign * val[1 - b];
+
     if !binary[y] || binary[x] || weight <= 0. {
         return None;
     }

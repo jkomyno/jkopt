@@ -194,6 +194,7 @@ impl Model {
             }
 
             let x = link?;
+
             if std::mem::replace(&mut covered[x], true) {
                 return None;
             }

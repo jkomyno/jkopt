@@ -7,6 +7,7 @@ use super::{exact_ratio, gate_bound, small};
 use crate::Sense;
 
 mod proof;
+
 pub(in crate::pdlp::milp) use proof::solve as optimize;
 
 struct Lane {
@@ -166,6 +167,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
             let (cols, values) = p.constraints().row(i);
             let weight = *values.first()?;
             let amount = exact_ratio(rows.lower()[i], weight)?;
+
             if amount < 0. || !amount.is_finite() {
                 return None;
             }
@@ -232,9 +234,11 @@ pub(in crate::pdlp::milp) fn shipments(
     }
 
     let (mut lanes, amounts) = read(p, ids)?;
+
     if lanes.len() != ids.len() {
         return None;
     }
+
     // The greedy exchanges assume no lane-specific limit can bind.
     if amounts.iter().any(|&v| small(v).is_none()) || lanes.iter().any(|a| a.cap < a.load(&amounts))
     {

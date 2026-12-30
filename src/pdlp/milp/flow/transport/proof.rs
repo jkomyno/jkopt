@@ -34,6 +34,7 @@ impl Budget<'_> {
     fn take(&mut self, n: usize) -> Option<()> {
         let prior = self.remaining;
         self.remaining = prior.checked_sub(n)?;
+
         if prior / 8192 != self.remaining / 8192 && (self.stop)() {
             return None;
         }
@@ -65,6 +66,7 @@ impl Pattern {
     fn new(loss: i64, used: u64, quantity: &[u8; N]) -> Self {
         let mut ends = 0;
         let mut sum = 0;
+
         for i in members(used) {
             sum += quantity[i];
             ends |= 1 << sum;
@@ -114,6 +116,7 @@ impl Edge {
             self.fixed + self.rate * q as i64
         }
     }
+
     fn prices(&self, side: usize) -> std::ops::Range<usize> {
         let start = self.shares + side * (self.cap + 1);
         start..start + self.cap + 1
@@ -133,14 +136,17 @@ struct Tables {
 impl Tables {
     fn new(edges: &mut [Edge], amounts: &[usize]) -> Self {
         let (mut prices, mut tails) = (0, 0);
+
         for edge in &mut *edges {
             edge.shares = prices;
             prices += 2 * (edge.cap + 1);
+
             for (s, i) in edge.ends.into_iter().enumerate() {
                 edge.tails[s] = tails;
                 tails += amounts[i] + 1;
             }
         }
+
         let width = amounts.iter().max().copied().unwrap_or(0) + 1;
         let mut table = Self {
             prices: vec![0; prices],
@@ -148,6 +154,7 @@ impl Tables {
             width,
             rows: vec![0; width * amounts.len()],
         };
+
         for edge in edges {
             for s in 0..2 {
                 for (k, v) in table.prices[edge.prices(s)].iter_mut().enumerate() {
@@ -155,6 +162,7 @@ impl Tables {
                 }
             }
         }
+
         table
     }
 }
@@ -164,13 +172,16 @@ impl Tables {
 fn colors(neighbors: &[u64]) -> Option<[u64; 2]> {
     let mut unvisited = u64::MAX >> (N - neighbors.len());
     let mut color = [0u64; 2];
+
     while unvisited != 0 {
         let mut layer = 1 << unvisited.trailing_zeros();
         let mut side = 0;
+
         while layer != 0 {
             color[side] |= layer;
             unvisited &= !layer;
             let adjacent = members(layer).fold(0, |mask, i| mask | neighbors[i]);
+
             if adjacent & color[side] != 0 {
                 return None;
             }
@@ -178,15 +189,19 @@ fn colors(neighbors: &[u64]) -> Option<[u64; 2]> {
             side ^= 1;
         }
     }
+
     Some(color)
 }
 
 fn closed(p: &Problem) -> Vec<bool> {
     let mut empty = vec![false; p.num_vars()];
+
     for i in 0..p.num_rows() {
         let (cols, coefs) = p.constraints().row(i);
+
         if let [j] = cols {
             let rows = p.row_bounds();
+
             if (coefs[0] > 0. && rows.upper()[i] == 0.) || (coefs[0] < 0. && rows.lower()[i] == 0.)
             {
                 empty[*j as usize] = true;
@@ -207,12 +222,15 @@ fn connect(
 ) -> Option<Vec<Edge>> {
     let mut edges = Vec::with_capacity(lanes.len());
     let empty = closed(p);
+
     for lane in &lanes {
         let [i, j] = lane.ends;
         let cap = amounts[i].min(amounts[j]).min(small(lane.cap)? as usize);
+
         if cap == 0 || empty[lane.flow] || empty[lane.switch] {
             continue;
         }
+
         if i == j || neighbors[i] & (1 << j) != 0 {
             return None;
         }
@@ -234,6 +252,7 @@ fn connect(
         // An unlinked shipment must be forced to zero and every
         // omitted switch must be free to turn off in the relaxation.
         let mut covered = empty;
+
         for lane in &lanes {
             covered[lane.flow] = true;
         }
@@ -247,6 +266,7 @@ fn connect(
             return None;
         }
     }
+
     Some(edges)
 }
 
@@ -261,14 +281,19 @@ pub(in crate::pdlp::milp) fn solve(
     }
     let (mut lanes, mut margins) = read(p, ids)?;
     let n = margins.len();
+
     if !(4..=N).contains(&n) {
         return None;
     }
+
     let (volume, currency) = units::normalize(&mut lanes, &mut margins)?;
+
     if margins.iter().any(|&v| v >= N as f64) {
         return None;
     }
+
     let mut amounts = [0; N];
+
     for (q, v) in amounts.iter_mut().zip(margins) {
         *q = v as usize;
     }
@@ -277,24 +302,29 @@ pub(in crate::pdlp::milp) fn solve(
     let mut edges = connect(p, ids, lanes, amounts, &mut neighbors)?;
     let neighbors = &neighbors[..n];
     let sides = colors(neighbors)?;
+
     if stop() {
         return None;
     }
+
     let lift = |edges: &[Edge], mut x: Vec<f64>, value: i64| {
         if volume != 1. {
             for edge in edges {
                 x[usize::from(edge.flow)] *= volume;
             }
         }
+
         let cost = units::exact_product(value as f64, currency)?;
         let point = candidate(p, x, ids, tol.min(1e-8))?;
         (point.objective == p.offset() + cost && !stop()).then_some(point)
     };
+
     if let Some((x, total)) = forest::allocate(&edges, amounts, sides, p.num_vars(), &stop)
         && let Some(point) = lift(&edges, x, i64::from(total))
     {
         return Some(point);
     }
+
     edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.cost(e.cap) / e.cap as i64), e.flow));
     let mut table = Tables::new(&mut edges, amounts);
     let mut budget = Budget {
@@ -309,12 +339,14 @@ pub(in crate::pdlp::milp) fn solve(
     let mut first = (lower + SCALE - 1).div_euclid(SCALE);
     let mut full = None;
     let mut width = (lower.abs() / 64).max(SCALE);
+
     for _ in 0..6 {
         let target = match full {
             Some(end) if first >= end => return None,
             Some(end) => first + (end - first - 1) / 2,
             None => (lower + width).div_euclid(SCALE),
         };
+
         let slack = target * SCALE - lower;
         let start = match profiles::build(
             amounts,
@@ -332,12 +364,15 @@ pub(in crate::pdlp::milp) fn solve(
                 continue;
             }
         };
+
         if let Some((loss, selection)) = search::join(&options, &start[..=n], slack, &mut budget)? {
             let mut x = vec![0.; p.num_vars()];
             let mut total = 0;
+
             for e in &edges {
                 let [i, j] = e.ends;
                 let q = options[usize::from(selection[i])].quantity(j);
+
                 if q != options[usize::from(selection[j])].quantity(i) {
                     return None;
                 }
@@ -348,8 +383,10 @@ pub(in crate::pdlp::milp) fn solve(
             if total != lower + loss || stop() {
                 return None;
             }
+
             return lift(&edges, x, total / SCALE);
         }
+
         first = target + 1;
         // When each group already has many choices, doubling
         // the search radius can be much more expensive than

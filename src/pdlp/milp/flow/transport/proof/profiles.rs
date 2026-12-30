@@ -50,12 +50,16 @@ impl List<'_> {
             out.push(Pattern::new(point.loss, point.used, &point.quantity));
             return Ok(());
         }
+
         let choice = &self.entries[i];
         let limit = units.min(choice.price.len() - 1);
         budget.take(limit + 1).ok_or(Limit::Work)?;
+
         let prior = point.loss;
+
         for k in 0..=limit {
             let next = room - choice.with_neighbor[k];
+
             if self.suffix[(i + 1) * self.width + units - k] <= next {
                 if k != 0 {
                     point.used |= 1 << choice.other;
@@ -81,10 +85,13 @@ pub(super) fn build(
     budget: &mut Budget<'_>,
 ) -> Result<[usize; N + 1], Limit> {
     out.clear();
+
     let mut start = [0; N + 1];
     let mut scratch = [Choice::default(); N];
+
     for (i, &units) in amounts.iter().enumerate() {
         let mut count = 0;
+
         // Parallel edges are excluded, so these losses refer to
         // distinct neighbors. Charge them only for this local test.
         for edge in edges {
@@ -98,6 +105,7 @@ pub(super) fn build(
                 price: &table.prices[edge.prices(side)],
                 with_neighbor: &table.tails[from..=from + edge.cap],
             };
+
             count += 1;
         }
         let entries = &mut scratch[..count];
@@ -115,14 +123,18 @@ pub(super) fn build(
         let last = &mut suffix[entries.len() * width..];
         last.fill(INF);
         last[0] = 0;
+
         for (j, a) in entries.iter().enumerate().rev() {
             let (left, right) = suffix.split_at_mut((j + 1) * width);
             prices::extend::<false>(&right[..width], a.with_neighbor, &mut left[j * width..]);
         }
+
         let limit = best[i] + slack;
+
         if suffix[units] > limit {
             return Ok(start);
         }
+
         let mut point = Partial {
             used: 0,
             quantity: [0; N],
@@ -137,5 +149,6 @@ pub(super) fn build(
         out[start[i]..].sort_unstable_by_key(|p| p.loss);
         start[i + 1] = out.len();
     }
+
     Ok(start)
 }

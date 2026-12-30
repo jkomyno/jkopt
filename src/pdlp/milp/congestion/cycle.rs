@@ -24,17 +24,22 @@ impl Model {
         let mut cost = [u32::MAX; 1 << N];
         let mut last = [0u8; 1 << N];
         cost[0] = 0;
+
         for subset in 1..=group {
             if subset & !group != 0 || bits(subset).map(|v| net[v]).sum::<i32>() > 0 {
                 continue;
             }
+
             for v in bits(subset) {
                 let prior = subset ^ (1 << v);
+
                 if cost[prior] == u32::MAX {
                     continue;
                 }
+
                 let backward = bits(prior).map(|u| self.demand[v][u]).sum::<u32>();
                 let value = cost[prior] + backward;
+
                 if value < cost[subset] {
                     cost[subset] = value;
                     last[subset] = v as u8;
@@ -48,6 +53,7 @@ impl Model {
         let mut following = usize::from(last[group]);
         let end = following;
         mask ^= 1 << end;
+
         while mask != 0 {
             let v = usize::from(last[mask]);
             next[v] = following;
@@ -55,6 +61,7 @@ impl Model {
             mask ^= 1 << v;
         }
         next[end] = following;
+
         Some(cost[group])
     }
 
@@ -69,14 +76,17 @@ impl Model {
         {
             return None;
         }
+
         let mut touch = [0; N];
         let mut net = [0i32; N];
         let mut idle = 0;
+
         for v in 0..self.n {
             for u in 0..self.n {
                 let a = self.demand[v][u];
                 let b = self.demand[u][v];
                 net[v] += a as i32 - b as i32;
+
                 if a + b > 0 {
                     touch[v] |= 1 << u;
                 }
@@ -89,30 +99,38 @@ impl Model {
         let mut next = [0; N];
         let mut peak = 0;
         let mut rest = (1usize << self.n) - 1;
+
         while rest != 0 {
             let used = rest & !idle;
             let mut group = idle | used.isolate_lowest_one();
             idle = 0;
             let mut layer = group;
+
             while layer != 0 {
                 layer = bits(layer).fold(0, |mask, i| mask | touch[i]) & !group;
                 group |= layer;
             }
+
             peak = peak.max(self.order(group, &net, &mut next)?);
             rest &= !group;
         }
+
         Some((peak, next))
     }
 
     pub(super) fn routed(&self, p: &Problem, ids: &[usize]) -> Option<Incumbent> {
         let (peak, next) = self.cycles()?;
+
         let mut x = vec![0.; p.num_vars()];
         let mut load = [0u32; N];
+
         for s in 0..self.n {
             let mut amount = self.demand[s][..self.n].iter().sum::<u32>();
             let mut u = s;
+
             for _ in 1..self.n {
                 let v = next[u];
+
                 if v == s {
                     break;
                 }

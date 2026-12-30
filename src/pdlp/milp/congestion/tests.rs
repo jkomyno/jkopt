@@ -199,6 +199,7 @@ fn simultaneous_zero_cost_closure_matches_all_pairs_shortest_paths() {
 fn best_round_trip(demand: &[[u32; N]; N], stops: &mut [usize], at: usize) -> u32 {
     if at < stops.len() {
         let mut best = u32::MAX;
+
         for i in at..stops.len() {
             stops.swap(i, at);
             best = best.min(best_round_trip(demand, stops, at + 1));
@@ -206,11 +207,14 @@ fn best_round_trip(demand: &[[u32; N]; N], stops: &mut [usize], at: usize) -> u3
         }
         return best;
     }
+
     let mut load = [0u32; N];
     let n = stops.len();
+
     for (i, &s) in stops.iter().enumerate() {
         for j in i + 1..i + n {
             let q = demand[s][stops[j % n]];
+
             for k in i..j {
                 load[k % n] += q;
             }
@@ -222,9 +226,11 @@ fn best_round_trip(demand: &[[u32; N]; N], stops: &mut [usize], at: usize) -> u3
 #[test]
 fn prefix_costs_agree_with_every_order_for_asymmetric_and_sparse_demand() {
     let mut draw = crate::pdlp::milp::random_index(487115);
+
     for n in 3..=N {
         let (p, ids) = network(n, n - 1, 1, false);
         let mut model = Model::read(&p, &ids).unwrap();
+
         for _ in 0..if n == N { 4 } else { 40 } {
             for (s, row) in model.demand[..n].iter_mut().enumerate() {
                 for (t, value) in row[..n].iter_mut().enumerate() {
@@ -252,15 +258,18 @@ fn disjoint_groups_and_idle_vertices_do_not_force_a_longer_cycle() {
     let mut model = Model::read(&p, &ids).unwrap();
     model.demand = [[0; N]; N];
     assert_eq!(model.cycles().unwrap().0, 0);
+
     for (s, t, d) in [(0, 1, 7), (1, 0, 9), (3, 4, 4), (4, 5, 4), (5, 3, 4)] {
         model.demand[s][t] = d;
     }
     let (price, next) = model.cycles().unwrap();
     assert_eq!(price, 9);
+
     for (i, &v) in next[..7].iter().enumerate() {
         assert_ne!(i, v);
         assert!(v < 7);
     }
+
     model.fixed = 5;
     assert!(model.cycles().is_none());
 }

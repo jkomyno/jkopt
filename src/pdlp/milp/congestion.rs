@@ -295,11 +295,14 @@ pub(super) fn trial(
     mut solve: impl FnMut(&Problem) -> Option<super::super::Solution>,
 ) -> Option<(Incumbent, f64)> {
     let model = Model::read(p, ids)?;
+
     if stop() {
         return None;
     }
+
     if let Some(point) = model.routed(p, ids) {
         let price = point.objective;
+
         found();
         return Some((point, price));
     }

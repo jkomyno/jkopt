@@ -13,6 +13,7 @@ fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Pro
     let mut terms = Vec::new();
     let mut prices = vec![0.; 12];
     let sign = |i: usize| if i.is_multiple_of(2) { 1. } else { -1. };
+
     for (i, q) in amounts.into_iter().enumerate() {
         lo[i] = sign(i) * f64::from(q);
         hi[i] = lo[i];
@@ -25,6 +26,7 @@ fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Pro
         } else {
             amounts[i].min(amounts[j])
         };
+
         let gate = 5 + k;
         prices[k] = f64::from(rate);
         prices[k + 6] = f64::from(fixed);
@@ -33,6 +35,7 @@ fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Pro
         } else {
             f64::from(upper)
         };
+
         if sign(k) < 0. {
             lo[gate] = 0.;
             hi[gate] = f64::INFINITY;
@@ -46,6 +49,7 @@ fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Pro
     }
     terms.push((11, 0, 1.));
     hi[11] = side;
+
     Problem::minimize(
         prices,
         Csr::from_triplets(12, 12, terms).unwrap(),
@@ -60,9 +64,11 @@ fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Pro
 fn enumerate(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32) -> Option<i32> {
     let [a, _, c, d, e] = amounts;
     let mut best = None;
+
     for x in 0..=cap.min(c) {
         for y in 0..=d {
             let z = a - x - y;
+
             if !(0..=e).contains(&z) {
                 continue;
             }
@@ -76,6 +82,7 @@ fn enumerate(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32) -> Option<i32> {
             best = Some(best.map_or(bill, |prior: i32| prior.min(bill)));
         }
     }
+
     best
 }
 
@@ -83,6 +90,7 @@ fn enumerate(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32) -> Option<i32> {
 fn separate_margin_costs_agree_with_every_feasible_shipment() {
     let mut draw = random_index(712315);
     let mut feasible = 0;
+
     for _ in 0..1024 {
         let [c, d, e] = std::array::from_fn(|_| 1 + draw(5) as i32);
         let a = 1 + draw((c + d + e - 1) as usize) as i32;
@@ -98,6 +106,7 @@ fn separate_margin_costs_agree_with_every_feasible_shipment() {
             "{amounts:?} {cap} {costs:?} read {}",
             read(&p, &IDS).is_some()
         );
+
         if let Some(point) = answer {
             feasible += 1;
             assert_eq!(point.violation, 0.);
@@ -110,6 +119,7 @@ fn separate_margin_costs_agree_with_every_feasible_shipment() {
 fn a_short_gate_and_an_independent_closure_both_limit_the_plan() {
     let amounts = [3, 3, 2, 2, 2];
     let costs = [[2, 0], [1, 1], [9, 9], [7, 8], [1, 1], [1, 0]];
+
     for (cap, side, effective) in [(2, 100., 2), (1, 100., 1), (2, 0., 0)] {
         let p = instance(amounts, costs, cap, side);
         let expected = f64::from(enumerate(amounts, costs, effective).unwrap()) + 0.625;
@@ -119,6 +129,7 @@ fn a_short_gate_and_an_independent_closure_both_limit_the_plan() {
         assert_eq!(result.best_bound, Some(expected));
         assert_eq!(result.incumbent.unwrap().objective, expected);
     }
+
     let p = instance(amounts, costs, 2, 0.5);
     assert!(solve(&p, &IDS, 1e-8, || false).is_none());
 }
@@ -163,9 +174,12 @@ fn compact_forests_match_nonnegative_shipments_and_reject_saturated_costs() {
             })?;
         let point = candidate(p, x, &IDS, 0.)?;
         assert_eq!(point.objective, f64::from(total) + p.offset());
+
         Some(f64::from(total))
     }
+
     let mut draw = random_index(57131);
+
     for _ in 0..1024 {
         let [c, d, e] = std::array::from_fn(|_| 1 + draw(12) as i32);
         let a = 1 + draw((c + d + e - 1) as usize) as i32;
@@ -174,6 +188,7 @@ fn compact_forests_match_nonnegative_shipments_and_reject_saturated_costs() {
         let p = instance(amounts, costs, c, 100.);
         assert_eq!(forest_cost(&p), enumerate(amounts, costs, c).map(f64::from));
     }
+
     let margins = [3, 3, 2, 2, 2];
     let p = instance(margins, [[21845, 0]; 6], 2, 100.);
     assert_eq!(forest_cost(&p), None);
@@ -203,6 +218,7 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
     }
 
     let mut draw = random_index(521739);
+
     for _ in 0..128 {
         let costs = std::array::from_fn(|_| [draw(50) as i32, draw(16) as i32 - 8]);
         let p = instance([4, 6, 2, 5, 3], costs, 1, 100.);
@@ -218,6 +234,7 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
         let (bound, minimums) =
             prices::price(&mut edges, &amounts, &mut table, &mut budget).unwrap();
         assert_eq!(bound, minimums.iter().sum::<i64>());
+
         for edge in &edges {
             for q in 0..=edge.cap {
                 assert_eq!(
@@ -225,6 +242,7 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
                     edge.cost(q)
                 );
             }
+
             for (s, i) in edge.ends.into_iter().enumerate() {
                 let mut rest = edges
                     .iter()
@@ -236,6 +254,7 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
                             .map(|side| &table.prices[e.prices(side)])
                     })
                     .collect::<Vec<_>>();
+
                 for q in 0..=edge.cap {
                     let others = minimum(&rest, amounts[i] - q);
                     let expected = if others == INF {
@@ -255,6 +274,7 @@ fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
 #[test]
 fn enlarged_margins_and_individual_gates_share_the_shipment_unit() {
     let mut draw = random_index(732117);
+
     for _ in 0..256 {
         let amounts = [4, 6, 2, 5, 3];
         let costs = std::array::from_fn(|_| [draw(24) as i32, draw(9) as i32 - 2]);
@@ -281,12 +301,15 @@ fn scaled_capacity_and_margin_rows_keep_exact_ratios() {
     let mut entries = Vec::new();
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
+
     for i in 0..p.num_rows() {
         let scale = [0.25, 3., 8., 7.][i % 4];
         let (cols, vs) = p.constraints().row(i);
+
         for (&j, &a) in cols.iter().zip(vs) {
             entries.push((i, j as usize, scale * a));
         }
+
         lo[i] *= scale;
         hi[i] *= scale;
     }
@@ -330,6 +353,7 @@ fn an_incomplete_margin_list_never_reaches_matching() {
             tails: [0; 2],
         })
         .collect::<Vec<_>>();
+
     let amounts = [20; 8];
     let mut table = Tables::new(&mut edges, &amounts);
     table.tails.fill(0);
@@ -338,6 +362,7 @@ fn an_incomplete_margin_list_never_reaches_matching() {
         remaining: 1_000_000,
         stop: &|| false,
     };
+
     let mut out = Vec::new();
     assert!(matches!(
         profiles::build(
@@ -374,34 +399,43 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
     // missing shipments, conflicting sites and ties across the cutoff.
     let mut draw = random_index(735619);
     let links = [12, 12, 3, 3];
+
     for run in 0..512 {
         let mut start = [0; N + 1];
         let mut patterns = Vec::new();
+
         for (i, &set) in links.iter().enumerate() {
             for _ in 0..4 {
                 let mut quantity = [0; N];
+
                 for j in members(set) {
                     quantity[j] = if draw(2) == 0 { 0 } else { 1 + draw(2) as u8 };
                 }
+
                 let used = members(set)
                     .filter(|&j| quantity[j] != 0)
                     .fold(0, |mask, j| mask | (1 << j));
                 patterns.push(Pattern::new(draw(12) as i64, used, &quantity));
             }
+
             patterns[start[i]..].sort_unstable_by_key(|p| p.loss);
             start[i + 1] = patterns.len();
         }
+
         let slack = if run % 2 == 0 { 44 } else { draw(20) as i64 };
         let expected = (0..256)
             .filter_map(|index: usize| {
                 let at = |i: usize| patterns[4 * i + ((index >> (2 * i)) & 3)];
+
                 if (0..2).any(|i| (2..4).any(|j| at(i).quantity(j) != at(j).quantity(i))) {
                     return None;
                 }
+
                 let loss = (0..4).map(|i| at(i).loss).sum::<i64>();
                 (loss <= slack).then_some(loss)
             })
             .min();
+
         let mut budget = Budget {
             remaining: 100_000,
             stop: &|| false,
@@ -414,9 +448,11 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
 #[test]
 fn cumulative_marks_recover_each_positive_shipment_up_to_the_last_bit() {
     let mut draw = random_index(85291);
+
     for seed in 0..1024 {
         let mut loads = [0; N];
         let mut used = 0u64;
+
         for k in 0..63 {
             let i = match seed {
                 0 => 63,
@@ -427,6 +463,7 @@ fn cumulative_marks_recover_each_positive_shipment_up_to_the_last_bit() {
             used |= 1 << i;
         }
         let pattern = Pattern::new(0, used, &loads);
+
         for (i, &q) in loads.iter().enumerate() {
             assert_eq!(pattern.quantity(i), q);
         }
@@ -443,9 +480,11 @@ fn matching_intersects_all_words_and_treats_zero_as_a_quantity() {
                 row[j] = amount;
                 Pattern::new(loss, u64::from(amount != 0) << j, &row)
             };
+
             let mut profiles = vec![item(1, q, 3)];
             profiles.extend((1..count).map(|k| item(0, (q + 1) % 64, k)));
             profiles.push(item(0, q, count));
+
             let mut start = [0; N + 1];
             start[1] = 1;
             start[2] = profiles.len();

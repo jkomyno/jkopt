@@ -60,23 +60,29 @@ impl Search<'_> {
         let group = self.groups[j];
         let item = self.support[group.offset + rank(self.neighbors[j], i)];
         let bit = 1u64 << amount;
+
         if item.amounts & bit == 0 {
             return Some(Domain::default());
         }
         let masks = item.offset + rank(item.amounts, amount as usize) * group.words;
         let invert = if amount == 0 { u64::MAX } else { 0 };
+
         budget.take(group.words)?;
+
         let mut next = Domain {
             offset: self.active.len(),
             ..Domain::default()
         };
+
         for k in 0..group.words {
             let from = group.start + k * 64;
             let old = self.active[d.offset + k];
             let seen = self.active[masks + k];
             let bits = old & (seen ^ invert);
+
             if next.len == 0 && bits != 0 {
                 let first = from + bits.trailing_zeros() as usize;
+
                 if self.profiles[first].loss >= limit {
                     return Some(Domain::default());
                 }
@@ -100,14 +106,18 @@ impl Search<'_> {
             self.chosen = self.current;
             return Some(());
         }
+
         let mut bound = loss;
         let mut next = (u16::MAX, 0);
+
         for i in members(open) {
             let d = domains[i];
             bound += self.minimum(d);
+
             if bound >= self.best {
                 return Some(());
             }
+
             next = next.min((d.len, i));
         }
         let i = next.1;
@@ -117,20 +127,24 @@ impl Search<'_> {
         let mark = self.active.len();
         let group = self.groups[i];
         budget.take(open.count_ones() as usize + usize::from(local.len) + group.words)?;
+
         'word: for k in 0..group.words {
             'option: for bit in members(self.active[local.offset + k]) {
                 self.active.truncate(mark);
                 self.current[i] = (group.start + k * 64 + bit) as u16;
                 let choice = &self.profiles[usize::from(self.current[i])];
                 let mut floor = others + choice.loss;
+
                 if floor >= self.best {
                     break 'word;
                 }
+
                 let mut filtered = *domains;
                 // Positive shipments have fewer compatible choices on
                 // most lanes. Detect their contradictions first.
                 let links = remaining & self.neighbors[i];
                 let zeros = members(links & !choice.used).map(|j| (j, 0));
+
                 for (j, amount) in choice
                     .shipments()
                     .filter(|(j, _)| links & (1 << j) != 0)
@@ -140,6 +154,7 @@ impl Search<'_> {
                     let prior = self.minimum(d);
                     let limit = self.best - floor + prior;
                     filtered[j] = self.retain(i, j, d, amount, limit, budget)?;
+
                     if filtered[j].len == 0 {
                         continue 'option;
                     }
@@ -148,6 +163,7 @@ impl Search<'_> {
                 self.visit(remaining, loss + choice.loss, &filtered, budget)?;
             }
         }
+
         self.active.truncate(mark);
         Some(())
     }
@@ -162,6 +178,7 @@ pub(super) fn join(
     let n = start.len() - 1;
     let mut domains = [Domain::default(); N];
     let mut links = [0u64; N];
+
     for i in 0..n {
         if start[i] >= start[i + 1] {
             return Some(None);
@@ -172,18 +189,22 @@ pub(super) fn join(
         budget.take(local.len())?;
         let used = local.iter().fold(0, |mask, p| mask | p.used);
         links[i] |= used;
+
         for j in members(used) {
             links[j] |= 1 << i;
         }
     }
+
     let mut groups = [Group::default(); N];
     let mut count = 0;
+
     for i in 0..n {
         groups[i] = Group {
             start: start[i],
             offset: count,
             words: (start[i + 1] - start[i]).div_ceil(64),
         };
+
         count += links[i].count_ones() as usize;
     }
     let mut support = vec![
@@ -193,17 +214,21 @@ pub(super) fn join(
         };
         count
     ];
+
     let mut size = 0;
     let mut scratch = 0;
+
     for i in 0..n {
         let group = groups[i];
         let local = &profiles[start[i]..start[i + 1]];
         budget.take(local.len() * links[i].count_ones() as usize)?;
+
         for p in local {
             for (j, q) in p.shipments() {
                 support[group.offset + rank(links[i], j)].amounts |= 1 << q;
             }
         }
+
         for item in &mut support[group.offset..][..links[i].count_ones() as usize] {
             item.offset = size;
             size += group.words * item.amounts.count_ones() as usize;
@@ -222,13 +247,16 @@ pub(super) fn join(
     budget.take(size)?;
     let mut active = Vec::with_capacity(size + scratch);
     active.resize(size, 0);
+
     for i in 0..n {
         let group = groups[i];
         let offset = domains[i].offset;
         let local = &profiles[start[i]..start[i + 1]];
+
         for (k, choice) in local.iter().enumerate() {
             let bit = 1 << (k % 64);
             active[offset + k / 64] |= bit;
+
             for (j, q) in choice.shipments() {
                 let item = support[group.offset + rank(links[i], j)];
                 active[item.offset + k / 64] |= bit;

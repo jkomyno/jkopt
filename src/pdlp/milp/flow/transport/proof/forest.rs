@@ -10,6 +10,7 @@ use crate::pdlp::milp::{assignment::bits, network::splits};
 const N: usize = 10;
 const WIDTH: usize = 8;
 const INF: u16 = u16::MAX;
+
 type Row = [u16; WIDTH];
 
 #[derive(Clone, Copy)]
@@ -67,11 +68,14 @@ pub(super) fn allocate(
     stop: &impl Fn() -> bool,
 ) -> Option<(Vec<f64>, u16)> {
     let n = amounts.len();
+
     if n > N || sides.iter().any(|side| side.count_ones() as usize > WIDTH) {
         return None;
     }
+
     let mut sites = [Site::EMPTY; N];
     let mut max = [0; 2];
+
     for (s, mask) in sides.into_iter().enumerate() {
         for (slot, i) in bits(mask as usize).enumerate() {
             let q = amounts[i] as i16;
@@ -81,8 +85,10 @@ pub(super) fn allocate(
         }
     }
     let largest = i64::from(max[0].max(max[1]));
+
     for (k, e) in edges.iter().enumerate() {
         let [a, b] = e.ends;
+
         if e.cap < amounts[a].min(amounts[b])
             || e.rate < 0
             || e.rate / SCALE * largest > i64::from(INF)
@@ -97,14 +103,17 @@ pub(super) fn allocate(
             links.rate[j] = (e.rate / SCALE) as u16;
         }
     }
+
     // A branch can only attach to a parent of opposite sign.
     // Index the possible parents on that side in one compact row.
     // Balanced subsets can be served without an external parent.
     let root = n - 1;
     let count = 1 << root;
     let mut net = [0i16; 1 << (N - 1)];
+
     let mut table = vec![[INF; WIDTH]; count];
     table[0].fill(0);
+
     for set in 1..count {
         if set.is_multiple_of(128) && stop() {
             return None;
@@ -113,6 +122,7 @@ pub(super) fn allocate(
         let rest = set & (set - 1);
         let q = net[rest] + first.signed;
         net[set] = q;
+
         if q == 0 {
             let cost = table[rest][first.slot];
             table[set].fill(cost);
@@ -123,12 +133,15 @@ pub(super) fn allocate(
         }
         let size = q.unsigned_abs();
         let mut row = [INF; WIDTH];
+
         // Connect the parent to a single child with enough capacity.
         for (child, site) in children(set, q, sides, &sites) {
             let prior = table[set ^ (1 << child)][site.slot];
+
             if prior == INF {
                 continue;
             }
+
             for (j, val) in row.iter_mut().enumerate() {
                 let cost = site.cost(j, size);
                 *val = (*val).min(prior.saturating_add(cost));
@@ -138,6 +151,7 @@ pub(super) fn allocate(
         for (a, b) in branches(set, &net) {
             let left = table[a];
             let right = table[b];
+
             for j in 0..WIDTH {
                 row[j] = row[j].min(left[j].saturating_add(right[j]));
             }
@@ -145,31 +159,39 @@ pub(super) fn allocate(
         table[set] = row;
     }
     let total = table[count - 1][sites[root].slot];
+
     if total == INF || net[count - 1] != -sites[root].signed {
         return None;
     }
+
     let mut x = vec![0.; variables];
     let mut stack = [(0, 0); N];
     stack[0] = (count - 1, root);
     let mut top = 1;
+
     'trace: while top > 0 {
         top -= 1;
         let (set, v) = stack[top];
+
         if set == 0 {
             continue;
         }
         let q = net[set];
+
         if q == 0 {
             stack[top] = (set & (set - 1), set.trailing_zeros() as usize);
             top += 1;
             continue;
         }
+
         let j = sites[v].slot;
         let target = table[set][j];
         let size = q.unsigned_abs();
+
         for (child, site) in children(set, q, sides, &sites) {
             let rest = set ^ (1 << child);
             let cost = site.cost(j, size);
+
             if table[rest][site.slot].saturating_add(cost) == target {
                 let edge = &edges[usize::from(site.id[j])];
                 x[usize::from(edge.flow)] = f64::from(size);
@@ -179,11 +201,13 @@ pub(super) fn allocate(
                 continue 'trace;
             }
         }
+
         let (a, b) = branches(set, &net)
             .find(|&(a, b)| table[a][j].saturating_add(table[b][j]) == target)?;
         stack[top] = (a, v);
         stack[top + 1] = (b, v);
         top += 2;
     }
+
     Some((x, total))
 }
