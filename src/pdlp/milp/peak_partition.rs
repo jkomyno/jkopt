@@ -326,7 +326,7 @@ fn suffixes(weights: &[Loads]) -> Vec<[Completion; 2]> {
 
 struct Search<'a> {
     weights: Vec<Loads>,
-    earlier: Vec<u32>,
+    later: [u32; WIDTH],
     suffix: Vec<[Completion; 2]>,
     size: usize,
     groups: [u32; 5],
@@ -557,9 +557,10 @@ impl Search<'_> {
             let i = available.trailing_zeros() as usize;
             available &= available - 1;
 
-            if self.earlier[i] & !(state.used | mask) != 0 {
-                continue;
-            }
+            // Taking i allows its twins to follow. Skipping i rules
+            // out all of them for this group, in one mask operation.
+            let tail = available;
+            available &= !self.later[i];
 
             let mut next = load;
 
@@ -570,7 +571,7 @@ impl Search<'_> {
             let complete = if left == 1 {
                 self.bound::<GROUPS>(state, chosen, next)
             } else {
-                self.group::<GROUPS>(state, chosen, available, next, left - 1)
+                self.group::<GROUPS>(state, chosen, tail, next, left - 1)
             };
 
             if !complete {
@@ -661,19 +662,18 @@ pub(super) fn trial(
     }
 
     let mut remaining = [0; WIDTH];
-    let earlier = order
-        .iter()
-        .enumerate()
-        .map(|(i, &j)| {
-            for (v, &w) in remaining.iter_mut().zip(&model.weights[j]) {
-                *v += w;
-            }
+    let mut later = [0; WIDTH];
 
-            (0..i)
-                .filter(|&k| twins[j] & (1 << order[k]) != 0)
-                .fold(0, |bits, k| bits | 1 << k)
-        })
-        .collect();
+    for (i, &j) in order.iter().enumerate() {
+        for (v, &w) in remaining.iter_mut().zip(&model.weights[j]) {
+            *v += w;
+        }
+        for (k, &h) in order[..i].iter().enumerate() {
+            if twins[j] & (1 << h) != 0 {
+                later[k] |= 1 << i;
+            }
+        }
+    }
 
     let n = order.len();
     let m = model.columns.len();
@@ -681,7 +681,7 @@ pub(super) fn trial(
     let mut search = Search {
         suffix: suffixes(&weights),
         weights,
-        earlier,
+        later,
         size: (n - model.first_size) / (m - 1),
         groups: [0; 5],
         winner: [0; 5],
@@ -872,7 +872,7 @@ mod tests {
         let mut search = Search {
             suffix: suffixes(&rows),
             weights: rows.to_vec(),
-            earlier: vec![0; 7],
+            later: [0; WIDTH],
             size: 2,
             groups: [0; 5],
             winner: [0b11, 0b1100, 0b1110000, 0, 0],
@@ -954,6 +954,36 @@ mod tests {
             if n == 7 {
                 let exceptional = sizes.iter().position(|&s| s == 3).unwrap();
                 assert_eq!(point.x[exceptional * n], 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn skipping_a_job_skips_only_its_interchangeable_successors() {
+        // Jobs 1, 3 and 5 are identical up to a matching permutation of
+        // resources. Other jobs have equal totals but distinct loads.
+        let mut weights = [
+            vec![1, 3, 0, 3, 0, 3],
+            vec![0, 6, 0, 2, 0, 2],
+            vec![4, 2, 0, 2, 0, 2],
+            vec![0, 2, 0, 6, 0, 2],
+            vec![7, 1, 0, 1, 0, 1],
+            vec![0, 2, 0, 2, 0, 6],
+            vec![2, 0, 8, 0, 0, 0],
+            vec![0, 0, 0, 0, 10, 0],
+        ];
+
+        for sizes in [[2, 2, 2], [2, 3, 3], [3, 2, 3]] {
+            let n = sizes.iter().sum::<usize>();
+            let expected = f64::from(enumerate(&weights[..n], &sizes));
+
+            for _ in 0..n {
+                let (p, ids) = model(&weights[..n], &sizes, 0.);
+                let (point, lower) = trial(&p, &ids, || false, || {}).unwrap();
+
+                assert_eq!(point.objective, expected);
+                assert_eq!(lower, Some(expected));
+                weights[..n].rotate_left(1);
             }
         }
     }
