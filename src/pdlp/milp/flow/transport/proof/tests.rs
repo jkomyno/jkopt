@@ -524,3 +524,16 @@ fn cancellation_detects_an_uneven_batch_crossing_the_poll_boundary() {
     assert!(budget.take(8192).is_none());
     assert_eq!(budget.remaining, 8191);
 }
+
+#[test]
+fn inequalities_alone_do_not_define_shipment_margins() {
+    let rows = Csr::from_triplets(12, 12, (0..12).map(|i| (i, i, 1.))).unwrap();
+    let p = Problem::minimize(
+        vec![1.; 12],
+        rows,
+        Bounds::new(vec![f64::NEG_INFINITY; 12], vec![1.; 12]).unwrap(),
+        Bounds::new(vec![0.; 12], vec![1.; 12]).unwrap(),
+    )
+    .unwrap();
+    assert!(read(&p, &IDS).is_none());
+}

@@ -148,9 +148,21 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
     {
         return None;
     }
-    let binary = binary_mask(p.var_bounds(), ids)?;
+    // Each lane needs two distinct margins. Count them before
+    // building any per-column tables, even for the greedy trial.
     let rows = p.row_bounds();
-    let mut amounts = Vec::new();
+    let count = rows
+        .lower()
+        .iter()
+        .zip(rows.upper())
+        .filter(|(l, h)| l == h)
+        .count();
+
+    if !(2..=128).contains(&count) {
+        return None;
+    }
+    let binary = binary_mask(p.var_bounds(), ids)?;
+    let mut amounts = Vec::with_capacity(count);
 
     let mut ends = vec![[None; 2]; m];
 
@@ -158,12 +170,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
 
     for i in 0..p.num_rows() {
         if rows.lower()[i] == rows.upper()[i] {
-            let margin = amounts.len();
-
-            if margin >= 128 {
-                return None;
-            }
-
+            let margin = amounts.len() as u8;
             let (cols, values) = p.constraints().row(i);
             let weight = *values.first()?;
             let amount = exact_ratio(rows.lower()[i], weight)?;
@@ -200,7 +207,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
     for (flow, link) in links.into_iter().enumerate() {
         if let Some((switch, cap)) = link {
             let [u, v] = ends[flow];
-            let (u, v) = (u?, v?);
+            let (u, v) = (usize::from(u?), usize::from(v?));
             let (rate, setup) = (p.objective()[flow], p.objective()[switch]);
             // No exchange can exceed either endpoint's total.
             let load = amounts[u].min(amounts[v]);
