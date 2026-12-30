@@ -4,6 +4,8 @@
 
 use super::{Incumbent, Problem, candidate, units::quotient};
 
+mod cover;
+
 const SCALE: f64 = (1 << 20) as f64;
 
 struct Resource {
@@ -225,10 +227,16 @@ impl Costs {
 // marginal cap above. Thus a singleton or pair minimizes each bin even
 // when larger sets are permitted. All sums fit in 64 bits for 64 bins,
 // 64 jobs, 8 resources and scaled weights below 2^37.
-fn lower(cost: &Costs, ceiling: &[i64], target: Option<f64>, stop: &impl Fn() -> bool) -> i64 {
+fn lower(
+    cost: &Costs,
+    ceiling: &[i64],
+    target: Option<f64>,
+    stop: &impl Fn() -> bool,
+) -> (i64, [i64; 64]) {
     let n = ceiling.len();
     let mut price = ceiling.to_vec();
 
+    let mut best_price = [0; 64];
     let mut gradient = vec![0_i64; n];
     let mut best = 0;
     let scale = *ceiling.iter().max().unwrap() as f64;
@@ -266,7 +274,10 @@ fn lower(cost: &Costs, ceiling: &[i64], target: Option<f64>, stop: &impl Fn() ->
                 gradient[j] -= copies;
             }
         }
-        best = best.max(value);
+        if value > best {
+            best = value;
+            best_price[..n].copy_from_slice(&price);
+        }
         let norm = gradient.iter().map(|&g| g * g).sum::<i64>();
 
         if norm == 0 {
@@ -288,7 +299,7 @@ fn lower(cost: &Costs, ceiling: &[i64], target: Option<f64>, stop: &impl Fn() ->
         }
     }
 
-    best
+    (best, best_price)
 }
 
 fn pairs(cost: &Costs, n: usize, temperature: f64, stop: &impl Fn() -> bool) -> Option<Vec<usize>> {
@@ -388,7 +399,7 @@ pub(super) fn evaluate(
         .max(1);
 
     let temperature = ceiling.iter().sum::<i64>() as f64 / (10 * n) as f64;
-    let point = pairs(&cost, n, temperature, &stop).and_then(|slots| {
+    let candidate_for = |slots: Vec<usize>| {
         let mut x = vec![0.; p.num_vars()];
 
         for (bin, s) in bins.iter().zip(slots.as_chunks::<2>().0) {
@@ -419,11 +430,23 @@ pub(super) fn evaluate(
         }
 
         candidate(p, x, ids, 1e-10)
-    });
+    };
 
-    let raw = lower(&cost, &ceiling, point.as_ref().map(|p| p.objective), &stop);
-    let bound = (raw + unit - 1) / unit * unit;
-    Some((rounded_bound(&bins, bound as f64 / SCALE), point))
+    let mut point = pairs(&cost, n, temperature, &stop).and_then(candidate_for);
+    let (raw, price) = lower(&cost, &ceiling, point.as_ref().map(|p| p.objective), &stop);
+    let rounded = (raw + unit - 1) / unit * unit;
+    let bound = rounded_bound(&bins, rounded as f64 / SCALE);
+    let room = ((bound * SCALE).ceil() as i64 - raw).max(0);
+    if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
+        && !stop()
+        && let Some(matched) = cover::find(&cost, &price[..n], room, &stop).and_then(candidate_for)
+        && point
+            .as_ref()
+            .is_none_or(|old| matched.objective < old.objective)
+    {
+        point = Some(matched);
+    }
+    Some((bound, point))
 }
 
 #[cfg(test)]
@@ -467,7 +490,7 @@ mod tests {
 
             let mut ceiling = [i64::MAX; 4];
             let tables = Costs::build(&bins, &mut ceiling);
-            let bound = lower(&tables, &ceiling, None, &|| false) as f64 / SCALE;
+            let bound = lower(&tables, &ceiling, None, &|| false).0 as f64 / SCALE;
 
             for mask in 1..15 {
                 let mut value = 0.;
@@ -502,9 +525,28 @@ mod tests {
         assert_eq!(cost.profiles[0].copies, 3);
         assert_eq!(cost.owner, [0, 0, 1, 0]);
         assert_eq!(
-            lower(&cost, &ceiling, Some(5.), &|| false),
+            lower(&cost, &ceiling, Some(5.), &|| false).0,
             5 * SCALE as i64
         );
+    }
+
+    #[test]
+    fn priced_cover_reuses_equal_bins_and_obeys_the_combined_penalty() {
+        let n = 5;
+        let mut table = vec![14; 36];
+        for (i, j) in [(0, 2), (1, 3), (4, 4)] {
+            table[(n + 1) * i + j] = if i == j { 0 } else { 2 };
+            table[(n + 1) * j + i] = table[(n + 1) * i + j];
+        }
+        let costs = Costs {
+            profiles: vec![Profile { table, copies: 3 }],
+            owner: vec![0; 3],
+        };
+        let mut point = cover::find(&costs, &[0; 5], 4, &|| false).unwrap();
+        point.sort_unstable();
+        assert_eq!(point, [0, 1, 2, 3, 4, 5]);
+        assert!(cover::find(&costs, &[0; 5], 3, &|| false).is_none());
+        assert!(cover::find(&costs, &[0; 5], 4, &|| true).is_none());
     }
 
     #[test]
