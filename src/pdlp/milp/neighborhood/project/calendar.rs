@@ -89,6 +89,7 @@ struct Search<'a> {
     prices: bound::Prices,
     max_load: usize,
     ending: [usize; HORIZON + 1],
+    finishing: [u64; HORIZON + 1],
     start: [usize; N],
     solution: [usize; N],
     ceiling: i32,
@@ -141,6 +142,9 @@ impl Search<'_> {
         let waiting = state.pending & self.events.arrived[t];
         let newly_possible = self.events.new[t] | !self.events.fits[state.previous];
         let eligible = waiting & self.events.fits[state.room] & newly_possible;
+        let eligible =
+            self.order
+                .adjacent(self.model, &self.events, self.finishing[t], t, eligible);
         let mut next = self.model.horizon;
         let mut completion = self.events.finish[t];
         let mut freed = [self.model.horizon as u16; CAPACITY + 1];
@@ -322,6 +326,7 @@ impl Search<'_> {
                         let job = self.model.jobs[i];
                         self.start[i] = t;
                         self.ending[t + job.duration] += job.load;
+                        self.finishing[t + job.duration] |= 1 << i;
                     }
                     self.visit(State {
                         time: event,
@@ -336,6 +341,7 @@ impl Search<'_> {
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
                         self.ending[t + job.duration] -= job.load;
+                        self.finishing[t + job.duration] ^= 1 << i;
                     }
                 }
             }
@@ -377,6 +383,7 @@ impl Calendar {
             max_load: self.jobs.iter().map(|j| j.load).max()?,
             prices,
             ending: [0; HORIZON + 1],
+            finishing: [0; HORIZON + 1],
             start: [0; N],
             solution: [0; N],
             ceiling: 0,

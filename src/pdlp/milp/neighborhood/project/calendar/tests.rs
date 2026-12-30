@@ -247,3 +247,33 @@ fn exchanging_equal_jobs_respects_release_deadline_and_delay_cost() {
     assert!(!order.inverted(3, 3));
     assert_eq!(model.minimum(&|| false).unwrap().1, 4);
 }
+
+#[test]
+fn adjacent_swaps_require_both_windows_and_nonincreasing_cost() {
+    // At time 4 the long job has just finished. In the first row the
+    // short job could instead run at 0. The final rows violate a
+    // different condition each.
+    for (latest, release, due, swap) in [
+        (2, 0, 0, true),
+        (2, 0, 2, true),
+        (2, 0, 3, false),
+        (1, 0, 0, false),
+        (2, 1, 0, false),
+    ] {
+        let model = make(1, &[(0, latest, 4, 1, 0), (release, 5, 2, 1, due)]);
+        let order = exchange::Order::new(&model);
+        let events = Events::new(&model);
+        assert_eq!(order.adjacent(&model, &events, 1, 4, 2) == 0, swap);
+
+        let mut room = vec![model.capacity; model.horizon];
+        let best = enumerate(&model.jobs, &mut room, false).unwrap();
+        assert_eq!(model.minimum(&|| false).unwrap().1, best);
+    }
+
+    // Reversing two adjacent jobs could overload a third one if
+    // their heights differed.
+    let model = make(2, &[(0, 2, 4, 1, 0), (0, 4, 2, 2, 0), (0, 0, 4, 1, 0)]);
+    let (schedule, cost) = model.minimum(&|| false).unwrap();
+    assert_eq!(&schedule[..3], &[0, 4, 0]);
+    assert_eq!(cost, 4);
+}
