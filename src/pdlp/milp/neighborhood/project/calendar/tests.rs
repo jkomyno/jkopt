@@ -211,3 +211,16 @@ fn tight_start_prices_force_a_whole_batch_before_subset_search() {
     assert_eq!(search.solution[0], 12);
     assert!(search.solution[1..16].iter().all(|&t| t == 0));
 }
+
+#[test]
+fn a_delayed_job_that_fits_can_start_one_slot_after_an_event() {
+    // At time 0 the second job could occupy the spare unit. It must
+    // wait for the full-capacity job at time 1, but no longer.
+    let model = make(2, &[(0, 0, 1, 1, 0), (0, 2, 3, 1, 0), (1, 1, 1, 2, 1)]);
+    let (schedule, cost) = model.minimum(&|| false).unwrap();
+    assert_eq!(&schedule[..3], &[0, 2, 1]);
+    assert_eq!(cost, 2);
+
+    let too_short = make(2, &[(0, 0, 1, 1, 0), (0, 1, 3, 1, 0), (1, 1, 1, 2, 1)]);
+    assert!(too_short.minimum(&|| false).is_none());
+}

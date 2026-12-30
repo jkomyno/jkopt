@@ -291,6 +291,11 @@ impl Search<'_> {
 
                     if job.load > room {
                         begin = begin.max(usize::from(freed[job.load - room]).min(finish));
+                    } else {
+                        // Free capacity stays constant until the next event.
+                        // A waiting job that fits now could move left one
+                        // slot if it started at that event.
+                        begin = begin.max(event + 1);
                     }
                     if begin > job.latest
                         || (free & (1 << i) != 0 && event >= job.release + job.duration)
