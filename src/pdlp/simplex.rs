@@ -880,6 +880,14 @@ impl Simplex {
         self.weights.fill(1.0);
     }
 
+    // The next LP overwrites these arrays while initializing the
+    // basis and computing KKT residuals. After solve, an independent
+    // price check can reuse the storage without reading solver state.
+    pub(super) fn price_work(&mut self) -> certificate::BoxPrices<'_> {
+        let work = &mut self.work;
+        certificate::BoxPrices([&mut work.reduced, &mut work.edge, &mut work.products.aty])
+    }
+
     // Scaling preserves the row indices. A primal heuristic can borrow
     // this adjacency without depending on the signs or scales in [-A I].
     pub(super) fn column_rows(&self, j: usize) -> &[u32] {

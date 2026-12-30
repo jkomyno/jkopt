@@ -2971,7 +2971,7 @@ fn search(
                 continue;
             }
             retried = false;
-            let node = solver.problem();
+            let node = &solver.problem;
 
             // Otherwise retain fractional bounds for ordering siblings.
             // The LP estimate only selects a rounding opportunity. The
@@ -2995,11 +2995,18 @@ fn search(
                 prices::project(node, &mut lp.y);
             }
 
+            let mut checked = || {
+                let work = match &mut solver.backend {
+                    super::Backend::Simplex(simplex) => Some(simplex.price_work()),
+                    _ => None,
+                };
+                prices::bound_with(work, node, domain, &lp.y, step)
+            };
             match lp.status {
                 Status::TimeLimit | Status::IterationLimit => {
                     // An unfinished simplex iterate can still certify a dual
                     // bound. Its primal point need not satisfy the rows.
-                    if let Some(b) = prices::bound(node, domain, &lp.y, step) {
+                    if let Some(b) = checked() {
                         bound = bound.max(b);
                     }
 
@@ -3021,7 +3028,7 @@ fn search(
                     bound = f64::INFINITY;
                 }
                 Status::Optimal => {
-                    if let Some(b) = prices::bound(node, domain, &lp.y, step)
+                    if let Some(b) = checked()
                         .or_else(|| certificate::repair_prices(node, domain, &lp.y))
                         .or_else(|| {
                             // A tiny reduced cost can price an infinite endpoint.
@@ -3689,8 +3696,8 @@ fn search(
                     // The LP failed to produce a certified solution. The
                     // Lagrangian box minimum is valid for *any* row prices.
                     // Retain the inherited bound if the price check fails.
-                    if let Some(b) = prices::bound(node, domain, &lp.y, step)
-                        .or_else(|| certificate::repair_prices(node, domain, &lp.y))
+                    if let Some(b) =
+                        checked().or_else(|| certificate::repair_prices(node, domain, &lp.y))
                     {
                         bound = bound.max(b);
                     }

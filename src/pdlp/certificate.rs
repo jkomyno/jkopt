@@ -4,6 +4,7 @@ pub(super) mod balance;
 pub(super) mod integer;
 mod price;
 
+pub(super) use price::BoxPrices;
 use price::box_minimum;
 
 use super::{Bounds, Point, Problem, Status, presolve};

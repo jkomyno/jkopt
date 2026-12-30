@@ -449,8 +449,14 @@ fn evaluate(
         }
         Status::Optimal | Status::IterationLimit | Status::TimeLimit => {
             super::prices::project(&child, &mut lp.y);
-            super::prices::bound(&child, child.var_bounds(), &lp.y, objective_step)
-                .unwrap_or(f64::NEG_INFINITY)
+            super::prices::bound_with(
+                Some(simplex.price_work()),
+                &child,
+                child.var_bounds(),
+                &lp.y,
+                objective_step,
+            )
+            .unwrap_or(f64::NEG_INFINITY)
         }
         _ => f64::NEG_INFINITY,
     };

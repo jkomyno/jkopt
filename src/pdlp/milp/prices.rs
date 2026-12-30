@@ -37,7 +37,20 @@ pub(super) fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
 }
 
 pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<f64>) -> Option<f64> {
-    let b = certificate::lower_bound(p, vars, y)?;
+    bound_with(None, p, vars, y, step)
+}
+
+pub(super) fn bound_with(
+    work: Option<certificate::BoxPrices<'_>>,
+    p: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    step: Option<f64>,
+) -> Option<f64> {
+    let b = match work {
+        Some(mut prices) => prices.lower_bound(p, vars, y),
+        None => certificate::lower_bound(p, vars, y),
+    }?;
     Some(step.map_or(b, |s| objective_cut(b, p.sense().sign() * p.offset(), s)))
 }
 

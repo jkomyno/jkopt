@@ -66,25 +66,104 @@ pub(super) fn box_minimum(
     tail: &[f64],
     cost: Option<f64>,
 ) -> (f64, f64) {
-    const UNBOUNDED: (f64, f64) = (f64::NEG_INFINITY, f64::INFINITY);
-    let size = p.num_vars() + p.num_rows();
+    // A small fixed buffer covers short certificates and rays. The
+    // scratch allocation, if needed, ends before exact replay.
+    let n = p.num_vars();
+    let estimate = {
+        let mut local = [0.; 3 * 128];
+        let mut large;
+        let rates = if n <= 128 {
+            &mut local[..3 * n]
+        } else {
+            large = vec![0.; 3 * n];
+            &mut large[..]
+        };
+        let (sums, tail_rates) = rates.split_at_mut(n);
+        let (errors, remainders) = tail_rates.split_at_mut(n);
+        minimum::<false>(p, vars, y, tail, cost, [sums, errors, remainders])
+    };
+    (resolve(p, vars, y, tail, cost, estimate.0), estimate.1)
+}
+
+// Three independent arrays store the components of a FilteredDot.
+// A finished simplex relaxation can lend all three without allocating.
+pub(in crate::pdlp) struct BoxPrices<'a>(pub [&'a mut [f64]; 3]);
+
+impl BoxPrices<'_> {
+    pub(in crate::pdlp) fn lower_bound(
+        &mut self,
+        p: &Problem,
+        vars: &Bounds,
+        y: &[f64],
+    ) -> Option<f64> {
+        let n = p.num_vars();
+        if self.0.iter().any(|v| v.len() < n) {
+            return super::lower_bound(p, vars, y);
+        }
+        let rates = self.0.each_mut().map(|v| &mut **v);
+        let cost = Some(p.sense().sign());
+        let (estimate, _) = minimum::<true>(p, vars, y, &[], cost, rates);
+        let bound = resolve(p, vars, y, &[], cost, estimate);
+        bound.is_finite().then_some(bound)
+    }
+}
+
+fn resolve(
+    p: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    tail: &[f64],
+    cost: Option<f64>,
+    estimate: Option<f64>,
+) -> f64 {
+    estimate
+        .or_else(|| {
+            exact_minimum(p, vars, y, tail, cost.unwrap_or(0.), |terms| {
+                rounded_dot(terms)
+            })
+        })
+        .unwrap_or(f64::NEG_INFINITY)
+}
+
+fn minimum<const BORROWED: bool>(
+    p: &Problem,
+    vars: &Bounds,
+    y: &[f64],
+    tail: &[f64],
+    cost: Option<f64>,
+    rates: [&mut [f64]; 3],
+) -> (Option<f64>, f64) {
+    const UNBOUNDED: (Option<f64>, f64) = (Some(f64::NEG_INFINITY), f64::INFINITY);
+    let n = p.num_vars();
+    let [sums, errors, remainders] = rates.map(|v| &mut v[..n]);
+    if BORROWED {
+        // A node check uses the unrefined row prices and the signed
+        // objective. Writing its costs resets all leading sums.
+        debug_assert!(tail.is_empty() && cost == Some(p.sense().sign()));
+        errors.fill(0.);
+        remainders.fill(0.);
+    }
+    let size = n + p.num_rows();
     let factor = FilteredDot::factor(size);
 
-    let mut reduced = vec![FilteredDot::default(); p.num_vars()];
     let mut gap = FilteredDot::default();
 
     if let Some(sign) = cost {
         if sign.abs() == 1. {
             gap.dot.sum = sign * p.offset();
 
-            for (r, &c) in reduced.iter_mut().zip(p.objective()) {
-                r.dot.sum = sign * c;
+            for (r, &c) in sums.iter_mut().zip(p.objective()) {
+                *r = sign * c;
             }
         } else {
             gap.add(sign, p.offset());
 
-            for (r, &c) in reduced.iter_mut().zip(p.objective()) {
+            for (j, &c) in p.objective().iter().enumerate() {
+                let mut r = FilteredDot::default();
                 r.add(sign, c);
+                sums[j] = r.dot.sum;
+                errors[j] = r.dot.error;
+                remainders[j] = r.remainders;
             }
         }
     }
@@ -92,7 +171,11 @@ pub(super) fn box_minimum(
     let mut magnitude = 0.;
 
     for (i, &v) in y.iter().enumerate() {
-        let low = tail.get(i).copied().unwrap_or(0.);
+        let low = if BORROWED {
+            0.
+        } else {
+            tail.get(i).copied().unwrap_or(0.)
+        };
 
         if v == 0. && low == 0. {
             continue;
@@ -108,28 +191,39 @@ pub(super) fn box_minimum(
         let (indices, values) = p.constraints().row(i);
 
         for (&j, &a) in indices.iter().zip(values) {
-            let r = &mut reduced[j as usize];
+            let j = j as usize;
+            let mut r = FilteredDot {
+                dot: super::Dot {
+                    sum: sums[j],
+                    error: errors[j],
+                },
+                remainders: remainders[j],
+            };
             r.add(-v, a);
 
             if low != 0. {
                 r.add(-low, a);
             }
+            sums[j] = r.dot.sum;
+            errors[j] = r.dot.error;
+            remainders[j] = r.remainders;
         }
     }
-    for (j, rate) in reduced.into_iter().enumerate() {
+    for j in 0..n {
+        let rate = FilteredDot {
+            dot: super::Dot {
+                sum: sums[j],
+                error: errors[j],
+            },
+            remainders: remainders[j],
+        };
         let Some(term) = gap.price(vars, j, rate, factor) else {
             return UNBOUNDED;
         };
         magnitude += term;
     }
 
-    let bound = gap.rounded(size).or_else(|| {
-        exact_minimum(p, vars, y, tail, cost.unwrap_or(0.), |terms| {
-            rounded_dot(terms)
-        })
-    });
-
-    (bound.unwrap_or(f64::NEG_INFINITY), magnitude)
+    (gap.rounded(size), magnitude)
 }
 
 pub(super) fn strict_separation(p: &Problem, y: &[f64]) -> bool {
@@ -205,6 +299,77 @@ fn exact_minimum<T>(
 mod tests {
     use super::*;
     use crate::{Certificate, Csr};
+
+    #[test]
+    fn box_prices_reset_after_an_unbounded_or_different_sized_problem() {
+        let mut scratch = [[f64::NAN; 512]; 3];
+        let mut work = BoxPrices(scratch.each_mut().map(|v| &mut v[..]));
+        for n in [129, 128, 512, 513, 57, 300, 129] {
+            let p = Problem::maximize(
+                vec![-1.; n],
+                Csr::from_triplets(1, n, (0..n).map(|j| (0, j, 2.))).unwrap(),
+                Bounds::equal_to(vec![3.]).unwrap(),
+                Bounds::new(vec![-1.; n], vec![2.; n]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(-3.)
+            .unwrap();
+            assert_eq!(work.lower_bound(&p, &Bounds::free(n), &[1.]), None);
+            assert_eq!(
+                work.lower_bound(&p, p.var_bounds(), &[0.]),
+                Some(3. - n as f64)
+            );
+            assert_eq!(work.lower_bound(&p, p.var_bounds(), &[0.5]), Some(4.5));
+            assert_eq!(
+                work.lower_bound(&p, p.var_bounds(), &[1.]),
+                Some(6. - 2. * n as f64)
+            );
+            assert_eq!(
+                work.lower_bound(&p, p.var_bounds(), &[-0.5]),
+                Some(1.5 - 2. * n as f64)
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_rates_match_fresh_rates_through_cancellation_and_exact_replay() {
+        let n = 155;
+        let mut storage = [[f64::INFINITY; 155]; 3];
+        let mut work = BoxPrices(storage.each_mut().map(|v| &mut v[..]));
+        let wide = 2f64.powi(200);
+        let tiny = 2f64.powi(-800);
+        let row = [wide, 1., -wide, tiny, -tiny];
+        for sense in [Problem::minimize, Problem::maximize] {
+            let p = sense(
+                (0..n).map(|j| if j % 2 == 0 { 1. } else { -2. }).collect(),
+                Csr::from_triplets(
+                    5,
+                    n,
+                    (0..n).flat_map(|j| row.into_iter().enumerate().map(move |(i, v)| (i, j, v))),
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![0.; 5]).unwrap(),
+                Bounds::new(vec![-3.; n], vec![2.; n]).unwrap(),
+            )
+            .unwrap();
+            for y in [
+                [1.; 5],
+                [1., 1., 1., 0., tiny],
+                [0., 1., 0., 0., 0.],
+                [1., 1., 1., 1., 0.],
+                [-1., 0., -1., 1., 1.],
+            ] {
+                let v = box_minimum(&p, p.var_bounds(), &y, &[], Some(p.sense().sign())).0;
+                let found = work.lower_bound(&p, p.var_bounds(), &y).unwrap();
+                assert_eq!(found.to_bits(), v.to_bits());
+                let exact = exact_minimum(&p, p.var_bounds(), &y, &[], p.sense().sign(), |terms| {
+                    rounded_dot(terms)
+                })
+                .unwrap();
+                assert_eq!(found.to_bits(), exact.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn a_separating_ray_must_cancel_exactly_on_free_columns() {
