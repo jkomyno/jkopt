@@ -7,7 +7,7 @@ use super::super::{Backend, BasisStatus, Solution};
 use super::{
     Bounds, Duration, Incumbent, Instant, Problem, Settings, Solver, Status, candidate, certificate,
 };
-use crate::{Csr, Sense};
+use crate::Csr;
 use std::collections::BTreeSet;
 
 mod project;
@@ -222,8 +222,6 @@ pub(super) fn run(
         base = Some(Solver::new_simplex(p, settings.clone()).ok()?);
     }
 
-    let mut x = point.x.clone();
-    let mut cost = sign * point.objective;
     let mut radius = if mixed { 2 } else { RADIUS };
     let mut moved = true;
 
@@ -234,22 +232,23 @@ pub(super) fn run(
 
         // RINS depends only on the incumbent. Repeating it without a new
         // one would solve the same LPs.
-        let mut point = if moved && !mixed {
-            s.rins(base.as_mut()?, root, &x, cost)
+        let current = found.as_ref().unwrap_or(point);
+        let x = &current.x;
+        let cost = sign * current.objective;
+        let mut next = if moved && !mixed {
+            s.rins(base.as_mut()?, root, x, cost)
         } else {
             None
         };
 
-        if point.is_none() && !s.spent {
-            point = s.local(base.as_ref(), &settings, &x, cost, radius);
+        if next.is_none() && !s.spent {
+            next = s.local(base.as_ref(), &settings, x, cost, radius);
         }
 
-        moved = point.is_some();
+        moved = next.is_some();
 
-        if let Some(point) = point {
-            x.clone_from(&point.x);
-            cost = sign * point.objective;
-            found = Some(point);
+        if moved {
+            found = next;
         } else if radius >= integers.len() {
             // The ball already covered the whole cube.
             break;
@@ -882,36 +881,33 @@ fn perturb(target: &mut [bool], x: &[f64], count: usize) {
 
 // Append the Hamming ball sum(x: center=0) + sum(1-x: center=1) <= radius.
 fn ball(p: &Problem, ids: &[usize], center: &[f64], radius: usize) -> Option<Problem> {
-    let (m, n) = (p.num_rows(), p.num_vars());
+    use super::copy_prefix;
+
     let a = p.constraints();
-    let mut entries = Vec::with_capacity(a.nnz() + n);
+    let height = p.num_rows() + 1;
+    let entries = a.nnz().checked_add(ids.len())?;
+    let end = u32::try_from(entries).ok()?;
+    let mut ptr = copy_prefix(a.row_ptr(), height + 1);
+    ptr.push(end);
+    let mut cols = copy_prefix(a.col_idx(), entries);
+    let mut values = copy_prefix(a.values(), entries);
 
-    for i in 0..m {
-        let (cols, values) = a.row(i);
-        entries.extend(cols.iter().zip(values).map(|(&j, &v)| (i, j as usize, v)));
+    // Search has validated and deduplicated the integer columns.
+    // The existing rows are already ordered. Sort only the new one.
+    cols.extend(ids.iter().map(|&j| j as u32));
+    let row = &mut cols[a.nnz()..];
+    if !row.is_sorted() {
+        row.sort_unstable();
     }
+    values.extend(row.iter().map(|&j| 1. - 2. * center[j as usize]));
+    let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, cols, values).ok()?;
 
-    entries.extend(ids.iter().map(|&j| (m, j, 1. - 2. * center[j])));
-    let mut lo = p.row_bounds().lower().to_vec();
-    let mut hi = p.row_bounds().upper().to_vec();
-
+    let mut lo = copy_prefix(p.row_bounds().lower(), height);
+    let mut hi = copy_prefix(p.row_bounds().upper(), height);
     lo.push(f64::NEG_INFINITY);
     hi.push(radius as f64 - ids.iter().map(|&j| center[j]).sum::<f64>());
 
-    let build = match p.sense() {
-        Sense::Minimize => Problem::minimize,
-        Sense::Maximize => Problem::maximize,
-    };
-
-    build(
-        p.objective().to_vec(),
-        Csr::from_triplets(m + 1, n, entries).ok()?,
-        Bounds::new(lo, hi).ok()?,
-        p.var_bounds().clone(),
-    )
-    .ok()?
-    .with_offset(p.offset())
-    .ok()
+    p.with_linear_rows(matrix, Bounds::new(lo, hi).ok()?)
 }
 
 #[cfg(test)]
@@ -1544,6 +1540,24 @@ mod tests {
         let point = s.dive(&mut solver, vec![0.], vec![1.], f64::INFINITY);
 
         assert_eq!(point.unwrap().x, [0.]);
+    }
+
+    #[test]
+    fn ball_preserves_parent_and_counts_only_unsorted_integer_subset() {
+        let p = cycle(6).with_offset(13.).unwrap();
+        let center = [0., 1., 0.25, 1., 0., 0.5];
+        let near = ball(&p, &[4, 1, 3], &center, 1).unwrap();
+        assert_eq!(
+            near.constraints().row(6),
+            (&[1, 3, 4][..], &[-1., -1., 1.][..])
+        );
+        assert_eq!(near.row_bounds().upper()[6], -1.);
+        assert_eq!(near.offset(), p.offset());
+        assert!(std::ptr::eq(p.objective(), near.objective()));
+        assert_eq!(p.num_rows(), 6);
+        for i in 0..6 {
+            assert_eq!(p.constraints().row(i), near.constraints().row(i));
+        }
     }
 
     #[test]
