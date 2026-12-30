@@ -2031,6 +2031,12 @@ fn search(
             return Ok(result.presolved(point, start.elapsed()));
         }
 
+        if let Some(point) = spacing::trial(problem, integer_columns, || fraction_expired(3))
+            && sign * point.objective >= bound.max(pooled)
+        {
+            return Ok(result.presolved(point, start.elapsed()));
+        }
+
         // An exact fleet assignment may need the recovered units
         // or gate directions. Carry its LP charges through the retry.
         if result.incumbent.is_none()

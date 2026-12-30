@@ -1,7 +1,7 @@
 //! Exclude the all-rewards face by proving that mutually separated
 //! coordinates cannot fit in their combined interval.
 
-use super::Problem;
+use super::{Incumbent, Problem, jump};
 use std::collections::BTreeMap;
 
 struct Row {
@@ -42,7 +42,11 @@ impl Row {
     }
 }
 
-fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool) -> Option<bool> {
+// Removing every improving assignment from the cheapest box face
+// raises the lower bound by at least the smallest nonzero price.
+// Prices and offsets fit in MAX, so the sum of at most 2,049 terms
+// is an exact integer both here and in the original objective.
+fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool) -> Option<f64> {
     let n = p.num_vars();
     let vars = p.var_bounds();
     let rows = p.row_bounds();
@@ -52,41 +56,43 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
         || ids.len() >= n
         || n - ids.len() > 128
         || p.num_rows() > 8192
-        || p.offset() != 0.
+        || p.offset().abs() > MAX as f64
+        || p.offset().fract() != 0.
         || stop()
     {
         return None;
     }
-    let binary = super::binary_mask(vars, ids)?;
-
-    let mut sum = 0;
+    let mut sum = (sign * p.offset()) as i64;
     let mut least = MAX;
-    let mut basis = Vec::new();
+    let mut priced = 0;
 
-    for (j, &c) in p.objective().iter().enumerate() {
-        if c == 0. {
-            continue;
-        }
-        let gain = -sign * c;
-
-        if !binary[j] || !(1. ..=MAX as f64).contains(&gain) || gain.fract() != 0. {
+    // Check eligibility before building the elimination tables. Several
+    // mixed models have a price only on the continuous columns.
+    for &j in ids {
+        let c = sign * p.objective()[j];
+        if vars.lower()[j] != 0. || vars.upper()[j] != 1. || c.fract() != 0. || c.abs() > MAX as f64
+        {
             return None;
         }
-        sum += gain as i64;
-        least = least.min(gain as i64);
-        basis.push((
-            j,
-            Row {
-                terms: BTreeMap::from([(j, 1)]),
-                rhs: 1,
-            },
-        ));
+        if c != 0. {
+            priced += 1;
+            sum += (c as i64).min(0);
+            least = least.min(c.abs() as i64);
+        }
     }
-    // Any improvement must collect every reward, even the smallest.
-    if basis.is_empty() || sign * cost != (least - sum) as f64 {
+
+    // Any improvement must use every priced bit at its cheaper end.
+    let lower = (sum + least) as f64;
+
+    if priced == 0
+        || cost.is_some_and(|v| sign * v != lower)
+        || p.objective().iter().filter(|&&c| c != 0.).count() != priced
+    {
         return None;
     }
 
+    let binary = super::binary_mask(vars, ids)?;
+    let mut basis = Vec::new();
     let mut choices = Vec::new();
 
     let mut arcs = vec![None; n];
@@ -102,9 +108,10 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
             if i % 64 == 0 && stop() {
                 return None;
             }
-            let u = rows.upper()[i];
+            let (l, h) = (rows.lower()[i], rows.upper()[i]);
+            let (u, side) = if h.is_finite() { (h, 1) } else { (-l, -1) };
 
-            if (u == rows.lower()[i]) != equality || u.abs() > MAX as f64 || u.fract() != 0. {
+            if (l == h) != equality || u.abs() > MAX as f64 || u.fract() != 0. {
                 continue;
             }
             let (cols, v) = p.constraints().row(i);
@@ -113,15 +120,28 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
                 continue;
             }
 
-            let mut row = Row {
-                terms: cols
-                    .iter()
-                    .zip(v)
-                    .filter(|&(_, &a)| a != 0.)
-                    .map(|(&j, &a)| (j as usize, a as i64))
-                    .collect(),
-                rhs: u as i64,
-            };
+            // Apply all fixed prices in one pass over the row. This
+            // also avoids a separate one-entry equation for each
+            // priced bit in the basis.
+            let mut rhs = u as i64;
+            let mut terms = BTreeMap::new();
+
+            for (&j, &v) in cols.iter().zip(v) {
+                let j = j as usize;
+                let coefficient = side * v as i64;
+                let c = sign * p.objective()[j];
+                if c < 0. {
+                    rhs -= coefficient;
+                } else if c == 0. && coefficient != 0 {
+                    terms.insert(j, coefficient);
+                }
+            }
+
+            if rhs.abs() > MAX {
+                return None;
+            }
+
+            let mut row = Row { terms, rhs };
             row.reduce(&basis)?;
 
             if equality {
@@ -137,13 +157,14 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
                 continue;
             }
 
-            if row.rhs < 0 && row.terms.iter().all(|(&j, &a)| binary[j] && a < 0) {
-                choices.push(row.terms);
-                continue;
-            }
-
             let mut coordinates = row.terms.iter().filter(|&(j, _)| !binary[*j]);
             let Some((&x, &a)) = coordinates.next() else {
+                // Starting at the largest activity, the row needs
+                // some positive bit off or some negative bit on.
+                let high: i64 = row.terms.values().map(|&v| v.max(0)).sum();
+                if high > row.rhs {
+                    choices.push(row.terms);
+                }
                 continue;
             };
 
@@ -152,15 +173,22 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
             }
 
             let Some((&y, &b)) = coordinates.next() else {
-                if row.terms.iter().any(|(&j, &v)| binary[j] && v < 0) {
+                // Relax each switch at its most favorable endpoint.
+                let rhs = row.rhs
+                    - row
+                        .terms
+                        .iter()
+                        .filter_map(|(&j, &v)| binary[j].then_some(v.min(0)))
+                        .sum::<i64>();
+                if rhs > MAX {
                     continue;
                 }
 
                 if a > 0 {
-                    hi[x] = hi[x].min(row.rhs);
+                    hi[x] = hi[x].min(rhs);
                     bounded[x].1 = true;
                 } else {
-                    lo[x] = lo[x].max(-row.rhs);
+                    lo[x] = lo[x].max(-rhs);
                     bounded[x].0 = true;
                 }
 
@@ -173,12 +201,13 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
 
             if let Some((&j, &weight)) = row.terms.iter().find(|&(j, _)| binary[*j]) {
                 let (from, to) = if a > 0 { (x, y) } else { (y, x) };
-                arcs[j] = Some((from, to, weight - row.rhs));
+                // A reversed control enforces the separation at zero.
+                arcs[j] = Some((from, to, weight.max(0) - row.rhs, weight > 0));
             }
         }
     }
 
-    // Each choice needs a nonzero gate. Discard directions that
+    // Each choice needs an active gate. Discard directions that
     // cannot fit. When all remaining gates separate the same two
     // coordinates, even the shortest separation is mandatory.
     let mut edges = BTreeMap::new();
@@ -187,10 +216,14 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
         let mut pair = None;
         let mut gap = i64::MAX;
 
-        for j in group.keys() {
-            let Some((x, y, d)) = arcs[*j] else {
+        for (&j, &a) in &group {
+            let Some((x, y, d, on)) = arcs[j] else {
                 continue 'choice;
             };
+
+            if on != (a < 0) {
+                continue 'choice;
+            }
 
             if bounded[x].0 && bounded[y].1 && hi[y] - lo[x] < d {
                 continue;
@@ -204,7 +237,7 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
             gap = gap.min(d);
         }
 
-        let Some(key) = pair else { return Some(true) };
+        let Some(key) = pair else { return Some(lower) };
         edges.insert(key, gap);
     }
 
@@ -236,15 +269,37 @@ fn contradiction(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool)
             gap = d;
 
             if right - left < gap * (clique.len() as i64 - 1) {
-                return Some(true);
+                return Some(lower);
             }
         }
     }
-    Some(false)
+    None
 }
 
 pub(super) fn proves(p: &Problem, ids: &[usize], cost: f64, stop: impl Fn() -> bool) -> bool {
-    contradiction(p, ids, cost, stop) == Some(true)
+    price(p, ids, Some(cost), &stop).is_some()
+}
+
+// On a recovered formulation, only pay for a primal search after
+// finding a bound. Its point still needs to attain that exact value.
+pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    // A row retry can recover a hidden equality, exposing the gate
+    // terms through elimination. Leave direct inequalities to the
+    // root dive and check its incumbent there.
+    if !p
+        .row_bounds()
+        .lower()
+        .iter()
+        .zip(p.row_bounds().upper())
+        .any(|(l, h)| l == h)
+    {
+        return None;
+    }
+    let lower = price(p, ids, None, &stop)?;
+    let vars = p.var_bounds();
+    let point = jump::trial(p, ids, vars.lower(), vars.upper(), 0., &stop, || {})?;
+    (point.violation == 0. && p.sense().sign() * point.objective == lower && !stop())
+        .then_some(point)
 }
 
 #[cfg(test)]
@@ -300,6 +355,62 @@ mod tests {
         .unwrap();
 
         (p, (n..size).collect())
+    }
+
+    fn reflect(p: &Problem, ids: &[usize], mask: usize) -> Problem {
+        let n = p.num_vars();
+        let m = p.num_rows();
+        let mut a = p.constraints().clone();
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+        let mut cost = p.objective().to_vec();
+        let mut offset = p.offset();
+
+        for (k, &j) in ids.iter().enumerate() {
+            if mask & (1 << k) != 0 {
+                offset += cost[j];
+                cost[j] = -cost[j];
+            }
+        }
+
+        for i in 0..m {
+            let (cols, vs) = a.row_mut(i);
+            for (&j, v) in cols.iter().zip(vs.iter_mut()) {
+                let j = j as usize;
+                if j >= n - ids.len() && mask & (1 << (j - (n - ids.len()))) != 0 {
+                    lo[i] -= *v;
+                    hi[i] -= *v;
+                    *v = -*v;
+                }
+            }
+            if (i + mask) % 3 != 0 {
+                (lo[i], hi[i]) = (-hi[i], -lo[i]);
+                for v in vs {
+                    *v = -*v;
+                }
+            }
+        }
+        Problem::minimize(
+            cost,
+            a,
+            Bounds::new(lo, hi).unwrap(),
+            p.var_bounds().clone(),
+        )
+        .unwrap()
+        .with_offset(offset)
+        .unwrap()
+    }
+
+    #[test]
+    fn assignment_and_separation_switches_can_each_run_backwards() {
+        let (short, ids) = line(3, 5, false);
+        let (long, _) = line(3, 6, false);
+        for mask in 0..(1 << ids.len()) {
+            let p = reflect(&short, &ids, mask);
+            assert!(proves(&p, &ids, -6., || false), "mask {mask}");
+            let p = reflect(&long, &ids, mask);
+            assert!(!proves(&p, &ids, -6., || false), "mask {mask}");
+        }
     }
 
     #[test]
