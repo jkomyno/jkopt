@@ -4,11 +4,12 @@
 
 use super::{LIFE, Problem, model::shape};
 
-#[derive(Default, Clone)]
+// The reader caps both dimensions at 2048 and service life at LIFE.
+#[derive(Default)]
 struct Item {
-    period: Option<usize>,
-    next: Option<usize>,
-    ages: usize,
+    period: Option<u16>,
+    next: Option<u16>,
+    ages: u8,
     reverse: bool,
 }
 
@@ -45,7 +46,7 @@ pub(in crate::pdlp::milp) fn orientations(
                 // All ages contributing to one service share a shortage.
                 for &k in ix {
                     if k != j {
-                        cols[k as usize].ages = ix.len() - 1;
+                        cols[k as usize].ages = (ix.len() - 1) as u8;
                     }
                 }
             }
@@ -58,7 +59,7 @@ pub(in crate::pdlp::milp) fn orientations(
                     // budget with different decimal coefficients. Use
                     // the first incidence for the period label.
                     if unit.period.is_none() {
-                        unit.period = Some(r);
+                        unit.period = Some(r as u16);
                         unit.reverse = (w < 0.) == rows.upper()[r].is_finite();
                     }
                 }
@@ -82,9 +83,9 @@ pub(in crate::pdlp::milp) fn orientations(
         let t = cols[sale].period?;
         let old = items.clone().find(|&j| cols[j].period != Some(t))?;
         let kept = items.find(|&j| j != old && j != sale)?;
-        previous[t] = true;
+        previous[usize::from(t)] = true;
         cols[sale].reverse ^= true;
-        cols[old].next = Some(kept);
+        cols[old].next = Some(kept as u16);
     }
     for r in 0..p.num_rows() {
         let (ix, v) = a.row(r);
@@ -104,9 +105,9 @@ pub(in crate::pdlp::milp) fn orientations(
         // At entry the only purchase is the one with a full useful
         // life ahead. All later same-period pairs are purchases.
         let sale = cols[active].period != Some(t)
-            || (!previous[t]
+            || (!previous[usize::from(t)]
                 && (1..cols[active].ages)
-                    .try_fold(active, |j, _| cols[j].next)
+                    .try_fold(active, |j, _| cols[j].next.map(usize::from))
                     .is_none());
         cols[other].reverse ^= sale;
     }
