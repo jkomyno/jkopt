@@ -400,7 +400,7 @@ class FormsTest(unittest.TestCase):
             self.model.write_text(case["original"])
             form(self.model, self.changed, "mixed-complement", 43103)
 
-    def test_fleet_targets_survive_permutation_and_sign_changes(self):
+    def test_generated_targets_survive_permutation_and_sign_changes(self):
         for panel, count in (
             ("fleet", 6),
             ("volume", 5),
@@ -408,6 +408,7 @@ class FormsTest(unittest.TestCase):
             ("long-fleet", 4),
             ("scaled-fleet", 6),
             ("renewal", 4),
+            ("limits", 3),
         ):
             _, cases, _ = selection(
                 argparse.ArgumentParser(),

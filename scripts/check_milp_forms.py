@@ -33,6 +33,7 @@ GENERATED = (
     "long-fleet",
     "scaled-fleet",
     "renewal",
+    "limits",
 )
 FIELDS = (
     "round",
@@ -94,7 +95,11 @@ def generated(seed, count, panel="generated"):
         (check_start_choices, "direct-windows"),
         (check_start_choices, "peak-windows"),
     )
-    if panel == "renewal":
+    if panel == "limits":
+        import check_shared_limits
+
+        families = [(check_shared_limits, suite) for suite in check_shared_limits.SUITES]
+    elif panel == "renewal":
         families = [(check_renewals, suite) for suite in check_renewals.SUITES]
     elif panel == "delivery":
         import check_backlogs
