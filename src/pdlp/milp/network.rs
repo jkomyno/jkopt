@@ -2,6 +2,7 @@
 //! directed cuts against the activation costs using integer arithmetic.
 
 mod forest;
+mod series;
 
 use super::{Duration, Incumbent, Problem, candidate, integral::Signs, links::gated_columns};
 use crate::Sense;
@@ -192,114 +193,6 @@ impl Network {
             incoming,
             outgoing,
         })
-    }
-
-    // Ignore arc capacities. For each two-terminal component, record
-    // the minimum inflow, cost there, and a single surcharge for ANY
-    // larger inflow. A leaf pays once for all positive flow.
-    fn series_bound(&self, stop: &impl Fn() -> bool) -> Option<u64> {
-        use std::collections::BTreeMap;
-
-        #[derive(Clone, Copy)]
-        struct Edge {
-            minimum: i64,
-            // Outflow equals inflow minus internal net demand.
-            demand: i64,
-            cost: u64,
-            extra: u64,
-        }
-
-        impl Edge {
-            fn parallel(&mut self, b: Self) {
-                // All excess can take the cheaper of the two routes.
-                self.minimum += b.minimum;
-                self.demand += b.demand;
-                self.cost += b.cost;
-                self.extra = self.extra.min(b.extra);
-            }
-
-            fn series(self, balance: i64, b: Self) -> Self {
-                let used = self.demand + balance;
-                let minimum = self.minimum.max(used + b.minimum);
-                let cost = self.cost
-                    + b.cost
-                    + if minimum > self.minimum {
-                        self.extra
-                    } else {
-                        0
-                    }
-                    + if minimum - used > b.minimum {
-                        b.extra
-                    } else {
-                        0
-                    };
-                Self {
-                    minimum,
-                    demand: used + b.demand,
-                    cost,
-                    extra: self.cost + b.cost + self.extra + b.extra - cost,
-                }
-            }
-        }
-
-        let n = self.balance.len();
-
-        if n > 512 || self.arcs.len() > 2048 {
-            return None;
-        }
-
-        let mut edges = BTreeMap::new();
-
-        for arc in &self.arcs {
-            let edge = Edge {
-                minimum: 0,
-                demand: 0,
-                cost: 0,
-                extra: arc.cost,
-            };
-            edges
-                .entry((arc.from, arc.to))
-                .and_modify(|a: &mut Edge| a.parallel(edge))
-                .or_insert(edge);
-        }
-
-        let mut degree = vec![[0; 2]; n];
-
-        while edges.len() > 1 {
-            if stop() {
-                return None;
-            }
-
-            degree.fill([0; 2]);
-
-            for &(u, v) in edges.keys() {
-                degree[u][0] += 1;
-                degree[v][1] += 1;
-            }
-
-            let mid = degree.iter().position(|&d| d == [1, 1])?;
-            let &(u, _) = edges.keys().find(|&&(_, v)| v == mid)?;
-            let &(_, v) = edges.keys().find(|&&(u, _)| u == mid)?;
-
-            if u == v {
-                return None;
-            }
-            let a = edges.remove(&(u, mid))?;
-            let b = edges.remove(&(mid, v))?;
-            let merged = a.series(self.balance[mid], b);
-            edges
-                .entry((u, v))
-                .and_modify(|a| a.parallel(merged))
-                .or_insert(merged);
-        }
-        let ((u, v), edge) = edges.pop_first()?;
-        let input = -self.balance[u];
-
-        if input < edge.minimum || input - edge.demand != self.balance[v] {
-            return None;
-        }
-
-        Some(edge.cost + if input > edge.minimum { edge.extra } else { 0 })
     }
 
     // Directed Steiner tree relaxation for a single source. Every feasible
@@ -619,6 +512,17 @@ pub(super) fn trial(
         return Some(solution);
     }
 
+    let mut series = 0;
+    if let Some((price, plan)) = graph.series(&stop) {
+        series = price;
+        if let Some(x) = plan
+            && let Some(answer) = check((x, price))
+            && answer.0.objective == p.offset() + price as f64
+        {
+            return Some(answer);
+        }
+    }
+
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
     let mut best = graph
         .route(&prices, &stop)
@@ -627,8 +531,6 @@ pub(super) fn trial(
     if best.is_some() {
         found();
     }
-
-    let series = graph.series_bound(&stop).unwrap_or(0);
 
     if let Some(point) = &best
         && point.objective == p.offset() + series as f64
@@ -784,10 +686,44 @@ mod tests {
                             best = best.min(cost);
                         }
                     }
-                    assert_eq!(g.series_bound(&|| false), Some(best));
+                    let (price, flow) = g.series(&|| false).unwrap();
+                    assert_eq!(price, best);
+                    let point = candidate(&p, flow.unwrap(), &ids, 0.).unwrap();
+                    assert_eq!(point.objective, best as f64 - 7.);
+                    assert!(g.series(&|| true).is_none());
                 }
             }
         }
+    }
+
+    #[test]
+    fn parallel_fees_choose_a_wide_branch_and_only_split_free_excess() {
+        for reverse in [false, true] {
+            for (fee, demand, fits) in [(0, 5, true), (3, 4, true), (3, 5, false)] {
+                let (mut p, ids) = instance(&[(0, 1, fee), (0, 1, fee)], &[-demand, demand], 4.);
+                let mut upper = p.var_bounds().upper().to_vec();
+                upper[usize::from(reverse)] = 1.;
+                p.set_var_bounds(Bounds::new(vec![0.; 4], upper).unwrap())
+                    .unwrap();
+                let g = Network::read(&p, &ids).unwrap();
+                let (price, plan) = g.series(&|| false).unwrap();
+                assert_eq!(price, fee);
+                assert_eq!(plan.is_some(), fits);
+                if let Some(x) = plan {
+                    let point = candidate(&p, x, &ids, 0.).unwrap();
+                    assert_eq!(point.objective, fee as f64 - 7.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mandatory_flow_can_exhaust_a_component_before_the_final_split() {
+        // The middle demand forces two units through an arc with room
+        // for one, even though its parallel neighbor has ample space.
+        let (p, ids) = instance(&[(0, 1, 3), (1, 2, 1), (0, 2, 2)], &[-2, 2, 0], 1.);
+        let g = Network::read(&p, &ids).unwrap();
+        assert_eq!(g.series(&|| false), Some((3, None)));
     }
 
     // Two suppliers and two buyers. After the first lane carries a
