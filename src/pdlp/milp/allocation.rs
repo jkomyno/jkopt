@@ -9,6 +9,8 @@ use super::{
 };
 use crate::Sense;
 
+mod bundles;
+
 #[derive(Clone, Copy)]
 struct Choice {
     item: usize,
@@ -221,6 +223,9 @@ fn allocate(
         }
 
         if !augment(slot, &slots, &mut owners, &mut columns, &mut seen) {
+            if let Some(value) = bundles::solve(preferences, &mut columns, lower, &expired) {
+                return Some((value, columns));
+            }
             return partition(preferences, columns, expired);
         }
     }
@@ -464,6 +469,51 @@ mod tests {
             // With two paid alternatives the same item could reward
             // both recipients. The counting bound would be invalid.
             assert!(solve(&build(5.), &ids, || false).is_none());
+        }
+    }
+
+    #[test]
+    fn suffix_bounds_and_reconstruction_match_exhaustive_owners() {
+        for seed in 0_usize..96 {
+            let people = 2 + seed % 5;
+            let n = if people > 4 { 6 } else { 7 };
+            let mut preferences = Vec::new();
+            for r in 0..people {
+                let mut options = Vec::new();
+                for i in 0..n {
+                    let value = ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
+                    if value != 0 {
+                        options.push(Choice {
+                            item: i,
+                            column: r * n + i,
+                            value,
+                        });
+                    }
+                }
+                options.sort_unstable_by_key(|x| std::cmp::Reverse(x.value));
+                preferences.push(options);
+            }
+            let mut columns = (0..n).collect::<Vec<_>>();
+            let mut best = 0;
+            for mut assignment in 0..people.pow(n as u32) {
+                let mut scores = [0; 6];
+                for i in 0..n {
+                    let r = assignment % people;
+                    assignment /= people;
+                    scores[r] += ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
+                }
+                best = best.max(*scores[..people].iter().min().unwrap());
+            }
+            let value = bundles::solve(&preferences, &mut columns, u64::MAX, &|| false).unwrap();
+            let mut scores = [0; 6];
+            for (i, &j) in columns.iter().enumerate() {
+                assert_eq!(i, j % n);
+                let r = j / n;
+                scores[r] += ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
+            }
+            assert_eq!(value, best, "seed {seed}");
+            assert_eq!(value, *scores[..people].iter().min().unwrap());
+            assert!(bundles::solve(&preferences, &mut columns, u64::MAX, &|| true).is_none());
         }
     }
 
