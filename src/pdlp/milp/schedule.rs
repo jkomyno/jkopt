@@ -71,7 +71,7 @@ impl Model {
         let mut jobs = Vec::new();
 
         let mut mate = vec![None; cols];
-        let mut edges = Vec::new();
+        let mut edges = 0;
         let mut totals = Vec::new();
 
         for i in 0..p.num_rows() {
@@ -115,31 +115,7 @@ impl Model {
                     });
                 }
                 ([_, _, _], _) if vs.iter().any(|v| v.abs() > 1.) => {
-                    let col = |v| Some(js[vs.iter().position(|&x| x == v)?] as usize);
-                    let k = vs.iter().position(|v| v.abs() > 1.)?;
-                    let z = js[k] as usize;
-                    if !binary[z] {
-                        return None;
-                    }
-                    // Normalization can merge the two directions of
-                    // a shared switch into opposite sides of one row.
-                    for (sign, rhs) in [(1., hi), (-1., -lo)] {
-                        if !rhs.is_finite() {
-                            continue;
-                        }
-                        // In upper form a positive switch coefficient
-                        // relaxes at zero, a negative one at one.
-                        let big = small(sign * vs[k])?;
-                        let duration = big.max(0) - small(rhs)?;
-                        if duration <= 0 || duration > LIMIT as i64 {
-                            return None;
-                        }
-                        let bit = Switch {
-                            column: z as u16,
-                            relaxed: big < 0,
-                        };
-                        edges.push((col(sign)?, col(-sign)?, bit, duration));
-                    }
+                    edges += usize::from(lo.is_finite()) + usize::from(hi.is_finite());
                 }
                 _ if totals.len() < 2 => {
                     let k = vs.iter().position(|&v| v == -sign)?;
@@ -156,7 +132,7 @@ impl Model {
 
         let n = jobs.len();
 
-        if n < 2 || edges.len() != n * (n - 1) {
+        if n < 2 || edges != n * (n - 1) {
             return None;
         }
         let mut used = vec![false; cols];
@@ -191,24 +167,52 @@ impl Model {
                     return None;
                 }
             }
-            index[job.start] = Some(i);
+            index[job.start] = Some(i as u8);
         }
 
         let mut switch = vec![None; n * n];
 
-        for (a, b, bit, duration) in edges {
-            let z = bit.column as usize;
-            let (i, j) = (index[a]?, index[b]?);
-
-            if i == j
-                || cost[z] != 0.
-                || switch[i * n + j].is_some()
-                || (jobs[i].duration != 0 && jobs[i].duration != duration)
-            {
+        // Read switch rows again only after all job indices are
+        // known. Write each direction straight into its final slot.
+        for r in 0..p.num_rows() {
+            let (js, vs) = p.constraints().row(r);
+            if js.len() != 3 {
+                continue;
+            }
+            let Some(k) = vs.iter().position(|v| v.abs() > 1.) else {
+                continue;
+            };
+            let z = js[k] as usize;
+            if !binary[z] || cost[z] != 0. {
                 return None;
             }
-            switch[i * n + j] = Some(bit);
-            jobs[i].duration = duration;
+            let job = |v| {
+                let col = js[vs.iter().position(|&x| x == v)?] as usize;
+                index[col].map(usize::from)
+            };
+            let (a, b) = (job(1.)?, job(-1.)?);
+            let m = small(vs[k])?;
+            // Opposite sides of a range may control both directions.
+            // In upper form a positive switch relaxes at zero.
+            for (i, j, big, rhs) in [(a, b, m, rows.upper()[r]), (b, a, -m, -rows.lower()[r])] {
+                if !rhs.is_finite() {
+                    continue;
+                }
+                let duration = big.max(0) - small(rhs)?;
+                if duration <= 0
+                    || duration > LIMIT as i64
+                    || i == j
+                    || switch[i * n + j].is_some()
+                    || (jobs[i].duration != 0 && jobs[i].duration != duration)
+                {
+                    return None;
+                }
+                switch[i * n + j] = Some(Switch {
+                    column: z as u16,
+                    relaxed: big < 0,
+                });
+                jobs[i].duration = duration;
+            }
         }
 
         for i in 0..n {
