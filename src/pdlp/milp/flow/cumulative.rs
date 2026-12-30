@@ -133,9 +133,9 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     let mut maximum = 0_u64;
 
     for stage in &mut stages {
-        let fixed = prices[usize::from(stage.switch)];
-        let unit = prices[usize::from(stage.produce)];
-        let hold = prices[usize::from(stage.stock?)];
+        let fixed = u32::from(prices[usize::from(stage.switch)]);
+        let unit = u32::from(prices[usize::from(stage.produce)]);
+        let hold = u32::from(prices[usize::from(stage.stock?)]);
         stage.data[2..5].copy_from_slice(&[fixed, unit, hold]);
         maximum += u64::from(fixed)
             + u64::from(unit) * u64::from(stage.data[1])
@@ -159,12 +159,11 @@ type Totals = Vec<(usize, usize)>;
 // Expand nonnegative accounting equalities in reverse dependency order.
 // A positive effective price on each total bounds every intermediate
 // value by the same integer cost limit as the final objective.
-fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Vec<u32>, Totals)> {
-    let mut prices = p
-        .objective()
-        .iter()
-        .map(|&v| small(v))
-        .collect::<Option<Vec<_>>>()?;
+fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Vec<u16>, Totals)> {
+    let mut prices = Vec::with_capacity(p.num_vars());
+    for &value in p.objective() {
+        prices.push(small(value)? as u16);
+    }
 
     let mut totals = Vec::with_capacity(bills.len());
 
@@ -210,12 +209,8 @@ fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Ve
             let j = j as usize;
 
             if j != s {
-                let next = prices[j].checked_add(small(sign * v)?.checked_mul(rate)?)?;
-
-                if next > 65535 {
-                    return None;
-                }
-                prices[j] = next;
+                let units = small(sign * v)? as u16;
+                prices[j] = prices[j].checked_add(units.checked_mul(rate)?)?;
             }
         }
     }
@@ -288,6 +283,23 @@ mod tests {
         assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
         assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
         assert!(flow.cpu(|| true).is_none());
+    }
+
+    #[test]
+    fn bill_rates_check_both_product_and_sum_at_the_price_limit() {
+        let mut p = plan("base");
+        for (rate, fee) in [(8191., 7.), (8191., 8.), (8192., 0.)] {
+            let mut prices = vec![0.; 11];
+            prices[10] = rate;
+            prices[3] = fee;
+            p.set_objective(prices).unwrap();
+            let flow = read(&p, &[3, 4, 5], || false);
+            if rate * 8. + fee == 65535. {
+                assert_eq!(flow.unwrap().stages[2].data[2], 65535);
+            } else {
+                assert!(flow.is_none());
+            }
+        }
     }
 
     #[test]
