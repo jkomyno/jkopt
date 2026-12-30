@@ -151,9 +151,15 @@ All 24 MILPs finished within one second each. The supplied references
 accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
 confirms the disputed objective, giving **24/24** with audited references.
 
+When the benchmark [split variables across columns](benchmarks/milp-copies.md),
+jkopt recovered all 144 audited passes, up from 19. The supplied
+references accepted 138. Across the 144 solves, time fell from 127.24
+to 9.47 seconds. On the four slowest models without copies, a separate
+72-pair comparison took 1.2% longer.
+
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls) and
-[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-windings.md#wider-controls)
+[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-copies.md#wider-controls)
 each had 57 audited passes and 15 timeouts.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%

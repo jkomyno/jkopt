@@ -43,6 +43,9 @@ balances, changing tariffs and tight capacity against exhaustive
 stock transitions. The [periodic timetable study](milp-windings.md)
 measures CPU work on complete solves and lower bounds on interrupted
 searches. It also checks 192 schedules by exhaustive enumeration.
+The [signed column study](milp-copies.md) splits a decision across
+two variables. It checks projected points, exact generated optima
+and cumulative allocation counts across three builds.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

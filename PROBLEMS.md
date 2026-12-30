@@ -211,13 +211,19 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   unfinished schedules improved at equal LP limits. All 60 completed
   public trials used fewer instructions at unchanged pivot counts.
   The original `timtab1` solve needed 117 allocations, down from 266.
+- [x] **Recover a decision split across columns.** Across six
+  [sets of signed copies](benchmarks/milp-copies.md) audited passes
+  rose from 19 to 144 of 144. All 3,904 generated trials matched
+  independent optima without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-windings.md#wider-controls)
+  [latest three rounds](benchmarks/milp-copies.md#wider-controls)
   reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
   Combined changes of units, coordinates and row form cut the audited
-  count to 43. Recover the remaining 14 passes after these changes.
-  Reduce the 169,133 pivots on `timtab1` and close the remaining
-  six timeouts on fresh networks and fare changes.
+  count to 43. Adding signed copies left 41. Recover these passes,
+  including the route on `sp150x300d`. Improve the bound on the
+  rewritten `misc07`. Reduce the 169,133 pivots and recent 9 ms
+  slowdown on `timtab1` and close the remaining six timeouts on
+  fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.
