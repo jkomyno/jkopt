@@ -4,14 +4,26 @@
 # ///
 """Negative controls for equivalent MILPs and separate reference audits."""
 
+import argparse
+import io
 import math
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
-from check_milp_forms import check, form, generated, inputs, score
+from check_milp_forms import (
+    check,
+    executable,
+    form,
+    generated,
+    inputs,
+    score,
+    selection,
+)
 from mps_forms import scaled, signature, vary
 
 MODEL = """NAME tiny
@@ -315,6 +327,21 @@ class FormsTest(unittest.TestCase):
                 self.assertTrue(math.isfinite(float(case["objective"])))
                 self.model.write_text(case["original"])
                 form(self.model, self.changed, "mixed-complement", 713901)
+
+    def test_missing_build_cannot_start_a_table(self):
+        for path in (self.model, self.model.parent, self.model.with_suffix(".missing")):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                executable(path)
+        self.assertEqual(executable(sys.executable), Path(sys.executable).resolve())
+
+    def test_only_uses_exact_names_and_keeps_panel_order(self):
+        panel = inputs("sample")
+        first, last = panel[0][0]["name"], panel[-1][0]["name"]
+        _, picked, _ = selection(argparse.ArgumentParser(), ["--only", last, first])
+        self.assertEqual(picked, [panel[0], panel[-1]])
+        for names in ([first, first], [first, "not_a_model"]):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                selection(argparse.ArgumentParser(), ["--only", *names])
 
     def test_frozen_inputs(self):
         self.assertEqual(len(inputs("sample")), 24)

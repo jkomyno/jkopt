@@ -8,6 +8,7 @@ import argparse
 import csv
 import io
 import json
+import os
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -254,6 +255,12 @@ def selection(parser, argv=None):
         choices=("ordered", "signed", "redundant", "split", "odd", *PROJECTED),
         default="ordered",
     )
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        metavar="NAME",
+        help="restrict the comparison to these exact case names, in panel order",
+    )
     parser.add_argument("--orders", nargs="+")
     parser.add_argument("--nodes", type=int, default=1_000_000_000)
     args = parser.parse_args(argv)
@@ -279,6 +286,14 @@ def selection(parser, argv=None):
         if args.seed is not None or args.count is not None:
             parser.error("--seed and --count require a generated panel")
         cases = inputs(args.panel)
+    if args.only:
+        wanted = set(args.only)
+        if len(wanted) != len(args.only):
+            parser.error("repeated --only case")
+        missing = wanted.difference(c["name"] for c, _ in cases)
+        if missing:
+            parser.error("unknown --only cases: " + ", ".join(sorted(missing)))
+        cases = [(c, ref) for c, ref in cases if c["name"] in wanted]
     return args, cases, orders
 
 
@@ -305,16 +320,25 @@ def trials(args, cases, orders, *, paired):
                 yield case, exact, fields, pair
 
 
+def executable(name):
+    binary = Path(name).resolve()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise argparse.ArgumentTypeError(
+            f"missing executable or execute permission for {binary}"
+        )
+    return binary
+
+
 def main():
     from compare_miplib import run_local, unpack
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
-    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("binary", type=executable)
+    parser.add_argument("--baseline", type=executable)
     args, cases, orders = selection(parser)
-    builds = {"jkopt": args.binary.resolve()}
+    builds = {"jkopt": args.binary}
     if args.baseline:
-        builds["baseline"] = args.baseline.resolve()
+        builds["baseline"] = args.baseline
     out = csv.DictWriter(
         sys.stdout, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore"
     )
