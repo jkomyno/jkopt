@@ -184,3 +184,70 @@ fn compact_forests_match_nonnegative_shipments_and_reject_saturated_costs() {
         None
     );
 }
+
+#[test]
+fn reversed_prefixes_give_the_exact_conditional_cost_at_each_end() {
+    fn minimum(rows: &[&[i64]], total: usize) -> i64 {
+        let Some((head, others)) = rows.split_first() else {
+            return if total == 0 { 0 } else { INF };
+        };
+        head.iter()
+            .take(total + 1)
+            .enumerate()
+            .filter_map(|(q, &cost)| {
+                let tail = minimum(others, total - q);
+                (tail != INF).then_some(cost + tail)
+            })
+            .min()
+            .unwrap_or(INF)
+    }
+
+    let mut draw = random_index(521739);
+    for _ in 0..128 {
+        let costs = std::array::from_fn(|_| [draw(50) as i32, draw(16) as i32 - 8]);
+        let p = instance([4, 6, 2, 5, 3], costs, 1, 100.);
+        let (lanes, margins) = read(&p, &IDS).unwrap();
+        let amounts = margins.into_iter().map(|q| q as usize).collect::<Vec<_>>();
+        let mut neighbors = vec![0; amounts.len()];
+        let mut edges = connect(&p, &IDS, lanes, &amounts, &mut neighbors).unwrap();
+        let mut table = Tables::new(&mut edges, &amounts);
+        let mut budget = Budget {
+            remaining: 1_000_000,
+            stop: &|| false,
+        };
+        let (bound, minimums) =
+            prices::price(&mut edges, &amounts, &mut table, &mut budget).unwrap();
+        assert_eq!(bound, minimums.iter().sum::<i64>());
+        for edge in &edges {
+            for q in 0..=edge.cap {
+                assert_eq!(
+                    table.prices[edge.prices(0)][q] + table.prices[edge.prices(1)][q],
+                    edge.cost(q)
+                );
+            }
+            for (s, i) in edge.ends.into_iter().enumerate() {
+                let mut rest = edges
+                    .iter()
+                    .filter(|e| e.flow != edge.flow)
+                    .filter_map(|e| {
+                        e.ends
+                            .iter()
+                            .position(|&endpoint| endpoint == i)
+                            .map(|side| &table.prices[e.prices(side)])
+                    })
+                    .collect::<Vec<_>>();
+                for q in 0..=edge.cap {
+                    let others = minimum(&rest, amounts[i] - q);
+                    let expected = if others == INF {
+                        INF
+                    } else {
+                        edge.cost(q) + others - minimums[i]
+                    };
+                    assert_eq!(table.tails[edge.tails[s] + q], expected);
+                }
+                rest.push(&table.prices[edge.prices(s)]);
+                assert_eq!(minimum(&rest, amounts[i]), minimums[i]);
+            }
+        }
+    }
+}

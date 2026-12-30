@@ -43,29 +43,21 @@ impl Tables {
             row[0] = 0;
         }
     }
-    fn suffix(&mut self, edges: &[Edge], amounts: &[usize]) {
-        self.clear();
-        for edge in edges.iter().rev() {
-            for (s, i) in edge.ends.into_iter().enumerate() {
-                let a = &mut self.rows[i * self.width..][..=amounts[i]];
-                let b = &mut self.tails[edge.tails[s]..][..a.len()];
-                b.copy_from_slice(a);
-                extend(b, &self.prices[edge.prices(s)], a);
-            }
+    // When the next pass runs in reverse order, its untouched
+    // suffix is the updated prefix of this pass. Store that prefix
+    // over the suffix as soon as the old one has been read.
+    fn advance(&mut self, edge: &Edge, amounts: &[usize]) {
+        for (s, i) in edge.ends.into_iter().enumerate() {
+            let row = &mut self.rows[i * self.width..][..=amounts[i]];
+            let prefix = &mut self.tails[edge.tails[s]..][..row.len()];
+            prefix.copy_from_slice(row);
+            extend(prefix, &self.prices[edge.prices(s)], row);
         }
     }
     fn excluding(&self, edge: &Edge, s: usize, amounts: &[usize]) -> [i64; N] {
         let i = edge.ends[s];
         let before = &self.rows[i * self.width..][..=amounts[i]];
         excluding(before, &self.tails[edge.tails[s]..], edge.cap)
-    }
-    fn advance(&mut self, edge: &Edge, s: usize, amounts: &[usize]) {
-        let i = edge.ends[s];
-        let row = &mut self.rows[i * self.width..][..=amounts[i]];
-        let mut next = [0; N];
-        let next = &mut next[..row.len()];
-        extend(row, &self.prices[edge.prices(s)], next);
-        row.copy_from_slice(next);
     }
     fn total(&self, amounts: &[usize]) -> Option<i64> {
         let mut total = 0;
@@ -90,10 +82,14 @@ pub(super) fn price(
         .iter()
         .map(|e| (e.cap + 1) * (2 + amounts[e.ends[0]] + amounts[e.ends[1]]))
         .sum::<usize>();
+    budget.take(cells)?;
+    table.clear();
+    for edge in edges.iter().rev() {
+        table.advance(edge, amounts);
+    }
     let mut previous = None;
     for _ in 0..24 {
-        budget.take(3 * cells)?;
-        table.suffix(edges, amounts);
+        budget.take(2 * cells)?;
         table.clear();
         for edge in &*edges {
             let a = table.excluding(edge, 0, amounts);
@@ -108,20 +104,17 @@ pub(super) fn price(
                 table.prices[edge.shares + k] = share;
                 table.prices[edge.shares + edge.cap + 1 + k] = cost - share;
             }
-            for s in 0..2 {
-                table.advance(edge, s, amounts);
-            }
+            table.advance(edge, amounts);
         }
+        edges.reverse();
         let lower = table.total(amounts)?;
         if previous == Some(lower) {
             break;
         }
         previous = Some(lower);
-        edges.reverse();
     }
 
-    budget.take(3 * cells)?;
-    table.suffix(edges, amounts);
+    budget.take(2 * cells)?;
     let lower = table.total(amounts)?;
     let mut minima = [0; N];
     for (i, &q) in amounts.iter().enumerate() {
@@ -129,19 +122,22 @@ pub(super) fn price(
     }
     table.clear();
     for edge in edges {
+        let costs = [
+            table.excluding(edge, 0, amounts),
+            table.excluding(edge, 1, amounts),
+        ];
+        table.advance(edge, amounts);
         for (s, i) in edge.ends.into_iter().enumerate() {
             // The opposite end pays its share plus the loss here.
             // Adding both shares gives the original lane cost, so
             // we can store this sum directly in the old suffix.
-            let cost = table.excluding(edge, s, amounts);
-            for (k, &v) in cost[..=edge.cap].iter().enumerate() {
+            for (k, &v) in costs[s][..=edge.cap].iter().enumerate() {
                 table.tails[edge.tails[s] + k] = if v == INF {
                     INF
                 } else {
                     v + edge.cost(k) - minima[i]
                 };
             }
-            table.advance(edge, s, amounts);
         }
     }
     Some((lower, minima))
