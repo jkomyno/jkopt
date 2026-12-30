@@ -52,11 +52,34 @@ def exact(data):
     return int(best.min())
 
 
-SUITES = ("rolling", "changes", "partial", "bundles")
+# Limit each of the six order axes to twelve states while varying
+# the space left after each shipment and the price of waiting.
+COMPETITION = ("heavy", "scarce", "equal")
+SUITES = ("rolling", "changes", "partial", "bundles", *COMPETITION)
+
+
+def competition(rng, suite):
+    n = 3
+    sizes = (1, 1) if suite == "equal" else (1, 2)
+    caps = (2, 2) if suite == "scarce" else (2, 4)
+    remaining = [11] * (2 * n)
+    days = []
+    for _ in range(6):
+        demand = tuple(min(q, rng.randint(0, 3)) for q in remaining)
+        remaining = [q - d for q, d in zip(remaining, demand, strict=True)]
+        penalty = tuple(rng.randint(2, 35) for _ in demand)
+        supply = (rng.randint(1, 6), rng.randint(1, 6))
+        trucks = tuple(
+            Truck(q, tuple(rng.randint(1, 65) for _ in range(n))) for q in caps
+        )
+        days.append(Date(demand, penalty, supply, trucks))
+    return Schedule(n, sizes, days, False)
 
 
 def generate(seed, suite):
     rng = Random(seed)
+    if suite in COMPETITION:
+        return competition(rng, suite)
     n = {"rolling": 3, "changes": 4, "partial": 2, "bundles": 2}[suite]
     goods = 3 if suite == "bundles" else 2
     periods = 4 if suite == "changes" else rng.randint(4, 6)
