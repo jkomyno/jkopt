@@ -5,20 +5,25 @@ fn instance(n: usize, rows: &[(u64, u32)], maximize: bool) -> Problem {
     let mut terms = Vec::new();
     let mut lo = Vec::new();
     let mut hi = Vec::new();
+
     for (i, &(mask, need)) in rows.iter().enumerate() {
         let a = [1., -7., 3., -0.25][i % 4];
+
         for b in bits(mask) {
             terms.push((i, b.trailing_zeros() as usize, a));
         }
+
         let target = (need as f64) * a / 2.;
         lo.push(if a > 0. { target } else { f64::NEG_INFINITY });
         hi.push(if a > 0. { f64::INFINITY } else { target });
     }
+
     let build = if maximize {
         Problem::maximize
     } else {
         Problem::minimize
     };
+
     build(
         vec![if maximize { -1. } else { 1. }; n],
         Csr::from_triplets(rows.len(), n, terms).unwrap(),
@@ -34,11 +39,13 @@ fn instance(n: usize, rows: &[(u64, u32)], maximize: bool) -> Problem {
 // determinant at most two. Half-integral sides only require quarters.
 fn enumerate(rows: &[(u64, u32)]) -> u32 {
     let mut best = 40;
+
     for x in 0_u64..128 {
         for a in 0..=4 {
             for b in 0..=4 {
                 for c in 0..=4 {
                     let price = 4 * x.count_ones() + a + b + c;
+
                     if price < best
                         && rows.iter().all(|&(mask, d)| {
                             let volume = |j: u32| u32::from(mask & (1_u64 << j) != 0u64);
@@ -55,6 +62,7 @@ fn enumerate(rows: &[(u64, u32)]) -> u32 {
             }
         }
     }
+
     best
 }
 
@@ -65,10 +73,13 @@ fn grouping_matches_quarter_grid_on_mixed_demands() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         seed >> 32
     };
+
     let ids = (0..7).collect::<Vec<_>>();
     let mut matched = 0;
+
     for i in 0..384 {
         let mut rows = vec![(0b1111, 2), (0b1110000, 2)];
+
         for _ in 0..14 {
             let mask = 1 + draw() % 1023;
             let need = 1 + draw() as u32 % mask.count_ones();
@@ -84,6 +95,7 @@ fn grouping_matches_quarter_grid_on_mixed_demands() {
             -3.25 + p.sense().sign() * f64::from(best) / 4.
         );
         let grouped = Cover::new(&rows, 127, 2).unwrap();
+
         if let Some(plan) = grouped.search(&|| false) {
             matched += 1;
             assert_eq!(
@@ -149,9 +161,12 @@ fn shared_switches_match_separate_quarter_grids() {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         state >> 8
     };
+
     let ids = (0..6).collect::<Vec<_>>();
+
     for case in 0..96 {
         let mut rows = vec![(0b111111, 2)];
+
         for first in [6, 9, 12] {
             for _ in 0..8 {
                 let mask = u64::from(draw() % 64) | (u64::from(1 + draw() % 7) << first);
@@ -159,15 +174,20 @@ fn shared_switches_match_separate_quarter_grids() {
                 rows.push((mask, demand));
             }
         }
+
         let mut best = 60;
+
         for switches in 1_u64..64 {
             let mut cost = 4 * switches.count_ones();
+
             for first in [6, 9, 12] {
                 let mut price = 13;
+
                 for x in 0..=4 {
                     for y in 0..=4 {
                         for z in 0..=4 {
                             let q = [0, x, y, x + y, z, x + z, y + z, x + y + z];
+
                             if x + y + z < price
                                 && rows.iter().all(|&(mask, demand)| {
                                     let subset = ((mask >> first) & 7) as usize;
@@ -181,14 +201,17 @@ fn shared_switches_match_separate_quarter_grids() {
                         }
                     }
                 }
+
                 if price > 12 {
                     cost = 60;
                     break;
                 }
                 cost += price;
             }
+
             best = best.min(cost);
         }
+
         let p = instance(15, &rows, case % 2 != 0);
         let point = solve(&p, &ids, || false).unwrap();
         assert_eq!(point.violation, 0.);
@@ -220,9 +243,12 @@ fn overlapping_prices_match_four_resource_vertices() {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         state >> 8
     };
+
     let mut proved = 0;
+
     for case in 0..192 {
         let mut rows = vec![(15, 2), (240, 2)];
+
         for _ in 0..10 {
             let mask = 1 + u64::from(draw() % 255);
             let need = 1 + draw() % (mask.count_ones() * 2);
@@ -234,17 +260,22 @@ fn overlapping_prices_match_four_resource_vertices() {
         };
         assert_eq!(point.violation, 0.);
         let mut best = 96;
+
         for switches in 1_u64..16 {
             let cost = 12 * switches.count_ones();
+
             for step in [2_u32, 3] {
                 let radix = 1 + 12 / step;
+
                 for mut index in 0..radix.pow(4) {
                     let allocation: [u32; 4] = std::array::from_fn(|_| {
                         let q = index % radix;
                         index /= radix;
                         step * q
                     });
+
                     let price = cost + allocation.iter().sum::<u32>();
+
                     if price < best
                         && rows.iter().all(|&(mask, demand)| {
                             let supply = bits(mask >> 4)
@@ -270,22 +301,29 @@ fn overlapping_prices_match_four_resource_vertices() {
 #[test]
 fn cardinality_iterator_matches_all_sparse_submasks_in_order() {
     let columns = [0, 2, 11, 18, 24, 31, 37, 48, 63];
+
     for packed in 0..1 << columns.len() {
         let mask = bits(packed).fold(0u64, |m, b| m | (1 << columns[b.trailing_zeros() as usize]));
+
         let mut expected = vec![vec![]; columns.len() + 1];
         let mut subset = mask;
+
         loop {
             expected[subset.count_ones() as usize].push(subset);
+
             if subset == 0 {
                 break;
             }
             subset = (subset - 1) & mask;
         }
+
         for count in 0..=mask.count_ones() {
             assert!(choices(mask, count).eq(expected[count as usize].iter().copied()));
         }
     }
+
     let mask = u64::MAX << (64 - GROUP_WIDTH);
+
     for count in [1, GROUP_WIDTH as u32 - 1] {
         assert_eq!(choices(mask, count).count(), GROUP_WIDTH);
     }

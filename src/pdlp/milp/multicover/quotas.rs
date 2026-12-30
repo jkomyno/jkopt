@@ -14,21 +14,26 @@ pub(in crate::pdlp::milp) fn solve(
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let n = p.num_vars();
+
     if ids.is_empty() || ids.len() >= n || n > 64 || p.num_rows() > 256 || stop() {
         return None;
     }
     let sign = p.sense().sign();
     let vars = p.var_bounds();
+
     if !(0..n).all(|j| vars.lower()[j] == 0. && vars.upper()[j] == 1. && p.objective()[j] == sign) {
         return None;
     }
+
     let binary = ids.iter().fold(0u64, |set, &j| set | 1 << j);
     let bounds = p.row_bounds();
     let mut rows = Vec::with_capacity(p.num_rows());
     let mut unit = 1;
+
     for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
         let a = *values.first()?;
+
         if a == 0. || !values.iter().all(|&x| x == a) {
             return None;
         }
@@ -37,22 +42,26 @@ pub(in crate::pdlp::milp) fn solve(
         } else {
             bounds.upper()[i]
         };
+
         if !rhs.is_finite() {
             return None;
         }
         let (lo, hi) = rounding::quotient(rhs, a);
+
         if lo != hi || !(0.5..=64.).contains(&lo) || (2. * lo).fract() != 0. {
             return None;
         }
         if lo.fract() != 0. {
             unit = 2;
         }
+
         let mask = cols.iter().fold(0u64, |set, &j| set | 1 << j);
         rows.push((mask, (2. * lo) as u32));
     }
     if let Some(x) = components::solve(&rows, binary, n, &stop) {
         return candidate(p, x, ids, 0.);
     }
+
     if unit == 1 {
         for (_, v) in &mut rows {
             *v /= 2;
@@ -63,14 +72,17 @@ pub(in crate::pdlp::milp) fn solve(
     // unused upper limits and the original row scaling on the witness.
     let model = Cover::new(&rows, binary, unit)?;
     let plan = model.search(&stop)?;
+
     if stop() {
         return None;
     }
+
     let x = (0..n)
         .map(|j| {
             f64::from((plan.selected >> j) & 1 != 0) + 0.5 * f64::from((plan.half >> j) & 1 != 0)
         })
         .collect();
+
     candidate(p, x, ids, 0.)
 }
 
@@ -102,6 +114,7 @@ impl Block {
         unit * (self.resources & full).count_ones()
             + unit * (self.resources & half).count_ones() / 2
     }
+
     fn count(&self, selected: u64) -> u32 {
         self.rows
             .iter()
@@ -156,6 +169,7 @@ impl Cover {
         let mut all = 0;
         let mut first = 0;
         let mut start = 0;
+
         for &(mask, need) in rows {
             if need == 0 || need > unit * mask.count_ones() {
                 return None;
@@ -164,19 +178,23 @@ impl Cover {
             resources |= r;
             all |= mask;
             start = start.max(need);
+
             if r == 0 {
                 first = first.max(need.div_ceil(unit));
             }
+
             // Keep each pure binary requirement as a separate equation
             // on counts, even when it shares no divisible resources.
             let i = blocks
                 .iter()
                 .position(|b| r != 0 && b.resources == r)
                 .unwrap_or(blocks.len());
+
             if i == blocks.len() {
                 if i == BLOCKS {
                     return None;
                 }
+
                 blocks.push(Block {
                     resources: r,
                     rows: Vec::new(),
@@ -191,21 +209,25 @@ impl Cover {
         }
 
         let mut free = all & binary;
+
         if free == 0 || resources == 0 || first == 0 {
             return None;
         }
         for pure in [true, false] {
             let mut degrees = [0u32; 64];
             let mut required = 0;
+
             for &(mask, need) in rows {
                 if !pure || mask & !binary == 0 {
                     required += need;
+
                     for col in bits(mask) {
                         degrees[col.trailing_zeros() as usize] += 1;
                     }
                 }
             }
             let degree = degrees.into_iter().max()?;
+
             if pure {
                 first = first.max(required.div_ceil(unit * degree));
                 start = start.max(first * unit);
@@ -218,17 +240,21 @@ impl Cover {
         // Equal numbers of hits in every block make the aggregate
         // shortfall invariant under exchanges inside a group.
         let mut groups = Vec::new();
+
         while free != 0 {
             if groups.len() >= GROUPS {
                 return None;
             }
+
             let lead = free.isolate_lowest_one();
             let mut items = 0;
+
             for column in bits(free) {
                 if blocks.iter().all(|b| b.count(lead) == b.count(column)) {
                     items |= column;
                 }
             }
+
             if items.count_ones() as usize > GROUP_WIDTH {
                 return None;
             }
@@ -238,9 +264,11 @@ impl Cover {
             });
             free &= !items;
         }
+
         groups.sort_unstable_by_key(|g| g.items.count_ones());
 
         let mut disjoint = Vec::new();
+
         for (i, b) in blocks.iter().enumerate() {
             if b.resources == 0 {
                 continue;
@@ -250,6 +278,7 @@ impl Cover {
                     disjoint.push((j, i));
                 }
             }
+
             for (j, &a) in b.rows.iter().enumerate() {
                 for &e in &b.rows[..=j] {
                     let mut changes = groups.iter().enumerate().filter(|(_, group)| {
@@ -259,6 +288,7 @@ impl Cover {
                             && (a.items ^ e.items) & m != m
                             && (a.items & e.items) & m != m
                     });
+
                     if let Some((g, _)) = changes.next()
                         && changes.next().is_none()
                     {
@@ -272,6 +302,7 @@ impl Cover {
                 }
             }
         }
+
         Some(Self {
             unit,
             blocks,
@@ -326,6 +357,7 @@ impl Cover {
 
     fn demands(&self, selection: u64, limit: u32, complete: bool) -> Option<Needs> {
         let mut need = [0; BLOCKS];
+
         for (i, b) in self.blocks.iter().enumerate() {
             let d = if complete {
                 b.rows
@@ -337,6 +369,7 @@ impl Cover {
                     .saturating_sub(self.unit * b.count(selection))
                     .div_ceil(b.rows.len() as u32)
             };
+
             if d > limit || d > self.unit * b.resources.count_ones() {
                 return None;
             }
@@ -358,6 +391,7 @@ impl Cover {
             possible: false,
             solution: None,
         };
+
         // Measure prices in ticks (one or two per whole item). If a
         // solution costs less than t+1 ticks, every integer lower bound
         // on its divisible spending is at most t minus its binary cost.
@@ -366,6 +400,7 @@ impl Cover {
         for t in self.start..=self.start + 4 * self.unit {
             for k in self.first..=t / self.unit {
                 search.counts(0, 0, k, t - self.unit * k)?;
+
                 if search.solution.is_some() {
                     return search.solution;
                 }
@@ -383,6 +418,7 @@ impl Cover {
 // movable bit up by one slot, packing any lower bits at the bottom.
 fn choices(items: u64, count: u32) -> impl Iterator<Item = u64> {
     let mut low = [0u64; GROUP_WIDTH + 1];
+
     for (i, b) in bits(items).enumerate() {
         low[i + 1] = low[i] | b;
     }
@@ -412,9 +448,12 @@ impl Search<'_> {
         }
         let mut free = self.cover.groups[i].items;
         self.work.spend(1)?;
+
         let mut base = base;
+
         for left in (0..=count).rev() {
             self.counts(i + 1, base, left, limit)?;
+
             if self.solution.is_some() || free == 0 {
                 break;
             }
@@ -430,10 +469,14 @@ impl Search<'_> {
         let Some(need) = c.demands(base, limit, false) else {
             return Some(());
         };
+
         let mut size = 1usize;
+
         for (g, list) in c.groups.iter().zip(&mut self.options) {
             let count = (base & g.items).count_ones();
+
             list.clear();
+
             if count == 0 || count == g.items.count_ones() {
                 list.push(base & g.items);
                 continue;
@@ -442,8 +485,10 @@ impl Search<'_> {
             // Other groups are represented by arbitrary members of the
             // chosen cardinality. Each retained pair sees their exact sum.
             let fixed = base & !g.items;
+
             for choice in choices(g.items, count) {
                 self.work.spend(g.pairs.len() + 1)?;
+
                 let mut required = need;
                 let fits = g.pairs.iter().all(|p| {
                     let d = p.minimum(fixed | choice, c.unit);
@@ -451,10 +496,12 @@ impl Search<'_> {
                     required[i] = required[i].max(d);
                     d <= limit && d <= c.unit * c.blocks[i].resources.count_ones()
                 });
+
                 if fits && c.within(&required, limit) {
                     list.push(choice);
                 }
             }
+
             if list.is_empty() {
                 return Some(());
             }
@@ -469,6 +516,7 @@ impl Search<'_> {
             let Some(x) = Self::combine(&self.options, 0, &mut size, &probe) else {
                 return Some(());
             };
+
             if limit == 0 {
                 self.solution = Some(Plan {
                     selected: x,
@@ -477,6 +525,7 @@ impl Search<'_> {
                 return Some(());
             }
         }
+
         self.possible = true;
         self.witness(base, limit, &need)
     }
@@ -498,6 +547,7 @@ impl Search<'_> {
             }
             return None;
         }
+
         *left -= 1;
         test(x).then_some(x)
     }
@@ -512,9 +562,12 @@ impl Search<'_> {
     ) -> Option<()> {
         if left == 0 {
             self.work.spend(self.cover.blocks.len())?;
+
             let mut score = 0;
+
             for (b, &d) in self.cover.blocks.iter().zip(need) {
                 let v = b.supplied(full, half, self.cover.unit);
+
                 if v < d {
                     return Some(());
                 }
@@ -524,6 +577,7 @@ impl Search<'_> {
         } else if left <= 2 * free.count_ones() {
             let b = free.isolate_lowest_one();
             let rest = free ^ b;
+
             if left >= 2 {
                 self.distribute(rest, left - 2, full | b, half, need)?;
             }
@@ -537,23 +591,31 @@ impl Search<'_> {
     // conditions above hold for all real resource amounts in [0,1].
     fn witness(&mut self, base: u64, limit: u32, need: &Needs) -> Option<()> {
         let c = self.cover;
+
         if limit > 3 * c.unit || c.resources.count_ones() > 16 {
             return Some(());
         }
+
         self.allocations.clear();
         self.distribute(c.resources, 2 * limit / c.unit, 0, 0, need)?;
         self.allocations
             .sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+
         'trial: for &(_, full, half) in self.allocations.iter().take(32) {
             let mut supply = [0u32; BLOCKS];
+
             for (a, b) in supply.iter_mut().zip(&c.blocks) {
                 *a = b.supplied(full, half, c.unit);
             }
+
             let mut size = 1usize;
+
             for ((g, list), kept) in c.groups.iter().zip(&self.options).zip(&mut self.filtered) {
                 let fixed = base & !g.items;
+
                 kept.clear();
                 self.work.spend(list.len() * (g.pairs.len() + 1))?;
+
                 for &option in list {
                     if g.pairs
                         .iter()
@@ -562,11 +624,13 @@ impl Search<'_> {
                         kept.push(option);
                     }
                 }
+
                 if kept.is_empty() {
                     continue 'trial;
                 }
                 size = size.saturating_mul(kept.len());
             }
+
             self.filtered.sort_unstable_by_key(|l| l.len());
             let mut left = size.min(4096);
             self.work.spend(left * 64)?;
@@ -576,6 +640,7 @@ impl Search<'_> {
                     .zip(&supply)
                     .all(|(b, &v)| b.rows.iter().all(|r| r.missing(x, c.unit) <= v))
             };
+
             if let Some(x) = Self::combine(&self.filtered, 0, &mut left, &fits) {
                 self.solution = Some(Plan {
                     selected: x | full,
