@@ -383,10 +383,10 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
                 for j in members(set) {
                     quantity[j] = if draw(2) == 0 { 0 } else { 1 + draw(2) as u8 };
                 }
-                patterns.push(Pattern {
-                    loss: draw(12) as i64,
-                    quantity,
-                });
+                let used = members(set)
+                    .filter(|&j| quantity[j] != 0)
+                    .fold(0, |mask, j| mask | (1 << j));
+                patterns.push(Pattern::new(draw(12) as i64, used, &quantity));
             }
             patterns[start[i]..].sort_unstable_by_key(|p| p.loss);
             start[i + 1] = patterns.len();
@@ -395,7 +395,7 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
         let expected = (0..256)
             .filter_map(|index: usize| {
                 let at = |i: usize| patterns[4 * i + ((index >> (2 * i)) & 3)];
-                if (0..2).any(|i| (2..4).any(|j| at(i).quantity[j] != at(j).quantity[i])) {
+                if (0..2).any(|i| (2..4).any(|j| at(i).quantity(j) != at(j).quantity(i))) {
                     return None;
                 }
                 let loss = (0..4).map(|i| at(i).loss).sum::<i64>();
@@ -408,5 +408,61 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
         };
         let got = search::join(&links, &patterns, &start, slack, &mut budget).unwrap();
         assert_eq!(got.map(|(price, _)| price), expected);
+    }
+}
+
+#[test]
+fn cumulative_marks_recover_each_positive_shipment_up_to_the_last_bit() {
+    let mut draw = random_index(85291);
+    for seed in 0..1024 {
+        let mut loads = [0; N];
+        let mut used = 0u64;
+        for k in 0..63 {
+            let i = match seed {
+                0 => 63,
+                1 => k + 1,
+                _ => draw(N),
+            };
+            loads[i] += 1;
+            used |= 1 << i;
+        }
+        let pattern = Pattern::new(0, used, &loads);
+        for (i, &q) in loads.iter().enumerate() {
+            assert_eq!(pattern.quantity(i), q);
+        }
+    }
+}
+
+#[test]
+fn matching_intersects_all_words_and_treats_zero_as_a_quantity() {
+    // All but the final choice in the second group are incompatible.
+    for count in [63, 64, 65, 127, 128, 129, 255, 256, 257] {
+        for q in [0, 1, 7, 63] {
+            let item = |j, amount, loss| {
+                let mut row = [0; N];
+                row[j] = amount;
+                Pattern::new(loss, u64::from(amount != 0) << j, &row)
+            };
+            let mut profiles = vec![item(1, q, 3)];
+            profiles.extend((1..count).map(|k| item(0, (q + 1) % 64, k)));
+            profiles.push(item(0, q, count));
+            let mut start = [0; N + 1];
+            start[1] = 1;
+            start[2] = profiles.len();
+            let mut budget = Budget {
+                remaining: 100_000,
+                stop: &|| false,
+            };
+            let found = search::join(&[2, 1], &profiles, &start, count + 3, &mut budget)
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.0, count + 3);
+            assert_eq!(i64::from(found.1[1]), count);
+            assert!(
+                search::join(&[2, 1], &profiles, &start, count + 2, &mut budget)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

@@ -17,6 +17,12 @@ struct Choice<'a> {
     with_neighbor: &'a [i64],
 }
 
+struct Partial {
+    loss: i64,
+    used: u64,
+    quantity: [u8; N],
+}
+
 struct List<'a> {
     entries: &'a [Choice<'a>],
     suffix: &'a [i64],
@@ -29,7 +35,7 @@ impl List<'_> {
         i: usize,
         units: usize,
         room: i64,
-        point: &mut Pattern,
+        point: &mut Partial,
         out: &mut Vec<Pattern>,
         budget: &mut Budget<'_>,
     ) -> Result<(), Limit> {
@@ -40,7 +46,7 @@ impl List<'_> {
             if out.len() == MAX_PROFILES {
                 return Err(Limit::Space);
             }
-            out.push(*point);
+            out.push(Pattern::new(point.loss, point.used, &point.quantity));
             return Ok(());
         }
         let choice = &self.entries[i];
@@ -50,12 +56,15 @@ impl List<'_> {
         for k in 0..=limit {
             let next = room - choice.with_neighbor[k];
             if self.suffix[(i + 1) * self.width + units - k] <= next {
-                point.quantity[choice.other] = k as u8;
+                if k != 0 {
+                    point.used |= 1 << choice.other;
+                    point.quantity[choice.other] = k as u8;
+                }
                 point.loss = prior + choice.price[k];
                 self.append(i + 1, units - k, next, point, out, budget)?;
             }
         }
-        point.quantity[choice.other] = 0;
+        point.used &= !(1 << choice.other);
         point.loss = prior;
         Ok(())
     }
@@ -111,7 +120,8 @@ pub(super) fn build(
         if suffix[units] > limit {
             return Ok(start);
         }
-        let mut point = Pattern {
+        let mut point = Partial {
+            used: 0,
             quantity: [0; N],
             loss: -best[i],
         };

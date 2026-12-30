@@ -54,7 +54,39 @@ fn members(mut set: u64) -> impl Iterator<Item = usize> {
 #[derive(Clone, Copy)]
 struct Pattern {
     loss: i64,
-    quantity: [u8; N],
+    used: u64,
+    ends: u64,
+}
+
+impl Pattern {
+    // At most 63 units leave a margin. One bit per active neighbor
+    // and one per cumulative quantity encode even a full split.
+    fn new(loss: i64, used: u64, quantity: &[u8; N]) -> Self {
+        let mut ends = 0;
+        let mut sum = 0;
+        for i in members(used) {
+            sum += quantity[i];
+            ends |= 1 << sum;
+        }
+        Self { loss, used, ends }
+    }
+
+    fn shipments(self) -> impl Iterator<Item = (usize, u8)> {
+        let mut start = 0;
+        members(self.used)
+            .zip(members(self.ends))
+            .map(move |(i, end)| {
+                let q = (end - start) as u8;
+                start = end;
+                (i, q)
+            })
+    }
+
+    fn quantity(self, i: usize) -> u8 {
+        self.shipments()
+            .find(|&(j, _)| j == i)
+            .map_or(0, |(_, q)| q)
+    }
 }
 
 // Lane costs are below 2^34 in scaled units. The two shares
@@ -306,8 +338,8 @@ pub(in crate::pdlp::milp) fn solve(
             let mut total = 0;
             for e in &edges {
                 let [i, j] = e.ends;
-                let q = options[usize::from(selection[i])].quantity[j];
-                if q != options[usize::from(selection[j])].quantity[i] {
+                let q = options[usize::from(selection[i])].quantity(j);
+                if q != options[usize::from(selection[j])].quantity(i) {
                     return None;
                 }
                 x[usize::from(e.flow)] = f64::from(q);
