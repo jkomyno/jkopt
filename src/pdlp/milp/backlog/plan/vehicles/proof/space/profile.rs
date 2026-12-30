@@ -1,7 +1,7 @@
 //! Enumerate shipments to one customer. Several products can share
 //! one fee. All vehicles on a date may be used, including split loads.
 
-use super::{Customer, Fleet, Layout, PRODUCTS, VEHICLES};
+use super::{Customer, Fleet, Layout, PRODUCTS, Table, VEHICLES};
 
 #[derive(Clone, Copy, Default)]
 struct Plan {
@@ -18,6 +18,7 @@ pub(super) struct Visits<'a> {
     fees: [i64; VEHICLES],
     due: [[i64; PRODUCTS]; VEHICLES],
     best: &'a mut [i64],
+    choices: &'a mut Vec<u16>,
     products: &'a mut [u16],
     work: &'a mut usize,
     stop: &'a dyn Fn() -> bool,
@@ -28,9 +29,8 @@ impl Visits<'_> {
         f: &Fleet,
         slots: &Layout,
         c: &Customer,
-        best: &mut [i64],
+        table: &mut Table<'_>,
         products: &mut [u16],
-        work: &mut usize,
         stop: &dyn Fn() -> bool,
     ) -> Option<()> {
         let mut fees = [0; VEHICLES];
@@ -42,15 +42,15 @@ impl Visits<'_> {
                 *v = f.balances[slot.day * f.n + g.streams[k]].amount as i64 * slots.units;
             }
         }
-        best.fill(-1);
         let mut list = Visits {
             slots,
             client: c,
             fees,
             due,
-            best,
+            best: &mut table.value[..slots.width],
+            choices: &mut table.choices,
             products,
-            work,
+            work: &mut table.left,
             stop,
         };
         list.extend(0, Plan::default())
@@ -59,6 +59,9 @@ impl Visits<'_> {
     fn extend(&mut self, i: usize, p: Plan) -> Option<()> {
         if i == self.slots.n {
             if p.profit > self.best[p.index] {
+                if self.best[p.index] == 0 {
+                    self.choices.push(p.index as u16);
+                }
                 self.best[p.index] = p.profit;
                 for (part, key) in self.products.chunks_exact_mut(self.best.len()).zip(p.codes) {
                     part[p.index] = key;
@@ -95,7 +98,9 @@ impl Visits<'_> {
                 self.load(i, k + 1, space - q, next, old)?;
                 continue;
             }
-            if s.quantity(next.index) != 0 {
+            // Every earlier vehicle together contributes less than
+            // this stride, and no later vehicle has a load yet.
+            if next.index >= s.stride {
                 next.profit -= self.fees[i];
                 // Removing an unprofitable stop leaves more demand
                 // for later dates and releases capacity and inventory.

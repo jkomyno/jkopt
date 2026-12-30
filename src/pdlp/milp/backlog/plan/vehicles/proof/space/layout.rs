@@ -11,6 +11,7 @@ pub(super) struct Slot {
     pub(super) stride: usize,
     pub(super) capacity: usize,
     unit: u64,
+    mask: u64,
 }
 
 pub(super) struct Layout {
@@ -95,6 +96,7 @@ impl Layout {
                     stride,
                     capacity: cap,
                     unit,
+                    mask: (1 << layout.high.ilog2()) - unit,
                 };
                 total += cap;
                 index += 1;
@@ -120,12 +122,10 @@ impl Layout {
         }
     }
 
-    pub(super) fn used(&self, index: usize) -> usize {
+    pub(super) fn used(&self, load: u64) -> usize {
         let mut set = 0;
         for (i, s) in self.slots[..self.n].iter().enumerate() {
-            if s.quantity(index) > 0 {
-                set |= 1 << i;
-            }
+            set |= usize::from(load & s.mask != 0) << i;
         }
         set
     }

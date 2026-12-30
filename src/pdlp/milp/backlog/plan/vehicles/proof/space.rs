@@ -30,25 +30,15 @@ const WORK: usize = 8_000_000;
 // subtraction recovers the missing product exactly.
 struct Trace(Vec<u16>);
 
-struct Table {
-    profit: Vec<i64>,
-    value: Vec<i64>,
+struct Table<'a> {
+    profit: &'a mut [i64],
+    value: &'a mut [i64],
     load: Vec<u64>,
-    choices: Vec<usize>,
+    choices: Vec<u16>,
     left: usize,
 }
 
-impl Table {
-    fn new(width: usize) -> Self {
-        Self {
-            profit: vec![-1; width],
-            value: vec![0; width],
-            load: vec![0; width],
-            choices: Vec::new(),
-            left: WORK,
-        }
-    }
-
+impl Table<'_> {
     fn fill(
         &mut self,
         f: &Fleet,
@@ -71,10 +61,11 @@ impl Table {
             let (current, rest) = records.split_at_mut(c.count * width);
             let (step, split) = current.split_at_mut(width);
             records = rest;
-            let values = &mut self.value[..width];
-            profile::Visits::list(f, layout, c, values, split, &mut self.left, stop)?;
-            self.choices.clear();
-            self.choices.extend((1..width).filter(|&j| values[j] > 0));
+            // Clear just the loads reached by the previous customer.
+            for j in self.choices.drain(..) {
+                self.value[j as usize] = 0;
+            }
+            profile::Visits::list(f, layout, c, self, split, stop)?;
             if self.choices.is_empty() {
                 continue;
             }
@@ -94,11 +85,12 @@ impl Table {
                 }
                 let free = layout.room - self.load[k];
                 for &j in &self.choices {
+                    let j = j as usize;
                     if (free - self.load[j]) & layout.high != layout.high {
                         continue;
                     }
                     let next = k + j;
-                    let score = old + values[j];
+                    let score = old + self.value[j];
                     if score > self.profit[next] {
                         self.profit[next] = score;
                         step[next] = j as u16;
@@ -172,14 +164,23 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     if data.scale == 0 || left.pool == right.pool {
         return None;
     }
-    let mut table = Table::new(left.width.max(right.width));
+    let width = left.width.max(right.width);
+    let mut costs = vec![0; 2 * width];
+    let (profit, value) = costs.split_at_mut(width);
+    let mut table = Table {
+        profit,
+        value,
+        load: vec![0; width],
+        choices: Vec::with_capacity(width.saturating_sub(1).min(128)),
+        left: WORK,
+    };
     let right_path = table.fill(f, &right, b, stop)?;
     let mut best = vec![(0i64, 0usize); 1 << right.n];
     let full = best.len() - 1;
     let factor = data.scale / right.units;
     for (i, &v) in table.profit[..right.width].iter().enumerate() {
         if v > 0 {
-            let k = right.used(i);
+            let k = right.used(table.load[i]);
             best[k] = best[k].max((v * factor, i));
         }
     }
@@ -198,7 +199,7 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     let mut winner = (0, 0, 0);
     for (i, &v) in table.profit[..left.width].iter().enumerate() {
         if v >= 0 {
-            let (other, j) = best[full ^ left.used(i)];
+            let (other, j) = best[full ^ left.used(table.load[i])];
             winner = winner.max((v * factor + other, i, j));
         }
     }
@@ -292,6 +293,12 @@ mod tests {
                         assert_eq!(fits(i, j), matches);
                         if matches {
                             assert_eq!(packed[i + j], packed[i] + packed[j]);
+                            let used = slots.slots[..slots.n]
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, s)| s.quantity(i + j) > 0)
+                                .fold(0, |set, (k, _)| set | 1 << k);
+                            assert_eq!(slots.used(packed[i + j]), used);
                         }
                     }
                 }
