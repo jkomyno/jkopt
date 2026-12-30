@@ -1,9 +1,9 @@
-//! With two count budgets, minimize over both the factor difference
+//! With two budgets, minimize over both the factor difference
 //! and the loss threshold. For fixed switches each affine piece reaches
 //! its minimum where two loss lines or box boundaries meet. The same
 //! finite set of vertices works for every assignment.
 
-use super::{Incumbent, Model, Problem, counts::Counts};
+use super::{Incumbent, Model, Problem};
 use crate::pdlp::rounding::rounded_pairs;
 
 #[derive(Clone, Copy, Default)]
@@ -113,7 +113,7 @@ impl Region {
         d: [f64; 2],
         line: Line,
         costs: &mut Vec<[f64; 2]>,
-        counts: &mut Counts,
+        minimize: &mut impl FnMut(&[[f64; 2]]) -> (f64, u128),
     ) -> Option<(f64, u128)> {
         let high = line
             .slope
@@ -141,7 +141,7 @@ impl Region {
             costs.push(price);
         }
 
-        let (cost, mask) = counts.minimize(costs);
+        let (cost, mask) = minimize(costs);
         let fixed = self
             .threshold
             .mul_add(low, self.common.minimum(d))
@@ -154,7 +154,7 @@ pub(super) fn trial(
     model: &Model,
     p: &Problem,
     ids: &[usize],
-    mut counts: Counts,
+    mut minimize: impl FnMut(&[[f64; 2]]) -> (f64, u128),
     stop: impl Fn() -> bool,
     mut found: impl FnMut(),
 ) -> Option<(Incumbent, Option<f64>)> {
@@ -181,7 +181,7 @@ pub(super) fn trial(
                 .filter_map(|&l| line.crossing(l, cap));
 
             for d in [[0.; 2], [cap; 2]].into_iter().chain(crossings) {
-                let Some((cost, mask)) = region.price(d, line, &mut costs, &mut counts) else {
+                let Some((cost, mask)) = region.price(d, line, &mut costs, &mut minimize) else {
                     continue;
                 };
 

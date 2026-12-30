@@ -7,6 +7,7 @@ use crate::pdlp::rounding::rounded_pairs;
 
 mod counts;
 mod model;
+mod patterns;
 mod prices;
 mod regions;
 #[cfg(test)]
@@ -324,9 +325,13 @@ pub(super) fn trial(
     let result = if ids.len() <= 8 && n <= 12 {
         vertices::trial(&model, p, ids, &stop, &mut found)
     } else if n <= 128
-        && let Some(counts) = counts::Counts::read(&model.budget)
+        && let Some(mut counts) = counts::Counts::read(&model.budget)
     {
-        regions::trial(&model, p, ids, counts, &stop, &mut found)
+        regions::trial(&model, p, ids, |c| counts.minimize(c), &stop, &mut found)
+    } else if n <= 64
+        && let Some(patterns) = patterns::Patterns::read(&model.budget)
+    {
+        regions::trial(&model, p, ids, |c| patterns.minimize(c), &stop, &mut found)
     } else {
         None
     };
