@@ -3,7 +3,7 @@
 //! highest-valued prefix reaching that target. Ignore competition for this
 //! bound, then require a disjoint allocation attaining it.
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, units::quotient};
 use crate::Sense;
 
 #[derive(Clone, Copy)]
@@ -45,19 +45,27 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
 
-        match (bounds.lower()[i], bounds.upper()[i]) {
-            (1., 1.) => {
-                for (&j, &a) in cols.iter().zip(values) {
-                    let j = j as usize;
-
-                    if j == level || a != 1. || item[j].replace(defaults.len()).is_some() {
-                        return None;
-                    }
+        let lo = bounds.lower()[i];
+        let hi = bounds.upper()[i];
+        if lo == hi && lo != 0. {
+            for (&j, &a) in cols.iter().zip(values) {
+                let j = j as usize;
+                if j == level || a != lo || item[j].replace(defaults.len()).is_some() {
+                    return None;
                 }
-                defaults.push(*cols.first()? as usize);
             }
-            (0., f64::INFINITY) => recipients.push(i),
-            _ => return None,
+            defaults.push(*cols.first()? as usize);
+        } else {
+            // The common utility variable fixes both the orientation
+            // and the unit of the entire recipient inequality.
+            let k = cols.iter().position(|&j| j as usize == level)?;
+            let scale = -values[k];
+            if !(scale > 0. && lo == 0. && hi == f64::INFINITY
+                || scale < 0. && hi == 0. && lo == f64::NEG_INFINITY)
+            {
+                return None;
+            }
+            recipients.push((i, scale));
         }
     }
 
@@ -67,38 +75,29 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 
     let mut preferences = Vec::new();
 
-    for row in recipients {
+    for (row, scale) in recipients {
         let (cols, values) = p.constraints().row(row);
         let mut choices = Vec::new();
-        let mut found = false;
 
         for (&j, &a) in cols.iter().zip(values) {
             let column = j as usize;
 
             if column == level {
-                if a != -1. {
-                    return None;
-                }
-
-                found = true;
-            } else {
-                // With at most 2^16 entries, all sums are exact in f64.
-                if !(1.0..=1e9).contains(&a) || a.fract() != 0. {
-                    return None;
-                }
-
-                choices.push(Choice {
-                    item: item[column].take()?,
-                    column,
-                    value: a as u64,
-                });
+                continue;
             }
+            // With at most 2^16 entries, all sums are exact in f64.
+            let value = quotient(a, scale)?;
+            if !(1.0..=1e9).contains(&value) || value.fract() != 0. {
+                return None;
+            }
+            choices.push(Choice {
+                item: item[column].take()?,
+                column,
+                value: value as u64,
+            });
         }
-
-        if !found || choices.is_empty() {
-            return None;
-        }
-
+        // An empty preference list imposes a zero ceiling on the
+        // common utility. Allocation then uses the item defaults.
         choices.sort_unstable_by_key(|x| (std::cmp::Reverse(x.value), x.item));
         preferences.push(choices);
     }
@@ -343,6 +342,41 @@ mod tests {
                 .fold(0., f64::max);
             assert_eq!(point.objective, best);
         }
+    }
+
+    #[test]
+    fn each_item_and_utility_row_can_choose_its_sign_and_unit() {
+        let ids = (1..9).collect::<Vec<_>>();
+        let p = model([[9., 1., 1., 1.], [9., 1., 1., 1.]]);
+        for mask in 0..64 {
+            let mut rows = Vec::new();
+            let mut lo = Vec::new();
+            let mut hi = Vec::new();
+            for i in 0..6 {
+                let s = if mask & (1 << i) == 0 { 3. } else { -0.5 };
+                let (index, values) = p.constraints().row(i);
+                rows.extend(
+                    index
+                        .iter()
+                        .zip(values)
+                        .map(|(&j, &v)| (i, j as usize, s * v)),
+                );
+                let a = p.row_bounds().lower()[i] * s;
+                let b = p.row_bounds().upper()[i] * s;
+                lo.push(a.min(b));
+                hi.push(a.max(b));
+            }
+            let q = Problem::maximize(
+                p.objective().to_vec(),
+                Csr::from_triplets(6, 9, rows).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                p.var_bounds().clone(),
+            )
+            .unwrap();
+            assert_eq!(solve(&q, &ids, || false).unwrap().objective, 3.);
+        }
+        let empty = model([[0.; 4], [1.; 4]]);
+        assert_eq!(solve(&empty, &ids, || false).unwrap().objective, 0.);
     }
 
     #[test]
