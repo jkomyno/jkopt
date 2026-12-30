@@ -63,6 +63,7 @@ def generated(seed, count):
     """Use small instances with independently enumerated optima."""
     import check_balances
     import check_batches
+    import check_depots
     import check_networks
     import check_renewals
     import check_start_choices
@@ -70,6 +71,8 @@ def generated(seed, count):
     families = (
         (check_balances, "small"),
         (check_batches, "limited"),
+        (check_depots, "dense"),
+        (check_depots, "sparse"),
         (check_networks, "cycle"),
         (check_renewals, "ageing"),
         (check_start_choices, "direct-windows"),

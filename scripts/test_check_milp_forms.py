@@ -220,7 +220,7 @@ class FormsTest(unittest.TestCase):
 
     def test_generated_cases_retain_their_exact_references_across_forms(self):
         cases = list(generated(584321, 1))
-        self.assertEqual(len({case["name"] for case, _ in cases}), 6)
+        self.assertEqual(len({case["name"] for case, _ in cases}), 8)
         for case, reference in cases:
             self.assertEqual(case, reference)
             self.assertEqual(case["status"], "opt")
