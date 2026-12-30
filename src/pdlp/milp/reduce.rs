@@ -5,25 +5,39 @@ use super::rounding::{product, quotient, sum};
 use super::{Bounds, MilpError, Problem};
 use crate::{Csr, Sense};
 
+mod aliases;
 mod origins;
 mod singletons;
 
+pub(super) use aliases::aliases;
 pub(super) use origins::{consecutive, move_point, shifted, translate};
 
 pub(super) use singletons::{project, total_column};
 
 const MAX: f64 = (1_u64 << 53) as f64;
 
+struct CopyColumn {
+    column: u32,
+    source: u32,
+    negative: bool,
+}
+
 pub(super) struct Reduced {
     pub problem: Problem,
     pub integers: Vec<usize>,
     pub columns: Vec<usize>,
     values: Vec<f64>,
-    copies: Vec<(usize, usize)>,
+    copies: Vec<CopyColumn>,
     singletons: Vec<singletons::Singleton>,
 }
 
 impl Reduced {
+    pub fn restrict(&self, point: &super::Incumbent) -> Option<super::Incumbent> {
+        let x = self.columns.iter().map(|&j| point.x[j]).collect();
+        super::candidate(&self.problem, x, &self.integers, 0.)
+            .filter(|reduced| reduced.objective == point.objective)
+    }
+
     pub fn removed_singletons(&self) -> bool {
         !self.singletons.is_empty()
     }
@@ -48,8 +62,9 @@ impl Reduced {
         for (j, x) in self.columns.into_iter().zip(free) {
             self.values[j] = x;
         }
-        for (j, source) in self.copies {
-            self.values[j] = self.values[source];
+        for copy in self.copies {
+            let value = self.values[copy.source as usize];
+            self.values[copy.column as usize] = if copy.negative { -value } else { value };
         }
         for pivot in self.singletons {
             pivot.restore(parent, &mut self.values, cost.as_deref_mut());
@@ -175,7 +190,11 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
 
                 if j != source {
                     index[j] = index[source];
-                    copies.push((j, source));
+                    copies.push(CopyColumn {
+                        column: j as u32,
+                        source: source as u32,
+                        negative: false,
+                    });
                 }
             }
         } else {

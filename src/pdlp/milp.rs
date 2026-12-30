@@ -921,22 +921,41 @@ fn solve(
 
     let tolerance = settings.tolerance.min(1e-8);
     let reformulated;
-    let translated = if indicators.is_empty() && node_limit > 0 && settings.iteration_limit > 0 {
-        reduce::translate(problem, integer_columns, || settings.expired(start))
+    let prepare = indicators.is_empty() && node_limit > 0 && settings.iteration_limit > 0;
+    // A translated integer origin would turn a signed identity into
+    // an affine row. Recover the shared column first.
+    let copies = if prepare {
+        reduce::aliases(problem, integer_columns, || settings.expired(start))
+    } else {
+        None
+    };
+    let mut restricted;
+    let (base, ids, seed, learning) = if let Some(r) = &copies {
+        restricted = hint.as_ref().and_then(|point| r.restrict(point));
+        (
+            &r.problem,
+            r.integers.as_slice(),
+            &mut restricted,
+            learning.map(|l| l.reduced(&r.columns)),
+        )
+    } else {
+        (problem, integer_columns, &mut hint, learning)
+    };
+    let translated = if prepare {
+        reduce::translate(base, ids, || settings.expired(start))
     } else {
         None
     };
 
     let model = if let Some(model) = &translated {
-        if let Some(seed) = &mut hint {
-            reduce::move_point(problem, model, &mut seed.x);
+        if let Some(point) = seed.as_mut() {
+            reduce::move_point(base, model, &mut point.x);
         }
-
         model
     } else if indicators.is_empty() {
-        problem
+        base
     } else {
-        reformulated = match indicator::reformulate(problem, indicators, hint.as_mut(), || {
+        reformulated = match indicator::reformulate(problem, indicators, seed.as_mut(), || {
             settings.expired(start)
         }) {
             Err(MilpError::UnboundedIndicator(_)) if settings.expired(start) => {
@@ -963,32 +982,43 @@ fn solve(
 
     let mut result = search(
         model,
-        integer_columns,
+        ids,
         settings,
         node_limit,
         &report,
         Origin::Original {
             project: true,
             indicators: gates,
-            hint: hint.as_ref(),
-            learning: learning.filter(|_| problem.num_vars() == model.num_vars()),
+            hint: seed.as_ref(),
+            learning: learning.filter(|_| base.num_vars() == model.num_vars()),
         },
-    )?;
+    )
+    .map_err(|error| match &copies {
+        Some(r) => r.expand_error(error),
+        None => error,
+    })?;
 
     if result.status == MilpStatus::TimeLimit && control.as_ref().is_some_and(Control::is_cancelled)
     {
         result.status = MilpStatus::Interrupted;
     }
 
-    if translated.is_some()
-        && let Some(seed) = &mut hint
-    {
-        reduce::move_point(model, problem, &mut seed.x);
+    if translated.is_some() {
+        if copies.is_none()
+            && let Some(seed) = &mut hint
+        {
+            reduce::move_point(model, problem, &mut seed.x);
+        }
+        if let Some(point) = &mut result.incumbent {
+            reduce::move_point(model, base, &mut point.x);
+        }
     }
 
     result = result.postsolve(start, setup, |mut point| {
-        if translated.is_some() {
-            reduce::move_point(model, problem, &mut point.x);
+        if copies.is_some() || translated.is_some() {
+            if let Some(r) = copies {
+                point.x = r.expand(problem, point.x);
+            }
             return candidate(problem, point.x, integer_columns, tolerance)
                 .filter(|restored| restored.objective == point.objective);
         }
@@ -2012,11 +2042,7 @@ fn search(
         settings.threads = threads;
         settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
         settings.iteration_limit -= result.iterations;
-        let reduced_hint = hint.and_then(|point| {
-            let x = smaller.columns.iter().map(|&j| point.x[j]).collect();
-            candidate(&smaller.problem, x, &smaller.integers, 0.)
-                .filter(|reduced| reduced.objective == point.objective)
-        });
+        let reduced_hint = hint.and_then(|point| smaller.restrict(point));
 
         let hint = reduced_hint.as_ref();
         let learning = learning.map(|l| l.reduced(&smaller.columns));
