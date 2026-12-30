@@ -133,7 +133,14 @@ pub(super) fn circuits(model: &Model, projection: &Projection) -> Vec<Circuit> {
             }
         }
 
-        if let Some(row) = row.finish() {
+        if let Some(mut row) = row.finish() {
+            // A retained chord closes the walk. Its slack on either
+            // side moves by whole periods. Without it the two open
+            // endpoints have coefficients ±1 so the unit step stays.
+            if projection.index[i].is_some() {
+                row.stride = model.period as u8;
+            }
+
             let price = 0.25 * f64::from(model.period - lag) * f64::from(model.period) / cost;
             out.push(Circuit {
                 row,

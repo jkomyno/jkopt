@@ -101,18 +101,29 @@ impl Pool {
         model: &Model,
         basis: &mut Basis,
         target: i64,
+        first_child: bool,
         budget: &mut Budget<'_>,
     ) -> Option<bool> {
         budget.begin()?;
 
         let mut scan = true;
 
-        for _ in 0..4096 {
+        for pivot in 0..4096 {
             if basis.at_cutoff(target) {
                 return (basis.certify(model, &self.rows) >= target).then_some(true);
             }
 
-            let Some(j) = self.violated(model, basis, &mut scan) else {
+            // On descent the parent has passed every bound, recent
+            // cut and path check. Only the new inequality can fail
+            // until the first pivot. On rollback the cut list may
+            // have changed in the sibling, so always price it again.
+            let last = self.rows.len() - 1;
+            let row = if pivot == 0 && first_child && self.rows[last].violation(&basis.x) > 1e-6 {
+                Some(last)
+            } else {
+                self.violated(model, basis, &mut scan)
+            };
+            let Some(j) = row else {
                 return Some(false);
             };
             self.touch(j);
@@ -211,12 +222,11 @@ pub(super) fn prove(
 
         // Try the closer multiple first, the other on restore.
         let high = first == (choice.fraction >= 0.5);
-        let mut row = choice.branch(&splits, high);
-        row.stride = row.stride(model);
+        let row = choice.branch(&splits, high);
         let z = current.z;
 
         pool.rows.push(row);
-        closed = pool.closed(model, &mut current, target, budget)?;
+        closed = pool.closed(model, &mut current, target, first, budget)?;
         let gap = target as f64 - z;
         let gain = if closed {
             gap
@@ -279,7 +289,10 @@ mod tests {
             }
 
             basis.save();
-            assert_eq!(pool.closed(&model, &mut basis, 5, &mut budget), Some(false));
+            assert_eq!(
+                pool.closed(&model, &mut basis, 5, false, &mut budget),
+                Some(false)
+            );
             assert_eq!(pool.rows[index].slot, 1);
             assert_eq!(basis.tight[1], index);
             assert_eq!(basis.x[1], 2.);
@@ -291,7 +304,10 @@ mod tests {
             // The very same pivot now proves the cutoff. Leave the
             // primal point alone and certify from the new dual basis.
             basis.save();
-            assert_eq!(pool.closed(&model, &mut basis, 2, &mut budget), Some(true));
+            assert_eq!(
+                pool.closed(&model, &mut basis, 2, !recent, &mut budget),
+                Some(true)
+            );
             assert_eq!(basis.certify(&model, &pool.rows), 2);
             assert_eq!(basis.x[1], 0.);
             basis.restore();
@@ -300,7 +316,7 @@ mod tests {
             // A floating estimate by itself cannot close a branch.
             basis.save();
             basis.z = 1.75;
-            assert_eq!(pool.closed(&model, &mut basis, 2, &mut budget), None);
+            assert_eq!(pool.closed(&model, &mut basis, 2, false, &mut budget), None);
             basis.restore();
         }
     }

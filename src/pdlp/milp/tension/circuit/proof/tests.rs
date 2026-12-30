@@ -121,6 +121,12 @@ fn eliminating_chords_preserves_residues_cost_slacks_and_all_schedules() {
         removed += model.edges.len() - small.edges.len();
         projected += projection.rows.len() - 2 * small.edges.len();
         assert_eq!(splits.len(), model.edges.len() + 1 - model.n);
+        for c in &splits {
+            let mut r = c.row;
+            assert_eq!(r.stride, r.stride(small));
+            r.rhs += model.period - c.lag;
+            assert_eq!(r.stride, r.stride(small));
+        }
         enumerate(&model, |x, cost| {
             let mut y = [0.; MAX];
 
