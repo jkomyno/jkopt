@@ -40,7 +40,7 @@ pub(in super::super) struct Schedule {
 // uninterrupted run with the same duration and height as its peers.
 pub(in super::super) fn read(
     p: &Problem,
-    groups: &[(usize, Vec<usize>)],
+    groups: &[&[u32]],
     map: &Elimination,
     stop: &impl Fn() -> bool,
 ) -> Option<Schedule> {
@@ -49,10 +49,7 @@ pub(in super::super) fn read(
     if !(2..=N).contains(&count)
         || !(2..=HORIZON + 1).contains(&slots)
         || map.rows.iter().filter(|row| row.price.is_some()).count() != count
-        || groups
-            .iter()
-            .fold(1usize, |n, (_, g)| n.saturating_mul(g.len()))
-            <= 16_384
+        || groups.iter().fold(1usize, |n, g| n.saturating_mul(g.len())) <= 16_384
     {
         return None;
     }
@@ -63,9 +60,9 @@ pub(in super::super) fn read(
     p.constraints().row(second).0.binary_search(&first).ok()?;
 
     let mut choices = vec![Choice::default(); p.num_vars()];
-    for (k, (_, group)) in groups.iter().enumerate() {
+    for (k, &group) in groups.iter().enumerate() {
         for &j in group {
-            choices[j].group = Some(k as u16);
+            choices[j as usize].group = Some(k as u16);
         }
     }
 
@@ -139,12 +136,15 @@ pub(in super::super) fn read(
     }
 
     let mut jobs = Vec::with_capacity(count);
-    let mut columns = vec![usize::MAX; groups.iter().map(|(_, g)| g.len()).sum()];
+    let mut columns = vec![usize::MAX; groups.iter().map(|g| g.len()).sum()];
     let mut offset = 0;
-    for (group, (_, ids)) in groups.iter().enumerate() {
+    for (group, &ids) in groups.iter().enumerate() {
         let row = map.rows.get(times[group])?;
         let (_, price) = row.price?;
-        let release = ids.iter().map(|&j| choices[j].start as usize).min()?;
+        let release = ids
+            .iter()
+            .map(|&j| choices[j as usize].start as usize)
+            .min()?;
         let latest = release + ids.len() - 1;
         let mut job = Job {
             group,
@@ -154,6 +154,7 @@ pub(in super::super) fn read(
             ..Job::default()
         };
         for &j in ids {
+            let j = j as usize;
             let c = choices[j];
             let start = c.start as usize;
             let end = if c.end == 0 { slots } else { c.end as usize };
@@ -369,9 +370,8 @@ mod tests {
     #[test]
     fn balance_endpoints_restore_loads_local_times_and_charges() {
         let ids = (0..36).collect::<Vec<_>>();
-        let groups = (0..6)
-            .map(|g| (1, (6 * g..6 * g + 6).collect()))
-            .collect::<Vec<_>>();
+        let members = (0..36).collect::<Vec<u32>>();
+        let groups = members.chunks_exact(6).collect::<Vec<_>>();
         for peak in [false, true] {
             let p = example(peak, Layout::Connected);
             let map = Elimination::new(&p, &ids, true, &|| false).unwrap();

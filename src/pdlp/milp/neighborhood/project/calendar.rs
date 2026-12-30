@@ -9,7 +9,7 @@ mod read;
 
 use super::{Csr, Pricing, Row};
 
-const N: usize = 64;
+pub(super) const N: usize = 64;
 const WORK: usize = 60_000_000;
 const HORIZON: usize = 256;
 const CAPACITY: usize = 64;

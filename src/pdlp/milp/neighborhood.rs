@@ -90,9 +90,12 @@ pub(super) fn mixed_binary(p: &Problem, ids: &[usize]) -> bool {
 
 // Keep disjoint equations with a positive integral quota. Columns in
 // skipped rows remain available for the next candidate group.
-fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize>)>> {
+fn visit_quotas<'a>(
+    p: &'a Problem,
+    integers: &[usize],
+    mut take: impl FnMut(usize, &'a [u32]) -> Option<()>,
+) -> Option<()> {
     let mut available = super::binary_mask(p.var_bounds(), integers)?;
-    let mut groups = Vec::new();
 
     for (i, &b) in p.row_bounds().lower().iter().enumerate() {
         if b != p.row_bounds().upper()[i] || b.fract() != 0. || b < 1. {
@@ -107,15 +110,24 @@ fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize
             continue;
         }
 
-        let mut ids = Vec::with_capacity(cols.len());
-
         for &j in cols {
             available[j as usize] = false;
-            ids.push(j as usize);
         }
-        groups.push((b as usize, ids));
+        take(b as usize, cols)?;
     }
+    Some(())
+}
 
+fn owned_group(count: usize, cols: &[u32]) -> (usize, Vec<usize>) {
+    (count, cols.iter().map(|&j| j as usize).collect())
+}
+
+fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize>)>> {
+    let mut groups = Vec::new();
+    visit_quotas(p, integers, |count, cols| {
+        groups.push(owned_group(count, cols));
+        Some(())
+    })?;
     (!groups.is_empty()).then_some(groups)
 }
 

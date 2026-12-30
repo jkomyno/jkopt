@@ -2,8 +2,8 @@
 //! upper bounds and delay prices, then check the resulting lower bound
 //! against a feasible plan in the original model.
 
-use super::super::{Incumbent, candidate, quota_groups};
-use super::{Elimination, Pricing, Problem, components, single_choices, update};
+use super::super::{Incumbent, candidate, owned_group, visit_quotas};
+use super::{Elimination, Pricing, Problem, components, update};
 
 // With unit pivots a substituted coefficient sums at most 20,000
 // products of integers bounded by 2^16. Even with the original side
@@ -37,9 +37,28 @@ pub(in crate::pdlp::milp) fn solve(
     {
         return None;
     }
-    let groups = quota_groups(p, ids)?;
+    // The exact reader never reorders options. Borrow each sorted
+    // input row and defer owning its members until expansion is needed.
+    let mut slots = [&[][..]; super::calendar::N];
+    let mut rest = Vec::new();
+    let mut length = 0;
+    let mut covered = 0;
+    visit_quotas(p, ids, |count, cols| {
+        if count != 1 {
+            return None;
+        }
+        if let Some(slot) = slots.get_mut(length) {
+            *slot = cols;
+            length += 1;
+        } else {
+            rest.push(cols);
+        }
+        covered += cols.len();
+        Some(())
+    })?;
+    let groups = &slots[..length];
 
-    if !single_choices(&groups, ids) || p.constraints().values().iter().any(|&a| !small(a)) {
+    if covered != ids.len() || p.constraints().values().iter().any(|&a| !small(a)) {
         return None;
     }
 
@@ -54,12 +73,19 @@ pub(in crate::pdlp::milp) fn solve(
         }
     }
     let elimination = Elimination::new(p, ids, true, &stop)?;
-    if let Some(schedule) = super::calendar::balances::read(p, &groups, &elimination, &stop) {
+    if rest.is_empty()
+        && let Some(schedule) = super::calendar::balances::read(p, groups, &elimination, &stop)
+    {
         let mut x = vec![0.; p.num_vars()];
         let best = schedule.solve(&mut x, &elimination.rows, &stop)?;
         return checked(p, ids, x, best, &stop);
     }
     let (mut rows, columns) = elimination.expand(p, &stop)?;
+    let groups = groups
+        .iter()
+        .chain(&rest)
+        .map(|cols| owned_group(1, cols))
+        .collect::<Vec<_>>();
     let prices = Pricing::read(p, &groups, &columns, &rows, &stop)?;
     let parts = components(&groups, &columns, rows.len());
     let mut budget = 1usize << 24;
@@ -262,6 +288,15 @@ mod tests {
                 assert_eq!(point.violation, 0.);
             }
         }
+    }
+
+    #[test]
+    fn separate_groups_can_outnumber_the_jobs_in_one_calendar() {
+        let ids = (0..136).collect::<Vec<_>>();
+        let p = shifts(68, false, false, false, 3.);
+        let answer = solve(&p, &ids, || false).unwrap();
+        assert_eq!(answer.objective, 77.);
+        assert_eq!(answer.violation, 0.);
     }
 
     #[test]
