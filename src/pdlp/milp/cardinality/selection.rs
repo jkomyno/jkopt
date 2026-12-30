@@ -10,9 +10,27 @@ use super::Problem;
 use crate::Incumbent;
 
 const WIDTH: usize = 64;
-const ROWS: usize = 64;
+const ROWS: usize = 128;
 const INTERVALS: usize = 1 << 16;
 const WORK: usize = 1 << 18;
+
+// When a cost column is the last continuous variable, eliminating it
+// can expose a small selection problem. The projector still checks
+// whether substitution is exact and the column has a private equality.
+pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize], total: usize) -> bool {
+    (2..=WIDTH).contains(&ids.len())
+        && p.num_rows() <= ROWS + 1
+        && ids
+            .iter()
+            .all(|&j| p.var_bounds().lower()[j] == 0. && p.var_bounds().upper()[j] == 1.)
+        && (0..p.num_rows()).any(|i| {
+            let (cols, values) = p.constraints().row(i);
+            cols.len() == ids.len()
+                && !cols.contains(&(total as u32))
+                && values[0] != 0.
+                && values.iter().all(|v| v.abs() == values[0].abs())
+        })
+}
 
 // Turn negative coefficients into complemented literals. Prefer a fixed
 // count (the smaller of the selected and omitted sets). Otherwise keep

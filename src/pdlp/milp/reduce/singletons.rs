@@ -124,18 +124,25 @@ pub(in crate::pdlp::milp) fn project(
     let continuous = n - ids.len();
     let cost = single_cost(p);
     let total = cost.filter(|&j| free(vars, j));
-    // Keep an isolated, bounded objective column in the basis. It
-    // represents a dense cutoff row cheaply. Only substitute it when
-    // projecting bounded slacks also removes the continuous block.
+    // Keep an isolated, bounded objective column in the basis as a
+    // cheap dense cutoff unless substitution exposes a small selection
+    // or removes a block of private slacks.
     let bounded_slack = |&j: &usize| {
         p.objective()[j] == 0.
             && vars.lower()[j] != vars.upper()[j]
             && !free(vars, j)
             && !unpriced(j)
     };
-    let bounded = continuous <= m
-        && (continuous > 1 || cost.is_none_or(|j| ids.contains(&j)))
-        && (0..n).filter(bounded_slack).count() > ids.iter().copied().filter(bounded_slack).count();
+    let bounded = if continuous == 1
+        && let Some(j) = cost
+        && !ids.contains(&j)
+    {
+        total.is_none() && super::super::cardinality::capped(p, ids, j)
+    } else {
+        continuous <= m
+            && (0..n).filter(bounded_slack).count()
+                > ids.iter().copied().filter(bounded_slack).count()
+    };
 
     if total.is_none() && !(0..n).any(unpriced) {
         // Only the all-private projection could remove a column. Each
@@ -716,6 +723,43 @@ mod tests {
                     assert_eq!(point.violation, 0.);
                     assert_eq!(point.objective, best);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_total_can_expose_a_selection_with_both_spending_limits() {
+        for pivot in [-2., 0.5] {
+            for sign in [-1., 1.] {
+                let p = Problem::minimize(
+                    vec![0., sign, 0., 0.],
+                    Csr::from_triplets(
+                        2,
+                        4,
+                        [
+                            (0, 0, -pivot),
+                            (0, 1, pivot),
+                            (0, 2, -3. * pivot),
+                            (0, 3, -5. * pivot),
+                            (1, 0, 2.),
+                            (1, 2, 2.),
+                            (1, 3, 2.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![0., 2.], vec![0., 4.]).unwrap(),
+                    Bounds::new(vec![0., 4., 0., 0.], vec![1., 6., 1., 1.]).unwrap(),
+                )
+                .unwrap();
+                let ids = [3, 0, 2];
+                let reduced = project(&p, &ids, || false).unwrap();
+                assert_eq!(reduced.problem.num_vars(), 3);
+                let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+                assert_eq!(result.status, MilpStatus::Optimal);
+                assert_eq!(result.nodes, 0);
+                let point = result.incumbent.unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, if sign > 0. { 4. } else { -6. });
             }
         }
     }
