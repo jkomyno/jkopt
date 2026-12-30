@@ -121,11 +121,22 @@ fn bits(mut set: u64) -> impl Iterator<Item = usize> {
 }
 
 impl Search<'_> {
+    // Without resource prices, the delay at the earliest start is
+    // also the cheapest remaining choice. This path needs no table.
+    fn cost<const PRICED: bool>(&self, job: Job, t: usize) -> (i32, i32) {
+        if PRICED {
+            self.prices.cost[job.offset + t - job.release]
+        } else {
+            let extra = (job.cost(t) - job.cost(job.release)) * SCALE;
+            (extra, extra)
+        }
+    }
+
     /// Of all optima choose one with minimum sum of start times. Any
     /// job starting after release must have been blocked immediately
     /// before its start. Otherwise shifting it one period earlier is
     /// feasible, with a nonincreasing cost and a smaller sum of starts.
-    fn visit(&mut self, state: State) -> Option<()> {
+    fn visit<const PRICED: bool>(&mut self, state: State) -> Option<()> {
         if state.lower > (self.ceiling - 1) * SCALE {
             return Some(());
         }
@@ -199,7 +210,7 @@ impl Search<'_> {
             }
             capacity -= job.load;
             fixed += job.cost(t);
-            lower += self.prices.cost[job.offset + t - job.release].0;
+            lower += self.cost::<PRICED>(job, t).0;
             first = first.min(t + job.duration);
         }
 
@@ -214,8 +225,8 @@ impl Search<'_> {
 
             for i in bits(choices) {
                 let job = self.model.jobs[i];
-                let start = self.prices.cost[job.offset + t - job.release].0;
-                let wait = self.prices.cost[job.offset + earliest - job.release].1;
+                let start = self.cost::<PRICED>(job, t).0;
+                let wait = self.cost::<PRICED>(job, earliest).1;
 
                 if start > margin {
                     if wait > margin {
@@ -261,7 +272,7 @@ impl Search<'_> {
                 left ^= 1 << i;
                 let job = self.model.jobs[i];
                 used += job.load;
-                estimate += self.prices.cost[job.offset + t - job.release].0;
+                estimate += self.cost::<PRICED>(job, t).0;
 
                 if used > capacity || estimate > limit {
                     // Every completion of this high-bit prefix has at
@@ -290,7 +301,9 @@ impl Search<'_> {
                     event = event.min(self.model.jobs[i].release);
                 }
 
-                estimate += (self.prices.sum[event] - self.prices.sum[t]) * room as i32;
+                if PRICED {
+                    estimate += (self.prices.sum[event] - self.prices.sum[t]) * room as i32;
+                }
                 let delayed = waiting ^ selected;
                 let free = (state.free | self.events.new[t]) & delayed & self.events.fits[room];
                 let mut bound = estimate;
@@ -315,7 +328,7 @@ impl Search<'_> {
                         bound = i32::MAX;
                         break;
                     }
-                    bound += self.prices.cost[job.offset + begin - job.release].1;
+                    bound += self.cost::<PRICED>(job, begin).1;
 
                     if bound > limit {
                         break;
@@ -328,7 +341,7 @@ impl Search<'_> {
                         self.ending[t + job.duration] += job.load;
                         self.finishing[t + job.duration] |= 1 << i;
                     }
-                    self.visit(State {
+                    let result = self.visit::<PRICED>(State {
                         time: event,
                         pending: state.pending ^ selected,
                         room: room + self.ending[event],
@@ -336,13 +349,14 @@ impl Search<'_> {
                         cost,
                         lower: estimate,
                         free,
-                    })?;
+                    });
 
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
                         self.ending[t + job.duration] -= job.load;
                         self.finishing[t + job.duration] ^= 1 << i;
                     }
+                    result?;
                 }
             }
 
@@ -350,6 +364,35 @@ impl Search<'_> {
                 break;
             }
             subset = (subset - 1) & choices;
+        }
+        Some(())
+    }
+
+    fn optimize<const PRICED: bool>(&mut self, maximum: i32) -> Option<()> {
+        let first = State {
+            time: 0,
+            pending: u64::MAX >> (N - self.model.jobs.len()),
+            room: self.model.capacity,
+            previous: self.model.capacity,
+            cost: 0,
+            lower: self.prices.lower,
+            free: 0,
+        };
+
+        // A narrow increase repeats almost the same subset search
+        // near the optimum. Advance two square-root steps at once.
+        let step = 2 * (self.model.jobs.len() as i32 * 2).isqrt();
+        let mut bound = (first.lower.max(0) + SCALE - 1) / SCALE;
+
+        while bound <= maximum {
+            self.ceiling = (bound + step).min(maximum + 1);
+            self.visit::<PRICED>(first)?;
+
+            if self.found {
+                break;
+            }
+
+            bound = self.ceiling;
         }
         Some(())
     }
@@ -364,17 +407,20 @@ impl Calendar {
         budget: usize,
         scratch: Vec<(i32, i32)>,
     ) -> Option<Search<'a>> {
-        let prices = bound::Prices::new(self, stop, scratch)?;
-        let first = State {
-            time: 0,
-            pending: u64::MAX >> (N - self.jobs.len()),
-            room: self.capacity,
-            previous: self.capacity,
-            cost: 0,
-            lower: prices.lower,
-            free: 0,
+        if stop() || budget == 0 {
+            return None;
+        }
+        let options = self
+            .jobs
+            .iter()
+            .map(|j| j.latest + 1 - j.release)
+            .sum::<usize>();
+        let trial = (32 * options).min(8192);
+        let prices = bound::Prices {
+            lower: self.jobs.iter().map(|j| j.cost(j.release)).sum::<i32>() * SCALE,
+            sum: [0; HORIZON + 1],
+            cost: scratch,
         };
-
         let maximum = self.jobs.iter().map(|j| j.cost(j.latest)).sum::<i32>();
         let mut search = Search {
             model: self,
@@ -392,21 +438,24 @@ impl Calendar {
             stop,
         };
 
-        // A narrow increase repeats almost the same subset search
-        // near the optimum. Advance two square-root steps at once.
-        let step = 2 * (self.jobs.len() as i32 * 2).isqrt();
-        let mut bound = (first.lower.max(0) + SCALE - 1) / SCALE;
-
-        while bound <= maximum {
-            search.ceiling = (bound + step).min(maximum + 1);
-            search.visit(first)?;
-
-            if search.found {
-                break;
+        // A short event search often costs less than computing prices
+        // for every placement. Charge it to the same budget and keep
+        // only a completed proof. visit unwinds all scheduled jobs on
+        // interruption, including both completion tables.
+        if trial <= budget / 4 {
+            search.budget = trial;
+            if search.optimize::<false>(maximum).is_some() {
+                search.budget += budget - trial;
+                return Some(search);
             }
-
-            bound = search.ceiling;
+            if stop() {
+                return None;
+            }
+            search.found = false;
+            search.budget = budget - trial;
         }
+        search.prices = bound::Prices::new(self, stop, search.prices.cost)?;
+        search.optimize::<true>(maximum)?;
         Some(search)
     }
 

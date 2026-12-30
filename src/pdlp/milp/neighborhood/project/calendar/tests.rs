@@ -103,7 +103,20 @@ fn event_search_matches_arbitrary_slot_enumeration() {
             let answer = if peak {
                 model.minimum_peak(&|| false, WORK)
             } else {
-                model.minimum(&|| false)
+                let mut search = model.search(&|| false, WORK, Vec::new()).unwrap();
+                let answer = search.found.then_some((search.solution, search.ceiling));
+
+                // Exercise full pricing independently even if the quick
+                // search already completed on this small instance.
+                search.prices = bound::Prices::new(&model, &|| false, Vec::new()).unwrap();
+                if let Some(best) = expected {
+                    assert!(search.prices.lower <= best * SCALE);
+                }
+                search.found = false;
+                let maximum = model.jobs.iter().map(|j| j.cost(j.latest)).sum();
+                search.optimize::<true>(maximum).unwrap();
+                assert_eq!(search.found.then_some(search.ceiling), expected, "{jobs:?}");
+                answer
             };
             assert_eq!(answer.map(|(_, cost)| cost), expected, "{jobs:?}");
 
@@ -286,4 +299,39 @@ fn the_price_proposal_cannot_remove_a_unit_of_capacity() {
     let prices = bound::Prices::new(&model, &|| false, Vec::new()).unwrap();
     assert!(prices.lower <= 0);
     assert_eq!(model.minimum(&|| false).unwrap().1, 0);
+}
+
+#[test]
+fn short_unpriced_search_preserves_budget_and_avoids_the_price_table() {
+    let model = make(2, &[(0, 4, 5, 2, 0), (1, 5, 1, 1, 1), (1, 5, 1, 1, 1)]);
+    let result = model.search(&|| false, WORK, Vec::new()).unwrap();
+    assert!(result.found);
+    assert_eq!(result.ceiling, 2);
+    assert!(result.prices.cost.is_empty());
+    assert!((1..=15 * 32).contains(&(WORK - result.budget)));
+}
+
+#[test]
+fn exhausted_unpriced_search_unwinds_before_pricing_the_same_calendar() {
+    // All jobs are available immediately on a single machine.
+    // Shortest processing time first minimizes the sum of starts.
+    let jobs = (1..=12).map(|d| (0, 78 - d, d, 1, 0)).collect::<Vec<_>>();
+    let model = make(1, &jobs);
+    let result = model.search(&|| false, WORK, Vec::new()).unwrap();
+    assert!(result.found);
+    assert_eq!(result.ceiling, 286);
+    assert!(!result.prices.cost.is_empty());
+    assert!(result.budget < WORK - 8192);
+    for (i, &t) in result.solution[..12].iter().enumerate() {
+        assert_eq!(t, i * (i + 1) / 2);
+    }
+    assert!(result.ending.iter().all(|&n| n == 0));
+    assert!(result.finishing.iter().all(|&n| n == 0));
+
+    let checks = std::cell::Cell::new(0);
+    let stop = || {
+        checks.set(checks.get() + 1);
+        checks.get() >= 2
+    };
+    assert!(model.search(&stop, WORK, Vec::new()).is_none());
 }
