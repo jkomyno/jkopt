@@ -6,15 +6,16 @@
 use super::{Budget, Edge, INF, N, Tables};
 
 // Min-plus convolution of a partial margin with one more lane.
-// Ignore impossible terms explicitly since a split may be negative.
-pub(super) fn extend(a: &[i64], b: &[i64], result: &mut [i64]) {
+// The pricing passes have finite lane prices, while the final
+// neighbor penalties can include impossible quantities.
+pub(super) fn extend<const FINITE: bool>(a: &[i64], b: &[i64], result: &mut [i64]) {
     result.fill(INF);
     for (j, &price) in a.iter().enumerate() {
         if price == INF {
             continue;
         }
         for (to, &charge) in result[j..].iter_mut().zip(b) {
-            if charge != INF {
+            if FINITE || charge != INF {
                 *to = (*to).min(price + charge);
             }
         }
@@ -28,9 +29,13 @@ fn excluding(a: &[i64], b: &[i64], cap: usize) -> [i64; N] {
     for (units, slot) in out[..=cap].iter_mut().enumerate() {
         let count = a.len() - units;
         for (&left, &right) in a.iter().zip(b[..count].iter().rev()) {
-            if left != INF && right != INF {
-                *slot = (*slot).min(left + right);
-            }
+            *slot = (*slot).min(left + right);
+        }
+        // Every finite sum has magnitude below INF/2. With one or
+        // two impossible terms the sum fits and stays above INF/2,
+        // even in the presence of negative lane prices.
+        if *slot >= INF / 2 {
+            *slot = INF;
         }
     }
     out
@@ -51,7 +56,7 @@ impl Tables {
             let row = &mut self.rows[i * self.width..][..=amounts[i]];
             let prefix = &mut self.tails[edge.tails[s]..][..row.len()];
             prefix.copy_from_slice(row);
-            extend(prefix, &self.prices[edge.prices(s)], row);
+            extend::<true>(prefix, &self.prices[edge.prices(s)], row);
         }
     }
     fn excluding(&self, edge: &Edge, s: usize, amounts: &[usize]) -> [i64; N] {
@@ -141,4 +146,33 @@ pub(super) fn price(
         }
     }
     Some((lower, minima))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unavailable_prefixes_stay_unavailable_with_credits() {
+        let low = -(1 << 44);
+        let blank = [INF, INF, INF, INF];
+        assert_eq!(
+            &excluding(&[0, low, INF, INF], &[0, INF, INF, INF], 3)[..4],
+            &[INF, INF, low, 0]
+        );
+        assert_eq!(&excluding(&blank, &[0, low, INF, INF], 3)[..4], &blank);
+        for size in 1..=N {
+            let a = (0..size)
+                .map(|k| if k % 4 == 0 { INF } else { low + k as i64 })
+                .collect::<Vec<_>>();
+            let b = (0..size).map(|k| (k as i64 - 3) * 20).collect::<Vec<_>>();
+            let mut plain = vec![INF; size];
+            let mut priced = vec![INF; size];
+            extend::<false>(&a, &b, &mut plain);
+            extend::<true>(&a, &b, &mut priced);
+            assert_eq!(plain, priced);
+            let opposite = excluding(&a, &b, size - 1);
+            plain.reverse();
+            assert_eq!(&opposite[..size], plain);
+        }
+    }
 }

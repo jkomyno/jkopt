@@ -117,7 +117,7 @@ pub(super) fn build(
         last[0] = 0;
         for (j, a) in entries.iter().enumerate().rev() {
             let (left, right) = suffix.split_at_mut((j + 1) * width);
-            prices::extend(&right[..width], a.with_neighbor, &mut left[j * width..]);
+            prices::extend::<false>(&right[..width], a.with_neighbor, &mut left[j * width..]);
         }
         let limit = best[i] + slack;
         if suffix[units] > limit {
