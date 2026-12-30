@@ -65,43 +65,93 @@ const MAX_CHECKS: usize = 8_000_000;
 const JOBS: usize = 20;
 
 struct Patterns {
-    masks: Vec<Vec<u32>>,
+    offsets: Vec<u32>,
+    masks: Vec<u32>,
     counts: Vec<u32>,
 }
 
 impl Patterns {
+    fn at(&self, weight: usize) -> &[u32] {
+        &self.masks[self.offsets[weight] as usize..self.offsets[weight + 1] as usize]
+    }
+
     fn new(bin: &Bin, top: usize, left: &mut usize, stop: &impl Fn() -> bool) -> Option<Self> {
-        let mut p = Self {
-            masks: vec![Vec::new(); top + 1],
-            counts: vec![0; top + 1],
-        };
-
-        let mut stack = vec![(0u32, 0usize, 0usize)];
-
-        while let Some((mask, weight, start)) = stack.pop() {
-            if *left == 0 || (*left).is_multiple_of(1024) && stop() {
+        // Count masks by exact weight and cardinality before storing
+        // them. There are at most 2^20 subsets per bin, so each count
+        // and cumulative offset fits in u32.
+        let width = top.min(bin.weight.iter().sum()) + 1;
+        let capacity = bin.capacity.min(bin.weight.len());
+        let mut ways = vec![0u32; (capacity + 1) * width];
+        ways[0] = 1;
+        let mut total = 0usize;
+        for (i, &w) in bin.weight.iter().enumerate() {
+            if stop() {
                 return None;
             }
-
-            *left -= 1;
-            p.masks[weight].push(mask);
-            let n = mask.count_ones();
-            p.counts[weight] |= 1 << n;
-
-            if n as usize == bin.capacity {
-                continue;
+            if w < width {
+                for j in (0..capacity.min(i + 1)).rev() {
+                    let (old, new) = ways.split_at_mut((j + 1) * width);
+                    let n = (width - w).min(total + 1);
+                    for (dst, src) in new[w..w + n].iter_mut().zip(&old[j * width..][..n]) {
+                        *dst += *src;
+                    }
+                }
             }
-
-            for (k, &w) in bin.weight.iter().enumerate().skip(start) {
-                let next = weight + w;
-
-                if next <= top {
-                    stack.push((mask | (1 << k), next, k + 1));
+            total += w;
+        }
+        let mut offsets = vec![0u32; width + 1];
+        let mut counts = vec![0u32; width];
+        for (n, row) in ways.chunks_exact(width).enumerate() {
+            for (q, &amount) in row.iter().enumerate() {
+                if amount != 0 {
+                    offsets[q + 1] += amount;
+                    counts[q] |= 1 << n;
                 }
             }
         }
+        drop(ways);
+        let mut size = 0u32;
+        // The cursor for q starts at the end of q - 1 and advances
+        // to the end of q as the masks are written.
+        for end in &mut offsets[1..] {
+            let count = *end;
+            *end = size;
+            size += count;
+        }
+        if size as usize > *left {
+            return None;
+        }
 
-        Some(p)
+        let mut masks = vec![0u32; size as usize];
+        // Children append strictly larger job indices, largest
+        // last. The unvisited siblings on the stack are all smaller.
+        let mut stack = [(0u32, 0usize, 0usize); JOBS];
+        let mut depth = 1;
+        while depth > 0 {
+            depth -= 1;
+            let (mask, weight, start) = stack[depth];
+            if (*left).is_multiple_of(1024) && stop() {
+                return None;
+            }
+            *left -= 1;
+            masks[offsets[weight + 1] as usize] = mask;
+            offsets[weight + 1] += 1;
+            if mask.count_ones() as usize == capacity {
+                continue;
+            }
+            for (k, &w) in bin.weight.iter().enumerate().skip(start) {
+                let next = weight + w;
+                if next < width {
+                    stack[depth] = (mask | 1 << k, next, k + 1);
+                    depth += 1;
+                }
+            }
+        }
+        Some(Self {
+            offsets,
+            masks,
+            counts,
+        })
     }
 }
 
@@ -143,7 +193,7 @@ fn rows<'a, const PLAN: bool>(
         let center = bin.part * target;
         let radius = (limit - 1) / 2;
         let lo = center.saturating_sub(radius).div_ceil(model.denominator);
-        let hi = ((center + radius) / model.denominator).min(p.masks.len() - 1);
+        let hi = ((center + radius) / model.denominator).min(p.counts.len() - 1);
         let row = &mut rows[index];
         row.index = index;
         row.groups.clear();
@@ -152,7 +202,7 @@ fn rows<'a, const PLAN: bool>(
         let mut cheap = INF;
 
         for q in lo..=hi {
-            if p.masks[q].is_empty() {
+            if p.counts[q] == 0 {
                 continue;
             }
             let delta = (q * model.denominator) as isize - center as isize;
@@ -163,8 +213,8 @@ fn rows<'a, const PLAN: bool>(
                 row.suffix[count] = row.suffix[count].min(price);
             }
             if PLAN {
-                row.groups.push((delta, p.masks[q].as_slice()));
-                row.total += p.masks[q].len();
+                row.groups.push((delta, p.at(q)));
+                row.total += p.at(q).len();
             }
         }
         lower += cheap;

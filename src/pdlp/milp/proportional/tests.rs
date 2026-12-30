@@ -296,6 +296,44 @@ fn the_two_search_orders_agree_whenever_the_load_cover_closes() {
 }
 
 #[test]
+fn masks_by_weight_match_exhaustive_subsets_including_free_jobs() {
+    for seed in 0..28 {
+        let (p, ids, _) = fixture(seed, 0.);
+        let model = Model::read(&p, &ids).unwrap();
+        for bin in &model.bins {
+            for top in [0, 1, 7, 14, 1000] {
+                let mut left = super::MAX_PATTERNS;
+                let table = super::Patterns::new(bin, top, &mut left, &|| false).unwrap();
+                let mut groups = vec![Vec::<u32>::new(); top + 1];
+                for mask in 0..1u32 << model.jobs {
+                    let weight: usize = super::bits(mask).map(|j| bin.weight[j]).sum();
+                    if mask.count_ones() as usize <= bin.capacity && weight <= top {
+                        groups[weight].push(mask);
+                    }
+                }
+                let size = groups.iter().map(Vec::len).sum::<usize>();
+                assert_eq!(super::MAX_PATTERNS - left, size);
+                let mut short = size - 1;
+                assert!(super::Patterns::new(bin, top, &mut short, &|| false).is_none());
+                for (q, group) in groups.into_iter().enumerate() {
+                    if q >= table.counts.len() {
+                        assert!(group.is_empty());
+                        continue;
+                    }
+                    let mut masks = table.at(q).to_vec();
+                    masks.sort_unstable();
+                    assert_eq!(masks, group);
+                    assert_eq!(
+                        table.counts[q],
+                        group.iter().fold(0, |bits, m| bits | 1 << m.count_ones())
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn cancel_at_a_leaf_before_validating_the_full_matrix() {
     let (p, ids, _) = fixture(11, 0.);
     let model = Model::read(&p, &ids).unwrap();
