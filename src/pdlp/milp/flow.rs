@@ -29,6 +29,7 @@ impl Stage {
     fn assign(&self, x: &mut [f64], amount: u32, stock: u32) {
         x[usize::from(self.produce)] = f64::from(amount);
         x[usize::from(self.switch)] = f64::from(amount != 0);
+
         if let Some(j) = self.stock {
             x[usize::from(j)] = f64::from(stock);
         }
@@ -118,24 +119,31 @@ fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gate
     use Role::*;
     let rows = p.row_bounds();
     let binary = super::binary_mask(p.var_bounds(), ids)?;
+
     let mut role = vec![Other; p.num_vars()];
     let mut closed = 0;
+
     for i in 0..p.num_rows() {
         if i.is_multiple_of(64) && expired() {
             return None;
         }
         let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
         if lo == hi {
             continue;
         }
+
         let (cols, weights) = p.constraints().row(i);
         let (x, entry) = if let [j] = cols {
             let x = *j as usize;
             let a = weights[0];
+
             if lo > 0. || hi < 0. {
                 return None;
             }
+
             let upper = p.var_bounds().upper()[x];
+
             if !binary[x] && (a > 0. && hi == 0. || a < 0. && lo == 0.) {
                 // In x <= 0*y the zero term disappears.
                 closed += 1;
@@ -147,12 +155,14 @@ fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gate
             }
         } else {
             let (x, y, cap) = gate_bound(p, i, &binary)?;
+
             if role[y] != Other {
                 return None;
             }
             role[y] = Switch;
             (x, Product(u16::try_from(y).ok()?, small(cap)? as u16))
         };
+
         if role[x] != Other {
             return None;
         }
@@ -162,13 +172,16 @@ fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gate
     // Closed periods never use their switches. Each remaining switch
     // has a nonnegative direct or derived price so any bijection works.
     let mut next = 0;
+
     for &j in ids {
         if role[j] == Switch {
             continue;
         }
+
         if closed == 0 {
             return None;
         }
+
         while role[next] != Closed {
             next += 1;
         }
@@ -286,7 +299,9 @@ impl Flow {
             let k = col
                 .iter()
                 .position(|&j| matches!(role[j as usize], Role::Product(..)))?;
+
             let x = col[k] as usize;
+
             if used[x] {
                 return None;
             }
@@ -301,6 +316,7 @@ impl Flow {
 
             for (&j, &v) in col.iter().zip(val) {
                 let j = j as usize;
+
                 if j == x {
                     continue;
                 }
@@ -316,6 +332,7 @@ impl Flow {
                     return None;
                 }
             }
+
             let (fixed, unit) = (small(costs[y])?, small(costs[x])?);
             let (hold, limit) = if let Some(s) = output {
                 (small(costs[s])?, small(vars.upper()[s])?)
@@ -352,6 +369,7 @@ impl Flow {
                 roots += 1;
             }
         }
+
         if used.contains(&false) {
             return None;
         }
@@ -403,10 +421,12 @@ impl Flow {
         if expired() {
             return None;
         }
+
         let first = self.stages.len() + 1;
         let (size, width) = self
             .widths()
             .fold((first, 1), |(n, w), v| (n + v, w.max(v)));
+
         let mut data = vec![INF; size + width];
         let (rows, choices) = data.split_at_mut(size);
         let (offsets, mut rest) = rows.split_at_mut(first);
@@ -414,13 +434,16 @@ impl Flow {
 
         for pair in self.starts.windows(2) {
             let mut before: &[u32] = &[0];
+
             for i in pair[0]..pair[1] {
                 if expired() {
                     return None;
                 }
+
                 offsets[i] = (size - rest.len()) as u32;
                 let (after, next) = rest.split_at_mut(sizes.next()?);
                 rest = next;
+
                 step(before, after, &self.stages[i], choices);
                 before = after;
             }
@@ -508,15 +531,18 @@ impl Flow {
             }
             false
         };
+
         if device == Device::Cpu
             && self.width >= 32
             && let Some((mut x, cost)) = intervals::solve(self, problem.num_vars(), &expired)
         {
             self.bills(problem, &mut x);
+
             if publish(result, x, cost) {
                 return Ok(());
             }
         }
+
         let values = match device {
             Device::Cpu => self.cpu(&expired),
             #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
@@ -578,15 +604,18 @@ mod tests {
     fn production_orients_empty_and_positive_periods_independently() {
         use crate::{Bounds, Csr};
         let ids = [3, 4, 5];
+
         for mask in 0..512 {
             let mut rows = Vec::new();
             let mut lo = vec![0.; 6];
             let mut hi = lo.clone();
+
             for t in 0..3 {
                 let sign = [1., -1., 0.125, -0.5, 3., -7., 2.5, -12.][(mask >> (3 * t)) & 7];
                 lo[t] = if t == 2 { 3. * sign } else { 0. };
                 hi[t] = lo[t];
                 rows.push((t, t, sign));
+
                 if t > 0 {
                     rows.push((t, 5 + t, sign));
                 }
@@ -597,6 +626,7 @@ mod tests {
                 rows.push((3 + t, t, 1.));
                 rows.push((3 + t, 3 + t, -3.));
             }
+
             let p = Problem::minimize(
                 vec![0., 0., 0., 1., 10., 20., 1., 1.],
                 Csr::from_triplets(6, 8, rows).unwrap(),
@@ -636,8 +666,10 @@ mod tests {
                     (5, 0, 1.),
                     (5, 3, -4.),
                 ];
+
                 let mut upper = vec![4., 0., 4., 1., 1., 1., 4., 4.];
                 let mut c = vec![0., 0., 0., 3., 1., 10., 1., 1.];
+
                 if cumulative {
                     entries.extend([(1, 0, 1.), (2, 0, 1.), (2, 1, 1.), (2, 8, -1.)]);
                     upper.push(4.);
@@ -653,11 +685,14 @@ mod tests {
                     f64::NEG_INFINITY,
                     f64::NEG_INFINITY,
                 ];
+
                 let mut hi = vec![lo[0], lo[1], lo[2], 0., 0., 0.];
+
                 if sign < 0. {
                     lo[3] = 0.;
                     hi[3] = f64::INFINITY;
                 }
+
                 let n = c.len();
                 let p = Problem::minimize(
                     c,
@@ -666,9 +701,11 @@ mod tests {
                     Bounds::new(vec![0.; n], upper).unwrap(),
                 )
                 .unwrap();
+
                 for ids in [[3, 4, 5], [4, 5, 3]] {
                     let flow = Flow::recognize(&p, &ids, Device::Cpu, || false).unwrap();
                     let table = flow.cpu(|| false).unwrap();
+
                     let mut x = vec![0.; n];
                     assert_eq!(flow.point(&p, &table, &mut x, || false), Some(9));
                     assert_eq!(&x[..8], &[4., 0., 0., 1., 0., 0., 4., 2.]);

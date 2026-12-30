@@ -19,12 +19,16 @@ fn prefix(
     } else {
         val[0]
     };
+
     if sign.abs() != 1. {
         return None;
     }
+
     let (mut stock, mut product) = (None, None);
+
     for (&j, &v) in col.iter().zip(val) {
         let j = j as usize;
+
         match role[j] {
             Role::Product(..) if v == sign => {
                 if known.is_none_or(|used| !used[j]) {
@@ -38,6 +42,7 @@ fn prefix(
             _ => return None,
         }
     }
+
     Some((stock?, product?, sign))
 }
 
@@ -75,6 +80,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         }
 
         let row = a.row(i);
+
         if rows.lower()[i] == 0. && bills.len() < m - 3 * n && prefix(row, &role, None).is_none() {
             bills.push(i);
         } else if prefixes
@@ -98,6 +104,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         let i = index?;
         let (s, x, sign) = prefix(a.row(i), &role, Some(&known))?;
         let total = small(sign * rows.lower()[i])?;
+
         if known[s] {
             return None;
         }
@@ -106,6 +113,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         let Role::Product(y, cap) = role[x] else {
             return None;
         };
+
         let demand = total.checked_sub(previous)?;
         previous = total;
 
@@ -161,6 +169,7 @@ type Totals = Vec<(usize, usize)>;
 // value by the same integer cost limit as the final objective.
 fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Vec<u16>, Totals)> {
     let mut prices = Vec::with_capacity(p.num_vars());
+
     for &value in p.objective() {
         prices.push(small(value)? as u16);
     }
@@ -184,6 +193,7 @@ fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Ve
         let i = bills.swap_remove(k);
         let (cols, values) = p.constraints().row(i);
         let s = cols[pos] as usize;
+
         if values[pos].abs() != 1. || p.var_bounds().upper()[s] != f64::INFINITY {
             return None;
         }
@@ -232,6 +242,7 @@ mod tests {
         let mut hi = Vec::new();
         let mut row = |l: f64, h: f64, terms: &[(usize, f64)]| {
             let reverse = mask & (1 << lo.len()) != 0;
+
             for &(j, v) in terms {
                 entries.push((lo.len(), j, if reverse { -v } else { v }));
             }
@@ -250,6 +261,7 @@ mod tests {
         row(4., 4., &[(0, 1.), (1, 1.), (2, 1.), (6, -1.)]);
         row(-inf, 0., &[(1, 1.), (4, -9.)]);
         row(2., 2., &[(2, 1.), (8, -1.)]);
+
         let fee = if change == "credit" { -8. } else { 8. };
         let rate = if change == "half" { -2. } else { -1. };
         row(0., 0., &[(3, fee), (4, 8.), (5, 8.), (9, rate)]);
@@ -288,12 +300,14 @@ mod tests {
     #[test]
     fn bill_rates_check_both_product_and_sum_at_the_price_limit() {
         let mut p = plan("base");
+
         for (rate, fee) in [(8191., 7.), (8191., 8.), (8192., 0.)] {
             let mut prices = vec![0.; 11];
             prices[10] = rate;
             prices[3] = fee;
             p.set_objective(prices).unwrap();
             let flow = read(&p, &[3, 4, 5], || false);
+
             if rate * 8. + fee == 65535. {
                 assert_eq!(flow.unwrap().stages[2].data[2], 65535);
             } else {
@@ -313,6 +327,7 @@ mod tests {
             assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
             assert!(super::super::candidate(&p, x, &[3, 4, 5], 0.).is_some());
         }
+
         for change in [
             "broken",
             "decrease",

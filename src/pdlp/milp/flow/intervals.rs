@@ -30,13 +30,16 @@ struct Slot {
 
 fn insert(hull: &mut [Slot], mut n: usize, demand: u32, cost: u64) -> usize {
     let mut from = 0;
+
     while n != 0 {
         let last = hull[n - 1].offer;
+
         if cost > last.cost {
             if demand == last.demand {
                 return n;
             }
             let cross = (cost - last.cost).div_ceil(u64::from(demand - last.demand));
+
             if cross > u64::from(last.from) {
                 let Ok(start) = u32::try_from(cross) else {
                     return n;
@@ -45,6 +48,7 @@ fn insert(hull: &mut [Slot], mut n: usize, demand: u32, cost: u64) -> usize {
                 break;
             }
         }
+
         n -= 1;
     }
     hull[n].offer = Offer { cost, demand, from };
@@ -81,12 +85,14 @@ fn price(stages: &[Stage], slots: &mut [Slot], stop: &impl Fn() -> bool) -> Opti
         let required = d + need;
         let lower = required.saturating_sub(cap);
         let upper = if i == 0 { 0 } else { stages[i - 1].data[5] };
+
         if lower > upper {
             return None;
         }
         let fixed = required.saturating_sub(upper);
         let demand = required - lower - fixed;
         paid += u64::from(fixed) * u64::from(unit) + u64::from(need) * u64::from(hold);
+
         if fixed != 0 {
             paid += u64::from(setup);
         }
@@ -111,16 +117,20 @@ fn price(stages: &[Stage], slots: &mut [Slot], stop: &impl Fn() -> bool) -> Opti
             suffix = cost;
             q
         };
+
         slots[i].order = Order {
             extra,
             fixed: fixed as u16,
             carry: need as u16,
         };
+
         if i > 0 {
             len = insert(slots, len, remaining, suffix);
         }
+
         need = lower;
     }
+
     u32::try_from(paid + suffix.checked_sub(adjustment)?).ok()
 }
 
@@ -129,12 +139,14 @@ fn price(stages: &[Stage], slots: &mut [Slot], stop: &impl Fn() -> bool) -> Opti
 fn lift(stages: &[Stage], slots: &mut [Slot]) -> Option<()> {
     let mut stock = 0;
     let mut minimum = 0;
+
     for (stage, slot) in stages.iter().zip(slots) {
         let order = &mut slot.order;
         let [d, cap, _, _, _, limit] = stage.data;
         let quantity = u32::from(order.fixed) + if stock == minimum { order.extra } else { 0 };
         stock = (stock + quantity).checked_sub(d)?;
         minimum = u32::from(order.carry);
+
         if quantity > cap || stock > limit || stock < minimum {
             return None;
         }
@@ -158,6 +170,7 @@ pub(super) fn solve(
         heap = vec![Slot::default(); n];
         heap.as_mut_slice()
     };
+
     let mut cost = 0u32;
 
     for pair in flow.starts.windows(2) {
@@ -168,6 +181,7 @@ pub(super) fn solve(
     }
 
     let mut x = vec![0.; columns];
+
     for (stage, slot) in flow.stages.iter().zip(slots) {
         let order = slot.order;
         stage.assign(&mut x, u32::from(order.fixed), u32::from(order.carry));
@@ -179,6 +193,7 @@ pub(super) fn solve(
 mod tests {
     use super::*;
     use crate::pdlp::milp::flow::INF;
+
     fn stage(data: [u32; 6]) -> Stage {
         Stage {
             produce: 0,
@@ -187,11 +202,14 @@ mod tests {
             data,
         }
     }
+
     fn enumerate(stages: &[Stage]) -> u32 {
         let mut before = vec![0];
+
         for stage in stages {
             let [d, cap, fixed, unit, hold, limit] = stage.data;
             let mut after = vec![INF; limit as usize + 1];
+
             for (s, &prev) in before.iter().enumerate() {
                 for q in 0..=cap {
                     if let Some(t) = (s as u32 + q).checked_sub(d)
@@ -204,6 +222,7 @@ mod tests {
             }
             before = after;
         }
+
         before[0]
     }
 
@@ -214,6 +233,7 @@ mod tests {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
             (seed >> 32) as u32 % end
         };
+
         let mut counts = [0usize; 3];
 
         for t in 0..4096 {
@@ -243,12 +263,15 @@ mod tests {
                 continue;
             };
             assert!(bound <= expected);
+
             if lift(&stages, &mut orders).is_none() {
                 counts[1] += 1;
                 continue;
             }
+
             let mut value = 0;
             let mut prior = 0;
+
             for (stage, slot) in stages.iter().zip(orders) {
                 let o = slot.order;
                 let [d, cap, setup, unit, hold, limit] = stage.data;
