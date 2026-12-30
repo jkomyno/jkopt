@@ -217,33 +217,42 @@ struct Counts {
     full: usize,
 }
 
-fn quotas(
+// A local row can require either selections or exclusions. Count
+// each type separately in the coordinates of the global quota.
+fn required(
     p: &Problem,
     local: &[Closing],
     order: &[usize],
-    lower: usize,
-    upper: usize,
     reversed: u128,
-    counts: &mut [Counts],
-) -> Option<usize> {
-    let n = counts.len();
-    let mut prefix = [0usize; N + 1];
+) -> Option<([u8; N + 1], [u8; N + 1])> {
+    let n = order.len();
+    let mut prefix = [0u8; N + 1];
     let mut suffix = prefix;
-    // A selected bit with reversed polarity contributes zero to
-    // this count. Give all such bits their full possible gain.
-    let mut used = reversed;
+    let mut used = 0u128;
     let b = p.row_bounds();
     for row in local {
         let i = usize::from(row.id);
         let (cols, v) = p.constraints().row(i);
-        let limit = b.lower()[i].max(-b.upper()[i]);
+        // Translate endpoints only after rounding them inward.
+        // Each activity and the complemented offset are integral.
+        let mut offset = 0.;
+        if reversed != 0 {
+            for (&j, &a) in cols.iter().zip(v) {
+                if reversed & (1u128 << j) != 0 {
+                    offset += a;
+                }
+            }
+        }
+        let lo = b.lower()[i].ceil() - offset;
+        let hi = b.upper()[i].floor() - offset;
+        let limit = lo.max(-hi);
         if limit <= 0. {
             continue;
         }
         // Give already claimed columns their best possible
         // activity. Only the remaining gain has to come from
         // new columns, each paying at most its coefficient.
-        let sign = if b.lower()[i] > 0. { 1. } else { -1. };
+        let sign = if lo > 0. { 1. } else { -1. };
         let mut first = n;
         let mut last = 0;
         let mut max = 0;
@@ -251,9 +260,10 @@ fn quotas(
         if limit > (N * 65535) as f64 {
             return None;
         }
-        let mut need = limit.ceil() as usize;
+        let mut need = limit as usize;
         for (&j, &w) in cols.iter().zip(v) {
-            let gain = (sign * w).max(0.) as usize;
+            let weight = if reversed & (1u128 << j) != 0 { -w } else { w };
+            let gain = (sign * weight).max(0.) as usize;
             if gain == 0 {
                 continue;
             }
@@ -272,6 +282,12 @@ fn quotas(
                 return None;
             }
             let take = need.div_ceil(max);
+            if take > support.count_ones() as usize {
+                return None;
+            }
+            // Charged supports are disjoint, so even the sum of all
+            // demands fits in one byte for at most 128 decisions.
+            let take = take as u8;
             used |= support;
             prefix[last + 1] += take;
             suffix[first] += take;
@@ -288,15 +304,38 @@ fn quotas(
         suffix[k + 1] = suffix[k + 1].max(suffix[k].saturating_sub(1));
         prefix[n - 1 - k] = prefix[n - 1 - k].max(prefix[n - k].saturating_sub(1));
     }
+    Some((prefix, suffix))
+}
+
+fn quotas(
+    p: &Problem,
+    local: &[Closing],
+    order: &[usize],
+    lower: usize,
+    upper: usize,
+    reversed: u128,
+    counts: &mut [Counts],
+) -> Option<usize> {
+    let n = counts.len();
+    let (prefix, suffix) = required(p, local, &order[..n], reversed)?;
+    let (off, missing) = required(p, local, &order[..n], !reversed)?;
     let mut stride = 1;
     for k in 1..=n {
-        let least = prefix[k].max(lower.saturating_sub(n - k));
+        let available = k.checked_sub(usize::from(off[k]))?;
+        let future = (n - k).checked_sub(usize::from(missing[k]))?;
+        let least = usize::from(prefix[k]).max(lower.saturating_sub(future));
         let (most, full) = if upper < n {
-            (upper.checked_sub(suffix[k])?, n + 1)
+            (
+                available.min(upper.checked_sub(usize::from(suffix[k]))?),
+                n + 1,
+            )
         } else {
-            (n + 1, lower.saturating_sub(suffix[k]))
+            (n + 1, lower.saturating_sub(usize::from(suffix[k])))
         };
         counts[k - 1] = Counts { least, most, full };
+        // A saturated count can survive a step that selects nothing.
+        // Its key follows the saturation threshold, even if the new
+        // exclusions tighten the number of actual selections.
         stride = stride.max(1 + most.min(full).min(k).saturating_sub(least));
     }
     Some(stride)
@@ -407,7 +446,14 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     let mut rows = local.as_slice();
 
     let mut counts = [Counts::default(); N];
-    let reversed = polarity.unwrap_or(0);
+    let mut reversed = polarity.unwrap_or(0);
+    if lower == 0 && upper < n {
+        // A pure ceiling becomes a floor on the opposite literals,
+        // so all prefixes that guarantee it can share one state.
+        lower = n - upper;
+        upper = n;
+        reversed = !reversed;
+    }
     let stride = if lower == 0 && upper == n {
         counts[..n].fill(Counts {
             least: 0,
@@ -485,6 +531,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                 let count = if count >= full { n } else { count };
                 let cost = prefix.cost + if take { prices[j] } else { 0 };
                 let which = count.min(full).saturating_sub(least);
+                debug_assert!(which < stride);
                 let slot = index.get_mut((active as usize) * stride + which)?;
                 let mut assignment = prefix.assignment;
                 assignment[j / 64] |= u64::from(take) << (j % 64);
@@ -619,10 +666,30 @@ mod tests {
     }
 
     #[test]
+    fn required_literals_bound_both_sides_of_each_cut() {
+        // x0-x1 >= 1/4 and x2-x3 <= -1/2 force the first two
+        // literals on and the last two off when x1, x3 are reversed.
+        let p = Problem::minimize(
+            vec![0.; 4],
+            Csr::from_triplets(2, 4, [(0, 0, 1.), (0, 1, -1.), (1, 2, 1.), (1, 3, -1.)]).unwrap(),
+            Bounds::new(vec![0.25, f64::NEG_INFINITY], vec![f64::INFINITY, -0.5]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        let rows = [Closing { at: 1, id: 0 }, Closing { at: 3, id: 1 }];
+        let (prefix, suffix) = required(&p, &rows, &[0, 1, 2, 3], 0b1010).unwrap();
+        assert_eq!(&prefix[..=4], &[0, 1, 2, 2, 2]);
+        assert_eq!(&suffix[..=4], &[2, 1, 0, 0, 0]);
+        let (off, missing) = required(&p, &rows, &[0, 1, 2, 3], 0b0101).unwrap();
+        assert_eq!(&off[..=4], &[0, 0, 0, 1, 2]);
+        assert_eq!(&missing[..=4], &[2, 2, 2, 1, 0]);
+    }
+
+    #[test]
     fn signed_counts_and_mixed_prices_match_all_subsets() {
         let n = WIDTH + 2;
         let ids: Vec<_> = (0..n).rev().collect();
-        for seed in 0..18 {
+        for seed in 0..24 {
             // Change the meaning of selected independently of the
             // objective signs. Represent the count by opposite rows.
             let reverse = |j: usize| (j * 37 + seed * 19) % 11 < seed % 12;
@@ -635,12 +702,14 @@ mod tests {
                 rows.push((i, j, -3.));
                 hi.push(if j % 3 == 0 { 1.25 } else { 2. });
             }
-            if seed % 3 != 0 {
+            if seed % 4 != 0 {
                 for sign in [1., -1.] {
                     let i = hi.len();
                     rows.extend((0..n).map(|j| (i, j, if reverse(j) { -sign } else { sign })));
-                    let k = if sign > 0. && seed % 3 == 1 {
+                    let k = if sign > 0. && seed % 4 == 1 {
                         n as f64
+                    } else if sign < 0. && seed % 4 == 2 {
+                        0.
                     } else {
                         7.
                     };
@@ -681,7 +750,7 @@ mod tests {
                 })
                 .min_by(f64::total_cmp)
                 .unwrap();
-            let x = minimize(&p, n, &|| false).unwrap();
+            let x = minimize(&p, n, &|| false).unwrap_or_else(|| panic!("seed {seed}"));
             let point = candidate(&p, x, &ids, 0.).unwrap();
             assert_eq!(point.objective, best, "seed {seed}");
         }
