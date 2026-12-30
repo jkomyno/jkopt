@@ -247,9 +247,9 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
 }
 
 impl Links {
-    fn initial(&self, p: &Problem, g: &Group) -> Option<Vec<usize>> {
+    fn initial(&self, p: &Problem, g: &Group) -> Option<[u16; LIFE]> {
         let life = g.life;
-        let mut order = vec![None; life];
+        let mut order = [u16::MAX; LIFE];
 
         for col in g.items(p) {
             let mut j = col;
@@ -259,11 +259,11 @@ impl Links {
                 age = age.checked_sub(1)?;
                 j = k;
             }
-            if order[age].replace(col).is_some() {
+            if std::mem::replace(&mut order[age], col as u16) != u16::MAX {
                 return None;
             }
         }
-        order.into_iter().collect()
+        Some(order)
     }
 }
 
@@ -302,22 +302,23 @@ impl Ledger<'_> {
         amount(self.prices[j].take()?)
     }
 
-    fn class(&mut self, g: &Group, start: &mut [u8; LIFE], old: &[usize]) -> Option<Class> {
-        let mut active = Vec::new();
-        let mut sale = Vec::new();
+    fn class(&mut self, g: &Group, start: &mut [u8; LIFE], old: &[u16]) -> Option<Class> {
+        let mut active = [0; LIFE];
+        let mut sale = [0; LIFE];
         let mut initial_cap = [127; LIFE];
         let life = g.life;
 
         if old.is_empty() {
             active = self.links.initial(self.p, g)?;
 
-            for (j, &col) in active.iter().enumerate().skip(1) {
+            for (j, &col) in active[..life].iter().enumerate().skip(1) {
+                let col = usize::from(col);
                 let Source::Initial(n, s) = self.links.incoming[col]? else {
                     return None;
                 };
                 start[j - 1] = n;
                 initial_cap[j] = n.min(count(self.p.var_bounds().upper()[col])?);
-                sale.push(s);
+                sale[j - 1] = s as u16;
             }
         } else {
             if old.len() != life {
@@ -327,9 +328,10 @@ impl Ledger<'_> {
             let purchase = g
                 .items(self.p)
                 .find(|&j| matches!(self.links.incoming[j], Some(Source::Purchase(_))))?;
-            active.push(purchase);
+            active[0] = purchase as u16;
 
-            for &col in &old[..life - 1] {
+            for (i, &col) in old[..life - 1].iter().enumerate() {
+                let col = usize::from(col);
                 let next = self.links.next[col]?;
                 let Source::Held(parent, s) = self.links.incoming[next]? else {
                     return None;
@@ -338,19 +340,20 @@ impl Ledger<'_> {
                 if col != parent || !g.items(self.p).any(|j| j == next) {
                     return None;
                 }
-                active.push(next);
-                sale.push(s);
+                active[i + 1] = next as u16;
+                sale[i] = s as u16;
             }
-            sale.push(self.links.exit[old[life - 1]]?);
+            sale[life - 1] = self.links.exit[usize::from(old[life - 1])]? as u16;
         }
 
-        let Source::Purchase(buy) = self.links.incoming[active[0]]? else {
+        let fresh = usize::from(active[0]);
+        let Source::Purchase(buy) = self.links.incoming[fresh]? else {
             return None;
         };
         let limit =
-            count(self.p.var_bounds().upper()[buy].min(self.p.var_bounds().upper()[active[0]]))?;
+            count(self.p.var_bounds().upper()[buy].min(self.p.var_bounds().upper()[fresh]))?;
 
-        let setup = setup(self.p, buy, active[0]);
+        let setup = setup(self.p, buy, fresh);
         let fixed = if let Some(j) = setup {
             self.price(j)?
         } else {
@@ -361,15 +364,17 @@ impl Ledger<'_> {
         let mut keep = [0; LIFE];
         let mut capacity = [0; LIFE];
 
-        for (i, &j) in sale.iter().enumerate() {
-            credit[i] = -self.price(j)?;
+        let sales = life - usize::from(old.is_empty());
+        for (i, &j) in sale[..sales].iter().enumerate() {
+            credit[i] = -self.price(usize::from(j))?;
 
             if credit[i] < 0 || (i > 0 && credit[i - 1] < credit[i]) {
                 return None;
             }
         }
 
-        for (i, &j) in active.iter().enumerate() {
+        for (i, &j) in active[..life].iter().enumerate() {
+            let j = usize::from(j);
             capacity[i] = integer(coefficient(self.p, g.row, j)?)?;
             keep[i] = self.price(j)?;
 
@@ -388,6 +393,7 @@ impl Ledger<'_> {
         }
 
         Some(Class {
+            life,
             active,
             sale,
             buy,
@@ -469,7 +475,7 @@ impl Model {
             let mut make = |i: usize| {
                 let previous = periods
                     .last()
-                    .map_or(&[][..], |p| p.classes[i].active.as_slice());
+                    .map_or(&[][..], |p| &p.classes[i].active[..p.classes[i].life]);
                 let class = ledger.class(&m.groups[i], &mut start[i], previous)?;
 
                 if previous.is_empty() {
@@ -477,7 +483,7 @@ impl Model {
                 }
                 max[i].rotate_right(1);
                 max[i][0] = class.limit;
-                max[i][class.active.len()..].fill(0);
+                max[i][class.life..].fill(0);
 
                 if max[i].iter().map(|&x| u16::from(x)).sum::<u16>() > 127 {
                     return None;
@@ -515,23 +521,23 @@ impl Model {
             period.prefix = prefix;
 
             for (g, c) in period.classes.iter().enumerate() {
-                let carried = &c.capacity[1..c.active.len()];
+                let carried = &c.capacity[1..c.life];
                 prefix[g] &= carried
                     .windows(2)
                     .all(|w| if g == 0 { w[0] >= w[1] } else { w[0] == w[1] });
             }
         }
 
-        let mut final_sales = [Vec::new(), Vec::new()];
+        let mut final_sales = [[0; LIFE]; 2];
 
         for (class, sales) in periods.last()?.classes.iter().zip(&mut final_sales) {
-            for &col in &class.active {
-                let j = links.exit[col]?;
+            for (&col, slot) in class.active[..class.life].iter().zip(sales) {
+                let j = links.exit[usize::from(col)]?;
 
                 if std::mem::replace(&mut ledger.charged[j], true) {
                     return None;
                 }
-                sales.push(j);
+                *slot = j as u16;
             }
         }
 

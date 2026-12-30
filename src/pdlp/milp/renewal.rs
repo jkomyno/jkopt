@@ -21,9 +21,12 @@ const LIFE: usize = 8;
 
 type Stock = [[u8; LIFE]; 2];
 
+// Both the service life and the column count are checked by the
+// reader. Keep the two age-ordered maps inline with the period.
 struct Class {
-    active: Vec<usize>,
-    sale: Vec<usize>,
+    life: usize,
+    active: [u16; LIFE],
+    sale: [u16; LIFE],
     buy: usize,
     setup: Option<usize>,
     shortage: usize,
@@ -60,7 +63,7 @@ struct Period {
 struct Model {
     start: Stock,
     periods: Vec<Period>,
-    final_sales: [Vec<usize>; 2],
+    final_sales: [[u16; LIFE]; 2],
 }
 
 impl Period {
@@ -106,7 +109,7 @@ impl Model {
 
             for (i, c) in period.classes.iter().enumerate() {
                 let quantity = &stock[i];
-                let age = c.active.len();
+                let age = c.life;
                 output[i] = c.output(quantity);
                 x[c.buy] = f64::from(quantity[0]);
 
@@ -114,16 +117,18 @@ impl Model {
                     x[j] = f64::from(quantity[0] > 0);
                 }
 
-                for (j, &col) in c.active.iter().enumerate() {
-                    x[col] = f64::from(quantity[j]);
+                for (j, &col) in c.active[..age].iter().enumerate() {
+                    x[usize::from(col)] = f64::from(quantity[j]);
                 }
-                for (j, &col) in c.sale.iter().enumerate() {
+                // There is no retiring cohort at entry.
+                let sales = age - usize::from(t == 0);
+                for (j, &col) in c.sale[..sales].iter().enumerate() {
                     let held = if j + 1 == age { 0 } else { quantity[j + 1] };
-                    x[col] = f64::from(old[i][j] - held);
+                    x[usize::from(col)] = f64::from(old[i][j] - held);
                 }
                 if t + 1 == self.periods.len() {
-                    for (j, &col) in self.final_sales[i].iter().enumerate() {
-                        x[col] = f64::from(quantity[j]);
+                    for (j, &col) in self.final_sales[i][..age].iter().enumerate() {
+                        x[usize::from(col)] = f64::from(quantity[j]);
                     }
                 }
             }
@@ -199,7 +204,7 @@ impl Cash {
         let mut stride = [0; LIFE];
         let mut width = 1;
 
-        for (j, step) in stride.iter_mut().enumerate().take(c.active.len()).skip(1) {
+        for (j, step) in stride.iter_mut().enumerate().take(c.life).skip(1) {
             let maximum = previous
                 .iter()
                 .map(|l| l.stock[0][j - 1])
@@ -296,7 +301,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             for (j, &q) in old.stock[g].iter().enumerate() {
                 cash += c.credit[j] * i64::from(q);
 
-                if g == 0 && j + 1 < c.active.len() {
+                if g == 0 && j + 1 < c.life {
                     let k = q.min(c.initial_cap[j + 1]);
                     kept[g][j + 1] = k;
                     cash -= c.keep[j + 1] * i64::from(k);
@@ -318,7 +323,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
     ) -> Option<()> {
         let c = &self.period.classes[1];
 
-        if j == c.active.len() || room == 0 {
+        if j == c.life || room == 0 {
             let key = self.best.key(stock);
             return self.retain(parent, old.cost, cash, stock, key);
         }
@@ -364,7 +369,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             self.buy(parent, cost, cash, *stock)?;
         }
 
-        for j in 1..self.period.classes[0].active.len() {
+        for j in 1..self.period.classes[0].life {
             if stock[0][j] != 0 {
                 stock[0][j] -= 1;
                 self.retain(

@@ -310,7 +310,7 @@ fn retirement_steps_do_not_alias_other_ages_or_the_capped_class() {
 
     // Two ages, three and eleven units, and two inventories of
     // the capped class. The second row crosses a page boundary.
-    period.classes[0].active.resize(3, 0);
+    period.classes[0].life = 3;
     old.stock[0][..2].copy_from_slice(&[3, 11]);
     let mut cash = super::Cash::new(period, std::slice::from_ref(&old));
     let mut stock = Stock::default();
@@ -340,7 +340,7 @@ fn retirement_steps_do_not_alias_other_ages_or_the_capped_class() {
     }
 
     // Too many possible combinations for one row.
-    period.classes[0].active.resize(8, 0);
+    period.classes[0].life = 8;
     old.stock[0][..7].fill(12);
     let mut cash = super::Cash::new(period, &[old]);
     assert!(cash.key(&stock).is_none());
