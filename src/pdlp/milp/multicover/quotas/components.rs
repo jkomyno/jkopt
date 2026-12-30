@@ -1,6 +1,7 @@
 //! After fixing the binary columns, a component with at most three
 //! divisible resources has only singleton, pair and total requirements.
 //! For a given total each pair is an upper bound on the opposite value.
+//! For larger components, seek a feasible point and a matching price.
 
 use super::{Work, bits};
 
@@ -87,11 +88,83 @@ struct Search<'a> {
     rows: Vec<Row>,
     components: Vec<Component>,
     best: u32,
+    unresolved: u32,
+    active: Vec<Shortfall>,
     point: Vec<f64>,
     work: Work<'a>,
 }
 
 impl Search<'_> {
+    // Price up to three unmet rows at a time. At unit prices subtract
+    // one capacity for every repeated occurrence. At half prices the
+    // only excess is from a resource present in all three rows.
+    fn overlapping(&mut self, chosen: u64, cost: u32, mut lower: u32) -> Option<()> {
+        let active = &self.active;
+        let m = active.len();
+        self.work.spend(m * m * m / 6 + m * m + 1)?;
+        for (i, r) in active.iter().enumerate() {
+            for (j, a) in active[..i].iter().enumerate() {
+                let twice = r.columns & a.columns;
+                let either = r.columns | a.columns;
+                let both = r.amount + a.amount;
+                lower = lower.max(r.total(a.amount, a.columns));
+                for b in &active[..j] {
+                    let sum = both + b.amount;
+                    let excess = 4 * (twice & b.columns).count_ones();
+                    let overlap = 4 * (twice.count_ones() + (either & b.columns).count_ones());
+                    lower = lower
+                        .max(sum.saturating_sub(excess) / 2)
+                        .max(sum.saturating_sub(overlap));
+                }
+            }
+            if lower + cost >= self.best {
+                return Some(());
+            }
+        }
+        // The grid below only proposes an upper bound. Even if no
+        // witness is found, retain the lower bound for this assignment.
+        // Another assignment may subsequently meet or improve it.
+        self.unresolved = self.unresolved.min(cost + lower);
+        let unit = if lower.is_multiple_of(2) { 2 } else { 1 };
+        let active = &mut self.active;
+        let mut x = [0u32; 64];
+        let mut price = cost;
+        while price < self.best {
+            self.work.spend(active.len() * 8 + 1)?;
+            let mut degrees = [0u32; 64];
+            let mut available = 0;
+            for r in active.iter() {
+                if r.amount > 0 {
+                    debug_assert_ne!(r.columns, 0);
+                    available |= r.columns;
+                    for b in bits(r.columns) {
+                        degrees[b.trailing_zeros() as usize] += r.amount;
+                    }
+                }
+            }
+            if available == 0 {
+                self.best = price;
+                for (j, v) in self.point.iter_mut().enumerate() {
+                    *v = f64::from(chosen & (1 << j) != 0) + 0.25 * f64::from(x[j]);
+                }
+                return Some(());
+            }
+            let b = bits(available).max_by_key(|&b| degrees[b.trailing_zeros() as usize])?;
+            let j = b.trailing_zeros() as usize;
+            price += unit;
+            x[j] += unit;
+            for r in active.iter_mut() {
+                if r.columns & b != 0 {
+                    r.amount = r.amount.saturating_sub(unit);
+                    if x[j] == 4 {
+                        r.columns ^= b;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     fn visit(&mut self, chosen: u64, mut free: u64) -> Option<()> {
         self.work.spend(self.rows.len() + 1)?;
         let cost = 4 * chosen.count_ones();
@@ -102,6 +175,7 @@ impl Search<'_> {
             c.need.fill(0);
         }
 
+        self.active.clear();
         let mut max_need = 0;
         let mut first = Shortfall::default();
         let mut second = Shortfall::default();
@@ -155,29 +229,40 @@ impl Search<'_> {
                     width = n - add + 1;
                 }
             } else if forced == 0 && short > 0 {
-                let need = &mut self.components[r.group].need[r.subset];
-                *need = (*need).max(short);
+                if self.components.is_empty() {
+                    self.active.push(Shortfall {
+                        amount: short,
+                        columns: r.items & self.resources,
+                    });
+                } else {
+                    let need = &mut self.components[r.group].need[r.subset];
+                    *need = (*need).max(short);
+                }
                 useful |= r.items;
             }
         }
 
         if forced == 0 {
-            let price = cost
-                + self
-                    .components
-                    .iter_mut()
-                    .map(Component::minimum)
-                    .sum::<u32>();
-            if price < self.best {
-                self.best = price;
-                self.point.fill(0.);
-                for b in bits(chosen) {
-                    self.point[b.trailing_zeros() as usize] = 1.;
-                }
-                for c in &self.components {
-                    for (&b, &v) in c.columns.iter().zip(&c.point) {
-                        if b != 0 {
-                            self.point[b.trailing_zeros() as usize] = f64::from(v) / 4.;
+            if self.components.is_empty() {
+                self.overlapping(chosen, cost, max_need)?;
+            } else {
+                let price = cost
+                    + self
+                        .components
+                        .iter_mut()
+                        .map(Component::minimum)
+                        .sum::<u32>();
+                if price < self.best {
+                    self.best = price;
+                    self.point.fill(0.);
+                    for b in bits(chosen) {
+                        self.point[b.trailing_zeros() as usize] = 1.;
+                    }
+                    for c in &self.components {
+                        for (&b, &v) in c.columns.iter().zip(&c.point) {
+                            if b != 0 {
+                                self.point[b.trailing_zeros() as usize] = f64::from(v) / 4.;
+                            }
                         }
                     }
                 }
@@ -232,7 +317,13 @@ pub(super) fn solve(
             false
         });
         if s.count_ones() > 3 {
-            return None;
+            // For a large connected cover, prefer the block counts to
+            // branching on individual switches and repricing triples.
+            if binary.count_ones() > 32 {
+                return None;
+            }
+            support.clear();
+            break;
         }
         support.push(s);
     }
@@ -245,7 +336,7 @@ pub(super) fn solve(
     let mut clauses = Vec::with_capacity(rows.len());
     for &(mask, half) in rows {
         let divisible = mask & !binary;
-        let (group, subset) = if divisible == 0 {
+        let (group, subset) = if divisible == 0 || components.is_empty() {
             (0, 0)
         } else {
             let g = support.iter().position(|&s| s & divisible != 0)?;
@@ -265,6 +356,8 @@ pub(super) fn solve(
         rows: clauses,
         components,
         best: u32::MAX,
+        unresolved: u32::MAX,
+        active: Vec::with_capacity(if support.is_empty() { rows.len() } else { 0 }),
         point: vec![0.; n],
         work: Work {
             left: 2_000_000,
@@ -272,7 +365,7 @@ pub(super) fn solve(
         },
     };
     search.visit(0, binary)?;
-    (search.best < u32::MAX && !stop()).then_some(search.point)
+    (search.best <= search.unresolved && search.best < u32::MAX && !stop()).then_some(search.point)
 }
 
 #[cfg(test)]

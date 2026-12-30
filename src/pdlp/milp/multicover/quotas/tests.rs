@@ -198,3 +198,71 @@ fn shared_switches_match_separate_quarter_grids() {
         );
     }
 }
+
+#[test]
+fn continuous_thirds_cannot_be_rounded_to_quarters() {
+    // All four triples must cover one. Summing them gives a lower
+    // bound of 4/3, attained by putting 1/3 on each resource.
+    let rows = [(1, 2), (14, 2), (22, 2), (26, 2), (28, 2)];
+    let p = instance(5, &rows, false);
+    assert!(components::solve(&rows, 1, 5, &|| false).is_none());
+    assert!(solve(&p, &[0], || false).is_none());
+}
+
+#[test]
+fn overlapping_prices_match_four_resource_vertices() {
+    // A four-by-four 0/1 basis has determinant at most three in
+    // magnitude (Hadamard on its bordered sign matrix). For half-unit
+    // demands a vertex lies on the quarter grid or the sixth grid.
+    // Evaluate both in twelfths, independently of row pricing.
+    let mut state = 48105u32;
+    let mut draw = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state >> 8
+    };
+    let mut proved = 0;
+    for case in 0..192 {
+        let mut rows = vec![(15, 2), (240, 2)];
+        for _ in 0..10 {
+            let mask = 1 + u64::from(draw() % 255);
+            let need = 1 + draw() % (mask.count_ones() * 2);
+            rows.push((mask, need));
+        }
+        let p = instance(8, &rows, case % 2 != 0);
+        let Some(point) = solve(&p, &[0, 1, 2, 3], || false) else {
+            continue;
+        };
+        assert_eq!(point.violation, 0.);
+        let mut best = 96;
+        for switches in 1_u64..16 {
+            let cost = 12 * switches.count_ones();
+            for step in [2_u32, 3] {
+                let radix = 1 + 12 / step;
+                for mut index in 0..radix.pow(4) {
+                    let allocation: [u32; 4] = std::array::from_fn(|_| {
+                        let q = index % radix;
+                        index /= radix;
+                        step * q
+                    });
+                    let price = cost + allocation.iter().sum::<u32>();
+                    if price < best
+                        && rows.iter().all(|&(mask, demand)| {
+                            let supply = bits(mask >> 4)
+                                .map(|b| allocation[b.trailing_zeros() as usize])
+                                .sum::<u32>();
+                            12 * (mask & switches).count_ones() + supply >= 6 * demand
+                        })
+                    {
+                        best = price;
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            point.objective,
+            -3.25 + p.sense().sign() * f64::from(best) / 12.
+        );
+        proved += 1;
+    }
+    assert!(proved >= 128, "{proved}");
+}
