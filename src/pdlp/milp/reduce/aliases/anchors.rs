@@ -71,9 +71,15 @@ struct Anchor {
     // Count surviving links, excluding edges to a single free copy.
     neighbors: u32,
     split: bool,
+    integer: bool,
 }
 
-pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool) -> Option<()> {
+pub(super) fn resolve(
+    p: &Problem,
+    ids: &[usize],
+    links: &mut [Link],
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
     for (j, t) in links.iter_mut().enumerate() {
         t.source = j as u32;
         t.negative = false;
@@ -83,6 +89,10 @@ pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool)
 
     let mut anchors = vec![Anchor::default(); links.len()];
     let mut internal = Vec::new();
+
+    for &j in ids {
+        anchors[j].integer = true;
+    }
 
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
@@ -253,6 +263,9 @@ fn choose(
                 Reverse(merges),
                 wide - old,
                 all - prior,
+                // Expose an implied integral column in prices and choice
+                // rows before using shared terms to break a tie.
+                anchors[edge.owner as usize].integer,
                 shared,
                 connectivity,
                 Reverse(size),

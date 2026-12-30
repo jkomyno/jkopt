@@ -186,7 +186,7 @@ pub(in crate::pdlp::milp) fn aliases(
     }
 
     if ambiguous {
-        anchors::resolve(p, &mut links, &stop)?;
+        anchors::resolve(p, ids, &mut links, &stop)?;
     }
 
     let removed = links
@@ -425,6 +425,52 @@ mod tests {
                 assert_eq!(r.problem.constraints().row(1).1, [0.1, 0.2]);
                 assert_eq!(r.problem.objective(), [0., 1.]);
                 assert_eq!(r.expand(&p, vec![1., 1.]), [1., 1., sign]);
+            }
+        }
+    }
+
+    #[test]
+    fn retain_an_integer_in_the_choice_and_price_when_ownership_is_ambiguous() {
+        // A free column z can stand for either a discrete choice x or
+        // a running total y. The row with y shares more terms with z.
+        // Substituting x keeps the choice row entirely discrete.
+        for sign in [1., -1.] {
+            for x in 0..=1 {
+                let y = 1 - x;
+                for i in 0..=1 {
+                    let p = Problem::minimize(
+                        vec![0., 0., 0., 3. * sign],
+                        Csr::from_triplets(
+                            4,
+                            4,
+                            [
+                                (i, x, -sign),
+                                (i, 3, 1.),
+                                (1 - i, y, 4.),
+                                (1 - i, 3, -4. * sign),
+                                (2, y, 1.),
+                                (2, 2, -1.),
+                                (3, 3, sign),
+                                (3, 2, 1.),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::new(vec![0., 0., -1., 1.], vec![0., 0., 1., 1.]).unwrap(),
+                        Bounds::new(
+                            vec![0., 0., 0., f64::NEG_INFINITY],
+                            vec![1., 1., 1., f64::INFINITY],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let r = aliases(&p, &[x, 2], || false).unwrap();
+                    assert_eq!(r.integers, [x, 2]);
+                    assert_eq!(r.problem.constraints().row(2).0, [x as u32, 2]);
+                    assert_eq!(r.problem.objective()[x], 3.);
+                    assert_eq!(r.problem.objective()[y], 0.);
+                    assert_eq!(r.problem.num_rows(), 3);
+                    assert_eq!(r.expand(&p, vec![1., 1., 0.]), [1., 1., 0., sign]);
+                }
             }
         }
     }
