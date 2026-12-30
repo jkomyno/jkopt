@@ -59,7 +59,7 @@ FIELDS = (
 )
 
 
-def generated(seed, count):
+def generated(seed, count, panel="generated"):
     """Use small instances with independently enumerated optima."""
     import check_balances
     import check_batches
@@ -78,12 +78,23 @@ def generated(seed, count):
         (check_start_choices, "direct-windows"),
         (check_start_choices, "peak-windows"),
     )
+    if panel == "delivery":
+        import check_backlogs
+        import check_supply
+
+        families = [
+            *((check_supply, suite) for suite in check_supply.SUITES),
+            *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
+        ]
     for k in range(seed, seed + count):
         for module, suite in families:
             model = module.generate(k, suite)
+            name = suite
+            if panel == "delivery":
+                name = f"{module.__name__.removeprefix('check_')}-{suite}"
             reference = {
                 "manifest": "generated",
-                "name": f"{suite}-{k}",
+                "name": f"{name}-{k}",
                 "status": "opt",
                 "objective": format(float(module.optimum(model)), ".17g"),
                 "original": module.mps(model),
@@ -217,7 +228,9 @@ def form(original, target, style, order):
 def selection(parser, argv=None):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
-        "--panel", choices=("sample", "compact", "generated"), default="sample"
+        "--panel",
+        choices=("sample", "compact", "generated", "delivery"),
+        default="sample",
     )
     parser.add_argument(
         "--seed", type=int, help="first seed for independently generated cases"
@@ -244,14 +257,16 @@ def selection(parser, argv=None):
                 int(order)
             except ValueError:
                 parser.error(f"{args.form} requires integer seeds")
-    if args.panel == "generated":
+    if args.panel in ("generated", "delivery"):
         count = args.count if args.count is not None else 24
         if count < 1:
             parser.error("--count must be positive")
-        cases = list(generated(641731 if args.seed is None else args.seed, count))
+        cases = list(
+            generated(641731 if args.seed is None else args.seed, count, args.panel)
+        )
     else:
         if args.seed is not None or args.count is not None:
-            parser.error("--seed and --count require --panel generated")
+            parser.error("--seed and --count require --panel generated or delivery")
         cases = inputs(args.panel)
     return args, cases, orders
 

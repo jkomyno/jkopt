@@ -294,6 +294,18 @@ class FormsTest(unittest.TestCase):
             self.model.write_text(case["original"])
             form(self.model, self.changed, "mixed-objective", 827145)
 
+    def test_delivery_panel_has_distinct_names_and_independent_targets(self):
+        cases = list(generated(87191, 1, "delivery"))
+        names = {case["name"] for case, _ in cases}
+        self.assertIn("backlogs-shared-87191", names)
+        self.assertIn("supply-shared-87191", names)
+        self.assertEqual(len(names), 8)
+        for case, exact in cases:
+            self.assertEqual(case, exact)
+            self.assertTrue(math.isfinite(float(case["objective"])))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "mixed-complement", 43103)
+
     def test_frozen_inputs(self):
         self.assertEqual(len(inputs("sample")), 24)
         self.assertEqual(len(inputs("compact")), 72)
