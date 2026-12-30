@@ -34,7 +34,6 @@ struct Merge {
     release: Vec<f64>,
     lag: Vec<f64>,
     pairs: Vec<Option<Crossing>>,
-    separation: Vec<f64>,
 }
 
 impl Merge {
@@ -186,7 +185,6 @@ impl Merge {
         drop(index);
         drop(next);
         let mut pairs = vec![None; ids.len()];
-        let mut separation = vec![f64::INFINITY; n];
 
         for (&column, [a, b]) in ids.iter().zip(switches) {
             let (a, b) = (a?, b?);
@@ -215,31 +213,57 @@ impl Merge {
             {
                 return None;
             }
-            for arc in [a, b] {
-                let j = arc.to as usize;
-                separation[j] = separation[j].min(arc.lag);
-            }
         }
         Some(Self {
             chains,
             release,
             lag,
             pairs,
-            separation,
         })
+    }
+
+    fn crossing(&self, side: usize, here: usize, other: usize) -> Option<Crossing> {
+        let (left, right) = if side == 0 {
+            (here, other)
+        } else {
+            (other, here)
+        };
+        self.pairs[left * self.chains[1].len() + right]
+    }
+
+    // If the separation into each job never decreases along the
+    // opposite sequence, only its last predecessor can be binding.
+    fn local(&self) -> Option<bool> {
+        for s in 0..2 {
+            for j in 0..self.chains[s].len() {
+                let mut prev = 0.;
+                for k in 0..self.chains[1 - s].len() {
+                    let delay = self.crossing(s, j, k)?.delay[s];
+                    if delay < prev {
+                        return Some(false);
+                    }
+                    prev = delay;
+                }
+            }
+        }
+        Some(true)
     }
 }
 
 #[derive(Clone, Copy)]
-struct Label {
+struct Label<const SLOTS: usize> {
+    ready: [f64; SLOTS],
     last: [f64; 2],
     cost: f64,
     order: u64,
 }
 
-impl Label {
+impl<const SLOTS: usize> Label<SLOTS> {
     fn dominates(&self, other: &Self) -> bool {
-        self.cost <= other.cost && self.last[0] <= other.last[0] && self.last[1] <= other.last[1]
+        self.cost <= other.cost
+            && self.last[0] <= other.last[0]
+            && self.last[1] <= other.last[1]
+            && self.ready.iter().zip(&other.ready).all(|(a, b)| a <= b)
     }
 }
 
@@ -249,16 +273,32 @@ pub(super) fn trial(
     stop: impl Fn() -> bool,
 ) -> Option<(Incumbent, Option<f64>)> {
     let model = Merge::read(p, ids)?;
+    let (order, lower) = if model.local()? {
+        merge::<0>(p, &model, &stop)?
+    } else if model.chains[0].len() + model.chains[1].len() <= 16 {
+        merge::<16>(p, &model, &stop)?
+    } else {
+        merge::<64>(p, &model, &stop)?
+    };
+    reconstruct(p, ids, model, order, lower)
+}
+
+// A prefix determines all cross-sequence orders between an already
+// placed job and a future one. Save the largest implied release for
+// each future job if the latest predecessor alone does not suffice.
+fn merge<const SLOTS: usize>(
+    p: &Problem,
+    model: &Merge,
+    stop: &impl Fn() -> bool,
+) -> Option<(u64, f64)> {
     let [a, b] = &model.chains;
     let sign = p.sense().sign();
-
-    // At fixed prefix lengths the last job on each side suffices
-    // when each incoming cross lag is relaxed to its minimum.
-    let separation = &model.separation;
+    let base = [0, a.len()];
     let mut layer = vec![Vec::new(); a.len() + 1];
-    let mut incoming = Vec::<Label>::new();
-    let mut ahead = Vec::<Label>::new();
+    let mut incoming = Vec::<Label<SLOTS>>::new();
+    let mut ahead = Vec::<Label<SLOTS>>::new();
     layer[0] = vec![Label {
+        ready: [f64::NEG_INFINITY; SLOTS],
         last: [f64::NEG_INFINITY; 2],
         cost: sign * p.offset(),
         order: 0,
@@ -279,20 +319,33 @@ pub(super) fn trial(
                 }
 
                 for s in 0..2 {
-                    let Some(&j) = model.chains[s].get([i, depth - i][s]) else {
+                    let count = [i, depth - i];
+                    let k = count[s];
+                    let other = count[1 - s];
+                    let Some(&j) = model.chains[s].get(k) else {
                         continue;
                     };
+                    let mut value = label;
                     let mut t = model.release[j];
-                    // Rounding only in the necessary direction keeps
-                    // exact sums exact, including integer and half slots.
-                    if label.last[s].is_finite() {
+                    if k > 0 {
                         t = t.max(sum(label.last[s], model.lag[j]).0);
                     }
-                    if label.last[1 - s].is_finite() {
-                        t = t.max(sum(label.last[1 - s], separation[j]).0);
+                    if SLOTS == 0 {
+                        if other > 0 {
+                            let lag = model.crossing(s, k, other - 1)?.delay[s];
+                            t = t.max(sum(label.last[1 - s], lag).0);
+                        }
+                    } else {
+                        let at = base[s] + k;
+                        t = t.max(label.ready[at]);
+                        value.ready[at] = f64::NEG_INFINITY;
+                        for to in other..model.chains[1 - s].len() {
+                            let lag = model.crossing(s, k, to)?.delay[1 - s];
+                            let release = &mut value.ready[base[1 - s] + to];
+                            *release = release.max(sum(t, lag).0);
+                        }
                     }
 
-                    let mut value = label;
                     value.last[s] = t;
                     value.order |= (s as u64) << depth;
                     value.cost = sum(label.cost, product(sign * p.objective()[j], t).0).0;
@@ -325,11 +378,22 @@ pub(super) fn trial(
         .iter()
         .min_by(|u, v| u.cost.total_cmp(&v.cost))?;
 
+    Some((best.order, best.cost))
+}
+
+fn reconstruct(
+    p: &Problem,
+    ids: &[usize],
+    model: Merge,
+    order: u64,
+    lower: f64,
+) -> Option<(Incumbent, Option<f64>)> {
+    let [a, b] = &model.chains;
     let mut x = model.release;
     let mut count = [0; 2];
 
     for depth in 0..a.len() + b.len() {
-        let s = ((best.order >> depth) & 1) as usize;
+        let s = ((order >> depth) & 1) as usize;
         let chain = &model.chains[s];
         let j = chain[count[s]];
 
@@ -355,7 +419,7 @@ pub(super) fn trial(
         }
         count[s] += 1;
     }
-    Some((candidate(p, x, ids, 0.)?, Some(best.cost)))
+    Some((candidate(p, x, ids, 0.)?, Some(lower)))
 }
 
 #[cfg(test)]
@@ -415,38 +479,43 @@ mod tests {
         .unwrap()
     }
 
+    fn enumerate(p: &Problem) -> f64 {
+        let rhs = p.row_bounds().lower();
+        let mut optimum = f64::INFINITY;
+
+        // Fix all four switches and relax the difference constraints.
+        // A positive cycle still changes a time on the fourth pass.
+        for mask in 0..16 {
+            let mut x = p.var_bounds().lower().to_vec();
+
+            for _ in 0..4 {
+                let before = x.clone();
+                x[1] = x[1].max(x[0] + 2.);
+                x[3] = x[3].max(x[2] + 3.);
+
+                for k in 0..4 {
+                    let (i, j) = (k / 2, 2 + k % 2);
+
+                    if mask & (1 << k) != 0 {
+                        x[j] = x[j].max(x[i] + rhs[2 + 2 * k] + 100.);
+                    } else {
+                        x[i] = x[i].max(x[j] + rhs[3 + 2 * k]);
+                    }
+                }
+                if before == x {
+                    optimum = optimum.min(2. * x[0] + x[1] + x[2] + 3. * x[3]);
+                    break;
+                }
+            }
+        }
+
+        optimum
+    }
     #[test]
     fn merge_matches_every_binary_orientation_for_varied_releases() {
         for seed in 0..256 {
             let p = instance(seed, false, false);
-            let mut optimum = f64::INFINITY;
-
-            // Fix all four switches and relax the difference constraints.
-            // A positive cycle still changes a time on the fourth pass.
-            for mask in 0..16 {
-                let mut x = p.var_bounds().lower().to_vec();
-
-                for _ in 0..4 {
-                    let before = x.clone();
-                    x[1] = x[1].max(x[0] + 2.);
-                    x[3] = x[3].max(x[2] + 3.);
-
-                    for k in 0..4 {
-                        let (i, j) = (k / 2, 2 + k % 2);
-
-                        if mask & (1 << k) != 0 {
-                            x[j] = x[j].max(x[i] + 4.25);
-                        } else {
-                            x[i] = x[i].max(x[j] + 5.5);
-                        }
-                    }
-                    if before == x {
-                        optimum = optimum.min(2. * x[0] + x[1] + x[2] + 3. * x[3]);
-                        break;
-                    }
-                }
-            }
-
+            let optimum = enumerate(&p);
             let answer = solve_milp(&p, &IDS, Settings::default(), 1).unwrap();
             let point = answer.incumbent.unwrap();
             let lower = answer.best_bound.unwrap();
@@ -589,6 +658,55 @@ mod tests {
             assert_eq!(pt.objective, expected.objective);
             assert_eq!(pt.violation, 0.);
         }
+    }
+
+    #[test]
+    fn an_early_crossing_can_constrain_a_much_later_start() {
+        let mut rng = 45971u32;
+        let mut lag = || {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((rng >> 24) % 63 + 1) as f64 / 4.
+        };
+        let mut modes = [0; 2];
+        for seed in 0..256 {
+            let p = instance(seed, false, false);
+            let mut rhs = p.row_bounds().lower().to_vec();
+            for pair in rhs[2..].chunks_exact_mut(2) {
+                pair[0] = lag() - 100.;
+                pair[1] = lag();
+            }
+            if seed % 4 == 0 {
+                // Later cross predecessors imply a delay at least as
+                // large. Both state representations should suffice.
+                for (early, late) in [(2, 6), (4, 8), (3, 5), (7, 9)] {
+                    if rhs[early] > rhs[late] {
+                        rhs.swap(early, late);
+                    }
+                }
+            }
+            let p = p
+                .with_linear_rows(
+                    p.constraints().clone(),
+                    Bounds::new(rhs, vec![f64::INFINITY; 10]).unwrap(),
+                )
+                .unwrap();
+            let m = Merge::read(&p, &IDS).unwrap();
+            let local = m.local().unwrap();
+            modes[usize::from(local)] += 1;
+
+            let optimum = enumerate(&p);
+            let (point, bound) = trial(&p, &IDS, || false).unwrap();
+            assert!(bound.unwrap() <= optimum && point.objective >= optimum);
+            assert!(point.objective - bound.unwrap() < 1e-10);
+            assert_eq!(point.violation, 0.);
+            let (_, full) = merge::<64>(&p, &m, &|| false).unwrap();
+            assert!(full <= optimum && optimum - full < 1e-10);
+            if local {
+                let (_, lean) = merge::<0>(&p, &m, &|| false).unwrap();
+                assert!(lean <= optimum && optimum - lean < 1e-10);
+            }
+        }
+        assert!(modes.into_iter().all(|n| n > 40));
     }
 
     #[test]
