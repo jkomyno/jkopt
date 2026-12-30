@@ -387,3 +387,59 @@ fn an_empty_complete_period_proves_infeasibility_but_a_cutoff_does_not() {
         }
     }
 }
+
+#[test]
+fn inventory_signs_follow_the_same_flows_in_either_coordinate_system() {
+    let source = fixture(3, false);
+    let n = source.num_vars();
+    let ids = (0..n).collect::<Vec<_>>();
+    let mut draw = crate::pdlp::milp::random_index(52451);
+    for _ in 0..128 {
+        let mut a = source.constraints().clone();
+        let mut seen = vec![false; n];
+        for &j in a.col_idx() {
+            seen[j as usize] = true;
+        }
+        let reversed = seen
+            .into_iter()
+            .map(|used| used && draw(2) != 0)
+            .collect::<Vec<_>>();
+        let mut lo = source.row_bounds().lower().to_vec();
+        let mut hi = source.row_bounds().upper().to_vec();
+        for r in 0..lo.len() {
+            let (cols, vs) = a.row_mut(r);
+            for (&j, v) in cols.iter().zip(vs.iter_mut()) {
+                if reversed[j as usize] {
+                    lo[r] -= *v;
+                    hi[r] -= *v;
+                    *v = -*v;
+                }
+            }
+            if draw(2) != 0 {
+                (lo[r], hi[r]) = (-hi[r], -lo[r]);
+                for v in vs {
+                    *v = -*v;
+                }
+            }
+        }
+        let mut c = source.objective().to_vec();
+        let mut offset = 0.;
+        for j in 0..n {
+            if reversed[j] {
+                offset += c[j];
+                c[j] = -c[j];
+            }
+        }
+        let p = Problem::minimize(
+            c,
+            a,
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(offset)
+        .unwrap();
+        let flags = super::orientations(&p, &ids, &|| false).unwrap();
+        assert!(flags.eq(reversed));
+    }
+}

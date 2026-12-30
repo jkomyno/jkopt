@@ -73,6 +73,15 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             }
         }
     }
+    if let Some(signs) = super::super::renewal::orientations(p, ids, stop) {
+        for (vote, reverse) in votes.iter_mut().zip(signs) {
+            if vote.binary {
+                vote.direction = Some(reverse);
+            }
+        }
+        return votes.iter().any(|v| v.reverse()).then_some(votes);
+    }
+
     // Give direct prices priority when reorienting them removes the
     // offset. If a smaller fixed charge remains, use them as a fallback
     // for switches without other evidence.

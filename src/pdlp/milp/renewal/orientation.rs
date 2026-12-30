@@ -1,0 +1,114 @@
+//! Infer the direction of binary stock, purchase and resale columns
+//! from their incidence in service and spending rows. These hints
+//! select coordinates only. The reader still checks the entire model.
+
+use super::{LIFE, Problem, model::shape};
+
+#[derive(Default, Clone)]
+struct Item {
+    period: Option<usize>,
+    next: Option<usize>,
+    ages: usize,
+    reverse: bool,
+}
+
+pub(in crate::pdlp::milp) fn orientations(
+    p: &Problem,
+    ids: &[usize],
+    stop: &dyn Fn() -> bool,
+) -> Option<impl Iterator<Item = bool>> {
+    if !shape(p, ids) || p.objective().iter().filter(|&&c| c != 0.).take(4).count() < 4 {
+        return None;
+    }
+    let rows = p.row_bounds();
+    let a = p.constraints();
+    let price = p.objective();
+    let mut cols = price
+        .iter()
+        .map(|&c| Item {
+            reverse: c < 0.,
+            ..Item::default()
+        })
+        .collect::<Vec<_>>();
+    let mut pairs = 0;
+    for r in 0..p.num_rows() {
+        if r % 256 == 0 && stop() {
+            return None;
+        }
+        let (ix, v) = a.row(r);
+        if ix.len() < 3 || rows.lower()[r] == rows.upper()[r] {
+            continue;
+        }
+        let mut priced = ix.iter().filter(|&&j| price[j as usize] != 0.);
+        match (priced.next(), priced.next()) {
+            (Some(&j), None) if ix.len() <= LIFE + 1 => {
+                // All ages contributing to one service share a shortage.
+                for &k in ix {
+                    if k != j {
+                        cols[k as usize].ages = ix.len() - 1;
+                    }
+                }
+            }
+            (Some(_), Some(_)) if priced.next().is_none() => pairs += 1,
+            (None, None) => {
+                // Assume a charge until we can identify resale credits.
+                for (&j, &w) in ix.iter().zip(v) {
+                    let unit = &mut cols[j as usize];
+                    // A second currency unit may leave an equivalent
+                    // budget with different decimal coefficients. Use
+                    // the first incidence for the period label.
+                    if unit.period.is_none() {
+                        unit.period = Some(r);
+                        unit.reverse = (w < 0.) == rows.upper()[r].is_finite();
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    if !(2..=32).contains(&pairs) {
+        return None;
+    }
+    let mut previous = vec![false; p.num_rows()];
+    for r in 0..p.num_rows() {
+        let (ix, _) = a.row(r);
+        if ix.len() != 3 || rows.lower()[r] != rows.upper()[r] {
+            continue;
+        }
+        // The carried unit and the sale appear in the same budget.
+        // Its predecessor is charged in the previous period.
+        let mut items = ix.iter().map(|&j| j as usize);
+        let sale = items.clone().find(|&j| cols[j].ages == 0)?;
+        let t = cols[sale].period?;
+        let old = items.clone().find(|&j| cols[j].period != Some(t))?;
+        let kept = items.find(|&j| j != old && j != sale)?;
+        previous[t] = true;
+        cols[sale].reverse ^= true;
+        cols[old].next = Some(kept);
+    }
+    for r in 0..p.num_rows() {
+        let (ix, v) = a.row(r);
+        let &[x, y] = ix else { continue };
+        if rows.lower()[r] != rows.upper()[r] {
+            continue;
+        }
+        let (mut active, mut other) = (x as usize, y as usize);
+        if cols[active].ages == 0 {
+            std::mem::swap(&mut active, &mut other);
+        }
+        let Some(t) = cols[other].period else {
+            // Terminal disposal copies the active stock.
+            cols[other].reverse = cols[active].reverse != ((v[0] < 0.) == (v[1] < 0.));
+            continue;
+        };
+        // At entry the only purchase is the one with a full useful
+        // life ahead. All later same-period pairs are purchases.
+        let sale = cols[active].period != Some(t)
+            || (!previous[t]
+                && (1..cols[active].ages)
+                    .try_fold(active, |j, _| cols[j].next)
+                    .is_none());
+        cols[other].reverse ^= sale;
+    }
+    Some(cols.into_iter().map(|c| c.reverse))
+}

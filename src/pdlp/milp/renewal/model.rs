@@ -405,14 +405,18 @@ impl Ledger<'_> {
     }
 }
 
+pub(super) fn shape(p: &Problem, ids: &[usize]) -> bool {
+    p.num_vars() == ids.len()
+        && (16..=2048).contains(&ids.len())
+        && p.num_rows() <= 2048
+        && p.sense() == Sense::Minimize
+}
+
 impl Model {
     pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
 
-        if n != ids.len()
-            || !(16..=2048).contains(&n)
-            || p.num_rows() > 2048
-            || p.sense() != Sense::Minimize
+        if !shape(p, ids)
             || p.offset() != 0.
             || p.objective()
                 .iter()

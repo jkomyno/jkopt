@@ -10,6 +10,9 @@ use super::{Incumbent, Problem, candidate};
 use std::collections::HashMap;
 
 mod model;
+mod orientation;
+
+pub(super) use orientation::orientations;
 
 const LIFE: usize = 8;
 
