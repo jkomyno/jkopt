@@ -19,15 +19,25 @@ LARGE = (
     "direct-units-peak",
 )
 
+IRREGULAR = (
+    "random",
+    "direct-random",
+    "random-peak",
+    "direct-random-peak",
+    "similar",
+    "direct-similar-peak",
+)
+
+
+def encoding(suite):
+    if suite.startswith("direct-"):
+        return "direct-peak" if suite.endswith("-peak") else "direct"
+    return "peak" if suite.endswith("-peak") else "balances"
+
 
 def generate(seed, suite):
     if suite in LARGE:
-        direct = suite.startswith("direct-")
-        peak = suite.endswith("-peak")
-        encoding = "peak" if peak else "balances"
-        if direct:
-            encoding = "direct-peak" if peak else "direct"
-        case = generate(seed, encoding)
+        case = generate(seed, encoding(suite))
         # Each resource unit represents a batch of items. Leave some
         # spare items and vary the individual batch sizes independently.
         rng = Random(197 * seed)
@@ -38,11 +48,12 @@ def generate(seed, suite):
             job._replace(load=job.load * unit + rng.randint(-spread, spread))
             for job in case.jobs
         )
-        return Case(jobs, capacity, encoding)
-    if suite not in SUITES:
+        return Case(jobs, capacity, case.suite)
+    if suite not in SUITES + IRREGULAR:
         raise ValueError(f"unknown schedule {suite}")
     rng = Random(seed)
-    capacity = rng.randint(3, 18)
+    similar = "similar" in suite
+    capacity = rng.randint(257, 61440) if suite in IRREGULAR else rng.randint(3, 18)
     count = rng.randint(24, 48)
     room = [capacity] * 256
     jobs = []
@@ -58,20 +69,26 @@ def generate(seed, suite):
             duration, load = jobs[-1].duration, jobs[-1].load
         else:
             duration = rng.randint(1, 5)
-            load = rng.randint(1, capacity)
+            if similar:
+                load = rng.randint(capacity // 4 + 1, 2 * capacity // 5)
+            else:
+                load = rng.randint(1, capacity)
         t = max(1, last - rng.randrange(5))
         while min(room[t : t + duration]) < load:
             t += 1
         for k in range(t, t + duration):
             room[k] -= load
         last = max(last, t)
-        width = rng.randint(3, 8)
+        width = rng.randint(3, 5 if similar else 8)
         release = max(1, t - rng.randrange(width))
         due = release + rng.randint(-3, width - 2)
         jobs.append(Job(duration, load, due, tuple(range(release, release + width))))
     rng.shuffle(jobs)
-    encoding = {"paired": "balances", "paired-peak": "direct-peak"}.get(suite, suite)
-    return Case(tuple(jobs), capacity, encoding)
+    if suite in IRREGULAR:
+        suite = encoding(suite)
+    elif suite.startswith("paired"):
+        suite = "balances" if suite == "paired" else "direct-peak"
+    return Case(tuple(jobs), capacity, suite)
 
 
 def optimum(case):
@@ -110,7 +127,7 @@ def optimum(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, SUITES + LARGE, 469361)
+    opts = panel_options(__doc__, SUITES + LARGE + IRREGULAR, 469361)
     run_panel(
         opts,
         seeded_panel(generate, optimum),

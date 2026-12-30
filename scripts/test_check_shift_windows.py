@@ -5,7 +5,8 @@
 import unittest
 
 import check_start_choices as choices
-from check_shift_windows import LARGE, SUITES, generate, mps, optimum
+from check_shift_windows import IRREGULAR, LARGE, SUITES, generate, mps, optimum
+from compare_known_milp import highs_objective
 from test_compare_known_milp import KnownOptimum
 
 
@@ -40,6 +41,21 @@ class OverlappingShifts(KnownOptimum):
         case = choices.Case(jobs, 2000, "direct")
         self.assertEqual(optimum(case), 1)
         self.assertEqual(optimum(case._replace(limit=2001)), 0)
+
+    def test_arbitrary_amounts_and_nearly_equal_loads(self):
+        for suite in IRREGULAR:
+            case = generate(563471, suite)
+            self.assertGreater(case.limit, 255)
+            self.assertEqual(case.direct, suite.startswith("direct-"))
+            self.assertEqual(case.peak, suite.endswith("-peak"))
+            small = case._replace(
+                jobs=tuple(sorted(case.jobs, key=lambda j: min(j.starts))[:4])
+            )
+            self.assertEqual(optimum(small), choices.optimum(small))
+            # At 1e-9 the reference solver can report 106 on the
+            # first balance model despite a feasible cost of 105.
+            # Cross-check the profile optimum with the tighter 1e-10 run.
+            self.assertAlmostEqual(highs_objective(mps(case)), optimum(case))
 
     def test_equal_footprints_can_have_different_priorities(self):
         for seed in range(731373, 731379):
