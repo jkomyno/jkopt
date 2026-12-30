@@ -1,7 +1,7 @@
 //! Price up to two binary constraints. All prices are nonnegative.
 //! Only the final price vector enters the lower bound calculation.
 
-use super::Budget;
+use super::{Budget, MAX_SWITCHES};
 use crate::scalar::products::rounded_dot;
 
 fn lagrange(c: [f64; 2], mu: [f64; 2]) -> f64 {
@@ -12,11 +12,11 @@ impl Budget {
     // The dual function is concave and piecewise linear. Its vertices
     // are intersections of the axes and switches with zero reduced cost.
     fn prices(&self, cost: &[[f64; 2]], stop: &impl Fn() -> bool) -> Option<[f64; 2]> {
-        let terms: Vec<_> = cost
-            .iter()
-            .zip(&self.columns)
-            .map(|(z, &b)| (z[1] - z[0], b))
-            .collect();
+        let mut terms = [(0., [0.; 2]); MAX_SWITCHES];
+        let terms = terms.get_mut(..cost.len())?;
+        for (term, (z, &b)) in terms.iter_mut().zip(cost.iter().zip(&self.columns)) {
+            *term = (z[1] - z[0], b);
+        }
 
         let mut best = f64::NEG_INFINITY;
         let mut prices = [0.; 2];
@@ -24,7 +24,7 @@ impl Budget {
             if mu.iter().all(|v| (0. ..=1e80).contains(v)) {
                 let mut value = -lagrange(self.upper, mu);
 
-                for &(delta, b) in &terms {
+                for &(delta, b) in terms.iter() {
                     value += (delta + lagrange(b, mu)).min(0.);
                 }
                 if value > best {
@@ -72,7 +72,8 @@ impl Budget {
             violation: self.upper.map(|b| -b),
         };
 
-        let mut changes = Vec::with_capacity(cost.len());
+        let mut changes = [Change::default(); MAX_SWITCHES];
+        let changes = &mut changes[..cost.len()];
 
         for (j, (&[off, on], &b)) in cost.iter().zip(&self.columns).enumerate() {
             let yes = rounded_dot([[on, 1.], [b[0], mu[0]], [b[1], mu[1]]].into_iter()).next_down();
@@ -88,12 +89,12 @@ impl Budget {
                 base.cost = (base.cost + off).next_down();
             }
 
-            changes.push(Change {
-                bit,
+            changes[j] = Change {
+                index: j as u8,
                 cost: delta.next_down(),
                 weight: b.map(|v| v * sign),
                 penalty: (yes - off).abs().next_down().max(0.),
-            });
+            };
         }
 
         changes.sort_unstable_by(|a, b| a.penalty.total_cmp(&b.penalty));
@@ -110,13 +111,14 @@ impl Budget {
             &mut remaining,
             &mut best,
         );
-        let omitted = enumerate(&changes, base, floor, &mut remaining, &mut best);
+        let omitted = enumerate(changes, base, floor, &mut remaining, &mut best);
         Some((best.0.min(omitted).max(floor), best.1))
     }
 }
 
+#[derive(Clone, Copy, Default)]
 struct Change {
-    bit: u128,
+    index: u8,
     cost: f64,
     weight: [f64; 2],
     penalty: f64,
@@ -166,7 +168,7 @@ fn enumerate(
         }
 
         let mut next = state;
-        next.add(c.bit, c.cost, c.weight);
+        next.add(1u128 << c.index, c.cost, c.weight);
         omitted = omitted.min(enumerate(&changes[i + 1..], next, lower, remaining, best));
     }
     omitted

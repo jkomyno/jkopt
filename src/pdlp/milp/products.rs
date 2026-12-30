@@ -13,6 +13,9 @@ mod regions;
 mod tests;
 mod vertices;
 
+// Also bounds the size of the fixed pricing buffers and fits in a u128 mask.
+const MAX_SWITCHES: usize = 96;
+
 struct Model {
     shared: [Option<usize>; 2],
     cap: [f64; 2],
@@ -100,6 +103,10 @@ struct Interval {
 }
 
 impl Model {
+    fn loss_count(&self) -> usize {
+        self.switches.iter().map(|s| s.losses.len()).sum()
+    }
+
     // The sum of the k largest positive losses changes slope when
     // the kth loss crosses the next one, or crosses zero. Try this
     // intersection for the current assignment before bisecting.
@@ -114,7 +121,7 @@ impl Model {
             return mid;
         };
 
-        let mut lines = Vec::new();
+        let mut lines = Vec::with_capacity(self.loss_count());
 
         for s in &self.switches {
             let on = pt.x[s.bit] == 1.;
@@ -155,10 +162,10 @@ impl Model {
         p: &Problem,
         d: f64,
         incumbent: Option<&Incumbent>,
-    ) -> Vec<[Option<&Loss>; 2]> {
-        let mut order = Vec::new();
-
-        let mut support = vec![[None; 2]; self.switches.len()];
+    ) -> [[Option<&Loss>; 2]; MAX_SWITCHES] {
+        let mut order = [(0., 0, [None; 2]); MAX_SWITCHES];
+        let order = &mut order[..self.switches.len()];
+        let mut support = [[None; 2]; MAX_SWITCHES];
 
         for (i, s) in self.switches.iter().enumerate() {
             let mut rows = [None; 2];
@@ -178,15 +185,12 @@ impl Model {
             let rank = incumbent.map_or(values[0].min(values[1]), |pt| {
                 values[usize::from(pt.x[s.bit] == 1.)]
             });
-            order.push((rank, i, rows));
+            order[i] = (rank, i, rows);
         }
 
         order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
-        for (_, i, rows) in order
-            .into_iter()
-            .take(p.objective()[self.threshold] as usize)
-        {
+        for &(_, i, rows) in order.iter().take(p.objective()[self.threshold] as usize) {
             support[i] = rows;
         }
         support
@@ -194,7 +198,7 @@ impl Model {
 
     fn point(&self, p: &Problem, ids: &[usize], mask: u128, x: [f64; 2]) -> Option<Incumbent> {
         let mut z = vec![0.; p.num_vars()];
-        let mut residuals = Vec::new();
+        let mut residuals = Vec::with_capacity(self.loss_count());
 
         for (j, v) in self.shared.iter().zip(x) {
             if let Some(j) = j {
@@ -243,23 +247,23 @@ impl Model {
     ) -> Option<Interval> {
         let costs = p.objective();
         let support = self.support(p, interval.lo.midpoint(interval.hi), best.as_ref());
+        let mut terms = [[0.; 2]; MAX_SWITCHES];
+        let terms = &mut terms[..self.switches.len()];
         let bottom = (-interval.hi).max(0.);
         let top = self.cap[1].min((self.cap[0] - interval.lo).next_up());
         let mut lower = f64::INFINITY;
 
         for d in [interval.lo, interval.hi] {
             for v in [bottom, top] {
-                let mut terms = Vec::new();
-
-                for (s, rows) in self.switches.iter().zip(&support) {
+                for ((s, rows), term) in self.switches.iter().zip(&support).zip(terms.iter_mut()) {
                     let on = linear(costs, s.product, d, v, costs[s.bit]);
-                    terms.push([
+                    *term = [
                         rows[0].map_or(0., |r| r.lower(false, d, v)),
                         (on + rows[1].map_or(0., |r| r.lower(true, d, v))).next_down(),
-                    ]);
+                    ];
                 }
                 let base = linear(costs, self.shared, d, v, p.offset());
-                let (extra, mask) = self.budget.minimize(&terms, stop)?;
+                let (extra, mask) = self.budget.minimize(terms, stop)?;
                 lower = lower.min((base + extra).next_down());
 
                 if let Some(mask) = mask
@@ -316,7 +320,7 @@ pub(super) fn trial(
         bound: f64::NEG_INFINITY,
     };
 
-    let n = model.switches.iter().map(|s| s.losses.len()).sum::<usize>();
+    let n = model.loss_count();
     let result = if ids.len() <= 8 && n <= 12 {
         vertices::trial(&model, p, ids, &stop, &mut found)
     } else if n <= 128

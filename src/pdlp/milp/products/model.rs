@@ -108,7 +108,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     let costs = p.objective();
 
     if p.sense() != Sense::Minimize
-        || !(1..=96).contains(&ids.len())
+        || !(1..=super::MAX_SWITCHES).contains(&ids.len())
         || n < ids.len() + 2
         || n > 2048
         || p.num_rows() > 2048

@@ -190,6 +190,22 @@ fn priced_switches_bound_every_feasible_assignment() {
 }
 
 #[test]
+fn the_highest_priced_switch_bit_survives_the_work_buffers() {
+    let n = super::MAX_SWITCHES;
+    let budget = Budget {
+        columns: vec![[1., 0.]; n],
+        upper: [1., 0.],
+    };
+    let mut cost = vec![[0., 3.]; n];
+    cost[0][1] = -2.;
+    cost[n - 1][1] = -7.;
+    let (bound, chosen) = budget.minimize(&cost, &|| false).unwrap();
+    assert_eq!(chosen, Some(1u128 << (n - 1)));
+    assert!(bound <= -7. && bound > -7.00000000001);
+    assert!(budget.minimize(&cost, &|| true).is_none());
+}
+
+#[test]
 fn repeated_incomplete_products_allow_cancellation_during_recognition() {
     // All candidate gates and shared upper bounds touch z. There is
     // no third row that forces z = x when the switch is on.
