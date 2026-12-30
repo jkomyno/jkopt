@@ -102,12 +102,14 @@ impl FilteredDot {
 pub(super) fn rounded_pairs(terms: impl Iterator<Item = [f64; 2]> + Clone) -> f64 {
     let mut dot = FilteredDot::default();
     let mut size = 0;
+
     for [a, b] in terms.clone() {
         if a != 0. && b != 0. {
             dot.add(a, b);
             size += 1;
         }
     }
+
     dot.rounded(size)
         .unwrap_or_else(|| crate::scalar::products::rounded_dot(terms))
 }
@@ -129,21 +131,26 @@ mod tests {
                 "{v:?}"
             );
         };
+
         for s in [-1., 1.] {
             for y in [half.next_down(), half, half.next_up()] {
                 compare(&[[s, 1.], [s, y]]);
             }
+
             compare(&[[s * tiny, 0.5], [0., -1.]]);
             compare(&[[s * f64::MAX, 2.], [-s * f64::MAX, 1.]]);
             compare(&[[s * 1e250, 1e250], [-s * 1e250, 1e250], [s * tiny, 0.75]]);
         }
+
         let mut state = 0x61362c04297f2a0d_u64;
         let mut draw = || {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             f64::from_bits(state & !(1 << 52))
         };
+
         for i in 0..4096 {
             let mut terms: [[f64; 2]; 8] = std::array::from_fn(|_| [draw(), draw()]);
+
             if i % 2 == 0 {
                 terms[6] = [-terms[0][0], terms[0][1]];
             }

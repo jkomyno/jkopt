@@ -13,14 +13,18 @@ const INF: i64 = i64::MAX / 2;
 // time in the table size. Loads round down and capacity rounds up.
 fn costs(bin: &Bin, prices: &mut [i64]) {
     prices.fill(0);
+
     for r in &bin.resources {
         let cap = (r.capacity * SCALE).ceil() as i64;
         let mut weights = [0; JOBS];
+
         for (i, &w) in r.weight.iter().enumerate() {
             weights[i] = (w * SCALE) as i64;
         }
+
         let mut load = 0;
         let mut mask = 0;
+
         for step in 1..prices.len() {
             let j = step.trailing_zeros() as usize;
             mask ^= 1 << j;
@@ -40,6 +44,7 @@ pub(super) fn solve(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64
     if stop() {
         return None;
     }
+
     // Bound the extra work by twice the number of subset entries.
     let budget = 2 << bins[0].column.len();
     placement::solve(bins, budget, stop).or_else(|| if stop() { None } else { table(bins, stop) })
@@ -49,19 +54,25 @@ fn table(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64; JOBS])> {
     let n = bins[0].column.len();
     let size = 1_usize << n;
     let mut states = vec![(INF, 0_u64); size];
+
     let mut price = vec![0; size];
     states[0] = (0, 0);
+
     for (b, bin) in bins.iter().enumerate() {
         if stop() {
             return None;
         }
+
         costs(bin, &mut price);
+
         let later = bins.len() - b - 1;
+
         for mask in (0..size).rev() {
             if mask.is_multiple_of(128) && stop() {
                 return None;
             }
             let used = mask.count_ones() as usize;
+
             if used <= b || n - used < later || (later == 0 && used < n) {
                 states[mask].0 = INF;
                 continue;
@@ -70,18 +81,23 @@ fn table(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64; JOBS])> {
             let mut best = INF;
             let mut chosen = 0;
             let mut take = mask;
+
             while take != 0 {
                 let score = states[mask ^ take].0 + price[take];
+
                 if score < best {
                     best = score;
                     chosen = take;
+
                     if best == 0 {
                         break;
                     }
                 }
+
                 take = (take - 1) & mask;
             }
             let mut path = states[mask ^ chosen].1;
+
             while chosen != 0 {
                 let job = chosen.trailing_zeros();
                 chosen &= chosen - 1;
@@ -92,6 +108,7 @@ fn table(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64; JOBS])> {
     }
     let (price, path) = states[size - 1];
     let mut assigned = [0; JOBS];
+
     for j in 0..n {
         let b = (path >> (4 * j)) & 15;
         assigned[b as usize] |= 1_u64 << j;
@@ -132,6 +149,7 @@ mod tests {
             let mut prices = vec![0; 1 << n];
             let mut total = 0;
             let mut seen = 0;
+
             for (bin, &mask) in bins.iter().zip(&chosen) {
                 assert_ne!(mask, 0);
                 assert_eq!(seen & mask, 0);

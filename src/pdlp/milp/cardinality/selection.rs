@@ -19,10 +19,13 @@ fn count(p: &Problem) -> Option<(usize, usize, u64)> {
     let n = p.num_vars();
     (0..p.num_rows()).find_map(|i| {
         let (cols, values) = p.constraints().row(i);
+
         if cols.len() != n {
             return None;
         }
+
         let unit = values[0].abs();
+
         if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
             return None;
         }
@@ -30,17 +33,21 @@ fn count(p: &Problem) -> Option<(usize, usize, u64)> {
         let h = rounding::quotient(p.row_bounds().upper()[i], unit)
             .1
             .floor();
+
         if l != h || l.abs() > n as f64 {
             return None;
         }
+
         let negative = cols
             .iter()
             .zip(values)
             .fold(0u64, |b, (&j, &v)| b | (u64::from(v < 0.) << j));
         let k = usize::try_from(l as i64 + i64::from(negative.count_ones())).ok()?;
+
         if k == 0 || k >= n {
             return None;
         }
+
         Some(if k > n - k {
             (i, n - k, negative ^ (u64::MAX >> (WIDTH - n)))
         } else {
@@ -72,6 +79,7 @@ struct Selection {
 impl Selection {
     fn prepare(&mut self, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
         let stride = (self.n + 1) * self.m;
+
         // With no further choices the activity itself must fit.
         for j in 1..=self.n {
             self.suffix.copy_within(0..self.m, j * self.m);
@@ -80,15 +88,19 @@ impl Selection {
             if stop() {
                 return None;
             }
+
             let (before, after) = self.suffix.split_at_mut(left * stride);
             let last = &before[before.len() - stride..];
+
             for j in (0..=self.n - left).rev() {
                 let b = j * self.m;
+
                 for r in b..b + self.m {
                     let a = self.weights[r];
                     let prev = last[r + self.m];
                     let mut lo = prev.lo - a;
                     let mut hi = prev.hi - a;
+
                     // Take this column, or omit it if enough others remain.
                     if j < self.n - left {
                         lo = lo.min(after[r + self.m].lo);
@@ -111,6 +123,7 @@ impl Selection {
     ) -> Option<()> {
         for j in first..=self.n - left {
             self.work = self.work.checked_sub(1)?;
+
             if self.work.is_multiple_of(64) && stop() {
                 return None;
             }
@@ -120,6 +133,7 @@ impl Selection {
             }
             let a = j * self.m;
             let b = ((left - 1) * (self.n + 1) + j + 1) * self.m;
+
             if (0..self.m).any(|i| {
                 let s = self.activity[i] + self.weights[a + i];
                 let limit = self.suffix[b + i];
@@ -130,6 +144,7 @@ impl Selection {
 
             let next = cost + self.prefix[j + 1] - self.prefix[j];
             let mask = chosen ^ (1u64 << self.columns[j]);
+
             if left == 1 {
                 self.best = next;
                 self.point = mask;
@@ -139,6 +154,7 @@ impl Selection {
                 self.activity[i] += self.weights[a + i];
             }
             self.visit(j + 1, left - 1, mask, next, stop)?;
+
             for i in 0..self.m {
                 self.activity[i] -= self.weights[a + i];
             }
@@ -155,23 +171,28 @@ pub(in crate::pdlp::milp) fn solve(
 ) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows().checked_sub(1)?;
+
     if !(2..=WIDTH).contains(&n) || !(1..=ROWS).contains(&m) || ids.len() != n {
         return None;
     }
+
     let (choice, k, negative) = count(p)?;
     // A selected prefix needs at least k visits. Respect short
     // iteration limits even though the search uses no LP iterations.
     // Pure feasibility models have no price ordering to exploit.
     let work = limit.min(WORK as u64) as usize;
+
     if work < k || p.objective().iter().all(|&v| v == 0.) {
         return None;
     }
     let size = (n + 1) * k * m;
+
     // Keep at most half a MiB of intervals. A stopped or incomplete
     // search leaves the full problem to the ordinary solver.
     if size > 65_536 || !binary(p, ids) || stop() {
         return None;
     }
+
     let complemented = |j: usize| negative & (1u64 << j) != 0;
     let sign = p.sense().sign();
     let unit = units::divisor(p.objective(), 0., 0.);
@@ -180,47 +201,58 @@ pub(in crate::pdlp::milp) fn solve(
     let mut price = [0i64; WIDTH];
     let mut base = 0;
     let mut columns = [0; WIDTH];
+
     for (j, &v) in p.objective().iter().enumerate() {
         let c = units::quotient(sign * v, unit)?;
+
         if c.fract() != 0. || c.abs() > (1u64 << 40) as f64 {
             return None;
         }
         price[j] = c as i64;
+
         if complemented(j) {
             base += price[j];
             price[j] = -price[j];
         }
         columns[j] = j;
     }
+
     columns[..n].sort_unstable_by_key(|&j| (price[j], j));
     let mut position = [0; WIDTH];
     let mut prefix = [0; WIDTH + 1];
+
     for (i, &j) in columns[..n].iter().enumerate() {
         prefix[i + 1] = prefix[i] + price[j];
         position[j] = i;
     }
 
     let mut weights = vec![0; n * m];
+
     let mut suffix = vec![Interval::default(); size];
+
     for (r, i) in (0..p.num_rows()).filter(|&i| i != choice).enumerate() {
         let (cols, values) = p.constraints().row(i);
         let b = p.row_bounds();
         let (lo, hi) = (b.lower()[i], b.upper()[i]);
         let scale = units::divisor(values, lo, hi);
         let mut shift = 0;
+
         for (&j, &a) in cols.iter().zip(values) {
             let j = j as usize;
             let x = units::quotient(a, scale)?;
+
             if x.fract() != 0. || x.abs() > (1 << 20) as f64 {
                 return None;
             }
             let mut w = x as i32;
+
             if complemented(j) {
                 shift += w;
                 w = -w;
             }
             weights[position[j] * m + r] = w;
         }
+
         // Every attainable sum has magnitude at most 2^26. Capping the
         // endpoints beyond it leaves ample space for both translations.
         let limit = (1 << 27) as f64;
@@ -229,6 +261,7 @@ pub(in crate::pdlp::milp) fn solve(
             hi: (hi / scale).floor().clamp(-limit, limit) as i32 - shift,
         };
     }
+
     let mut search = Selection {
         n,
         m,
@@ -243,20 +276,25 @@ pub(in crate::pdlp::milp) fn solve(
     };
     search.prepare(k, stop)?;
     search.visit(0, k, negative, 0, stop)?;
+
     if search.best == i64::MAX || stop() {
         return None;
     }
     let (l, h) = rounding::product(sign * unit, (base + search.best) as f64);
+
     if l != h {
         return None;
     }
     let (l, h) = rounding::sum(p.offset(), l);
+
     if l != h {
         return None;
     }
+
     let x = (0..n)
         .map(|j| f64::from(search.point & (1u64 << j) != 0))
         .collect();
+
     candidate(p, x, ids, 0.).filter(|point| point.objective == l)
 }
 
@@ -274,21 +312,26 @@ mod tests {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             f64::from((state >> 16) % 15) - 7.
         };
+
         for mask in 0u32..256 {
             let k = 1 + mask % 7;
             let mut rows = Vec::new();
+
             for j in 0..n {
                 rows.push((0, j, if mask & (1 << j) == 0 { 1.5 } else { -1.5 }));
+
                 for i in 1..4 {
                     rows.push((i, j, value() / 4.));
                 }
             }
+
             let cost = (0..n).map(|_| value() * 0.5).collect();
             let build = if mask & 1 == 0 {
                 Problem::maximize
             } else {
                 Problem::minimize
             };
+
             let rhs = 1.5 * (f64::from(k) - f64::from(mask.count_ones()));
             let p = build(
                 cost,
@@ -310,6 +353,7 @@ mod tests {
                     let point = (0..n)
                         .map(|j| f64::from(x & (1 << j) != 0))
                         .collect::<Vec<_>>();
+
                     let b = p.row_bounds();
                     (1..4)
                         .all(|i| {
@@ -319,6 +363,7 @@ mod tests {
                         .then(|| sign * p.objective_value(&point))
                 })
                 .min_by(f64::total_cmp);
+
             let found = solve(&p, &ids, u64::MAX, &|| false);
             assert_eq!(found.map(|v| sign * v.objective), expected, "mask {mask}");
         }
@@ -346,9 +391,11 @@ mod tests {
             125.
         );
         assert!(solve(&p, &ids, u64::MAX, &|| true).is_none());
+
         for budget in 0..=2 {
             assert!(solve(&p, &ids, budget, &|| false).is_none());
         }
+
         let mut duplicate = ids.clone();
         duplicate[0] = 1;
         assert!(solve(&p, &duplicate, u64::MAX, &|| false).is_none());

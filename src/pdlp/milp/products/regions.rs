@@ -87,6 +87,7 @@ impl Region {
         let n = model.losses.len();
         let mut lines = Vec::with_capacity(2 * n + 1);
         lines.push(Line::default());
+
         let mut weights = Vec::with_capacity(n);
         let mut terms = Vec::with_capacity(model.switches.len());
 
@@ -133,9 +134,11 @@ impl Region {
         let low = line.minimum(d).max(0.);
 
         costs.clear();
+
         let mut free = 0.;
 
         let mut pairs = self.lines[1..].as_chunks::<2>().0.iter().zip(&self.weights);
+
         for t in &self.terms {
             let mut price = [0., t.price.minimum(d)];
 
@@ -154,12 +157,14 @@ impl Region {
             .threshold
             .mul_add(low, self.common.minimum(d))
             .next_down();
+
         // A switch can only become more expensive when the two
         // budgets are enforced. Skip the constrained assignment if
         // this vertex cannot lower the bound even with free choices.
         if (fixed + free).next_down() >= cutoff {
             return None;
         }
+
         let (cost, mask) = minimize(costs);
         Some(((fixed + cost).next_down(), mask))
     }

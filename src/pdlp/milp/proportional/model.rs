@@ -119,6 +119,7 @@ impl Model {
                     if bits[j] {
                         continue;
                     }
+
                     if slacks[j]
                         || a == 0.
                         || unit.replace(a.abs()).is_some_and(|s| s != a.abs())
@@ -129,6 +130,7 @@ impl Model {
                     }
                     slacks[j] = true;
                 }
+
                 losses.push((r, [pair[0]?, pair[1]?], unit?));
             }
         }
@@ -137,8 +139,10 @@ impl Model {
             return None;
         }
         let mut columns = vec![0.; n * m];
+
         for (i, &(r, _, unit)) in losses.iter().enumerate() {
             let (cols, vs) = p.constraints().row(r);
+
             for (&j, &a) in cols.iter().zip(vs) {
                 if bits[j as usize] {
                     columns[j as usize * m + i] = quotient(a, unit)?;
@@ -154,8 +158,10 @@ impl Model {
         let first = columns
             .chunks_exact(m)
             .find(|c| c.iter().all(|&a| a != 0.))?;
+
         let own = (0..m).max_by(|&a, &b| first[a].abs().total_cmp(&first[b].abs()))?;
         let mut reverse = 0u16;
+
         for (i, &v) in first.iter().enumerate() {
             if (v < 0.) != (i == own) {
                 reverse |= 1 << i;
@@ -163,6 +169,7 @@ impl Model {
         }
 
         let mut owner = vec![None; n];
+
         for &j in ids {
             for (i, a) in columns[j * m..][..m].iter_mut().enumerate() {
                 if reverse & (1 << i) != 0 {
@@ -173,6 +180,7 @@ impl Model {
                 }
             }
         }
+
         let (d, parts) = shares(&columns, m, &owner)?;
         let mut bins: Vec<_> = parts
             .into_iter()

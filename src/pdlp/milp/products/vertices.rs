@@ -64,6 +64,7 @@ fn add(a: f64, b: f64) -> f64 {
 fn exact_determinants(rows: impl Iterator<Item = [f64; 4]>) -> bool {
     let mut unit = [300; 4];
     let mut largest = [0_f64; 4];
+
     for row in rows {
         for (j, x) in row.into_iter().enumerate() {
             if x == 0. {
@@ -76,6 +77,7 @@ fn exact_determinants(rows: impl Iterator<Item = [f64; 4]>) -> bool {
             largest[j] = largest[j].max(x.abs());
         }
     }
+
     unit.into_iter()
         .zip(largest)
         .all(|(e, a)| e >= -300 && a <= 2_f64.powi(e + 16))
@@ -299,19 +301,23 @@ mod tests {
                 [65536., -4., -1., 3.],
                 [9., 1., -1., -65536.],
             ];
+
             for row in &mut rows {
                 for (a, scale) in row.iter_mut().zip(units) {
                     *a *= scale;
                 }
             }
             assert!(exact_determinants(rows.into_iter()));
+
             for cols in [[0, 1, 2], [3, 1, 2], [0, 3, 2]] {
                 let t = determinant(rows, cols);
                 assert_eq!(value(t, true), value(t, false));
             }
+
             rows[1][0] = rows[1][0].next_up();
             assert!(!exact_determinants(rows.into_iter()));
         }
+
         for tiny in [f64::from_bits(1), 2_f64.powi(-301)] {
             assert!(!exact_determinants([[tiny; 4]].into_iter()));
         }

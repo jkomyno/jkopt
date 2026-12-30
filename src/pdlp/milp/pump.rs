@@ -839,6 +839,7 @@ impl<'a> Pump<'a> {
         let mut rounds = 0;
 
         let mut improved = 0;
+
         while !stop() && rounds < MAX_ROUNDS {
             rounds += 1;
             let Some(projected) = self.project() else {
@@ -868,6 +869,7 @@ impl<'a> Pump<'a> {
 
                 if self.offer(found) {
                     improved = rounds;
+
                     if constant {
                         return self.best();
                     }
@@ -881,6 +883,7 @@ impl<'a> Pump<'a> {
             if self.best.is_some() && rounds - improved >= RECENT {
                 break;
             }
+
             if rounds % REDRAW == 0 {
                 for t in &mut self.trajectories {
                     t.draw(&self.domains, |_| 0.5);
@@ -970,11 +973,13 @@ mod tests {
         pump.start(&root).unwrap();
 
         let pass = u64::from(pump.solver.settings.check_every);
+
         for budget in [2 * pass, 1, 0] {
             pump.limits.iterations = budget;
             let x = pump.project();
             assert_eq!(x.is_some(), budget != 0);
             assert!(budget - pump.limits.iterations <= budget.min(pass));
+
             if budget > 0 {
                 assert_eq!(pump.solver.settings.iteration_limit, budget.min(pass));
                 assert!(x.unwrap().iter().flatten().all(|v| v.is_finite()));

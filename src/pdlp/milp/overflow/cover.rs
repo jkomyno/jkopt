@@ -32,6 +32,7 @@ impl Search<'_> {
         let count = open.count_ones() as usize;
         let n = self.price.len();
         let size = self.cost.profiles.len();
+
         if self.work < count * size || stop() {
             self.work = 0;
             return false;
@@ -42,6 +43,7 @@ impl Search<'_> {
         // consumes one of the jobs in excess of the remaining bins.
         let allowed = |i: usize| {
             let same = 1_u64 << i;
+
             if count == bins {
                 same
             } else if count == 2 * bins {
@@ -60,11 +62,13 @@ impl Search<'_> {
         let mut doubles = 0u64;
         let mut least = u32::MAX;
         let mut first = 0;
+
         while jobs != 0 {
             let i = jobs.trailing_zeros() as usize;
             jobs &= jobs - 1;
             let mut degree = 0;
             let filter = allowed(i);
+
             for k in 0..size {
                 if self.available[k] != 0 {
                     let visible = self.partners[i * size + k] & filter;
@@ -77,6 +81,7 @@ impl Search<'_> {
             if degree == 0 {
                 return false;
             }
+
             if degree < least {
                 first = i;
                 least = degree;
@@ -88,6 +93,7 @@ impl Search<'_> {
         {
             return false;
         }
+
         if support[..size]
             .iter()
             .zip(&self.available)
@@ -101,17 +107,21 @@ impl Search<'_> {
                 continue;
             }
             let mut second = self.partners[first * size + k] & allowed(first);
+
             while second != 0 {
                 let j = second.trailing_zeros() as usize;
                 second &= second - 1;
                 let penalty =
                     charge(&self.cost.profiles[k].table, self.price, first, j) - self.minimum[k];
+
                 if penalty > room {
                     continue;
                 }
+
                 let rest = open & !((1_u64 << first) | (1_u64 << j));
                 self.available[k] -= 1;
                 let rank = self.available[k] as usize;
+
                 if self.assign(rest, bins - 1, room - penalty, slots, stop) {
                     let index = self
                         .cost
@@ -127,6 +137,7 @@ impl Search<'_> {
                     return true;
                 }
                 self.available[k] += 1;
+
                 if self.work == 0 {
                     return false;
                 }
@@ -145,6 +156,7 @@ pub(super) fn find(
 ) -> Option<[usize; 128]> {
     let n = price.len();
     let size = cost.profiles.len();
+
     // The masks depend on the prices, but their shape is fixed
     // across all attempts on this assignment.
     partners.clear();
@@ -157,19 +169,23 @@ pub(super) fn find(
         partners,
         work: 4_194_304,
     };
+
     for (k, profile) in cost.profiles.iter().enumerate() {
         if stop() {
             return None;
         }
+
         search.available[k] = profile.copies as u8;
         let value = |i, j| charge(&profile.table, price, i, j);
         let mut best = i64::MAX;
+
         for i in 0..n {
             for j in 0..=i {
                 best = best.min(value(i, j));
             }
         }
         search.minimum[k] = best;
+
         for i in 0..n {
             for j in 0..=i {
                 if value(i, j) - best <= room {
@@ -179,6 +195,7 @@ pub(super) fn find(
             }
         }
     }
+
     let mut slots = [n; 128];
     let jobs = u64::MAX >> (64 - n);
     search

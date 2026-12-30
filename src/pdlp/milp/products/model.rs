@@ -26,6 +26,7 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
         .zip(sides)
         .filter(|(range, rhs)| **rhs == 0. && range[1] - range[0] == 2)
         .count();
+
     if pairs < 2 {
         return Some(Vec::new());
     }
@@ -39,6 +40,7 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
 
         if rhs == 0. && cols.len() == 2 {
             let k = usize::from(vs[0] < 0.);
+
             if vs[k] > 0. && vs[1 - k] < 0. && roles[cols[k] as usize] == Role::Unknown {
                 upper.push((cols[k] as u16, cols[1 - k] as u16, r as u16));
             }
@@ -48,12 +50,15 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
     upper.sort_unstable();
     let locate = |z: u32, other: u32, ratio: f64| {
         let start = upper.partition_point(|&key| key < (z as u16, other as u16, 0));
+
         for &(i, j, r) in &upper[start..] {
             if u32::from(i) != z || u32::from(j) != other {
                 break;
             }
+
             let (_, values) = a.row(r as usize);
             let k = usize::from(values[0] < 0.);
+
             if quotient(-values[1 - k], values[k]) == Some(ratio) {
                 return Some(r as usize);
             }
@@ -85,6 +90,7 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
                 _ => {}
             }
         }
+
         if let (Some((z, unit)), Some((x, weight)), Some(bit)) = (z, x, bit)
             && weight == unit
             && let Some(cap) = quotient(rhs, unit).filter(|v| *v <= 1e40)
@@ -94,6 +100,7 @@ fn facets(p: &Problem, roles: &[Role], stop: impl Fn() -> bool) -> Option<Vec<(u
             found.push((gate, link));
         }
     }
+
     found.sort_unstable();
     found.dedup();
     Some(found)
@@ -188,10 +195,13 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     // identifies the common threshold. These slots already have room
     // for both the row number and coefficient.
     let mut threshold = None;
+
     for r in 0..p.num_rows() {
         let (cols, vs) = a.row(r);
+
         for (&j, &unit) in cols.iter().zip(vs) {
             let j = j as usize;
+
             match role[j] {
                 Role::Unknown if costs[j] >= 1. => role[j] = Role::Private(r, unit),
                 Role::Private(..) if threshold.is_none() => {
@@ -204,6 +214,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         }
     }
     let threshold = threshold?;
+
     if role.contains(&Role::Unknown) {
         return None;
     }
@@ -213,6 +224,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         .filter(|r| matches!(r, Role::Private(..)))
         .count();
     let mut losses = Vec::with_capacity(n);
+
     for (slack, &kind) in role.iter().enumerate() {
         let Role::Private(r, unit) = kind else {
             continue;
@@ -224,6 +236,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         } else {
             bounds.upper()[r]
         };
+
         let exact = |v| quotient(v, unit).filter(|x| x.abs() <= 1e40);
         let mut loss = Loss {
             slack: slack as u16,
@@ -276,8 +289,10 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     // column order within each switch, including ties in loss value.
     losses.sort_unstable_by_key(|r| (r.switch, r.slack));
     let mut next = 0;
+
     for (i, s) in switches.iter_mut().enumerate() {
         let start = next;
+
         while next < losses.len() && losses[next].switch as usize == i {
             next += 1;
         }

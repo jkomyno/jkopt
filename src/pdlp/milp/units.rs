@@ -31,10 +31,12 @@ pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
     if !scale.is_normal() {
         return None;
     }
+
     if value == 0. {
         return Some(0.);
     }
     let ratio = value / scale;
+
     if !value.is_normal() || !ratio.is_normal() {
         return None;
     }
@@ -378,6 +380,7 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
     // Compare the bound to both checked points before reusing it.
     let price = sign * point.objective;
     let previous = result.incumbent.as_ref().map(|old| sign * old.objective);
+
     if let Some(b) = trial.best_bound.map(|b| sign * b)
         && b.is_finite()
         && b <= price
@@ -385,6 +388,7 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
     {
         *bound = bound.max(b);
     }
+
     if previous.is_some_and(|old| old < price) {
         return false;
     }
@@ -521,6 +525,7 @@ mod tests {
             assert_eq!(q.row_bounds().upper(), &[3.]);
             assert!(restore(&q, || false).is_none());
         }
+
         assert_eq!(divisor(&[0.1, 1.], 0., 0.), 1.);
         assert_eq!(divisor(&[f64::MIN_POSITIVE, 2.], 0., 0.), 1.);
     }
@@ -611,6 +616,7 @@ mod tests {
             assert_eq!(r.incumbent.as_ref().unwrap().objective, best);
             assert_eq!(bound, -11.);
         }
+
         let mut solved = result(11., 3);
         solved.status = MilpStatus::Optimal;
         solved.best_bound = Some(11.);
@@ -635,12 +641,14 @@ mod tests {
             };
             let mut r = at(8.);
             let mut bound = 2.;
+
             for bad in [9., 11., f64::INFINITY, f64::NAN] {
                 let mut step = at(10.);
                 step.best_bound = Some(sign * bad);
                 assert!(!merge(&mut r, step, sign, &mut bound));
                 assert_eq!(bound, 2.);
             }
+
             let mut failed = MilpSolution::presolve(MilpStatus::NumericalError, Duration::ZERO);
             failed.best_bound = Some(sign * 5.);
             assert!(!merge(&mut r, failed, sign, &mut bound));

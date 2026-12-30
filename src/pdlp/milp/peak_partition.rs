@@ -147,6 +147,7 @@ impl Model {
             } else {
                 return None;
             };
+
             let (js, v) = a.row(i);
             let mut r = None;
             let mut g = None;
@@ -962,10 +963,12 @@ mod tests {
         ];
         let (p, ids) = model(&weights, &[2, 2, 2], 0.);
         let expected = enumerate(&weights, &[2, 2, 2]);
+
         for bits in 0..64 {
             let mut rows = Vec::new();
             let mut lo = p.row_bounds().lower().to_vec();
             let mut hi = p.row_bounds().upper().to_vec();
+
             for i in 0..p.num_rows() {
                 let (js, vs) = p.constraints().row(i);
                 let sign = if i >= 9 && bits & (1 << (i - 9)) != 0 {
@@ -1000,6 +1003,7 @@ mod tests {
                     peak,
                     remaining,
                 };
+
                 let expected: u32 = (0..WIDTH)
                     .map(|r| {
                         let average = u32::from(remaining[r]).div_ceil(GROUPS as u32 - 1);
@@ -1012,6 +1016,7 @@ mod tests {
                 );
             }
         }
+
         check::<2>();
         check::<3>();
         check::<4>();

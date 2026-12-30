@@ -189,6 +189,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             continue;
         }
         let side = if hi.is_finite() { hi } else { lo };
+
         // A two-way assignment equality is symmetric. A priced upper
         // envelope can still identify the positive load direction of
         // each option. More specific choice and switch votes prevail.
@@ -198,6 +199,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         {
             let price = c[cols[k] as usize] * p.sense().sign();
             let upper = hi.is_finite();
+
             // The bound 0 <= z <= M*b identifies which endpoint
             // switches a quantity off. The companion x-z <= M*(1-b)
             // also has a zero residual at one endpoint but couples two
@@ -211,15 +213,18 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
                 votes[cols[j] as usize].record(Signal::Gate, (a[j] > 0.) == upper);
             }
             let increases = if upper { a[k] < 0. } else { a[k] > 0. };
+
             if price != 0. && (price > 0.) == increases {
                 for (&j, &v) in cols.iter().zip(a) {
                     let j = j as usize;
+
                     if votes[j].binary && c[j] == 0. {
                         votes[j].record(Signal::Load, (v < 0.) == upper);
                     }
                 }
             }
         }
+
         let mut gate = None;
         let (level, negate) = if count == cols.len() && count >= 2 && uniform {
             // A sum of literals may encode an exact choice, an at-most-one
@@ -529,6 +534,7 @@ mod tests {
             assert_eq!(change.problem.constraints().row(0).1, &[1., 1.]);
             assert_eq!(change.problem.row_bounds().lower()[0], 1.);
             assert_eq!(change.problem.row_bounds().upper()[0], 1.);
+
             for mut x in [[1., 0., 3.], [0., 1., 5.]] {
                 let y = x;
                 change.expand(&mut x);
@@ -802,6 +808,7 @@ mod tests {
             let change = restore(&p, &[2, 3], &|| false).unwrap();
             let mut off = [0., 2., 0., 1.];
             let mut on = [2., 2., 1., 1.];
+
             change.expand(&mut off);
             change.expand(&mut on);
             assert_eq!(off[..3], [0., 2., 3.]);

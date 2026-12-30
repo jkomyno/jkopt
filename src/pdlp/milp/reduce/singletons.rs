@@ -136,6 +136,7 @@ pub(in crate::pdlp::milp) fn project(
     let bounded = continuous <= m
         && (continuous > 1 || cost.is_none_or(|j| ids.contains(&j)))
         && (0..n).filter(bounded_slack).count() > ids.iter().copied().filter(bounded_slack).count();
+
     if !bounded && total.is_none() && !(0..n).any(unpriced) {
         return None;
     }
@@ -176,6 +177,7 @@ pub(in crate::pdlp::milp) fn project(
             singleton.next().is_none()
                 || rows.lower()[i] == rows.upper()[i] && singleton.next().is_none()
         });
+
     let total = if all { cost } else { total };
     let mut singletons = Vec::new();
     let mut definition = None;
@@ -239,12 +241,14 @@ pub(in crate::pdlp::milp) fn project(
     let mut nnz = a.nnz() - singletons.len();
 
     let remove = definition.filter(|_| total.is_some_and(|j| free(vars, j)));
+
     for pivot in &singletons {
         if Some(pivot.row) == definition {
             let (ratio, constant) =
                 direct_cost(p, pivot.column, pivot.coefficient, lower[pivot.row])?;
             offset = constant;
             let (cols, values) = a.row(pivot.row);
+
             if remove.is_some() {
                 nnz -= cols.len() - 1;
             }
@@ -664,12 +668,14 @@ mod tests {
                     .unwrap()
                     .with_offset(-0.25)
                     .unwrap();
+
                     let ids = [1, 0];
                     let r = project(&p, &ids, || false).unwrap();
                     assert_eq!(r.integers, [1, 0]);
                     assert_eq!(r.columns, [0, 1]);
                     assert_eq!(r.problem.num_rows(), 2);
                     let mut best = f64::INFINITY;
+
                     for x in 0..=4 {
                         for y in 0..=4 {
                             let (x, y) = (f64::from(x), f64::from(y));
@@ -681,6 +687,7 @@ mod tests {
                                 b.lower()[i] <= z && z <= b.upper()[i]
                             });
                             assert_eq!(got, want);
+
                             if want {
                                 let expected = p.objective_value(&[x, y, t, s]);
                                 assert_eq!(r.problem.objective_value(&[x, y]), expected);
@@ -688,6 +695,7 @@ mod tests {
                             }
                         }
                     }
+
                     let answer = solve_milp(&p, &ids, Settings::default(), 64).unwrap();
                     assert_eq!(answer.status, MilpStatus::Optimal);
                     let point = answer.incumbent.unwrap();

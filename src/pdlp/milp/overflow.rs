@@ -44,6 +44,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         let hi = bounds.upper()[i];
 
         let unit = *a.first()?;
+
         if ((unit > 0. && lo == unit) || (unit < 0. && hi == unit)) && a.iter().all(|&v| v == unit)
         {
             if lo == hi {
@@ -106,6 +107,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         let k = cols.iter().position(|&j| job[j as usize].is_none())?;
         let scale = -a[k];
         let capacity = quotient(if scale > 0. { hi } else { lo }, scale)?;
+
         if !(0. ..=1e5).contains(&capacity) {
             return None;
         }
@@ -163,6 +165,7 @@ fn costs(bin: &Bin, ceiling: &mut [i64], cost: &mut [i64]) {
 
     for r in &bin.resources {
         let cap = (r.capacity * SCALE).ceil() as i64;
+
         for (z, v) in w.iter_mut().zip(&r.weight) {
             *z = (v * SCALE) as i64;
         }
@@ -205,9 +208,11 @@ impl Costs {
         let mut profiles = Vec::<Profile>::new();
         let mut owner = Vec::with_capacity(bins.len());
         let mut table = Vec::new();
+
         for bin in bins {
             table.resize((ceiling.len() + 1).pow(2), 0);
             costs(bin, ceiling, &mut table);
+
             if let Some(i) = profiles.iter().position(|p| p.table == table) {
                 profiles[i].copies += 1;
                 owner.push(i);
@@ -219,6 +224,7 @@ impl Costs {
                 });
             }
         }
+
         Self { profiles, owner }
     }
 }
@@ -283,10 +289,12 @@ fn lower(
             best = value;
             best_price[..n].copy_from_slice(price);
         }
+
         // Try the best prices at geometric intervals. Even when
         // the assignment fails, the dual bound remains valid.
         let stationary = gradient.iter().all(|&g| g == 0);
         let done = step + 1;
+
         if (stationary || done == steps || (done >= 512 && done.is_power_of_two()))
             && matched(best, &best_price[..n])
         {
@@ -306,14 +314,17 @@ fn lower(
             level = best;
             extra = (extra * 0.5).max(n as f64);
         }
+
         // Smooth changes in the cheapest pattern, then project the
         // proposed prices back onto the proven marginal bounds.
         let mut length = 0.;
+
         for i in 0..n {
             direction[i] = gradient[i] as f64 + 0.875 * direction[i];
             length += direction[i] * direction[i];
         }
         let rate = ((best - value) as f64 + extra) / length.max(1.);
+
         for i in 0..n {
             price[i] = (price[i] + (rate * direction[i]).round() as i64).clamp(0, ceiling[i]);
         }
@@ -331,6 +342,7 @@ fn pairs(
 ) -> [usize; 128] {
     let count = cost.owner.len();
     let mut result = [n; 128];
+
     for (i, s) in result[..count * 2]
         .as_chunks_mut::<2>()
         .0
@@ -341,10 +353,12 @@ fn pairs(
     }
     let slots = &mut [0; 128][..count * 2];
     slots.copy_from_slice(&result[..count * 2]);
+
     let mut next = super::random_index(123);
 
     let charge =
         |i: usize, j: usize, k: usize| cost.profiles[cost.owner[i / 2]].table[j * (n + 1) + k];
+
     let mut value = slots
         .as_chunks::<2>()
         .0
@@ -354,6 +368,7 @@ fn pairs(
         .sum::<i64>();
 
     let mut best = value;
+
     // Reheat periodically to escape local minima of single swaps.
     for step in 0..steps {
         if step % 256 == 0 && stop() {
@@ -417,13 +432,17 @@ pub(super) fn evaluate(
 
     let bins = read(p, ids)?;
     let n = bins[0].column.len();
+
     if n <= subsets::JOBS {
         let (value, assigned) = subsets::solve(&bins, &stop)?;
+
         let mut x = vec![0.; p.num_vars()];
+
         for (bin, &mask) in bins.iter().zip(&assigned) {
             for (i, &j) in bin.column.iter().enumerate() {
                 x[j] = f64::from((mask >> i) & 1 != 0);
             }
+
             for r in &bin.resources {
                 let terms = r
                     .weight
@@ -432,6 +451,7 @@ pub(super) fn evaluate(
                     .map(|(&w, &j)| [w, x[j]])
                     .chain([[-r.capacity, 1.]]);
                 let v = crate::pdlp::rounding::rounded_pairs(terms);
+
                 if v > 0. {
                     x[r.slack] =
                         if r.capacity.fract() == 0. && r.weight.iter().all(|w| w.fract() == 0.) {
@@ -501,15 +521,18 @@ pub(super) fn evaluate(
         let rounded = (raw + unit - 1) / unit * unit;
         rounded_bound(&bins, rounded as f64 / SCALE)
     };
+
     let mut partners = Vec::new();
     let raw = lower(
         &cost,
         ceiling,
         |raw, price| {
             let bound = lift(raw);
+
             if point.as_ref().is_some_and(|p| p.objective - bound <= 1e-8) {
                 return true;
             }
+
             let room = ((bound * SCALE).ceil() as i64 - raw).max(0);
             let Some(slots) = cover::find(&cost, price, room, &mut partners, &stop) else {
                 return false;
@@ -517,6 +540,7 @@ pub(super) fn evaluate(
             // Release the pattern masks before building another primal
             // vector. Failed searches reuse them at the next checkpoint.
             partners = Vec::new();
+
             if let Some(matched) = candidate_for(slots)
                 && point
                     .as_ref()
@@ -524,12 +548,15 @@ pub(super) fn evaluate(
             {
                 point = Some(matched);
             }
+
             point.as_ref().is_some_and(|p| p.objective - bound <= 1e-8)
         },
         &stop,
     );
     drop(partners);
+
     let bound = lift(raw);
+
     if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
         && !stop()
         && let Some(swapped) = candidate_for(pairs(&cost, n, temperature, steps, &stop))
@@ -539,6 +566,7 @@ pub(super) fn evaluate(
     {
         point = Some(swapped);
     }
+
     Some((bound, point))
 }
 
@@ -612,6 +640,7 @@ mod tests {
                 weight: vec![v; 4],
             }],
         });
+
         let mut ceiling = [i64::MAX; 4];
         let cost = Costs::build(&bins, &mut ceiling);
         assert_eq!(cost.profiles.len(), 2);
@@ -627,14 +656,17 @@ mod tests {
     fn priced_cover_reuses_equal_bins_and_obeys_the_combined_penalty() {
         let n = 5;
         let mut table = vec![14; 36];
+
         for (i, j) in [(0, 2), (1, 3), (4, 4)] {
             table[(n + 1) * i + j] = if i == j { 0 } else { 2 };
             table[(n + 1) * j + i] = table[(n + 1) * i + j];
         }
+
         let costs = Costs {
             profiles: vec![Profile { table, copies: 3 }],
             owner: vec![0; 3],
         };
+
         let mut partners = Vec::new();
         let mut point = cover::find(&costs, &[0; 5], 4, &mut partners, &|| false).unwrap();
         point[..6].sort_unstable();
@@ -647,13 +679,16 @@ mod tests {
     fn matching_counts_singletons_and_distinct_jobs_per_profile_at_full_width() {
         let mut singles = vec![1; 65 * 65];
         let mut pairs = singles.clone();
+
         for j in 0..24 {
             singles[65 * j + j] = 0;
         }
+
         for j in (24..64).step_by(2) {
             pairs[65 * j + j + 1] = 0;
             pairs[65 * (j + 1) + j] = 0;
         }
+
         let mut cost = Costs {
             profiles: vec![
                 Profile {
@@ -705,6 +740,7 @@ mod tests {
         let mut lo = p.row_bounds().lower().to_vec();
         let mut hi = p.row_bounds().upper().to_vec();
         let mut triplets = Vec::new();
+
         for row in 0..p.num_rows() {
             let unit = if row % 2 == 0 { -3. } else { 0.25 };
             let (cols, a) = p.constraints().row(row);
@@ -715,6 +751,7 @@ mod tests {
             );
             lo[row] *= unit;
             hi[row] *= unit;
+
             if unit < 0. {
                 std::mem::swap(&mut lo[row], &mut hi[row]);
             }

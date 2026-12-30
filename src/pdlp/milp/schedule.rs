@@ -77,8 +77,8 @@ impl Model {
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
             let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
-
             let (sign, rhs) = if hi.is_finite() { (1., hi) } else { (-1., -lo) };
+
             match (js, vs) {
                 ([a, b], [s, t])
                     if lo == hi
@@ -91,8 +91,10 @@ impl Model {
                     // x+y=1 and x=y are the two possible encodings
                     // after either ordering bit has been reversed.
                     let (a, b) = (*a as usize, *b as usize);
+
                     for (j, k) in [(a, b), (b, a)] {
                         let pair = (k as u16, *s != *t);
+
                         if mate[j].replace(pair).is_some_and(|old| old != pair) {
                             return None;
                         }
@@ -135,6 +137,7 @@ impl Model {
         if n < 2 || edges != n * (n - 1) {
             return None;
         }
+
         let mut used = vec![false; cols];
 
         let mut index = vec![None; cols];
@@ -176,22 +179,27 @@ impl Model {
         // known. Write each direction straight into its final slot.
         for r in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(r);
+
             if js.len() != 3 {
                 continue;
             }
+
             let Some(k) = vs.iter().position(|v| v.abs() > 1.) else {
                 continue;
             };
             let z = js[k] as usize;
+
             if !binary[z] || cost[z] != 0. {
                 return None;
             }
+
             let job = |v| {
                 let col = js[vs.iter().position(|&x| x == v)?] as usize;
                 index[col].map(usize::from)
             };
             let (a, b) = (job(1.)?, job(-1.)?);
             let m = small(vs[k])?;
+
             // Opposite sides of a range may control both directions.
             // In upper form a positive switch relaxes at zero.
             for (i, j, big, rhs) in [(a, b, m, rows.upper()[r]), (b, a, -m, -rows.lower()[r])] {
@@ -199,6 +207,7 @@ impl Model {
                     continue;
                 }
                 let duration = big.max(0) - small(rhs)?;
+
                 if duration <= 0
                     || duration > LIMIT as i64
                     || i == j
@@ -211,6 +220,7 @@ impl Model {
                     column: z as u16,
                     relaxed: big < 0,
                 });
+
                 jobs[i].duration = duration;
             }
         }
@@ -223,6 +233,7 @@ impl Model {
                 // switch takes opposite values. Separate switches
                 // need a matching equality or complement relation.
                 let col = a.column as usize;
+
                 if std::mem::replace(&mut used[col], true) {
                     return None;
                 }
@@ -325,8 +336,10 @@ impl Model {
         let mut number = 0;
         let mut finish = 0;
         let mut span = 0;
+
         for &j in &jobs[..n] {
             let job = &self.jobs[j];
+
             if span > 0 && job.release >= finish {
                 number += 1;
                 span = 0;
@@ -369,9 +382,11 @@ impl Model {
         let mut ranked = 0;
         let mut priced = 0;
         let mut t = time.max(release);
+
         for (k, &(p, due)) in shortest[..n].iter().enumerate() {
             ranked += t + (t - dates[k]).max(0);
             priced += t;
+
             if t > due {
                 while front < end && light[front] <= p {
                     load -= light[front];
@@ -426,34 +441,41 @@ impl Search<'_> {
         if cost >= self.cost {
             return true;
         }
+
         let k = used.count_ones() as usize;
+
         if k == order.len() {
             self.best.copy_from_slice(order);
             self.cost = cost;
             return true;
         }
+
         if used != 0 {
             // An earlier, cheaper prefix with exactly the same jobs
             // can follow any remaining order. Check the full mask:
             // collisions can only discard a pruning opportunity.
             let index = (used.wrapping_mul(0x9e37_79b9) >> 24) as usize;
             let prior = &mut self.history[index];
+
             if prior.jobs == used
                 && i64::from(prior.finish) <= time
                 && i64::from(prior.cost) <= cost
             {
                 return true;
             }
+
             *prior = Prefix {
                 jobs: used,
                 finish: time as u32,
                 cost: cost as u32,
             };
         }
+
         if cost + self.model.bound(time, &order[k..]) >= self.cost {
             return true;
         }
         let choices = self.model.choices(order, k, time);
+
         for i in k..order.len() {
             if choices & (1 << order[i]) == 0 {
                 continue;
@@ -494,6 +516,7 @@ pub(super) fn trial(
     let mut visits = 0;
     let mut interrupted = false;
     let mut scratch = [0; MAX];
+
     for block in best.chunk_by_mut(|a, b| windows[*a] == windows[*b]) {
         let sequence = &mut scratch[..block.len()];
         sequence.copy_from_slice(block);
@@ -504,6 +527,7 @@ pub(super) fn trial(
             visits,
             history: [Prefix::default(); 256],
         };
+
         // Share the original work budget. An interrupted or unvisited
         // block contributes only its independent lower bound.
         if !interrupted && search.visit(sequence, 0, 0, 0, &stop) {
@@ -630,6 +654,7 @@ mod tests {
     #[test]
     fn both_cost_bounds_hold_under_every_permutation_after_a_fixed_start() {
         let mut stronger = 0;
+
         for seed in 0..48 {
             let jobs: Vec<_> = (0..6)
                 .map(|i| {
@@ -640,6 +665,7 @@ mod tests {
             let (p, ids) = instance(&jobs, 200., false);
             let model = Model::read(&p, &ids).unwrap();
             let mut order = [0, 1, 2, 3, 4, 5];
+
             for time in [0, 2, 9, 24] {
                 let bound = model.bound(time, &order);
                 let delayed: Vec<_> = jobs.iter().map(|&(r, d, p)| (r.max(time), d, p)).collect();
@@ -652,6 +678,7 @@ mod tests {
                 dues.sort_unstable();
                 let mut start = delayed.iter().map(|j| j.0).min().unwrap();
                 let mut ranked = 0;
+
                 for (p, d) in lengths.into_iter().zip(dues) {
                     ranked += start + (start - d).max(0);
                     start += p;
@@ -671,7 +698,9 @@ mod tests {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             ((state >> 32) as i64) % limit
         };
+
         let mut eliminated = 0;
+
         for seed in 0..192 {
             let time = draw(17);
             let jobs: Vec<_> = (0..6)
@@ -692,6 +721,7 @@ mod tests {
             let choices = model.choices(&order, 0, time);
             let optimum = enumerate(&jobs, &mut order, 0);
             let mut best = i64::MAX;
+
             for i in 0..order.len() {
                 if choices & (1 << i) == 0 {
                     eliminated += 1;
@@ -736,10 +766,13 @@ mod tests {
             let model = Model::read(&p, &ids).unwrap();
             let windows = model.windows();
             assert!(windows[5] > windows[0]);
+
             if delay >= 11 {
                 assert!(windows[0] > windows[3]);
             }
+
             let expected = enumerate(&data, &mut [0, 1, 2, 3, 4, 5], 0) as f64;
+
             for limit in 0..=4 {
                 let passes = std::cell::Cell::new(0);
                 let stop = || {
@@ -749,6 +782,7 @@ mod tests {
                 let (point, bound) = trial(&p, &ids, stop, || {}).unwrap();
                 assert_eq!(point.violation, 0.);
                 assert!(bound.unwrap() <= expected && expected <= point.objective);
+
                 if limit == 4 {
                     assert_eq!(point.objective, expected);
                     assert_eq!(bound, Some(expected));
@@ -772,8 +806,10 @@ mod tests {
                     (2, 1, -1.),
                     (2, 4, 50.),
                 ];
+
                 let mut lo = vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 3.];
                 let mut hi = vec![2., 20., f64::INFINITY];
+
                 if merged {
                     hi[2] = if broken { 50. } else { 45. };
                 } else {
@@ -785,6 +821,7 @@ mod tests {
                     lo.push(if broken { 5. } else { -45. });
                     hi.push(f64::INFINITY);
                 }
+
                 let p = Problem::minimize(
                     vec![1., 1., 1., 1., 0.],
                     Csr::from_triplets(lo.len(), 5, entries).unwrap(),
@@ -802,6 +839,7 @@ mod tests {
                     .unwrap(),
                 )
                 .unwrap();
+
                 if broken {
                     assert!(Model::read(&p, &[4]).is_none());
                 } else {
@@ -819,16 +857,20 @@ mod tests {
         let data = [(0, -1, 2), (4, 5, 4), (1, 3, 2)];
         let (p, ids) = instance(&data, 100., false);
         let expected = enumerate(&data, &mut [0, 1, 2], 0) as f64;
+
         for mask in 0..1 << ids.len() {
             let mut rows = Vec::new();
             let mut lo = p.row_bounds().lower().to_vec();
             let mut hi = p.row_bounds().upper().to_vec();
+
             for i in 0..p.num_rows() {
                 let (columns, vs) = p.constraints().row(i);
                 let reverse = (i + mask) % 3 != 0;
+
                 for (&j, &v) in columns.iter().zip(vs) {
                     let j = j as usize;
                     let flip = j >= 6 && mask & (1 << (j - 6)) != 0;
+
                     if flip {
                         lo[i] -= v;
                         hi[i] -= v;
@@ -857,6 +899,7 @@ mod tests {
         let k = (0..p.num_rows())
             .find(|&r| a.row(r).1.contains(&100.))
             .unwrap();
+
         let row = a.row_mut(k).1;
         *row.iter_mut().find(|x| **x == 100.).unwrap() = -100.;
         let mut lower = p.row_bounds().lower().to_vec();

@@ -24,9 +24,11 @@ impl Choice {
     fn item(self) -> usize {
         usize::from(self.item)
     }
+
     fn column(self) -> usize {
         usize::from(self.column)
     }
+
     fn value(self) -> u64 {
         u64::from(self.value)
     }
@@ -58,6 +60,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     // can appear in the item row alone.
     let bounds = p.row_bounds();
     let mut count = 0;
+
     for (&lo, &hi) in bounds.lower().iter().zip(bounds.upper()) {
         if lo == hi {
             count += 1;
@@ -65,9 +68,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             return None;
         }
     }
+
     if count == 0 || count == p.num_rows() {
         return None;
     }
+
     let mut item = vec![None; n];
     let mut defaults = Vec::with_capacity(count);
     let mut copies = Vec::new();
@@ -80,6 +85,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 
         let lo = bounds.lower()[i];
         let hi = bounds.upper()[i];
+
         if lo == hi {
             // A reversed two-way choice can read x = y. This is
             // still an assignment if one bit has no utility anywhere.
@@ -87,15 +93,19 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
                 let &[a, b] = cols else {
                     return None;
                 };
+
                 if values[0] != -values[1] {
                     return None;
                 }
+
                 copies.push((a as usize, b as usize));
             } else if values.iter().any(|&a| a != lo) {
                 return None;
             }
+
             for &j in cols {
                 let j = j as usize;
+
                 if j == level || item[j].replace(defaults.len() as u16).is_some() {
                     return None;
                 }
@@ -106,15 +116,18 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             // and the unit of the entire recipient inequality.
             let k = cols.iter().position(|&j| j as usize == level)?;
             let scale = -values[k];
+
             if (scale > 0.) != (lo == 0.) {
                 return None;
             }
+
             // Quotients must be exact. The powers of two in any
             // exact utility a/scale subtract, so one common unit
             // preserves comparisons across recipients.
             if !scale.is_normal() || !values.iter().all(|v| v.is_normal()) {
                 return None;
             }
+
             let smallest = values.iter().map(|&a| parts(a).1).min()?;
             exponent = exponent.min(smallest - parts(scale).1);
             choice_count += cols.len() - 1;
@@ -127,12 +140,15 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     }
 
     let unit = 2_f64.powi(exponent);
+
     if !unit.is_normal() {
         return None;
     }
+
     // Every utility row has one level entry and one entry per
     // valued option. Store each sorted list in the same allocation.
     let mut choices = Vec::with_capacity(choice_count);
+
     for &(row, scale) in &recipients {
         let (cols, values) = p.constraints().row(row);
         let start = choices.len();
@@ -143,8 +159,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             if column == level {
                 continue;
             }
+
             // With at most 2^16 entries, all sums are exact in f64.
             let value = quotient(a, scale)? / unit;
+
             if !(1.0..=1e9).contains(&value) || value.fract() != 0. {
                 return None;
             }
@@ -154,12 +172,15 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
                 value: value as u32,
             });
         }
+
         // An empty preference list imposes a zero ceiling on the
         // common utility. Allocation then uses the item defaults.
         choices[start..].sort_unstable_by_key(|x| (std::cmp::Reverse(x.value), x.item));
     }
+
     let mut tail = choices.as_slice();
     let mut preferences = Vec::with_capacity(recipients.len());
+
     for (row, _) in recipients {
         let (list, rest) = tail.split_at(p.constraints().row(row).0.len() - 1);
         preferences.push(list);
@@ -172,8 +193,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             std::mem::swap(spare, active);
         }
     }
+
     drop(item);
+
     let (value, columns) = allocate(&preferences, defaults, expired)?;
+
     drop(choices);
 
     let mut x = vec![0.; n];
@@ -232,6 +256,7 @@ fn allocate(
     if lower == 0 {
         return Some((0, columns));
     }
+
     let mut slots = Vec::with_capacity(slot_count);
 
     for &options in preferences {
@@ -349,6 +374,7 @@ fn augment(
 ) -> bool {
     for &choice in slots[slot] {
         let item = choice.item();
+
         if std::mem::replace(&mut seen[item], true) {
             continue;
         }
@@ -432,10 +458,12 @@ mod tests {
     fn each_item_and_utility_row_can_choose_its_sign_and_unit() {
         let ids = (1..9).collect::<Vec<_>>();
         let p = model([[9., 1., 1., 1.], [9., 1., 1., 1.]]);
+
         for mask in 0..64 {
             let mut rows = Vec::new();
             let mut lo = Vec::new();
             let mut hi = Vec::new();
+
             for i in 0..6 {
                 let s = if mask & (1 << i) == 0 { 3. } else { -0.5 };
                 let (index, values) = p.constraints().row(i);
@@ -450,6 +478,7 @@ mod tests {
                 lo.push(a.min(b));
                 hi.push(a.max(b));
             }
+
             let q = Problem::maximize(
                 p.objective().to_vec(),
                 Csr::from_triplets(6, 9, rows).unwrap(),
@@ -459,6 +488,7 @@ mod tests {
             .unwrap();
             assert_eq!(solve(&q, &ids, || false).unwrap().objective, 3.);
         }
+
         let empty = model([[0.; 4], [1.; 4]]);
         assert_eq!(solve(&empty, &ids, || false).unwrap().objective, 0.);
     }
@@ -476,6 +506,7 @@ mod tests {
     #[test]
     fn unvalued_choices_can_be_written_as_a_copy_of_the_other_bit() {
         let ids = [1, 2, 3, 4];
+
         for (i, j) in [(1, 2), (2, 1)] {
             let build = |v| {
                 Problem::maximize(
@@ -516,10 +547,13 @@ mod tests {
             let people = 2 + seed % 5;
             let n = if people > 4 { 6 } else { 7 };
             let mut preferences = Vec::new();
+
             for r in 0..people {
                 let mut options = Vec::new();
+
                 for i in 0..n {
                     let value = ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
+
                     if value != 0 {
                         options.push(Choice {
                             item: i as u16,
@@ -528,14 +562,18 @@ mod tests {
                         });
                     }
                 }
+
                 options.sort_unstable_by_key(|x| std::cmp::Reverse(x.value));
                 preferences.push(options);
             }
+
             let preferences = preferences.iter().map(Vec::as_slice).collect::<Vec<_>>();
             let mut columns = (0..n).collect::<Vec<_>>();
             let mut best = 0;
+
             for mut assignment in 0..people.pow(n as u32) {
                 let mut scores = [0; 6];
+
                 for i in 0..n {
                     let r = assignment % people;
                     assignment /= people;
@@ -543,13 +581,16 @@ mod tests {
                 }
                 best = best.max(*scores[..people].iter().min().unwrap());
             }
+
             let value = bundles::solve(&preferences, &mut columns, u64::MAX, &|| false).unwrap();
             let mut scores = [0; 6];
+
             for (i, &j) in columns.iter().enumerate() {
                 assert_eq!(i, j % n);
                 let r = j / n;
                 scores[r] += ((i * 3 + r * 5 + seed * (i + 1) * (r + 2)) % 13) as u64;
             }
+
             assert_eq!(value, best, "seed {seed}");
             assert_eq!(value, *scores[..people].iter().min().unwrap());
             assert!(bundles::solve(&preferences, &mut columns, u64::MAX, &|| true).is_none());

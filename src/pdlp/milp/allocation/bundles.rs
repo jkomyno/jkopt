@@ -38,6 +38,7 @@ impl<const K: usize> Search<K> {
     fn prepare(&mut self, preferences: &[&[Choice]]) {
         let n = self.people;
         let items = &mut self.items[..self.count];
+
         for (r, &choices) in preferences.iter().enumerate() {
             for c in choices {
                 let v = &mut items[c.item()].value[r];
@@ -49,17 +50,21 @@ impl<const K: usize> Search<K> {
         // weights give a valid bound. Limit their ratio so even the
         // weighted sum of 64 items worth 10^9 each fits in u64.
         let mut totals = [0; K];
+
         for x in items.iter() {
             for (s, v) in totals.iter_mut().zip(x.value) {
                 *s += v;
             }
         }
+
         let max = *totals[..n].iter().max().unwrap();
+
         for (w, &s) in self.weights[..n].iter_mut().zip(&totals) {
             let ratio = (32 * max / s.max(1)).min(256);
             *w = (ratio * ratio / 64).max(1);
             self.weight_sum += *w;
         }
+
         for (i, x) in items.iter_mut().enumerate() {
             x.index = i;
             x.total = *x.value[..n].iter().max().unwrap();
@@ -71,6 +76,7 @@ impl<const K: usize> Search<K> {
                 .max()
                 .unwrap();
         }
+
         items.sort_unstable_by_key(|x| Reverse((x.weighted, x.total)));
 
         // Give each remaining item to the member of each group who
@@ -81,6 +87,7 @@ impl<const K: usize> Search<K> {
         let mut each = [0; K];
         let mut other = [0; K];
         let mut top = [0; K];
+
         for x in items.iter_mut().rev() {
             let first = x.total;
             let winner = x.value[..n].iter().position(|&v| v == first).unwrap();
@@ -89,13 +96,16 @@ impl<const K: usize> Search<K> {
                 .map(|r| x.value[r])
                 .max()
                 .unwrap();
+
             total += first;
             weighted += x.weighted;
+
             for r in 0..n {
                 each[r] += x.value[r];
                 other[r] += if r == winner { second } else { first };
                 top[r] = top[r].max(x.value[r]);
             }
+
             x.total = total;
             x.weighted = weighted;
             x.each = each;
@@ -112,6 +122,7 @@ impl<const K: usize> Search<K> {
             .zip(&self.weights)
             .map(|(s, w)| s * w)
             .sum::<u64>();
+
         if (self.best + 1) * self.weight_sum > weighted + x.weighted {
             return None;
         }
@@ -119,6 +130,7 @@ impl<const K: usize> Search<K> {
         let total = scores.iter().sum::<u64>();
         let k = self.people as u64;
         let mut upper = self.upper.min((x.total + total) / k);
+
         if upper <= self.best {
             return None;
         }
@@ -135,6 +147,7 @@ impl<const K: usize> Search<K> {
         // get enough items at their highest remaining individual bid.
         // The individual bound above ensures a positive bid if needed.
         let mut required = 0;
+
         for (r, &s) in scores.iter().enumerate() {
             if s <= self.best {
                 required += 1 + (self.best - s) / x.top[r];
@@ -148,8 +161,10 @@ impl<const K: usize> Search<K> {
             return false;
         }
         self.left -= 1;
+
         if d == self.count {
             let value = *self.score[..self.people].iter().min().unwrap();
+
             if value > self.best {
                 self.best = value;
                 self.owner = self.path;
@@ -160,6 +175,7 @@ impl<const K: usize> Search<K> {
         let Some(upper) = self.bound(d) else {
             return true;
         };
+
         let x = &self.items[d];
         let mut ranked = [0usize; K];
         let mut count = 0;
@@ -171,12 +187,16 @@ impl<const K: usize> Search<K> {
                 Reverse(self.score[r]),
             )
         };
+
         for r in 0..self.people {
             let key = priority(r);
+
             if key.0 == 0 {
                 continue;
             }
+
             let mut j = count;
+
             while j > 0 && key > priority(ranked[j - 1]) {
                 ranked[j] = ranked[j - 1];
                 j -= 1;
@@ -184,7 +204,9 @@ impl<const K: usize> Search<K> {
             ranked[j] = r;
             count += 1;
         }
+
         let i = x.index;
+
         if count == 0 {
             self.path[i] = FREE;
             return self.search(d + 1, stop);
@@ -194,9 +216,11 @@ impl<const K: usize> Search<K> {
             self.score[r] += self.items[d].value[r];
             let done = self.search(d + 1, stop);
             self.score[r] -= self.items[d].value[r];
+
             if !done {
                 return false;
             }
+
             if self.best >= upper {
                 break;
             }
@@ -233,6 +257,7 @@ fn assign<const K: usize>(
         upper,
     };
     s.prepare(preferences);
+
     if !s.search(0, stop) {
         return None;
     }
@@ -246,6 +271,7 @@ fn assign<const K: usize>(
             }
         }
     }
+
     Some(s.best)
 }
 

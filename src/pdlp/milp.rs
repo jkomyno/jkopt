@@ -1867,6 +1867,7 @@ fn search(
                 if !recognition {
                     return None;
                 }
+
                 let (lower, point) = overflow::evaluate(problem, integer_columns, expired)?;
                 Some((point?, Some(lower)))
             })
@@ -1883,7 +1884,9 @@ fn search(
                 || (cost - bound <= settings.tolerance.min(1e-8) * cost.abs().max(1.)
                     && !expired()
                     && hint.is_none_or(|h| cost <= sign * h.objective));
+
             result.incumbent = Some(point);
+
             if closed {
                 return Ok(result.finish_presolve(Optimal, sign, bound, start.elapsed()));
             }

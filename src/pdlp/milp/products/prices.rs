@@ -14,6 +14,7 @@ impl Budget {
     fn prices(&self, cost: &[[f64; 2]], stop: &impl Fn() -> bool) -> Option<[f64; 2]> {
         let mut terms = [(0., [0.; 2]); MAX_SWITCHES];
         let terms = terms.get_mut(..cost.len())?;
+
         for (term, (z, &b)) in terms.iter_mut().zip(cost.iter().zip(&self.columns)) {
             *term = (z[1] - z[0], b);
         }
@@ -39,8 +40,10 @@ impl Budget {
             let mut value = -lagrange(self.upper, mu);
             let mut slope = self.upper.map(|b| -b);
             let mut base = 0.;
+
             for &(delta, b) in terms.iter() {
                 let v = delta + lagrange(b, mu);
+
                 if v < 0. {
                     value += v;
                     base += delta;
@@ -50,6 +53,7 @@ impl Budget {
             }
             planes[slot] = (base, slope);
             slot = (slot + 1) % planes.len();
+
             if value > best {
                 best = value;
                 prices = mu;
@@ -100,6 +104,7 @@ impl Budget {
         for (j, (&[off, on], &b)) in cost.iter().zip(&self.columns).enumerate() {
             let yes =
                 rounded_pairs([[on, 1.], [b[0], mu[0]], [b[1], mu[1]]].into_iter()).next_down();
+
             let chosen = yes < off;
             let sign = if chosen { -1. } else { 1. };
             let delta = if chosen { off - on } else { on - off };

@@ -95,14 +95,17 @@ impl Patterns {
         let mut ways = vec![0u32; (capacity + 1) * width];
         ways[0] = 1;
         let mut total = 0usize;
+
         for (i, &w) in bin.weight.iter().enumerate() {
             if stop() {
                 return None;
             }
+
             if w < width {
                 for j in (0..capacity.min(i + 1)).rev() {
                     let (old, new) = ways.split_at_mut((j + 1) * width);
                     let n = (width - w).min(total + 1);
+
                     for (dst, src) in new[w..w + n].iter_mut().zip(&old[j * width..][..n]) {
                         *dst += *src;
                     }
@@ -110,8 +113,11 @@ impl Patterns {
             }
             total += w;
         }
+
         let mut offsets = vec![0u32; width + 1];
+
         let mut counts = vec![0u32; width];
+
         for (n, row) in ways.chunks_exact(width).enumerate() {
             for (q, &amount) in row.iter().enumerate() {
                 if amount != 0 {
@@ -121,7 +127,9 @@ impl Patterns {
             }
         }
         drop(ways);
+
         let mut size = 0u32;
+
         // The cursor for q starts at the end of q - 1 and advances
         // to the end of q as the masks are written.
         for end in &mut offsets[1..] {
@@ -129,6 +137,7 @@ impl Patterns {
             *end = size;
             size += count;
         }
+
         if size as usize > *left {
             return None;
         }
@@ -138,26 +147,33 @@ impl Patterns {
         // last. The unvisited siblings on the stack are all smaller.
         let mut stack = [(0u32, 0usize, 0usize); JOBS];
         let mut depth = 1;
+
         while depth > 0 {
             depth -= 1;
             let (mask, weight, start) = stack[depth];
+
             if (*left).is_multiple_of(1024) && stop() {
                 return None;
             }
+
             *left -= 1;
             masks[offsets[weight + 1] as usize] = mask;
             offsets[weight + 1] += 1;
+
             if mask.count_ones() as usize == capacity {
                 continue;
             }
+
             for (k, &w) in bin.weight.iter().enumerate().skip(start) {
                 let next = weight + w;
+
                 if next < width {
                     stack[depth] = (mask | 1 << k, next, k + 1);
                     depth += 1;
                 }
             }
         }
+
         Some(Self {
             offsets,
             masks,
@@ -210,6 +226,7 @@ fn rows<'a, const PLAN: bool>(
         row.groups.clear();
         row.total = 0;
         row.suffix.fill(INF);
+
         let mut cheap = INF;
 
         for q in lo..=hi {
@@ -223,6 +240,7 @@ fn rows<'a, const PLAN: bool>(
             for count in bits(p.counts[q]) {
                 row.suffix[count] = row.suffix[count].min(price);
             }
+
             if PLAN {
                 row.groups.push((delta, p.at(q)));
                 row.total += p.at(q).len();
@@ -242,6 +260,7 @@ fn rows<'a, const PLAN: bool>(
     if PLAN {
         rows.sort_unstable_by_key(|g| g.total);
     }
+
     let mut next = [INF; JOBS + 1];
     next[0] = 0;
 
@@ -448,6 +467,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
                 if i.is_multiple_of(64) && stop() {
                     return lower;
                 }
+
                 if let Some(bound) = rows::<false>(self.model, &patterns, target, limit, &mut plan)
                 {
                     queue.push((bound, target));
@@ -466,6 +486,7 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
                 if stop() {
                     return lower;
                 }
+
                 // A tighter incumbent can remove an entire total.
                 let Some(tighter) =
                     rows::<true>(self.model, &patterns, target, self.gap, &mut plan)
@@ -473,10 +494,12 @@ impl<F: FnMut(&[u32])> Search<'_, F> {
                     continue;
                 };
                 debug_assert!(tighter >= bound);
+
                 if !self.visit(&plan, (1 << self.model.jobs) - 1, 0, 0, stop) {
                     return lower;
                 }
             }
+
             if self.gap < limit {
                 return self.gap;
             }

@@ -40,20 +40,25 @@ impl Packing<'_> {
         let mut regret = -1;
         let mut options = [INF; JOBS];
         let mut rest = jobs;
+
         while rest != 0 {
             let j = rest.trailing_zeros() as usize;
             rest &= rest - 1;
             let mut prices = [INF; JOBS];
             let mut min = INF;
             let mut next = INF;
+
             for (b, price) in prices[..m].iter_mut().enumerate() {
                 if only_empty && self.plan[b] != 0 {
                     continue;
                 }
+
                 *price = self.delta(b, j);
+
                 if self.redundant(b) {
                     continue;
                 }
+
                 if *price < min {
                     next = min;
                     min = *price;
@@ -61,14 +66,18 @@ impl Packing<'_> {
                     next = next.min(*price);
                 }
             }
+
             floor += min;
+
             if floor >= self.cutoff {
                 return None;
             }
+
             for (b, p) in prices[..m].iter_mut().enumerate() {
                 *p -= min;
                 reserve[b] = reserve[b].min(*p);
             }
+
             // Prefer a job whose second choice is expensive.
             if next - min > regret {
                 regret = next - min;
@@ -76,6 +85,7 @@ impl Packing<'_> {
                 options = prices;
             }
         }
+
         // Every still-empty bin needs a different job. Charging its
         // least premium independently is a lower bound even when two
         // bins would prefer the same job.
@@ -83,7 +93,9 @@ impl Packing<'_> {
             if self.plan[b] != 0 {
                 *x = 0;
             }
+
             floor += *x;
+
             if floor >= self.cutoff {
                 return None;
             }
@@ -104,10 +116,12 @@ impl Packing<'_> {
     fn needs_slack(&self) -> bool {
         for (b, bin) in self.bins.iter().enumerate() {
             let jobs = self.plan[b];
+
             for (resource, &space) in bin.resources.iter().zip(&self.spare[b]) {
                 if space > i64::from(jobs.count_ones()) {
                     continue;
                 }
+
                 let terms = resource
                     .weight
                     .iter()
@@ -115,6 +129,7 @@ impl Packing<'_> {
                     .filter(|(j, _)| jobs & (1 << j) != 0)
                     .map(|(_, &v)| [v, 1.])
                     .chain([[-resource.capacity, 1.]]);
+
                 if crate::pdlp::rounding::rounded_pairs(terms) > 0. {
                     return true;
                 }
@@ -139,18 +154,23 @@ impl Packing<'_> {
         let Some((selected, floor, mut options)) = self.choose(jobs, empty, cost) else {
             return true;
         };
+
         let m = self.bins.len();
+
         while let Some((b, &extra)) = options[..m].iter().enumerate().min_by_key(|(_, p)| **p) {
             if floor + extra >= self.cutoff {
                 break;
             }
+
             options[b] = INF;
             let charge = self.delta(b, selected);
             let spare = self.spare[b];
             let was_empty = self.plan[b] == 0;
+
             for (r, sp) in self.bins[b].resources.iter().zip(&mut self.spare[b]) {
                 *sp -= (r.weight[selected] * SCALE) as i64;
             }
+
             let bit = 1 << selected;
             self.plan[b] |= bit;
             let done = self.search(
@@ -161,6 +181,7 @@ impl Packing<'_> {
             );
             self.plan[b] ^= bit;
             self.spare[b] = spare;
+
             if !done {
                 return false;
             }
@@ -183,6 +204,7 @@ pub(super) fn solve(
         cutoff: INF,
         left: limit,
     };
+
     for (b, (bin, spare)) in bins.iter().zip(&mut packing.spare).enumerate() {
         let rows = &bin.resources;
         packing.previous[b] = (0..b)
@@ -196,6 +218,7 @@ pub(super) fn solve(
                         .all(|(r, t)| r.weight == t.weight && r.capacity == t.capacity)
             })
             .unwrap_or(b);
+
         for (r, s) in bin.resources.iter().zip(spare) {
             *s = (r.capacity * SCALE).ceil() as i64;
         }

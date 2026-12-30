@@ -21,14 +21,17 @@ impl Model {
     // job to the first job. A longer first job cannot be optimal.
     fn first_limit(&self, free: &[usize], time: i64) -> i64 {
         let mut limit = i64::MAX;
+
         for &i in free {
             let job = &self.jobs[i];
             let p = job.duration;
+
             if job.release > time || p >= limit {
                 continue;
             }
             let mut once = 2 * p;
             let mut twice = p + ((job.due - time).max(0) + 1) / 2;
+
             for &k in free {
                 if k != i {
                     let q = self.jobs[k].duration;
@@ -48,17 +51,20 @@ impl Model {
             .map(|&j| self.jobs[j].place(time).0)
             .min()
             .unwrap();
+
         let latest = free.iter().map(|&j| self.jobs[j].release).max().unwrap();
         let limit = if time < latest {
             self.first_limit(free, time)
         } else {
             i64::MAX
         };
+
         let max_length = free.iter().map(|&j| self.jobs[j].duration).max().unwrap();
         let mut choices = 0;
 
         for &j in free {
             let job = &self.jobs[j];
+
             // Another job fits entirely inside the idle interval.
             // Moving it forward strictly improves its own start.
             if job.release >= earliest || job.duration > limit {
@@ -68,6 +74,7 @@ impl Model {
             if let Some(&i) = prefix.last() {
                 let prev = &self.jobs[i];
                 let t = time - prev.duration;
+
                 // Both jobs could start at t. Reversing them leaves
                 // the same finish. Require strict savings here, since
                 // the exchange below already resolves equal costs.
@@ -81,6 +88,7 @@ impl Model {
             let dominated = free.iter().any(|&i| {
                 let other = &self.jobs[i];
                 let delta = job.duration - other.duration;
+
                 if delta < 0 || other.release > start {
                     return false;
                 }
@@ -93,6 +101,7 @@ impl Model {
                     return false;
                 }
                 let early = (other.due - start).max(0);
+
                 if delta == 0 {
                     return (early, i) < (slack, j);
                 }
@@ -112,10 +121,12 @@ impl Model {
                 let count = ((early - slack - 1) / delta - 2).min(free.len() as i64 - 2);
                 other.duration + count * (max_length - delta).max(0) <= slack + delta
             });
+
             if !dominated {
                 choices |= 1 << j;
             }
         }
+
         choices
     }
 }

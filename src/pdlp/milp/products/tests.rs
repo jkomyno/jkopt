@@ -74,19 +74,24 @@ fn scaled(units: [f64; 2], facets: [f64; 3], change: f64) -> Problem {
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
     let mut data = Vec::new();
+
     for r in 0..p.num_rows() {
         let scale = match r {
             0..=11 => facets[r % 3],
             12..=13 => units[r - 12],
             _ => 1.,
         };
+
         let (cols, values) = p.constraints().row(r);
+
         for (&j, &a) in cols.iter().zip(values) {
             let v = if r == 12 && j == 9 { change } else { scale * a };
             data.push((r, j as usize, v));
         }
+
         lo[r] *= scale;
         hi[r] *= scale;
+
         if scale < 0. {
             std::mem::swap(&mut lo[r], &mut hi[r]);
         }
@@ -104,6 +109,7 @@ fn loss_floors_follow_the_signed_slack_units() {
         assert!((3.0..=3.000001).contains(&pt.objective));
         assert!(bound.unwrap() <= 3.);
     }
+
     let p = scaled([3., 1.], [1.; 3], 15_f64.next_up());
     assert!(model::read(&p, &[9, 10], || false).is_none());
 }
@@ -196,6 +202,7 @@ fn the_highest_priced_switch_bit_survives_the_work_buffers() {
         columns: vec![[1., 0.]; n],
         upper: [1., 0.],
     };
+
     let mut cost = vec![[0., 3.]; n];
     cost[0][1] = -2.;
     cost[n - 1][1] = -7.;

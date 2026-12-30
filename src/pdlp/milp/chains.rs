@@ -86,6 +86,7 @@ impl Merge {
                 && *a * sign > 0.
             {
                 let j = *j as usize;
+
                 if index[j].is_some() {
                     return None;
                 }
@@ -103,6 +104,7 @@ impl Merge {
                 let j = j as usize;
 
                 let a = sign * a;
+
                 if let Some(k) = index[j] {
                     switch = Some((k, a));
                 } else if a == 0. || unit.replace(a.abs()).is_some_and(|u| u != a.abs()) {
@@ -122,6 +124,7 @@ impl Merge {
                 let mut record = |from: usize, to: usize, a: f64, rhs: f64| {
                     let bit = usize::from(a < 0.);
                     let delay = sum(rhs, -a.min(0.));
+
                     if delay.0 <= 0.
                         || !delay.0.is_finite()
                         || !delay.1.is_finite()
@@ -143,6 +146,7 @@ impl Merge {
                 // Opposite rows with a common switch coefficient can
                 // become the two ends of a range during normalization.
                 let upper = p.row_bounds().upper()[i];
+
                 if sign > 0. && upper.is_finite() {
                     record(to, from, -a, super::units::quotient(-upper, unit)?)?;
                 }
@@ -237,8 +241,10 @@ impl Merge {
         for s in 0..2 {
             for j in 0..self.chains[s].len() {
                 let mut prev = 0.;
+
                 for k in 0..self.chains[1 - s].len() {
                     let delay = self.crossing(s, j, k)?.delay[s];
+
                     if delay < prev {
                         return Some(false);
                     }
@@ -294,6 +300,7 @@ fn merge<const SLOTS: usize>(
     let [a, b] = &model.chains;
     let sign = p.sense().sign();
     let base = [0, a.len()];
+
     let mut layer = vec![Vec::new(); a.len() + 1];
     let mut incoming = Vec::<Label<SLOTS>>::new();
     let mut ahead = Vec::<Label<SLOTS>>::new();
@@ -309,10 +316,12 @@ fn merge<const SLOTS: usize>(
     for depth in 0..a.len() + b.len() {
         let first = depth.saturating_sub(b.len());
         let end = depth.min(a.len());
+
         for (i, bucket) in layer.iter_mut().enumerate().take(end + 1).skip(first) {
             // A prefix with i left jobs can only reach i and i+1.
             // Keep the latter until the next bucket is consumed.
             std::mem::swap(bucket, &mut incoming);
+
             for label in incoming.drain(..) {
                 if stop() {
                     return None;
@@ -325,11 +334,14 @@ fn merge<const SLOTS: usize>(
                     let Some(&j) = model.chains[s].get(k) else {
                         continue;
                     };
+
                     let mut value = label;
                     let mut t = model.release[j];
+
                     if k > 0 {
                         t = t.max(sum(label.last[s], model.lag[j]).0);
                     }
+
                     if SLOTS == 0 {
                         if other > 0 {
                             let lag = model.crossing(s, k, other - 1)?.delay[s];
@@ -339,6 +351,7 @@ fn merge<const SLOTS: usize>(
                         let at = base[s] + k;
                         t = t.max(label.ready[at]);
                         value.ready[at] = f64::NEG_INFINITY;
+
                         for to in other..model.chains[1 - s].len() {
                             let lag = model.crossing(s, k, to)?.delay[1 - s];
                             let release = &mut value.ready[base[1 - s] + to];
@@ -359,6 +372,7 @@ fn merge<const SLOTS: usize>(
 
                     if !bucket.iter().any(|old| old.dominates(&value)) {
                         bucket.retain(|old| !value.dominates(old));
+
                         if bucket.capacity() == 0 {
                             bucket.reserve_exact(1);
                         }
@@ -407,6 +421,7 @@ fn reconstruct(
             } else {
                 (other, count[1])
             };
+
             let pair = model.pairs[left * b.len() + right]?;
             let previous = model.chains[1 - s][other];
             x[pair.column as usize] = f64::from(pair.left_second == (s == 0));
@@ -511,6 +526,7 @@ mod tests {
 
         optimum
     }
+
     #[test]
     fn merge_matches_every_binary_orientation_for_varied_releases() {
         for seed in 0..256 {
@@ -578,10 +594,12 @@ mod tests {
     fn sign_of_each_release_and_precedence_is_independent() {
         let p = instance(47, false, false);
         let (point, lower) = trial(&p, &IDS, || false).unwrap();
+
         for mask in 0..1024 {
             let mut rows = Vec::new();
             let mut lo = Vec::new();
             let mut hi = Vec::new();
+
             for r in 0..p.num_rows() {
                 let (js, vs) = p.constraints().row(r);
                 let rhs = p.row_bounds().lower()[r];
@@ -630,6 +648,7 @@ mod tests {
             let mut lower = Vec::new();
             let mut upper = Vec::new();
             let side = p.row_bounds().lower();
+
             for r in 0..6 {
                 let from = if r < 2 {
                     r
@@ -641,17 +660,20 @@ mod tests {
                 } else {
                     -side[if from % 2 == 0 { from + 1 } else { from - 1 }]
                 };
+
                 let (js, vs) = p.constraints().row(from);
                 lower.push(3. * side[from]);
                 upper.push(3. * hi);
                 rows.extend(js.iter().zip(vs).map(|(&j, &a)| (r, j as usize, 3. * a)));
             }
+
             let packed = p
                 .with_linear_rows(
                     Csr::from_triplets(6, 8, rows).unwrap(),
                     Bounds::new(lower, upper).unwrap(),
                 )
                 .unwrap();
+
             let (expected, lower) = trial(&p, &IDS, || false).unwrap();
             let (pt, bound) = trial(&packed, &IDS, || false).unwrap();
             assert_eq!(bound, lower);
@@ -667,10 +689,13 @@ mod tests {
             rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
             ((rng >> 24) % 63 + 1) as f64 / 4.
         };
+
         let mut modes = [0; 2];
+
         for seed in 0..256 {
             let p = instance(seed, false, false);
             let mut rhs = p.row_bounds().lower().to_vec();
+
             for pair in rhs[2..].as_chunks_mut::<2>().0 {
                 pair[0] = lag() - 100.;
                 pair[1] = lag();
@@ -684,6 +709,7 @@ mod tests {
                     }
                 }
             }
+
             let p = p
                 .with_linear_rows(
                     p.constraints().clone(),
@@ -701,6 +727,7 @@ mod tests {
             assert_eq!(point.violation, 0.);
             let (_, full) = merge::<64>(&p, &m, &|| false).unwrap();
             assert!(full <= optimum && optimum - full < 1e-10);
+
             if local {
                 let (_, lean) = merge::<0>(&p, &m, &|| false).unwrap();
                 assert!(lean <= optimum && optimum - lean < 1e-10);
