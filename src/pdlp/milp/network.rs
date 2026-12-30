@@ -245,21 +245,27 @@ impl Network {
             Arc(usize),
         }
 
-        let mut sources = self.balance.iter().enumerate().filter(|&(_, v)| *v < 0);
-        let (root, _) = sources.next()?;
-        let sinks: Vec<_> = self
-            .balance
-            .iter()
-            .enumerate()
-            .filter_map(|(i, &b)| (b > 0).then_some(i))
-            .collect();
-
-        if sources.next().is_some() || sinks.len() > 8 || stop() {
+        // Reversing all lanes and balances preserves every fixed
+        // charge and lane limit. Either sign can be the single root.
+        let mut positive = self.balance.iter().enumerate().filter(|&(_, &v)| v > 0);
+        let mut negative = self.balance.iter().enumerate().filter(|&(_, &v)| v < 0);
+        let from = negative.next()?.0;
+        let to = positive.next()?.0;
+        let reverse = negative.next().is_some();
+        if (reverse && positive.next().is_some()) || stop() {
             return None;
         }
-
+        let root = if reverse { to } else { from };
+        let mut sinks = [0; 8];
+        let mut count = 0;
+        for (i, &value) in self.balance.iter().enumerate() {
+            if value != 0 && (value < 0) == reverse {
+                *sinks.get_mut(count)? = i;
+                count += 1;
+            }
+        }
         let n = self.balance.len();
-        let subsets = 1usize << sinks.len();
+        let subsets = 1usize << count;
 
         if n * subsets > 131_072 {
             return None;
@@ -278,7 +284,7 @@ impl Network {
 
             let base = mask * n;
             let t = sinks[mask.trailing_zeros() as usize];
-            demand[mask] = demand[mask & (mask - 1)] + self.balance[t];
+            demand[mask] = demand[mask & (mask - 1)] + self.balance[t].abs();
 
             if mask.is_power_of_two() {
                 cost[base + t] = 0;
@@ -307,14 +313,20 @@ impl Network {
                 if d != cost[base + v] {
                     continue;
                 }
-                for &k in self.incoming(v) {
+                let lanes = if reverse {
+                    self.outgoing(v)
+                } else {
+                    self.incoming(v)
+                };
+                for &k in lanes {
                     let a = &self.arcs[k];
-                    let u = base + a.from;
+                    let prev = if reverse { a.to } else { a.from };
+                    let u = base + prev;
 
                     if d + a.cost < cost[u] {
                         cost[u] = d + a.cost;
                         step[u] = Step::Arc(k);
-                        heap.push(Reverse((cost[u], a.from)));
+                        heap.push(Reverse((cost[u], prev)));
                     }
                 }
             }
@@ -337,7 +349,7 @@ impl Network {
                     let a = &self.arcs[k];
                     x[a.flow] += demand[mask] as f64;
                     x[a.switch] = 1.;
-                    stack.push((mask, a.to));
+                    stack.push((mask, if reverse { a.from } else { a.to }));
                 }
             }
         }
@@ -547,9 +559,6 @@ pub(super) fn trial(
         let relaxed = graph.forest(remaining, &stop)?;
         return check(relaxed).or_else(|| graph.capacitated(&stop).and_then(check));
     }
-    if let Some(solution) = graph.tree(&stop).and_then(check) {
-        return Some(solution);
-    }
 
     let mut series = 0;
 
@@ -562,6 +571,10 @@ pub(super) fn trial(
         {
             return Some(answer);
         }
+    }
+
+    if let Some(solution) = graph.tree(&stop).and_then(check) {
+        return Some(solution);
     }
 
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
@@ -753,6 +766,25 @@ mod tests {
                 let point = candidate(&p, plan.unwrap(), &ids, 0.).unwrap();
                 assert_eq!(point.objective, total as f64 - 7.);
             }
+        }
+    }
+
+    #[test]
+    fn one_delivery_or_one_supply_has_the_same_tree_price() {
+        // Crossing lanes prevent two-terminal contraction. The optimal
+        // routes visit both customers and pay the shared stem once.
+        let edges = [(0, 1, 1), (0, 2, 5), (1, 2, 1), (1, 3, 7), (2, 3, 2)];
+        for reverse in [false, true] {
+            let arcs = edges.map(|(u, v, c)| if reverse { (v, u, c) } else { (u, v, c) });
+            let b = [-2, 0, 1, 1].map(|x| if reverse { -x } else { x });
+            let (p, ids) = instance(&arcs, &b, 2.);
+            let graph = Network::read(&p, &ids).unwrap();
+            assert!(graph.series(&|| false).is_none());
+            let (x, price) = graph.tree(&|| false).unwrap();
+            assert_eq!(price, 4);
+            let plan = candidate(&p, x, &ids, 0.).unwrap();
+            assert_eq!(plan.objective, -3.);
+            assert!(graph.tree(&|| true).is_none());
         }
     }
 
