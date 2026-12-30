@@ -302,13 +302,18 @@ fn lower(
     (best, best_price)
 }
 
-fn pairs(cost: &Costs, n: usize, temperature: f64, stop: &impl Fn() -> bool) -> Option<Vec<usize>> {
+fn pairs(
+    cost: &Costs,
+    n: usize,
+    temperature: f64,
+    steps: usize,
+    stop: &impl Fn() -> bool,
+) -> Vec<usize> {
     let mut slots: Vec<_> = (0..cost.owner.len() * 2)
         .map(|i| (i / 2 + i % 2 * cost.owner.len()).min(n))
         .collect();
 
-    let mut best = i64::MAX;
-    let mut result = None;
+    let mut result = slots.clone();
     let mut next = super::random_index(123);
 
     let charge =
@@ -321,8 +326,9 @@ fn pairs(cost: &Costs, n: usize, temperature: f64, stop: &impl Fn() -> bool) -> 
         .map(|(i, s)| charge(2 * i, s[0], s[1]))
         .sum::<i64>();
 
+    let mut best = value;
     // Reheat periodically to escape local minima of single swaps.
-    for step in 0..(n * 24_000).min(800_000) {
+    for step in 0..steps {
         if step % 256 == 0 && stop() {
             break;
         }
@@ -344,7 +350,7 @@ fn pairs(cost: &Costs, n: usize, temperature: f64, stop: &impl Fn() -> bool) -> 
 
             if value < best {
                 best = value;
-                result = Some(slots.clone());
+                result.clone_from(&slots);
             }
         }
     }
@@ -432,7 +438,10 @@ pub(super) fn evaluate(
         candidate(p, x, ids, 1e-10)
     };
 
-    let mut point = pairs(&cost, n, temperature, &stop).and_then(candidate_for);
+    // Obtain a quick assignment before pricing. Only run the full
+    // exchange search if the dual-guided cover misses the target.
+    let steps = (n * 24_000).min(800_000);
+    let mut point = candidate_for(pairs(&cost, n, temperature, 4096, &stop));
     let (raw, price) = lower(&cost, &ceiling, point.as_ref().map(|p| p.objective), &stop);
     let rounded = (raw + unit - 1) / unit * unit;
     let bound = rounded_bound(&bins, rounded as f64 / SCALE);
@@ -445,6 +454,15 @@ pub(super) fn evaluate(
             .is_none_or(|old| matched.objective < old.objective)
     {
         point = Some(matched);
+    }
+    if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
+        && !stop()
+        && let Some(swapped) = candidate_for(pairs(&cost, n, temperature, steps, &stop))
+        && point
+            .as_ref()
+            .is_none_or(|p| swapped.objective < p.objective)
+    {
+        point = Some(swapped);
     }
     Some((bound, point))
 }

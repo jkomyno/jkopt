@@ -33,6 +33,7 @@ impl Search<'_> {
         let n = self.price.len();
         let size = self.cost.profiles.len();
         if self.work < count * size || stop() {
+            self.work = 0;
             return false;
         }
         self.work -= count * size;
