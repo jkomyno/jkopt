@@ -1863,6 +1863,13 @@ fn search(
                     (point, Some(bound))
                 })
             })
+            .or_else(|| {
+                if !recognition {
+                    return None;
+                }
+                let (lower, point) = overflow::evaluate(problem, integer_columns, expired)?;
+                Some((point?, Some(lower)))
+            })
     {
         bound = lower.unwrap_or(f64::NEG_INFINITY);
 

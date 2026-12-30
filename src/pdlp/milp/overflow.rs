@@ -2,7 +2,7 @@
 //! The proof permits any number of jobs per bin. A separate pair search
 //! supplies a feasible assignment when two slots per bin suffice.
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, units::quotient};
 
 const SCALE: f64 = (1 << 20) as f64;
 
@@ -40,8 +40,10 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
         let lo = bounds.lower()[i];
         let hi = bounds.upper()[i];
 
-        if lo == 1. && a.iter().all(|&v| v == 1.) {
-            if hi == 1. {
+        let unit = *a.first()?;
+        if ((unit > 0. && lo == unit) || (unit < 0. && hi == unit)) && a.iter().all(|&v| v == unit)
+        {
+            if lo == hi {
                 for &j in cols {
                     if job[j as usize].replace(jobs).is_some() {
                         return None;
@@ -53,7 +55,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
                 rows.push(cols);
             }
         } else {
-            resources.push((cols, a, hi));
+            resources.push((cols, a, lo, hi));
         }
     }
 
@@ -94,7 +96,13 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
 
     let mut charged = vec![false; n];
 
-    for (cols, a, capacity) in resources {
+    for (cols, a, lo, hi) in resources {
+        // A unit increase in the private overload variable must buy
+        // one unit of capacity. Its coefficient fixes the sign and
+        // scaling of the whole row.
+        let k = cols.iter().position(|&j| job[j as usize].is_none())?;
+        let scale = -a[k];
+        let capacity = quotient(if scale > 0. { hi } else { lo }, scale)?;
         if !(0. ..=1e5).contains(&capacity) {
             return None;
         }
@@ -106,6 +114,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
 
         for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
+            let v = quotient(v, scale)?;
 
             if let Some(k) = job[j] {
                 let b = owner[j]?;
@@ -467,6 +476,33 @@ mod tests {
         let (bound, point) = evaluate(&model(7), &ids, || false).unwrap();
         assert_eq!(bound, 1.);
         assert!((point.unwrap().objective - 1.).abs() < 1e-12);
+        let p = model(7);
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+        let mut triplets = Vec::new();
+        for row in 0..p.num_rows() {
+            let unit = if row % 2 == 0 { -3. } else { 0.25 };
+            let (cols, a) = p.constraints().row(row);
+            triplets.extend(
+                cols.iter()
+                    .zip(a)
+                    .map(|(&j, &v)| (row, j as usize, unit * v)),
+            );
+            lo[row] *= unit;
+            hi[row] *= unit;
+            if unit < 0. {
+                std::mem::swap(&mut lo[row], &mut hi[row]);
+            }
+        }
+        let scaled = p
+            .with_linear_rows(
+                Csr::from_triplets(7, 8, triplets).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+            )
+            .unwrap();
+        let (bound, point) = evaluate(&scaled, &ids, || false).unwrap();
+        assert_eq!(bound, 1.);
+        assert_eq!(point.unwrap().objective, 1.);
         assert!(evaluate(&model(6), &ids, || false).is_none());
         assert!(evaluate(&model(7), &ids[1..], || false).is_none());
         assert!(evaluate(&model(7), &ids, || true).is_none());
