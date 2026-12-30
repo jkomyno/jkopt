@@ -186,13 +186,53 @@ struct Label {
 }
 
 const PAGE: usize = 32;
+const INLINE: usize = 4;
+const CHUNK: usize = 16;
+
+// Store only the page number for each block of potential keys.
+// The first four pages are inline. Further visits share a 4 KiB
+// allocation across sixteen pages, in order of first use.
+#[derive(Default)]
+struct Prices {
+    first: [Option<[i64; PAGE]>; INLINE],
+    pages: Vec<u16>,
+    assigned: usize,
+    chunks: Vec<Box<[[i64; PAGE]; CHUNK]>>,
+}
+
+impl Prices {
+    fn extend(&mut self, end: usize) {
+        self.pages
+            .resize(end.div_ceil(PAGE).saturating_sub(INLINE), 0);
+    }
+
+    fn entry(&mut self, index: usize) -> &mut i64 {
+        let page = index / PAGE;
+        if page < INLINE {
+            return &mut self.first[page].get_or_insert([i64::MIN; PAGE])[index % PAGE];
+        }
+        let number = &mut self.pages[page - INLINE];
+        if *number == 0 {
+            if self.assigned.is_multiple_of(CHUNK) {
+                self.chunks.push(Box::new([[i64::MIN; PAGE]; CHUNK]));
+            }
+            // Cash limits the mixed-radix directory to 2^20
+            // entries, so even a full directory uses at most
+            // 2^15 pages, including the inline pages.
+            self.assigned += 1;
+            *number = self.assigned as u16;
+        }
+        let k = usize::from(*number) - 1;
+        &mut self.chunks[k / CHUNK][k % CHUNK][index % PAGE]
+    }
+}
 
 // One row per retained inventory of the capped class. Within a row
 // the independent counts of the other class form a mixed-radix
 // index. Selling one unit subtracts the stride for its age.
 #[derive(Default)]
 struct Cash {
-    pages: Vec<Option<Box<[i64; PAGE]>>>,
+    prices: Prices,
     stride: [usize; LIFE],
     width: usize,
     rows: HashMap<[u8; LIFE], usize>,
@@ -244,7 +284,7 @@ impl Cash {
                 return None;
             }
 
-            self.pages.resize_with(end.div_ceil(PAGE), || None);
+            self.prices.extend(end);
             self.rows.insert(stock[1], offset);
 
             offset
@@ -263,8 +303,7 @@ impl Cash {
 
     fn entry(&mut self, stock: &Stock, key: Option<usize>) -> Option<&mut i64> {
         if let Some(index) = key {
-            let page = self.pages[index / PAGE].get_or_insert_with(|| Box::new([i64::MIN; PAGE]));
-            Some(&mut page[index % PAGE])
+            Some(self.prices.entry(index))
         } else {
             if self.sparse.len() >= 131_072 {
                 return None;

@@ -566,3 +566,20 @@ fn inventory_signs_follow_the_same_flows_in_either_coordinate_system() {
         assert!(flags.eq(reversed.into_iter().map(Some)));
     }
 }
+
+#[test]
+fn visiting_out_of_order_preserves_cash_across_chunks() {
+    let mut prices = super::Prices::default();
+    let n = 1 << 20;
+    prices.extend(n);
+    let slot = |i: usize| (i * 193 + 7) % n;
+    for i in 0..n {
+        let key = slot(i);
+        let entry = prices.entry(key);
+        assert_eq!(*entry, i64::MIN);
+        *entry = i as i64;
+    }
+    for i in (0..n).rev() {
+        assert_eq!(*prices.entry(slot(i)), i as i64);
+    }
+}
