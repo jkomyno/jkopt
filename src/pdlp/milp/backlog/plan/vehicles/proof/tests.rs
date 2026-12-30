@@ -367,3 +367,66 @@ fn proportional_rows_can_use_independent_space_units() {
         assert!(Trucks::read(&f).is_none());
     }
 }
+
+#[test]
+fn the_pricing_reserve_grows_with_dates_instead_of_assignments() {
+    for days in 2..=PERIODS {
+        let mut b = budget();
+        b.nodes = (2 * ROUNDS * (days + 1)) as u64;
+        assert!(ready(days, &b));
+        b.nodes -= 1;
+        assert!(!ready(days, &b));
+    }
+}
+
+#[test]
+fn shared_tariffs_recover_every_restricted_profit() {
+    for seed in 0..96 {
+        let mut data = single_date(seed);
+        data.days = 1 + seed as usize % 6;
+        let mut p = Prices::default();
+
+        for (i, side) in data.classes.iter_mut().enumerate() {
+            for j in 0..3 {
+                let mut c = Customer {
+                    count: 1 + (seed as usize + j) % PRODUCTS,
+                    ..Default::default()
+                };
+                for t in 0..data.days {
+                    let k = seed + (j * 73 + i * 275 + t * 11) as i64;
+                    c.fee[0][t] = 3 + k % 16;
+                    c.fee[1][t] = 1 + 3 * k % 13;
+                    p.truck[t] = 73 * k % 900;
+                    for (id, item) in c.items.iter_mut().enumerate().take(c.count) {
+                        let amount = k + (id * 17) as i64;
+                        item.stock = i;
+                        item.weight = 2 + i as i64;
+                        item.demand[t] = amount % 4;
+                        item.saved[t] = (12 + k % 18) * (data.days - t) as i64;
+                        side.base += item.demand[t] * item.saved[t];
+                        p.stock[i] = 13 * amount % 875;
+                    }
+                }
+                side.customers.push(c);
+            }
+        }
+
+        for side in &data.classes {
+            let mut values = vec![0; 1 << data.days];
+            side.reprice(&data, p, &mut values, &mut budget()).unwrap();
+            for (mask, &v) in values.iter().enumerate() {
+                let allow = mask as u16;
+                let mut exact = side.base * UNIT - p.rebate(side, &data, allow);
+                for c in &side.customers {
+                    let mut top = 0;
+                    c.profiles(data.days, allow, p, |_, cost| top = top.max(cost));
+                    exact -= top;
+                }
+                assert_eq!(v, exact, "seed {seed}, mask {mask}");
+            }
+            let mut b = budget();
+            b.iterations = 0;
+            assert!(side.reprice(&data, p, &mut values, &mut b).is_none());
+        }
+    }
+}

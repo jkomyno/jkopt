@@ -76,18 +76,109 @@ struct Trucks {
 
 type Offer = (i64, u16, Prices, Prices);
 
-impl Trucks {
-    fn offers(&self, budget: &mut Budget<'_>) -> Option<Vec<Offer>> {
-        let full = (1 << self.days) - 1;
-        let mut work = master::Work::default();
-        let mut all = Vec::with_capacity(1 << self.days);
+const MASKS: usize = 1 << PERIODS;
 
-        for mask in 0..=full {
-            let a = self.classes[0].price(self, mask, &mut work, budget)?;
-            let b = self.classes[1].price(self, mask ^ full, &mut work, budget)?;
-            all.push((a.bound + b.bound, mask, a, b));
+impl Class {
+    // At fixed prices every profile that uses the designated vehicle
+    // on dates D is available to every assignment containing D. Keep
+    // the best profit by D, then take subset maxima. Each customer
+    // chooses independently and only assigned capacity earns a rebate.
+    fn reprice(
+        &self,
+        data: &Trucks,
+        p: Prices,
+        values: &mut [i64],
+        budget: &mut Budget<'_>,
+    ) -> Option<()> {
+        if !budget.step() {
+            return None;
+        }
+        let full = (1 << data.days) - 1;
+        for (mask, v) in values.iter_mut().enumerate() {
+            *v = self.base * UNIT - p.rebate(self, data, mask as u16);
         }
 
+        for c in &self.customers {
+            if (budget.stop)() {
+                return None;
+            }
+
+            let mut gain = [0; MASKS];
+            c.profiles(data.days, full, p, |plan, value| {
+                let v = &mut gain[plan.cheap as usize];
+                *v = (*v).max(value);
+            });
+            for t in 0..data.days {
+                let bit = 1 << t;
+                for pair in gain[..values.len()].chunks_exact_mut(2 * bit) {
+                    let (without, with) = pair.split_at_mut(bit);
+                    for (&a, b) in without.iter().zip(with) {
+                        *b = (*b).max(a);
+                    }
+                }
+            }
+            for (bound, saving) in values.iter_mut().zip(gain.iter()) {
+                *bound -= saving;
+            }
+        }
+        Some(())
+    }
+}
+
+impl Trucks {
+    // First price each class with access to every vehicle. Next
+    // tighten the cheapest joint assignment. The new tariffs also
+    // improve other masks. Stop once a previous focus returns to
+    // the front, or after at most one refinement per date.
+    fn offers(&self, budget: &mut Budget<'_>) -> Option<Vec<Offer>> {
+        let n = 1 << self.days;
+        let full = (n - 1) as u16;
+        let mut work = master::Work::default();
+        let mut all: Vec<_> = (0..=full)
+            .map(|mask| (0, mask, Prices::default(), Prices::default()))
+            .collect();
+        let mut seen = [false; MASKS];
+        let mut initial = [[0; PERIODS]; 2];
+        let mut focus = [full; 2];
+        let mut values = [0; MASKS];
+
+        for pass in 0..=self.days {
+            for (j, side) in self.classes.iter().enumerate() {
+                let allow = focus[j];
+                let mut p = side.price(self, allow, &mut work, budget)?;
+                if pass == 0 {
+                    initial[j] = p.truck;
+                } else {
+                    // Fill the omitted dates from the first prices.
+                    // They have no effect on the focus assignment.
+                    for (t, v) in p.truck.iter_mut().enumerate().take(self.days) {
+                        if allow & (1 << t) == 0 {
+                            *v = initial[j][t];
+                        }
+                    }
+                }
+
+                side.reprice(self, p, &mut values[..n], budget)?;
+                for (sum, mask, a, b) in &mut all {
+                    let (old, index) = if j == 0 {
+                        (&mut *a, *mask)
+                    } else {
+                        (&mut *b, *mask ^ full)
+                    };
+                    let bound = values[index as usize];
+                    if pass == 0 || bound > old.bound {
+                        *old = Prices { bound, ..p };
+                    }
+                    *sum = a.bound + b.bound;
+                }
+            }
+
+            let mask = all.iter().min_by_key(|r| r.0)?.1;
+            if std::mem::replace(&mut seen[mask as usize], true) {
+                break;
+            }
+            focus = [mask, mask ^ full];
+        }
         all.sort_unstable_by_key(|r| r.0);
 
         Some(all)
@@ -95,11 +186,11 @@ impl Trucks {
 }
 
 pub(super) fn ready(days: usize, budget: &Budget<'_>) -> bool {
-    // Do not crowd out a short tree. Reserve room for every assignment
-    // and both classes even if all pricing passes add new columns.
+    // Reserve room for all master solves, even if every pricing pass
+    // adds a column. Each tariff also needs an exact repricing pass.
     days <= PERIODS
-        && budget.nodes >= ((2 * ROUNDS as u64) << days)
-        && budget.iterations >= (2 << days)
+        && budget.nodes >= (2 * ROUNDS * (days + 1)) as u64
+        && budget.iterations >= (4 * (days + 1)) as u64
 }
 
 fn lower(raw: i64, scale: i64) -> f64 {
