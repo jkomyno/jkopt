@@ -63,19 +63,27 @@ pub(super) fn lower(
     for (j, charge) in charges[..m].iter_mut().enumerate() {
         *charge = plan.cost(model, j);
     }
-    let cost = charges.iter().sum::<i64>() / SCALE;
+    let feasible = plan.feasible(model);
+    let cost = if feasible {
+        charges.iter().sum::<i64>() / SCALE
+    } else {
+        i64::MAX
+    };
     let cells = model.lots.iter().map(|lot| lot.stage.data[5] as usize + 1);
     // A clipped row is fine for a proposal, never for a proof.
     if best >= cost || cells.clone().any(|width| width > work.before.len()) || stop() {
         return best;
     }
-    let rounds = ((1 << 18) / cells.sum::<usize>()).min(32);
+    let rounds = ((1 << 18) / cells.sum::<usize>()).min(48);
     let mut other = Plan {
         load: [0; PERIODS],
         amounts: vec![0; model.lots.len()],
     };
     let mut strongest = [0; PERIODS];
     let mut peak = i64::MIN;
+    let mut balancing = !feasible;
+    let mut norms = [0.; PERIODS];
+    let mut step = super::rate(model) as f64 / 2.;
     for k in 0..rounds {
         if stop() {
             break;
@@ -101,6 +109,28 @@ pub(super) fn lower(
         if best >= cost {
             break;
         }
+        // When the schedule is missing or cannot be supported, the
+        // alternative products still give the slope for every toll.
+        // Normalize each period by the load fluctuations seen there.
+        if balancing {
+            let mut changed = false;
+            for (t, v) in tolls.iter_mut().enumerate() {
+                let slope = f64::from(other.load[t]) - f64::from(model.capacity[t]);
+                if slope == 0. || (*v == 0 && slope < 0.) {
+                    continue;
+                }
+                norms[t] += slope * slope;
+                let new =
+                    (*v + (step * slope / norms[t].sqrt()).round() as i64).clamp(0, 65535 * SCALE);
+                changed |= *v != new;
+                *v = new;
+            }
+            if !changed {
+                break;
+            }
+            step *= 0.93;
+            continue;
+        }
         if k == 0 {
             for (t, price) in tolls.iter_mut().enumerate() {
                 if plan.load[t] < model.capacity[t] {
@@ -113,8 +143,9 @@ pub(super) fn lower(
         for (j, &charge) in charges[..m].iter().enumerate() {
             plan.adjust(model, j, &other, charge - other.cost(model, j), tolls);
         }
-        if k > 0 && prior[..n] == *tolls {
-            break;
+        if k >= 11 || (k > 0 && prior[..n] == *tolls) {
+            balancing = true;
+            tolls.copy_from_slice(&strongest[..n]);
         }
     }
     if peak != i64::MIN {

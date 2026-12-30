@@ -295,8 +295,8 @@ pub(super) fn schedule(
     }
     if feasible {
         plan.write(model, x);
-        *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     }
+    *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     trace::improve((&mut work, &mut plan), model, tolls, order, lower, x, stop) || feasible
 }
 
