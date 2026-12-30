@@ -6,6 +6,7 @@
 use crate::Problem;
 
 mod conflict;
+
 use conflict::{Closing, choices};
 
 const N: usize = 128;
@@ -37,17 +38,21 @@ struct Step {
 fn distances(adj: &[u128], mut left: u128, start: usize, d: &mut [u8]) -> usize {
     let mut fringe = 1u128 << start;
     let mut depth = 0;
+
     loop {
         left &= !fringe;
         let mut next = 0;
+
         for i in bits(fringe) {
             next |= adj[i];
             d[i] = depth;
         }
         next &= left;
+
         if next == 0 {
             return bits(fringe).min_by_key(|&j| adj[j].count_ones()).unwrap();
         }
+
         depth += 1;
         fringe = next;
     }
@@ -59,18 +64,23 @@ fn distances(adj: &[u128], mut left: u128, start: usize, d: &mut [u8]) -> usize 
 fn sizes(adj: &[u128], left: u128, mut fringe: u128) -> [u8; N] {
     let mut size = [0; N];
     let all = fringe;
+
     while fringe != 0 {
         let mut wave = fringe.isolate_lowest_one();
         let mut seen = wave;
+
         loop {
             if all & !seen == 0 {
                 return size;
             }
+
             let mut next = 0;
+
             for j in bits(wave) {
                 next |= adj[j];
             }
             wave = next & left & !seen;
+
             if wave == 0 {
                 break;
             }
@@ -92,6 +102,7 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
     let mut slots = [0u16; N];
     let mut distance = [0u8; N];
     let mut width = 0;
+
     for step in steps {
         if fringe == 0 {
             let start = bits(left).min_by_key(|&j| adj[j].count_ones())?;
@@ -104,13 +115,17 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
             distances(adj, left, tip, &mut distance);
             fringe = 1u128 << tip;
         }
+
         let mut retire = [0u8; N];
+
         for i in bits(active) {
             let next = adj[i] & left;
+
             if next.is_power_of_two() {
                 retire[next.trailing_zeros() as usize] += 1;
             }
         }
+
         let size = sizes(adj, left, fringe);
         let j = bits(fringe).min_by_key(|&j| {
             let add = i32::from(adj[j] & left != 0);
@@ -125,6 +140,7 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
         left &= !(1u128 << j);
         fringe = (fringe | adj[j]) & left;
         let mut keep = 0u16;
+
         for i in bits(active) {
             if adj[i] & left == 0 {
                 active &= !(1u128 << i);
@@ -134,8 +150,10 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
         }
 
         let mut bit = 0;
+
         if adj[j] & left != 0 {
             let k = keep.trailing_ones() as usize;
+
             if k >= WIDTH {
                 return None;
             }
@@ -152,6 +170,7 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
             closing: 0,
         };
     }
+
     Some((cost, width))
 }
 
@@ -162,12 +181,14 @@ fn plan(adj: &[u128], steps: &mut [Step]) -> Option<usize> {
     let first = sweep(adj, steps, false);
     let mut other = [Step::default(); N];
     let other = &mut other[..steps.len()];
+
     if let Some(second) = sweep(adj, other, true)
         && first.is_none_or(|score| second < score)
     {
         steps.copy_from_slice(other);
         return Some(second.1);
     }
+
     Some(first?.1)
 }
 
@@ -202,12 +223,14 @@ fn required(
     let mut suffix = prefix;
     let mut used = 0u128;
     let b = p.row_bounds();
+
     for row in local {
         let i = usize::from(row.id);
         let (cols, v) = p.constraints().row(i);
         // Translate endpoints only after rounding them inward.
         // Each activity and the complemented offset are integral.
         let mut offset = 0.;
+
         if reversed != 0 {
             for (&j, &a) in cols.iter().zip(v) {
                 if reversed & (1u128 << j) != 0 {
@@ -218,9 +241,11 @@ fn required(
         let lo = b.lower()[i].ceil() - offset;
         let hi = b.upper()[i].floor() - offset;
         let limit = lo.max(-hi);
+
         if limit <= 0. {
             continue;
         }
+
         // Give already claimed columns their best possible
         // activity. Only the remaining gain has to come from
         // new columns, each paying at most its coefficient.
@@ -229,13 +254,16 @@ fn required(
         let mut last = 0;
         let mut max = 0;
         let mut support = 0u128;
+
         if limit > (N * 65535) as f64 {
             return None;
         }
         let mut need = limit as usize;
+
         for (&j, &w) in cols.iter().zip(v) {
             let weight = if reversed & (1u128 << j) != 0 { -w } else { w };
             let gain = (sign * weight).max(0.) as usize;
+
             if gain == 0 {
                 continue;
             }
@@ -254,6 +282,7 @@ fn required(
                 return None;
             }
             let take = need.div_ceil(max);
+
             if take > support.count_ones() as usize {
                 return None;
             }
@@ -292,6 +321,7 @@ fn quotas(
     let (prefix, suffix) = required(p, local, &order[..n], reversed)?;
     let (off, missing) = required(p, local, &order[..n], !reversed)?;
     let mut stride = 1;
+
     for k in 1..=n {
         let available = k.checked_sub(usize::from(off[k]))?;
         let future = (n - k).checked_sub(usize::from(missing[k]))?;
@@ -324,6 +354,7 @@ pub(in crate::pdlp::milp) fn binary_selection(
     let n = p.num_vars();
     let m = p.num_rows();
     let small = |v: &f64| v.fract() == 0. && v.abs() <= 65535.;
+
     // Search has already made the integer list unique and checked
     // each index. With n entries it covers every column.
     if !(WIDTH + 1..=N).contains(&n)
@@ -365,8 +396,10 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     let mut upper = n;
     let mut adj = [0u128; N];
     let mut local = Vec::with_capacity(2 * price_row);
+
     for i in 0..price_row {
         let (cols, vs) = a.row(i);
+
         if cols.len() == n && vs.iter().all(|v| v.abs() == 1.) {
             // Orient on the first column. Opposite sides, including
             // split equalities, must describe the same literals.
@@ -376,9 +409,11 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                 .iter()
                 .enumerate()
                 .fold(0u128, |m, (j, v)| m | (u128::from(*v != vs[0]) << j));
+
             if *polarity.get_or_insert(mask) == mask {
                 let shift = f64::from(mask.count_ones());
                 let (lo, hi) = (lo.ceil() + shift, hi.floor() + shift);
+
                 if hi < 0. || lo > n as f64 {
                     return None;
                 }
@@ -390,22 +425,28 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         if cols.is_empty() || cols.len() > WIDTH + 1 {
             return None;
         }
+
         conflict::include(p, i, &mut adj, &mut local);
     }
+
     if lower > upper {
         return None;
     }
+
     let mut stages = [Step::default(); N];
     let steps = &mut stages[..n];
     let width = plan(&adj[..n], steps)?;
 
     let mut order = [0; N];
+
     for (i, s) in steps.iter().enumerate() {
         order[s.column as usize] = i;
     }
     conflict::schedule(p, &mut local, &order, steps)?;
+
     let mut counts = [Counts::default(); N];
     let mut reversed = polarity.unwrap_or(0);
+
     if lower == 0 && upper < n {
         // A pure ceiling becomes a floor on the opposite literals,
         // so all prefixes that guarantee it can share one state.
@@ -423,7 +464,9 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     } else {
         quotas(p, &local, &order, lower, upper, reversed, &mut counts[..n])?
     };
+
     let size = stride << width;
+
     if size > 1 << 17 {
         return None;
     }
@@ -433,9 +476,11 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     let mut prices = [0; N];
     let has_total = p.num_vars() > n;
     let mut fixed = 0.;
+
     if has_total {
         let (_, v) = a.row(price_row);
         fixed = bounds.lower()[price_row] * v[n];
+
         for (price, &w) in prices.iter_mut().zip(&v[..n]) {
             *price = (-w * v[n]) as i32;
         }
@@ -449,6 +494,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     // magnitude at most 65535 fits in an i32, including every prefix.
     let mut current = Vec::with_capacity(size.min(64));
     current.push(Prefix::default());
+
     let mut next = Vec::<Prefix>::with_capacity(size.min(64));
     // A row check needs one byte per live mask. On narrower
     // problems the unused pairs of bytes can hold the lookup table.
@@ -463,11 +509,14 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         extra = vec![[0u8; 2]; size];
         &mut extra[..]
     };
+
     let mut work = 1usize << 19;
+
     for (k, step) in steps.iter().enumerate() {
         if stop() {
             return None;
         }
+
         work = work.checked_sub(current.len())?;
         let j = step.column as usize;
         let flip = reversed & (1u128 << j) != 0;
@@ -475,28 +524,36 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         rows = rest;
 
         let Counts { least, most, full } = counts[k];
+
         next.clear();
+
         if !here.is_empty() {
             memo.fill(4);
         }
+
         for prefix in &current {
             let mut allow = 3;
+
             if !here.is_empty() {
                 let entry = &mut memo[prefix.active as usize];
+
                 if *entry == 4 {
                     work = work.checked_sub(here.len())?;
                     *entry = choices(p, here, j, prefix);
                 }
                 allow = *entry;
             }
+
             for take in [false, true] {
                 if allow & (1 << usize::from(take)) == 0 {
                     continue;
                 }
                 let count = prefix.count as usize + usize::from(take ^ flip);
+
                 if count < least || count > most {
                     continue;
                 }
+
                 let active = (prefix.active & step.keep) | if take { step.bit } else { 0 };
                 // When there is no ceiling, n marks a guaranteed
                 // quota. It stays saturated through later layers.
@@ -507,6 +564,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                 let slot = index.get_mut((active as usize) * stride + which)?;
                 let mut assignment = prefix.assignment;
                 assignment[j / 64] |= u64::from(take) << (j % 64);
+
                 // Old slots can stay in the table across layers. Both
                 // the index and its entire key must still match.
                 if let Some(other) = next.get_mut(usize::from(u16::from_ne_bytes(*slot)))
@@ -521,6 +579,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                     if next.len() >= STATES {
                         return None;
                     }
+
                     *slot = (next.len() as u16).to_ne_bytes();
                     next.push(Prefix {
                         assignment,
@@ -535,7 +594,9 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     }
 
     let best = current.iter().min_by_key(|p| p.cost)?;
+
     let mut x = vec![0.; p.num_vars()];
+
     for (j, v) in x[..n].iter_mut().enumerate() {
         *v = ((best.assignment[j / 64] >> (j % 64)) & 1) as f64;
     }
@@ -559,6 +620,7 @@ mod tests {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (state >> 8) as usize % limit
         };
+
         let fees: Vec<_> = (0..n).map(|_| (1 + draw(31)) as f64).collect();
         let witness: Vec<_> = (0..n)
             .map(|_| if seed == 0 { 1. } else { draw(2) as f64 })
@@ -570,6 +632,7 @@ mod tests {
 
         for i in 0..n {
             let mut value = 0.;
+
             for (j, &x) in witness.iter().enumerate() {
                 if j != i && (seed == 0 || draw(5) > seed % 4) {
                     continue;
@@ -581,6 +644,7 @@ mod tests {
             lo.push(value - draw(7) as f64);
             hi.push(value + draw(7) as f64);
         }
+
         let sign = if seed.is_multiple_of(2) { 1. } else { -1. };
         let (low, high) = match seed % 3 {
             0 => (selected, n as f64),
@@ -591,10 +655,12 @@ mod tests {
         hi.push(if sign > 0. { high } else { -low });
         lo.push(f64::NEG_INFINITY);
         hi.push(fees.iter().sum());
+
         for (j, &fee) in fees.iter().enumerate() {
             entries.push((n, j, sign));
             entries.push((n + 1, j, fee));
         }
+
         Problem::minimize(
             fees,
             Csr::from_triplets(n + 2, n, entries).unwrap(),
@@ -607,6 +673,7 @@ mod tests {
     #[test]
     fn branch_sizes_follow_unprocessed_paths_beyond_the_fringe() {
         let mut adj = [0u128; N];
+
         // Deleting 0 leaves a path, an isolated bit and a second
         // path with its interior outside the current fringe.
         for (i, j) in [
@@ -625,6 +692,7 @@ mod tests {
             adj[i] |= 1 << j;
             adj[j] |= 1 << i;
         }
+
         let left = !1u128;
         let size = sizes(&adj, left, adj[0]);
         assert_eq!(
@@ -648,6 +716,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
+
         let rows = [Closing::whole(0), Closing::whole(1)];
         let (prefix, suffix) = required(&p, &rows, &[0, 1, 2, 3], 0b1010).unwrap();
         assert_eq!(&prefix[..=4], &[0, 1, 2, 2, 2]);
@@ -661,6 +730,7 @@ mod tests {
     fn signed_counts_and_mixed_prices_match_all_subsets() {
         let n = WIDTH + 2;
         let ids: Vec<_> = (0..n).rev().collect();
+
         for seed in 0..24 {
             // Change the meaning of selected independently of the
             // objective signs. Represent the count by opposite rows.
@@ -668,12 +738,14 @@ mod tests {
             let negatives = (0..n).filter(|&j| reverse(j)).count() as f64;
             let mut rows = Vec::new();
             let mut hi = Vec::new();
+
             for j in 1..n {
                 let i = hi.len();
                 rows.push((i, j - 1, 2.));
                 rows.push((i, j, -3.));
                 hi.push(if j % 3 == 0 { 1.25 } else { 2. });
             }
+
             if seed % 4 != 0 {
                 for sign in [1., -1.] {
                     let i = hi.len();
@@ -688,6 +760,7 @@ mod tests {
                     hi.push(sign * (k - negatives) + 0.25);
                 }
             }
+
             let fees = (0..n).map(|j| ((19 * j + seed) % 13) as f64 - 6.).collect();
             let p = Problem::maximize(
                 fees,
@@ -696,6 +769,7 @@ mod tests {
                 Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
             )
             .unwrap();
+
             let best = (0usize..1 << n)
                 .filter_map(|mask| {
                     let x = (0..n).map(|j| ((mask >> j) & 1) as f64).collect();
@@ -703,6 +777,7 @@ mod tests {
                 })
                 .max_by(f64::total_cmp)
                 .unwrap();
+
             let point = binary_selection(&p, &ids, || false).unwrap();
             assert_eq!(point.objective, best, "seed {seed}");
             assert!(binary_selection(&p, &ids, || true).is_none());
@@ -722,6 +797,7 @@ mod tests {
                 })
                 .min_by(f64::total_cmp)
                 .unwrap();
+
             let x = minimize(&p, n, &|| false).unwrap_or_else(|| panic!("seed {seed}"));
             let point = candidate(&p, x, &ids, 0.).unwrap();
             assert_eq!(point.objective, best, "seed {seed}");
@@ -742,6 +818,7 @@ mod tests {
         );
         assert!(minimize(&example(N + 1, 0), N + 1, &|| false).is_none());
         let mut adj = [(1u128 << (WIDTH + 2)) - 1; WIDTH + 2];
+
         for (j, neighbors) in adj.iter_mut().enumerate() {
             *neighbors ^= 1u128 << j;
         }

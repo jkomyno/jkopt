@@ -495,6 +495,7 @@ impl Simplex {
         if !std::ptr::eq(self.source.as_ptr(), problem.constraints()) {
             return Self::new(problem);
         }
+
         Ok(Self::with_matrix(
             problem,
             Arc::clone(&self.matrix),
@@ -2638,17 +2639,20 @@ impl Simplex {
                 .map(|(a, d)| a * sign / d)
                 .collect::<Vec<_>>()
         };
+
         let vars = problem.var_bounds();
 
         // The current pivot row can still be needed for repair. KKT
         // products are dead here and recomputed after leaving the loop.
         let kkt::Products { aty, qx, activity } = &mut self.work.products;
+
         if aty.capacity() >= n && qx.capacity() >= n && activity.capacity() >= n {
             aty.resize(n, 0.);
             qx.resize(n, 0.);
             activity.resize(n, 0.);
         }
         let mut prices = certificate::BoxPrices([aty, qx, activity]);
+
         if let Some(proof) = prices.farkas(problem, vars, original()) {
             return Some(proof);
         }

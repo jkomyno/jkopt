@@ -113,6 +113,7 @@ impl BoxPrices<'_> {
         if !p.cones().is_empty() || p.quadratic().is_some() {
             return super::farkas(p, vars, ray);
         }
+
         let y = super::checked_ray(ray, |y| {
             super::separation_gap(self.minimum(p, vars, y, None))
         })?;
@@ -123,6 +124,7 @@ impl BoxPrices<'_> {
         if self.0.iter().any(|v| v.len() < p.num_vars()) {
             return box_minimum(p, vars, y, &[], cost);
         }
+
         let rates = self.0.each_mut().map(|v| &mut **v);
         let (estimate, magnitude) = minimum::<true>(p, vars, y, &[], cost, rates);
         (resolve(p, vars, y, &[], cost, estimate), magnitude)
@@ -165,6 +167,7 @@ fn minimum<const BORROWED: bool>(
         if cost.is_none() {
             sums.fill(0.);
         }
+
         errors.fill(0.);
         remainders.fill(0.);
     }
@@ -281,9 +284,11 @@ fn exact_minimum<T>(
     };
 
     let prices = |i: usize| [y[i], tail.get(i).copied().unwrap_or(0.)];
+
     if y.len() != p.num_rows() {
         return None;
     }
+
     // A cancelling pair contributes exactly zero to the rates
     // and to the final dot product. Every other row needs one side.
     let active = || {
@@ -292,9 +297,11 @@ fn exact_minimum<T>(
             v != -lo
         })
     };
+
     let side = |i: usize| {
         let [v, lo] = prices(i);
         let b = p.row_bounds();
+
         if v > -lo { b.lower()[i] } else { b.upper()[i] }
     };
 
@@ -304,6 +311,7 @@ fn exact_minimum<T>(
     // CSR dimensions and offsets fit u32. A row index is always < END.
     const END: u32 = u32::MAX;
     let a = p.constraints();
+
     let mut head = vec![END; p.num_vars()];
     let mut cursors = Vec::with_capacity(y.len().min(a.nnz()));
 
@@ -312,6 +320,7 @@ fn exact_minimum<T>(
             return None;
         }
         let start = a.row_ptr()[i];
+
         if start < a.row_ptr()[i + 1] {
             let j = a.col_idx()[start as usize] as usize;
             let next = std::mem::replace(&mut head[j], cursors.len() as u32);
@@ -323,10 +332,12 @@ fn exact_minimum<T>(
 
     for (j, &c) in p.objective().iter().enumerate() {
         let mut current = head[j];
+
         if current == END && (sign == 0. || c == 0.) {
             x.push(0.);
             continue;
         }
+
         let terms = std::iter::from_fn(|| {
             if current == END {
                 return None;
@@ -336,11 +347,13 @@ fn exact_minimum<T>(
             current = *next;
             let value = a.values()[*k as usize];
             *k += 1;
+
             if *k < a.row_ptr()[*i as usize + 1] {
                 let col = a.col_idx()[*k as usize] as usize;
                 debug_assert!(col > j);
                 *next = std::mem::replace(&mut head[col], slot);
             }
+
             Some(prices(*i as usize).map(|v| [-v, value]))
         });
         let order = product_sum_sign(terms.flatten().chain([[sign, c]]));
@@ -382,11 +395,13 @@ mod tests {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             state >> 32
         };
+
         let pool = [0., -0., 1., -1., -2., 3., 1e240, -1e240, 1e-310, -1e-310];
         let mut sample = || pool[draw() as usize % pool.len()];
 
         for (m, n) in [(0, 13), (125, 1), (3, 93), (49, 41), (150, 270)] {
             let mut rows = Vec::new();
+
             for i in 0..m {
                 for j in 0..n {
                     if i % 7 != 0 && j % 13 != 0 && sample() == 0. {
@@ -404,11 +419,13 @@ mod tests {
             .unwrap();
 
             let cols = p.constraints().transpose();
+
             for sign in [0., 1., -1.] {
                 for t in [0, m / 2, m] {
                     let y = (0..m)
                         .map(|k| if k % 2 == 0 { 0. } else { sample() })
                         .collect::<Vec<_>>();
+
                     let tail = (0..t)
                         .map(|k| if k % 3 == 0 { -y[k] } else { sample() })
                         .collect::<Vec<_>>();
@@ -419,12 +436,14 @@ mod tests {
                     // Each objective term records the chosen endpoint.
                     let mut expected_dot = terms[..n].to_vec();
                     let x: Vec<_> = expected_dot.iter().map(|v| v[2]).collect();
+
                     for (j, &v) in x.iter().enumerate() {
                         let (ids, a) = cols.row(j);
                         let terms = ids.iter().zip(a).flat_map(|(&k, &w)| {
                             let i = k as usize;
                             [[-y[i], w], [-tail.get(i).copied().unwrap_or(0.), w]]
                         });
+
                         let expected =
                             match product_sum_sign(terms.chain([[sign, p.objective()[j]]])) {
                                 Ordering::Greater => -3.,
@@ -443,7 +462,9 @@ mod tests {
                         } else {
                             0.
                         };
+
                         let (ids, row) = p.constraints().row(i);
+
                         for (&j, &a) in ids.iter().zip(row) {
                             for q in [v, lo] {
                                 expected_dot.push([-q, a, x[j as usize]]);
@@ -468,6 +489,7 @@ mod tests {
     fn farkas_reuses_columns_after_objectives_and_failed_rays() {
         let mut scratch = [[f64::NAN; 256]; 3];
         let mut work = BoxPrices(scratch.each_mut().map(|v| &mut v[..]));
+
         for n in [41, 256, 257, 129, 12, 212] {
             let p = Problem::minimize(
                 vec![3.; n],
@@ -477,6 +499,7 @@ mod tests {
             )
             .unwrap();
             let b = p.var_bounds();
+
             for y in [
                 [1., 1.],
                 [1., 0.],

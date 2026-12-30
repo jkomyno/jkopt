@@ -15,9 +15,11 @@ fn covers(v: &[f64], lo: f64, hi: f64) -> Option<u32> {
     if v.len() > 4 {
         return None;
     }
+
     let mut pos = 0.;
     let mut neg = 0.;
     let mut smallest = f64::INFINITY;
+
     for &a in v {
         pos += a.max(0.);
         neg += a.min(0.);
@@ -25,22 +27,28 @@ fn covers(v: &[f64], lo: f64, hi: f64) -> Option<u32> {
     }
     let top = hi.floor() - neg;
     let low = pos - lo.ceil();
+
     if top < 0. || low < 0. {
         return None;
     }
+
     let width = pos - neg;
     let end = 1usize << v.len();
+
     if low.min(top) >= width - smallest {
         let full = 1u32 << (end - 1);
         return Some((u32::from(top < width) * full) | ((u32::from(low < width) * full) << 16));
     }
+
     // Excluding the smallest weight gives the largest proper subset.
     // A cover is minimal exactly when that subset is within capacity.
     let mut codes = 0;
+
     for part in 1..end {
         let mut sum = 0.;
         let mut min = f64::INFINITY;
         let mut rest = part;
+
         while rest != 0 {
             let a = v[rest.trailing_zeros() as usize].abs();
             min = min.min(a);
@@ -69,6 +77,7 @@ impl Closing {
     pub(super) fn whole(id: u16) -> Self {
         Self { id, at: 0, part: 0 }
     }
+
     fn positions(&self) -> impl Iterator<Item = usize> {
         bits(u128::from(self.part & (LOWER - 1)))
     }
@@ -82,6 +91,7 @@ impl Closing {
         }
         let (cols, vs) = p.constraints().row(usize::from(self.id));
         let mut r = Rule { mask: 0, bad: 0 };
+
         for k in self.positions() {
             let pos = order[cols[k] as usize];
             let bit = if pos == self.at as usize {
@@ -89,12 +99,15 @@ impl Closing {
             } else {
                 steps[pos].bit
             };
+
             debug_assert_ne!(bit, 0);
             r.mask |= bit;
+
             if (vs[k] > 0.) == (self.part < LOWER) {
                 r.bad |= bit;
             }
         }
+
         r
     }
 }
@@ -106,8 +119,10 @@ pub(super) fn include(p: &Problem, i: usize, adj: &mut [u128], local: &mut Vec<C
         for j in bits(mask) {
             adj[j] |= mask ^ (1u128 << j);
         }
+
         local.push(row);
     };
+
     if let Some(codes) = covers(vs, b.lower()[i], b.upper()[i]) {
         for part in bits(u128::from(codes)) {
             let row = Closing {
@@ -141,6 +156,7 @@ pub(super) fn schedule(
         // subsets across both sides.
         steps[at].closing += 1;
     }
+
     local.sort_unstable_by_key(|row| row.at);
     Some(())
 }
@@ -173,6 +189,7 @@ impl Rule {
         let (cols, vs) = p.constraints().row(i);
         let mut sum = 0.;
         let mut last = 0.;
+
         for (&k, &v) in cols.iter().zip(vs) {
             if k as usize == j {
                 last = v;
@@ -180,6 +197,7 @@ impl Rule {
                 sum += v;
             }
         }
+
         let allowed = bounds.lower()[i]..=bounds.upper()[i];
         u8::from(allowed.contains(&sum)) + 2 * u8::from(allowed.contains(&(sum + last)))
     }
@@ -187,8 +205,10 @@ impl Rule {
 
 pub(super) fn choices(p: &Problem, rows: &[Rule], j: usize, prefix: &Prefix) -> u8 {
     let mut allow = 3;
+
     for row in rows {
         allow &= row.options(p, j, prefix);
+
         if allow == 0 {
             break;
         }
@@ -208,9 +228,11 @@ mod tests {
                 let weights: Vec<_> = (0..n)
                     .map(|k| {
                         let a = ((3 * k + signs) % 5 + 1) as f64;
+
                         if signs & (1 << k) == 0 { a } else { -a }
                     })
                     .collect();
+
                 for (lo, hi) in [
                     (-2.25, 4.125),
                     (0., 0.),
@@ -231,21 +253,25 @@ mod tests {
                         Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
                     )
                     .unwrap();
+
                     let mut adj = vec![0; n];
                     let mut local = Vec::new();
                     include(&p, 0, &mut adj, &mut local);
                     let mut steps = vec![Step::default(); n];
                     super::super::plan(&adj, &mut steps).unwrap();
                     let mut order = vec![0; n];
+
                     for (k, step) in steps.iter().enumerate() {
                         order[step.column as usize] = k;
                     }
                     schedule(&p, &mut local, &order, &mut steps).unwrap();
                     let rules = compile(&p, local, &order, &steps);
+
                     for mask in 0u64..1 << n {
                         let mut prefix = Prefix::default();
                         let mut rows = rules.as_slice();
                         let mut valid = true;
+
                         for step in &steps {
                             let j = step.column as usize;
                             let (here, rest) = rows.split_at(usize::from(step.closing));
@@ -254,6 +280,7 @@ mod tests {
                             valid &= choices(&p, here, j, &prefix) & (1 << take) != 0;
                             prefix.active =
                                 (prefix.active & step.keep) | if take != 0 { step.bit } else { 0 };
+
                             prefix.assignment[0] |= take << j;
                         }
                         assert!(rows.is_empty());
@@ -284,6 +311,7 @@ mod tests {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
+
         let mut adj = [0; 3];
         let mut local = Vec::new();
         include(&p, 0, &mut adj, &mut local);

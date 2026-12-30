@@ -1317,6 +1317,7 @@ fn search(
         Origin::Ordered(order) => Some(*order),
         _ => None,
     };
+
     let main_tree = ordered_cover.is_some()
         || matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 

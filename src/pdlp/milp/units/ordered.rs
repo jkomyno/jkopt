@@ -268,6 +268,7 @@ impl Prices {
             // binary assignments. A scaled row can still have fractional
             // endpoints even after the coefficients share a unit.
             let (lo, hi) = (lo.ceil(), hi.floor());
+
             if lo > hi {
                 return None;
             }
@@ -575,6 +576,7 @@ mod tests {
 
         let sign = p.sense().sign();
         let mut best = f64::INFINITY;
+
         for choice in 0..256 {
             let mut x = vec![0.; p.num_vars()];
             let mut bill = 0.;
@@ -608,9 +610,11 @@ mod tests {
             if let Some(point) = &a {
                 best = best.min(sign * point.objective);
             }
+
             let b = candidate(&order.problem, view, &order.ids, 0.);
             assert_eq!(a.map(|v| v.objective), b.map(|v| v.objective));
         }
+
         assert!(order.minimum(|| true).is_none());
         let point = order.minimum(|| false).unwrap();
         let mut cost = point.objective;

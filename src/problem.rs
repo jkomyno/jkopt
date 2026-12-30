@@ -676,6 +676,7 @@ impl Problem {
     // the previous child intact on invalid input.
     pub(crate) fn set_var_interval(&mut self, j: usize, lo: f64, hi: f64) -> Option<()> {
         let ordered = lo <= hi;
+
         if j >= self.num_vars() || !ordered || lo == f64::INFINITY || hi == f64::NEG_INFINITY {
             return None;
         }
@@ -693,6 +694,7 @@ impl Problem {
         columns: impl Iterator<Item = (usize, Option<bool>)>,
     ) {
         let vars = Arc::make_mut(&mut self.vars);
+
         for (j, bit) in columns {
             debug_assert!(matches!(vars.lower[j], 0. | 1.) && matches!(vars.upper[j], 0. | 1.));
             (vars.lower[j], vars.upper[j]) = match bit {

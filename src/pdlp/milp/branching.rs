@@ -347,11 +347,13 @@ impl Brancher {
 
             self.remaining -= probes.len();
             let mut workspace = None;
+
             for v in probes {
                 let answer = match &mut parallel {
                     Some(batch) => batch.next().expect("one result per probe"),
                     None => probe(&mut workspace, &v),
                 };
+
                 if let Some(trial) = answer {
                     budget.result.nodes += 1;
                     budget.result.iterations += trial.iterations;
@@ -439,6 +441,7 @@ fn evaluate(
             column: v.j,
         }),
     };
+
     if *column != v.j {
         child.set_var_interval(*column, vars.lower()[*column], vars.upper()[*column])?;
     }
@@ -732,6 +735,7 @@ mod tests {
             assert_eq!(reused.primal, fresh.primal);
             let work = workspace.as_ref().unwrap();
             let b = work.child.var_bounds();
+
             for k in 0..p.num_vars() {
                 let bounds = if k == j && up {
                     (lp.x[j].ceil(), 2.)

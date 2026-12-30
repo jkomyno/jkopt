@@ -213,8 +213,10 @@ pub(super) fn run(
 
     let mut found = None;
     let mut base = None;
+
     if mixed {
         found = s.reweight(&mut base, &settings, root, point);
+
         if found.is_some() || s.spent {
             return found;
         }
@@ -486,9 +488,11 @@ impl Search<'_, '_> {
                 return None;
             }
         }
+
         // Mixed models with no useful activation fees go directly to
         // local branching. Only a pricing pass needs a parent LP.
         let solver = base.insert(Solver::new_simplex(p, settings.clone()).ok()?);
+
         if priced < self.integers.len() {
             self.fix_free_choices(solver, root)?;
         }
@@ -874,6 +878,7 @@ fn ball(p: &Problem, ids: &[usize], center: &[f64], radius: usize) -> Option<Pro
     let end = u32::try_from(entries).ok()?;
     let mut ptr = copy_prefix(a.row_ptr(), height + 1);
     ptr.push(end);
+
     let mut cols = copy_prefix(a.col_idx(), entries);
     let mut values = copy_prefix(a.values(), entries);
 
@@ -881,14 +886,17 @@ fn ball(p: &Problem, ids: &[usize], center: &[f64], radius: usize) -> Option<Pro
     // The existing rows are already ordered. Sort only the new one.
     cols.extend(ids.iter().map(|&j| j as u32));
     let row = &mut cols[a.nnz()..];
+
     if !row.is_sorted() {
         row.sort_unstable();
     }
+
     values.extend(row.iter().map(|&j| 1. - 2. * center[j as usize]));
     let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, cols, values).ok()?;
 
     let mut lo = copy_prefix(p.row_bounds().lower(), height);
     let mut hi = copy_prefix(p.row_bounds().upper(), height);
+
     lo.push(f64::NEG_INFINITY);
     hi.push(radius as f64 - ids.iter().map(|&j| center[j]).sum::<f64>());
 
@@ -1557,6 +1565,7 @@ mod tests {
         assert_eq!(near.offset(), p.offset());
         assert!(std::ptr::eq(p.objective(), near.objective()));
         assert_eq!(p.num_rows(), 6);
+
         for i in 0..6 {
             assert_eq!(p.constraints().row(i), near.constraints().row(i));
         }
