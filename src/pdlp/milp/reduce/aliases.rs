@@ -101,6 +101,7 @@ fn matrix(
         if let [j, k] = *cols {
             let a = links[j as usize];
             let b = links[k as usize];
+
             if a.source == b.source
                 && a.apply(coeff[0]) == -b.apply(coeff[1])
                 && rows.lower()[i] <= 0.
@@ -114,6 +115,7 @@ fn matrix(
         // Sort only indices. Taking the sum at its first occurrence
         // leaves zero for duplicates and for the next row.
         let start = values.len();
+
         for (&j, &value) in cols.iter().zip(coeff) {
             let t = links[j as usize];
             let slot = &mut work[t.source as usize];
@@ -127,9 +129,11 @@ fn matrix(
         }
 
         columns[start..].sort_unstable();
+
         for k in start..columns.len() {
             let j = columns[k];
             let value = std::mem::take(&mut work[j as usize]);
+
             if value != 0. {
                 columns[values.len()] = j;
                 values.push(value);
@@ -499,6 +503,7 @@ mod tests {
         for sign in [1., -1.] {
             for x in 0..=1 {
                 let y = 1 - x;
+
                 for i in 0..=1 {
                     let p = Problem::minimize(
                         vec![0., 0., 0., 3. * sign],
