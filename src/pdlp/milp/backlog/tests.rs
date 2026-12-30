@@ -1,6 +1,24 @@
 use super::*;
 use crate::{Bounds, Csr};
 
+fn evaluate(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> (Option<f64>, Option<Incumbent>, Option<Incumbent>) {
+    super::evaluate(
+        p,
+        ids,
+        &mut Budget {
+            nodes: u64::MAX,
+            iterations: u64::MAX,
+            stop: &stop,
+            start: Instant::now(),
+            first: None,
+        },
+    )
+}
+
 fn lower(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<f64> {
     evaluate(p, ids, stop).0
 }

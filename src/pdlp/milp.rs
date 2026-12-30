@@ -2446,11 +2446,20 @@ fn search(
     let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
 
-    let (dispatch, schedule, repacked) = backlog::evaluate(original, integer_columns, expired);
-
+    let mut budget = backlog::Budget {
+        nodes: node_limit.saturating_sub(result.nodes),
+        iterations: settings.iteration_limit.saturating_sub(result.iterations),
+        stop: &expired,
+        start,
+        first: None,
+    };
+    let (dispatch, schedule, repacked) = backlog::evaluate(original, integer_columns, &mut budget);
+    result.nodes = node_limit - budget.nodes;
+    result.iterations = settings.iteration_limit - budget.iterations;
     if let Some(point) = schedule
         && result.improves(&point, sign, bound)
     {
+        result.first_incumbent_time = result.first_incumbent_time.or(budget.first);
         result.set_incumbent(point, start);
     }
 

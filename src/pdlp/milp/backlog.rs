@@ -8,7 +8,7 @@ mod plan;
 mod pool;
 mod read;
 
-use super::{Incumbent, Problem, rounding};
+use super::{Duration, Incumbent, Instant, Problem, rounding};
 pub(super) use plan::solve;
 
 const DAYS: usize = 64;
@@ -244,17 +244,51 @@ impl Series {
     }
 }
 
+pub(super) struct Budget<'a> {
+    pub(super) nodes: u64,
+    pub(super) iterations: u64,
+    pub(super) stop: &'a dyn Fn() -> bool,
+    pub(super) start: Instant,
+    pub(super) first: Option<Duration>,
+}
+
+impl Budget<'_> {
+    fn found(&mut self) {
+        self.first = Some(self.start.elapsed());
+    }
+    fn node(&mut self) -> bool {
+        if self.nodes == 0 || (self.stop)() {
+            return false;
+        }
+        self.nodes -= 1;
+        true
+    }
+    fn step(&mut self) -> bool {
+        if self.iterations == 0 {
+            return false;
+        }
+        self.iterations -= 1;
+        true
+    }
+}
+
 pub(super) fn evaluate(
     p: &Problem,
     ids: &[usize],
-    stop: impl Fn() -> bool,
+    budget: &mut Budget<'_>,
 ) -> (Option<f64>, Option<Incumbent>, Option<Incumbent>) {
-    let Some(orders) = read::orders(p, ids, false, &stop) else {
+    let Some(orders) = read::orders(p, ids, false, &budget.stop) else {
         return (None, None, None);
     };
-    let (point, extra) =
-        plan::trial(p, ids, &orders, &stop).map_or((None, None), |(x, y)| (Some(x), y));
-    (lower(p, orders, &stop), point, extra)
+    let (point, extra, price) = plan::trial(p, ids, &orders, budget)
+        .map_or((None, None, None), |(x, y, b)| (Some(x), y, b));
+    let regular = lower(p, orders, &budget.stop);
+    let price = price.map(|b| rounding::sum(p.sense().sign() * p.offset(), b).0);
+    (
+        price.into_iter().chain(regular).reduce(f64::max),
+        point,
+        extra,
+    )
 }
 
 fn lower(p: &Problem, orders: read::Orders, stop: &impl Fn() -> bool) -> Option<f64> {

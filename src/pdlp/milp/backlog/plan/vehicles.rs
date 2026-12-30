@@ -6,11 +6,13 @@
 
 mod combinations;
 mod exchange;
+mod proof;
 mod read;
 
 pub(super) use combinations::combinations;
 
 use super::super::super::{Incumbent, candidate};
+use super::super::Budget;
 use super::read::{NONE, Orders};
 use super::{Balance, Problem, calendar, members};
 
@@ -27,6 +29,7 @@ struct Vehicle {
 }
 
 struct Stop {
+    gate: u16,
     mask: u32,
     day: usize,
     vehicle: usize,
@@ -277,8 +280,9 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     p: &Problem,
     ids: &[usize],
     o: &Orders,
-    stop: &impl Fn() -> bool,
-) -> Option<(Incumbent, Option<Incumbent>)> {
+    budget: &mut Budget<'_>,
+) -> Option<(Incumbent, Option<Incumbent>, Option<f64>)> {
+    let stop = budget.stop;
     let mut fleet = Fleet::read(p, o)?;
     let n = fleet.groups.len();
     let mut plans = vec![exchange::Plan::default(); 2 * n + n.min(exchange::BATCH)];
@@ -289,12 +293,23 @@ pub(in crate::pdlp::milp::backlog) fn trial(
         super::activate(p, &o.integer, &mut x);
         candidate(p, x, ids, 0.)
     };
-    fleet.seed(best, stop)?;
+    fleet.seed(best, &stop)?;
     let first = point(&fleet, best)?;
-    let extra = if fleet.exchange(best, scratch, stop) {
+    budget.found();
+    let mut lower = None;
+    if proof::ready(fleet.days, budget) {
+        for (g, plan) in best.iter().enumerate() {
+            fleet.reserve(g, &plan.picks, -1);
+        }
+        lower = proof::price(&fleet, budget);
+        for (g, plan) in best.iter().enumerate() {
+            fleet.reserve(g, &plan.picks, 1);
+        }
+    }
+    let extra = if fleet.exchange(best, scratch, &stop) {
         point(&fleet, best)
     } else {
         None
     };
-    Some((first, extra))
+    Some((first, extra, lower))
 }

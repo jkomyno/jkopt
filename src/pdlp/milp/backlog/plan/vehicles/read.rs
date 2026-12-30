@@ -133,6 +133,7 @@ impl Fleet {
             }
             let (gate, mode, slot, first) = batch[0];
             let mut offer = Stop {
+                gate: gate as u16,
                 mask: 0,
                 day: slot / n,
                 vehicle: space[first].vehicle as usize,
