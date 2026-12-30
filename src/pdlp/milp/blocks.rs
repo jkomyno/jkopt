@@ -273,13 +273,37 @@ impl<'a> Model<'a> {
             .product::<usize>();
         let mut plans = Vec::with_capacity((size / stride).min(16));
 
+        let vars = p.var_bounds();
+        let sign = p.sense().sign() as i64;
+        let mut raw = 0;
+        for &j in &b.cols {
+            x[j] = vars.lower()[j];
+            raw += x[j] as i64 * self.costs[j];
+        }
+
         for base in (0..size).step_by(stride) {
             let mut best = None;
             for code in base..base + stride {
                 if code % 128 == 0 && stop() {
                     return None;
                 }
-                b.decode(p, &self.widths, code, x);
+                // Increment the mixed-radix code in place. Only the
+                // columns up to the last carry need a price update.
+                if code != 0 {
+                    for &j in &b.cols {
+                        let old = x[j];
+                        let carry = old == vars.upper()[j];
+                        x[j] = if carry { vars.lower()[j] } else { old + 1. };
+                        raw += (x[j] - old) as i64 * self.costs[j];
+                        if !carry {
+                            break;
+                        }
+                    }
+                }
+                let cost = sign * raw;
+                if best.is_some_and(|(v, _)| cost >= v) {
+                    continue;
+                }
 
                 if !b.rows.iter().all(|&i| {
                     let (js, vs) = p.constraints().row(i);
@@ -293,15 +317,7 @@ impl<'a> Model<'a> {
                     continue;
                 }
 
-                let cost = b
-                    .cols
-                    .iter()
-                    .map(|&j| x[j] as i64 * self.costs[j])
-                    .sum::<i64>()
-                    * p.sense().sign() as i64;
-                if best.is_none_or(|(v, _)| cost < v) {
-                    best = Some((cost, code));
-                }
+                best = Some((cost, code));
             }
 
             let Some((cost, code)) = best else {
