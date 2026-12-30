@@ -12,6 +12,8 @@ from compare_known_milp import panel_options, run_panel, seeded_panel
 from generate_lots import Period
 from mps_order import ordered_names
 
+SUITES = ("narrow", "wide", "cumulative", "combined")
+
 
 class Plan(NamedTuple):
     periods: tuple[Period, ...]
@@ -157,7 +159,5 @@ def dimensions(plan):
 
 
 if __name__ == "__main__":
-    options = panel_options(
-        __doc__, ("narrow", "wide", "cumulative", "combined"), 619201
-    )
+    options = panel_options(__doc__, SUITES, 619201)
     run_panel(options, panel, mps, dimensions)
