@@ -4,10 +4,12 @@
 //! compatible backlog. A delivery still needs a paid switch. A switch
 //! shared by incompatible loads can pay for only one of them.
 
+mod plan;
 mod pool;
 mod read;
 
 use super::{Problem, rounding};
+pub(super) use plan::solve;
 
 const DAYS: usize = 64;
 const MASK_LIMIT: usize = 12;

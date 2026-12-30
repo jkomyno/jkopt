@@ -1,0 +1,259 @@
+//! Small fixed-charge networks with a common calendar.
+//!
+//! Relax unused rows and bounds. Each period has one balance per
+//! stream, a stock balance per pool and an integral capacity per
+//! dispatch. After choosing the switches and one compatible mode per
+//! dispatch, all its deliveries draw from one pool. Split it into an
+//! incoming capacity arc and one outgoing arc per stream. With stock
+//! carried forward and unfilled demand carried backward this is a flow
+//! network with integral supplies and capacities. Thus an optimal
+//! integral flow exists even for continuous delivery variables.
+//!
+//! Keep only the unfilled quantities. They determine all stocks by
+//! conservation. Accept a proof only if a cheapest relaxed flow lifts
+//! to an exactly feasible point at the same cost on all original rows.
+
+mod calendar;
+
+use super::super::{Incumbent, candidate, links::gated_columns};
+use super::{Problem, read};
+
+const STREAMS: usize = 8;
+const INF: i64 = i64::MAX / 2;
+
+#[derive(Clone, Copy)]
+struct Axis {
+    step: usize,
+    size: usize,
+}
+
+impl Axis {
+    fn amount(self, state: usize) -> usize {
+        state / self.step % self.size
+    }
+}
+
+struct Balance {
+    column: usize,
+    amount: usize,
+    penalty: i64,
+}
+
+struct Pool {
+    streams: u8,
+    column: usize,
+    deficit: i64,
+}
+
+struct Dispatch {
+    day: usize,
+    fee: i64,
+    capacity: usize,
+    modes: [u8; 2],
+    deliveries: [u16; STREAMS],
+}
+
+struct Schedule {
+    width: usize,
+    axes: Vec<Axis>,
+    balances: Vec<Balance>,
+    pools: Vec<Pool>,
+    fleet: Vec<Dispatch>,
+}
+
+fn members(mut set: u8) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if set == 0 {
+            return None;
+        }
+        let bit = set.trailing_zeros() as usize;
+        set &= set - 1;
+        Some(bit)
+    })
+}
+
+impl Dispatch {
+    // All nonempty loads in a mode cost the same. In each pass extend
+    // the cheapest reachable source by one more unit along any allowed
+    // stream. Read larger indices first as sources, before overwriting
+    // them. Retain one predecessor per dispatch and destination.
+    fn apply(
+        &self,
+        axes: &[Axis],
+        cost: &mut [i64],
+        via: &mut [u16],
+        reach: &mut [u16],
+        stop: &impl Fn() -> bool,
+    ) -> Option<()> {
+        for (i, v) in via.iter_mut().enumerate() {
+            *v = i as u16;
+        }
+        for mode in self.modes {
+            if mode == 0 {
+                continue;
+            }
+            for (i, v) in reach.iter_mut().enumerate() {
+                *v = i as u16;
+            }
+            for pass in 0..self.capacity {
+                if pass.is_multiple_of(32) && stop() {
+                    return None;
+                }
+                let mut better = false;
+                for i in 0..reach.len() {
+                    let mut source = reach[i];
+                    for j in members(mode) {
+                        let a = axes[j];
+                        if a.amount(i) + 1 < a.size {
+                            let from = reach[i + a.step];
+                            if cost[from as usize] < cost[source as usize] {
+                                source = from;
+                            }
+                        }
+                    }
+                    better |= source != reach[i];
+                    reach[i] = source;
+                }
+                if !better {
+                    break;
+                }
+            }
+            for (v, &from) in via.iter_mut().zip(reach.iter()) {
+                if cost[from as usize] < cost[*v as usize] {
+                    *v = from;
+                }
+            }
+        }
+        for (i, v) in via.iter_mut().enumerate() {
+            let price = cost[*v as usize] + self.fee;
+            if price < cost[i] {
+                cost[i] = price;
+            } else {
+                *v = i as u16;
+            }
+        }
+        Some(())
+    }
+}
+
+impl Schedule {
+    fn shift(&self, today: &[Balance]) -> usize {
+        today
+            .iter()
+            .zip(&self.axes)
+            .map(|(b, a)| b.amount * a.step)
+            .sum()
+    }
+
+    fn stock(&self, pool: &Pool, state: usize) -> i64 {
+        members(pool.streams)
+            .map(|j| self.axes[j].amount(state) as i64)
+            .sum::<i64>()
+            - pool.deficit
+    }
+
+    fn fill(&self, x: &mut [f64], stop: &impl Fn() -> bool) -> Option<i64> {
+        let n = self.axes.len();
+        let stride = self.width;
+        let per_day = self.pools.len() / (self.balances.len() / n);
+        let mut cost = vec![INF; stride];
+        cost[0] = 0;
+        let mut trace = vec![0_u16; stride * self.fleet.len()];
+        let mut reach = vec![0_u16; stride];
+        let mut next = 0;
+        for (day, today) in self.balances.chunks_exact(n).enumerate() {
+            if stop() {
+                return None;
+            }
+            // Each coordinate is bounded by the cumulative demand
+            // so adding today's demand cannot carry into another axis.
+            let shift = self.shift(today);
+            cost.copy_within(..stride - shift, shift);
+            cost[..shift].fill(INF);
+            while let Some(d) = self.fleet.get(next).filter(|d| d.day == day) {
+                if stop() {
+                    return None;
+                }
+                let via = &mut trace[next * stride..][..stride];
+                d.apply(&self.axes, &mut cost, via, &mut reach, stop)?;
+                next += 1;
+            }
+            let pools = &self.pools[day * per_day..][..per_day];
+            for (i, bill) in cost.iter_mut().enumerate() {
+                if *bill == INF {
+                    continue;
+                }
+                if pools.iter().any(|pool| self.stock(pool, i) < 0) {
+                    *bill = INF;
+                    continue;
+                }
+                for (b, a) in today.iter().zip(&self.axes) {
+                    *bill += a.amount(i) as i64 * b.penalty;
+                }
+            }
+        }
+        let (mut state, &best) = cost.iter().enumerate().min_by_key(|&(_, v)| v)?;
+        if best == INF {
+            return None;
+        }
+        for (day, today) in self.balances.chunks_exact(n).enumerate().rev() {
+            for (b, a) in today.iter().zip(&self.axes) {
+                x[b.column] = a.amount(state) as f64;
+            }
+            for pool in &self.pools[day * per_day..][..per_day] {
+                if pool.column != read::NONE {
+                    x[pool.column] = self.stock(pool, state) as f64;
+                }
+            }
+            while next > 0 && self.fleet[next - 1].day == day {
+                next -= 1;
+                let before = trace[next * stride + state] as usize;
+                let d = &self.fleet[next];
+                for j in members(d.modes[0] | d.modes[1]) {
+                    let a = self.axes[j];
+                    x[d.deliveries[j] as usize] = (a.amount(before) - a.amount(state)) as f64;
+                }
+                state = before;
+            }
+            state -= self.shift(today);
+        }
+        Some(best)
+    }
+}
+
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    // Prices are integral and at most 2^20. At most 1024 priced
+    // columns each carry at most 8191 units, so the sum is exact.
+    if p.num_vars() > 1024 {
+        return None;
+    }
+    let orders = read::orders(p, ids, &stop)?;
+    let schedule = Schedule::read(p, &orders)?;
+    let mut x = vec![0.; p.num_vars()];
+    let price = schedule.fill(&mut x, &stop)?;
+    for i in 0..p.num_rows() {
+        if let Some((gate, mut flows)) = gated_columns(p, &orders.integer, i)
+            && flows.any(|j| x[j] > 0.)
+        {
+            x[gate] = 1.;
+        }
+    }
+    let sign = p.sense().sign();
+    // Check the linear part first. An offset large enough to round
+    // away a missed fee must never turn a relaxation into a proof.
+    let mut bill = 0;
+    for (&c, &q) in p.objective().iter().zip(&x) {
+        if c != 0. && q != 0. {
+            bill += read::small(sign * c)? * read::small(q)?;
+        }
+    }
+    if bill != price || stop() {
+        return None;
+    }
+    let point = candidate(p, x, ids, 0.)?;
+    (sign * point.objective == price as f64 + sign * p.offset()).then_some(point)
+}

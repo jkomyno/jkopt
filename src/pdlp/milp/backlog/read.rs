@@ -10,9 +10,9 @@ pub(super) fn small(x: f64) -> Option<i64> {
 }
 
 #[derive(Clone, Copy)]
-struct Link {
-    gate: usize,
-    mode: i32,
+pub(super) struct Link {
+    pub(super) gate: usize,
+    pub(super) mode: i32,
 }
 
 fn triggers(p: &Problem, integer: &[bool], cost: &[f64]) -> Vec<Link> {
@@ -129,7 +129,15 @@ fn starts(p: &Problem) -> bool {
     })
 }
 
-pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Series> {
+pub(super) struct Orders {
+    pub(super) integer: Vec<bool>,
+    pub(super) stages: Vec<Stage>,
+    pub(super) position: Vec<usize>,
+    pub(super) link: Vec<Link>,
+    pub(super) last: Vec<bool>,
+}
+
+pub(super) fn orders(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Orders> {
     let n = p.num_vars();
     let cost = p.objective();
     let sign = p.sense().sign();
@@ -155,7 +163,6 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
     let link = triggers(p, &integer, cost);
     let mut stages = Vec::new();
     let mut position = vec![NONE; n];
-    let mut routes = Vec::new();
     for i in 0..p.num_rows() {
         let Some((end, s)) = balance(p, i, &link, &integer) else {
             continue;
@@ -171,19 +178,51 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         stages.push(s);
         for &j in p.constraints().row(i).0 {
             let flow = j as usize;
-            let Link { gate, mode } = link[flow];
-            if gate != NONE {
+            if link[flow].gate != NONE {
                 if position[flow] != NONE {
                     return None;
                 }
                 position[flow] = k;
-                routes.push((gate, mode, k));
             }
         }
     }
 
     if stages.len() < 2 || stop() {
         return None;
+    }
+    let mut last = vec![true; stages.len()];
+    for s in &mut stages {
+        if let Some(j) = s.previous.as_mut() {
+            *j = position[*j];
+            if !std::mem::take(last.get_mut(*j)?) {
+                return None;
+            }
+        }
+    }
+    Some(Orders {
+        integer,
+        stages,
+        position,
+        link,
+        last,
+    })
+}
+
+pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Series> {
+    let Orders {
+        integer,
+        mut stages,
+        position,
+        link,
+        last,
+    } = orders(p, ids, stop)?;
+    let cost = p.objective();
+    let sign = p.sense().sign();
+    let mut routes = Vec::new();
+    for (&Link { gate, mode }, &k) in link.iter().zip(&position) {
+        if gate != NONE && k != NONE {
+            routes.push((gate, mode, k));
+        }
     }
     // For each paid switch, merge all uses that could occur together.
     // Split only when every use selects one side of the same conflict.
@@ -211,14 +250,9 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         fees[group] = fees[group].min(small(sign * cost[gate])?);
     }
 
-    let mut last = vec![true; stages.len()];
-    for (k, s) in stages.iter_mut().enumerate() {
-        if let Some(j) = s.previous.as_mut() {
-            *j = position[*j];
-            if !std::mem::take(last.get_mut(*j)?) {
-                return None;
-            }
-            chains.join(k, *j, false);
+    for (k, s) in stages.iter().enumerate() {
+        if let Some(j) = s.previous {
+            chains.join(k, j, false);
         }
     }
     let mut ends: Vec<_> = last

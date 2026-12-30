@@ -250,3 +250,48 @@ fn interval_partition_matches_all_dispatch_subsets_and_tied_prices() {
         }
     }
 }
+
+#[test]
+fn integral_delivery_plan_matches_all_shared_and_incompatible_loads() {
+    let ids = (8..14).collect::<Vec<_>>();
+    for seed in 0..64 {
+        for paired in 0..4 {
+            let p = model(seed, paired, false);
+            let opt = solve(&p, &ids, || false).unwrap();
+            assert_eq!(opt.objective * p.sense().sign(), best(&p, paired, false));
+            assert_eq!(opt.violation, 0.);
+            for first in 0..=2 {
+                for second in 0..=2 {
+                    let q = stock(&p, first, second, false);
+                    let opt = solve(&q, &ids, || false).unwrap();
+                    assert_eq!(
+                        opt.objective * q.sense().sign(),
+                        limited(&q, paired, false, first, first + second)
+                    );
+                    assert_eq!(opt.violation, 0.);
+                }
+            }
+        }
+    }
+    let repeated = model(3, 3, true);
+    assert!(solve(&repeated, &ids, || false).is_none());
+    assert!(solve(&model(3, 3, false), &ids, || true).is_none());
+}
+
+#[test]
+fn an_offset_must_not_hide_the_price_of_an_extra_required_switch() {
+    let ids = (8..14).collect::<Vec<_>>();
+    let p = model(0, 0, false);
+    let mut charges = p.objective().to_vec();
+    charges[10..].fill(10.);
+    let p = Problem::minimize(
+        charges,
+        p.constraints().clone(),
+        p.row_bounds().clone(),
+        p.var_bounds().clone(),
+    )
+    .unwrap();
+    assert!(solve(&p, &ids, || false).is_none());
+    let p = p.with_offset(1e30).unwrap();
+    assert!(solve(&p, &ids, || false).is_none());
+}
