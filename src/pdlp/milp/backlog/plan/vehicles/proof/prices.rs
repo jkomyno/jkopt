@@ -51,7 +51,7 @@ impl Prices {
         stock
             + (0..data.days)
                 .filter(|t| allow & (1 << t) != 0)
-                .map(|t| self.truck[t] * data.small[t])
+                .map(|t| self.truck[t] * data.capacity[t][0])
                 .sum::<i64>()
     }
 }

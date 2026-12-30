@@ -140,7 +140,7 @@ impl Class {
 
         for (t, col) in truck.iter_mut().enumerate().take(data.days) {
             if allow & (1 << t) != 0 {
-                qty[k] = data.small[t] as f64;
+                qty[k] = data.capacity[t][0] as f64;
                 *col = Some(k);
                 k += 1;
             }

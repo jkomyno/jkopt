@@ -37,7 +37,7 @@ impl Trip<'_> {
         for (t, row) in trip.iter_mut().enumerate().take(data.days) {
             let bit = 1 << t;
             row[0] = flow.node();
-            flow.arc(row[0], 1, data.small[t], 0);
+            flow.arc(row[0], 1, data.capacity[t][0], 0);
             let count = data.regular[t] - i64::from(self.reserved & bit != 0);
             row[1] = flow.node();
 

@@ -18,7 +18,7 @@ impl Trucks {
         let mut sizes = [0; PERIODS];
         let mut data = Trucks {
             days,
-            small: [0; PERIODS],
+            capacity: [[0; 3]; PERIODS],
             large: [0; PERIODS],
             regular: [0; PERIODS],
             scale: 1,
@@ -26,6 +26,8 @@ impl Trucks {
         };
 
         let mut seen = vec![false; f.vehicles.len()];
+        let mut unit = 1;
+        let mut scale = [[0; 3]; PERIODS];
 
         for stop in &f.stops[first.first..first.end] {
             let t = stop.day;
@@ -38,16 +40,32 @@ impl Trucks {
             modes[t][idx] = stop.mode;
             sizes[t] += 1;
 
-            if idx == 0 {
-                data.small[t] = f.vehicles[stop.vehicle].free;
-            } else {
-                data.regular[t] += 1;
-                data.large[t] = data.large[t].max(f.vehicles[stop.vehicle].free);
+            // The first product occurs on every vehicle. Its coefficient
+            // determines how to restore a common unit when independently
+            // scaled rows have lost different common factors.
+            let weight = stop.weight[0];
+            unit = unit / gcd(unit, weight) * weight;
+            if unit > 1 << 20 {
+                return None;
             }
+            scale[t][idx] = weight;
         }
-
-        if sizes[..days].iter().any(|&v| v < 2) {
-            return None;
+        for (t, &n) in sizes.iter().enumerate().take(days) {
+            if n < 2 {
+                return None;
+            }
+            for (id, multiple) in scale[t].iter_mut().enumerate().take(n) {
+                *multiple = unit / *multiple;
+                let capacity = f.vehicles[carrier[t][id]].free * *multiple;
+                if capacity > 1 << 20 {
+                    return None;
+                }
+                data.capacity[t][id] = capacity;
+                if id > 0 {
+                    data.large[t] = data.large[t].max(capacity);
+                }
+            }
+            data.regular[t] = n as i64 - 1;
         }
 
         let mut gates = vec![u16::MAX; f.stops.iter().map(|s| s.gate as usize + 1).max()?];
@@ -96,7 +114,8 @@ impl Trucks {
                 customer.stops[t][id] = (g.first + j) as u16;
 
                 for (p, &weight) in customer.items[..g.len].iter_mut().zip(&stop.weight) {
-                    if p.weight != 0 && p.weight != weight {
+                    let weight = weight * scale[t][id];
+                    if weight > 1 << 20 || (p.weight != 0 && p.weight != weight) {
                         return None;
                     }
                     p.weight = weight;

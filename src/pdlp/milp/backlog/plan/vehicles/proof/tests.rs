@@ -201,7 +201,7 @@ pub(super) fn single_date(seed: i64) -> Trucks {
         days: 1,
         classes: Default::default(),
         scale: 6,
-        small: [1 + seed % 5; PERIODS],
+        capacity: [[1 + seed % 5; 3]; PERIODS],
         large: [2 + seed / 5 % 5; PERIODS],
         regular: [1 + seed % 2; PERIODS],
     };
@@ -251,7 +251,11 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
                     continue;
                 }
                 let c = &data.classes[id].customers[0];
-                space[id] += if k == 0 { data.small[0] } else { data.large[0] };
+                space[id] += if k == 0 {
+                    data.capacity[0][0]
+                } else {
+                    data.large[0]
+                };
                 bill += c.fee[usize::from(k != 0)][0] * data.scale;
             }
             for (i, g) in data.classes.iter().enumerate() {
@@ -322,4 +326,39 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
     assert_ne!(answer.second[0], 0);
     b.nodes = 1;
     assert!(trip.fit(&mut f, i64::MAX, &mut b).is_none());
+}
+
+#[test]
+fn proportional_rows_can_use_independent_space_units() {
+    for seed in 0..32 {
+        let mut f = fleet(seed);
+        let before = Trucks::read(&f).unwrap();
+        let factor = |i: usize| [2, 3, 5, 7][i % 4];
+        for (i, v) in f.vehicles.iter_mut().enumerate() {
+            v.free *= factor(i);
+        }
+        for s in &mut f.stops {
+            for w in &mut s.weight {
+                *w *= factor(s.vehicle);
+            }
+        }
+        let after = Trucks::read(&f).unwrap();
+        for (a, b) in before.classes.iter().zip(&after.classes) {
+            for (x, y) in a.customers.iter().zip(&b.customers) {
+                for (p, q) in x.products().iter().zip(y.products()) {
+                    for t in 0..before.days {
+                        for j in 0..=before.regular[t] as usize {
+                            assert_eq!(
+                                before.capacity[t][j] * q.weight,
+                                after.capacity[t][j] * p.weight
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let j = f.groups[1].first;
+        f.stops[j].weight[0] += 1;
+        assert!(Trucks::read(&f).is_none());
+    }
 }

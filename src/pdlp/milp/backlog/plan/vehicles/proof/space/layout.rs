@@ -46,13 +46,11 @@ impl Layout {
             return None;
         }
         let mut divisor = size;
-        let capacity =
-            |t: usize, id: usize| f.vehicles[f.stops[first.stops[t][id] as usize].vehicle].free;
         let mut n = 0;
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
-            for id in 0..=regular as usize {
+            for &capacity in &data.capacity[t][..=regular as usize] {
                 n += 1;
-                divisor = gcd(divisor, capacity(t, id));
+                divisor = gcd(divisor, capacity);
             }
         }
         if n > VEHICLES {
@@ -83,8 +81,8 @@ impl Layout {
                     due += item.demand[t] * units;
                 }
             }
-            for id in 0..=regular as usize {
-                let cap = (capacity(t, id) / divisor).min(available).min(due) as usize;
+            for (id, &capacity) in data.capacity[t][..=regular as usize].iter().enumerate() {
+                let cap = (capacity / divisor).min(available).min(due) as usize;
                 let stride = layout.width;
                 if cap >= WIDTH / stride {
                     return None;

@@ -55,7 +55,7 @@ impl Screen {
             }
 
             let rate = model.customers.iter().map(|c| c.fee[0][t]).min().unwrap() * UNIT
-                / data.small[t].max(1);
+                / data.capacity[t][0].max(1);
 
             let stock = base.truck[t];
             let changes: [i64; TRUCK] = [

@@ -68,7 +68,7 @@ struct Class {
 struct Trucks {
     classes: [Class; 2],
     days: usize,
-    small: Times,
+    capacity: [[i64; 3]; PERIODS],
     large: Times,
     regular: Times,
     scale: i64,
