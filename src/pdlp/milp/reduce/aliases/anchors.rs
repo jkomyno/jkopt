@@ -41,6 +41,7 @@ impl Patterns {
     fn profile(&self, p: &Problem, j: u32) -> Profile {
         let mut counts = [0; 3];
         let bounds = p.row_bounds();
+
         for &(_, i) in self.rows(j) {
             let i = i as usize;
             let k = if bounds.lower()[i] == bounds.upper()[i] {
@@ -79,8 +80,10 @@ pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool)
     }
 
     let mut edges = Vec::new();
+
     let mut anchors = vec![Anchor::default(); links.len()];
     let mut internal = Vec::new();
+
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
             return None;
@@ -88,6 +91,7 @@ pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool)
         let Some((mut a, mut b, negative)) = identity(p, i) else {
             continue;
         };
+
         if !links[a].free {
             std::mem::swap(&mut a, &mut b);
         }
@@ -111,11 +115,13 @@ pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool)
     // Apply all unambiguous assignments first, independent of row
     // order. Their entries are part of the evidence for other choices.
     let mut choices = 0;
+
     for range in edges.chunk_by(|a, b| a.copy == b.copy) {
         if let [edge] = range {
             edge.apply(links);
         } else {
             choices += 1;
+
             for edge in range {
                 let owner = &mut anchors[edge.owner as usize];
                 owner.split = true;
@@ -127,6 +133,7 @@ pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool)
     if choices != 0 {
         choose(p, links, &edges, &anchors, choices, stop)?;
     }
+
     for i in internal {
         let (a, b, negative) = identity(p, i as usize)?;
         join(links, a, b, negative);
@@ -147,10 +154,12 @@ fn choose(
         entries: Vec::with_capacity(a.nnz()),
         known: Vec::new(),
     };
+
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
             return None;
         }
+
         if identity(p, i).is_none() {
             patterns.entries.extend(
                 a.row(i)
@@ -160,7 +169,9 @@ fn choose(
             );
         }
     }
+
     patterns.entries.sort_unstable();
+
     for (j, anchor) in anchors.iter().enumerate() {
         if anchor.neighbors != 0 && !anchor.split {
             patterns.known.push(patterns.profile(p, j as u32));
@@ -174,28 +185,36 @@ fn choose(
     let mut overlap = vec![(u32::MAX, 0u32); links.len()];
     let mut selected = Vec::with_capacity(choices);
     let mut budget = a.nnz().saturating_mul(8);
+
     for range in edges.chunk_by(|a, b| a.copy == b.copy) {
         if range.len() < 2 {
             continue;
         }
+
         if stop() {
             return None;
         }
+
         let copy = range[0].copy;
         let extra = patterns.profile(p, copy);
+
         for &(_, r) in patterns.rows(copy) {
             let cols = a.row(r as usize).0;
             budget = budget.checked_sub(cols.len())?;
+
             for &j in cols {
                 let t = &mut overlap[links[j as usize].source as usize];
+
                 if t.0 != copy {
                     *t = (copy, 0);
                 }
+
                 t.1 += 1;
             }
         }
 
         let mut best = None;
+
         for &edge in range {
             let before = patterns.profile(p, edge.owner);
             let after = std::array::from_fn(|i| before[i] + extra[i]);
@@ -203,12 +222,15 @@ fn choose(
             let (old, prior) = patterns.matches(before);
             let mut merges = 0;
             let mut shared = 0u64;
+
             for &(_, r) in patterns.rows(edge.owner) {
                 let cols = a.row(r as usize).0;
                 budget = budget.checked_sub(cols.len())?;
+
                 for &j in cols {
                     let k = links[j as usize].source;
                     let (stamp, n) = overlap[k as usize];
+
                     if k == copy {
                         merges += 1;
                     } else if stamp == copy && k != edge.owner {
@@ -226,6 +248,7 @@ fn choose(
                 [_, 0, 0] => -degree,
                 _ => degree,
             };
+
             let score = (
                 Reverse(merges),
                 wide - old,
@@ -234,12 +257,15 @@ fn choose(
                 connectivity,
                 Reverse(size),
             );
+
             if best.is_none_or(|(key, _)| score > key) {
                 best = Some((score, edge));
             }
         }
+
         selected.push(best?.1);
     }
+
     for edge in selected {
         edge.apply(links);
     }

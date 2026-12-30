@@ -929,6 +929,7 @@ fn solve(
     } else {
         None
     };
+
     let mut restricted;
     let (base, ids, seed, learning) = if let Some(r) = &copies {
         restricted = hint.as_ref().and_then(|point| r.restrict(point));
@@ -951,6 +952,7 @@ fn solve(
         if let Some(point) = seed.as_mut() {
             reduce::move_point(base, model, &mut point.x);
         }
+
         model
     } else if indicators.is_empty() {
         base
@@ -1009,6 +1011,7 @@ fn solve(
         {
             reduce::move_point(model, problem, &mut seed.x);
         }
+
         if let Some(point) = &mut result.incumbent {
             reduce::move_point(model, base, &mut point.x);
         }
@@ -1019,6 +1022,7 @@ fn solve(
             if let Some(r) = copies {
                 point.x = r.expand(problem, point.x);
             }
+
             return candidate(problem, point.x, integer_columns, tolerance)
                 .filter(|restored| restored.objective == point.objective);
         }

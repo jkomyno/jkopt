@@ -85,11 +85,13 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     // Negation needs no constant shift. Keep a single explicit total
     // in its original units until its defining row has been projected.
     let mut votes = vec![Vote::default(); p.num_vars()];
+
     for (j, vote) in votes.iter_mut().enumerate() {
         if reverse_free(j) {
             vote.record(Signal::Price, true);
         }
     }
+
     let base = ids
         .iter()
         .filter(|&&j| bit(j))

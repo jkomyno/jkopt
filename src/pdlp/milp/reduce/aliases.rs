@@ -23,6 +23,7 @@ impl Link {
 // the last step from a free copy into a bounded or integer coordinate.
 fn root(links: &mut [Link], mut j: usize) -> (usize, bool) {
     let mut negative = false;
+
     while links[j].source as usize != j {
         let parent = links[links[j].source as usize];
         links[j].source = parent.source;
@@ -37,6 +38,7 @@ fn root(links: &mut [Link], mut j: usize) -> (usize, bool) {
 // Bounded and integer columns can be endpoints but never disappear.
 fn identity(p: &Problem, i: usize) -> Option<(usize, usize, bool)> {
     let rows = p.row_bounds();
+
     if rows.lower()[i] != 0. || rows.upper()[i] != 0. {
         return None;
     }
@@ -54,6 +56,7 @@ fn identity(p: &Problem, i: usize) -> Option<(usize, usize, bool)> {
 fn join(links: &mut [Link], a: usize, b: usize, negative: bool) -> bool {
     let (mut u, na) = root(links, a);
     let (mut v, nb) = root(links, b);
+
     if u == v {
         return true;
     }
@@ -84,6 +87,7 @@ fn matrix(
     let mut lower = Vec::with_capacity(m);
     let mut upper = Vec::with_capacity(m);
     let mut terms = Vec::new();
+
     ptr.push(0);
 
     for i in 0..p.num_rows() {
@@ -91,12 +95,14 @@ fn matrix(
             return None;
         }
         let (cols, coeff) = a.row(i);
+
         terms.clear();
 
         for (&j, &value) in cols.iter().zip(coeff) {
             let t = links[j as usize];
             terms.push((t.source, t.apply(value)));
         }
+
         terms.sort_unstable_by_key(|t| t.0);
         let start = values.len();
 
@@ -104,6 +110,7 @@ fn matrix(
             let value = group[1..]
                 .iter()
                 .try_fold(group[0].1, |v, t| exact(sum(v, t.1)))?;
+
             if value != 0. {
                 columns.push(group[0].0);
                 values.push(value);
@@ -113,6 +120,7 @@ fn matrix(
         // This drops definitions and redundant copies. A conflicting
         // cycle leaves a restriction on the representative.
         let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
         if values.len() == start && lo <= 0. && hi >= 0. {
             continue;
         }
@@ -120,6 +128,7 @@ fn matrix(
         lower.push(lo);
         upper.push(hi);
     }
+
     let a = Csr::from_raw_parts(lower.len(), links.len() - removed, ptr, columns, values).ok()?;
     Some((a, Bounds::new(lower, upper).ok()?))
 }
@@ -144,6 +153,7 @@ pub(in crate::pdlp::milp) fn aliases(
 
     let mut links = Vec::new();
     let mut ambiguous = false;
+
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
             return None;
@@ -151,6 +161,7 @@ pub(in crate::pdlp::milp) fn aliases(
         let Some((a, b, negative)) = identity(p, i) else {
             continue;
         };
+
         if !free(a) && !free(b) {
             continue;
         }
@@ -163,6 +174,7 @@ pub(in crate::pdlp::milp) fn aliases(
                     free: free(j),
                 })
                 .collect();
+
             for &j in ids {
                 links.get_mut(j)?.free = false;
             }
@@ -182,13 +194,16 @@ pub(in crate::pdlp::milp) fn aliases(
         .enumerate()
         .filter(|(j, t)| *j != t.source as usize)
         .count();
+
     if removed == 0 || stop() {
         return None;
     }
     let mut columns = Vec::with_capacity(n - removed);
     let mut copies = Vec::with_capacity(removed);
+
     for j in 0..n {
         let (source, negative) = root(&mut links, j);
+
         if source == j {
             columns.push(j);
         } else {
@@ -211,6 +226,7 @@ pub(in crate::pdlp::milp) fn aliases(
     }
 
     let mut cost = vec![0.; columns.len()];
+
     for (&v, t) in p.objective().iter().zip(&links) {
         if v != 0. {
             let target = &mut cost[t.source as usize];
@@ -224,6 +240,7 @@ pub(in crate::pdlp::milp) fn aliases(
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
     };
+
     let vars = Bounds::new(pick(vars.lower()), pick(vars.upper())).ok()?;
     let problem = build(cost, a, rows, vars)
         .ok()?
@@ -267,10 +284,12 @@ mod tests {
             ],
         )
         .unwrap();
+
         let mut lo = vec![f64::NEG_INFINITY; 5];
         let mut hi = vec![f64::INFINITY; 5];
         lo[4] = 5.;
         hi[4] = 6.;
+
         Problem::maximize(
             vec![2., 3., 1., -4., 0.],
             a,
@@ -304,6 +323,7 @@ mod tests {
         assert_eq!(result.incumbent.unwrap().x, [-6., 6., -6., -6., 6.]);
 
         let mut state = MilpWarmState::new();
+
         for _ in 0..2 {
             let result = state.solve(&p, &ids, Settings::default(), 1).unwrap();
             assert_eq!(result.status, MilpStatus::Optimal);
@@ -414,10 +434,12 @@ mod tests {
         for center in 0..3 {
             for reverse in [false, true] {
                 let mut entries = vec![(3, center, 1.)];
+
                 for j in 0..3 {
                     let i = if reverse { 2 - j } else { j };
                     entries.extend([(i, j, 1.), (i, 3, -1.)]);
                 }
+
                 let p = Problem::minimize(
                     vec![0.; 4],
                     Csr::from_triplets(4, 4, entries).unwrap(),
@@ -431,6 +453,7 @@ mod tests {
                 .unwrap();
                 let r = aliases(&p, &[0, 1, 2], || false).unwrap();
                 assert_eq!(r.problem.num_rows(), 3);
+
                 for i in 0..2 {
                     assert!(r.problem.constraints().row(i).0.contains(&(center as u32)));
                 }
@@ -445,9 +468,11 @@ mod tests {
         // free columns connects the second and third assignments.
         let edges = [(0, 3), (1, 3), (1, 4), (4, 5), (5, 2)];
         let ids = [0, 1, 2];
+
         for mask in 0..64 {
             let sign = |i: usize| if mask & (1 << i) == 0 { 1. } else { -1. };
             let mut entries = Vec::new();
+
             for (i, &(j, k)) in edges.iter().enumerate() {
                 let r = if mask < 32 { i } else { 4 - i };
                 let a = [0.25, 1., 2., -3., -7.][i];
@@ -467,6 +492,7 @@ mod tests {
             .unwrap();
             let r = aliases(&p, &ids, || false).unwrap();
             assert_eq!(r.columns, ids);
+
             for code in 0..27 {
                 let x = f64::from(code % 3 - 1);
                 let y = f64::from(code / 3 % 3 - 1);
