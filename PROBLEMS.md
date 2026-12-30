@@ -219,8 +219,13 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [`misc07` and `sp150x300d`](benchmarks/milp-routes.md), 196 of 196
   trials passed, up from 110. All 3,868 generated trials matched
   independent optima before the first LP.
+- [x] **Check the scheduling reductions across resource scales.**
+  On [three public models](benchmarks/milp-shifts.md#public-schedules)
+  all 198 trials ran faster and used fewer instructions. Across
+  2,808 generated scheduling trials, passes rose from 1,560 to 2,808
+  at a cap of one LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-routes.md#sample-and-wider-controls)
+  [latest three rounds](benchmarks/milp-shifts.md#sample-and-wider-controls)
   reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
   Signed copies alone reached 58 audited. Combined changes reduced
   this to 44 without copies and 43 with copies. Recover those passes

@@ -154,14 +154,18 @@ confirms the disputed objective, giving **24/24** with audited references.
 When the benchmark [split variables across columns](benchmarks/milp-copies.md),
 jkopt recovered all 144 audited passes, up from 19. The supplied
 references accepted 138. Across the 144 solves, time fell from 127.24
-to 9.47 seconds. The [route study](benchmarks/milp-routes.md)
-then checked 15 sample trials per model, with 360/360 audited and
-345/360 supplied passes. On two wider routing problems, passes rose
-from 110 to 196 of 196. All 196 finished before the first LP.
+to 9.47 seconds. On [two wider routing problems](benchmarks/milp-routes.md),
+passes rose from 110 to 196 of 196. All 196 finished before the first LP.
+
+The [latest sample comparison](benchmarks/milp-shifts.md#sample-and-wider-controls)
+kept 360/360 audited and 345/360 supplied passes while reducing solver
+time from 23.50 to 21.57 seconds. On [three public scheduling models](benchmarks/milp-shifts.md#public-schedules)
+all 198 runs used fewer instructions. Their combined time fell from
+50.94 to 27.68 seconds.
 
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls) and
-[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-routes.md#sample-and-wider-controls)
+[53 of 72](benchmarks/milp-transport.md). The [latest three rounds](benchmarks/milp-shifts.md#sample-and-wider-controls)
 each had 57 audited passes and 15 timeouts.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
@@ -173,8 +177,9 @@ At the one-LP cap jkopt matched every enumerated optimum in
 [784 longer or rescaled schedules](benchmarks/milp-calendars.md),
 [1,504 trials including shifted integer domains](benchmarks/milp-coordinates.md),
 [2,816 transport trials](benchmarks/milp-transport.md#generated-models),
-[1,536 inventory trials](benchmarks/milp-inventory.md#generated-models)
-and [3,868 route and control trials](benchmarks/milp-routes.md#generated-models).
+[1,536 inventory trials](benchmarks/milp-inventory.md#generated-models),
+[3,868 route and control trials](benchmarks/milp-routes.md#generated-models)
+and [2,808 scheduling trials](benchmarks/milp-shifts.md#generated-models).
 On a 300-period schedule in 13 formulations and three orders each,
 passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
 on the combined rewrite fell from 83.64 to 2.66 MB.
