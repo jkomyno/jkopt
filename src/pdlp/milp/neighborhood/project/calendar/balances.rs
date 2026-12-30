@@ -36,8 +36,8 @@ pub(in super::super) struct Schedule {
 }
 
 // Only a single chain of balances and one start row per group may
-// bypass general elimination. Disconnected components can use the
-// smaller independent enumerations in the caller.
+// bypass general elimination. Every choice must describe one
+// uninterrupted run with the same duration and height as its peers.
 pub(in super::super) fn read(
     p: &Problem,
     groups: &[(usize, Vec<usize>)],
@@ -181,13 +181,7 @@ pub(in super::super) fn read(
         offset += ids.len();
     }
     jobs.sort_unstable_by_key(|j| (j.release, j.latest, j.duration, j.load, j.due));
-    let mut horizon = 0;
-    for (i, j) in jobs.iter().enumerate() {
-        if i != 0 && j.release >= horizon {
-            return None;
-        }
-        horizon = horizon.max(j.latest + j.duration);
-    }
+    let horizon = jobs.iter().map(|j| j.latest + j.duration).max()?;
     Some(Schedule {
         model: Calendar {
             jobs,
@@ -202,22 +196,61 @@ pub(in super::super) fn read(
 
 impl Schedule {
     pub fn solve(&self, x: &mut [f64], rows: &[Row], stop: &impl Fn() -> bool) -> Option<f64> {
-        let (starts, best) = if self.peak {
-            self.model.minimum_peak(stop, WORK)?
-        } else {
-            self.model.minimum(stop)?
-        };
         let mut loads = [0.; HORIZON + 1];
-        for (job, start) in self.model.jobs.iter().zip(starts) {
-            x[self.columns[job.offset + start - job.release]] = 1.;
-            let row = &rows[self.times[job.group]];
-            let (y, offset) = row.price?;
-            // cost = max(0, start - due) in calendar coordinates.
-            // Undo the local origin shift for the actual start variable.
-            x[row.variable] = row.offset + start as f64 - f64::from(job.due) - offset;
-            x[y] = x[y].max(f64::from(job.cost(start)));
-            for v in &mut loads[start..start + job.duration] {
-                *v += job.load as f64;
+        let mut best = 0;
+        let mut rest = self.model.jobs.as_slice();
+        let mut part = Calendar {
+            capacity: self.model.capacity,
+            jobs: Vec::new(),
+            horizon: 0,
+        };
+
+        // Possible occupied slots form an interval for each job.
+        // Cut the sorted list wherever the next job cannot overlap
+        // any earlier job. Reuse a single buffer for separate parts.
+        while let Some(first) = rest.first() {
+            let mut end = first.latest + first.duration;
+            let mut count = 1;
+            while count < rest.len() && rest[count].release < end {
+                end = end.max(rest[count].latest + rest[count].duration);
+                count += 1;
+            }
+            let jobs = &rest[..count];
+            rest = &rest[count..];
+            let model = if count == self.model.jobs.len() {
+                &self.model
+            } else {
+                part.jobs.clear();
+                part.jobs.extend_from_slice(jobs);
+                part.horizon = end;
+                let mut offset = 0;
+                for job in &mut part.jobs {
+                    job.offset = offset;
+                    offset += job.latest + 1 - job.release;
+                }
+                &part
+            };
+            let (starts, cost) = if self.peak {
+                model.minimum_peak(stop, WORK)?
+            } else {
+                model.minimum(stop)?
+            };
+            best = if self.peak {
+                best.max(cost)
+            } else {
+                best + cost
+            };
+            for (job, start) in jobs.iter().zip(starts) {
+                x[self.columns[job.offset + start - job.release]] = 1.;
+                let row = &rows[self.times[job.group]];
+                let (y, offset) = row.price?;
+                // cost = max(0, start - due) in calendar coordinates.
+                // Undo the local origin shift for the actual start variable.
+                x[row.variable] = row.offset + start as f64 - f64::from(job.due) - offset;
+                x[y] = x[y].max(f64::from(job.cost(start)));
+                for v in &mut loads[start..start + job.duration] {
+                    *v += job.load as f64;
+                }
             }
         }
         for (row, load) in rows.iter().filter(|r| r.price.is_none()).zip(loads) {
@@ -233,20 +266,31 @@ mod tests {
     use super::*;
     use crate::{Bounds, Csr};
 
+    #[derive(PartialEq, Eq)]
+    enum Layout {
+        Connected,
+        Separate,
+        WrongTime,
+        WrongEnd,
+        ExtraLimit,
+    }
+
     // Six jobs, six possible starts, two units of capacity. Each run
     // lasts two slots. Reverse the balance equations, alternate their
     // signs, shift each start variable and change the load origin.
-    fn example(peak: bool, fault: usize) -> Problem {
-        let n = 55;
+    fn example(peak: bool, layout: Layout) -> Problem {
+        let slots = if layout == Layout::Separate { 14 } else { 7 };
+        let n = 48 + slots;
+        let last = 18 + slots;
         let mut matrix = Vec::new();
-        let mut lo = vec![0.; 26];
+        let mut lo = vec![0.; last + 1];
         let mut hi = lo.clone();
         let mut cost = vec![0.; n];
         let mut upper = vec![1.; n];
         let z = |t: usize| 36 + t;
         let sign = |t: usize| if t.is_multiple_of(2) { 1. } else { -1. };
-        for t in 0..7 {
-            let r = 6 - t;
+        for t in 0..slots {
+            let r = slots - 1 - t;
             lo[r] = sign(t);
             hi[r] = lo[r];
             upper[z(t)] = t as f64 + 3.;
@@ -256,9 +300,9 @@ mod tests {
             }
         }
         for g in 0..6 {
-            let clock = 43 + g;
-            let y = if peak { 49 } else { 49 + g };
-            let row = 7 + 3 * g;
+            let clock = 36 + slots + g;
+            let y = 42 + slots + if peak { 0 } else { g };
+            let row = slots + 3 * g;
             let local = g as f64;
             upper[clock] = 32.;
             upper[y] = 32.;
@@ -275,22 +319,37 @@ mod tests {
             for t in 0..6 {
                 let j = 6 * g + t;
                 matrix.push((row, j, 1.));
-                let at = t as f64 + local + if j == 5 && fault == 1 { 1. } else { 0. };
+                let at = t as f64
+                    + local
+                    + if j == 5 && layout == Layout::WrongTime {
+                        1.
+                    } else {
+                        0.
+                    };
                 if at != 0. {
                     matrix.push((row + 1, j, -at));
                 }
-                matrix.push((6 - t, j, -sign(t)));
-                if t + 2 < 7 {
-                    let end = if j == 0 && fault == 2 { 3 } else { t + 2 };
-                    matrix.push((6 - end, j, sign(end)));
+                let start = t + if layout == Layout::Separate && g % 2 == 1 {
+                    7
+                } else {
+                    0
+                };
+                matrix.push((slots - 1 - start, j, -sign(start)));
+                if start + 2 < slots {
+                    let end = if j == 0 && layout == Layout::WrongEnd {
+                        3
+                    } else {
+                        start + 2
+                    };
+                    matrix.push((slots - 1 - end, j, sign(end)));
                 }
                 if t == 0 {
-                    matrix.push((25, j, 1.));
+                    matrix.push((last, j, 1.));
                 }
             }
         }
         // An omitted restriction may prevent attaining the relaxed cost.
-        hi[25] = if fault == 3 { 0. } else { 2. };
+        hi[last] = if layout == Layout::ExtraLimit { 0. } else { 6. };
         let build = if peak {
             Problem::maximize
         } else {
@@ -298,7 +357,7 @@ mod tests {
         };
         build(
             cost,
-            Csr::from_triplets(26, n, matrix).unwrap(),
+            Csr::from_triplets(last + 1, n, matrix).unwrap(),
             Bounds::new(lo, hi).unwrap(),
             Bounds::new(vec![0.; n], upper).unwrap(),
         )
@@ -314,7 +373,7 @@ mod tests {
             .map(|g| (1, (6 * g..6 * g + 6).collect()))
             .collect::<Vec<_>>();
         for peak in [false, true] {
-            let p = example(peak, 0);
+            let p = example(peak, Layout::Connected);
             let map = Elimination::new(&p, &ids, true, &|| false).unwrap();
             let schedule = read(&p, &groups, &map, &|| false).unwrap();
             assert!(
@@ -330,11 +389,23 @@ mod tests {
             assert_eq!(answer.objective, if peak { 9. - 4. } else { 9. + 12. });
             assert_eq!(&answer.x[36..43], &[3., 4., 5., 6., 7., 8., 7.]);
         }
-        for fault in [1, 2] {
+        for fault in [Layout::WrongTime, Layout::WrongEnd] {
             let p = example(false, fault);
             let map = Elimination::new(&p, &ids, true, &|| false).unwrap();
             assert!(read(&p, &groups, &map, &|| false).is_none());
         }
-        assert!(solve(&example(false, 3), &ids, || false).is_none());
+        assert!(solve(&example(false, Layout::ExtraLimit), &ids, || false).is_none());
+    }
+
+    #[test]
+    fn disjoint_windows_share_one_peak_but_have_separate_start_indices() {
+        let ids = (0..36).collect::<Vec<_>>();
+        for peak in [false, true] {
+            let p = example(peak, Layout::Separate);
+            let answer = solve(&p, &ids, || false).unwrap();
+            assert_eq!(answer.violation, 0.);
+            // Each batch of three has minimum delays 0, 0 and 2.
+            assert_eq!(answer.objective, if peak { 9. - 2. } else { 9. + 4. });
+        }
     }
 }
