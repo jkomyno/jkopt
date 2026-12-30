@@ -1,0 +1,46 @@
+table	tool	baseline	candidate	options
+sample	jkopt	8c98e2e2	f31fae63	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	8c98e2e2	f31fae63	--panel sample --form mixed-shifted --orders 527189 222891 348119
+compact	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --rounds 3
+fixed	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 64
+compact-mixed	jkopt	8c98e2e2	f31fae63	--panel compact --form mixed-shifted --orders 629413
+duration	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 10000 --rounds 2
+limited	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 6400
+rewrite-signed	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form signed
+rewrite-redundant	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form redundant
+rewrite-split	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form split
+rewrite-odd	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form odd
+rewrite-slack	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form slack
+rewrite-mixed	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form mixed
+rewrite-objective	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form objective
+rewrite-mixed-objective	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form mixed-objective
+rewrite-complement	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form complement
+rewrite-mixed-complement	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form mixed-complement
+rewrite-shifted	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form shifted
+rewrite-mixed-shifted	jkopt	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders 589243 175361 --nodes 10000 --form mixed-shifted
+repeat-bounds	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 36000 --only mas74 mas76
+repeat-sets	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 48000 --only gen-ip002 gen-ip054 gen-ip021
+repeat-pack	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 7600 --only gmu-35-40 gmu-35-50
+repeat-spread	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 3000 --only neos17
+repeat-routes	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 120 --only neos-1396125
+repeat-travel	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 230 --only sp98ir
+repeat-caps	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 900 --only aligninq
+repeat-other	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 1800 --only tr12-30
+repeat-stages	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 4000 --only berlin_5_8_0 glass4
+repeat-values	jkopt	8c98e2e2	f31fae63	--panel compact --orders original --nodes 26000 --only pk1
+repeat-mixed-small	jkopt	8c98e2e2	f31fae63	--panel compact --form mixed-shifted --orders 629413 --nodes 3400 --only misc07
+repeat-mixed-large	jkopt	8c98e2e2	f31fae63	--panel compact --form mixed-shifted --orders 629413 --nodes 31000 --only gen-ip002 mas74 mas76
+time-public	check_timetables	8c98e2e2	f31fae63	--suite public --exact-references --rounds 2 --nodes 1000000000 --counters
+time-tiny	check_timetables	8c98e2e2	f31fae63	--suite tiny --rounds 1 --nodes 1000000000 --counters
+time-grid	check_timetables	8c98e2e2	f31fae63	--suite grid --seed 813579 --rounds 1 --nodes 1000000000 --counters
+time-prices	check_timetables	8c98e2e2	f31fae63	--suite prices --seed 613231 --rounds 2 --nodes 1000000000 --counters
+time-generated	check_timetables	8c98e2e2	f31fae63	--suite generated --seed 983441 --rounds 2 --nodes 1000000000 --counters
+time-limited	check_timetables	8c98e2e2	f31fae63	--suite public --exact-references --rounds 1 --nodes 6400 --counters
+time-pricing	check_timetables	8c98e2e2	f31fae63	--suite prices --seed 613231 --rounds 1 --nodes 5600 --counters
+time-networks	check_timetables	8c98e2e2	f31fae63	--suite generated --seed 983441 --rounds 1 --nodes 4096 --counters
+time-places	check_timetables	8c98e2e2	f31fae63	--suite generated --seed 227671 --rounds 1 --nodes 1800 --counters
+heap-duration	jkopt-heap	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 10000
+heap-shift	jkopt-heap	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --form mixed-shifted --orders 589243 175361 --nodes 10000
+heap-limited	jkopt-heap	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 6400
+heap-observe	jkopt-heap	8c98e2e2	f31fae63	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 1
+heap-compact	jkopt-heap	8c98e2e2	f31fae63	--panel compact --orders original --nodes 64

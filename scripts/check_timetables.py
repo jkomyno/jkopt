@@ -30,7 +30,6 @@ from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
 
-from compare_miplib import solve_checked
 from report_miplib import reference_option, reference_rows
 from run_stress import ROOT
 
@@ -257,6 +256,8 @@ def models(suite, seed=DEFAULT_SEED):
 
 
 def main():
+    from compare_miplib import solve_checked
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/release/jkopt")
     parser.add_argument("--baseline", type=Path)
