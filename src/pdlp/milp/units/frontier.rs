@@ -49,7 +49,8 @@ fn distances(adj: &[u128], mut left: u128, start: usize, d: &mut [u8]) -> usize 
     }
 }
 
-fn plan(adj: &[u128], steps: &mut [Step]) -> Option<usize> {
+fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usize)> {
+    let mut cost = 0;
     let mut left = u128::MAX >> (N - adj.len());
     let mut active = 0;
     let mut fringe = 0;
@@ -60,6 +61,11 @@ fn plan(adj: &[u128], steps: &mut [Step]) -> Option<usize> {
         if fringe == 0 {
             let start = bits(left).min_by_key(|&j| adj[j].count_ones())?;
             let tip = distances(adj, left, start, &mut distance);
+            let tip = if reverse {
+                distances(adj, left, tip, &mut distance)
+            } else {
+                tip
+            };
             distances(adj, left, tip, &mut distance);
             fringe = 1u128 << tip;
         }
@@ -101,13 +107,30 @@ fn plan(adj: &[u128], steps: &mut [Step]) -> Option<usize> {
             slots[j] = bit;
             active |= 1u128 << j;
         }
+        cost += 1 << active.count_ones();
         *step = Step {
             column: j as u8,
             keep,
             bit,
         };
     }
-    Some(width)
+    Some((cost, width))
+}
+
+// The two ends can have quite different numbers of unfinished
+// columns. Estimate the number of row checks by summing the possible
+// live masks at each cut. Only the better order runs the search.
+fn plan(adj: &[u128], steps: &mut [Step]) -> Option<usize> {
+    let first = sweep(adj, steps, false);
+    let mut other = [Step::default(); N];
+    let other = &mut other[..steps.len()];
+    if let Some(second) = sweep(adj, other, true)
+        && first.is_none_or(|score| second < score)
+    {
+        steps.copy_from_slice(other);
+        return Some(second.1);
+    }
+    Some(first?.1)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -118,13 +141,20 @@ struct Prefix {
     count: u8,
 }
 
+// Compute each closing position only once, before sorting the rows.
+struct Closing {
+    at: u8,
+    id: u16,
+}
+
 // Every coefficient and activity here is a small integer. Evaluate each
 // row once its last column enters the prefix. Codes 1 and 2 allow the
 // last bit to be off and on, respectively.
-fn choices(p: &Problem, rows: &[usize], j: usize, x: [u64; 2]) -> u8 {
+fn choices(p: &Problem, rows: &[Closing], j: usize, x: [u64; 2]) -> u8 {
     let mut allow = 3;
     let bounds = p.row_bounds();
-    for &i in rows {
+    for row in rows {
+        let i = usize::from(row.id);
         let (cols, vs) = p.constraints().row(i);
         let mut sum = 0.;
         let mut last = 0.;
@@ -156,7 +186,7 @@ struct Counts {
 
 fn quotas(
     p: &Problem,
-    local: &[usize],
+    local: &[Closing],
     order: &[usize],
     lower: usize,
     upper: usize,
@@ -167,7 +197,8 @@ fn quotas(
     let mut suffix = prefix;
     let mut used = 0u128;
     let b = p.row_bounds();
-    for &i in local {
+    for row in local {
+        let i = usize::from(row.id);
         let (cols, v) = p.constraints().row(i);
         let limit = b.lower()[i].max(-b.upper()[i]);
         if limit <= 0. {
@@ -265,7 +296,10 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
         for &j in cols {
             adj[j as usize] |= mask ^ (1u128 << j);
         }
-        local.push(i);
+        local.push(Closing {
+            at: 0,
+            id: i as u16,
+        });
     }
     if lower > upper {
         return None;
@@ -278,8 +312,11 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
     for (i, s) in steps.iter().enumerate() {
         order[s.column as usize] = i;
     }
-    let last = |i: usize| a.row(i).0.iter().map(|&j| order[j as usize]).max().unwrap();
-    local.sort_unstable_by_key(|&i| last(i));
+    for row in &mut local {
+        let (cols, _) = a.row(usize::from(row.id));
+        row.at = cols.iter().map(|&j| order[j as usize]).max()? as u8;
+    }
+    local.sort_unstable_by_key(|row| row.at);
     let mut rows = local.as_slice();
 
     let mut counts = [Counts::default(); N];
@@ -318,7 +355,7 @@ pub(super) fn minimize(p: &Problem, n: usize, stop: &dyn Fn() -> bool) -> Option
         }
         work = work.checked_sub(current.len())?;
         let j = step.column as usize;
-        let (here, rest) = rows.split_at(rows.partition_point(|&r| last(r) == k));
+        let (here, rest) = rows.split_at(rows.partition_point(|row| usize::from(row.at) == k));
         rows = rest;
 
         let Counts { least, most, full } = counts[k];
