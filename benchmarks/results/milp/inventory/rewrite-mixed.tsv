@@ -1,0 +1,7 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	mixed	629413	transfer	supportcase20	jkopt	1	Optimal	opt	45592	45592	min	4.5592000000000000e4	4.5592000000000000e4	0.0	5.4569682106375694e-12	0	0	1	1	1e-08	283482031	63463511	13.8	0.001094166	0.001478292	0.018203	1	1				0
+1	mixed	629413	transfer	supportcase20	baseline	2	NodeLimit	opt	45592	45592	min		7.3832755189323088e3			1	1683	1	1	1e-08	2969862246	637130892	58.34		0.129688041	0.147133	0	0				0
+1	mixed	814571	transfer	supportcase20	baseline	1	NodeLimit	opt	45592	45592	min		7.3832755189325198e3			1	1704	1	1	1e-08	2910463363	632496384	58.95		0.128613250	0.14612	0	0				0
+1	mixed	814571	transfer	supportcase20	jkopt	2	Optimal	opt	45592	45592	min	4.5592000000000000e4	4.5592000000000000e4	0.0	1.4551915228366852e-11	0	0	1	1	1e-08	283230474	62688095	13.8	0.001076167	0.001451917	0.017386	1	1				0
+1	mixed	735347	transfer	supportcase20	jkopt	1	Optimal	opt	45592	45592	min	4.5592000000000000e4	4.5592000000000000e4	0.0	7.2759576141834259e-12	0	0	1	1	1e-08	283455374	63515660	13.77	0.001113042	0.001477917	0.018169	1	1				0
+1	mixed	735347	transfer	supportcase20	baseline	2	NodeLimit	opt	45592	45592	min		7.3832755189324998e3			1	1715	1	1	1e-08	2917392744	628862238	58.69		0.128189709	0.144757	0	0				0

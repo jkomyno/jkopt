@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	supportcase20	Optimal	45592	45592	0	0	0	10	37039	24088
+1	ordered	original	1	baseline	supportcase20	Optimal	45592	45592	0	0	0	19	1254316	1229292
+1	ordered	reverse	1	baseline	supportcase20	Optimal	45592	45592	0	0	0	19	1254316	1229292
+1	ordered	reverse	1	jkopt	supportcase20	Optimal	45592	45592	0	0	0	10	37039	24088
+1	ordered	174387	1	jkopt	supportcase20	Optimal	45592	45592	0	0	0	10	37039	24088
+1	ordered	174387	1	baseline	supportcase20	Optimal	45592	45592	0	0	0	19	1254316	1229292

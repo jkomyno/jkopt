@@ -100,7 +100,7 @@ class HeapRecord(unittest.TestCase):
                 count, *increases = expected.pop(name)
                 changes = [0, 0, 0]
                 table = directory / f"{name}.tsv"
-                for _, case, a, b in self.paired_results(table, run["options"], count):
+                for _, case, a, b in paired_results(self, table, run["options"], count):
                     if name in ("heap-sample", "heap-different"):
                         self.assertEqual(a, b)
                     elif run["baseline"] == "bb76af7b":
@@ -126,32 +126,33 @@ class HeapRecord(unittest.TestCase):
         self.assertFalse(residuals)
 
     def check_table(self, table, options, count):
-        for args, case, a, b in self.paired_results(table, options, count):
+        for args, case, a, b in paired_results(self, table, options, count):
             if args.nodes == 64:
                 for key in ("objective", "bound", "nodes", "iterations"):
                     self.assertEqual(a[key], b[key])
             for key in ("allocations", "total_bytes", "peak_live_bytes"):
                 self.assertLessEqual(int(b[key]), int(a[key]), (case["name"], key))
 
-    def paired_results(self, table, options, count):
-        args, cases, orders = selection(argparse.ArgumentParser(), options.split())
-        with table.open() as stream:
-            reader = csv.DictReader(stream, delimiter="\t")
-            self.assertEqual(
-                reader.fieldnames,
-                ["round", "form", "order", "node_limit", "build", *FIELDS],
-            )
-            self.assertEqual(count, len(cases) * args.rounds * len(orders))
-            for case, _, fields, pair in trials(args, cases, orders, paired=True):
-                values = {}
-                for label in pair:
-                    row = next(reader)
-                    self.assertEqual(row["build"], label)
-                    self.assertNotIn(None, row)
-                    for key in ["name", "round", "form", "order", "node_limit"]:
-                        self.assertEqual(row[key], str(fields[key]))
-                    data = {k: row[k] for k in FIELDS}
-                    values[label] = validate(data, case["name"], args.nodes)
-                a, b = values["baseline"], values["jkopt"]
-                yield args, case, a, b
-            self.assertIsNone(next(reader, None))
+
+def paired_results(test, table, options, count):
+    args, cases, orders = selection(argparse.ArgumentParser(), options.split())
+    with table.open() as stream:
+        reader = csv.DictReader(stream, delimiter="\t")
+        test.assertEqual(
+            reader.fieldnames,
+            ["round", "form", "order", "node_limit", "build", *FIELDS],
+        )
+        test.assertEqual(count, len(cases) * args.rounds * len(orders))
+        for case, _, fields, pair in trials(args, cases, orders, paired=True):
+            values = {}
+            for label in pair:
+                row = next(reader)
+                test.assertEqual(row["build"], label)
+                test.assertNotIn(None, row)
+                for key in ["name", "round", "form", "order", "node_limit"]:
+                    test.assertEqual(row[key], str(fields[key]))
+                data = {k: row[k] for k in FIELDS}
+                values[label] = validate(data, case["name"], args.nodes)
+            a, b = values["baseline"], values["jkopt"]
+            yield args, case, a, b
+        test.assertIsNone(next(reader, None))
