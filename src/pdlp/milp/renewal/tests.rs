@@ -169,10 +169,34 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
             };
             assert_eq!(point.violation, 0.);
             assert_eq!(point.objective, expected);
-            assert!(bound <= expected && expected - bound < 1e-12);
+            assert_eq!(bound, expected);
         }
     }
     assert!(positive > 0);
+}
+
+#[test]
+fn period_prices_keep_exact_sums_and_round_inexact_sums_down() {
+    use crate::scalar::products::product_sum_sign;
+    let p = fixture(1, false);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let mut m = Model::read(&p, &ids).unwrap();
+    let period = &mut m.periods[0];
+    for price in [0.125, 1., 0.1, 0.3, f64::from_bits(3), f64::MAX / 8.] {
+        period.classes[0].rate = price;
+        period.classes[1].rate = price;
+        for prior in [0., 1., 0.1, 2.0_f64.powi(53)] {
+            for units in 1..=7 {
+                let v = period.charge(7 - units, 0, prior).unwrap();
+                assert!(v >= prior && v.is_finite());
+                let n = f64::from(units);
+                assert!(!product_sum_sign([[prior, 1.], [n, price], [-v, 1.]].into_iter()).is_lt());
+                if (price == 0.125 || price == 1.) && (prior == 0. || prior == 1.) {
+                    assert_eq!(v, prior + n * price);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -205,7 +229,7 @@ fn required_resales_can_pay_a_negative_opening_budget() {
         };
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected);
-        assert!(bound <= expected && expected - bound < 1e-12);
+        assert_eq!(bound, expected);
     }
 }
 

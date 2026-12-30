@@ -6,7 +6,10 @@
 //! as large, match the other inventory from youngest to oldest
 //! and sell any unmatched units at the next opportunity.
 
-use super::{Incumbent, Problem, candidate};
+use super::{
+    Incumbent, Problem, candidate,
+    rounding::{product, sum},
+};
 use std::collections::HashMap;
 
 mod model;
@@ -81,7 +84,12 @@ impl Period {
                 return None;
             }
             if units > 0 {
-                cost = c.rate.mul_add(f64::from(units), cost).next_down().max(cost);
+                // Directed operations preserve exact charges, including
+                // integral and binary fractions. A fused lower bound can
+                // be tighter if both individual operations would round.
+                let q = f64::from(units);
+                let floor = sum(cost, product(c.rate, q).0).0;
+                cost = c.rate.mul_add(q, cost).next_down().max(floor).max(cost);
             }
         }
         Some(cost)
