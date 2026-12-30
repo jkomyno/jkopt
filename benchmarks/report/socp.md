@@ -28,38 +28,38 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.5+a03515f | 20/24 | 39.5 ms | 1.00× | - | - | 3.9e-8 | 2.6e-10 | 1.9e-16 | 3.1e-15 | 15 |
-| clarabel/default 0.11.1 | 11/24 | 395 ms | 10.02× | 18.05× (11) | 11 · 0 · 0 | 5.2e-7 | 4.1e-8 | 1.1e-8 | 1.8e-9 | 15 |
-| scs/default 3.3.2 | 7/24 | 479 ms | 12.14× | 65.61× (7) | 7 · 0 · 0 | 3.8e-8 | 5.2e-9 | 3.9e-9 | 9.0e-9 | 275 |
+| jkopt/cpu-f64 0.1.5+a75faf14 | 20/24 | 40.4 ms | 1.00× | - | - | 3.9e-8 | 2.6e-10 | 1.9e-16 | 3.1e-15 | 15 |
+| clarabel/default 0.11.1 | 11/24 | 400 ms | 9.89× | 17.59× (11) | 11 · 0 · 0 | 5.2e-7 | 4.1e-8 | 1.1e-8 | 1.8e-9 | 15 |
+| scs/default 3.3.2 | 7/24 | 482 ms | 11.91× | 66.28× (7) | 7 · 0 · 0 | 3.8e-8 | 5.2e-9 | 3.9e-9 | 9.0e-9 | 275 |
 
 #### Solve time (median over trials)
 
 | Instance | Reference | jkopt/cpu-f64 | clarabel/default | scs/default |
 | --- | ---: | ---: | ---: | ---: |
-| chainsing-1000-1 | 30.180157 | **693 µs** | 33.5 ms | 47.7 ms |
-| chainsing-1000-2 | 30.180158 | **531 µs** | 53.9 ms | 63 ms |
-| chainsing-1000-3 | 30.180157 | **366 µs** | 36.1 ms | 28.3 ms |
-| chainsing-10000-2 | 302.61069 | **5.33 ms** | 519 ms | 630 ms |
-| chainsing-10000-3 | 302.61067 | **3.62 ms** | 428 ms | 460 ms |
-| chainsing-50000-2 | 1,513 | **26.5 ms** | late | late |
+| chainsing-1000-1 | 30.180157 | **737 µs** | 33.3 ms | 49.8 ms |
+| chainsing-1000-2 | 30.180158 | **545 µs** | 52.1 ms | 63.2 ms |
+| chainsing-1000-3 | 30.180157 | **374 µs** | 37.1 ms | 28.5 ms |
+| chainsing-10000-2 | 302.61069 | **5.68 ms** | 532 ms | 644 ms |
+| chainsing-10000-3 | 302.61067 | **3.79 ms** | 443 ms | 468 ms |
+| chainsing-50000-2 | 1,513 | **27.8 ms** | late | late |
 | db-plane-strain-prism | - | late | late | late |
-| db-shear-wall | - | **282 ms** | 800 ms | late |
+| db-shear-wall | - | **295 ms** | 835 ms | late |
 | joint_FC_12 | - | late | late | late |
 | joint_FC_7 | - | late | late | late |
 | joint_FC_9 | - | late | late | late |
-| nb_L1 | -13.012261 | **60.8 ms** | 177 ms | late |
-| nb_L2_bessel | -0.10256951 | **45 ms** | 134 ms | optimal (unchecked) |
-| nql30 | -0.94602405 | **2.97 ms** | optimal (unchecked) | late |
-| nql90 | -0.93135651 | **30.4 ms** | optimal (unchecked) | late |
-| qssp30 | -6.4966588 | **22.4 ms** | optimal (unchecked) | optimal (unchecked) |
-| qssp60 | -6.5626901 | **76.1 ms** | optimal (unchecked) | late |
-| sambal | - | **59.8 µs** | 222 µs | 965 µs |
-| sched_100_100_orig | 717,368 | **9.14 ms** | optimal (unchecked) | late |
-| sched_100_100_scaled | 27.330786 | **8.79 ms** | optimal (unchecked) | late |
-| sched_100_50_orig | 181,890 | **6.95 ms** | optimal (unchecked) | late |
-| sched_100_50_scaled | 67.165031 | **6.88 ms** | optimal (unchecked) | optimal (unchecked) |
-| sched_50_50_scaled | 7.8520384 | **1.35 ms** | 51.6 ms | 46 ms |
-| strictmin_2D_43_dual | - | **245 ms** | 827 ms | late |
+| nb_L1 | -13.012261 | **62.8 ms** | 191 ms | late |
+| nb_L2_bessel | -0.10256951 | **46.5 ms** | 140 ms | optimal (unchecked) |
+| nql30 | -0.94602405 | **3.18 ms** | optimal (unchecked) | late |
+| nql90 | -0.93135651 | **31.8 ms** | optimal (unchecked) | late |
+| qssp30 | -6.4966588 | **24 ms** | optimal (unchecked) | optimal (unchecked) |
+| qssp60 | -6.5626901 | **79.5 ms** | optimal (unchecked) | late |
+| sambal | - | **66.7 µs** | 221 µs | 1.38 ms |
+| sched_100_100_orig | 717,368 | **9.77 ms** | optimal (unchecked) | late |
+| sched_100_100_scaled | 27.330786 | **9.09 ms** | optimal (unchecked) | late |
+| sched_100_50_orig | 181,890 | **7.27 ms** | optimal (unchecked) | late |
+| sched_100_50_scaled | 67.165031 | **7.31 ms** | optimal (unchecked) | optimal (unchecked) |
+| sched_50_50_scaled | 7.8520384 | **1.44 ms** | 53.4 ms | 46.7 ms |
+| strictmin_2D_43_dual | - | **260 ms** | 869 ms | late |
 
 #### Relative error to the known optimum
 

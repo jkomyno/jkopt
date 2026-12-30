@@ -28,38 +28,38 @@ Bold marks the fastest solved configuration.
 
 | Solver | Solved / available | Time SGM | Time / jkopt | Paired / jkopt | jkopt faster · tie · slower | Median error to optimum | Median duality gap | Median primal residual | Median dual residual | Median iterations |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| jkopt/cpu-f64 0.1.5+a03515f | 24/24 | 4.88 ms | 1.00× | - | - | 1.1e-8 | 1.1e-10 | 3.9e-15 | 1.7e-15 | 10.5 |
-| piqp/default 0.8.2 | 20/24 | 26.9 ms | 5.51× | 1.56× (20) | 12 · 2 · 6 | 5.6e-9 | 1.6e-10 | 8.5e-15 | 5.4e-14 | - |
-| osqp/default 1.1.3 | 9/24 | 287 ms | 58.82× | 5.50× (9) | 9 · 0 · 0 | 4.0e-9 | 2.2e-10 | 2.5e-11 | 4.9e-15 | 125 |
+| jkopt/cpu-f64 0.1.5+a75faf14 | 24/24 | 5.03 ms | 1.00× | - | - | 1.1e-8 | 1.1e-10 | 3.9e-15 | 1.7e-15 | 10.5 |
+| piqp/default 0.8.2 | 20/24 | 27.1 ms | 5.39× | 1.57× (20) | 12 · 1 · 7 | 5.6e-9 | 1.6e-10 | 8.5e-15 | 5.4e-14 | - |
+| osqp/default 1.1.3 | 9/24 | 287 ms | 57.11× | 5.64× (9) | 9 · 0 · 0 | 4.0e-9 | 2.2e-10 | 2.5e-11 | 4.9e-15 | 125 |
 
 #### Solve time (median over trials)
 
 | Instance | Reference | jkopt/cpu-f64 | piqp/default | osqp/default |
 | --- | ---: | ---: | ---: | ---: |
-| aug3d | 554.06773 | **1.45 ms** | 3.03 ms | 5.48 ms |
-| boyd1 | -61735220 | **21.7 ms** | late | late |
-| cvxqp2_m | 820,155 | **10.9 ms** | 16.2 ms | 19.1 ms |
-| dtoc3 | 235.26248 | **2.46 ms** | 6.43 ms | 28.2 ms |
-| dualc2 | 3,551 | **61.4 µs** | 257 µs | 1.05 ms |
-| hs21 | -99.96 | **33.9 µs** | 44.7 µs | 162 µs |
-| hs35mod | 0.25 | **23.6 µs** | 48.5 µs | 182 µs |
-| laser | 2,409,601 | **596 µs** | 1.79 ms | 3.28 ms |
-| liswet12 | 1,737 | **75.5 ms** | 139 ms | IL |
-| liswet5 | 25.034253 | **7.1 ms** | 25.8 ms | IL |
-| liswet6 | 24.995748 | **6.98 ms** | optimal (unchecked) | IL |
-| liswet7 | 498.84089 | **2.59 ms** | IL | IL |
-| qbandm | 16,352 | 3.24 ms | **2.03 ms** | IL |
-| qpcboei2 | 8,171,962 | 969 µs | **959 µs** | IL |
-| qsc205 | -0.0058139518 | **484 µs** | optimal (unchecked) | 1.17 ms |
-| qscfxm1 | 16,882,692 | 2.88 ms | **2.68 ms** | IL |
-| qscfxm2 | 27,776,162 | 6.72 ms | **5.98 ms** | IL |
-| qscsd1 | 8.6666667 | 1.03 ms | **992 µs** | optimal (unchecked) |
-| qscsd6 | 50.808214 | 2.69 ms | **1.95 ms** | IL |
-| qshare1b | 720,078 | 985 µs | **782 µs** | IL |
-| qship08l | 2,376,041 | **54.5 ms** | 79.8 ms | IL |
-| ubh1 | 1.1160008 | **1.84 ms** | 18 ms | IL |
-| values | -1.3966211 | 1.25 ms | **649 µs** | optimal (unchecked) |
-| zecevic2 | -4.125 | **23.2 µs** | 45.7 µs | 167 µs |
+| aug3d | 554.06773 | **1.5 ms** | 3.02 ms | 5.55 ms |
+| boyd1 | -61735220 | **22.8 ms** | late | late |
+| cvxqp2_m | 820,155 | **11.3 ms** | 16.9 ms | 19.7 ms |
+| dtoc3 | 235.26248 | **2.53 ms** | 6.46 ms | 28.7 ms |
+| dualc2 | 3,551 | **53.7 µs** | 266 µs | 1.14 ms |
+| hs21 | -99.96 | **31.5 µs** | 46.7 µs | 173 µs |
+| hs35mod | 0.25 | **24 µs** | 47.1 µs | 166 µs |
+| laser | 2,409,601 | **612 µs** | 1.9 ms | 3.39 ms |
+| liswet12 | 1,737 | **80 ms** | 145 ms | IL |
+| liswet5 | 25.034253 | **7.34 ms** | 26.6 ms | IL |
+| liswet6 | 24.995748 | **7.27 ms** | optimal (unchecked) | IL |
+| liswet7 | 498.84089 | **2.81 ms** | IL | IL |
+| qbandm | 16,352 | 3.29 ms | **2.04 ms** | IL |
+| qpcboei2 | 8,171,962 | 991 µs | **923 µs** | IL |
+| qsc205 | -0.0058139518 | **473 µs** | optimal (unchecked) | 1.16 ms |
+| qscfxm1 | 16,882,692 | 2.94 ms | **2.63 ms** | IL |
+| qscfxm2 | 27,776,162 | 6.98 ms | **6.2 ms** | IL |
+| qscsd1 | 8.6666667 | 1.08 ms | **1.07 ms** | optimal (unchecked) |
+| qscsd6 | 50.808214 | 2.84 ms | **1.99 ms** | IL |
+| qshare1b | 720,078 | 1.04 ms | **774 µs** | IL |
+| qship08l | 2,376,041 | **56.9 ms** | 83.2 ms | IL |
+| ubh1 | 1.1160008 | **1.93 ms** | 18.5 ms | IL |
+| values | -1.3966211 | 1.27 ms | **658 µs** | optimal (unchecked) |
+| zecevic2 | -4.125 | **23.5 µs** | 50.3 µs | 170 µs |
 
 #### Relative error to the known optimum
 

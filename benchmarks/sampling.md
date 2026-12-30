@@ -23,9 +23,35 @@ mise run bench -- --profile panel
 
 [Latest sample report](report/README.md) · [Runner and resume options](../bench/README.md) · [Panel members](panel.tsv)
 
+## December 30 sample
+
+On one Apple M5 Pro CPU thread, `a75faf14` passed **103 of 108**
+models under the original checks, up from 90. The [December 30
+run](results/sampling/run/) kept every earlier pass. The two runs
+used the same inputs, solver order, budgets and competitor versions.
+The working tree also had edits to `PROBLEMS.md` and `uv.lock`.
+The benchmark adapter used its pinned dependencies.
+
+| Family | [December 28](results/sampling/2026-12-28/) | [December 30](results/sampling/run/) | Limit per model |
+| --- | ---: | ---: | ---: |
+| LP | 24/24 | 24/24 | 3 s |
+| QP | 24/24 | 24/24 | 1.8 s |
+| SOCP | 20/24 | 20/24 | 1 s |
+| MILP | 10/24 | 23/24 | 1 s |
+| Small NLP | 12/12 | 12/12 | 2 s |
+
+These are unweighted counts from one trial per solver and model.
+The [weighted report](report/README.md) estimates panel coverage.
+The same four SOCPs timed out. Total MILP solve time fell from
+14.04 to 1.51 seconds, with no remaining MILP timeouts. The sole
+rejection was `ic97_potential`. The point passed, but its bound of
+3,942 excludes the supplied reference at `1e-8`. A separate
+[integer proof](results/milp/periods/proof.tsv) confirms 3,942.
+The sample runner retains the supplied value.
+
 ## December 28 sample
 
-The [new run](results/sampling/run/) used the same 108 inputs,
+The [December 28 run](results/sampling/2026-12-28/) used the same 108 inputs,
 solver order, deadlines and competitor versions as the
 [December 25 run](results/sampling/2026-12-25/). On one M5 Pro
 CPU thread, `a03515f` passed 90 of 108 cases, up from 88. Every
@@ -41,8 +67,7 @@ in `PROBLEMS.md` and `uv.lock`. The adapter used its pinned dependencies.
 | Small NLP | 12/12 | 12/12 | 2 s |
 
 These are unweighted counts from one trial per solver and input.
-The [report](report/README.md) also estimates pass rates using stratum
-weights. The new passes were `db-shear-wall` and `neos-3627168-kasai`.
+The new passes were `db-shear-wall` and `neos-3627168-kasai`.
 All 18 misses were timeouts. The following full-panel results and
 sampling calibration still describe the earlier build.
 

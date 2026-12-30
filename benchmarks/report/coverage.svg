@@ -48,15 +48,15 @@
 <text x="745" y="350" fill="#4659a3">25.9%</text>
 <text x="20" y="402">MILP</text><text x="90" y="402">HiGHS</text>
 <rect x="235" y="384" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="384" width="135.42" height="11" fill="#007566"/>
-<text x="660" y="402" fill="#007566">34.7%</text>
+<rect x="235" y="384" width="368.33" height="11" fill="#007566"/>
+<text x="660" y="402" fill="#007566">94.4%</text>
 <rect x="235" y="399" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="399" width="89.38" height="11" fill="#4659a3"/>
 <text x="745" y="402" fill="#4659a3">22.9%</text>
 <text x="20" y="454">MILP</text><text x="90" y="454">SCIP</text>
 <rect x="235" y="436" width="390" height="11" fill="#e6edf2"/>
-<rect x="235" y="436" width="135.42" height="11" fill="#007566"/>
-<text x="660" y="454" fill="#007566">34.7%</text>
+<rect x="235" y="436" width="368.33" height="11" fill="#007566"/>
+<text x="660" y="454" fill="#007566">94.4%</text>
 <rect x="235" y="451" width="390" height="11" fill="#e6edf2"/>
 <rect x="235" y="451" width="43.33" height="11" fill="#4659a3"/>
 <text x="745" y="454" fill="#4659a3">11.1%</text>
