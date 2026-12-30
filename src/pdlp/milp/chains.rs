@@ -2,13 +2,30 @@
 //! cross-chain pair. Dropping inactive big-M rows gives a lower bound.
 //! Only the reconstructed point has to satisfy those rows.
 
-use super::{Incumbent, Problem, candidate};
+use super::{
+    Incumbent, Problem, candidate,
+    rounding::{product, sum},
+};
 
 #[derive(Clone, Copy)]
 struct Arc {
-    from: usize,
-    to: usize,
+    // At most 64 job variables and 64^2 / 4 order switches.
+    from: u16,
+    to: u16,
+    // Directed addition yields either an exact lag or adjacent
+    // endpoints. One bit recovers the upper endpoint.
+    raised: bool,
     lag: f64,
+}
+
+impl Arc {
+    fn upper(self) -> f64 {
+        if self.raised {
+            self.lag.next_up()
+        } else {
+            self.lag
+        }
+    }
 }
 
 struct Merge {
@@ -102,16 +119,18 @@ impl Merge {
 
             if let Some((k, a)) = switch {
                 let a = super::units::quotient(a, unit)?;
-                let mut record = |from, to, a: f64, rhs: f64| {
+                let mut record = |from: usize, to: usize, a: f64, rhs: f64| {
                     let bit = usize::from(a < 0.);
-                    let delay = rhs - a.min(0.);
-                    if delay.next_down() <= 0.
-                        || !delay.is_finite()
+                    let delay = sum(rhs, -a.min(0.));
+                    if delay.0 <= 0.
+                        || !delay.0.is_finite()
+                        || !delay.1.is_finite()
                         || switches[k][bit]
                             .replace(Arc {
-                                from,
-                                to,
-                                lag: delay,
+                                from: from as u16,
+                                to: to as u16,
+                                lag: delay.0,
+                                raised: delay.0 != delay.1,
                             })
                             .is_some()
                     {
@@ -169,7 +188,7 @@ impl Merge {
 
             if a.from != b.to
                 || a.to != b.from
-                || side[a.from] == side[a.to]
+                || side[a.from as usize] == side[a.to as usize]
                 || !seen.insert((a.from.min(a.to), a.from.max(a.to)))
             {
                 return None;
@@ -212,7 +231,8 @@ pub(super) fn trial(
     // At a fixed pair of prefix lengths only the last job on each side
     // is needed if we relax each incoming cross lag to its minimum.
     for arc in model.pairs.iter().flatten() {
-        separation[arc.to] = separation[arc.to].min(arc.lag.next_down());
+        let j = arc.to as usize;
+        separation[j] = separation[j].min(arc.lag);
     }
 
     let mut layer = vec![Vec::new(); a.len() + 1];
@@ -237,15 +257,20 @@ pub(super) fn trial(
                     let Some(&j) = model.chains[s].get([i, depth - i][s]) else {
                         continue;
                     };
-                    let t = model.release[j]
-                        .max((label.last[s] + model.lag[j]).next_down())
-                        .max((label.last[1 - s] + separation[j]).next_down());
+                    let mut t = model.release[j];
+                    // Rounding only in the necessary direction keeps
+                    // exact sums exact, including integer and half slots.
+                    if label.last[s].is_finite() {
+                        t = t.max(sum(label.last[s], model.lag[j]).0);
+                    }
+                    if label.last[1 - s].is_finite() {
+                        t = t.max(sum(label.last[1 - s], separation[j]).0);
+                    }
 
                     let mut value = label;
                     value.last[s] = t;
                     value.order |= (s as u64) << depth;
-                    value.cost =
-                        (label.cost + (sign * p.objective()[j] * t).next_down()).next_down();
+                    value.cost = sum(label.cost, product(sign * p.objective()[j], t).0).0;
 
                     if !t.is_finite() || !value.cost.is_finite() {
                         return None;
@@ -279,13 +304,13 @@ pub(super) fn trial(
         let j = chain[count[s]];
 
         if count[s] != 0 {
-            x[j] = x[j].max((x[chain[count[s] - 1]] + model.lag[j]).next_up());
+            x[j] = x[j].max(sum(x[chain[count[s] - 1]], model.lag[j]).1);
         }
         for (&k, pair) in ids.iter().zip(&model.pairs) {
             for (bit, arc) in pair.iter().enumerate() {
-                if arc.to == j && placed[arc.from] {
+                if arc.to as usize == j && placed[arc.from as usize] {
                     x[k] = bit as f64;
-                    x[j] = x[j].max((x[arc.from] + arc.lag.next_up()).next_up());
+                    x[j] = x[j].max(sum(x[arc.from as usize], arc.upper()).1);
                 }
             }
         }
@@ -391,15 +416,18 @@ mod tests {
             assert_eq!(answer.status, MilpStatus::Optimal);
             assert_eq!(answer.nodes, 0);
             assert_eq!(point.violation, 0.);
-            assert!(lower <= optimum && optimum <= point.objective);
-            assert!(point.objective - lower < 1e-10);
+            assert_eq!(lower, optimum);
+            assert_eq!(point.objective, optimum);
         }
     }
 
     #[test]
     fn a_structural_retry_preserves_the_directed_rounding_interval() {
         use super::super::{Origin, search};
-        let p = instance(47, false, false);
+        // Three quarters of one ulp at the optimum of 78.5.
+        let p = instance(47, false, false)
+            .with_offset(3. / (1_u64 << 48) as f64)
+            .unwrap();
         let (point, Some(lower)) = trial(&p, &IDS, || false).unwrap() else {
             panic!()
         };
@@ -418,6 +446,20 @@ mod tests {
         .unwrap();
         assert_eq!(answer.status, MilpStatus::NodeLimit);
         assert_eq!(answer.nodes, 0);
+        let relaxed = search(
+            &p,
+            &IDS,
+            Settings::default(),
+            1,
+            &|_| {},
+            Origin::Recognition,
+        )
+        .unwrap();
+        assert_eq!(relaxed.status, MilpStatus::Optimal);
+        assert_eq!(relaxed.nodes, 0);
+        assert_eq!(relaxed.best_bound, answer.best_bound);
+        assert_eq!(relaxed.gap, answer.gap);
+        assert!(relaxed.gap.unwrap() > 0.);
         assert_eq!(answer.incumbent.unwrap().objective, point.objective);
         assert_eq!(answer.best_bound, Some(lower));
         assert_eq!(
