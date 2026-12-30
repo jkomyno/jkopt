@@ -11,7 +11,7 @@
 //! whole relaxation. Accept only if the lift also passes every original
 //! row, including any extra restrictions omitted from the bound.
 
-use super::{Incumbent, Problem, candidate, read, small};
+use super::{Incumbent, Lane, Problem, candidate, read, small};
 
 mod prices;
 mod profiles;
@@ -61,7 +61,9 @@ struct Pattern {
 // sums, differences and thresholds fit comfortably in i64.
 struct Edge {
     ends: [usize; 2],
-    lane: usize,
+    // There are at most 1,024 switches and as many flow columns.
+    flow: u16,
+    switch: u16,
     cap: usize,
     fixed: i64,
     rate: i64,
@@ -159,29 +161,18 @@ fn closed(p: &Problem) -> Vec<bool> {
     empty
 }
 
-pub(in crate::pdlp::milp) fn solve(
+// Release the original lane records and closure flags before
+// allocating the price tables.
+fn connect(
     p: &Problem,
     ids: &[usize],
-    tol: f64,
-    stop: impl Fn() -> bool,
-) -> Option<Incumbent> {
-    if ids.len() > 1024 || 2 * ids.len() != p.num_vars() || stop() {
-        return None;
-    }
-    let (lanes, margins) = read(p, ids)?;
-    let n = margins.len();
-    if !(4..=N).contains(&n) || margins.iter().any(|&v| v >= N as f64) {
-        return None;
-    }
-    let mut amounts = [0; N];
-    for (q, v) in amounts.iter_mut().zip(margins) {
-        *q = v as usize;
-    }
-    let amounts = &amounts[..n];
-    let mut neighbors = [0u64; N];
+    lanes: Vec<Lane>,
+    amounts: &[usize],
+    neighbors: &mut [u64],
+) -> Option<Vec<Edge>> {
     let mut edges = Vec::with_capacity(lanes.len());
     let empty = closed(p);
-    for (index, lane) in lanes.iter().enumerate() {
+    for lane in &lanes {
         let [i, j] = lane.ends;
         let cap = amounts[i].min(amounts[j]).min(lane.cap as usize);
         if cap == 0 || empty[lane.flow] || empty[lane.switch] {
@@ -194,7 +185,8 @@ pub(in crate::pdlp::milp) fn solve(
         neighbors[j] |= 1 << i;
         edges.push(Edge {
             ends: lane.ends,
-            lane: index,
+            flow: lane.flow as u16,
+            switch: lane.switch as u16,
             cap,
             fixed: i64::from(small(lane.setup)?) * SCALE,
             rate: i64::from(small(lane.rate.abs())?) * lane.rate.signum() as i64 * SCALE,
@@ -220,11 +212,35 @@ pub(in crate::pdlp::milp) fn solve(
             return None;
         }
     }
+    Some(edges)
+}
+
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    tol: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    if ids.len() > 1024 || 2 * ids.len() != p.num_vars() || stop() {
+        return None;
+    }
+    let (lanes, margins) = read(p, ids)?;
+    let n = margins.len();
+    if !(4..=N).contains(&n) || margins.iter().any(|&v| v >= N as f64) {
+        return None;
+    }
+    let mut amounts = [0; N];
+    for (q, v) in amounts.iter_mut().zip(margins) {
+        *q = v as usize;
+    }
+    let amounts = &amounts[..n];
+    let mut neighbors = [0u64; N];
+    let mut edges = connect(p, ids, lanes, amounts, &mut neighbors)?;
     let neighbors = &neighbors[..n];
     if !bipartite(neighbors) || stop() {
         return None;
     }
-    edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.cost(e.cap) / e.cap as i64), e.lane));
+    edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.cost(e.cap) / e.cap as i64), e.flow));
     let mut table = Tables::new(&mut edges, amounts);
     let mut budget = Budget {
         remaining: 80_000_000,
@@ -254,9 +270,8 @@ pub(in crate::pdlp::milp) fn solve(
                 if q != options[usize::from(selection[j])].quantity[i] {
                     return None;
                 }
-                let lane = &lanes[e.lane];
-                x[lane.flow] = f64::from(q);
-                x[lane.switch] = f64::from(q > 0);
+                x[usize::from(e.flow)] = f64::from(q);
+                x[usize::from(e.switch)] = f64::from(q > 0);
                 total += e.cost(usize::from(q));
             }
             if total != lower + loss || stop() {
