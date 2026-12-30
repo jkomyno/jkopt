@@ -170,7 +170,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [x] **Finish the 24 sample MILPs at one second.** Across three input
   orders and three rounds, [all 216 trials](benchmarks/milp-sample.md)
   finished on time. The supplied references accepted 207. An
-  [integer proof](benchmarks/results/milp/periods/proof.tsv) confirms
+  [replayable integer proof](benchmarks/milp-sample.md#why-the-scores-differ) confirms
   the remaining objective of 3,942. Keep the two scores separate.
   The combined formulation changes passed 120/120 audited checks.
   The solver matched all 512 independently enumerated trials within
@@ -184,14 +184,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [Eighteen families](benchmarks/milp-fleet.md) passed 1,800/1,800
   trials at the one-LP cap, up from 160. On `neos-4954672-berkel`,
   the solver closed the 20.60% gap at 2,612,710 in three ordinary
-  runs and five rewrites.
-- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-fleet.md#public-controls)
+  runs and five rewrites. A [follow-up](benchmarks/milp-calendars.md)
+  cut relaxations from 2,909 to 206 and allocations at 4,096 nodes
+  from 515,004 to 336. All 784 longer or rescaled trials finished
+  before the first LP.
+- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-calendars.md#public-controls)
   reached 52/72 supplied and 56/72 audited. Sixteen inputs timed out.
-  All 48 matched searches preserved objective and bound. Improve
-  `mas76` and `ran14x18-disj-8` across orderings, reduce simplex work
-  on periodic schedules and address the [4,096-node allocation increase](benchmarks/milp-fleet.md#memory)
-  on the larger delivery problem. Measure CPU cost even when a
-  structural method uses no pivots.
+  At equal node caps, `gen-ip002`, `gen-ip054`, `mas74` and `mas76`
+  matched on objectives, bounds and iteration counts. Improve the
+  bounds on `ran14x18-disj-8` across orders. At 800 nodes, both
+  trials with seed 174387 weakened by 2.81. Reduce simplex work
+  on periodic schedules and measure CPU cost even when a structural
+  method uses no pivots.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

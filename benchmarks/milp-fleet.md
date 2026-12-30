@@ -13,6 +13,9 @@ thread, one second and a tolerance of `1e-8`. The solver receives
 only the model and the usual resource limits. Reference objectives
 are used after the solve.
 
+A [follow-up comparison](milp-calendars.md) measures 784 additional
+trials and resolves the allocation increase at 4,096 nodes.
+
 ## Generated models
 
 Each of 18 families contributed 20 new instances for each of two
@@ -160,7 +163,8 @@ All 18 generated cases improved on all three measures. At 4,096 nodes
 `70991771` reserved space in the search budget for 24 pricing rounds
 per class and assignment. That exceeded the cap, so the regular tree
 ran and made 4.2% more allocations. At 12,288 nodes the price proof
-ran to completion.
+ran to completion. The [later build](milp-calendars.md#heap-measurements)
+reduced allocations at 4,096 nodes to 336.
 
 ## Reproduce the comparison
 

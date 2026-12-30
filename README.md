@@ -148,8 +148,8 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 All 24 MILPs finished within one second each. The supplied references
-accepted **23/24**. An independent integer proof confirms the one
-disputed objective, giving **24/24** with audited references.
+accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
+confirms the disputed objective, giving **24/24** with audited references.
 
 The wider panel rose from [33 to 51](benchmarks/milp-sample.md)
 and then to [52 of 72](benchmarks/milp-fleet.md#public-controls)
@@ -158,10 +158,12 @@ passes and 16 timeouts. On six [equal-work controls](benchmarks/milp-sample.md#h
 solver allocations fell 78% with identical pivot counts.
 
 At the one-LP cap jkopt matched every enumerated optimum in
-[1,200 small delivery trials](benchmarks/milp-delivery.md) and
-[1,800 shared-vehicle trials](benchmarks/milp-fleet.md). On the
-larger `neos-4954672-berkel`, it closed a 20.60% gap and returned
-2,612,710 in about 38 ms.
+[1,200 small delivery trials](benchmarks/milp-delivery.md),
+[1,800 shared-vehicle trials](benchmarks/milp-fleet.md) and
+[784 longer or rescaled schedules](benchmarks/milp-calendars.md).
+On `neos-4954672-berkel` it closed a 20.60% gap at 2,612,710.
+Reusing resource prices then cut the median from 38.54 to 9.85 ms
+and the relaxation count from 2,909 to 206.
 
 ### December 28 regression comparison
 
