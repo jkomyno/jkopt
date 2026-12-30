@@ -151,15 +151,18 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
 
 // The diagonal is a singleton. An additional index represents an
 // empty slot during swaps. Round weights down and capacities up.
-fn costs(bin: &Bin, ceiling: &mut [i64]) -> Vec<i64> {
+fn costs(bin: &Bin, ceiling: &mut [i64], cost: &mut [i64]) {
     let n = ceiling.len();
-    let mut cost = vec![0; (n + 1) * (n + 1)];
-
-    let mut marginal = vec![0; n];
+    let mut marginal = [0; 64];
+    let mut scaled = [0; 64];
+    let w = &mut scaled[..n];
+    cost.fill(0);
 
     for r in &bin.resources {
         let cap = (r.capacity * SCALE).ceil() as i64;
-        let w: Vec<_> = r.weight.iter().map(|v| (v * SCALE) as i64).collect();
+        for (z, v) in w.iter_mut().zip(&r.weight) {
+            *z = (v * SCALE) as i64;
+        }
         let spare = (cap - 2 * w.iter().min().unwrap()).max(0);
 
         for (i, &v) in w.iter().enumerate() {
@@ -179,8 +182,42 @@ fn costs(bin: &Bin, ceiling: &mut [i64]) -> Vec<i64> {
     for (v, c) in ceiling.iter_mut().zip(marginal) {
         *v = (*v).min(c);
     }
+}
 
-    cost
+// Bins with equal rounded charges have equal discounted prices and
+// choose the same minimizing pattern. Keep their original positions
+// for the primal solution and compute the marginal cap for every bin.
+struct Profile {
+    table: Vec<i64>,
+    copies: i64,
+}
+
+struct Costs {
+    profiles: Vec<Profile>,
+    owner: Vec<usize>,
+}
+
+impl Costs {
+    fn build(bins: &[Bin], ceiling: &mut [i64]) -> Self {
+        let mut profiles = Vec::<Profile>::new();
+        let mut owner = Vec::with_capacity(bins.len());
+        let mut table = Vec::new();
+        for bin in bins {
+            table.resize((ceiling.len() + 1).pow(2), 0);
+            costs(bin, ceiling, &mut table);
+            if let Some(i) = profiles.iter().position(|p| p.table == table) {
+                profiles[i].copies += 1;
+                owner.push(i);
+            } else {
+                owner.push(profiles.len());
+                profiles.push(Profile {
+                    table: std::mem::take(&mut table),
+                    copies: 1,
+                });
+            }
+        }
+        Self { profiles, owner }
+    }
 }
 
 // Discount each placement by its job price, then add all prices back
@@ -188,14 +225,14 @@ fn costs(bin: &Bin, ceiling: &mut [i64]) -> Vec<i64> {
 // marginal cap above. Thus a singleton or pair minimizes each bin even
 // when larger sets are permitted. All sums fit in 64 bits for 64 bins,
 // 64 jobs, 8 resources and scaled weights below 2^37.
-fn lower(cost: &[Vec<i64>], ceiling: &[i64], target: Option<f64>, stop: &impl Fn() -> bool) -> i64 {
+fn lower(cost: &Costs, ceiling: &[i64], target: Option<f64>, stop: &impl Fn() -> bool) -> i64 {
     let n = ceiling.len();
     let mut price = ceiling.to_vec();
 
     let mut gradient = vec![0_i64; n];
     let mut best = 0;
     let scale = *ceiling.iter().max().unwrap() as f64;
-    let steps = (320_000_000 / (cost.len() * n * n)).min(12000);
+    let steps = (320_000_000 / (cost.owner.len() * n * n)).min(12000);
     let goal = target.map(|v| v * SCALE);
 
     for step in 0..steps {
@@ -207,7 +244,7 @@ fn lower(cost: &[Vec<i64>], ceiling: &[i64], target: Option<f64>, stop: &impl Fn
 
         let mut value = price.iter().sum::<i64>();
 
-        for table in cost {
+        for &Profile { ref table, copies } in &cost.profiles {
             let mut min = i64::MAX;
             let mut selected = (0, 0);
 
@@ -221,12 +258,12 @@ fn lower(cost: &[Vec<i64>], ceiling: &[i64], target: Option<f64>, stop: &impl Fn
                     }
                 }
             }
-            value += min;
+            value += copies * min;
             let (i, j) = selected;
-            gradient[i] -= 1;
+            gradient[i] -= copies;
 
             if i != j {
-                gradient[j] -= 1;
+                gradient[j] -= copies;
             }
         }
         best = best.max(value);
@@ -254,21 +291,17 @@ fn lower(cost: &[Vec<i64>], ceiling: &[i64], target: Option<f64>, stop: &impl Fn
     best
 }
 
-fn pairs(
-    cost: &[Vec<i64>],
-    n: usize,
-    temperature: f64,
-    stop: &impl Fn() -> bool,
-) -> Option<Vec<usize>> {
-    let mut slots: Vec<_> = (0..cost.len() * 2)
-        .map(|i| (i / 2 + i % 2 * cost.len()).min(n))
+fn pairs(cost: &Costs, n: usize, temperature: f64, stop: &impl Fn() -> bool) -> Option<Vec<usize>> {
+    let mut slots: Vec<_> = (0..cost.owner.len() * 2)
+        .map(|i| (i / 2 + i % 2 * cost.owner.len()).min(n))
         .collect();
 
     let mut best = i64::MAX;
     let mut result = None;
     let mut next = super::random_index(123);
 
-    let charge = |i: usize, j: usize, k: usize| cost[i / 2][j * (n + 1) + k];
+    let charge =
+        |i: usize, j: usize, k: usize| cost.profiles[cost.owner[i / 2]].table[j * (n + 1) + k];
     let mut value = slots
         .as_chunks::<2>()
         .0
@@ -341,7 +374,7 @@ pub(super) fn evaluate(
     let bins = read(p, ids)?;
     let n = bins[0].column.len();
     let mut ceiling = vec![i64::MAX; n];
-    let cost: Vec<_> = bins.iter().map(|b| costs(b, &mut ceiling)).collect();
+    let cost = Costs::build(&bins, &mut ceiling);
     // All rounded overloads are multiples of this common unit.
     let unit = bins
         .iter()
@@ -433,7 +466,7 @@ mod tests {
                 .collect();
 
             let mut ceiling = [i64::MAX; 4];
-            let tables: Vec<_> = bins.iter().map(|b| costs(b, &mut ceiling)).collect();
+            let tables = Costs::build(&bins, &mut ceiling);
             let bound = lower(&tables, &ceiling, None, &|| false) as f64 / SCALE;
 
             for mask in 1..15 {
@@ -451,6 +484,27 @@ mod tests {
                 assert!(bound <= value + 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn duplicate_profiles_keep_their_full_charge_and_multiplicity() {
+        let bins = [2., 2., 3., 2.].map(|v| Bin {
+            column: vec![],
+            resources: vec![Resource {
+                slack: 0,
+                capacity: 1.,
+                weight: vec![v; 4],
+            }],
+        });
+        let mut ceiling = [i64::MAX; 4];
+        let cost = Costs::build(&bins, &mut ceiling);
+        assert_eq!(cost.profiles.len(), 2);
+        assert_eq!(cost.profiles[0].copies, 3);
+        assert_eq!(cost.owner, [0, 0, 1, 0]);
+        assert_eq!(
+            lower(&cost, &ceiling, Some(5.), &|| false),
+            5 * SCALE as i64
+        );
     }
 
     #[test]
