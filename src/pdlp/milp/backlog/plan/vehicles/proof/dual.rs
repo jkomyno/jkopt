@@ -32,6 +32,7 @@ impl History {
         for (j, v) in rates.stock.iter_mut().enumerate() {
             *v = flow.price(0, 2 + j);
         }
+
         for (t, row) in slots.iter().enumerate() {
             rates.truck[0][t] = flow.price(row[0], 1);
             rates.truck[1][t] = flow.price(row[1], 1);
@@ -52,6 +53,7 @@ impl History {
         budget: &mut Budget<'_>,
     ) -> Option<bool> {
         let margin = i128::from(trip.base()) - i128::from(limit);
+
         if margin < 0 {
             return Some(false);
         }
@@ -61,6 +63,7 @@ impl History {
             if !budget.step() {
                 return None;
             }
+
             if self.rates[j].excludes(trip, margin) {
                 self.recent = j;
                 return Some(true);

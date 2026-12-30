@@ -469,6 +469,7 @@ mod tests {
                 .classes
                 .each_ref()
                 .map(|g| Layout::read(&f, &d, g).unwrap());
+
             let mut x = vec![0.; n];
             let bill = allocate(&f, &d, &mut x, &|| false).unwrap();
             let q = [101, 48, 71][seed % 3];
@@ -476,12 +477,15 @@ mod tests {
             for b in &mut f.balances {
                 b.amount *= q as usize;
             }
+
             for s in &mut f.stocks {
                 s.available *= q;
             }
+
             for v in &mut f.vehicles {
                 v.free *= q;
             }
+
             for s in &mut f.stops {
                 s.fee *= q;
             }
@@ -494,6 +498,7 @@ mod tests {
 
             for (a, b) in original.iter().zip(&sides) {
                 assert_eq!(a.stock, b.stock);
+
                 for (u, v) in a.slots.iter().zip(&b.slots) {
                     assert_eq!(u.capacity, v.capacity);
                 }

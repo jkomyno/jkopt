@@ -78,6 +78,7 @@ impl Layout {
         // integral capacities and admits an optimum in whole ticks.
         // A tick can span several items or a fraction of one.
         let pools = f.stocks.len() / data.days;
+
         if volume == 0 {
             volume = size;
         } else if volume > 1 {

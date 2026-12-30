@@ -29,6 +29,7 @@ type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
 impl Trip<'_> {
     pub(super) fn base(&self) -> i64 {
         let mut price = self.class.base;
+
         for (c, &plan) in self.class.customers.iter().zip(&self.plan.stops) {
             for t in 0..self.trucks.days {
                 if plan.visits(t) {
@@ -110,9 +111,11 @@ impl Trip<'_> {
             }
         }
         let bill = flow.cost(self.base(), budget)?;
+
         if let Some(h) = history {
             h.record(flow, &trip[..data.days]);
         }
+
         Some(bill)
     }
 
@@ -126,6 +129,7 @@ impl Trip<'_> {
         if self.fixed == 0 && history.excludes(self, limit, budget)? {
             return Some(None);
         }
+
         let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
         let learn = (self.fixed == 0).then_some(&mut *history);
         let bill = self.run(flow, &mut arcs, learn, budget)?;

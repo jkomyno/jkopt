@@ -393,11 +393,13 @@ fn shared_tariffs_recover_every_restricted_profit() {
                     count: 1 + (seed as usize + j) % PRODUCTS,
                     ..Default::default()
                 };
+
                 for t in 0..data.days {
                     let k = seed + (j * 73 + i * 275 + t * 11) as i64;
                     c.fee[0][t] = 3 + k % 16;
                     c.fee[1][t] = 1 + 3 * k % 13;
                     p.truck[t] = 73 * k % 900;
+
                     for (id, item) in c.items.iter_mut().enumerate().take(c.count) {
                         let amount = k + (id * 17) as i64;
                         item.stock = i;
@@ -415,9 +417,11 @@ fn shared_tariffs_recover_every_restricted_profit() {
         for side in &data.classes {
             let mut values = vec![0; 1 << data.days];
             side.reprice(&data, p, &mut values, &mut budget()).unwrap();
+
             for (mask, &v) in values.iter().enumerate() {
                 let allow = mask as u16;
                 let mut exact = side.base * UNIT - p.rebate(side, &data, allow);
+
                 for c in &side.customers {
                     let mut top = 0;
                     c.profiles(data.days, allow, p, |_, cost| top = top.max(cost));
@@ -425,6 +429,7 @@ fn shared_tariffs_recover_every_restricted_profit() {
                 }
                 assert_eq!(v, exact, "seed {seed}, mask {mask}");
             }
+
             let mut b = budget();
             b.iterations = 0;
             assert!(side.reprice(&data, p, &mut values, &mut b).is_none());
@@ -440,9 +445,11 @@ fn transferred_prices_never_exclude_a_better_fractional_load() {
 
     for seed in 0..256 {
         let d = single_date(seed);
+
         for g in &d.classes {
             let item = g.customers[0].items[0];
             let qty = g.supply[item.stock].min(g.demand[item.stock]);
+
             for cheap in [true, false] {
                 for reserve in [0, 1] {
                     let mut trip = assign::Trip {
@@ -452,6 +459,7 @@ fn transferred_prices_never_exclude_a_better_fractional_load() {
                         fixed: 0,
                         plan: assign::Assignment::default(),
                     };
+
                     if cheap {
                         trip.plan.stops[0].cheap = 1;
                     } else {
@@ -465,6 +473,7 @@ fn transferred_prices_never_exclude_a_better_fractional_load() {
                     } else {
                         0
                     };
+
                     let volume = available.min(qty * item.weight);
                     let exact = trip.base() - volume * item.saved[0] * (d.scale / item.weight);
 
@@ -492,6 +501,7 @@ fn later_shipments_can_replace_a_stop_after_prices_change() {
 
     for seed in 0..32 {
         let d = Trucks::read(&fleet(seed)).unwrap();
+
         for g in &d.classes {
             for s in 0..16 {
                 let mut trip = assign::Trip {
@@ -501,6 +511,7 @@ fn later_shipments_can_replace_a_stop_after_prices_change() {
                     fixed: 0,
                     plan: assign::Assignment::default(),
                 };
+
                 for (j, p) in trip
                     .plan
                     .stops
@@ -509,6 +520,7 @@ fn later_shipments_can_replace_a_stop_after_prices_change() {
                     .enumerate()
                 {
                     let code = (s * 5 + j * 7 + seed * 3) % 9;
+
                     for (t, choice) in [code / 3, code % 3].into_iter().enumerate() {
                         match choice {
                             1 => p.cheap |= 1 << t,

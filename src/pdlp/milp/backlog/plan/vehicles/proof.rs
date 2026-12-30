@@ -124,7 +124,9 @@ impl Class {
         if !budget.step() {
             return None;
         }
+
         let full = (1 << data.days) - 1;
+
         for (mask, v) in values.iter_mut().enumerate() {
             *v = self.base * UNIT - p.rebate(self, data, mask as u16);
         }
@@ -139,15 +141,19 @@ impl Class {
                 let v = &mut gain[plan.cheap as usize];
                 *v = (*v).max(value);
             });
+
             for t in 0..data.days {
                 let bit = 1 << t;
+
                 for pair in gain[..values.len()].chunks_exact_mut(2 * bit) {
                     let (without, with) = pair.split_at_mut(bit);
+
                     for (&a, b) in without.iter().zip(with) {
                         *b = (*b).max(a);
                     }
                 }
             }
+
             for (bound, saving) in values.iter_mut().zip(gain.iter()) {
                 *bound -= saving;
             }
@@ -172,6 +178,7 @@ impl Trucks {
                 bound: [0; 2],
             })
             .collect();
+
         let mut seen = [false; MASKS];
         let mut prices = [[Prices::default(); 2]; PERIODS + 1];
         let mut focus = [full; 2];
@@ -181,6 +188,7 @@ impl Trucks {
             for (j, side) in self.classes.iter().enumerate() {
                 let allow = focus[j];
                 let mut p = side.price(self, allow, &mut work, budget)?;
+
                 if pass > 0 {
                     // Fill the omitted dates from the first prices.
                     // They have no effect on the focus assignment.
@@ -193,9 +201,11 @@ impl Trucks {
 
                 prices[pass][j] = p;
                 side.reprice(self, p, &mut values[..n], budget)?;
+
                 for row in &mut rows {
                     let mask = if j == 0 { row.mask } else { row.mask ^ full };
                     let bound = values[mask as usize];
+
                     if pass == 0 || bound > row.bound[j] {
                         row.pass[j] = pass as u8;
                         row.bound[j] = bound;
@@ -204,11 +214,13 @@ impl Trucks {
             }
 
             let mask = rows.iter().min_by_key(|r| r.total())?.mask;
+
             if std::mem::replace(&mut seen[mask as usize], true) {
                 break;
             }
             focus = [mask, mask ^ full];
         }
+
         rows.sort_unstable_by_key(|r| (r.total(), r.mask));
 
         Some(Offers { rows, prices })

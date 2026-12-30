@@ -903,6 +903,7 @@ fn product_history_handles_more_trucks_than_the_subset_table() {
     for days in 7..=8 {
         for seed in 0..8 {
             let mut bill = None;
+
             for fixed in [false, true] {
                 let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 2., days);
                 let answer = solve(&p, &ids, || false)
@@ -910,6 +911,7 @@ fn product_history_handles_more_trucks_than_the_subset_table() {
                 assert_eq!(answer.violation, 0.);
                 let cost = p.sense().sign() * answer.objective;
                 assert!(cost < empty);
+
                 if let Some(other) = bill {
                     assert_eq!(cost, other);
                 }

@@ -262,6 +262,7 @@ struct Search<'a> {
 // Each dated bound stays valid for any nonnegative discount.
 fn pressure(data: &Trucks, layouts: [&Layout; 2]) -> i64 {
     let mut load = 0;
+
     for (g, l) in data.classes.iter().zip(layouts) {
         let q = l.ticks(g.demand[l.pool].min(g.supply[l.pool]));
         let space = l.slots[..l.n]
@@ -270,6 +271,7 @@ fn pressure(data: &Trucks, layouts: [&Layout; 2]) -> i64 {
             .sum::<i64>();
         load += q.min(space) * UNIT / space.max(1);
     }
+
     (2 * load - UNIT).clamp(0, UNIT)
 }
 
@@ -302,6 +304,7 @@ impl Search<'_> {
 
         for i in 0..self.n {
             let mut choice = (0, 0, 0, 0);
+
             for (j, m) in self.sides.iter().enumerate() {
                 let k = pos[j];
                 let trip = m.trips[i];
