@@ -9,7 +9,7 @@ struct Job {
     choices: Vec<(usize, Range<usize>)>,
 }
 
-fn read(group: &[usize], loads: &[(Vec<usize>, usize)]) -> Option<Job> {
+fn read(group: &[usize], loads: &[(Vec<u16>, usize)]) -> Option<Job> {
     let mut weight = None;
     let mut choices = Vec::new();
 
@@ -27,7 +27,7 @@ fn read(group: &[usize], loads: &[(Vec<usize>, usize)]) -> Option<Job> {
     choices.sort_unstable_by_key(|(_, r)| (r.start, r.end));
 
     Some(Job {
-        weight: weight? as i64,
+        weight: i64::from(weight?),
         choices,
     })
 }
@@ -244,7 +244,7 @@ fn schedule(
 // Neighboring periods tend to change few active columns. Try a short
 // path through the row supports, starting at the sparsest end. This is
 // only an ordering guess. read still verifies every interval and weight.
-fn reorder(loads: &mut [(Vec<usize>, usize)], stop: &impl Fn() -> bool) -> Option<()> {
+fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<()> {
     let mut support: Vec<Vec<u64>> = loads
         .iter()
         .map(|(row, _)| {
@@ -280,7 +280,7 @@ pub(super) fn trial(
     ids: &[usize],
     h: usize,
     groups: &[Vec<usize>],
-    loads: &mut [(Vec<usize>, usize)],
+    loads: &mut [(Vec<u16>, usize)],
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
     // Give the placement search the same sparse end first when rows
@@ -291,7 +291,7 @@ pub(super) fn trial(
         loads.reverse();
     }
 
-    let parse = |rows: &[(Vec<usize>, usize)]| {
+    let parse = |rows: &[(Vec<u16>, usize)]| {
         groups
             .iter()
             .map(|g| read(g, rows))

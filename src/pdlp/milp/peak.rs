@@ -35,13 +35,7 @@ fn split(left: usize, right: usize, shared: &[usize]) -> usize {
         .unwrap()
 }
 
-fn pair(
-    groups: &[Vec<usize>],
-    a: &[usize],
-    b: &[usize],
-    mut left: usize,
-    mut right: usize,
-) -> usize {
+fn pair(groups: &[Vec<usize>], a: &[u16], b: &[u16], mut left: usize, mut right: usize) -> usize {
     let mut shared = Vec::new();
 
     for group in groups {
@@ -51,15 +45,15 @@ fn pair(
         for &j in group {
             mandatory_left &= a[j] != 0;
             mandatory_right &= b[j] != 0;
-            weight = weight.min(a[j].max(b[j]));
+            weight = weight.min(usize::from(a[j].max(b[j])));
         }
 
         if mandatory_left {
-            left += group.iter().map(|&j| a[j]).min().unwrap();
+            left += usize::from(group.iter().map(|&j| a[j]).min().unwrap());
         }
 
         if mandatory_right {
-            right += group.iter().map(|&j| b[j]).min().unwrap();
+            right += usize::from(group.iter().map(|&j| b[j]).min().unwrap());
         }
 
         if !mandatory_left && !mandatory_right && weight > 0 {
@@ -162,7 +156,7 @@ fn place(
 
 fn witness(
     groups: &[Vec<usize>],
-    loads: &[(Vec<usize>, usize)],
+    loads: &[(Vec<u16>, usize)],
     peak: usize,
     x: &mut [f64],
     stop: impl Fn() -> bool,
@@ -193,7 +187,7 @@ fn witness(
             choices.push((j, mask));
         }
         jobs.push(Job {
-            weight: weight.max(1),
+            weight: usize::from(weight.max(1)),
             choices,
         });
     }
@@ -257,7 +251,7 @@ impl Scan {
 
 fn enumerate(
     groups: &[Vec<usize>],
-    loads: &[(Vec<usize>, usize)],
+    loads: &[(Vec<u16>, usize)],
     stop: &impl Fn() -> bool,
 ) -> Option<(usize, Vec<usize>)> {
     // At most one extra choice group beyond the exhaustive budget.
@@ -278,11 +272,11 @@ fn enumerate(
 
         for g in groups {
             let least = g.iter().map(|&j| row[j]).min()?;
-            base += least;
+            base += usize::from(least);
 
             for &j in g {
                 if row[j] > least {
-                    extra[j].push((i, row[j] - least));
+                    extra[j].push((i, usize::from(row[j] - least)));
                 }
             }
         }
@@ -374,7 +368,7 @@ pub(super) fn evaluate(
                     if !(0. ..=65535.).contains(&x) || x.fract() != 0. {
                         return None;
                     }
-                    load[j as usize] = x as usize;
+                    load[j as usize] = x as u16;
                 }
             }
             // Presolve moves the contribution of fixed placements to the RHS.
@@ -473,7 +467,7 @@ mod tests {
             let loads: Vec<_> = (0..=case % 11)
                 .map(|_| {
                     let row: Vec<_> = (0..15)
-                        .map(|_| draw(32).saturating_sub(case % 32))
+                        .map(|_| draw(32).saturating_sub(case % 32) as u16)
                         .collect();
                     (row, draw(12))
                 })
@@ -482,7 +476,9 @@ mod tests {
             let peak = |plan: &[usize]| {
                 loads
                     .iter()
-                    .map(|(row, fixed)| *fixed + plan.iter().map(|&j| row[j]).sum::<usize>())
+                    .map(|(row, fixed)| {
+                        *fixed + plan.iter().map(|&j| usize::from(row[j])).sum::<usize>()
+                    })
                     .max()
                     .unwrap()
             };
@@ -541,6 +537,17 @@ mod tests {
         assert_eq!(result.best_bound, Some(8.));
         let point = result.incumbent.unwrap();
         assert_eq!((point.objective, point.violation), (8., 0.));
+    }
+
+    #[test]
+    fn large_weights_fit_individually_and_are_summed_after_widening() {
+        let groups = [vec![0, 1], vec![2, 3], vec![4, 5]];
+        let a = vec![u16::MAX, 0, u16::MAX, 0, u16::MAX, 0];
+        let b = vec![0, u16::MAX, 0, u16::MAX, 0, u16::MAX];
+        assert_eq!(pair(&groups, &a, &b, 0, 0), 98_303);
+        let loads = [(a, 0), (b, 0)];
+        let (peak, _) = enumerate(&groups, &loads, &|| false).unwrap();
+        assert_eq!(peak, 131_070);
     }
 
     #[test]
@@ -616,8 +623,8 @@ mod tests {
 
                     for i in 0..3 {
                         let j = 2 * i + ((mask >> i) & 1);
-                        x += a[j];
-                        y += b[j];
+                        x += usize::from(a[j]);
+                        y += usize::from(b[j]);
                     }
                     x.max(y)
                 })
