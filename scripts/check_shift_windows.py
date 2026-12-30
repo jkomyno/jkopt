@@ -1,0 +1,91 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Price overlapping shifts by enumerating the loads left in each time slot."""
+
+from random import Random
+
+from check_start_choices import Case, Job, mps
+from compare_known_milp import panel_options, run_panel, seeded_panel
+
+SUITES = ("balances", "direct", "peak", "direct-peak", "paired", "paired-peak")
+
+
+def generate(seed, suite):
+    if suite not in SUITES:
+        raise ValueError(f"unknown schedule {suite}")
+    rng = Random(seed)
+    capacity = rng.randint(3, 18)
+    count = rng.randint(24, 48)
+    room = [capacity] * 256
+    jobs = []
+    last = 1
+
+    # Start with a feasible plan. Make a random interval around each
+    # start and draw due dates separately, so a schedule can improve
+    # by moving work in either direction.
+    for i in range(count):
+        if i % 2 and suite.startswith("paired"):
+            # Equal resource footprints can still have different
+            # start windows and different marginal delay costs.
+            duration, load = jobs[-1].duration, jobs[-1].load
+        else:
+            duration = rng.randint(1, 5)
+            load = rng.randint(1, capacity)
+        t = max(1, last - rng.randrange(5))
+        while min(room[t : t + duration]) < load:
+            t += 1
+        for k in range(t, t + duration):
+            room[k] -= load
+        last = max(last, t)
+        width = rng.randint(3, 8)
+        release = max(1, t - rng.randrange(width))
+        due = release + rng.randint(-3, width - 2)
+        jobs.append(Job(duration, load, due, tuple(range(release, release + width))))
+    rng.shuffle(jobs)
+    encoding = {"paired": "balances", "paired-peak": "direct-peak"}.get(suite, suite)
+    return Case(tuple(jobs), capacity, encoding)
+
+
+def optimum(case):
+    """Match every job with every start. Retain the cheapest partial
+    schedule for each vector of loads that future jobs can still see.
+    """
+    if not 1 <= case.limit <= 255:
+        raise ValueError("load profiles require one byte per slot")
+    jobs = sorted(case.jobs, key=lambda job: min(job.starts))
+    states = {b"": 0}
+    for i, job in enumerate(jobs):
+        first = min(job.starts)
+        end = max(job.starts) + job.duration - first
+        shift = min(jobs[i + 1].starts) - first if i + 1 < len(jobs) else 0
+        new = {}
+        for profile, value in states.items():
+            loads = profile.ljust(end, b"\0")
+            for t in job.starts:
+                a = t - first
+                b = a + job.duration
+                span = loads[a:b]
+                if max(span) + job.load > case.limit:
+                    continue
+                delay = max(0, t - job.due)
+                cost = max(value, delay) if case.peak else value + delay
+                filled = bytes(v + job.load for v in span)
+                tail = (loads[:a] + filled + loads[b:])[shift:].rstrip(b"\0")
+                if tail not in new or cost < new[tail]:
+                    new[tail] = cost
+        if not new:
+            raise ValueError("no feasible start choices")
+        states = new
+    return min(states.values())
+
+
+if __name__ == "__main__":
+    opts = panel_options(__doc__, SUITES, 469361)
+    run_panel(
+        opts,
+        seeded_panel(generate, optimum),
+        mps,
+        lambda case: {"jobs": len(case.jobs)},
+    )
