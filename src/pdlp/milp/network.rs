@@ -238,11 +238,14 @@ impl Network {
     // support contains a rooted tree reaching all positive demands. Drop
     // capacities here, then check the reconstructed flow in the original LP.
     fn tree(&self, stop: &impl Fn() -> bool) -> Option<(Vec<f64>, u64)> {
+        // At most eight terminals and 10,000 arcs. The choices
+        // fit in four bytes even on a 64-bit target.
+        const LIMIT: usize = 8;
         #[derive(Clone, Copy)]
         enum Step {
             Terminal,
-            Split(usize),
-            Arc(usize),
+            Split(u8),
+            Arc(u16),
         }
 
         // Reversing all lanes and balances preserves every fixed
@@ -256,7 +259,7 @@ impl Network {
             return None;
         }
         let root = if reverse { to } else { from };
-        let mut sinks = [0; 8];
+        let mut sinks = [0; LIMIT];
         let mut count = 0;
         for (i, &value) in self.balance.iter().enumerate() {
             if value != 0 && (value < 0) == reverse {
@@ -274,8 +277,8 @@ impl Network {
 
         let mut step = vec![Step::Terminal; n * subsets];
 
-        let mut demand = vec![0; subsets];
-        let mut heap = BinaryHeap::new();
+        let mut demand = [0; 1 << LIMIT];
+        let mut heap = BinaryHeap::with_capacity(n);
 
         for mask in 1..subsets {
             if stop() {
@@ -299,7 +302,7 @@ impl Network {
                     // the descending tree search.
                     if split <= cost[base + v] {
                         cost[base + v] = split;
-                        step[base + v] = Step::Split(left);
+                        step[base + v] = Step::Split(left as u8);
                     }
                 }
             }
@@ -325,7 +328,7 @@ impl Network {
 
                     if d + a.cost < cost[u] {
                         cost[u] = d + a.cost;
-                        step[u] = Step::Arc(k);
+                        step[u] = Step::Arc(k as u16);
                         heap.push(Reverse((cost[u], prev)));
                     }
                 }
@@ -339,17 +342,29 @@ impl Network {
 
         let mut x = vec![0.; self.arcs.len() * 2];
 
-        let mut stack = vec![(subsets - 1, root)];
-
-        while let Some((mask, v)) = stack.pop() {
-            match step[mask * n + v] {
-                Step::Terminal => {}
-                Step::Split(left) => stack.extend([(left, v), (mask ^ left, v)]),
-                Step::Arc(k) => {
-                    let a = &self.arcs[k];
-                    x[a.flow] += demand[mask] as f64;
-                    x[a.switch] = 1.;
-                    stack.push((mask, if reverse { a.from } else { a.to }));
+        // Live masks are nonempty and disjoint. Following a lane
+        // preserves one mask. A split leaves only one side to revisit.
+        let mut pending = [(0, 0); LIMIT];
+        pending[0] = (subsets - 1, root);
+        let mut len = 1;
+        while len != 0 {
+            len -= 1;
+            let (mut mask, mut v) = pending[len];
+            loop {
+                match step[mask * n + v] {
+                    Step::Terminal => break,
+                    Step::Split(left) => {
+                        let left = usize::from(left);
+                        pending[len] = (left, v);
+                        len += 1;
+                        mask ^= left;
+                    }
+                    Step::Arc(k) => {
+                        let arc = &self.arcs[usize::from(k)];
+                        x[arc.flow] += demand[mask] as f64;
+                        x[arc.switch] = 1.;
+                        v = if reverse { arc.from } else { arc.to };
+                    }
                 }
             }
         }
