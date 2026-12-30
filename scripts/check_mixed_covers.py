@@ -2,14 +2,16 @@
 # requires-python = ">=3.12"
 # dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
 # ///
-"""Check coverage by indivisible and divisible resources against enumeration."""
+"""Check coverage by indivisible and divisible resources against enumeration or HiGHS."""
 
 from itertools import product
 from random import Random
 from typing import NamedTuple
 
-from compare_known_milp import panel_options, run_panel, seeded_panel
+from compare_known_milp import highs_objective, panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
+
+NUMERICAL = ("clusters", "linked", "scattered")
 
 
 class Cover(NamedTuple):
@@ -23,17 +25,29 @@ def generate(seed, suite):
     rng = Random(seed)
     divisible = rng.randint(1, 3)
     binary = rng.randint(9, 14)
+    if suite in NUMERICAL:
+        binary = rng.randint(16, 26)
+        divisible = rng.randint(4, 10)
+    if suite == "clusters":
+        divisible = 3 * rng.randint(2, 4)
     rows = []
 
     def add(items, resources):
         width = items.bit_count() + resources.bit_count()
         if width:
             need = 2 * rng.randint(1, max(1, width * 2 // 3))
-            if resources and suite == "halves" and rng.randrange(2):
+            if resources and suite in ("halves", "clusters") and rng.randrange(2):
                 need -= 1
             rows.append((items, resources, need))
 
-    if suite == "irregular":
+    if suite == "clusters":
+        for _ in range(rng.randint(2, 5)):
+            add(rng.randrange(1, 1 << binary), 0)
+        # Shared switches couple disjoint sets of continuous variables.
+        for start in range(0, divisible, 3):
+            for _ in range(rng.randint(6, 12)):
+                add(rng.randrange(1, 1 << binary), rng.randint(1, 7) << start)
+    elif suite in ("irregular", "scattered"):
         for _ in range(rng.randint(2, 5)):
             add(rng.randrange(1, 1 << binary), 0)
         for _ in range(rng.randint(10, 26)):
@@ -115,14 +129,19 @@ def mps(case, order=None):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ["blocks", "irregular", "halves"], 713811)
+    opts = panel_options(__doc__, ["blocks", "irregular", "halves", *NUMERICAL], 713811)
+    numerical = opts.suite in NUMERICAL
     run_panel(
         opts,
-        seeded_panel(generate, optimum),
+        seeded_panel(
+            generate,
+            (lambda case: highs_objective(mps(case))) if numerical else optimum,
+        ),
         mps,
         lambda case: {
             "binary": case.binary,
             "divisible": case.divisible,
             "rows": len(case.rows),
         },
+        reference_field="highs" if numerical else "exact",
     )

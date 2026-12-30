@@ -23,6 +23,19 @@ class MixedCoverChecks(KnownOptimum):
         with self.assertRaises(ValueError):
             optimum(case._replace(rows=[(1, 0, 3)]))
 
+    def test_wide_models_do_not_use_the_small_oracle(self):
+        for suite in ("clusters", "linked", "scattered"):
+            case = generate(429073, suite)
+            with self.assertRaises(ValueError):
+                optimum(case)
+            self.assertGreater(case.divisible, 3)
+            if suite == "clusters":
+                for _, mask, _ in case.rows:
+                    blocks = sum(
+                        bool(mask & (7 << i)) for i in range(0, case.divisible, 3)
+                    )
+                    self.assertLessEqual(blocks, 1)
+
     def test_mixed_demands_against_an_independent_solver(self):
         for suite in ("blocks", "irregular", "halves"):
             for i, order in enumerate(("original", "reverse", "312718")):
