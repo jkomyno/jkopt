@@ -9,7 +9,7 @@ struct Search<'a> {
     price: &'a [i64],
     minimum: [i64; 64],
     available: [u8; 64],
-    partners: Vec<u64>,
+    partners: &'a mut [u64],
     work: usize,
 }
 
@@ -140,16 +140,21 @@ pub(super) fn find(
     cost: &Costs,
     price: &[i64],
     room: i64,
+    partners: &mut Vec<u64>,
     stop: &impl Fn() -> bool,
-) -> Option<Vec<usize>> {
+) -> Option<[usize; 128]> {
     let n = price.len();
     let size = cost.profiles.len();
+    // The masks depend on the prices, but their shape is fixed
+    // across all attempts on this assignment.
+    partners.clear();
+    partners.resize(n * size, 0);
     let mut search = Search {
         cost,
         price,
         minimum: [i64::MAX; 64],
         available: [0; 64],
-        partners: vec![0; n * size],
+        partners,
         work: 4_194_304,
     };
     for (k, profile) in cost.profiles.iter().enumerate() {
@@ -174,7 +179,7 @@ pub(super) fn find(
             }
         }
     }
-    let mut slots = vec![n; cost.owner.len() * 2];
+    let mut slots = [n; 128];
     let jobs = u64::MAX >> (64 - n);
     search
         .assign(jobs, cost.owner.len(), room, &mut slots, stop)

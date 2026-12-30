@@ -235,10 +235,11 @@ fn lower(
     stop: &impl Fn() -> bool,
 ) -> i64 {
     let n = ceiling.len();
-    let mut price = ceiling.to_vec();
+    let price = &mut [0; 64][..n];
+    price.copy_from_slice(ceiling);
 
     let mut best_price = [0; 64];
-    let mut gradient = vec![0_i64; n];
+    let gradient = &mut [0_i64; 64][..n];
     let mut best = 0;
     let scale = *ceiling.iter().max().unwrap() as f64;
     let steps = (320_000_000 / (cost.owner.len() * n * n)).min(12000);
@@ -280,7 +281,7 @@ fn lower(
         }
         if value > best {
             best = value;
-            best_price[..n].copy_from_slice(&price);
+            best_price[..n].copy_from_slice(price);
         }
         // Try the best prices at geometric intervals. Even when
         // the assignment fails, the dual bound remains valid.
@@ -327,12 +328,19 @@ fn pairs(
     temperature: f64,
     steps: usize,
     stop: &impl Fn() -> bool,
-) -> Vec<usize> {
-    let mut slots: Vec<_> = (0..cost.owner.len() * 2)
-        .map(|i| (i / 2 + i % 2 * cost.owner.len()).min(n))
-        .collect();
-
-    let mut result = slots.clone();
+) -> [usize; 128] {
+    let count = cost.owner.len();
+    let mut result = [n; 128];
+    for (i, s) in result[..count * 2]
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
+        *s = [i, (i + count).min(n)];
+    }
+    let slots = &mut [0; 128][..count * 2];
+    slots.copy_from_slice(&result[..count * 2]);
     let mut next = super::random_index(123);
 
     let charge =
@@ -369,7 +377,7 @@ fn pairs(
 
             if value < best {
                 best = value;
-                result.clone_from(&slots);
+                result[..count * 2].copy_from_slice(slots);
             }
         }
     }
@@ -437,8 +445,8 @@ pub(super) fn evaluate(
         let lower = rounded_bound(&bins, value as f64 / SCALE);
         return Some((lower, candidate(p, x, ids, 1e-10)));
     }
-    let mut ceiling = vec![i64::MAX; n];
-    let cost = Costs::build(&bins, &mut ceiling);
+    let ceiling = &mut [i64::MAX; 64][..n];
+    let cost = Costs::build(&bins, ceiling);
     // All rounded overloads are multiples of this common unit.
     let unit = bins
         .iter()
@@ -452,7 +460,7 @@ pub(super) fn evaluate(
         .max(1);
 
     let temperature = ceiling.iter().sum::<i64>() as f64 / (10 * n) as f64;
-    let candidate_for = |slots: Vec<usize>| {
+    let candidate_for = |slots: [usize; 128]| {
         let mut x = vec![0.; p.num_vars()];
 
         for (bin, s) in bins.iter().zip(slots.as_chunks::<2>().0) {
@@ -493,16 +501,23 @@ pub(super) fn evaluate(
         let rounded = (raw + unit - 1) / unit * unit;
         rounded_bound(&bins, rounded as f64 / SCALE)
     };
+    let mut partners = Vec::new();
     let raw = lower(
         &cost,
-        &ceiling,
+        ceiling,
         |raw, price| {
             let bound = lift(raw);
             if point.as_ref().is_some_and(|p| p.objective - bound <= 1e-8) {
                 return true;
             }
             let room = ((bound * SCALE).ceil() as i64 - raw).max(0);
-            if let Some(matched) = cover::find(&cost, price, room, &stop).and_then(candidate_for)
+            let Some(slots) = cover::find(&cost, price, room, &mut partners, &stop) else {
+                return false;
+            };
+            // Release the pattern masks before building another primal
+            // vector. Failed searches reuse them at the next checkpoint.
+            partners = Vec::new();
+            if let Some(matched) = candidate_for(slots)
                 && point
                     .as_ref()
                     .is_none_or(|old| matched.objective < old.objective)
@@ -513,6 +528,7 @@ pub(super) fn evaluate(
         },
         &stop,
     );
+    drop(partners);
     let bound = lift(raw);
     if point.as_ref().is_none_or(|p| p.objective - bound > 1e-8)
         && !stop()
@@ -619,11 +635,12 @@ mod tests {
             profiles: vec![Profile { table, copies: 3 }],
             owner: vec![0; 3],
         };
-        let mut point = cover::find(&costs, &[0; 5], 4, &|| false).unwrap();
-        point.sort_unstable();
-        assert_eq!(point, [0, 1, 2, 3, 4, 5]);
-        assert!(cover::find(&costs, &[0; 5], 3, &|| false).is_none());
-        assert!(cover::find(&costs, &[0; 5], 4, &|| true).is_none());
+        let mut partners = Vec::new();
+        let mut point = cover::find(&costs, &[0; 5], 4, &mut partners, &|| false).unwrap();
+        point[..6].sort_unstable();
+        assert_eq!(point[..6], [0, 1, 2, 3, 4, 5]);
+        assert!(cover::find(&costs, &[0; 5], 3, &mut partners, &|| false).is_none());
+        assert!(cover::find(&costs, &[0; 5], 4, &mut partners, &|| true).is_none());
     }
 
     #[test]
@@ -650,15 +667,15 @@ mod tests {
             ],
             owner: (0..44).map(|k| usize::from(k >= 24)).collect(),
         };
-        let mut slots = cover::find(&cost, &[0; 64], 0, &|| false).unwrap();
+        let mut slots = cover::find(&cost, &[0; 64], 0, &mut Vec::new(), &|| false).unwrap();
         slots.sort_unstable();
         assert_eq!(&slots[..64], (0..64).collect::<Vec<_>>());
-        assert_eq!(slots[64..], [64; 24]);
+        assert_eq!(slots[64..88], [64; 24]);
         // More singleton bins than eligible jobs, even though each job
         // still has a placement in an available profile.
         cost.profiles[0].copies += 1;
         cost.owner.push(0);
-        assert!(cover::find(&cost, &[0; 64], 0, &|| false).is_none());
+        assert!(cover::find(&cost, &[0; 64], 0, &mut Vec::new(), &|| false).is_none());
     }
 
     #[test]
