@@ -70,7 +70,20 @@ struct Row {
     mandatory: u32,
 }
 
+#[derive(Default, Clone, Copy)]
+struct Shortfall {
+    amount: u32,
+    columns: u64,
+}
+
+impl Shortfall {
+    fn total(&self, amount: u32, columns: u64) -> u32 {
+        self.amount + amount.saturating_sub(4 * (self.columns & columns).count_ones())
+    }
+}
+
 struct Search<'a> {
+    resources: u64,
     rows: Vec<Row>,
     components: Vec<Component>,
     best: u32,
@@ -89,11 +102,47 @@ impl Search<'_> {
             c.need.fill(0);
         }
 
+        let mut max_need = 0;
+        let mut first = Shortfall::default();
+        let mut second = Shortfall::default();
         let mut useful = 0;
         let mut forced = 0;
         let mut width = u32::MAX;
         for r in &self.rows {
             let fixed = (chosen & r.items).count_ones();
+            let short = r.need.saturating_sub(4 * fixed);
+            // Charge a pair of rows for the sum of their shortfalls,
+            // less at most one unit for each remaining common column.
+            // Compare against the two largest earlier shortfalls.
+            let a = first.total(short, r.items);
+            let b = second.total(short, r.items);
+            let due = short.max(a).max(b);
+            if cost + due >= self.best {
+                return Some(());
+            }
+            max_need = max_need.max(due);
+
+            // A switch outside the priced rows costs a full extra unit.
+            if cost + due + 4 >= self.best {
+                free &= r.items
+                    | if due == short {
+                        0
+                    } else if due == a {
+                        first.columns
+                    } else {
+                        second.columns
+                    };
+            }
+            let current = Shortfall {
+                amount: short,
+                columns: r.items & (self.resources | free),
+            };
+            if short > first.amount {
+                second = first;
+                first = current;
+            } else if short > second.amount {
+                second = current;
+            }
             if fixed < r.mandatory {
                 let add = r.mandatory - fixed;
                 let choices = r.items & free;
@@ -105,9 +154,9 @@ impl Search<'_> {
                     forced = choices;
                     width = n - add + 1;
                 }
-            } else if forced == 0 && 4 * fixed < r.need {
+            } else if forced == 0 && short > 0 {
                 let need = &mut self.components[r.group].need[r.subset];
-                *need = (*need).max(r.need - 4 * fixed);
+                *need = (*need).max(short);
                 useful |= r.items;
             }
         }
@@ -139,10 +188,21 @@ impl Search<'_> {
             width = forced.count_ones();
         }
 
+        if cost + first.amount + 4 >= self.best {
+            free &= first.columns;
+        }
+        if cost + second.amount + 4 >= self.best {
+            free &= second.columns;
+        }
+        let lead = first.columns;
+        forced &= free;
         // Branch on the first additional switch in the chosen row.
         // Leave enough later columns to meet its mandatory count.
-        for bit in bits(forced).take(width as usize) {
-            if cost + 4 >= self.best {
+        for bit in bits(forced & lead)
+            .chain(bits(forced & !lead))
+            .take(width as usize)
+        {
+            if cost + max_need.max(4) >= self.best {
                 break;
             }
             free ^= bit;
@@ -192,14 +252,16 @@ pub(super) fn solve(
             (g, components[g].subset(divisible))
         };
         clauses.push(Row {
-            items: mask & binary,
+            items: mask,
             group,
             subset,
             need: half * 2,
             mandatory: half.div_ceil(2).saturating_sub(divisible.count_ones()),
         });
     }
+    clauses.sort_unstable_by_key(|r| std::cmp::Reverse(r.need));
     let mut search = Search {
+        resources: !binary,
         rows: clauses,
         components,
         best: u32::MAX,

@@ -141,3 +141,60 @@ fn unequal_costs_and_interruption_leave_work_for_the_generic_search() {
         .unwrap();
     assert!(solve(&p, &[0, 1], || false).is_none());
 }
+
+#[test]
+fn shared_switches_match_separate_quarter_grids() {
+    let mut state = 601913u32;
+    let mut draw = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state >> 8
+    };
+    let ids = (0..6).collect::<Vec<_>>();
+    for case in 0..96 {
+        let mut rows = vec![(0b111111, 2)];
+        for first in [6, 9, 12] {
+            for _ in 0..8 {
+                let mask = u64::from(draw() % 64) | (u64::from(1 + draw() % 7) << first);
+                let demand = 1 + draw() % (mask.count_ones() * 2);
+                rows.push((mask, demand));
+            }
+        }
+        let mut best = 60;
+        for switches in 1_u64..64 {
+            let mut cost = 4 * switches.count_ones();
+            for first in [6, 9, 12] {
+                let mut price = 13;
+                for x in 0..=4 {
+                    for y in 0..=4 {
+                        for z in 0..=4 {
+                            let q = [0, x, y, x + y, z, x + z, y + z, x + y + z];
+                            if x + y + z < price
+                                && rows.iter().all(|&(mask, demand)| {
+                                    let subset = ((mask >> first) & 7) as usize;
+                                    subset == 0
+                                        || q[subset] + 4 * (mask & switches).count_ones()
+                                            >= 2 * demand
+                                })
+                            {
+                                price = x + y + z;
+                            }
+                        }
+                    }
+                }
+                if price > 12 {
+                    cost = 60;
+                    break;
+                }
+                cost += price;
+            }
+            best = best.min(cost);
+        }
+        let p = instance(15, &rows, case % 2 != 0);
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(
+            point.objective,
+            -3.25 + p.sense().sign() * f64::from(best) / 4.
+        );
+    }
+}
