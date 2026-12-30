@@ -25,14 +25,18 @@ pub(super) struct Layout {
     pub(super) high: u64,
 }
 
+pub(super) fn field(high: &mut u64, maximum: usize) -> Option<u64> {
+    let used = u64::BITS - high.leading_zeros();
+    let bits = usize::BITS - maximum.leading_zeros();
+    *high |= 1u64.checked_shl(used + bits)?;
+    Some(1u64 << used)
+}
+
 impl Layout {
     fn field(&mut self, limit: usize, maximum: usize) -> Option<u64> {
-        let used = u64::BITS - self.high.leading_zeros();
-        let bits = usize::BITS - maximum.leading_zeros();
-        let guard = 1u64.checked_shl(used + bits)?;
-        self.high |= guard;
-        self.room |= guard | ((limit as u64) << used);
-        Some(1u64 << used)
+        let unit = field(&mut self.high, maximum)?;
+        self.room |= self.high | (limit as u64 * unit);
+        Some(unit)
     }
 
     pub(super) fn read(f: &Fleet, data: &Trucks, g: &Class) -> Option<Self> {
@@ -72,7 +76,6 @@ impl Layout {
         };
         let pools = f.stocks.len() / data.days;
         let mut index = 0;
-        let mut total = 0;
         let mut due = 0;
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
             let available = f.stocks[t * pools + pool].available * units;
@@ -84,33 +87,48 @@ impl Layout {
             }
             for (id, &capacity) in data.capacity[t][..=regular as usize].iter().enumerate() {
                 let cap = (capacity / divisor).min(available).min(due) as usize;
-                let stride = layout.width;
-                if cap >= WIDTH / stride {
-                    return None;
-                }
-                layout.width *= cap + 1;
-                let unit = layout.field(cap, cap)?;
                 layout.slots[index] = Slot {
                     day: t,
                     id,
-                    stride,
                     capacity: cap,
-                    unit,
-                    mask: (1 << layout.high.ilog2()) - unit,
+                    ..Slot::default()
                 };
-                total += cap;
                 index += 1;
             }
+        }
+        Some(layout)
+    }
+
+    pub(super) fn index(&mut self) -> Option<()> {
+        let mut total = 0;
+        for i in 0..self.n {
+            let Slot { day, capacity, .. } = self.slots[i];
+            let stride = self.width;
+            if capacity >= WIDTH / stride {
+                return None;
+            }
+            self.width *= capacity + 1;
+            let unit = self.field(capacity, capacity)?;
+            let slot = &mut self.slots[i];
+            slot.stride = stride;
+            slot.unit = unit;
+            slot.mask = (1 << self.high.ilog2()) - unit;
+            total += capacity;
+            if i + 1 < self.n && self.slots[i + 1].day == day {
+                continue;
+            }
+
             // An earlier delivery uses stock at each later date too.
             // No field is needed for a redundant prefix.
+            let available = self.stock[day];
             if available < total as i64 {
-                let unit = layout.field(available as usize, total)?;
-                for s in &mut layout.slots[..index] {
+                let unit = self.field(available as usize, total)?;
+                for s in &mut self.slots[..=i] {
                     s.unit += unit;
                 }
             }
         }
-        Some(layout)
+        Some(())
     }
 
     pub(super) fn coded(&self, packed: &mut [u64]) {

@@ -12,6 +12,7 @@
 //! stock. Across classes only the set of occupied vehicles matters.
 //! Recheck the lifted assignment on all input rows before accepting it.
 
+mod horizon;
 mod layout;
 mod profile;
 
@@ -115,8 +116,7 @@ impl Trace {
         scale: i64,
     ) {
         let width = layout.width;
-        let factor = scale / layout.units;
-        let mut delivered = [0i64; PERIODS];
+        let mut keys = [0; 32];
         let mut end = self.0.len();
         for c in g.customers.iter().rev() {
             end -= c.count * width;
@@ -132,15 +132,36 @@ impl Trace {
                     last -= part;
                     part
                 };
+                keys[group.streams[j]] = key;
+            }
+        }
+        layout.lift(g, f, x, scale, |v, k| layout.slots[v].quantity(keys[k]));
+    }
+}
+
+impl Layout {
+    fn lift(
+        &self,
+        g: &Class,
+        f: &Fleet,
+        x: &mut [f64],
+        scale: i64,
+        quantity: impl Fn(usize, usize) -> usize,
+    ) {
+        let factor = scale / self.units;
+        let mut delivered = [0i64; PERIODS];
+        for c in &g.customers {
+            let group = &f.groups[c.group];
+            for (j, &k) in group.streams[..c.count].iter().enumerate() {
                 let mut sent = 0;
-                for slot in &layout.slots[..layout.n] {
-                    let amount = slot.quantity(key) as i64 * factor;
+                for (v, slot) in self.slots[..self.n].iter().enumerate() {
+                    let amount = quantity(v, k) as i64 * factor;
                     let t = slot.day;
                     let stop = &f.stops[c.stops[t][slot.id] as usize];
                     x[stop.columns[j] as usize] = amount as f64;
                     sent += amount;
                     delivered[t] += amount;
-                    let b = &f.balances[t * f.n + group.streams[j]];
+                    let b = &f.balances[t * f.n + k];
                     x[b.column] = (b.amount as i64 * scale - sent) as f64;
                 }
             }
@@ -149,7 +170,7 @@ impl Trace {
         let pools = f.stocks.len() / f.days;
         for (t, &q) in delivered.iter().enumerate().take(f.days) {
             total += q;
-            let s = &f.stocks[t * pools + layout.pool];
+            let s = &f.stocks[t * pools + self.pool];
             if s.column != NONE {
                 x[s.column] = (s.available * scale - total) as f64;
             }
@@ -159,10 +180,13 @@ impl Trace {
 
 fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) -> Option<i64> {
     let [a, b] = &data.classes;
-    let left = Layout::read(f, data, a)?;
-    let right = Layout::read(f, data, b)?;
+    let mut left = Layout::read(f, data, a)?;
+    let mut right = Layout::read(f, data, b)?;
     if data.scale == 0 || left.pool == right.pool {
         return None;
+    }
+    if left.index().is_none() || right.index().is_none() {
+        return horizon::allocate(f, data, [&left, &right], x, stop);
     }
     let width = left.width.max(right.width);
     let mut costs = vec![0; 2 * width];
@@ -266,7 +290,8 @@ mod tests {
             let (f, _) = input(seed);
             let data = Trucks::read(&f).unwrap();
             for side in &data.classes {
-                let slots = Layout::read(&f, &data, side).unwrap();
+                let mut slots = Layout::read(&f, &data, side).unwrap();
+                slots.index().unwrap();
                 let mut packed = vec![0; slots.width];
                 slots.coded(&mut packed);
                 let fits = |x: usize, y: usize| {
@@ -341,6 +366,24 @@ mod tests {
         assert_eq!(x[delivered.unwrap()], 1.);
         assert_eq!(x[f.balances[k].column], 3.);
         assert_eq!(x[f.balances[f.n + k].column], 2.);
+    }
+
+    #[test]
+    fn disjoint_vehicle_plans_match_joint_volume_tables() {
+        for seed in 0..64 {
+            let (f, n) = input(seed);
+            let d = Trucks::read(&f).unwrap();
+            let layouts = d
+                .classes
+                .each_ref()
+                .map(|g| Layout::read(&f, &d, g).unwrap());
+            let mut x = vec![0.; n];
+            let mut y = vec![0.; n];
+            let expected = allocate(&f, &d, &mut x, &|| false).unwrap();
+            let lift = horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| false);
+            assert_eq!(lift, Some(expected));
+            assert!(horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| true).is_none());
+        }
     }
 
     #[test]
