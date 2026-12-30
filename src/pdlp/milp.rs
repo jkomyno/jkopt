@@ -10,6 +10,7 @@ use core::fmt;
 mod activation;
 mod allocation;
 mod assignment;
+mod backlog;
 mod batch;
 
 pub use batch::{BatchError, relaxation_batch};
@@ -2463,6 +2464,15 @@ fn search(
         cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
     };
 
+    // A dispatch price applies to the whole tree. Keep local LP
+    // prices distinct for ordering nodes and testing improvements.
+    let dispatch = backlog::lower(original, integer_columns, expired);
+    let floor = |best: f64| {
+        dispatch
+            .filter(|&b| b <= best || b - best <= settings.tolerance * best.abs().max(1.))
+            .map_or(f64::NEG_INFINITY, |b| b.min(best))
+    };
+
     // The weakest bound among the current node and every open one.
     let lowest = |bound: f64,
                   closed: f64,
@@ -2478,7 +2488,7 @@ fn search(
                 b.min(branch.bound)
             });
 
-        let lower = queue.lower(open);
+        let lower = queue.lower(open).max(floor(best));
 
         lower.is_finite().then(|| match global_step {
             Some(step) => prices::objective_cut(lower, sign * original.offset(), step).min(best),
@@ -2510,6 +2520,10 @@ fn search(
         {
             best = sign * next.objective;
             result.incumbent = Some(next);
+        }
+
+        if dispatch.is_some() && dominated(floor(best), best) && !expired() {
+            break Optimal;
         }
 
         // A global price step can close the gap even when this node's

@@ -1,0 +1,208 @@
+//! Recover chains without using the order of the rows or columns.
+
+use super::super::{integral::Signs, links::gated_columns};
+use super::{LIMIT, Problem, Series, Stage};
+
+const NONE: usize = usize::MAX;
+
+fn small(x: f64) -> Option<i64> {
+    (x.fract() == 0. && (0.0..=1_048_576.).contains(&x)).then_some(x as i64)
+}
+
+#[derive(Clone, Copy)]
+struct Link {
+    gate: usize,
+    mode: i32,
+}
+
+fn triggers(p: &Problem, integer: &[bool], cost: &[f64]) -> Vec<Link> {
+    let mut link = vec![
+        Link {
+            gate: NONE,
+            mode: 0
+        };
+        p.num_vars()
+    ];
+    let rows = p.row_bounds();
+    // Two modes are incompatible if their binary columns sum to at
+    // most one. A single such pair per column suffices for the bound.
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+        let &[j, k] = cols else { continue };
+        if a[0] != a[1]
+            || !((a[0] > 0. && rows.upper()[i] == a[0]) || (a[0] < 0. && rows.lower()[i] == a[0]))
+        {
+            continue;
+        }
+        let (j, k) = (j as usize, k as usize);
+        if integer[j] && integer[k] && link[j].mode == 0 && link[k].mode == 0 {
+            link[j].mode = (i + 1) as i32;
+            link[k].mode = -link[j].mode;
+        }
+    }
+
+    for i in 0..p.num_rows() {
+        let Some((z, flows)) = gated_columns(p, integer, i) else {
+            continue;
+        };
+        for j in flows {
+            if integer[j] || cost[j] != 0. {
+                continue;
+            }
+            if cost[z] != 0. {
+                link[j].gate = z;
+            }
+            if link[z].mode != 0 {
+                link[j].mode = link[z].mode;
+            }
+        }
+    }
+    link
+}
+
+// Each equality is b_t + sum(x_t) - b_{t-1} = demand_t.
+// Only priced backlogs and unpriced gated flows enter these rows.
+fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(usize, Stage)> {
+    let rows = p.row_bounds();
+    if rows.lower()[i] != rows.upper()[i] {
+        return None;
+    }
+    let (cols, a) = p.constraints().row(i);
+    let at = cols.iter().position(|&j| link[j as usize].gate != NONE)?;
+    let sign = a[at];
+    let mut end = None;
+    let mut previous = None;
+    for (&j, &value) in cols.iter().zip(a) {
+        let j = j as usize;
+        if value.abs() != 1. || integer[j] {
+            return None;
+        }
+        if link[j].gate != NONE {
+            if value != sign {
+                return None;
+            }
+        } else if p.objective()[j] == 0. {
+            return None;
+        } else if value == sign {
+            if end.replace(j).is_some() {
+                return None;
+            }
+        } else if previous.replace(j).is_some() {
+            return None;
+        }
+    }
+    let end = end?;
+    Some((
+        end,
+        Stage {
+            demand: small(sign * rows.lower()[i])?,
+            penalty: small(p.sense().sign() * p.objective()[end])?,
+            previous,
+            group: NONE,
+        },
+    ))
+}
+
+pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Series> {
+    let n = p.num_vars();
+    let cost = p.objective();
+    let sign = p.sense().sign();
+    if ids.len() == n
+        || ids.is_empty()
+        || n > 8192
+        || p.num_rows() > 8192
+        || p.constraints().nnz() > 65536
+        || !ids.iter().any(|&j| cost[j] != 0.)
+        || !cost.contains(&0.)
+        || cost.iter().any(|&c| sign * c < 0.)
+        || p.var_bounds().lower().iter().any(|&v| v < 0.)
+        || stop()
+    {
+        return None;
+    }
+
+    let mut integer = vec![false; n];
+    for &j in ids {
+        integer[j] = true;
+    }
+    let link = triggers(p, &integer, cost);
+    let mut stages = Vec::new();
+    let mut position = vec![NONE; n];
+    let mut routes = Vec::new();
+    for i in 0..p.num_rows() {
+        let Some((end, s)) = balance(p, i, &link, &integer) else {
+            continue;
+        };
+        if position[end] != NONE {
+            continue;
+        }
+        if stages.len() >= LIMIT {
+            return None;
+        }
+        let k = stages.len();
+        position[end] = k;
+        stages.push(s);
+        for &j in p.constraints().row(i).0 {
+            let flow = j as usize;
+            let Link { gate, mode } = link[flow];
+            if gate != NONE {
+                if position[flow] != NONE {
+                    return None;
+                }
+                position[flow] = k;
+                routes.push((gate, mode, k));
+            }
+        }
+    }
+
+    if stages.len() < 2 || stop() {
+        return None;
+    }
+    // For each paid switch, merge all uses that could occur together.
+    // Split only when every use selects one side of the same conflict.
+    let mut shared = Signs::new(stages.len());
+    routes.sort_unstable();
+    for uses in routes.chunk_by(|a, b| a.0 == b.0) {
+        let (_, mode, first) = uses[0];
+        let split = mode != 0 && uses.iter().all(|u| u.1.abs() == mode.abs());
+        for &(_, side, k) in &uses[1..] {
+            let other = if !split || side == mode {
+                first
+            } else {
+                uses.last()?.2
+            };
+            shared.join(k, other, false);
+        }
+    }
+
+    let mut fees = vec![i64::MAX; stages.len()];
+    let mut chains = Signs::new(stages.len());
+    for (gate, _, k) in routes {
+        let group = shared.root(k).0;
+        stages[k].group = group;
+        chains.join(k, group, false);
+        fees[group] = fees[group].min(small(sign * cost[gate])?);
+    }
+
+    let mut last = vec![true; stages.len()];
+    for (k, s) in stages.iter_mut().enumerate() {
+        if let Some(j) = s.previous.as_mut() {
+            *j = position[*j];
+            if !std::mem::take(last.get_mut(*j)?) {
+                return None;
+            }
+            chains.join(k, *j, false);
+        }
+    }
+    let mut ends: Vec<_> = last
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, end)| end)
+        .map(|(i, _)| (chains.root(i).0, i))
+        .collect();
+    if ends.is_empty() {
+        return None;
+    }
+    ends.sort_unstable();
+    Some(Series { stages, ends, fees })
+}
