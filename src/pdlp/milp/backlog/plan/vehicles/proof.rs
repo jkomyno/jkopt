@@ -20,6 +20,7 @@ mod prices;
 mod read;
 mod screen;
 mod search;
+pub(in crate::pdlp::milp::backlog::plan) mod space;
 
 use super::Fleet;
 use crate::pdlp::milp::{backlog::Budget, rounding};

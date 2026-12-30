@@ -1304,7 +1304,11 @@ fn search(
         && indicators.is_none()
         && let Some(point) = distance::solve(problem, integer_columns, expired)
             .or_else(|| allocation::solve(problem, integer_columns, expired))
-            .or_else(|| backlog::solve(problem, integer_columns, || fraction_expired(5)))
+            .or_else(|| {
+                backlog::solve(problem, integer_columns, settings.tolerance, || {
+                    fraction_expired(5)
+                })
+            })
             .or_else(|| {
                 flow::cyclic_inventory(problem, integer_columns, settings.tolerance, || {
                     fraction_expired(4)

@@ -7,7 +7,7 @@
 
 mod combinations;
 mod exchange;
-mod proof;
+pub(super) mod proof;
 mod read;
 
 pub(super) use combinations::combinations;

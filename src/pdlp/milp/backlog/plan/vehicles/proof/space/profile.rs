@@ -1,0 +1,110 @@
+//! Enumerate shipments to one customer. Several products can share
+//! one fee. All vehicles on a date may be used, including split loads.
+
+use super::{Customer, Fleet, Layout, PRODUCTS, VEHICLES};
+
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    sent: [i64; PRODUCTS],
+    codes: [u16; PRODUCTS],
+    index: usize,
+    amount: i64,
+    profit: i64,
+}
+
+pub(super) struct Visits<'a> {
+    slots: &'a Layout,
+    client: &'a Customer,
+    fees: [i64; VEHICLES],
+    due: [[i64; PRODUCTS]; VEHICLES],
+    best: &'a mut [i64],
+    products: &'a mut [[u16; PRODUCTS]],
+    work: &'a mut usize,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl Visits<'_> {
+    pub(super) fn list(
+        f: &Fleet,
+        slots: &Layout,
+        c: &Customer,
+        best: &mut [i64],
+        products: &mut [[u16; PRODUCTS]],
+        work: &mut usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<()> {
+        let mut fees = [0; VEHICLES];
+        let mut due = [[0; PRODUCTS]; VEHICLES];
+        let g = &f.groups[c.group];
+        for (i, slot) in slots.slots[..slots.n].iter().enumerate() {
+            fees[i] = f.stops[c.stops[slot.day][slot.id] as usize].fee * slots.units;
+            for (k, v) in due[i][..c.count].iter_mut().enumerate() {
+                *v = f.balances[slot.day * f.n + g.streams[k]].amount as i64 * slots.units;
+            }
+        }
+        best.fill(-1);
+        let mut list = Visits {
+            slots,
+            client: c,
+            fees,
+            due,
+            best,
+            products,
+            work,
+            stop,
+        };
+        list.extend(0, Plan::default())
+    }
+
+    fn extend(&mut self, i: usize, p: Plan) -> Option<()> {
+        if i == self.slots.n {
+            if p.profit > self.best[p.index] {
+                self.best[p.index] = p.profit;
+                if !self.products.is_empty() {
+                    self.products[p.index] = p.codes;
+                }
+            }
+            return Some(());
+        }
+        let s = self.slots.slots[i];
+        let available = self.slots.stock[s.day] - p.amount;
+        let space = (s.capacity as i64).min(available);
+        self.load(i, 0, space, p, p.profit)
+    }
+
+    fn load(&mut self, i: usize, k: usize, space: i64, p: Plan, old: i64) -> Option<()> {
+        let s = self.slots.slots[i];
+        let h = self.client.items[k].saved[s.day];
+        let max = space.min(self.due[i][k] - p.sent[k]);
+        for q in 0..=max {
+            if *self.work == 0 {
+                return None;
+            }
+            *self.work -= 1;
+            if (*self.work).is_multiple_of(4096) && (self.stop)() {
+                return None;
+            }
+            let mut next = p;
+            next.amount += q;
+            next.profit += q * h;
+            next.sent[k] += q;
+            let code = s.stride * q as usize;
+            next.index += code;
+            next.codes[k] += code as u16;
+            if k + 1 < self.client.count && space > q {
+                self.load(i, k + 1, space - q, next, old)?;
+                continue;
+            }
+            if s.quantity(next.index) != 0 {
+                next.profit -= self.fees[i];
+                // Removing an unprofitable stop leaves more demand
+                // for later dates and releases capacity and inventory.
+                if next.profit <= old {
+                    continue;
+                }
+            }
+            self.extend(i + 1, next)?;
+        }
+        Some(())
+    }
+}

@@ -407,6 +407,7 @@ fn activate(p: &Problem, integer: &[bool], x: &mut [f64]) {
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
+    tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     // Prices are integral and at most 2^20. At most 1024 priced
@@ -416,7 +417,10 @@ pub(in crate::pdlp::milp) fn solve(
     }
     let (schedule, integer) = {
         let orders = read::orders(p, ids, true, &stop)?;
-        (Schedule::read(p, &orders)?, orders.integer)
+        let Some(schedule) = Schedule::read(p, &orders) else {
+            return vehicles::proof::space::solve(p, ids, &orders, tolerance, &stop);
+        };
+        (schedule, orders.integer)
     };
 
     let mut x = vec![0.; p.num_vars()];

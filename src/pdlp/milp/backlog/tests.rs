@@ -1,6 +1,10 @@
 use super::*;
 use crate::{Bounds, Csr};
 
+fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    super::solve(p, ids, 1e-8, stop)
+}
+
 fn evaluate(
     p: &Problem,
     ids: &[usize],
