@@ -202,6 +202,49 @@ class SavedComparisons(unittest.TestCase):
         }
         self.check_saved_suite("transport", expected)
 
+    def test_saved_copies(self):
+        expected = {
+            "sample": (138, 144, 138, 144),
+            "sample-mixed": (69, 72, 69, 72),
+            "compact": (159, 171, 159, 171),
+            "fixed": (48, 52, 48, 52),
+            "compact-mixed": (41, 43, 41, 43),
+            "copies": (69, 72, 11, 11),
+            "mixed-copies": (69, 72, 8, 8),
+            "single": (17, 18, 1, 1),
+            "single-mixed": (17, 18, 1, 1),
+            "wider": (53, 57, 6, 6),
+            "wider-mixed": (39, 41, 4, 4),
+            "general": (256, 256, 16, 16),
+            "general-mixed": (256, 256, 20, 20),
+            "renewal": (384, 384, 6, 6),
+            "renewal-mixed": (384, 384, 3, 3),
+            "stock": (128, 128, 0, 0),
+            "stock-mixed": (128, 128, 0, 0),
+            "transport": (128, 128, 4, 4),
+            "transport-mixed": (128, 128, 4, 4),
+            "fresh": (864, 864, 864, 864),
+            "fresh-mixed": (864, 864, 864, 864),
+            "fresh-life": (192, 192, 192, 192),
+            "fresh-life-mixed": (192, 192, 192, 192),
+            "repeat-sample": (36, 36, 36, 36),
+            "repeat-mixed": (36, 36, 36, 36),
+            "repeat-bounds": (0, 0, 0, 0),
+            "repeat-sets": (0, 0, 0, 0),
+            "repeat-pack": (0, 0, 0, 0),
+            "repeat-spread": (0, 0, 0, 0),
+            "repeat-routes": (0, 0, 0, 0),
+            "repeat-travel": (0, 0, 0, 0),
+            "repeat-caps": (0, 0, 0, 0),
+            "repeat-other": (0, 0, 0, 0),
+            "repeat-stages": (0, 0, 0, 0),
+            "repeat-values": (0, 0, 0, 0),
+            "repeat-mixed-small": (0, 0, 0, 0),
+            "repeat-mixed-large": (0, 0, 0, 0),
+            "repeat-mixed-activations": (0, 0, 0, 0),
+        }
+        self.check_saved_suite("copies", expected)
+
     def check_saved_suite(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite

@@ -59,9 +59,6 @@ class HeapRecord(unittest.TestCase):
         self.assertFalse(expected)
 
     def test_saved_transport_heap(self):
-        directory = (
-            Path(__file__).resolve().parents[1] / "benchmarks/results/milp/transport"
-        )
         # Pair count and recorded increases in calls, total and peak bytes.
         expected = {
             "heap-cycle": (20, 0, 0, 0),
@@ -92,6 +89,65 @@ class HeapRecord(unittest.TestCase):
                 1.1102230246251565e-16,
             ),
         }
+        for run, case, a, b in self.saved_pairs("transport", expected):
+            name = run["table"]
+            if name in ("heap-sample", "heap-different"):
+                self.assertEqual(a, b)
+            elif run["baseline"] == "bb76af7b":
+                for key in (
+                    "status",
+                    "objective",
+                    "bound",
+                    "nodes",
+                    "iterations",
+                ):
+                    self.assertEqual(a[key], b[key], (name, case["name"], key))
+                if a["violation"] != b["violation"]:
+                    self.assertEqual(
+                        (float(a["violation"]), float(b["violation"])),
+                        residuals.pop(case["name"]),
+                    )
+        self.assertFalse(residuals)
+
+    def test_saved_copies_heap(self):
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-copies": (24, 3, 3, 3),
+            "heap-mixed": (24, 1, 1, 1),
+            "heap-generated": (128, 0, 0, 0),
+            "heap-renewal": (96, 0, 0, 0),
+            "heap-transport": (128, 0, 0, 0),
+            "heap-late-original": (72, 0, 0, 0),
+            "heap-late-copies": (24, 0, 0, 0),
+            "heap-late-mixed": (24, 0, 0, 0),
+            "heap-late-generated": (128, 0, 0, 0),
+            "heap-late-renewal": (96, 0, 0, 0),
+            "heap-late-transport": (128, 0, 0, 0),
+        }
+        # Both sets of runs include the same intermediate binary.
+        # Check its records in order, including all allocation counts.
+        from collections import deque
+
+        middle = {}
+        for run, case, a, b in self.saved_pairs("copies", expected):
+            name = run["table"]
+            if name.startswith("heap-late-"):
+                prior = name.replace("heap-late-", "heap-")
+                self.assertEqual(middle[prior].popleft(), (run["options"], a))
+            else:
+                middle.setdefault(name, deque()).append((run["options"], b))
+            if run["table"] in ("heap-original", "heap-late-original"):
+                for key in ("objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (case["name"], key))
+            if a["status"] in ("Optimal", "Infeasible"):
+                self.assertEqual(a["status"], b["status"], case["name"])
+
+        self.assertTrue(all(not entries for entries in middle.values()))
+
+    def saved_pairs(self, suite, expected):
+        directory = (
+            Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite
+        )
         with (directory / "runs.tsv").open() as stream:
             for run in csv.DictReader(stream, delimiter="\t"):
                 if run["tool"] != "jkopt-heap":
@@ -101,29 +157,13 @@ class HeapRecord(unittest.TestCase):
                 changes = [0, 0, 0]
                 table = directory / f"{name}.tsv"
                 for _, case, a, b in paired_results(self, table, run["options"], count):
-                    if name in ("heap-sample", "heap-different"):
-                        self.assertEqual(a, b)
-                    elif run["baseline"] == "bb76af7b":
-                        for key in (
-                            "status",
-                            "objective",
-                            "bound",
-                            "nodes",
-                            "iterations",
-                        ):
-                            self.assertEqual(a[key], b[key], (name, case["name"], key))
-                        if a["violation"] != b["violation"]:
-                            self.assertEqual(
-                                (float(a["violation"]), float(b["violation"])),
-                                residuals.pop(case["name"]),
-                            )
+                    yield run, case, a, b
                     for i, key in enumerate(
                         ("allocations", "total_bytes", "peak_live_bytes")
                     ):
                         changes[i] += int(b[key]) > int(a[key])
                 self.assertEqual(changes, increases, name)
         self.assertFalse(expected)
-        self.assertFalse(residuals)
 
     def check_table(self, table, options, count):
         for args, case, a, b in paired_results(self, table, options, count):

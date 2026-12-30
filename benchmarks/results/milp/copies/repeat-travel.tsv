@@ -1,0 +1,3 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	unseen	sp98ir	jkopt	1	NodeLimit	opt	219676790.4	219676790.4	min	2.6080677840000001e8	2.1681270982430738e8	0.16868452900491263	0	230	19814	230	1	1e-08	14916582253	3031856162	22.95	0.002301209	0.662527750	0.675517	0	0				0
+1	ordered	original	unseen	sp98ir	baseline	2	NodeLimit	opt	219676790.4	219676790.4	min	2.6080677840000001e8	2.1681270982430738e8	0.16868452900491263	0	230	19814	230	1	1e-08	14916326197	3020612306	22.91	0.002144958	0.650416583	0.662776	0	0				0
