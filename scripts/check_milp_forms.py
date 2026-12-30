@@ -49,6 +49,7 @@ GENERATED = (
     "sequences",
     "selections",
     "group-costs",
+    "partitions",
     "shifts",
     "large-shifts",
     "irregular-shifts",
@@ -155,10 +156,11 @@ def generated(seed, count, panel="generated"):
         import check_merges
 
         families = [(check_merges, suite) for suite in check_merges.SUITES]
-    elif panel == "group-costs":
+    elif panel in ("group-costs", "partitions"):
         import check_group_costs as costs
 
-        families = [(costs, suite) for suite in costs.SUITES]
+        suites = costs.PARTITIONS if panel == "partitions" else costs.SUITES
+        families = [(costs, suite) for suite in suites]
     elif panel == "large-transport":
         import check_transport_scale
 

@@ -22,6 +22,11 @@ def instance(seed, sizes, dimensions=24):
         for r, total in enumerate(totals):
             for _ in range(total - size - int(g > 0)):
                 group[rng.randrange(size)][r] += 1
+        if any(
+            sum(col) != target - int(g > 0)
+            for col, target in zip(zip(*group, strict=True), totals, strict=True)
+        ):
+            raise ValueError("the planted group does not meet its resource totals")
         weights.extend(group)
     rng.shuffle(weights)
     assert all(
