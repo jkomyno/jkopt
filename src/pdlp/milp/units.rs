@@ -7,6 +7,7 @@ use super::{
     reduce, search,
 };
 
+mod frontier;
 mod ordered;
 mod polarity;
 

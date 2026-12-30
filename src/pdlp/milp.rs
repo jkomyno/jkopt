@@ -1232,7 +1232,7 @@ enum Origin<'a> {
         hint: Option<&'a Incumbent>,
         learning: Option<warm::Learning<'a>>,
     },
-    Ordered,
+    Ordered(&'a units::Ordered),
     Projection,
     // Try the same structural solvers in exact row units without
     // starting a second branch-and-bound tree.
@@ -1313,9 +1313,12 @@ fn search(
         return Err(MilpError::InvalidTolerance);
     }
 
-    let ordered_cover = matches!(origin, Origin::Ordered);
-    let main_tree =
-        ordered_cover || matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
+    let ordered_cover = match &origin {
+        Origin::Ordered(order) => Some(*order),
+        _ => None,
+    };
+    let main_tree = ordered_cover.is_some()
+        || matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
     let recognition = matches!(origin, Origin::Recognition);
 
@@ -1331,7 +1334,7 @@ fn search(
             ..
         } => (indicators, hint, None, learning),
         Origin::Reduced { hint, learning, .. } => (None, hint, None, learning),
-        Origin::Projection | Origin::Recognition | Origin::Ordered => (None, None, None, None),
+        Origin::Projection | Origin::Recognition | Origin::Ordered(_) => (None, None, None, None),
         Origin::Neighborhood(point) => (None, None, Some(point), None),
     };
 
@@ -1432,6 +1435,13 @@ fn search(
             }
             cardinality::Outcome::Infeasible => {}
         }
+    }
+
+    if let Some(order) = ordered_cover
+        && let Some(point) = order.minimum(expired)
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
     }
 
     let ordered = if original_search && indicators.is_none() {
@@ -2059,7 +2069,7 @@ fn search(
             settings,
             node_limit,
             report,
-            Origin::Ordered,
+            Origin::Ordered(&order),
         )?;
 
         return Ok(answer.postsolve_projection(
@@ -3266,7 +3276,7 @@ fn search(
                         && !dominated(bound, best)
                     {
                         let begin = observer.map(|_| Instant::now());
-                        let half = if ordered_cover && result.nodes <= mir::half::ROUNDS {
+                        let half = if ordered_cover.is_some() && result.nodes <= mir::half::ROUNDS {
                             mir::half::separate(
                                 &mut solver,
                                 integer_columns,

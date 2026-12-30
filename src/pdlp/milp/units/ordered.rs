@@ -25,6 +25,11 @@ struct Row {
 }
 
 impl Ordered {
+    pub fn minimum(&self, stop: impl Fn() -> bool) -> Option<crate::Incumbent> {
+        let x = super::frontier::minimize(&self.problem, self.ids.len(), &stop)?;
+        crate::pdlp::milp::candidate(&self.problem, x, &self.ids, 0.)
+    }
+
     pub fn expand(self, point: Vec<f64>, cost: &mut f64) -> Vec<f64> {
         let mut x = vec![0.; point.len()];
 
@@ -568,6 +573,8 @@ mod tests {
         assert!(Ordered::build(p, ids, || true).is_none());
         let order = Ordered::build(p, ids, || false).unwrap();
 
+        let sign = p.sense().sign();
+        let mut best = f64::INFINITY;
         for choice in 0..256 {
             let mut x = vec![0.; p.num_vars()];
             let mut bill = 0.;
@@ -598,9 +605,18 @@ mod tests {
                 .collect();
 
             let a = candidate(p, x, ids, 0.);
+            if let Some(point) = &a {
+                best = best.min(sign * point.objective);
+            }
             let b = candidate(&order.problem, view, &order.ids, 0.);
             assert_eq!(a.map(|v| v.objective), b.map(|v| v.objective));
         }
+        assert!(order.minimum(|| true).is_none());
+        let point = order.minimum(|| false).unwrap();
+        let mut cost = point.objective;
+        let original = order.expand(point.x, &mut cost);
+        let restored = candidate(p, original, ids, 0.).unwrap();
+        assert_eq!(sign * restored.objective, best);
     }
 
     #[test]
