@@ -1,9 +1,9 @@
 //! Bound a sum of unit rewards by counting attainable thresholds.
-//! For a binary z, a t + b z <= b with a,b positive forces t <= 0
-//! when z = 1. A second row gives a necessary condition for z = 0.
+//! One binary switch setting forces a continuous reward to be
+//! nonpositive. Another row restricts the opposite setting.
 //! Ignore all other restrictions until checking the maximizing point.
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, rounding::sum};
 
 // Round each contribution to the threshold slack upward. Multiplying
 // by a power of two is exact in this range. At most 24 groups and one
@@ -220,25 +220,42 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             return None;
         }
 
-        let gate = columns.row(reward).0.iter().find_map(|&i| {
-            let (cols, v) = a.row(i as usize);
-
-            if cols.len() != 2 || v[0] <= 0. || v[1] <= 0. {
+        let (gate, enabled) = columns.row(reward).0.iter().find_map(|&r| {
+            let i = r as usize;
+            let (cols, v) = a.row(i);
+            if cols.len() != 2 {
                 return None;
             }
             let other = usize::from(cols[0] as usize == reward);
             let j = cols[other] as usize;
-            (binary[j] && v[other] == rows.upper()[i as usize]).then_some(j)
+            if !binary[j] || v[1 - other] == 0. {
+                return None;
+            }
+            // Orient the row as a*t + b*z <= h, a > 0. For b > 0
+            // and h = b, z must be zero to earn a positive reward.
+            // For b < 0 and h = 0 it must be one.
+            let (b, h) = if v[1 - other] > 0. {
+                (v[other], rows.upper()[i])
+            } else {
+                (-v[other], -rows.lower()[i])
+            };
+            if b > 0. && h == b {
+                Some((j, false))
+            } else if b < 0. && h == 0. {
+                Some((j, true))
+            } else {
+                None
+            }
         })?;
-        gates.push(gate);
+        gates.push((gate, enabled));
 
-        // With this gate off, the row upper bound minus the selected
-        // coefficients must be nonnegative to collect the reward.
-        let (i, factor, rhs) = columns.row(gate).0.iter().find_map(|&r| {
+        // Substitute the required bit into a second inequality.
+        // Round its remaining capacity up for the optimistic count.
+        let (i, factor, rhs, price) = columns.row(gate).0.iter().find_map(|&r| {
             let i = r as usize;
             let (cols, v) = a.row(i);
             let k = cols.binary_search(&(gate as u32)).ok()?;
-            let (factor, rhs) = if v[k] < 0. {
+            let (factor, rhs) = if (v[k] > 0.) == enabled {
                 (1., rows.upper()[i])
             } else {
                 (-1., -rows.lower()[i])
@@ -249,11 +266,15 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 && cols
                     .iter()
                     .all(|&j| j as usize == gate || index[j as usize] != usize::MAX))
-            .then_some((i, factor, rhs))
+            .then_some((i, factor, rhs, v[k]))
         })?;
-        slack.push(upper(rhs)?);
-
         let (cols, values) = a.row(i);
+        let rhs = if enabled {
+            sum(rhs, -factor * price).1
+        } else {
+            rhs
+        };
+        slack.push(upper(rhs)?);
 
         for (&j, &v) in cols.iter().zip(values) {
             if j as usize != gate {
@@ -301,9 +322,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     for j in search.selected {
         x[j] = 1.;
     }
-    for ((reward, gate), hit) in rewards.into_iter().zip(gates).zip(search.achieved) {
+    for ((reward, (gate, enabled)), hit) in rewards.into_iter().zip(gates).zip(search.achieved) {
         x[reward] = f64::from(hit);
-        x[gate] = f64::from(!hit);
+        x[gate] = f64::from(hit == enabled);
     }
 
     if let Some(j) = total {
@@ -323,6 +344,10 @@ mod tests {
     // Two choices out of three alternatives each, with one switch
     // and one continuous reward for each threshold.
     fn instance(weights: &[[f64; 6]], target: f64) -> Problem {
+        with_gates(weights, target, 0)
+    }
+
+    fn with_gates(weights: &[[f64; 6]], target: f64, flip: u32) -> Problem {
         let m = weights.len();
         let total = 6 + 2 * m;
         let n = total + 1;
@@ -341,11 +366,14 @@ mod tests {
             let reward = gate + m;
             let r = lo.len();
             let side = if i % 2 == 0 { 1. } else { -1. };
+            let flipped = flip & (1 << i) != 0;
+            let coefficient = if flipped { -8. } else { 8. };
+            let threshold = if flipped { target - 8. } else { target };
             entries.extend([
                 (0, reward, 1.),
                 (r, reward, 1.),
-                (r, gate, 8.),
-                (r + 1, gate, -8. * side),
+                (r, gate, coefficient),
+                (r + 1, gate, -coefficient * side),
             ]);
 
             for (j, &a) in row.iter().enumerate() {
@@ -354,9 +382,16 @@ mod tests {
 
             lo.extend([
                 f64::NEG_INFINITY,
-                if side > 0. { f64::NEG_INFINITY } else { target },
+                if side > 0. {
+                    f64::NEG_INFINITY
+                } else {
+                    threshold
+                },
             ]);
-            hi.extend([8., if side > 0. { -target } else { f64::INFINITY }]);
+            hi.extend([
+                if flipped { 0. } else { 8. },
+                if side > 0. { -threshold } else { f64::INFINITY },
+            ]);
         }
 
         let mut objective = vec![0.; n];
@@ -379,14 +414,14 @@ mod tests {
         let ids: Vec<_> = (0..11).collect();
         let mut seed = 13u32;
 
-        for _ in 0..256 {
+        for case in 0..512 {
             let weights: [[f64; 6]; 5] = std::array::from_fn(|_| {
                 std::array::from_fn(|_| {
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                     f64::from(seed >> 29) - 3.
                 })
             });
-            let p = instance(&weights, 1.);
+            let p = with_gates(&weights, 1., if case < 256 { 0 } else { case % 32 });
             let best = (0..3)
                 .flat_map(|i| (3..6).map(move |j| (i, j)))
                 .map(|(i, j)| weights.iter().filter(|w| w[i] + w[j] >= 1.).count())
