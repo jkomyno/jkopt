@@ -467,10 +467,10 @@ impl Pricing {
             return None;
         }
 
-        let mut starts = Vec::new();
+        let mut starts = Vec::with_capacity(groups.len());
 
         let mut seen = vec![false; rows.len()];
-        let mut charges = Vec::new();
+        let mut charges = Vec::with_capacity(groups.len());
 
         let mut cost = vec![0.; p.num_vars()];
 

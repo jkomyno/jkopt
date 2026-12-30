@@ -107,7 +107,7 @@ fn quota_groups(p: &Problem, integers: &[usize]) -> Option<Vec<(usize, Vec<usize
             continue;
         }
 
-        let mut ids = Vec::new();
+        let mut ids = Vec::with_capacity(cols.len());
 
         for &j in cols {
             available[j as usize] = false;
