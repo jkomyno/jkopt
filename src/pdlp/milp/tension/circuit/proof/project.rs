@@ -148,7 +148,8 @@ fn closest(model: &Model, rows: Vec<Row>, basis: &Basis) -> Vec<Row> {
     // Keep the priced rows even if the last solve was ill conditioned.
     let mut active = Vec::with_capacity(n);
 
-    for (&j, &price) in basis.tight[..n].iter().zip(&basis.price) {
+    for (i, &price) in basis.price[..n].iter().enumerate() {
+        let j = basis.tight(i);
         if j >= first && price > 1e-6 {
             active.push(rows[j]);
         }

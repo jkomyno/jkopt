@@ -16,7 +16,7 @@ struct Parent {
     stride: [u8; MAX],
     x: Point,
     price: Point,
-    tight: [usize; MAX],
+    tight: [u16; MAX],
     marked: [bool; MAX],
     changed: [u8; MAX],
     len: usize,
@@ -38,7 +38,8 @@ pub(super) struct Basis {
     stride: [u8; MAX],
     pub(super) x: Point,
     pub(super) price: Point,
-    pub(super) tight: [usize; MAX],
+    tight: [u16; MAX],
+    n: usize,
     inverse: Vec<f64>,
     pitch: usize,
 }
@@ -61,10 +62,15 @@ impl Basis {
             stride: [1; MAX],
             x: [0.; MAX],
             price,
-            tight: std::array::from_fn(|i| 2 * i),
+            tight: std::array::from_fn(|i| (2 * i) as u16),
+            n,
             inverse,
             pitch,
         }
+    }
+
+    pub(super) fn tight(&self, i: usize) -> usize {
+        self.tight[i] as usize
     }
 
     pub(super) fn save(&mut self) {
@@ -92,9 +98,9 @@ impl Basis {
         for &i in saved.changed[..saved.len].iter().rev() {
             history.count -= 1;
             let block = &mut history.blocks[history.count / BLOCK_ROWS];
-            let j = block.len() - self.pitch;
+            let j = block.len() - self.n;
             let begin = i as usize * self.pitch;
-            self.inverse[begin..begin + self.pitch].copy_from_slice(&block[j..]);
+            self.inverse[begin..begin + self.n].copy_from_slice(&block[j..]);
             block.truncate(j);
         }
     }
@@ -107,6 +113,9 @@ impl Basis {
             return;
         };
 
+        if saved.len == self.n {
+            return;
+        }
         for &u in list {
             let i = u as usize;
 
@@ -119,13 +128,13 @@ impl Basis {
             let b = history.count / BLOCK_ROWS;
 
             if b == history.blocks.len() {
-                history
-                    .blocks
-                    .push(Vec::with_capacity(BLOCK_ROWS * self.pitch));
+                history.blocks.push(Vec::with_capacity(BLOCK_ROWS * self.n));
             }
 
+            // The working rows have vector padding. Rollback only
+            // needs the actual inverse columns.
             let begin = i * self.pitch;
-            history.blocks[b].extend_from_slice(&self.inverse[begin..begin + self.pitch]);
+            history.blocks[b].extend_from_slice(&self.inverse[begin..begin + self.n]);
             history.count += 1;
         }
     }
@@ -162,7 +171,7 @@ impl Basis {
             let y = (price * SCALE as f64).round() as i64;
 
             if y > 0 || (y < 0 && self.stride[i] == 0) {
-                add(&rows[self.tight[i]], i128::from(y));
+                add(&rows[self.tight(i)], i128::from(y));
             }
         }
         for (&c, e) in cost.iter().zip(&model.edges) {
@@ -276,7 +285,10 @@ impl Basis {
         let scale = 1. / a[k];
         let dx = delta * scale;
         self.z += cost * dx;
-        self.tight[k] = row;
+        // The root holds at most 512 bounds, 2048 seeds and 39*128
+        // new cuts. Projection stops at 8192 cuts plus a final batch
+        // of at most 3*LIMIT, the box and at most 256 branch rows.
+        self.tight[k] = row.try_into().expect("bounded cut pool");
         self.stride[k] = stride;
 
         for v in &mut a[..self.pitch] {
@@ -362,11 +374,11 @@ mod tests {
     use super::super::Edge;
     use super::*;
 
-    fn full_basis() -> Basis {
+    fn basis_with_size(n: usize) -> Basis {
         let model = Model {
             n: 2,
             period: 10,
-            edges: (0..MAX)
+            edges: (0..n)
                 .map(|column| Edge {
                     column,
                     a: 0,
@@ -382,7 +394,7 @@ mod tests {
 
     #[test]
     fn ratio_screen_preserves_ties_locked_slacks_and_pivot_order() {
-        let mut basis = full_basis();
+        let mut basis = basis_with_size(MAX);
         let mut draw = crate::pdlp::milp::random_index(51397);
         let mut a = [0.; MAX];
 
@@ -424,8 +436,30 @@ mod tests {
     }
 
     #[test]
+    fn padded_rows_save_only_the_duration_columns() {
+        for n in 1..=MAX {
+            let mut basis = basis_with_size(n);
+            let before = basis.inverse.clone();
+            basis.save();
+            for k in 0..n {
+                let mut row = Row::new(1);
+                row.push(k, 2).unwrap();
+                basis.replace(basis.direction(&row), 1., 9000 + k, 1, k, None);
+                assert_eq!(basis.tight(k), 9000 + k);
+            }
+            assert_eq!(basis.history.blocks[0].len(), n * n);
+            basis.restore();
+            assert_eq!(basis.inverse, before);
+
+            for k in 0..n {
+                assert_eq!(basis.tight(k), 2 * k);
+            }
+        }
+    }
+
+    #[test]
     fn nested_pivots_restore_each_row_once_per_level_across_blocks() {
-        let mut basis = full_basis();
+        let mut basis = basis_with_size(MAX);
         let pivot = |b: &mut Basis, k: usize| {
             let mut r = Row::new(1);
             r.push(k, 2).unwrap();

@@ -54,7 +54,7 @@ impl Pool {
 
             // Only the current basis can confirm that a cut is tight.
             // A stale slot just costs an extra dot product.
-            if basis.tight[row.slot as usize] == j {
+            if basis.tight(row.slot as usize) == j {
                 continue;
             }
 
@@ -66,7 +66,7 @@ impl Pool {
             }
         }
         for (j, r) in self.rows[self.end..].iter().enumerate() {
-            if basis.tight[r.slot as usize] == self.end + j {
+            if basis.tight(r.slot as usize) == self.end + j {
                 continue;
             }
 
@@ -301,10 +301,10 @@ mod tests {
                 Some(false)
             );
             assert_eq!(pool.rows[index].slot, 1);
-            assert_eq!(basis.tight[1], index);
+            assert_eq!(basis.tight(1), index);
             assert_eq!(basis.x[1], 2.);
             basis.restore();
-            assert_ne!(basis.tight[1], index);
+            assert_ne!(basis.tight(1), index);
             let mut scan = false;
             assert_eq!(pool.violated(&model, &basis, &mut scan), Some(index));
 
