@@ -4,6 +4,7 @@
 
 mod cumulative;
 mod cyclic;
+mod intervals;
 mod transport;
 
 pub(super) use cyclic::solve as cyclic_inventory;
@@ -440,13 +441,15 @@ impl Flow {
         expired: impl Fn() -> bool,
     ) -> Option<u32> {
         let cost = self.recover(table, x, expired)?;
+        self.bills(problem, x);
+        Some(cost)
+    }
 
+    fn bills(&self, problem: &Problem, x: &mut [f64]) {
         for &(i, pos) in &self.totals {
             let (cols, values) = problem.constraints().row(i);
             x[cols[pos] as usize] = -values[pos] * problem.constraints().row_dot(i, x);
         }
-
-        Some(cost)
     }
 
     pub fn solve(
@@ -457,6 +460,28 @@ impl Flow {
         device: Device,
         expired: impl Fn() -> bool,
     ) -> Result<(), MilpError> {
+        let publish = |result: &mut MilpSolution, x, cost| {
+            if let Some(point) = candidate(problem, x, integers, 0.)
+                .filter(|point| point.objective == f64::from(cost) + problem.offset())
+                && !expired()
+            {
+                result.best_bound = Some(point.objective);
+                result.gap = Some(0.);
+                result.incumbent = Some(point);
+                result.status = MilpStatus::Optimal;
+                return true;
+            }
+            false
+        };
+        if device == Device::Cpu
+            && self.width >= 32
+            && let Some((mut x, cost)) = intervals::solve(self, problem.num_vars(), &expired)
+        {
+            self.bills(problem, &mut x);
+            if publish(result, x, cost) {
+                return Ok(());
+            }
+        }
         let values = match device {
             Device::Cpu => self.cpu(&expired),
             #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
@@ -496,24 +521,14 @@ impl Flow {
         let mut x = vec![0.; problem.num_vars()];
         result.status = MilpStatus::NumericalError;
 
-        let verified = self
-            .point(problem, &table, &mut x, &expired)
-            .and_then(|cost| {
-                if expired() {
-                    return None;
-                }
-
-                candidate(problem, x, integers, 0.)
-                    .filter(|point| point.objective == f64::from(cost) + problem.offset())
-            });
-
+        if let Some(cost) = self.point(problem, &table, &mut x, &expired)
+            && !expired()
+            && publish(result, x, cost)
+        {
+            return Ok(());
+        }
         if expired() {
             result.status = MilpStatus::TimeLimit;
-        } else if let Some(point) = verified {
-            result.best_bound = Some(point.objective);
-            result.gap = Some(0.);
-            result.incumbent = Some(point);
-            result.status = MilpStatus::Optimal;
         }
         Ok(())
     }
