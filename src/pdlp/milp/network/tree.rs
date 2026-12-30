@@ -12,6 +12,7 @@ use std::{cmp::Reverse, collections::BinaryHeap};
 pub(super) struct Position {
     vertex: u16,
     rank: u16,
+    slot: frontier::Slot,
 }
 
 impl Network {
@@ -44,6 +45,7 @@ impl Network {
             } else {
                 self.outgoing(v)
             };
+            order[v].slot.pending = next.len() as u16;
             for &k in next {
                 let arc = &self.arcs[k];
                 let neighbor = if reverse { arc.from } else { arc.to };
@@ -61,16 +63,6 @@ impl Network {
     // support contains a rooted tree reaching all positive demands. Drop
     // capacities here, then check the reconstructed flow in the original LP.
     pub(super) fn tree(&self, stop: &impl Fn() -> bool) -> Option<(Vec<f64>, u64)> {
-        // At most eight terminals and 10,000 arcs. The choices
-        // fit in four bytes even on a 64-bit target.
-        const LIMIT: usize = 8;
-        #[derive(Clone, Copy)]
-        enum Step {
-            Terminal,
-            Split(u8),
-            Arc(u16),
-        }
-
         // Reversing all lanes and balances preserves every fixed
         // charge and lane limit. Either sign can be the single root.
         let mut positive = self.balance.iter().enumerate().filter(|&(_, &v)| v > 0);
@@ -82,12 +74,32 @@ impl Network {
             return None;
         }
         let root = if reverse { to } else { from };
-        let dag = self.order(reverse);
-        if let Some(order) = &dag
+        let mut dag = self.order(reverse);
+        if let Some(order) = &mut dag
             && let Some(answer) = self.frontier(order, root, reverse, stop)
         {
             return Some(answer);
         }
+        self.by_terminals(root, reverse, dag.as_deref(), stop)
+    }
+
+    pub(super) fn by_terminals(
+        &self,
+        root: usize,
+        reverse: bool,
+        dag: Option<&[Position]>,
+        stop: &impl Fn() -> bool,
+    ) -> Option<(Vec<f64>, u64)> {
+        // At most eight terminals and 10,000 arcs. The choices
+        // fit in four bytes even on a 64-bit target.
+        const LIMIT: usize = 8;
+        #[derive(Clone, Copy)]
+        enum Step {
+            Terminal,
+            Split(u8),
+            Arc(u16),
+        }
+
         let mut sinks = [0; LIMIT];
         let mut count = 0;
         for (i, &value) in self.balance.iter().enumerate() {
@@ -99,7 +111,7 @@ impl Network {
         let n = self.balance.len();
         let subsets = 1usize << count;
 
-        let rank = |v: usize| dag.as_ref().map_or(v, |order| usize::from(order[v].rank));
+        let rank = |v: usize| dag.map_or(v, |order| usize::from(order[v].rank));
         // In a DAG a tree serving a set must begin no later than its
         // first terminal. Store just that prefix of the topological
         // order. Removing a terminal can only extend this prefix, so
@@ -178,7 +190,7 @@ impl Network {
 
             let mut cursor = width;
             loop {
-                let (d, v) = if let Some(order) = &dag {
+                let (d, v) = if let Some(order) = dag {
                     if cursor == 0 {
                         break;
                     }

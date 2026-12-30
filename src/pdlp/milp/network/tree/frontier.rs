@@ -6,9 +6,9 @@
 
 use super::{Network, Position};
 
-#[derive(Default)]
-struct Slot {
-    pending: u16,
+#[derive(Default, Clone, Copy)]
+pub(super) struct Slot {
+    pub(super) pending: u16,
     bit: u8,
     keep: u8,
 }
@@ -19,18 +19,10 @@ impl Slot {
     }
 }
 
-const NONE: u16 = u16::MAX;
-
-#[derive(Clone, Copy)]
-struct Choice {
-    before: u8,
-    lane: u16,
-}
-
 impl Network {
     pub(super) fn frontier(
         &self,
-        order: &[Position],
+        order: &mut [Position],
         root: usize,
         reverse: bool,
         stop: &impl Fn() -> bool,
@@ -57,27 +49,20 @@ impl Network {
             }
         };
 
-        let mut slots: Vec<_> = (0..order.len())
-            .map(|v| Slot {
-                pending: outgoing(v).len() as u16,
-                ..Slot::default()
-            })
-            .collect();
-
         // Release a bit on the last outgoing arc. The new vertex
         // can immediately use it, as the masks belong to distinct cuts.
         let mut active = 0u8;
         let mut size = 0;
-        for place in order {
-            let v = place.vertex as usize;
+        for i in 0..order.len() {
+            let v = order[i].vertex as usize;
             for &k in incoming(v) {
-                let from = &mut slots[source(k)];
+                let from = &mut order[source(k)].slot;
                 from.pending -= 1;
                 if from.pending == 0 {
                     active &= !from.bit;
                 }
             }
-            let slot = &mut slots[v];
+            let slot = &mut order[v].slot;
             slot.keep = active;
             if slot.pending != 0 {
                 slot.bit = (!active) & active.wrapping_add(1);
@@ -93,24 +78,22 @@ impl Network {
         }
 
         // Prices never exceed 2,047 paid arcs at 1,000,000 each.
-        let mut history = vec![
-            Choice {
-                before: 0,
-                lane: NONE
-            };
-            size
-        ];
+        // One byte per state. On the way back the previous mask
+        // alone identifies the cheapest way to serve this vertex.
+        let mut history = vec![0u8; size];
         let mut previous = &mut [u32::MAX; 256];
         let mut next = &mut [u32::MAX; 256];
         previous[0] = 0;
         let mut len = 1;
         let mut base = 0;
-        for place in order {
+        for place in order.iter() {
             if stop() {
                 return None;
             }
             let v = place.vertex as usize;
-            let slot = &slots[v];
+            let slot = &order[v].slot;
+            let lanes = incoming(v);
+            let required = self.balance[v] != 0;
             let end = base + slot.size();
             let step = &mut history[base..end];
             next[..step.len()].fill(u32::MAX);
@@ -119,12 +102,9 @@ impl Network {
                     continue;
                 }
                 let stay = mask & slot.keep as usize;
-                if self.balance[v] == 0 && price < next[stay] {
+                if !required && price < next[stay] {
                     next[stay] = price;
-                    step[stay] = Choice {
-                        before: mask as u8,
-                        lane: NONE,
-                    };
+                    step[stay] = mask as u8;
                 }
                 let reach = stay | slot.bit as usize;
                 if price >= next[reach] {
@@ -132,22 +112,16 @@ impl Network {
                 }
                 if v == root {
                     next[reach] = price;
-                    step[reach] = Choice {
-                        before: mask as u8,
-                        lane: NONE,
-                    };
+                    step[reach] = mask as u8;
                     continue;
                 }
 
-                for &k in incoming(v) {
-                    if mask & slots[source(k)].bit as usize != 0 {
+                for &k in lanes {
+                    if mask & order[source(k)].slot.bit as usize != 0 {
                         let via = price + self.arcs[k].cost as u32;
                         if via < next[reach] {
                             next[reach] = via;
-                            step[reach] = Choice {
-                                before: mask as u8,
-                                lane: k as u16,
-                            };
+                            step[reach] = mask as u8;
                         }
                     }
                 }
@@ -166,22 +140,33 @@ impl Network {
         let mut mask = 0;
         for place in order.iter().rev() {
             let v = place.vertex as usize;
-            base -= slots[v].size();
-            let step = history[base + mask];
-            mask = step.before as usize;
-            if step.lane != NONE {
-                let arc = &self.arcs[step.lane as usize];
-                let amount = self.balance[v].unsigned_abs() as f64
-                    + outgoing(v)
-                        .iter()
-                        .map(|&k| x[self.arcs[k].flow])
-                        .sum::<f64>();
-                if amount > arc.capacity as f64 {
-                    return None;
-                }
-                x[arc.flow] = amount;
-                x[arc.switch] = f64::from(amount > 0.);
+            base -= order[v].slot.size();
+            mask = history[base + mask] as usize;
+            if v == root {
+                continue;
             }
+            let amount = self.balance[v].unsigned_abs() as f64
+                + outgoing(v)
+                    .iter()
+                    .map(|&k| x[self.arcs[k].flow])
+                    .sum::<f64>();
+            if amount == 0. {
+                continue;
+            }
+
+            let k = match incoming(v) {
+                [only] => *only,
+                lanes => *lanes
+                    .iter()
+                    .filter(|&&k| mask & order[source(k)].slot.bit as usize != 0)
+                    .min_by_key(|&&k| self.arcs[k].cost)?,
+            };
+            let arc = &self.arcs[k];
+            if amount > arc.capacity as f64 {
+                return None;
+            }
+            x[arc.flow] = amount;
+            x[arc.switch] = 1.;
         }
         Some((x, u64::from(best)))
     }

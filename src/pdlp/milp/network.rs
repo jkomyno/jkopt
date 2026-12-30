@@ -457,6 +457,12 @@ pub(super) fn trial(
         return check(relaxed).or_else(|| graph.capacitated(&stop).and_then(check));
     }
 
+    // A single root may settle the entire graph in a narrow
+    // topological sweep, without constructing the series profiles.
+    if let Some(solution) = graph.tree(&stop).and_then(check) {
+        return Some(solution);
+    }
+
     let mut series = 0;
 
     if let Some((price, plan)) = graph.series(&stop) {
@@ -468,10 +474,6 @@ pub(super) fn trial(
         {
             return Some(answer);
         }
-    }
-
-    if let Some(solution) = graph.tree(&stop).and_then(check) {
-        return Some(solution);
     }
 
     let mut prices: Vec<_> = graph.arcs.iter().map(|a| a.cost).collect();
@@ -747,7 +749,16 @@ mod tests {
                 let arcs = edges.map(|(i, j, c)| if reverse { (j, i, c) } else { (i, j, c) });
                 let (p, ids) = instance(&arcs, &b, 3.);
                 let graph = Network::read(&p, &ids).unwrap();
-                assert_eq!(graph.order(reverse).is_some(), seed % 2 == 0);
+                let order = graph.order(reverse);
+                assert_eq!(order.is_some(), seed % 2 == 0);
+                let (y, cost) = graph
+                    .by_terminals(0, reverse, order.as_deref(), &|| false)
+                    .unwrap();
+                assert_eq!(cost, best);
+                assert_eq!(
+                    candidate(&p, y, &ids, 0.).unwrap().objective,
+                    cost as f64 - 7.
+                );
                 let (x, price) = graph.tree(&|| false).unwrap();
                 assert_eq!(price, best);
                 assert_eq!(
