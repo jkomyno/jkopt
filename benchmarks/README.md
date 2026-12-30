@@ -32,6 +32,9 @@ The [shared-vehicle study](milp-fleet.md) measures divisible loads,
 longer calendars and a public delivery model at several search limits.
 The [follow-up](milp-calendars.md) tests reused prices, longer
 schedules and changes to physical units.
+The [coordinate study](milp-coordinates.md) shifts binary choices
+to consecutive integers, varies shared production limits and measures
+Rust allocation requests inside each solve.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

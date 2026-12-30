@@ -126,6 +126,11 @@ These separate macOS traces count allocations whose stack includes
 Peak is the largest live byte count in any single trace. All models
 used the same cap on both builds with no wall deadline.
 
+This filter can miss large requests recorded as virtual memory mappings.
+A later [Rust allocation counter](milp-coordinates.md#allocation-counts)
+measured 1,611,583 requests before and 301,116 after on the same six
+models at 64 LPs. The table below preserves the original filtered counts.
+
 | LP cap and inputs | Allocations, before → after | Total allocated bytes, before → after | Peak bytes, before → after |
 | --- | ---: | ---: | ---: |
 | [64, six controls](results/milp/sample/heap-64.tsv) | 1,147,323 → 249,779 | 2,417,033,150 → 1,141,292,443 | 9,541,164 → 9,541,164 |

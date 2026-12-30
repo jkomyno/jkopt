@@ -169,13 +169,19 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 
 - [x] **Finish the 24 sample MILPs at one second.** Across three input
   orders and three rounds, [all 216 trials](benchmarks/milp-sample.md)
-  finished on time. The supplied references accepted 207. An
+  finished on time. The supplied references accepted 207. A
   [replayable integer proof](benchmarks/milp-sample.md#why-the-scores-differ) confirms
   the remaining objective of 3,942. Keep the two scores separate.
   The combined formulation changes passed 120/120 audited checks.
   The solver matched all 512 independently enumerated trials within
-  one LP relaxation. Six controls used 78% fewer allocations at equal
-  pivot counts.
+  one LP relaxation. On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts),
+  Rust allocation requests fell 81.3% with identical pivot counts.
+- [x] **Recognize shifted binary domains and shared production limits.**
+  [Three sample rewrites](benchmarks/milp-coordinates.md) improved
+  from 11 to 72 audited passes in 72 trials. Five further rewrites
+  passed 120/120 audited and 115/120 supplied checks. At the one-LP
+  cap, 1,504 independently enumerated trials improved from 399 to
+  1,504 optima with zero simplex pivots.
 - [x] **Resolve fixed-charge deliveries with small stock ranges.**
   [Eight independent families](benchmarks/milp-delivery.md) passed
   1,200/1,200 trials before the first LP, up from 25 at the one-LP
@@ -185,10 +191,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   trials at the one-LP cap, up from 160. On `neos-4954672-berkel`,
   the solver closed the 20.60% gap at 2,612,710 in three ordinary
   runs and five rewrites. A [follow-up](benchmarks/milp-calendars.md)
-  cut relaxations from 2,909 to 206 and allocations at 4,096 nodes
-  from 515,004 to 336. All 784 longer or rescaled trials finished
-  before the first LP.
-- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-calendars.md#public-controls)
+  cut relaxations from 2,909 to 206. The [allocation counter](benchmarks/milp-coordinates.md#allocation-counts)
+  measured 655,552 requests before and 424 after at 4,096 nodes.
+  All 784 longer or rescaled trials finished before the first LP.
+- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-coordinates.md#sample-and-wider-controls)
   reached 52/72 supplied and 56/72 audited. Sixteen inputs timed out.
   At equal node caps, `gen-ip002`, `gen-ip054`, `mas74` and `mas76`
   matched on objectives, bounds and iteration counts. Improve the

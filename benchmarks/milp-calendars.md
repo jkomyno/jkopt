@@ -83,8 +83,12 @@ The solver converts the quantities back and rechecks the full bill.
 ## Heap measurements
 
 These macOS solver profiles use the same node caps for each build.
-The totals include all allocations over a solve. Peak is the largest
-live heap for a single model. Earlier optimality reduces work.
+They count allocations whose stack includes `pdlp` and may omit
+large buffers recorded as virtual memory mappings. Peak is the
+largest live heap in a single trace. Earlier optimality reduces work.
+A [Rust allocation counter](milp-coordinates.md#allocation-counts)
+later measured 655,552 requests on `berkel` at `70991771` and 424 at
+`945bf78b` with the same 4,096 LP cap.
 
 | Profile and cap | Allocation calls | Bytes allocated | Peak bytes |
 | --- | ---: | ---: | ---: |
