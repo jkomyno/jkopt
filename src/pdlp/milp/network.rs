@@ -195,15 +195,18 @@ impl Network {
                 });
             }
         }
+
         // Count ends first, then consume them backwards. This restores
         // start offsets in place and retains the original arc order.
         let mut size = 0;
+
         for end in &mut offsets {
             size += *end;
             *end = size;
         }
 
         let mut incident = vec![0; size];
+
         for (i, arc) in arcs.iter().enumerate().rev() {
             if !closed[arc.switch] {
                 for j in [arc.to, m + arc.from] {
@@ -538,8 +541,10 @@ pub(super) fn trial(
     }
 
     let mut series = 0;
+
     if let Some((price, plan)) = graph.series(&stop) {
         series = price;
+
         if let Some(x) = plan
             && let Some(answer) = check((x, price))
             && answer.0.objective == p.offset() + price as f64
@@ -711,6 +716,7 @@ mod tests {
                             best = best.min(cost);
                         }
                     }
+
                     let (price, flow) = g.series(&|| false).unwrap();
                     assert_eq!(price, best);
                     let point = candidate(&p, flow.unwrap(), &ids, 0.).unwrap();
@@ -734,6 +740,7 @@ mod tests {
                 let (price, plan) = g.series(&|| false).unwrap();
                 assert_eq!(price, fee);
                 assert_eq!(plan.is_some(), fits);
+
                 if let Some(x) = plan {
                     let point = candidate(&p, x, &ids, 0.).unwrap();
                     assert_eq!(point.objective, fee as f64 - 7.);

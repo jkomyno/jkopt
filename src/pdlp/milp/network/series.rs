@@ -91,6 +91,7 @@ impl Edge {
             right: b.column,
             split: Split::Series { net },
         });
+
         Self {
             column: self.column,
             minimum,
@@ -107,6 +108,7 @@ impl Network {
         use std::collections::BTreeMap;
 
         let n = self.balance.len();
+
         if n > 512 || self.arcs.len() > 2048 {
             return None;
         }
@@ -114,6 +116,7 @@ impl Network {
         // bounded by 10^6. All restored amounts are exact in binary64.
         let mut history = Vec::with_capacity(self.arcs.len());
         let mut edges = BTreeMap::new();
+
         for arc in &self.arcs {
             let edge = Edge {
                 column: arc.flow,
@@ -128,19 +131,25 @@ impl Network {
                 .and_modify(|a: &mut Edge| a.parallel(edge, &mut history))
                 .or_insert(edge);
         }
+
         let mut degree = vec![[0; 2]; n];
+
         while edges.len() > 1 {
             if stop() {
                 return None;
             }
+
             degree.fill([0; 2]);
+
             for &(u, v) in edges.keys() {
                 degree[u][0] += 1;
                 degree[v][1] += 1;
             }
+
             let mid = degree.iter().position(|&d| d == [1, 1])?;
             let &(u, _) = edges.keys().find(|&&(_, v)| v == mid)?;
             let &(_, v) = edges.keys().find(|&&(u, _)| u == mid)?;
+
             if u == v {
                 return None;
             }
@@ -159,12 +168,14 @@ impl Network {
             return None;
         }
         let price = edge.cost + if input > edge.minimum { edge.extra } else { 0 };
+
         if input - edge.minimum > edge.spare {
             return Some((price, None));
         }
 
         let mut x = vec![0.; 2 * self.arcs.len()];
         x[edge.column] = input as f64;
+
         for step in history.iter().rev() {
             step.restore(&mut x);
         }

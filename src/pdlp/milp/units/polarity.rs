@@ -156,6 +156,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
 
         for (&j, &v) in cols.iter().zip(a) {
             let vote = &mut votes[j as usize];
+
             if vote.binary {
                 // A zero-price bit that always relaxes the same side
                 // can start at its favorable endpoint. A second side
@@ -168,6 +169,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
                         vote.record(Signal::Monotone, v > 0.);
                     }
                 }
+
                 count += 1;
                 let start = v * vars.lower()[j as usize];
                 min += start + v.min(0.);
@@ -447,10 +449,12 @@ mod tests {
             let b = q.row_bounds();
             (b.lower()[i]..=b.upper()[i]).contains(&q.constraints().row_dot(i, x))
         };
+
         for mask in 0..32_u32 {
             let y: [f64; 5] = std::array::from_fn(|j| f64::from((mask >> j) & 1));
             let mut x = y;
             change.expand(&mut x);
+
             for i in 0..p.num_rows() {
                 assert_eq!(holds(&p, i, &x), holds(&change.problem, i, &y));
             }
