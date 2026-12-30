@@ -4,10 +4,61 @@ import argparse
 import csv
 import math
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 from statistics import fmean, median
 
+TOL = 1e-8
 MANIFEST = Path(__file__).resolve().parents[1] / "benchmarks" / "miplib.tsv"
+
+
+def slack(reference):
+    """Allow the solver tolerance or half a unit in the last printed digit."""
+    value = Decimal(reference)
+    exponent = value.as_tuple().exponent
+    exact = exponent <= 0 and value == value.to_integral_value()
+    rounding = 0.0 if exact else float(Decimal(1).scaleb(exponent) / 2)
+    return max(TOL * max(1.0, abs(float(value))), rounding)
+
+
+def audit(row, run, sign=1, *, gap=None):
+    """Describe the first false claim in a run, or return an empty string.
+
+    Use sign -1 for maximization, so that bounds are always lower bounds here.
+    """
+    status, known = run["status"], row["status"]
+    cost = sign * float(run["objective"]) if "objective" in run else math.inf
+    bound = sign * float(run["bound"]) if "bound" in run else -math.inf
+    if math.isnan(cost) or math.isnan(bound) or cost == -math.inf:
+        return "objective or bound is not a number"
+    scale = TOL * max(1.0, abs(cost)) if math.isfinite(cost) else 0.0
+    if bound > cost + scale:
+        return "bound crosses the objective"
+    # Legacy studies allow rounding at their 1e-8 gap. The comparison target
+    # affects only gap closure, never the bound or reference checks.
+    allowed = scale * (1 + 1e-6) if gap is None else gap * max(1.0, abs(cost))
+    if status == "Optimal" and not (
+        math.isfinite(cost) and math.isfinite(bound) and cost - bound <= allowed
+    ):
+        return "optimal status without a closed gap"
+    if status == "Infeasible" and math.isfinite(cost):
+        return "infeasible status with a solution"
+    if known == "inf" and (math.isfinite(cost) or status in ("Optimal", "Unbounded")):
+        return "reference is infeasible"
+    if known in ("opt", "best") and status == "Infeasible":
+        return "reference is feasible"
+    if known == "opt" and status == "Unbounded":
+        return "reference is bounded"
+    if known not in ("opt", "best") or not row["objective"]:
+        return ""
+    reference, margin = sign * float(row["objective"]), slack(row["objective"])
+    if bound > reference + margin:
+        return "bound excludes the reference"
+    if known == "opt" and cost < reference - margin:
+        return "objective beats the known optimum"
+    if gap is None and status == "Optimal" and cost > reference + margin:
+        return "optimal status above the reference"
+    return ""
 
 
 def read(path):

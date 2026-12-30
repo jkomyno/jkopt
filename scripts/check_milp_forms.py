@@ -13,11 +13,9 @@ import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from check_milp import verify
-from compare_miplib import TOL, audit, maximizes, run_local, unpack
 from mps_forms import add_objective, add_slacks, complement, signature, vary
 from mps_order import reorder_columns, reorder_rows
-from report_miplib import reference_rows
+from report_miplib import TOL, audit, reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
 
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
@@ -135,12 +133,16 @@ def score(case, run, sign, error):
 
 
 def measure(problem, solution, objective):
+    from check_milp import verify
+
     with redirect_stdout(io.StringIO()) as checked:
         verify(problem, solution, float(objective), exact=True)
     return checked.getvalue().strip().split("\t")[-1]
 
 
 def check(run, original, point, case, exact, *, expanded=None, flipped=frozenset()):
+    from compare_miplib import maximizes
+
     sign = -1 if maximizes(original) else 1
     error = ""
     if "objective" in run:
@@ -213,6 +215,8 @@ def form(original, target, style, order):
 
 
 def main():
+    from compare_miplib import run_local, unpack
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline", type=Path)
