@@ -155,26 +155,78 @@ impl Screen {
             visits: 0,
             truck: k - TRUCK * allow.count_ones() as usize,
             allocation: Assignment::default(),
-            stop: budget.stop,
+            budget,
+            model,
+            data,
+            allow,
+            prices: &self.prices,
         };
         walk.visit(lines, &start, 0)?;
         answers.sort_unstable_by_key(|s| s.price);
         Some(())
     }
 }
-struct Walk<'a> {
+struct Walk<'a, 'b> {
     answers: &'a mut Vec<Candidate>,
     cutoff: i64,
     k: usize,
     visits: usize,
     truck: usize,
-    stop: &'a dyn Fn() -> bool,
+    budget: &'a mut Budget<'b>,
+    model: &'a Class,
+    data: &'a Trucks,
+    allow: u16,
+    prices: &'a [Prices],
     allocation: Assignment,
 }
-impl Walk<'_> {
+impl Walk<'_, '_> {
+    // Decreases and increases can interact. Try all individually
+    // preferred rates together, computing the entire bill afresh.
+    fn joint(&mut self, cost: &Bills) -> Option<i64> {
+        let mut start = 1;
+        let mut changes = 0;
+        let mut choose = |n| {
+            let mut best = 0;
+            for k in start..start + n {
+                if cost[k] > cost[best] {
+                    best = k;
+                }
+            }
+            start += n;
+            changes += usize::from(best != 0);
+            self.prices[best]
+        };
+        let mut trial = self.prices[0];
+        for (j, v) in trial.stock.iter_mut().enumerate() {
+            if *v > 0 {
+                *v = choose(STOCK.len()).stock[j];
+            }
+        }
+        for (t, v) in trial.truck.iter_mut().enumerate().take(self.data.days) {
+            if self.allow & (1 << t) != 0 {
+                *v = choose(TRUCK).truck[t];
+            }
+        }
+        if changes < 2 {
+            return Some(cost[0]);
+        }
+        if !self.budget.step() {
+            return None;
+        }
+        let mut price = self.model.base * UNIT - trial.rebate(self.model, self.data, self.allow);
+        for (c, &plan) in self.model.customers.iter().zip(&self.allocation.stops) {
+            price -= c.evaluate(self.data.days, plan, trial);
+        }
+        Some(price)
+    }
+
     fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16) -> Option<()> {
         let Some((line, other)) = lines.split_first() else {
             let price = combine(&cost[..self.k], self.truck);
+            if price >= self.cutoff {
+                return Some(());
+            }
+            let price = price.max(self.joint(cost)?);
             if price >= self.cutoff {
                 return Some(());
             }
@@ -188,7 +240,8 @@ impl Walk<'_> {
         let mut next = [0; TESTS];
         'p: for p in &line.choices {
             self.visits += 1;
-            if self.visits > 4_000_000 || (self.visits.is_multiple_of(1024) && (self.stop)()) {
+            if self.visits > 4_000_000 || (self.visits.is_multiple_of(1024) && (self.budget.stop)())
+            {
                 return None;
             }
             if p.loss[0] + cost[0] >= self.cutoff {
