@@ -5,6 +5,8 @@
 
 use super::{Lot, Model, PERIODS, PRODUCTS, price::SCALE};
 
+mod support;
+
 const INF: i64 = 1 << 60;
 const CELLS: usize = 1 << 17;
 
@@ -139,7 +141,11 @@ impl Scratch {
             let [d, limit, setup, unit, hold, max_stock] = lot.stage.data;
             let others = plan.load[t] - usage(lot, amounts[t]);
             let free = model.capacity[t].saturating_sub(others);
-            let room = limit.min(free.saturating_sub(lot.time)) as usize;
+            let room = if penalty == Some(0) {
+                limit
+            } else {
+                limit.min(free.saturating_sub(lot.time))
+            } as usize;
             let toll = if penalty.is_some() { tolls[t] } else { 0 };
             let unit = SCALE * i64::from(unit) + toll;
             let fee = SCALE * i64::from(setup) + toll * i64::from(lot.time);
@@ -216,7 +222,8 @@ fn rate(model: &Model) -> i64 {
 
 pub(super) fn schedule(
     model: &Model,
-    tolls: &[i64],
+    tolls: &mut [i64],
+    lower: &mut i64,
     x: &mut [f64],
     stop: &impl Fn() -> bool,
 ) -> bool {
@@ -283,6 +290,7 @@ pub(super) fn schedule(
     }
     if feasible {
         plan.write(model, x);
+        *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     }
     feasible
 }
@@ -338,5 +346,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn clipping_is_never_used_for_the_bound() {
+        use crate::pdlp::milp::flow::Stage;
+        // With only two stock slots we must reorder instead of
+        // making all demand in the cheap first period.
+        let mut model = Model {
+            capacity: vec![4, 4],
+            lots: vec![],
+        };
+        for j in 0..4 {
+            model.lots.push(Lot {
+                stage: Stage {
+                    produce: j,
+                    switch: j + 4,
+                    stock: None,
+                    data: if j % 2 == 0 {
+                        [0, 2, 0, 0, 0, 2]
+                    } else {
+                        [2, 2, 0, 5, 0, 0]
+                    },
+                },
+                time: 0,
+            });
+        }
+        let mut work = Scratch::new(&model);
+        let mut tolls = [0; 2];
+        let mut plan = Plan {
+            load: [0; PERIODS],
+            amounts: vec![0, 2, 0, 2],
+        };
+        plan.load[1] = 4;
+        work.before.truncate(2);
+        // Pricing this truncated table would falsely exclude cost zero.
+        assert_eq!(
+            support::lower(&model, &plan, &mut tolls, &mut work, 0, &|| false),
+            0
+        );
     }
 }

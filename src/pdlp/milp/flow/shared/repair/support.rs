@@ -1,0 +1,112 @@
+//! Look for capacity prices supporting a feasible schedule. An unused
+//! slot needs no rent. For each competing product plan, the proposed
+//! plan must cost no more at the desired prices. This is a half-space
+//! in at most one variable per period. Project onto violated half-spaces,
+//! repricing all products together before accepting a new lower bound.
+
+use super::{Model, PERIODS, PRODUCTS, Plan, SCALE, Scratch, usage};
+
+impl Plan {
+    fn cost(&self, model: &Model, j: usize) -> i64 {
+        let n = model.capacity.len();
+        let mut start = 0;
+        let mut value = 0;
+        for i in j * n..j * n + n {
+            let [d, _, setup, unit, hold, _] = model.lots[i].stage.data;
+            let made = u32::from(self.amounts[i]);
+            start = start + made - d;
+            value += i64::from(unit) * i64::from(made) + i64::from(hold) * i64::from(start);
+            if made != 0 {
+                value += i64::from(setup);
+            }
+        }
+        value * SCALE
+    }
+
+    fn adjust(&self, model: &Model, j: usize, other: &Self, difference: i64, tolls: &mut [i64]) {
+        let mut violation = difference;
+        let mut norm = 0i64;
+        let mut delta = [0i64; PERIODS];
+        for (t, &price) in tolls.iter().enumerate() {
+            let i = j * tolls.len() + t;
+            let use_at = |plan: &Self| i64::from(usage(&model.lots[i], plan.amounts[i]));
+            let change = use_at(other) - use_at(self);
+            violation -= change * price;
+            if self.load[t] == model.capacity[t] && (change > 0 || price > 0) {
+                delta[t] = change;
+                norm += change * change;
+            }
+        }
+        if violation <= 0 || norm == 0 {
+            return;
+        }
+        // Floating point proposes tolls only. The dynamic programs
+        // below verify their value with integral arithmetic.
+        let step = violation as f64 / norm as f64;
+        for (price, change) in tolls.iter_mut().zip(delta) {
+            *price = (*price + (step * change as f64).round() as i64).clamp(0, 65535 * SCALE);
+        }
+    }
+}
+
+pub(super) fn lower(
+    model: &Model,
+    plan: &Plan,
+    tolls: &mut [i64],
+    work: &mut Scratch,
+    mut best: i64,
+    stop: &impl Fn() -> bool,
+) -> i64 {
+    let n = model.capacity.len();
+    let m = model.lots.len() / n;
+    let mut charges = [0; PRODUCTS];
+    for (j, charge) in charges[..m].iter_mut().enumerate() {
+        *charge = plan.cost(model, j);
+    }
+    let cost = charges.iter().sum::<i64>() / SCALE;
+    let cells = model.lots.iter().map(|lot| lot.stage.data[5] as usize + 1);
+    // A clipped row is fine for a proposal, never for a proof.
+    if best >= cost || cells.clone().any(|width| width > work.before.len()) || stop() {
+        return best;
+    }
+    let rounds = ((1 << 18) / cells.sum::<usize>()).min(32);
+    let mut other = Plan {
+        load: [0; PERIODS],
+        amounts: vec![0; model.lots.len()],
+    };
+    for k in 0..rounds {
+        if stop() {
+            break;
+        }
+        let mut value = 0;
+        for j in 0..m {
+            if work.replace(model, j, &mut other, tolls, Some(0)).is_none() {
+                return best;
+            }
+            value += work.before[0];
+        }
+        for (&price, &cap) in tolls.iter().zip(&model.capacity) {
+            value -= price * i64::from(cap);
+        }
+        best = best.max((value + SCALE - 1) / SCALE);
+        if best >= cost {
+            break;
+        }
+        if k == 0 {
+            for (t, price) in tolls.iter_mut().enumerate() {
+                if plan.load[t] < model.capacity[t] {
+                    *price = 0;
+                }
+            }
+        }
+        let mut prior = [0i64; PERIODS];
+        prior[..n].copy_from_slice(tolls);
+        for (j, &charge) in charges[..m].iter().enumerate() {
+            plan.adjust(model, j, &other, charge - other.cost(model, j), tolls);
+        }
+        if k > 0 && prior[..n] == *tolls {
+            break;
+        }
+    }
+    best
+}

@@ -150,14 +150,23 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         let Some(cost) = stock::solve(&model, &mut x, &|| false) else {
             continue;
         };
-        let bound =
-            price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| false) as u64;
-        assert!(bound <= cost, "mask {mask}, lower {bound}, optimum {cost}");
-        if bound == cost {
+        let mut tolls = [0; 2];
+        let mut bound = price::lower(&model, &mut tolls, &|| false);
+        assert!(
+            bound <= cost as i64,
+            "mask {mask}, lower {bound}, optimum {cost}"
+        );
+        if bound == cost as i64 {
             closed += 1;
         } else {
             open += 1;
         }
+        let mut plan = vec![0.; x.len()];
+        repair::schedule(&model, &mut tolls, &mut bound, &mut plan, &|| false);
+        assert!(
+            bound <= cost as i64,
+            "mask {mask}, adjusted {bound}, optimum {cost}"
+        );
     }
     assert!(closed > 100 && open > 100);
     assert_eq!(
@@ -191,11 +200,23 @@ fn residual_line_plans_are_checked_against_the_split_order() {
         let model = Model::read(&p, &ids, &|| false).unwrap();
         let mut x = vec![0.; p.num_vars()];
         let mut tolls = [0; PERIODS];
-        let bound = price::lower(&model, &mut tolls[..2], &|| false);
-        assert!(repair::schedule(&model, &tolls, &mut x, &|| false));
+        let mut bound = price::lower(&model, &mut tolls[..2], &|| false);
+        assert!(repair::schedule(
+            &model,
+            &mut tolls[..2],
+            &mut bound,
+            &mut x,
+            &|| false
+        ));
         let best = candidate(&p, x, &ids, 0.).unwrap();
         assert_eq!(best.objective, 19.);
         assert!(bound <= 19);
-        assert!(!repair::schedule(&model, &tolls, &mut [], &|| true));
+        assert!(!repair::schedule(
+            &model,
+            &mut tolls[..2],
+            &mut bound,
+            &mut [],
+            &|| true
+        ));
     }
 }

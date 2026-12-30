@@ -302,8 +302,10 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut tolls = [0; PERIODS];
     let tolls = &mut tolls[..model.capacity.len()];
-    let lower = p.offset() + price::lower(&model, tolls, &stop) as f64;
-    let point = if repair::schedule(&model, tolls, &mut x, &stop) {
+    let mut bound = price::lower(&model, tolls, &stop);
+    let found = repair::schedule(&model, tolls, &mut bound, &mut x, &stop);
+    let lower = p.offset() + bound as f64;
+    let point = if found {
         let point = candidate(p, x, ids, 0.)?;
         if lower > point.objective {
             return None;
