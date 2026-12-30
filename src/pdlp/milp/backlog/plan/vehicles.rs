@@ -64,8 +64,10 @@ struct Fleet {
 
 #[derive(Default, Clone, Copy)]
 struct Pick {
-    stop: usize,
-    loads: Quantities,
+    // At most 8192 stops. Unit weights are positive integers and
+    // a vehicle has at most 2^20 space available per date.
+    stop: u16,
+    loads: [u32; ITEMS],
 }
 
 #[derive(Default, Clone, Copy)]
@@ -178,7 +180,10 @@ impl<F: Fn() -> bool> Search<'_, F> {
                 for (a, b) in next.iter_mut().zip(loads) {
                     *a += b;
                 }
-                self.current[t] = Pick { stop: j, loads };
+                self.current[t] = Pick {
+                    stop: j as u16,
+                    loads: loads.map(|v| v as u32),
+                };
                 self.extend(t + 1, next, earned + gain);
             }
         }
@@ -231,9 +236,9 @@ impl Fleet {
     fn reserve(&mut self, g: usize, picks: &[Pick], factor: i32) {
         let pools = self.stocks.len() / self.days;
         for pick in picks {
-            let offer = &self.stops[pick.stop];
+            let offer = &self.stops[pick.stop as usize];
             for (j, &load) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
-                let q = load * i64::from(factor);
+                let q = i64::from(load) * i64::from(factor);
                 let truck = &mut self.vehicles[offer.vehicle];
                 truck.free -= offer.weight[j] * q;
                 truck.used += factor;
@@ -251,7 +256,7 @@ impl Fleet {
         }
         for (g, plan) in plans.iter().enumerate() {
             for pick in &plan.picks {
-                let offer = &self.stops[pick.stop];
+                let offer = &self.stops[pick.stop as usize];
                 for (j, &q) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
                     x[offer.columns[j] as usize] = q as f64;
                     for t in offer.day..self.days {
@@ -276,7 +281,7 @@ pub(in crate::pdlp::milp::backlog) fn trial(
 ) -> Option<(Incumbent, Option<Incumbent>)> {
     let mut fleet = Fleet::read(p, o)?;
     let n = fleet.groups.len();
-    let mut plans = vec![exchange::Plan::default(); 3 * n];
+    let mut plans = vec![exchange::Plan::default(); 2 * n + n.min(exchange::BATCH)];
     let (best, scratch) = plans.split_at_mut(n);
     let point = |fleet: &Fleet, plans: &[exchange::Plan]| {
         let mut x = vec![0.; p.num_vars()];

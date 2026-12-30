@@ -5,6 +5,8 @@
 use super::{DATES, Fleet, Pick};
 use crate::pdlp::milp::random_index;
 
+pub(super) const BATCH: usize = 7;
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Plan {
     earned: i64,
@@ -45,7 +47,7 @@ impl Fleet {
             if visits >= 131072 || stop() {
                 break;
             }
-            let count = 2 + draw(n.min(7) - 1);
+            let count = 2 + draw(n.min(BATCH) - 1);
             for i in 0..count {
                 order.swap(i, i + draw(n - i));
             }
@@ -54,10 +56,10 @@ impl Fleet {
                 self.reserve(g, &current[g].picks, -1);
             }
             let mut delta = 0;
-            for &g in batch {
+            for (&g, slot) in batch.iter().zip(trial.iter_mut()) {
                 let (earned, picks, work) = self.schedule(&self.groups[g], stop);
                 visits += work;
-                trial[g] = Plan { earned, picks };
+                *slot = Plan { earned, picks };
                 delta += earned - current[g].earned;
                 self.reserve(g, &picks, 1);
             }
@@ -66,8 +68,8 @@ impl Fleet {
             let roll = draw(256) as i64;
             let allowance = heat * left as i64 * roll.pow(3) / (rounds as i64 * 256i64.pow(3));
             if delta >= -allowance {
-                for &g in batch {
-                    current[g] = trial[g];
+                for (&g, &schedule) in batch.iter().zip(trial.iter()) {
+                    current[g] = schedule;
                 }
                 profit += delta;
                 if profit > record {
@@ -75,8 +77,8 @@ impl Fleet {
                     best.copy_from_slice(current);
                 }
             } else {
-                for &g in batch {
-                    self.reserve(g, &trial[g].picks, -1);
+                for (&g, schedule) in batch.iter().zip(trial.iter()) {
+                    self.reserve(g, &schedule.picks, -1);
                 }
                 for &g in batch {
                     self.reserve(g, &current[g].picks, 1);
