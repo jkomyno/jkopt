@@ -9,6 +9,7 @@ struct Packing<'a> {
     spare: [[i64; 8]; JOBS],
     plan: [u64; JOBS],
     best: (i64, [u64; JOBS]),
+    cutoff: i64,
     left: usize,
 }
 
@@ -61,7 +62,7 @@ impl Packing<'_> {
                 }
             }
             floor += min;
-            if floor >= self.best.0 {
+            if floor >= self.cutoff {
                 return None;
             }
             for (b, p) in prices[..m].iter_mut().enumerate() {
@@ -83,7 +84,7 @@ impl Packing<'_> {
                 *x = 0;
             }
             floor += *x;
-            if floor >= self.best.0 {
+            if floor >= self.cutoff {
                 return None;
             }
         }
@@ -97,12 +98,38 @@ impl Packing<'_> {
         Some((selected, floor, options))
     }
 
+    // A scaled charge of zero certifies the relaxed optimum. If
+    // rounding hid an excess, keep looking for a true zero within
+    // the same work budget. One tick per term bounds the discrepancy.
+    fn needs_slack(&self) -> bool {
+        for (b, bin) in self.bins.iter().enumerate() {
+            let jobs = self.plan[b];
+            for (resource, &space) in bin.resources.iter().zip(&self.spare[b]) {
+                if space > i64::from(jobs.count_ones()) {
+                    continue;
+                }
+                let terms = resource
+                    .weight
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| jobs & (1 << j) != 0)
+                    .map(|(_, &v)| [v, 1.])
+                    .chain([[-resource.capacity, 1.]]);
+                if crate::pdlp::rounding::rounded_pairs(terms) > 0. {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn search(&mut self, jobs: u64, empty: u32, cost: i64, stop: &impl Fn() -> bool) -> bool {
-        if cost >= self.best.0 {
+        if cost >= self.cutoff {
             return true;
         }
         if jobs == 0 {
             self.best = (cost, self.plan);
+            self.cutoff = cost + i64::from(cost == 0 && self.needs_slack());
             return true;
         }
         if self.left == 0 || (self.left.is_multiple_of(64) && stop()) {
@@ -114,7 +141,7 @@ impl Packing<'_> {
         };
         let m = self.bins.len();
         while let Some((b, &extra)) = options[..m].iter().enumerate().min_by_key(|(_, p)| **p) {
-            if floor + extra >= self.best.0 {
+            if floor + extra >= self.cutoff {
                 break;
             }
             options[b] = INF;
@@ -153,6 +180,7 @@ pub(super) fn solve(
         spare: [[0; 8]; JOBS],
         plan: [0; JOBS],
         best: (INF, [0; JOBS]),
+        cutoff: INF,
         left: limit,
     };
     for (b, (bin, spare)) in bins.iter().zip(&mut packing.spare).enumerate() {
@@ -173,7 +201,6 @@ pub(super) fn solve(
         }
     }
     let all = (1_u64 << bins[0].column.len()) - 1;
-    packing
-        .search(all, bins.len() as u32, 0, stop)
-        .then_some(packing.best)
+    let done = packing.search(all, bins.len() as u32, 0, stop);
+    (done || packing.best.0 == 0).then_some(packing.best)
 }

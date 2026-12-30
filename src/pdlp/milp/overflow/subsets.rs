@@ -146,6 +146,23 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_in_the_relaxation_can_still_require_paid_slack() {
+        let bins = [[1_f64.next_up(), 0.5], [0.5, 0.75]].map(|weights| Bin {
+            column: vec![0, 1],
+            resources: vec![Resource {
+                slack: 0,
+                capacity: 1.,
+                weight: weights.to_vec(),
+            }],
+        });
+        let (price, chosen) = solve(&bins, &|| false).unwrap();
+        assert_eq!(price, 0);
+        // The opposite assignment also costs zero after scaling,
+        // but the first weight exceeds the original capacity.
+        assert_eq!(chosen[..2], [2, 1]);
+    }
+
+    #[test]
     fn filling_a_bin_can_require_more_than_two_slots() {
         let bins = [[1., 1., 1., 1., 8.], [8., 8., 8., 8., 1.]]
             .into_iter()
