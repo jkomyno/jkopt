@@ -2820,6 +2820,40 @@ fn bound_both_sides_of_a_tall_binary_cover_before_diving() {
 }
 
 #[test]
+fn consecutive_integer_choices_recover_the_cover_and_original_hint() {
+    let n = 12;
+    let mut p = complete_cover(n, 4);
+    let lo: Vec<_> = (0..n).map(|j| [-7., 2., 0., 11.][j % 4]).collect();
+    let hi: Vec<_> = lo.iter().map(|x| x + 1.).collect();
+    let rhs = (0..p.num_rows())
+        .map(|i| 1. + p.constraints().row_dot(i, &lo))
+        .collect();
+    p.set_row_bounds(Bounds::new(rhs, vec![f64::INFINITY; p.num_rows()]).unwrap())
+        .unwrap();
+    p.set_var_bounds(Bounds::new(lo.clone(), hi.clone()).unwrap())
+        .unwrap();
+    let prices: Vec<_> = (1..=n).map(|i| i as f64).collect();
+    let base: f64 = prices.iter().zip(&lo).map(|(c, x)| c * x).sum();
+    p.set_objective(prices).unwrap();
+    let p = p.with_offset(0.25 - base).unwrap();
+
+    let ids = (0..n).rev().chain([3, 5]).collect::<Vec<_>>();
+    let solve = |cap| solve_milp_with_hint(&p, &ids, Settings::default(), cap, Some(&hi)).unwrap();
+    let stopped = solve(0);
+    assert_eq!(stopped.status, MilpStatus::NodeLimit);
+    assert_eq!(stopped.incumbent.unwrap().x, hi);
+
+    let result = solve(1);
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!((result.nodes, result.iterations), (0, 0));
+    assert_eq!(result.best_bound, Some(45.25));
+    let point = result.incumbent.unwrap();
+    assert_eq!((point.objective, point.violation), (45.25, 0.));
+    assert_eq!(point.x[..9], hi[..9]);
+    assert_eq!(point.x[9..], lo[9..]);
+}
+
+#[test]
 fn small_weighted_cover_eliminates_subsets_missing_a_demand() {
     let mut p = complete_cover(16, 5);
     p.set_objective((1..=16).map(f64::from).collect()).unwrap();

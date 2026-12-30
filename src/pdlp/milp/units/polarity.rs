@@ -3,8 +3,8 @@
 //! structure. The suggestions only choose coordinates. Every accepted
 //! substitution must preserve the linear model exactly.
 
+use super::reduce::shifted;
 use super::{Bounds, Problem, flip};
-use crate::scalar::products::{product_sum_sign, rounded_dot};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Signal {
@@ -254,22 +254,6 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
-// Intermediate subtraction can round even when the complete change
-// of coordinates is exact. In that case compute the entire sum and
-// require its exact residual to vanish.
-fn shifted(side: f64, terms: impl Iterator<Item = f64> + Clone) -> Option<f64> {
-    if side.is_infinite() {
-        return Some(side);
-    }
-    if let Some(value) = terms.clone().try_fold(side, super::reduce::shift) {
-        return Some(value);
-    }
-
-    let signed = terms.map(|v| [-1., v]).chain([[1., side]]);
-    let value = rounded_dot(signed.clone());
-    (value.is_finite() && product_sum_sign(signed.chain([[-1., value]])).is_eq()).then_some(value)
-}
-
 pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Change> {
     let votes = advise(p, ids, stop)?;
     let prices = p.objective();
@@ -277,7 +261,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         .iter()
         .copied()
         .filter(|&j| votes[j].reverse() && prices[j] != 0.);
-    let offset = shifted(p.offset(), changed.clone().map(|j| -prices[j]))?;
+    let offset = shifted(p.offset(), changed.clone().map(|j| [1., -prices[j]]))?;
 
     let mut matrix = p.constraints().clone();
     let mut lo = p.row_bounds().lower().to_vec();
@@ -291,7 +275,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         let moved = cols
             .iter()
             .zip(a.iter())
-            .filter_map(|(&j, &v)| votes[j as usize].reverse().then_some(v));
+            .filter_map(|(&j, &v)| votes[j as usize].reverse().then_some([1., v]));
         lo[i] = shifted(lo[i], moved.clone())?;
         hi[i] = shifted(hi[i], moved)?;
 

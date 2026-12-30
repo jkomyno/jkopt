@@ -921,7 +921,17 @@ fn solve(
 
     let tolerance = settings.tolerance.min(1e-8);
     let reformulated;
-    let model = if indicators.is_empty() {
+    let translated = if indicators.is_empty() && node_limit > 0 && settings.iteration_limit > 0 {
+        reduce::translate(problem, integer_columns, || settings.expired(start))
+    } else {
+        None
+    };
+    let model = if let Some(model) = &translated {
+        if let Some(seed) = &mut hint {
+            reduce::move_point(problem, model, &mut seed.x);
+        }
+        model
+    } else if indicators.is_empty() {
         problem
     } else {
         reformulated = match indicator::reformulate(problem, indicators, hint.as_mut(), || {
@@ -968,7 +978,18 @@ fn solve(
         result.status = MilpStatus::Interrupted;
     }
 
+    if translated.is_some()
+        && let Some(seed) = &mut hint
+    {
+        reduce::move_point(model, problem, &mut seed.x);
+    }
+
     result = result.postsolve(start, setup, |mut point| {
+        if translated.is_some() {
+            reduce::move_point(model, problem, &mut point.x);
+            return candidate(problem, point.x, integer_columns, tolerance)
+                .filter(|restored| restored.objective == point.objective);
+        }
         if indicators.is_empty() {
             return Some(point);
         }

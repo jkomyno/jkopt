@@ -5,7 +5,10 @@ use super::rounding::{product, quotient, sum};
 use super::{Bounds, MilpError, Problem};
 use crate::{Csr, Sense};
 
+mod origins;
 mod singletons;
+
+pub(super) use origins::{move_point, shifted, translate};
 
 pub(super) use singletons::{project, total_column};
 
