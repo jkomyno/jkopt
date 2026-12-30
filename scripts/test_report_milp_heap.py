@@ -165,8 +165,30 @@ class HeapRecord(unittest.TestCase):
             "heap-distribution-ordered": (56, 0, 0, 0),
             "heap-distribution-mixed-copies": (56, 0, 0, 0),
         }
+        self.check_controls_and_optima("routes", expected)
+
+    def test_saved_shifts_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 0, 0, 0),
+            "heap-schedule-ordered": (18, 0, 0, 0),
+            "heap-schedule-mixed-shifted": (12, 0, 0, 0),
+            "heap-schedule-copies": (12, 0, 0, 0),
+            "heap-schedule-mixed-copies": (12, 0, 0, 0),
+            "heap-small-ordered": (168, 0, 0, 0),
+            "heap-small-mixed-copies": (168, 0, 0, 0),
+            "heap-large-ordered": (24, 0, 0, 0),
+            "heap-large-mixed-copies": (24, 0, 0, 0),
+            "heap-irregular-ordered": (24, 0, 0, 0),
+            "heap-irregular-mixed-copies": (24, 0, 0, 0),
+        }
+        self.check_controls_and_optima("shifts", expected)
+
+    def check_controls_and_optima(self, suite, expected):
         controls = {"heap-original", "heap-mixed", "heap-copies"}
-        for run, case, a, b in self.saved_pairs("routes", expected):
+        for run, case, a, b in self.saved_pairs(suite, expected):
             name = run["table"]
             if name in controls:
                 for key in FIELDS[:7]:
