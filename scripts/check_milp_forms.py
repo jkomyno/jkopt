@@ -53,6 +53,8 @@ GENERATED = (
     "products",
     "weighted-products",
     "overloads",
+    "allocations",
+    "large-allocations",
     "group-costs",
     "partitions",
     "shifts",
@@ -153,6 +155,11 @@ def generated(seed, count, panel="generated"):
             "irregular-shifts": shifts.IRREGULAR,
         }[panel]
         families = [(shifts, suite) for suite in suites]
+    elif panel in ("allocations", "large-allocations"):
+        import check_fairness as fair
+
+        suites = fair.SUITES if panel == "allocations" else fair.LARGE
+        families = [(fair, suite) for suite in suites]
     elif panel == "overloads":
         import check_overloads
 
