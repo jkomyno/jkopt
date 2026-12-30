@@ -178,6 +178,29 @@ impl Layout {
     }
 }
 
+// A small number of products can also make the dated table
+// cheaper when either orientation fits. Switch only if *both*
+// full histories together would be smaller than one table of
+// the vehicle loads. Stop counting as soon as they cannot fit.
+fn prefer_products(f: &Fleet, data: &Trucks, layouts: [&Layout; 2]) -> bool {
+    let mut remaining = layouts[0].width.max(layouts[1].width) / (layouts[0].n + 1);
+    for (g, l) in data.classes.iter().zip(layouts) {
+        let mut states = 1;
+        for c in &g.customers {
+            for &k in &f.groups[c.group].streams[..c.count] {
+                let b = &f.balances[(f.days - 1) * f.n + k];
+                let limit = (b.amount as i64 * l.units).min(l.stock[f.days - 1]);
+                if limit >= (remaining / states) as i64 {
+                    return false;
+                }
+                states *= limit as usize + 1;
+            }
+        }
+        remaining -= states;
+    }
+    true
+}
+
 fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) -> Option<i64> {
     let [a, b] = &data.classes;
     let mut left = Layout::read(f, data, a)?;
@@ -185,9 +208,24 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     if data.scale == 0 || left.pool == right.pool {
         return None;
     }
-    if left.index().is_none() || right.index().is_none() {
+    if left.index().is_none()
+        || right.index().is_none()
+        || prefer_products(f, data, [&left, &right])
+    {
         return horizon::allocate(f, data, [&left, &right], x, stop);
     }
+    by_vehicle(f, data, &left, &right, x, stop)
+}
+
+fn by_vehicle(
+    f: &Fleet,
+    data: &Trucks,
+    left: &Layout,
+    right: &Layout,
+    x: &mut [f64],
+    stop: &dyn Fn() -> bool,
+) -> Option<i64> {
+    let [a, b] = &data.classes;
     let width = left.width.max(right.width);
     let mut costs = vec![0; 2 * width];
     let (profit, value) = costs.split_at_mut(width);
@@ -198,7 +236,7 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
         choices: Vec::with_capacity(width.saturating_sub(1).min(128)),
         left: WORK,
     };
-    let right_path = table.fill(f, &right, b, stop)?;
+    let right_path = table.fill(f, right, b, stop)?;
     let mut best = vec![(0i64, 0usize); 1 << right.n];
     let full = best.len() - 1;
     let factor = data.scale / right.units;
@@ -218,7 +256,7 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
             }
         }
     }
-    let left_path = table.fill(f, &left, a, stop)?;
+    let left_path = table.fill(f, left, a, stop)?;
     let factor = data.scale / left.units;
     let mut winner = (0, 0, 0);
     for (i, &v) in table.profit[..left.width].iter().enumerate() {
@@ -227,8 +265,8 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
             winner = winner.max((v * factor + other, i, j));
         }
     }
-    left_path.lift(a, &left, f, winner.1, x, data.scale);
-    right_path.lift(b, &right, f, winner.2, x, data.scale);
+    left_path.lift(a, left, f, winner.1, x, data.scale);
+    right_path.lift(b, right, f, winner.2, x, data.scale);
     Some((a.base + b.base) * data.scale - winner.0)
 }
 
@@ -378,13 +416,16 @@ mod tests {
                 b.penalty *= [1, 4117, 1_000_003][seed / 64] + (i * 163 + seed) as i64 % 7;
             }
             let d = Trucks::read(&f).unwrap();
-            let layouts = d
+            let mut layouts = d
                 .classes
                 .each_ref()
                 .map(|g| Layout::read(&f, &d, g).unwrap());
             let mut x = vec![0.; n];
             let mut y = vec![0.; n];
-            let expected = allocate(&f, &d, &mut x, &|| false).unwrap();
+            for l in &mut layouts {
+                l.index().unwrap();
+            }
+            let expected = by_vehicle(&f, &d, &layouts[0], &layouts[1], &mut x, &|| false).unwrap();
             let lift = horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| false);
             assert_eq!(lift, Some(expected));
             assert!(horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| true).is_none());
