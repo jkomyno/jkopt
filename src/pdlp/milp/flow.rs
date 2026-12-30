@@ -7,7 +7,7 @@ mod cyclic;
 mod transport;
 
 pub(super) use cyclic::solve as cyclic_inventory;
-pub(super) use transport::shipments;
+pub(super) use transport::{optimize as transport_cost, shipments};
 
 use super::{Device, MilpError, MilpSolution, MilpStatus, Problem, candidate};
 
@@ -109,7 +109,9 @@ fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u
     if !binary[y] || binary[x] || val[1 - b] != sign {
         return None;
     }
-    let cap = small(-sign * val[b])?.min(small(problem.var_bounds().upper()[x])?);
+    // The gate can provide a finite capacity even if the flow
+    // column has no separate upper bound.
+    let cap = small((-sign * val[b]).min(problem.var_bounds().upper()[x]))?;
     Some((x, y, cap))
 }
 

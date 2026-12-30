@@ -1,0 +1,151 @@
+use super::*;
+use crate::pdlp::milp::random_index;
+use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+const IDS: [usize; 6] = [11, 7, 9, 10, 8, 6];
+
+// Two suppliers and three buyers. Alternate the signs of both
+// margins and gates. Omit explicit flow bounds on half the lanes.
+fn instance(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32, side: f64) -> Problem {
+    let mut lo = vec![f64::NEG_INFINITY; 12];
+    let mut hi = vec![0.; 12];
+    let mut limits = vec![1.; 12];
+    let mut terms = Vec::new();
+    let mut prices = vec![0.; 12];
+    let sign = |i: usize| if i.is_multiple_of(2) { 1. } else { -1. };
+    for (i, q) in amounts.into_iter().enumerate() {
+        lo[i] = sign(i) * f64::from(q);
+        hi[i] = lo[i];
+    }
+    for (k, [fixed, rate]) in costs.into_iter().enumerate() {
+        let i = k / 3;
+        let j = 2 + k % 3;
+        let upper = if k == 0 {
+            cap
+        } else {
+            amounts[i].min(amounts[j])
+        };
+        let gate = 5 + k;
+        prices[k] = f64::from(rate);
+        prices[k + 6] = f64::from(fixed);
+        limits[k] = if k % 2 == 0 {
+            f64::INFINITY
+        } else {
+            f64::from(upper)
+        };
+        if sign(k) < 0. {
+            lo[gate] = 0.;
+            hi[gate] = f64::INFINITY;
+        }
+        terms.extend([
+            (i, k, sign(i)),
+            (j, k, sign(j)),
+            (gate, k, sign(k)),
+            (gate, k + 6, -sign(k) * f64::from(upper)),
+        ]);
+    }
+    terms.push((11, 0, 1.));
+    hi[11] = side;
+    Problem::minimize(
+        prices,
+        Csr::from_triplets(12, 12, terms).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; 12], limits).unwrap(),
+    )
+    .unwrap()
+    .with_offset(0.625)
+    .unwrap()
+}
+
+fn enumerate(amounts: [i32; 5], costs: [[i32; 2]; 6], cap: i32) -> Option<i32> {
+    let [a, _, c, d, e] = amounts;
+    let mut best = None;
+    for x in 0..=cap.min(c) {
+        for y in 0..=d {
+            let z = a - x - y;
+            if !(0..=e).contains(&z) {
+                continue;
+            }
+            let shipments = [x, y, z, c - x, d - y, e - z];
+            let bill = shipments
+                .into_iter()
+                .zip(costs)
+                .filter(|(q, _)| *q > 0)
+                .map(|(q, [fixed, rate])| fixed + rate * q)
+                .sum::<i32>();
+            best = Some(best.map_or(bill, |prior: i32| prior.min(bill)));
+        }
+    }
+    best
+}
+
+#[test]
+fn separate_margin_costs_agree_with_every_feasible_shipment() {
+    let mut draw = random_index(712315);
+    let mut feasible = 0;
+    for _ in 0..1024 {
+        let [c, d, e] = std::array::from_fn(|_| 1 + draw(5) as i32);
+        let a = 1 + draw((c + d + e - 1) as usize) as i32;
+        let amounts = [a, c + d + e - a, c, d, e];
+        let costs = std::array::from_fn(|_| [draw(16) as i32, draw(12) as i32 - 4]);
+        let cap = draw((c + 1) as usize) as i32;
+        let expected = enumerate(amounts, costs, cap);
+        let p = instance(amounts, costs, cap, 100.);
+        let answer = solve(&p, &IDS, 0., || false);
+        assert_eq!(
+            answer.as_ref().map(|x| x.objective),
+            expected.map(|v| f64::from(v) + 0.625),
+            "{amounts:?} {cap} {costs:?} read {}",
+            read(&p, &IDS).is_some()
+        );
+        if let Some(point) = answer {
+            feasible += 1;
+            assert_eq!(point.violation, 0.);
+        }
+    }
+    assert!(feasible > 700);
+}
+
+#[test]
+fn a_short_gate_and_an_independent_closure_both_limit_the_plan() {
+    let amounts = [3, 3, 2, 2, 2];
+    let costs = [[2, 0], [1, 1], [9, 9], [7, 8], [1, 1], [1, 0]];
+    for (cap, side, effective) in [(2, 100., 2), (1, 100., 1), (2, 0., 0)] {
+        let p = instance(amounts, costs, cap, side);
+        let expected = f64::from(enumerate(amounts, costs, effective).unwrap()) + 0.625;
+        let result = solve_milp(&p, &IDS, Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.nodes, 0);
+        assert_eq!(result.best_bound, Some(expected));
+        assert_eq!(result.incumbent.unwrap().objective, expected);
+    }
+    let p = instance(amounts, costs, 2, 0.5);
+    assert!(solve(&p, &IDS, 1e-8, || false).is_none());
+}
+
+#[test]
+fn stop_callbacks_and_small_residuals_are_respected() {
+    let amounts = [3, 3, 2, 2, 2];
+    let costs = [[2, 0], [1, 1], [9, 9], [7, 8], [1, 1], [1, 0]];
+    let p = instance(amounts, costs, 2, 2. - 2e-9);
+    assert!(solve(&p, &IDS, 1e-9, || false).is_none());
+    assert!(solve(&p, &IDS, 1e-8, || false).is_some());
+    let calls = std::cell::Cell::new(0);
+    assert!(
+        solve(&p, &IDS, 1e-8, || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        })
+        .is_none()
+    );
+}
+
+#[test]
+fn margins_must_form_a_bipartite_graph() {
+    assert!(bipartite(&[6, 9, 9, 6]));
+    assert!(!bipartite(&[6, 5, 3, 0]));
+    let mut wide = [0; N];
+    wide[0] = 1 << 63;
+    wide[63] = 1;
+    assert!(bipartite(&wide));
+}

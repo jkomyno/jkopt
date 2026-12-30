@@ -6,12 +6,16 @@ use super::super::{Incumbent, Problem, binary_mask, candidate};
 use super::{gate, small};
 use crate::Sense;
 
+mod proof;
+pub(in crate::pdlp::milp) use proof::solve as optimize;
+
 struct Lane {
     ends: [usize; 2],
     flow: usize,
     switch: usize,
     rate: f64,
     setup: f64,
+    cap: u32,
     // Unit price assuming the largest possible load on this lane.
     unit: f64,
 }
@@ -159,13 +163,17 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
                 return None;
             }
 
-            amounts.push(f64::from(small(rows.lower()[i])?));
             let (cols, values) = p.constraints().row(i);
+            let sign = *values.first()?;
+            if sign.abs() != 1. {
+                return None;
+            }
+            amounts.push(f64::from(small(sign * rows.lower()[i])?));
 
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
 
-                if binary[j] || a != 1. {
+                if binary[j] || a != sign {
                     return None;
                 }
                 let pair = &mut ends[j];
@@ -194,7 +202,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
             // No exchange can exceed either endpoint's total.
             let load = amounts[u].min(amounts[v]);
 
-            if setup < 0. || f64::from(cap) < load || std::mem::replace(&mut used[switch], true) {
+            if setup < 0. || std::mem::replace(&mut used[switch], true) {
                 return None;
             }
             lanes.push(Lane {
@@ -203,12 +211,13 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
                 switch,
                 rate,
                 setup,
+                cap,
                 unit: rate + setup / load.max(1.),
             });
         }
     }
 
-    (lanes.len() == ids.len()).then_some((lanes, amounts))
+    Some((lanes, amounts))
 }
 
 pub(in crate::pdlp::milp) fn shipments(
@@ -222,6 +231,13 @@ pub(in crate::pdlp::milp) fn shipments(
     }
 
     let (mut lanes, amounts) = read(p, ids)?;
+    if lanes.len() != ids.len() {
+        return None;
+    }
+    // The greedy exchanges assume no lane-specific limit can bind.
+    if lanes.iter().any(|a| f64::from(a.cap) < a.load(&amounts)) {
+        return None;
+    }
     let n = amounts.len();
     let mut at = vec![None; n * n];
     lanes.sort_by(|a, b| a.unit.total_cmp(&b.unit));

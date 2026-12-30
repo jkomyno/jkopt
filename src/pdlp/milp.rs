@@ -1382,6 +1382,11 @@ fn search(
                 })
             })
             .or_else(|| {
+                flow::transport_cost(problem, integer_columns, settings.tolerance, || {
+                    fraction_expired(5)
+                })
+            })
+            .or_else(|| {
                 flow::cyclic_inventory(problem, integer_columns, settings.tolerance, || {
                     fraction_expired(4)
                 })
