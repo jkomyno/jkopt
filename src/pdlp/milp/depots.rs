@@ -90,22 +90,28 @@ impl Trips<'_> {
     fn keep(&mut self, mut route: Route, budget: &mut Budget<'_>) -> Option<()> {
         let head = &mut self.heads[route.clients];
         let mut i = *head;
+
         while i != 0 {
             budget.spend(1)?;
             let previous = &mut self.options[i as usize];
+
             if previous.price <= route.price && previous.flags & !route.flags == 0 {
                 return Some(());
             }
+
             if route.price <= previous.price && route.flags & !previous.flags == 0 {
                 route.previous = previous.previous;
                 *previous = route;
                 return Some(());
             }
+
             i = previous.previous;
         }
+
         if self.options.len() >= 16_384 {
             return None;
         }
+
         route.previous = *head;
         *head = self.options.len() as u16;
         self.options.push(route);
@@ -126,14 +132,18 @@ impl Trips<'_> {
         let node = &g.nodes[from];
         let (cols, _) = self.p.constraints().row(node.row);
         budget.spend(cols.len())?;
+
         for &j in cols {
             let j = j as usize;
             let edge = g.arcs[j];
+
             if edge.from != from {
                 continue;
             }
+
             let to = edge.to;
             let client = g.nodes[to].customer;
+
             if to != self.start && seen & (1 << to) != 0 {
                 continue;
             }
@@ -141,6 +151,7 @@ impl Trips<'_> {
                 continue;
             }
             let clients = route.clients | client;
+
             if route.clients & client != 0 || !g.allowed[node.vehicle * g.size + clients] {
                 continue;
             }
@@ -151,12 +162,14 @@ impl Trips<'_> {
             next.len += 1;
             next.price += self.cost[j];
             next.flags |= edge.direct;
+
             for k in bits(pairs & edge.pair) {
                 next.flags |= g.pairs[k];
             }
             if to == self.start {
                 // Implications can share a fixed charge across trips.
                 let mut pending = next.flags;
+
                 while pending != 0 {
                     let k = pending.trailing_zeros() as usize;
                     let more = g.arcs[g.flags[k]].direct & !next.flags;
@@ -188,15 +201,19 @@ impl Partition<'_> {
     fn prepare(&mut self, budget: &mut Budget<'_>) -> Option<()> {
         let n = self.routes.len();
         self.lower[n * self.size] = 0;
+
         for i in (0..n).rev() {
             let (left, right) = self.lower[i * self.size..].split_at_mut(self.size);
+
             for route in &self.routes[i] {
                 let other = (self.size - 1) ^ route.clients;
                 budget.spend(1 << other.count_ones())?;
                 let mut rest = other;
+
                 loop {
                     let slot = &mut left[rest | route.clients];
                     *slot = (*slot).min(right[rest] + route.price);
+
                     if rest == 0 {
                         break;
                     }
@@ -223,14 +240,17 @@ impl Partition<'_> {
             return Some(());
         }
         budget.spend(self.routes[i].len())?;
+
         for j in 0..self.routes[i].len() {
             let route = &self.routes[i][j];
+
             if route.clients & !remaining != 0 {
                 continue;
             }
             let rest = remaining ^ route.clients;
             let lower = self.lower[(i + 1) * self.size + rest];
             let mut price = cost + route.price;
+
             if price + lower >= self.best {
                 continue;
             }
@@ -248,6 +268,7 @@ impl Partition<'_> {
 
 pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let n = p.num_vars();
+
     if n != ids.len()
         || n > 4096
         || p.num_rows() > 8192
@@ -267,6 +288,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let sign = p.sense().sign();
     // Even the sum of all 4096 prices fits exactly in a binary64.
     let price = |x: f64| sign * x;
+
     if p.objective()
         .iter()
         .any(|&v| price(v) < 0. || price(v) > u32::MAX as f64 || v.fract() != 0.)
@@ -279,9 +301,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         remaining: 4_000_000,
         stop: &stop,
     };
+
     let nvehicles = g.allowed.len() / g.size;
     let mut routes = Vec::with_capacity(nvehicles);
+
     let mut heads = vec![0; g.size];
+
     for (k, allowed) in g.allowed.chunks_exact(g.size).enumerate() {
         heads.fill(0);
         let mut options = Vec::with_capacity(allowed.iter().filter(|&&a| a).count());
@@ -294,6 +319,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             heads: &mut heads,
             options,
         };
+
         for (i, node) in g.nodes.iter().enumerate() {
             if node.vehicle == k && node.customer == 0 {
                 trips.start = i;
@@ -302,10 +328,13 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         }
         routes.push(trips.options);
     }
+
     let mut charges = [0; 64];
+
     for (charge, &j) in charges.iter_mut().zip(&g.flags) {
         *charge = cost[j];
     }
+
     let mut plan = Partition {
         routes,
         size: g.size,
@@ -317,12 +346,16 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     };
     plan.prepare(&mut budget)?;
     plan.search(0, g.size - 1, 0, 0, &mut budget)?;
+
     if plan.best == INF || stop() {
         return None;
     }
+
     let mut x = vec![0.; n];
+
     for (k, options) in plan.routes.iter().enumerate() {
         let route = &options[plan.solution[k]];
+
         for &j in &route.columns[..route.len as usize] {
             x[j as usize] = 1.;
         }
@@ -330,15 +363,18 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             x[g.flags[i]] = 1.;
         }
     }
+
     let actual: u64 = x
         .iter()
         .zip(&cost)
         .filter(|(v, _)| **v == 1.)
         .map(|(_, c)| *c)
         .sum();
+
     if actual != plan.best {
         return None;
     }
+
     candidate(p, x, ids, 0.)
 }
 

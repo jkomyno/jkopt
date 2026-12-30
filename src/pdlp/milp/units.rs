@@ -239,9 +239,11 @@ pub(super) fn trial(
         if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
             return Ok(false);
         }
+
         let (model, columns) = reduced
             .as_ref()
             .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
+
         let setup = start.elapsed();
         let mut trial = settings.clone();
         trial.iteration_limit -= prior.iterations;
@@ -272,6 +274,7 @@ pub(super) fn trial(
             candidate(problem, x, ids, settings.tolerance.min(1e-8))
                 .filter(|p| p.objective == point.objective)
         });
+
         Ok(merge(prior, checked, problem.sense().sign(), bound))
     };
 

@@ -58,6 +58,7 @@ pub(in crate::pdlp::milp) fn project(
     };
 
     let total = total_column(p);
+
     if ids.len() >= n
         || (total.is_none() && !(0..n).any(unpriced))
         || !(0..m).any(|i| rows.lower()[i] == rows.upper()[i])
@@ -95,8 +96,10 @@ pub(in crate::pdlp::milp) fn project(
         let (cols, values) = a.row(i);
 
         let mut slack = None;
+
         for (&j, &v) in cols.iter().zip(values) {
             let j = j as usize;
+
             if index[j] != 1 || v == 0. {
                 continue;
             }
@@ -108,6 +111,7 @@ pub(in crate::pdlp::milp) fn project(
             }
             if slack.is_none() && unpriced(j) {
                 slack = Some((j, v));
+
                 if total.is_none() {
                     break;
                 }
@@ -153,6 +157,7 @@ pub(in crate::pdlp::milp) fn project(
 
             for (&j, &value) in cols.iter().zip(values) {
                 let k = index[j as usize];
+
                 if k != u32::MAX {
                     let cost = &mut objective[k as usize];
                     *cost = exact(sum(*cost, exact(product(-ratio, value))?))?;
@@ -164,6 +169,7 @@ pub(in crate::pdlp::milp) fn project(
             upper[pivot.row] = f64::INFINITY;
         }
     }
+
     if let Some(i) = definition {
         lower.remove(i);
         upper.remove(i);
@@ -378,6 +384,7 @@ mod tests {
                 .unwrap()
                 .with_offset(0.25)
                 .unwrap();
+
                 let ids = [2, 0];
                 assert!(project(&p, &ids, || true).is_none());
                 let r = project(&p, &ids, || false).unwrap();
@@ -401,9 +408,11 @@ mod tests {
     fn keep_bounded_integer_shared_and_inexact_cost_columns() {
         let model = |pivot: f64, ub: f64, extra: bool, offset: f64| {
             let mut rows = vec![(0, 0, 1.), (0, 1, pivot), (1, 0, 1.)];
+
             if extra {
                 rows.push((1, 1, 1.));
             }
+
             Problem::minimize(
                 vec![0., 1.],
                 Csr::from_triplets(2, 2, rows).unwrap(),
@@ -414,10 +423,12 @@ mod tests {
             .with_offset(offset)
             .unwrap()
         };
+
         let free = f64::INFINITY;
         let base = model(1., free, false, 0.);
         assert!(project(&base, &[0], || false).is_some());
         assert!(project(&base, &[1], || false).is_none());
+
         for p in [
             model(1., 2., false, 0.),
             model(1., free, true, 0.),

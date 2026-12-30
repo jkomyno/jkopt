@@ -72,7 +72,9 @@ impl Projection {
         let objective = (vars.lower()[first] == f64::NEG_INFINITY
             && vars.upper()[first] == f64::INFINITY)
             .then_some(first);
+
         let terms = if objective.is_some() { 1 } else { m };
+
         if price[first] != 1. || price.iter().filter(|&&a| a != 0.).count() != terms {
             return None;
         }
@@ -102,6 +104,7 @@ impl Projection {
             // z - sum(x) = constant. CSR columns are distinct.
             if rows.lower()[i] == rhs {
                 let total = objective?;
+
                 if constant.replace(rhs).is_some()
                     || cols.len() != m + 1
                     || !cols.iter().zip(values).all(|(&j, &a)| {
@@ -344,6 +347,7 @@ impl Projection {
         }
 
         let mut values = p.var_bounds().lower().to_vec();
+
         if let Some(j) = self.objective {
             values[j] = self.constant + x.iter().sum::<f64>();
         }

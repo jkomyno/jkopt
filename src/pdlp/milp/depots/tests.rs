@@ -12,10 +12,12 @@ fn instance(seed: usize, skip: usize, blocked: bool) -> Problem {
     let mut row = |lo: f64, hi: f64, base: usize, indices: &[usize], other: &[(usize, f64)]| {
         let number = i;
         i += 1;
+
         if number == skip {
             return;
         }
         let scale = [-4., 1., 0.25, -1.][(number + seed) % 4];
+
         for &j in indices {
             entries.push((lower.len(), base + j, scale));
         }
@@ -27,6 +29,7 @@ fn instance(seed: usize, skip: usize, blocked: bool) -> Problem {
     };
 
     let inf = f64::INFINITY;
+
     // Each vehicle has arcs 01, 10, 02, 20, 12 and 21. Site 2
     // charges separately for each customer and once for opening.
     row(1., 1., 0, &[0, 2, 6, 8], &[]);
@@ -34,6 +37,7 @@ fn instance(seed: usize, skip: usize, blocked: bool) -> Problem {
     row(1., inf, 0, &[1, 3, 7, 9], &[]);
     row(1., inf, 0, &[0, 5, 6, 11], &[]);
     row(1., inf, 0, &[3, 5, 9, 11], &[]);
+
     for j in [0, 6] {
         row(0., 0., j, &[0, 2], &[(j + 1, -1.), (j + 3, -1.)]);
         row(0., 0., j, &[1, 4], &[(j, -1.), (j + 5, -1.)]);
@@ -43,7 +47,9 @@ fn instance(seed: usize, skip: usize, blocked: bool) -> Problem {
         row(-inf, 1., j, &[0, 2, 3, 5], &[(12, -1.)]);
         row(-inf, 1., j, &[1, 3, 4, 5], &[(13, -1.)]);
     }
+
     row(-inf, 0., 0, &[12, 13], &[(14, -2.)]);
+
     if blocked {
         row(-inf, 0., 0, &[14], &[]);
     }
@@ -54,14 +60,17 @@ fn instance(seed: usize, skip: usize, blocked: bool) -> Problem {
         .map(|_| {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let price = ((state >> 32) % 97) as f64;
+
             if maximize { -price } else { price }
         })
         .collect();
+
     let build = if maximize {
         Problem::maximize
     } else {
         Problem::minimize
     };
+
     build(
         costs,
         Csr::from_triplets(lower.len(), N, entries).unwrap(),
@@ -79,8 +88,10 @@ fn shared_fees_match_every_binary_choice_in_both_senses() {
         let p = instance(seed, NONE, false);
         let sign = p.sense().sign();
         let mut best = f64::INFINITY;
+
         for mask in 0..1usize << N {
             let x: [f64; N] = std::array::from_fn(|j| ((mask >> j) & 1) as f64);
+
             if (0..p.num_rows()).all(|i| {
                 let v = p.constraints().row_dot(i, &x);
                 (p.row_bounds().lower()[i]..=p.row_bounds().upper()[i]).contains(&v)
@@ -88,6 +99,7 @@ fn shared_fees_match_every_binary_choice_in_both_senses() {
                 best = best.min(sign * p.objective_value(&x));
             }
         }
+
         let point = solve(&p, &IDS, || false).unwrap();
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, sign * best);
@@ -102,6 +114,7 @@ fn a_missing_cut_or_return_limit_abandons_the_proof() {
             "missing {skip}"
         );
     }
+
     assert!(solve(&instance(1, NONE, true), &IDS, || false).is_none());
     let p = instance(1, NONE, false);
     assert!(solve(&p, &IDS, || true).is_none());
@@ -116,6 +129,7 @@ fn rejecting_an_order_preserves_cost_for_every_outside_fee_set() {
         remaining: 100_000,
         stop: &|| false,
     };
+
     let mut heads = vec![0; g.size];
     let mut trips = Trips {
         model: &g,
@@ -132,7 +146,9 @@ fn rejecting_an_order_preserves_cost_for_every_outside_fee_set() {
                 .map(|k| [2, 7, 17, 1, 29, 5][k])
                 .sum::<u64>()
     };
+
     let mut best = [[INF; 64]; 4];
+
     for i in 1..=240 {
         let r = Route {
             clients: 1 + i % 3,
@@ -140,12 +156,14 @@ fn rejecting_an_order_preserves_cost_for_every_outside_fee_set() {
             price: (i * 17 % 43) as u64,
             ..Route::default()
         };
+
         for (paid, old) in best[r.clients].iter_mut().enumerate() {
             *old = (*old).min(cost(&r, paid as u64));
         }
         trips.keep(r, &mut budget).unwrap();
     }
     assert!(trips.options.len() < 120);
+
     for (clients, row) in best.iter().enumerate().skip(1) {
         for (paid, &value) in row.iter().enumerate() {
             let found = trips
@@ -173,12 +191,15 @@ fn recover_split_and_nested_total_prices_before_the_first_lp() {
         let mut terms = Vec::new();
         let mut lower = original.row_bounds().lower().to_vec();
         let mut upper = original.row_bounds().upper().to_vec();
+
         for i in 0..m {
             let (cols, values) = original.constraints().row(i);
             terms.extend(cols.iter().zip(values).map(|(&j, &a)| (i, j as usize, a)));
         }
+
         let mut define = |scale: f64, hi: f64| {
             let r = lower.len();
+
             for (j, &c) in original.objective().iter().enumerate() {
                 if c != 0. {
                     terms.push((r, j, -scale * c));
@@ -188,21 +209,26 @@ fn recover_split_and_nested_total_prices_before_the_first_lp() {
             lower.push(0.);
             upper.push(hi);
         };
+
         if split {
             define(7., inf);
             define(-3., inf);
         } else {
             define(1., 0.);
         }
+
         if nested {
             let r = lower.len();
             terms.extend([(r, N, 2.), (r, N + 1, 1.)]);
             lower.push(4.);
             upper.push(4.);
         }
+
         let mut price = vec![0.; n];
         price[n - 1] = if nested { -0.5 } else { 1. };
+
         let mut lo = vec![0.; n];
+
         let mut hi = vec![1.; n];
         lo[N..].fill(-inf);
         hi[N..].fill(inf);

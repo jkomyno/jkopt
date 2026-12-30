@@ -35,6 +35,7 @@ impl Search<'_> {
             *high = (v >> self.shift) as i16;
         }
         let m = slack.len();
+
         for (&j, required) in group.iter().zip(self.requirements.chunks_exact(m)) {
             // The input cap limits this sum to 8192 unit rewards.
             let count: u16 = self
@@ -43,6 +44,7 @@ impl Search<'_> {
                 .zip(required)
                 .map(|(a, b)| u16::from(a >= b))
                 .sum();
+
             if count as usize <= self.best {
                 continue;
             }
@@ -51,6 +53,7 @@ impl Search<'_> {
             let weights = &self.weights[start..start + m];
             let scores = || slack.iter().zip(weights).map(|(v, w)| v + w >= 0);
             let exact = scores().map(usize::from).sum();
+
             if exact > self.best {
                 self.best = exact;
                 self.selected.clear();
@@ -75,15 +78,18 @@ impl Search<'_> {
         }
 
         let group = self.groups[depth];
+
         if depth + 1 == self.groups.len() {
             self.finish(group, path, slack);
             return Some(());
         }
+
         for &j in group {
             let j = j as usize;
             path.push(j);
             let start = self.index[j] * slack.len();
             let weights = &self.weights[start..start + slack.len()];
+
             for (v, w) in slack.iter_mut().zip(weights) {
                 *v += w;
             }
@@ -92,6 +98,7 @@ impl Search<'_> {
             for (v, w) in slack.iter_mut().zip(weights) {
                 *v -= w;
             }
+
             path.pop();
         }
         Some(())
@@ -110,6 +117,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let priced = || p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
     let mut costs = priced();
     let (first, cost) = costs.next()?;
+
     if *cost != unit {
         return None;
     }
@@ -118,6 +126,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     // instead denote their sum, including an unbounded total column.
     let mut total = costs.next().is_none().then_some(first);
     let mut rewards = Vec::new();
+
     if total.is_none() {
         for (j, &price) in priced() {
             if price != unit || vars.upper()[j] != 1. {
@@ -157,6 +166,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             && rewards.is_empty()
         {
             rewards.reserve(cols.len() - 1);
+
             for (&j, &v) in cols.iter().zip(values) {
                 let j = j as usize;
 
@@ -202,6 +212,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let columns = a.transpose();
     let mut gates = Vec::with_capacity(m);
     let mut slack = Vec::with_capacity(m);
+
     let mut weights = vec![0; choices * m];
 
     for (k, &reward) in rewards.iter().enumerate() {
@@ -259,6 +270,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         .chain(&weights)
         .map(|v| v.unsigned_abs())
         .max()?;
+
     let size = max * (depth as u64 + 1);
     let shift = (u64::BITS - (i16::BITS - 1)).saturating_sub(size.leading_zeros());
     let last = groups.last()?;
@@ -266,6 +278,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         .iter()
         .map(|w| ((-w) >> shift) as i16)
         .collect();
+
     let mut search = Search {
         groups,
         index: &index,
@@ -292,11 +305,13 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         x[reward] = f64::from(hit);
         x[gate] = f64::from(!hit);
     }
+
     if let Some(j) = total {
         x[j] = search.best as f64;
     } else if priced().map(|(j, _)| x[j]).sum::<f64>() != search.best as f64 {
         return None;
     }
+
     candidate(p, x, ids, 0.)
 }
 
@@ -396,6 +411,7 @@ mod tests {
         *upper.last_mut().unwrap() = f64::INFINITY;
         p.set_var_bounds(Bounds::new(lower, upper).unwrap())
             .unwrap();
+
         super::super::reduce::project(&p, ids, || false)
             .unwrap()
             .problem

@@ -1198,6 +1198,7 @@ fn search(
 
     let recognition = matches!(origin, Origin::Recognition);
     let original_search = recognition || matches!(origin, Origin::Original { .. });
+
     let project = matches!(origin, Origin::Original { project: true, .. });
     let (indicators, hint, incumbent, mut learning) = match origin {
         Origin::Original {
