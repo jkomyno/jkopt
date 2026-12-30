@@ -69,7 +69,7 @@ impl Model {
 
             for &k in &group.streams[..c.count] {
                 let b = &f.balances[(f.days - 1) * f.n + k];
-                let maximum = (b.amount as i64 * layout.units).min(stock[f.days - 1]);
+                let maximum = layout.ticks(b.amount as i64).min(stock[f.days - 1]);
 
                 if maximum >= (WIDTH / width) as i64 {
                     return None;
@@ -114,7 +114,7 @@ impl Model {
 
             for c in &g.customers {
                 for &k in &f.groups[c.group].streams[..c.count] {
-                    let demand = f.balances[t * f.n + k].amount as i64 * layout.units;
+                    let demand = layout.ticks(f.balances[t * f.n + k].amount as i64);
                     let due = demand.min(axes[k].size as i64 - 1) as usize;
                     room += field[k] * due as u64;
                     end += axes[k].step * due;
@@ -137,7 +137,7 @@ impl Model {
                     for &k in &f.groups[c.group].streams[..c.count] {
                         let amount = axes[k].amount(key) as i64;
                         sent |= amount != 0;
-                        saving += amount * f.balances[t * f.n + k].penalty;
+                        saving += amount * layout.step * f.balances[t * f.n + k].penalty;
                     }
                     if sent {
                         saving -= f.stops[c.stops[t][s.id] as usize].fee * layout.units;
@@ -263,7 +263,7 @@ struct Search<'a> {
 fn pressure(data: &Trucks, layouts: [&Layout; 2]) -> i64 {
     let mut load = 0;
     for (g, l) in data.classes.iter().zip(layouts) {
-        let q = g.demand[l.pool].min(g.supply[l.pool]) * l.units;
+        let q = l.ticks(g.demand[l.pool].min(g.supply[l.pool]));
         let space = l.slots[..l.n]
             .iter()
             .map(|s| s.capacity as i64)

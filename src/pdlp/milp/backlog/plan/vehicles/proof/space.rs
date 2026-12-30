@@ -167,7 +167,7 @@ impl Layout {
         scale: i64,
         quantity: impl Fn(usize, usize) -> usize,
     ) {
-        let factor = scale / self.units;
+        let factor = self.step * (scale / self.units);
         let mut delivered = [0i64; PERIODS];
 
         for c in &g.customers {
@@ -216,7 +216,7 @@ fn prefer_products(f: &Fleet, data: &Trucks, layouts: [&Layout; 2]) -> bool {
         for c in &g.customers {
             for &k in &f.groups[c.group].streams[..c.count] {
                 let b = &f.balances[(f.days - 1) * f.n + k];
-                let limit = (b.amount as i64 * l.units).min(l.stock[f.days - 1]);
+                let limit = l.ticks(b.amount as i64).min(l.stock[f.days - 1]);
 
                 if limit >= (remaining / states) as i64 {
                     return false;
@@ -458,6 +458,55 @@ mod tests {
         assert_eq!(x[delivered.unwrap()], 1.);
         assert_eq!(x[f.balances[k].column], 3.);
         assert_eq!(x[f.balances[f.n + k].column], 2.);
+    }
+
+    #[test]
+    fn scaling_all_flows_preserves_table_dimensions_and_charges() {
+        for seed in 0..64 {
+            let (mut f, n) = input(seed);
+            let d = Trucks::read(&f).unwrap();
+            let original = d
+                .classes
+                .each_ref()
+                .map(|g| Layout::read(&f, &d, g).unwrap());
+            let mut x = vec![0.; n];
+            let bill = allocate(&f, &d, &mut x, &|| false).unwrap();
+            let q = [101, 48, 71][seed % 3];
+
+            for b in &mut f.balances {
+                b.amount *= q as usize;
+            }
+            for s in &mut f.stocks {
+                s.available *= q;
+            }
+            for v in &mut f.vehicles {
+                v.free *= q;
+            }
+            for s in &mut f.stops {
+                s.fee *= q;
+            }
+
+            let scaled = Trucks::read(&f).unwrap();
+            let sides = scaled
+                .classes
+                .each_ref()
+                .map(|g| Layout::read(&f, &scaled, g).unwrap());
+
+            for (a, b) in original.iter().zip(&sides) {
+                assert_eq!(a.stock, b.stock);
+                for (u, v) in a.slots.iter().zip(&b.slots) {
+                    assert_eq!(u.capacity, v.capacity);
+                }
+            }
+
+            let mut y = vec![0.; n];
+            assert_eq!(allocate(&f, &scaled, &mut y, &|| false), Some(q * bill));
+            assert!(x.iter().zip(&y).all(|(&a, &b)| b == a * q as f64));
+            assert_eq!(
+                horizon::allocate(&f, &scaled, sides.each_ref(), &mut y, &|| false),
+                Some(q * bill)
+            );
+        }
     }
 
     #[test]

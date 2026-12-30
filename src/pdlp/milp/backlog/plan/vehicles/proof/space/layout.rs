@@ -17,7 +17,10 @@ pub(super) struct Slot {
 pub(super) struct Layout {
     pub(super) slots: [Slot; VEHICLES],
     pub(super) n: usize,
+    // One tick represents step / units items. Prices use units
+    // currency subdivisions so both fees and savings stay integral.
     pub(super) units: i64,
+    pub(super) step: i64,
     pub(super) width: usize,
     pub(super) pool: usize,
     pub(super) stock: [i64; PERIODS],
@@ -39,6 +42,11 @@ impl Layout {
         Some(unit)
     }
 
+    pub(super) fn ticks(&self, amount: i64) -> i64 {
+        debug_assert_eq!((amount * self.units) % self.step, 0);
+        amount * self.units / self.step
+    }
+
     pub(super) fn read(f: &Fleet, data: &Trucks, g: &Class) -> Option<Self> {
         let first = &g.customers[0];
         let pool = first.items[0].stock;
@@ -52,22 +60,41 @@ impl Layout {
             return None;
         }
 
-        let mut divisor = size;
+        let mut volume = 0;
         let mut n = 0;
 
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
             for &capacity in &data.capacity[t][..=regular as usize] {
                 n += 1;
-                divisor = gcd(divisor, capacity);
+                volume = gcd(volume, capacity);
             }
         }
         if n > VEHICLES {
             return None;
         }
 
-        // At fixed switches, a unit of flow is the greatest common
-        // volume shared by an item and every physical vehicle limit.
-        let units = size / divisor;
+        // With switches fixed, divide the entire flow network by
+        // the common volume of its right hand sides. This preserves
+        // integral capacities and admits an optimum in whole ticks.
+        // A tick can span several items or a fraction of one.
+        let pools = f.stocks.len() / data.days;
+        if volume == 0 {
+            volume = size;
+        } else if volume > 1 {
+            for t in 0..data.days {
+                volume = gcd(volume, f.stocks[t * pools + pool].available * size);
+
+                for c in &g.customers {
+                    for item in c.products() {
+                        volume = gcd(volume, item.demand[t] * size);
+                    }
+                }
+                if volume == 1 {
+                    break;
+                }
+            }
+        }
+        let divisor = gcd(size, volume);
         let mut layout = Self {
             n,
             slots: Default::default(),
@@ -76,24 +103,24 @@ impl Layout {
             high: 0,
             stock: [0; PERIODS],
             pool,
-            units,
+            units: size / divisor,
+            step: volume / divisor,
         };
 
-        let pools = f.stocks.len() / data.days;
         let mut index = 0;
         let mut due = 0;
 
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
-            let available = f.stocks[t * pools + pool].available * units;
+            let available = layout.ticks(f.stocks[t * pools + pool].available);
             layout.stock[t] = available;
 
             for c in &g.customers {
                 for item in c.products() {
-                    due += item.demand[t] * units;
+                    due += layout.ticks(item.demand[t]);
                 }
             }
             for (id, &capacity) in data.capacity[t][..=regular as usize].iter().enumerate() {
-                let cap = (capacity / divisor).min(available).min(due) as usize;
+                let cap = (capacity / volume).min(available).min(due) as usize;
                 layout.slots[index] = Slot {
                     day: t,
                     id,

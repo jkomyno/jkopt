@@ -41,7 +41,7 @@ impl Visits<'_> {
             fees[i] = f.stops[c.stops[slot.day][slot.id] as usize].fee * slots.units;
 
             for (k, v) in due[i][..c.count].iter_mut().enumerate() {
-                *v = f.balances[slot.day * f.n + g.streams[k]].amount as i64 * slots.units;
+                *v = slots.ticks(f.balances[slot.day * f.n + g.streams[k]].amount as i64);
             }
         }
         let mut list = Visits {
@@ -80,7 +80,7 @@ impl Visits<'_> {
 
     fn load(&mut self, i: usize, k: usize, space: i64, p: Plan, old: i64) -> Option<()> {
         let s = self.slots.slots[i];
-        let h = self.client.items[k].saved[s.day];
+        let h = self.client.items[k].saved[s.day] * self.slots.step;
         let max = space.min(self.due[i][k] - p.sent[k]);
 
         for q in 0..=max {
