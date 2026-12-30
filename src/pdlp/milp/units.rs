@@ -81,9 +81,19 @@ pub(super) fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
         }
     }
 
-    // Avoid amplifying fine-grained decimal data. If a primitive
-    // coefficient occurs in the row, prefer it as a fallback unit.
-    let exponent = if (-10..=10).contains(&common) {
+    // A row and its opposite side may arrive in different units.
+    // Normalize compact integer ratios independently of their overall
+    // power of two, even across the usual exponent window. Keep the
+    // fallback for fine decimal data with large primitive coefficients.
+    let compact = || {
+        if common < f64::MIN_EXP - 1 {
+            return false;
+        }
+        let unit = odd as f64 * 2f64.powi(common);
+        let limit = unit * f64::from(u16::MAX);
+        values.iter().all(|v| v.abs() <= limit)
+    };
+    let exponent = if (-10..=10).contains(&common) || compact() {
         common
     } else if atom.0 == odd && (-10..=10).contains(&atom.1) {
         atom.1
@@ -480,6 +490,39 @@ mod tests {
             p.set_row_bounds(intervals(3.0_f64.next_down())).unwrap();
             assert!(restore(&p, || false).is_none());
         }
+    }
+
+    #[test]
+    fn small_integer_ratios_recover_both_sides_across_scales() {
+        for exponent in [-150, -15, -12, -11, -10, 0, 13, 51, 100] {
+            let f = 7. * 2f64.powi(exponent);
+            let p = Problem::minimize(
+                vec![0.; 3],
+                Csr::from_triplets(
+                    2,
+                    3,
+                    [
+                        (0, 0, 2048. * f),
+                        (0, 1, -f),
+                        (0, 2, 553. * f),
+                        (1, 0, -16.),
+                        (1, 1, 1. / 128.),
+                        (1, 2, -553. / 128.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![f64::NEG_INFINITY; 2], vec![3. * f, -3. / 128.]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+            )
+            .unwrap();
+            let q = restore(&p, || false).unwrap();
+            assert_eq!(q.constraints().values(), &[2048., -1., 553.]);
+            assert_eq!(q.row_bounds().lower(), &[3.]);
+            assert_eq!(q.row_bounds().upper(), &[3.]);
+            assert!(restore(&q, || false).is_none());
+        }
+        assert_eq!(divisor(&[0.1, 1.], 0., 0.), 1.);
+        assert_eq!(divisor(&[f64::MIN_POSITIVE, 2.], 0., 0.), 1.);
     }
 
     #[test]
