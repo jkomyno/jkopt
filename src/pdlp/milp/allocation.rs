@@ -42,6 +42,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     // can appear in the item row alone.
     let mut item = vec![None; n];
     let mut defaults = Vec::new();
+    let mut copies = Vec::new();
     let mut recipients = Vec::new();
     let mut exponent = 0;
     let bounds = p.row_bounds();
@@ -51,10 +52,23 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 
         let lo = bounds.lower()[i];
         let hi = bounds.upper()[i];
-        if lo == hi && lo != 0. {
-            for (&j, &a) in cols.iter().zip(values) {
+        if lo == hi {
+            // A reversed two-way choice can read x = y. This is
+            // still an assignment if one bit has no utility anywhere.
+            if lo == 0. {
+                let &[a, b] = cols else {
+                    return None;
+                };
+                if values[0] != -values[1] {
+                    return None;
+                }
+                copies.push((a as usize, b as usize));
+            } else if values.iter().any(|&a| a != lo) {
+                return None;
+            }
+            for &j in cols {
                 let j = j as usize;
-                if j == level || a != lo || item[j].replace(defaults.len()).is_some() {
+                if j == level || item[j].replace(defaults.len()).is_some() {
                     return None;
                 }
             }
@@ -118,6 +132,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         preferences.push(choices);
     }
 
+    for (spare, active) in &mut copies {
+        if item[*spare].is_none() {
+            if item[*active].is_none() {
+                return None;
+            }
+            std::mem::swap(spare, active);
+        }
+    }
     let (value, columns) = allocate(&preferences, defaults, expired)?;
 
     let mut x = vec![0.; n];
@@ -127,6 +149,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         x[j] = 1.;
     }
 
+    for (spare, active) in copies {
+        x[spare] = x[active];
+    }
     candidate(p, x, ids, 0.)
 }
 
@@ -403,6 +428,43 @@ mod tests {
         assert_eq!(point.objective, 2.);
         let perturbed = model([[2., 1., 0.875, 0.25_f64.next_up()], [1.5, 0.75, 0.25, 1.25]]);
         assert!(solve(&perturbed, &ids, || false).is_none());
+    }
+
+    #[test]
+    fn unvalued_choices_can_be_written_as_a_copy_of_the_other_bit() {
+        let ids = [1, 2, 3, 4];
+        for (i, j) in [(1, 2), (2, 1)] {
+            let build = |v| {
+                Problem::maximize(
+                    vec![1., 0., 0., 0., 0.],
+                    Csr::from_triplets(
+                        4,
+                        5,
+                        [
+                            (0, 0, -1.),
+                            (0, i, 5.),
+                            (1, 0, -1.),
+                            (1, j, v),
+                            (1, 3, 4.),
+                            (2, 1, 1.),
+                            (2, 2, -1.),
+                            (3, 3, 1.),
+                            (3, 4, -1.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![0.; 4], vec![f64::INFINITY, f64::INFINITY, 0., 0.]).unwrap(),
+                    Bounds::new(vec![0.; 5], vec![10., 1., 1., 1., 1.]).unwrap(),
+                )
+                .unwrap()
+            };
+            let p = build(0.);
+            let point = solve(&p, &ids, || false).unwrap();
+            assert_eq!(point.objective, 4.);
+            // With two paid alternatives the same item could reward
+            // both recipients. The counting bound would be invalid.
+            assert!(solve(&build(5.), &ids, || false).is_none());
+        }
     }
 
     #[test]
