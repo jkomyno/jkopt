@@ -9,7 +9,9 @@ const MAX: usize = 64;
 
 struct Tail<'a> {
     plans: &'a [Vec<Plan>],
-    table: Vec<i64>,
+    table: Vec<u16>,
+    base: [i64; MAX + 1],
+    step: i64,
     offset: [usize; LINKS],
     span: usize,
     choices: [u16; MAX],
@@ -22,12 +24,16 @@ struct Tail<'a> {
 impl Tail<'_> {
     fn bound(&self, i: usize, room: [usize; LINKS]) -> i64 {
         let at = i * self.span;
-        let mut price = -INF;
+        let mut price = 0;
 
         for (r, q) in room.into_iter().enumerate() {
             price = price.max(self.table[at + self.offset[r] + q]);
         }
-        price
+        if price == u16::MAX {
+            INF
+        } else {
+            self.base[i] + i64::from(price) * self.step
+        }
     }
 
     fn visit(&mut self, i: usize, room: [usize; LINKS], cost: i64, lower: i64) -> Option<()> {
@@ -99,7 +105,20 @@ pub(super) fn best(
 
     let offset = [0, shape[0], shape[0] + shape[1]];
 
-    let mut table = vec![INF; (plans.len() + 1) * span];
+    // Every combination pays at least the minimum cost of each
+    // block. Keep only the excess in a table, reserving u16::MAX
+    // for impossibility. For a wide range, round each excess down
+    // to the nearest step. Only the bound uses the rounded values.
+    let mut base = [0; MAX + 1];
+    let mut range = 0;
+    for (i, list) in plans.iter().enumerate().rev() {
+        let low = list.iter().map(|p| p.cost).min()?;
+        base[i] = base[i + 1] + low;
+        range += list.iter().map(|p| p.cost).max()? - low;
+    }
+    let limit = i64::from(u16::MAX - 1);
+    let step = ((range + limit - 1) / limit).max(1);
+    let mut table = vec![u16::MAX; (plans.len() + 1) * span];
     let room = shape.map(|n| n - 1);
 
     // At the end every capacity must be respected and every minimum
@@ -115,6 +134,7 @@ pub(super) fn best(
         }
 
         let (before, after) = table.split_at_mut((i + 1) * span);
+        let low = base[i] - base[i + 1];
 
         for (r, &width) in shape.iter().enumerate() {
             let at = offset[r];
@@ -124,8 +144,9 @@ pub(super) fn best(
                 let use_r = plan.usage[r] as usize;
 
                 if use_r < width {
+                    let excess = ((plan.cost - low) / step) as u16;
                     for (dst, &v) in out[use_r..].iter_mut().zip(&after[at..]) {
-                        *dst = (*dst).min(v + plan.cost);
+                        *dst = (*dst).min(v.saturating_add(excess));
                     }
                 }
             }
@@ -135,6 +156,8 @@ pub(super) fn best(
     let mut tail = Tail {
         plans,
         table,
+        base,
+        step,
         offset,
         span,
         choices: [0; MAX],
@@ -180,14 +203,17 @@ mod tests {
         let mut draw = random_index(484857);
         let mut feasible = 0;
 
-        for _ in 0..2048 {
+        // Include excesses larger than one cell, and mixed signs
+        // where a rounded tie hides different true costs.
+        for trial in 0..4096 {
+            let scale = if trial < 2048 { 1 } else { 1_000_003 };
             let shape = std::array::from_fn(|_| 4 + draw(5));
             let lo = shape.map(&mut draw);
             let plans = (0..4)
                 .map(|_| {
                     (0..4)
                         .map(|code| Plan {
-                            cost: draw(51) as i64 - 25,
+                            cost: (draw(51) as i64 - 25) * scale + code as i64,
                             usage: std::array::from_fn(|_| draw(4) as i64),
                             code,
                         })
@@ -210,7 +236,7 @@ mod tests {
                 feasible += 1;
             }
         }
-        assert!((1..2048).contains(&feasible));
+        assert!((1..4096).contains(&feasible));
     }
 
     #[test]
