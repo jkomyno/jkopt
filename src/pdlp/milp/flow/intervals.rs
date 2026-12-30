@@ -232,6 +232,14 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let expected = enumerate(&stages);
+            let flow = Flow {
+                stages: stages.clone(),
+                starts: vec![0, stages.len()],
+                width: 29,
+                totals: Vec::new(),
+            };
+            let exact = flow.cpu(|| false).unwrap();
+            assert_eq!(exact.row(stages.len() - 1), [expected]);
             let mut orders = vec![Slot::default(); stages.len()];
             let Some(bound) = price(&stages, &mut orders, &|| false) else {
                 assert_eq!(expected, INF);

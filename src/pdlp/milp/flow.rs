@@ -208,6 +208,22 @@ fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, us
     (cap >= 0.).then_some((x, y, cap))
 }
 
+struct Costs {
+    data: Vec<u32>,
+    // Device output has constant width. CPU output begins with an
+    // offset for each row and one extra for the end of the last row.
+    stride: Option<usize>,
+}
+
+impl Costs {
+    fn row(&self, i: usize) -> &[u32] {
+        match self.stride {
+            Some(w) => &self.data[i * w..(i + 1) * w],
+            None => &self.data[self.data[i] as usize..self.data[i + 1] as usize],
+        }
+    }
+}
+
 impl Flow {
     pub fn recognize(
         problem: &Problem,
@@ -345,52 +361,60 @@ impl Flow {
         })
     }
 
-    fn cpu(&self, expired: impl Fn() -> bool) -> Option<Vec<u32>> {
-        let w = self.width;
-        let cells = self.stages.len() * w;
+    // Stock cannot exceed what can be produced so far, what can
+    // still be consumed, or the physical limit. Retain the zero
+    // entry even on an infeasible path so the final INF propagates.
+    fn widths(&self) -> impl Iterator<Item = usize> + '_ {
+        self.starts.windows(2).flat_map(|pair| {
+            let path = &self.stages[pair[0]..pair[1]];
+            let mut left = path.iter().map(|stage| stage.data[0]).sum::<u32>();
+            let mut stock = 0;
+            path.iter().map(move |stage| {
+                let [d, cap, _, _, _, limit] = stage.data;
+                left -= d;
+                stock = (stock + cap).saturating_sub(d).min(left).min(limit);
+                stock as usize + 1
+            })
+        })
+    }
 
-        // Each earlier stock enters the queue at most once per stage,
-        // so one extra row suffices for every moving minimum.
-        let mut table = vec![INF; cells + w];
-        let (values, choices) = table.split_at_mut(cells);
+    fn cpu(&self, expired: impl Fn() -> bool) -> Option<Costs> {
+        if expired() {
+            return None;
+        }
+        let first = self.stages.len() + 1;
+        let (size, width) = self
+            .widths()
+            .fold((first, 1), |(n, w), v| (n + v, w.max(v)));
+        let mut data = vec![INF; size + width];
+        let (rows, choices) = data.split_at_mut(size);
+        let (offsets, mut rest) = rows.split_at_mut(first);
+        let mut sizes = self.widths();
 
         for pair in self.starts.windows(2) {
-            let path = &self.stages[pair[0]..pair[1]];
-            let rows = values[pair[0] * w..pair[1] * w].chunks_exact_mut(w);
             let mut before: &[u32] = &[0];
-
-            for (stage, row) in path.iter().zip(rows) {
+            for i in pair[0]..pair[1] {
                 if expired() {
                     return None;
                 }
-
-                // Only visit stock levels reachable from the previous row.
-                let [demand, cap, _, _, _, limit] = stage.data;
-                let width = (before.len() + cap as usize)
-                    .saturating_sub(demand as usize)
-                    .min(limit as usize + 1);
-
-                if width == 0 {
-                    // This path's terminal cost stays at INF.
-                    break;
-                }
-                let after = &mut row[..width];
-                step(before, after, stage, choices);
+                offsets[i] = (size - rest.len()) as u32;
+                let (after, next) = rest.split_at_mut(sizes.next()?);
+                rest = next;
+                step(before, after, &self.stages[i], choices);
                 before = after;
             }
         }
-
-        table.truncate(cells);
-        Some(table)
+        offsets[first - 1] = size as u32;
+        data.truncate(size);
+        Some(Costs { data, stride: None })
     }
 
-    fn recover(&self, table: &[u32], x: &mut [f64], expired: impl Fn() -> bool) -> Option<u32> {
+    fn recover(&self, table: &Costs, x: &mut [f64], expired: impl Fn() -> bool) -> Option<u32> {
         let mut total = 0;
-        let w = self.width;
 
         for pair in self.starts.windows(2) {
             let mut end = 0;
-            total += table[(pair[1] - 1) * w];
+            total += table.row(pair[1] - 1)[0];
 
             for i in (pair[0]..pair[1]).rev() {
                 if expired() {
@@ -400,12 +424,8 @@ impl Flow {
                 let stage = self.stages[i];
                 let [demand, cap, fixed, unit, hold, _] = stage.data;
                 let required = demand + end;
-                let cost = table[i * w + end as usize];
-                let before: &[u32] = if i == pair[0] {
-                    &[0]
-                } else {
-                    &table[(i - 1) * w..i * w]
-                };
+                let cost = table.row(i)[end as usize];
+                let before: &[u32] = if i == pair[0] { &[0] } else { table.row(i - 1) };
 
                 let start = (required.saturating_sub(cap)
                     ..=required.min((before.len() - 1) as u32))
@@ -436,7 +456,7 @@ impl Flow {
     fn point(
         &self,
         problem: &Problem,
-        table: &[u32],
+        table: &Costs,
         x: &mut [f64],
         expired: impl Fn() -> bool,
     ) -> Option<u32> {
@@ -487,15 +507,16 @@ impl Flow {
             #[cfg(all(any(feature = "wgpu", feature = "cuda"), not(target_family = "wasm")))]
             Device::Wgpu | Device::Cuda if !expired() => {
                 let params = self.stages.iter().map(|s| s.data).collect::<Vec<_>>();
-                Some(
-                    crate::pdlp::block_on(crate::pdlp::gpu::flow::solve(
+                Some(Costs {
+                    stride: Some(self.width),
+                    data: crate::pdlp::block_on(crate::pdlp::gpu::flow::solve(
                         device,
                         &params,
                         &self.starts,
                         self.width,
                     ))
                     .map_err(MilpError::Relaxation)?,
-                )
+                })
             }
             _ if expired() => None,
             _ => {
@@ -512,7 +533,7 @@ impl Flow {
 
         if self.starts[1..]
             .iter()
-            .any(|&end| table[(end - 1) * self.width] == INF)
+            .any(|&end| table.row(end - 1)[0] == INF)
         {
             result.status = MilpStatus::Infeasible;
             return Ok(());
