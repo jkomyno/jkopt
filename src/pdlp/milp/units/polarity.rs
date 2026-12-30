@@ -3,7 +3,7 @@
 //! structure. The suggestions only choose coordinates. Every accepted
 //! substitution must preserve the linear model exactly.
 
-use super::reduce::shifted;
+use super::reduce::{consecutive, shifted};
 use super::{Bounds, Problem, flip};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,16 +41,19 @@ impl Vote {
     }
 }
 
-pub(super) struct Change {
+pub(super) struct Change<'a> {
     pub(super) problem: Problem,
+    source: &'a Bounds,
     votes: Vec<Vote>,
 }
 
-impl Change {
+impl Change<'_> {
     pub(super) fn expand(&self, x: &mut [f64]) {
-        for (v, choice) in x.iter_mut().zip(&self.votes) {
+        for (j, (v, choice)) in x.iter_mut().zip(&self.votes).enumerate() {
             if choice.reverse() {
-                *v = 1. - *v;
+                *v = self.source.upper()[j] - *v;
+            } else if choice.binary {
+                *v += self.source.lower()[j];
             }
         }
     }
@@ -58,7 +61,7 @@ impl Change {
 
 fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vote>> {
     let vars = p.var_bounds();
-    let bit = |j| vars.lower()[j] == 0. && vars.upper()[j] == 1.;
+    let bit = |j| consecutive(vars.lower()[j], vars.upper()[j]);
 
     if !ids.iter().any(|&j| bit(j)) {
         return None;
@@ -67,7 +70,10 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     let mut votes = vec![Vote::default(); p.num_vars()];
     let c = p.objective();
     let total = super::reduce::total_column(p);
-    let base = p.offset();
+    let base = ids
+        .iter()
+        .filter(|&&j| bit(j))
+        .fold(p.offset(), |v, &j| v + c[j] * vars.lower()[j]);
     let mut shift = base;
 
     for &j in ids {
@@ -87,7 +93,10 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             }
         }
 
-        return votes.iter().any(|v| v.reverse()).then_some(votes);
+        return ids
+            .iter()
+            .any(|&j| votes[j].reverse() || (votes[j].binary && vars.lower()[j] != 0.))
+            .then_some(votes);
     }
 
     // Give direct prices priority when reorienting them removes the
@@ -122,8 +131,9 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         for (&j, &v) in cols.iter().zip(a) {
             if votes[j as usize].binary {
                 count += 1;
-                min += v.min(0.);
-                max += v.max(0.);
+                let start = v * vars.lower()[j as usize];
+                min += start + v.min(0.);
+                max += start + v.max(0.);
                 uniform &= v.abs() == a[0].abs();
             }
         }
@@ -229,7 +239,12 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             let lower = lo.is_finite();
 
             if lower == hi.is_finite()
-                || (if lower { lo } else { hi }) != a[0].min(0.) + a[1].min(0.) + a[0].abs()
+                || (if lower { lo } else { hi })
+                    != a[0] * vars.lower()[j]
+                        + a[1] * vars.lower()[k]
+                        + a[0].min(0.)
+                        + a[1].min(0.)
+                        + a[0].abs()
             {
                 continue;
             }
@@ -254,14 +269,31 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
-pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Change> {
+pub(super) fn restore<'a>(
+    p: &'a Problem,
+    ids: &[usize],
+    stop: &dyn Fn() -> bool,
+) -> Option<Change<'a>> {
     let votes = advise(p, ids, stop)?;
     let prices = p.objective();
     let changed = ids
         .iter()
         .copied()
         .filter(|&j| votes[j].reverse() && prices[j] != 0.);
-    let offset = shifted(p.offset(), changed.clone().map(|j| [1., -prices[j]]))?;
+    // A standalone translation may round a price or a budget even
+    // when the combined translation and reversal are exact. Apply
+    // the selected endpoint in one dot product.
+    let vars = p.var_bounds();
+    let term = |j: usize, x: f64| {
+        let v = &votes[j];
+        let anchor = if v.reverse() {
+            vars.upper()[j]
+        } else {
+            vars.lower()[j]
+        };
+        (v.binary && anchor != 0. && x != 0.).then_some([anchor, x])
+    };
+    let offset = shifted(p.offset(), ids.iter().filter_map(|&j| term(j, -prices[j])))?;
 
     let mut matrix = p.constraints().clone();
     let mut lo = p.row_bounds().lower().to_vec();
@@ -275,7 +307,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         let moved = cols
             .iter()
             .zip(a.iter())
-            .filter_map(|(&j, &v)| votes[j as usize].reverse().then_some([1., v]));
+            .filter_map(|(&j, &v)| term(j as usize, v));
         lo[i] = shifted(lo[i], moved.clone())?;
         hi[i] = shifted(hi[i], moved)?;
 
@@ -308,13 +340,61 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         }
         problem.set_objective(cost).ok()?;
     }
-    Some(Change { problem, votes })
+    if ids
+        .iter()
+        .any(|&j| votes[j].binary && vars.lower()[j] != 0.)
+    {
+        let mut lo = vars.lower().to_vec();
+        let mut hi = vars.upper().to_vec();
+        for &j in ids {
+            if votes[j].binary {
+                lo[j] = 0.;
+                hi[j] = 1.;
+            }
+        }
+        problem.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+    }
+    Some(Change {
+        problem,
+        votes,
+        source: vars,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn decimal_cost_can_be_exact_at_one_integer_endpoint_only() {
+        let p = Problem::minimize(
+            vec![-0.1, 0.],
+            Csr::from_triplets(1, 2, [(0, 0, 0.1), (0, 1, -1.)]).unwrap(),
+            Bounds::new(vec![0.], vec![0.4]).unwrap(),
+            Bounds::new(vec![3., 0.], vec![4., 1.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.4)
+        .unwrap();
+        // 3 times this binary64 price rounds, whereas 4 times it is exact.
+        assert!(super::super::reduce::translate(&p, &[0], || false).is_none());
+        let change = restore(&p, &[0], &|| false).unwrap();
+        let q = &change.problem;
+        assert_eq!(q.var_bounds().lower(), &[0., 0.]);
+        assert_eq!(q.var_bounds().upper(), &[1., 1.]);
+        assert_eq!(q.objective(), &[0.1, 0.]);
+        assert_eq!(q.offset(), 0.);
+        for bit in [0., 1.] {
+            let mut x = [bit, 0.25];
+            change.expand(&mut x);
+            assert_eq!(x, [4. - bit, 0.25]);
+        }
+        let mut bad = p;
+        bad.set_row_bounds(Bounds::new(vec![0.05], vec![0.4]).unwrap())
+            .unwrap();
+        assert!(restore(&bad, &[0], &|| false).is_none());
+    }
 
     #[test]
     fn ambiguous_choice_bits_follow_the_switches_they_enable() {

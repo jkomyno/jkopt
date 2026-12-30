@@ -8,7 +8,7 @@ use crate::{Csr, Sense};
 mod origins;
 mod singletons;
 
-pub(super) use origins::{move_point, shifted, translate};
+pub(super) use origins::{consecutive, move_point, shifted, translate};
 
 pub(super) use singletons::{project, total_column};
 

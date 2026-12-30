@@ -25,6 +25,10 @@ pub(in crate::pdlp::milp) fn shifted(
     (value.is_finite() && product_sum_sign(signed.chain([[-1., value]])).is_eq()).then_some(value)
 }
 
+pub(in crate::pdlp::milp) fn consecutive(lo: f64, hi: f64) -> bool {
+    hi - lo == 1. && lo.fract() == 0. && hi.fract() == 0.
+}
+
 pub(in crate::pdlp::milp) fn translate(
     p: &Problem,
     ids: &[usize],
@@ -35,7 +39,7 @@ pub(in crate::pdlp::milp) fn translate(
     let upper = vars.upper();
     let moved = |j: usize| {
         let l = lower[j];
-        l != 0. && upper[j] - l == 1. && l.fract() == 0. && upper[j].fract() == 0.
+        l != 0. && consecutive(l, upper[j])
     };
 
     if !ids.iter().any(|&j| j < lower.len() && moved(j))
