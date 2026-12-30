@@ -10,6 +10,7 @@ use super::{Bounds, Problem, flip};
 enum Signal {
     #[default]
     Unknown,
+    Price,
     Clause,
     Capacity,
     Assignment,
@@ -61,6 +62,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     }
     let mut votes = vec![Vote::default(); p.num_vars()];
     let c = p.objective();
+    let total = super::reduce::total_column(p);
     let base = p.offset();
     let mut shift = base;
     for &j in ids {
@@ -71,15 +73,18 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             }
         }
     }
-    // A one-sided price vector with no fixed charge has a natural
-    // orientation when switching the opposite signs removes the offset.
-    if base != 0. && shift == 0. {
+    // Give direct prices priority when reorienting them removes the
+    // offset. If a smaller fixed charge remains, use them as a fallback
+    // for switches without other evidence.
+    if shift.abs() < base.abs() {
+        let signal = if shift == 0. {
+            Signal::Objective
+        } else {
+            Signal::Price
+        };
         for &j in ids {
             if votes[j].binary && c[j] != 0. {
-                votes[j].record(
-                    Signal::Objective,
-                    c[j].is_sign_negative() != base.is_sign_negative(),
-                );
+                votes[j].record(signal, c[j].is_sign_negative() != base.is_sign_negative());
             }
         }
     }
@@ -129,6 +134,14 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
                 },
                 negative,
             )
+        } else if eq
+            && count + 1 == cols.len()
+            && let Some(j) = total
+            && let Ok(k) = cols.binary_search(&(j as u32))
+        {
+            // A switch can occur only in a free price definition.
+            // Suggest the same sign as for direct marginal costs.
+            (Signal::Price, (a[k] > 0.) == (c[j] * p.sense().sign() > 0.))
         } else if count < cols.len() && (side == min || side == max) {
             // In a capacity link the inactive configuration often
             // leaves a homogeneous row in the other variables.
@@ -278,6 +291,55 @@ mod tests {
                     price
                 );
             }
+        }
+    }
+
+    #[test]
+    fn switch_costs_can_have_a_fixed_charge_and_no_other_incidence() {
+        let p = Problem::minimize(
+            vec![0., 0., -1.],
+            Csr::from_triplets(1, 3, [(0, 0, 2.), (0, 1, -3.), (0, 2, 1.)]).unwrap(),
+            Bounds::new(vec![-11.], vec![-11.]).unwrap(),
+            Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let change = restore(&p, &[0, 1], &|| false).unwrap();
+        let q = &change.problem;
+        assert_eq!(q.constraints().row(0).1, &[2., 3., 1.]);
+        assert_eq!(q.row_bounds().upper()[0], -8.);
+    }
+
+    #[test]
+    fn direct_switch_prices_can_include_a_fixed_charge() {
+        let p = Problem::minimize(
+            vec![0., 0., -1., 1., -1., 1.],
+            Csr::from_triplets(
+                4,
+                6,
+                (0..4).flat_map(|i| {
+                    let sign = if i < 2 { 1. } else { -1. };
+                    let gain = if i % 2 == 0 { 4. } else { -4. };
+                    [(i, 0, sign), (i, 1, -sign), (i, 2 + i, gain * sign)]
+                }),
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![f64::NEG_INFINITY, f64::NEG_INFINITY, -2.5, 1.5],
+                vec![2.5, -1.5, f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 6], vec![4., 4., 1., 1., 1., 1.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(13.)
+        .unwrap();
+        let change = restore(&p, &[2, 3, 4, 5], &|| false).unwrap();
+        let q = &change.problem;
+        assert_eq!(q.offset(), 11.);
+        assert_eq!(q.objective(), &[0., 0., 1., 1., 1., 1.]);
+        for i in 0..4 {
+            assert_eq!(q.constraints().row(i).1, &[1., -1., -4.]);
+            assert_eq!(q.row_bounds().upper()[i], -1.5);
         }
     }
 
