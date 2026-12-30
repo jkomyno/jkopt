@@ -21,8 +21,9 @@ struct Arc {
 struct Network {
     balance: Vec<i64>,
     arcs: Vec<Arc>,
-    incoming: Vec<Vec<usize>>,
-    outgoing: Vec<Vec<usize>>,
+    // The first half indexes destinations, the second origins.
+    offsets: Vec<usize>,
+    incident: Vec<usize>,
 }
 
 fn small(x: f64) -> Option<i64> {
@@ -44,6 +45,15 @@ pub(super) fn splits(set: usize) -> impl Iterator<Item = (usize, usize)> {
 }
 
 impl Network {
+    fn incoming(&self, v: usize) -> &[usize] {
+        &self.incident[self.offsets[v]..self.offsets[v + 1]]
+    }
+
+    fn outgoing(&self, v: usize) -> &[usize] {
+        let i = self.balance.len() + v;
+        &self.incident[self.offsets[i]..self.offsets[i + 1]]
+    }
+
     fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = ids.len();
         let m = p.num_rows().checked_sub(n)?;
@@ -151,9 +161,7 @@ impl Network {
         if m < 2 || balance.iter().sum::<i64>() != 0 {
             return None;
         }
-        let mut incoming = vec![vec![]; m];
-
-        let mut outgoing = vec![vec![]; m];
+        let mut offsets = vec![0; 2 * m + 1];
         let mut arcs = Vec::with_capacity(n);
 
         for j in 0..2 * n {
@@ -169,8 +177,8 @@ impl Network {
                 let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
                 if !closed[z] {
-                    incoming[to].push(arcs.len());
-                    outgoing[from].push(arcs.len());
+                    offsets[to] += 1;
+                    offsets[m + from] += 1;
                 }
                 arcs.push(Arc {
                     from,
@@ -187,11 +195,28 @@ impl Network {
                 });
             }
         }
+        // Count ends first, then consume them backwards. This restores
+        // start offsets in place and retains the original arc order.
+        let mut size = 0;
+        for end in &mut offsets {
+            size += *end;
+            *end = size;
+        }
+
+        let mut incident = vec![0; size];
+        for (i, arc) in arcs.iter().enumerate().rev() {
+            if !closed[arc.switch] {
+                for j in [arc.to, m + arc.from] {
+                    offsets[j] -= 1;
+                    incident[offsets[j]] = i;
+                }
+            }
+        }
         Some(Self {
             balance,
             arcs,
-            incoming,
-            outgoing,
+            offsets,
+            incident,
         })
     }
 
@@ -268,7 +293,7 @@ impl Network {
                 if d != cost[base + v] {
                     continue;
                 }
-                for &k in &self.incoming[v] {
+                for &k in self.incoming(v) {
                     let a = &self.arcs[k];
                     let u = base + a.from;
 
@@ -342,12 +367,12 @@ impl Network {
                     let v = set[i];
                     i += 1;
                     demand += self.balance[v];
-                    let Some(left) = work.checked_sub(self.incoming[v].len() + 1) else {
+                    let Some(left) = work.checked_sub(self.incoming(v).len() + 1) else {
                         return total;
                     };
                     work = left;
 
-                    for &k in &self.incoming[v] {
+                    for &k in self.incoming(v) {
                         let u = self.arcs[k].from;
 
                         if residual[k] == 0 && !seen[u] {
@@ -364,7 +389,7 @@ impl Network {
 
                 for &v in &set {
                     boundary.extend(
-                        self.incoming[v]
+                        self.incoming(v)
                             .iter()
                             .copied()
                             .filter(|&k| !seen[self.arcs[k].from]),
@@ -429,9 +454,9 @@ impl Network {
                 // An earlier choice of source may block another sink.
                 // Allow cancellation up to the flow already on each arc.
                 if multiple {
-                    work = work.checked_sub(self.incoming[v].len())?;
+                    work = work.checked_sub(self.incoming(v).len())?;
 
-                    for &k in &self.incoming[v] {
+                    for &k in self.incoming(v) {
                         let a = &self.arcs[k];
 
                         if x[a.flow] > 0. && cost < dist[a.from] {
@@ -441,9 +466,9 @@ impl Network {
                         }
                     }
                 }
-                work = work.checked_sub(1 + self.outgoing[v].len())?;
+                work = work.checked_sub(1 + self.outgoing(v).len())?;
 
-                for &k in &self.outgoing[v] {
+                for &k in self.outgoing(v) {
                     let a = &self.arcs[k];
                     let new = cost + if x[a.switch] == 0. { prices[k] } else { 0 };
 

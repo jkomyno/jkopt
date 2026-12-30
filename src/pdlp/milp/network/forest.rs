@@ -34,9 +34,9 @@ impl Network {
             best.0 = table[set & (set - 1)][first];
         } else {
             let arcs = if demand > 0 {
-                &self.outgoing[v]
+                self.outgoing(v)
             } else {
-                &self.incoming[v]
+                self.incoming(v)
             };
 
             for &k in arcs {
@@ -92,11 +92,7 @@ impl Network {
         // A subset exchanges its entire imbalance with one parent.
         // Without transshipment that parent only sends or only receives,
         // so its own supply or demand must cover the exchange.
-        let transit = self
-            .incoming
-            .iter()
-            .zip(&self.outgoing)
-            .any(|(ins, outs)| !ins.is_empty() && !outs.is_empty());
+        let transit = (0..n).any(|v| !self.incoming(v).is_empty() && !self.outgoing(v).is_empty());
 
         let exchange = if transit {
             i64::MIN..=i64::MAX
@@ -199,7 +195,7 @@ impl Network {
         seen[0] = true;
 
         while let Some(v) = stack.pop() {
-            for &k in self.incoming[v].iter().chain(&self.outgoing[v]) {
+            for &k in self.incoming(v).iter().chain(self.outgoing(v)) {
                 let arc = &self.arcs[k];
                 let child = if v == arc.from { arc.to } else { arc.from };
 
