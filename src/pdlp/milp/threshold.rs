@@ -15,13 +15,53 @@ fn upper(value: f64) -> Option<i64> {
 
 struct Search<'a> {
     groups: Vec<&'a [u32]>,
-    weights: Vec<Vec<i64>>,
+    index: &'a [usize],
+    weights: &'a [i64],
+    shift: u32,
+    requirements: Vec<i16>,
+    available: Vec<i16>,
     best: usize,
     selected: Vec<usize>,
     achieved: Vec<bool>,
 }
 
 impl Search<'_> {
+    // Shifting both operands of v >= -w to their high bits can
+    // introduce ties but cannot lose a hit. For the last group, screen
+    // every choice at once across rewards. Only potential improvements
+    // need a second comparison at the full precision.
+    fn finish(&mut self, group: &[u32], path: &[usize], slack: &[i64]) {
+        for (high, &v) in self.available.iter_mut().zip(slack) {
+            *high = (v >> self.shift) as i16;
+        }
+        let m = slack.len();
+        for (&j, required) in group.iter().zip(self.requirements.chunks_exact(m)) {
+            // The input cap limits this sum to 8192 unit rewards.
+            let count: u16 = self
+                .available
+                .iter()
+                .zip(required)
+                .map(|(a, b)| u16::from(a >= b))
+                .sum();
+            if count as usize <= self.best {
+                continue;
+            }
+
+            let start = self.index[j as usize] * m;
+            let weights = &self.weights[start..start + m];
+            let scores = || slack.iter().zip(weights).map(|(v, w)| v + w >= 0);
+            let exact = scores().map(usize::from).sum();
+            if exact > self.best {
+                self.best = exact;
+                self.selected.clear();
+                self.selected.extend_from_slice(path);
+                self.selected.push(j as usize);
+                self.achieved.clear();
+                self.achieved.extend(scores());
+            }
+        }
+    }
+
     fn visit(
         &mut self,
         path: &mut Vec<usize>,
@@ -34,30 +74,24 @@ impl Search<'_> {
             return None;
         }
 
-        for &j in self.groups[depth] {
+        let group = self.groups[depth];
+        if depth + 1 == self.groups.len() {
+            self.finish(group, path, slack);
+            return Some(());
+        }
+        for &j in group {
             let j = j as usize;
             path.push(j);
-
-            if depth + 1 == self.groups.len() {
-                let scores = || slack.iter().zip(&self.weights[j]).map(|(v, w)| v + w >= 0);
-                let count = scores().map(usize::from).sum();
-
-                if count > self.best {
-                    self.best = count;
-                    self.selected.clone_from(path);
-                    self.achieved = scores().collect();
-                }
-            } else {
-                for (v, w) in slack.iter_mut().zip(&self.weights[j]) {
-                    *v += w;
-                }
-                self.visit(path, slack, stop)?;
-
-                for (v, w) in slack.iter_mut().zip(&self.weights[j]) {
-                    *v -= w;
-                }
+            let start = self.index[j] * slack.len();
+            let weights = &self.weights[start..start + slack.len()];
+            for (v, w) in slack.iter_mut().zip(weights) {
+                *v += w;
             }
+            self.visit(path, slack, stop)?;
 
+            for (v, w) in slack.iter_mut().zip(weights) {
+                *v -= w;
+            }
             path.pop();
         }
         Some(())
@@ -102,7 +136,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let rows = p.row_bounds();
     let a = p.constraints();
 
-    let mut choices = vec![false; n];
+    // Only group members contribute to a threshold. Number them densely
+    // and keep one contiguous row for each of the actual alternatives.
+    let mut index = vec![usize::MAX; n];
+    let mut choices = 0;
     let mut groups = Vec::new();
     let mut combinations = 1usize;
 
@@ -119,6 +156,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             && values[k].abs() == 1.
             && rewards.is_empty()
         {
+            rewards.reserve(cols.len() - 1);
             for (&j, &v) in cols.iter().zip(values) {
                 let j = j as usize;
 
@@ -135,10 +173,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             && values.iter().all(|&v| v == 1.)
             && cols
                 .iter()
-                .all(|&j| binary[j as usize] && !choices[j as usize])
+                .all(|&j| binary[j as usize] && index[j as usize] == usize::MAX)
         {
             for &j in cols {
-                choices[j as usize] = true;
+                index[j as usize] = choices;
+                choices += 1;
             }
             combinations = combinations.checked_mul(cols.len())?;
             groups.push(cols);
@@ -161,10 +200,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     }
 
     let columns = a.transpose();
-    let mut gates = Vec::new();
-    let mut slack = Vec::new();
-
-    let mut weights = vec![vec![0; m]; n];
+    let mut gates = Vec::with_capacity(m);
+    let mut slack = Vec::with_capacity(m);
+    let mut weights = vec![0; choices * m];
 
     for (k, &reward) in rewards.iter().enumerate() {
         if stop() {
@@ -199,7 +237,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
                 && rhs.is_finite()
                 && cols
                     .iter()
-                    .all(|&j| j as usize == gate || choices[j as usize]))
+                    .all(|&j| j as usize == gate || index[j as usize] != usize::MAX))
             .then_some((i, factor, rhs))
         })?;
         slack.push(upper(rhs)?);
@@ -208,19 +246,38 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
         for (&j, &v) in cols.iter().zip(values) {
             if j as usize != gate {
-                weights[j as usize][k] = upper(-factor * v)?;
+                weights[index[j as usize] * m + k] = upper(-factor * v)?;
             }
         }
     }
 
+    let depth = groups.len();
+    // At most one coefficient per group plus the constant. Every
+    // magnitude is at most 2^57 and there are at most 25 terms.
+    let max = slack
+        .iter()
+        .chain(&weights)
+        .map(|v| v.unsigned_abs())
+        .max()?;
+    let size = max * (depth as u64 + 1);
+    let shift = (u64::BITS - (i16::BITS - 1)).saturating_sub(size.leading_zeros());
+    let last = groups.last()?;
+    let requirements = weights[(choices - last.len()) * m..]
+        .iter()
+        .map(|w| ((-w) >> shift) as i16)
+        .collect();
     let mut search = Search {
         groups,
-        weights,
+        index: &index,
+        weights: &weights,
+        shift,
+        available: vec![0; m],
+        requirements,
         best: 0,
-        selected: Vec::new(),
-        achieved: Vec::new(),
+        selected: Vec::with_capacity(depth),
+        achieved: Vec::with_capacity(m),
     };
-    search.visit(&mut Vec::new(), &mut slack, &stop)?;
+    search.visit(&mut Vec::with_capacity(depth), &mut slack, &stop)?;
 
     if search.selected.is_empty() || stop() {
         return None;
@@ -359,6 +416,23 @@ mod tests {
         p.set_var_bounds(Bounds::new(vec![0.; p.num_vars()], upper).unwrap())
             .unwrap();
         assert!(solve(&p, &ids, || false).is_none());
+    }
+
+    #[test]
+    fn tied_high_bits_do_not_replace_a_better_count() {
+        let almost = 1. - 2.0_f64.powi(-37);
+        let ids = (0..8).collect::<Vec<_>>();
+        let p = instance(
+            &[
+                [8192., -8192., 1., 0., 0., 0.],
+                [0., 0., 0., almost, 1., almost],
+            ],
+            1.,
+        );
+        let hit = solve(&p, &ids, || false).unwrap();
+        assert_eq!(hit.objective, 2.);
+        assert_eq!(hit.x[4], 1.);
+        assert_eq!(hit.violation, 0.);
     }
 
     #[test]
