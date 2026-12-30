@@ -192,7 +192,6 @@ pub(super) fn run(
     let sign = p.sense().sign();
     let mut settings = settings.clone();
     settings.tolerance = settings.tolerance.min(1e-8);
-    let mut base = Solver::new_simplex(p, settings.clone()).ok()?;
     let mut s = Search {
         p,
         integers,
@@ -201,28 +200,30 @@ pub(super) fn run(
     };
 
     let mixed = integers.len() < n;
-    let mut found = None;
-
-    if mixed {
-        let Some(point) = incumbent else {
-            return s.fix_switches(&mut base, root, plan);
+    let Some(point) = incumbent else {
+        // Return the first point immediately for its timestamp. The
+        // caller can improve it with any remaining LP allowance.
+        let mut base = Solver::new_simplex(p, settings).ok()?;
+        return if mixed {
+            s.fix_switches(&mut base, root, plan)
+        } else {
+            s.pump(&mut base, root)
         };
-        found = s.reweight(&mut base, root, point);
+    };
 
+    let mut found = None;
+    let mut base = None;
+    if mixed {
+        found = s.reweight(&mut base, &settings, root, point);
         if found.is_some() || s.spent {
             return found;
         }
+    } else {
+        base = Some(Solver::new_simplex(p, settings.clone()).ok()?);
     }
 
-    let (mut x, mut cost) = if let Some(point) = incumbent {
-        (point.x.clone(), sign * point.objective)
-    } else {
-        let point = s.pump(&mut base, root)?;
-        // Return immediately to timestamp the first incumbent. The caller
-        // can start an improvement pass with its remaining LP allowance.
-        return Some(point);
-    };
-
+    let mut x = point.x.clone();
+    let mut cost = sign * point.objective;
     let mut radius = if mixed { 2 } else { RADIUS };
     let mut moved = true;
 
@@ -234,13 +235,13 @@ pub(super) fn run(
         // RINS depends only on the incumbent. Repeating it without a new
         // one would solve the same LPs.
         let mut point = if moved && !mixed {
-            s.rins(&mut base, root, &x, cost)
+            s.rins(base.as_mut()?, root, &x, cost)
         } else {
             None
         };
 
         if point.is_none() && !s.spent {
-            point = s.local(&base, &settings, &x, cost, radius);
+            point = s.local(base.as_ref(), &settings, &x, cost, radius);
         }
 
         moved = point.is_some();
@@ -454,7 +455,8 @@ impl Search<'_, '_> {
     // second LP always uses the original objective and fixed switches.
     fn reweight(
         &mut self,
-        solver: &mut Solver,
+        base: &mut Option<Solver>,
+        settings: &Settings,
         root: &[f64],
         point: &Incumbent,
     ) -> Option<Incumbent> {
@@ -484,7 +486,11 @@ impl Search<'_, '_> {
             if saving < fees / priced as f64 {
                 return None;
             }
-
+        }
+        // Mixed models with no useful activation fees go directly to
+        // local branching. Only a pricing pass needs a parent LP.
+        let solver = base.insert(Solver::new_simplex(p, settings.clone()).ok()?);
+        if priced < self.integers.len() {
             self.fix_free_choices(solver, root)?;
         }
 
@@ -730,7 +736,7 @@ impl Search<'_, '_> {
 
     fn local(
         &mut self,
-        base: &Solver,
+        base: Option<&Solver>,
         settings: &Settings,
         x: &[f64],
         cost: f64,
@@ -741,11 +747,10 @@ impl Search<'_, '_> {
 
         // An unsolved parent has only slacks in its basis. Leave the child
         // cold in that case so simplex can choose its own start.
-        if base
-            .basis()
-            .is_some_and(|(vars, _)| vars.contains(&BasisStatus::Basic))
-            && let (Backend::Simplex(child), Backend::Simplex(parent)) =
-                (&mut solver.backend, &base.backend)
+        if let Some(base) = base
+            && let Backend::Simplex(parent) = &base.backend
+            && parent.basis().0.contains(&BasisStatus::Basic)
+            && let Backend::Simplex(child) = &mut solver.backend
         {
             child.extend_basis(&solver.problem, parent);
         }
@@ -979,7 +984,8 @@ mod tests {
 
             let ids = [0, 1, 2, 3];
             let old = candidate(&p, vec![1., 0., 1., 0., 1., 0.], &ids, 0.).unwrap();
-            let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+            let mut base = None;
+            let settings = Settings::default();
             let near = [0.8, 0.2, 0.8, 0.2, 0.8, 0.2];
             assert!(
                 Search {
@@ -988,9 +994,10 @@ mod tests {
                     spent: false,
                     solve: &mut |_| panic!("reserve these calls for local exchanges"),
                 }
-                .reweight(&mut solver, &near, &old)
+                .reweight(&mut base, &settings, &near, &old)
                 .is_none()
             );
+            assert!(base.is_none());
             let root = [0.2, 0.8, 0.2, 0.8, 0.2, 0.8];
             let mut calls = 0;
             let found = Search {
@@ -1002,8 +1009,9 @@ mod tests {
                     Some(lp.solve())
                 },
             }
-            .reweight(&mut solver, &root, &old)
+            .reweight(&mut base, &settings, &root, &old)
             .unwrap();
+            assert!(base.is_some());
             assert_eq!(found.x, [0., 1., 0., 1., 0., 1.]);
             assert_eq!(found.objective, sign);
             assert_eq!(found.violation, 0.);
