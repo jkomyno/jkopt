@@ -583,3 +583,54 @@ fn visiting_out_of_order_preserves_cash_across_chunks() {
         assert_eq!(*prices.entry(slot(i)), i as i64);
     }
 }
+
+#[test]
+fn each_resale_vector_is_reached_once_per_parent_or_dominated() {
+    let p = fixture(1, false);
+    let ids = (0..p.num_vars()).collect::<Vec<_>>();
+    let mut model = Model::read(&p, &ids).unwrap();
+    let period = &mut model.periods[0];
+    period.classes[0].life = 4;
+    let prices = [3, 5, 17];
+    period.classes[0].keep[1..4].copy_from_slice(&prices);
+    let mut frontier = super::Frontier {
+        period,
+        labels: Vec::new(),
+        best: super::Cash::default(),
+        work: 0,
+        stop: || false,
+    };
+    let mut expected = std::collections::HashMap::<Stock, i64>::new();
+    let mut draw = crate::pdlp::milp::random_index(152163);
+    for parent in 0..96 {
+        // With negative cash throughout, the only work is visiting
+        // resale vectors. Vary opening cash to exercise dominance
+        // by competing parents in several overlapping boxes.
+        let counts: [u8; 3] = std::array::from_fn(|_| (1 + draw(5)) as u8);
+        let cash = -800 + draw(400) as i64;
+        let mut stock = Stock::default();
+        stock[0][1..4].copy_from_slice(&counts);
+        let before = frontier.work;
+        frontier
+            .retain(parent, parent as f64, cash, &mut stock, None, 1)
+            .unwrap();
+        assert_eq!(stock[0][1..4], counts);
+        let size = counts
+            .map(|x| usize::from(x) + 1)
+            .into_iter()
+            .product::<usize>();
+        assert!(frontier.work - before <= size);
+        for mut word in 0..size {
+            let mut value = cash;
+            for (j, &n) in counts.iter().enumerate() {
+                let k = word % (usize::from(n) + 1);
+                word /= usize::from(n) + 1;
+                stock[0][j + 1] = k as u8;
+                value += prices[j] * (i64::from(n) - k as i64);
+            }
+            let price = expected.entry(stock).or_insert(i64::MIN);
+            *price = (*price).max(value);
+        }
+        assert_eq!(frontier.best.sparse, expected);
+    }
+}

@@ -365,7 +365,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
 
         if j == c.life || room == 0 {
             let key = self.best.key(stock);
-            return self.retain(parent, old.cost, cash, stock, key);
+            return self.retain(parent, old.cost, cash, stock, key, 1);
         }
         let limit = old.stock[1][j - 1].min(c.initial_cap[j]);
         let price = c.keep[j];
@@ -392,6 +392,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
         cash: i64,
         stock: &mut Stock,
         key: Option<usize>,
+        age: usize,
     ) -> Option<()> {
         self.spend(1)?;
         // Parent schedules arrive in increasing cost order. At
@@ -409,7 +410,11 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
             self.buy(parent, cost, cash, *stock)?;
         }
 
-        for j in 1..self.period.classes[0].life {
+        // Sales of different ages commute. Every subset of this
+        // parent's stock has a unique nondecreasing sale order.
+        // If a previous parent covered this state, it also covered
+        // every subset in its own order, with at least as much cash.
+        for j in age..self.period.classes[0].life {
             if stock[0][j] != 0 {
                 stock[0][j] -= 1;
                 self.retain(
@@ -418,6 +423,7 @@ impl<F: Fn() -> bool> Frontier<'_, F> {
                     cash + self.period.classes[0].keep[j],
                     stock,
                     key.map(|i| i - self.best.stride[j]),
+                    j,
                 )?;
                 stock[0][j] += 1;
             }
