@@ -3,7 +3,7 @@
 //! are checked on the original model before a shipment becomes a hint.
 
 use super::super::{Incumbent, Problem, binary_mask, candidate};
-use super::{gate_bound, small};
+use super::{exact_ratio, gate_bound, small};
 use crate::Sense;
 
 mod proof;
@@ -164,11 +164,8 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
             }
 
             let (cols, values) = p.constraints().row(i);
-            let sign = *values.first()?;
-            if sign.abs() != 1. {
-                return None;
-            }
-            let amount = sign * rows.lower()[i];
+            let weight = *values.first()?;
+            let amount = exact_ratio(rows.lower()[i], weight)?;
             if amount < 0. || !amount.is_finite() {
                 return None;
             }
@@ -177,7 +174,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
 
-                if binary[j] || a != sign {
+                if binary[j] || a != weight {
                     return None;
                 }
                 let pair = &mut ends[j];

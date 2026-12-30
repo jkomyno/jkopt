@@ -272,3 +272,45 @@ fn enlarged_margins_and_individual_gates_share_the_shipment_unit() {
         assert_eq!(point.objective, f64::from(expected * scale) + 0.625);
     }
 }
+
+#[test]
+fn scaled_capacity_and_margin_rows_keep_exact_ratios() {
+    let prices = [[2, 0], [1, 1], [9, 9], [7, 8], [1, 1], [1, 0]];
+    let p = instance([3, 3, 2, 2, 2], prices, 2, 100.);
+    let original = solve(&p, &IDS, 0., || false).unwrap();
+    let mut entries = Vec::new();
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+    for i in 0..p.num_rows() {
+        let scale = [0.25, 3., 8., 7.][i % 4];
+        let (cols, vs) = p.constraints().row(i);
+        for (&j, &a) in cols.iter().zip(vs) {
+            entries.push((i, j as usize, scale * a));
+        }
+        lo[i] *= scale;
+        hi[i] *= scale;
+    }
+    let rewritten = Problem::minimize(
+        p.objective().to_vec(),
+        Csr::from_triplets(p.num_rows(), p.num_vars(), entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        p.var_bounds().clone(),
+    )
+    .unwrap()
+    .with_offset(p.offset())
+    .unwrap();
+    assert_eq!(
+        solve(&rewritten, &IDS, 0., || false).unwrap().objective,
+        original.objective
+    );
+}
+
+#[test]
+fn a_rounded_capacity_is_not_an_exact_gate() {
+    use crate::pdlp::milp::flow::exact_ratio;
+    assert_eq!(exact_ratio(3., 8.), Some(0.375));
+    assert_eq!(exact_ratio(-15., -3.), Some(5.));
+    assert_eq!(exact_ratio(1., 3.), None);
+    assert_eq!(exact_ratio(2_f64.next_down(), 3.), None);
+    assert_eq!(exact_ratio(1., 0.), None);
+}

@@ -93,6 +93,19 @@ fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u
     Some((x, y, small(upper)?))
 }
 
+// Scaling the whole row must preserve the exact capacity.
+// A quotient rounded up could otherwise certify an overloaded lane.
+fn exact_ratio(value: f64, weight: f64) -> Option<f64> {
+    if weight == 1. {
+        return Some(value);
+    }
+    if weight == 0. {
+        return None;
+    }
+    let (lo, hi) = super::rounding::quotient(value, weight);
+    (lo == hi && lo.is_finite()).then_some(lo)
+}
+
 fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, f64)> {
     let (col, val) = problem.constraints().row(i);
     let rows = problem.row_bounds();
@@ -111,12 +124,13 @@ fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, us
     let b = usize::from(binary[col[1] as usize]);
     let (y, x) = (col[b] as usize, col[1 - b] as usize);
 
-    if !binary[y] || binary[x] || val[1 - b] != sign {
+    let weight = sign * val[1 - b];
+    if !binary[y] || binary[x] || weight <= 0. {
         return None;
     }
     // The gate can provide a finite capacity even if the flow
     // column has no separate upper bound.
-    let cap = (-sign * val[b]).min(problem.var_bounds().upper()[x]);
+    let cap = exact_ratio(-sign * val[b], weight)?.min(problem.var_bounds().upper()[x]);
     (cap >= 0.).then_some((x, y, cap))
 }
 
