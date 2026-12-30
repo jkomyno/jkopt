@@ -168,9 +168,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
 
     for (spare, active) in &mut copies {
         if item[*spare].is_none() {
-            if item[*active].is_none() {
-                return None;
-            }
+            item[*active]?;
             std::mem::swap(spare, active);
         }
     }

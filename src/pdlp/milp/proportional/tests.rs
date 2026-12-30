@@ -257,11 +257,13 @@ fn the_load_range_contains_every_assignment_with_a_nonzero_origin() {
         let (lo, hi, stride) = model.range();
         assert_eq!(stride, step.max(1));
         for mut assignment in 0..m.pow(model.jobs as u32) {
-            let mut weight = 0;
-            for j in 0..model.jobs {
-                weight += model.bins[assignment % m].weight[j];
-                assignment /= m;
-            }
+            let weight = (0..model.jobs)
+                .map(|job| {
+                    let bin = assignment % m;
+                    assignment /= m;
+                    model.bins[bin].weight[job]
+                })
+                .sum::<usize>();
             assert!((lo..=hi).contains(&weight));
             assert!((weight - lo).is_multiple_of(stride));
         }
