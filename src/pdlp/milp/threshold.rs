@@ -71,15 +71,29 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         return None;
     }
 
-    let mut costs = p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
-    let (total, cost) = costs.next()?;
-
-    if costs.next().is_some() || cost * p.sense().sign() != -1. {
+    let vars = p.var_bounds();
+    let unit = -p.sense().sign();
+    let priced = || p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
+    let mut costs = priced();
+    let (first, cost) = costs.next()?;
+    if *cost != unit {
         return None;
     }
 
+    // Some inputs price each reward directly. A single price may
+    // instead denote their sum, including an unbounded total column.
+    let mut total = costs.next().is_none().then_some(first);
+    let mut rewards = Vec::new();
+    if total.is_none() {
+        for (j, &price) in priced() {
+            if price != unit || vars.upper()[j] != 1. {
+                return None;
+            }
+            rewards.push(j);
+        }
+    }
+
     let mut binary = vec![false; n];
-    let vars = p.var_bounds();
 
     for &j in ids {
         binary[j] = vars.lower()[j] == 0. && vars.upper()[j] == 1.;
@@ -90,7 +104,6 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
     let mut choices = vec![false; n];
     let mut groups = Vec::new();
-    let mut rewards = Vec::new();
     let mut combinations = 1usize;
 
     for i in 0..p.num_rows() {
@@ -99,7 +112,8 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         }
         let (cols, values) = a.row(i);
 
-        if rows.lower()[i] == 0.
+        if let Some(total) = total
+            && rows.lower()[i] == 0.
             && rows.upper()[i] == 0.
             && let Ok(k) = cols.binary_search(&(total as u32))
             && values[k].abs() == 1.
@@ -131,6 +145,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         }
     }
 
+    if rewards.is_empty() && vars.upper()[first] == 1. {
+        total = None;
+        rewards.push(first);
+    }
     let m = rewards.len();
 
     if m == 0
@@ -217,7 +235,11 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         x[reward] = f64::from(hit);
         x[gate] = f64::from(!hit);
     }
-    x[total] = search.best as f64;
+    if let Some(j) = total {
+        x[j] = search.best as f64;
+    } else if priced().map(|(j, _)| x[j]).sum::<f64>() != search.best as f64 {
+        return None;
+    }
     candidate(p, x, ids, 0.)
 }
 
@@ -302,7 +324,41 @@ mod tests {
             let point = solve(&p, &ids, || false).unwrap();
             assert_eq!(point.objective, best as f64);
             assert_eq!(point.violation, 0.);
+
+            let direct = direct(p, &ids);
+            let priced = solve(&direct, &ids, || false).unwrap();
+            assert_eq!(priced.objective, best as f64);
+            assert_eq!(priced.violation, 0.);
         }
+    }
+
+    fn direct(mut p: Problem, ids: &[usize]) -> Problem {
+        let mut lower = p.var_bounds().lower().to_vec();
+        let mut upper = p.var_bounds().upper().to_vec();
+        *lower.last_mut().unwrap() = f64::NEG_INFINITY;
+        *upper.last_mut().unwrap() = f64::INFINITY;
+        p.set_var_bounds(Bounds::new(lower, upper).unwrap())
+            .unwrap();
+        super::super::reduce::project(&p, ids, || false)
+            .unwrap()
+            .problem
+    }
+
+    #[test]
+    fn direct_rewards_require_the_same_unit_value_and_upper_bound() {
+        let ids = (0..8).collect::<Vec<_>>();
+        let mut p = direct(instance(&[[1.; 6]; 2], 1.), &ids);
+        let mut costs = p.objective().to_vec();
+        costs[9] = 1.0_f64.next_up();
+        p.set_objective(costs.clone()).unwrap();
+        assert!(solve(&p, &ids, || false).is_none());
+        costs[9] = 1.;
+        p.set_objective(costs).unwrap();
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[8] = 1.0_f64.next_up();
+        p.set_var_bounds(Bounds::new(vec![0.; p.num_vars()], upper).unwrap())
+            .unwrap();
+        assert!(solve(&p, &ids, || false).is_none());
     }
 
     #[test]
@@ -311,6 +367,8 @@ mod tests {
         let p = instance(&weights, 1.);
         let ids = [0, 1, 2, 3, 4, 5, 6];
         assert_eq!(solve(&p, &ids, || false).unwrap().objective, 1.);
+        let single = direct(p.clone(), &ids);
+        assert_eq!(solve(&single, &ids, || false).unwrap().objective, 1.);
         assert!(solve(&p, &ids[..6], || false).is_none());
         assert!(solve(&p, &ids, || true).is_none());
         let p = instance(&weights, 1.0_f64.next_up());
