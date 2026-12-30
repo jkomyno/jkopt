@@ -13,6 +13,7 @@ enum Signal {
     Price,
     Clause,
     Capacity,
+    Activation,
     Assignment,
     Objective,
 }
@@ -125,6 +126,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             continue;
         }
         let side = if hi.is_finite() { hi } else { lo };
+        let mut gate = None;
         let (level, negate) = if count == cols.len() && count >= 2 && uniform {
             // A sum of literals may encode an exact choice, an at-most-one
             // constraint or a cover. For two equal alternatives a partition
@@ -155,13 +157,33 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             // In a capacity link the inactive configuration often
             // leaves a homogeneous row in the other variables.
             (Signal::Capacity, side == max)
+        } else if !eq && count >= 2 {
+            // In a link sum(a*x) <= M*y with positive charges, the
+            // distance to the minimum binary activity stays M under
+            // arbitrary bit reversals. Look for a unique largest bit
+            // of that magnitude and orient it opposite the charges.
+            let upper = hi.is_finite();
+            let limit = if upper { side - min } else { max - side };
+            let mut large = cols
+                .iter()
+                .zip(a)
+                .filter(|&(&j, w)| votes[j as usize].binary && w.abs() >= limit);
+            let Some((&j, &w)) = large.next() else {
+                continue;
+            };
+            if w.abs() != limit || large.next().is_some() {
+                continue;
+            }
+            gate = Some(j);
+            (Signal::Activation, !upper)
         } else {
             continue;
         };
         for (&j, &v) in cols.iter().zip(a) {
             let vote = &mut votes[j as usize];
             if vote.binary {
-                vote.record(level, (v < 0.) != negate);
+                let negative = if gate == Some(j) { !negate } else { negate };
+                vote.record(level, (v < 0.) != negative);
             }
         }
     }
@@ -365,6 +387,45 @@ mod tests {
         for i in 0..4 {
             assert_eq!(q.constraints().row(i).1, &[1., -1., -4.]);
             assert_eq!(q.row_bounds().upper()[i], -1.5);
+        }
+    }
+
+    #[test]
+    fn one_switch_can_control_several_binary_quantities() {
+        let ids = [0, 1, 2];
+        for bits in 1..8 {
+            for sign in [-1., 1.] {
+                let mut rhs = 0.;
+                let mut terms = vec![];
+                for (j, w) in [2., 3., -9., 1.].into_iter().enumerate() {
+                    let v = if bits & (1 << j) != 0 {
+                        rhs -= w;
+                        -w
+                    } else {
+                        w
+                    };
+                    terms.push((0, j, sign * v));
+                }
+                // A second row resembles an isolated capacity
+                // link if read without the stronger activation row.
+                let demand = f64::from(bits & 1 == 0);
+                terms.extend([(1, 0, 2. * demand - 1.), (1, 3, 1.)]);
+                let row = if sign > 0. {
+                    Bounds::new(vec![f64::NEG_INFINITY, demand], vec![rhs, f64::INFINITY])
+                } else {
+                    Bounds::new(vec![-rhs, demand], vec![f64::INFINITY; 2])
+                };
+                let p = Problem::minimize(
+                    vec![0.; 4],
+                    Csr::from_triplets(2, 4, terms).unwrap(),
+                    row.unwrap(),
+                    Bounds::new(vec![0.; 4], vec![1., 1., 1., 10.]).unwrap(),
+                )
+                .unwrap();
+                let change = restore(&p, &ids, &|| false).unwrap();
+                assert_eq!(change.problem.row_bounds().upper()[0], 0.);
+                assert_eq!(change.problem.constraints().row(0).1, &[2., 3., -9., 1.]);
+            }
         }
     }
 
