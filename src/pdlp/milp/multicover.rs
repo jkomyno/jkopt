@@ -1,6 +1,7 @@
 //! Simultaneous prices for overlapping demands and their implications.
 
 mod exchange;
+pub(super) mod quotas;
 
 use super::{Problem, prices::bound};
 pub(super) use exchange::improve;

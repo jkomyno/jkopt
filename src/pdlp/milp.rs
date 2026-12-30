@@ -1461,6 +1461,9 @@ fn search(
                 .or_else(|| graceful::solve(problem, integer_columns, expired))
                 .or_else(|| precedence::solve(problem, integer_columns, expired))
                 .or_else(|| ordered::solve(problem, integer_columns, expired))
+                .or_else(|| {
+                    multicover::quotas::solve(problem, integer_columns, || fraction_expired(3))
+                })
                 .or_else(|| depots::solve(problem, integer_columns, || fraction_expired(3)))
                 .or_else(|| {
                     neighborhood::small_choices(problem, integer_columns, || fraction_expired(2))
