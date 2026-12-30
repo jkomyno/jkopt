@@ -8,7 +8,7 @@ mod plan;
 mod pool;
 mod read;
 
-use super::{Duration, Incumbent, Instant, Problem, rounding};
+use super::{Duration, Incumbent, Instant, MilpSolution, Problem, Settings, rounding};
 pub(super) use plan::solve;
 
 const DAYS: usize = 64;
@@ -247,6 +247,7 @@ impl Series {
 pub(super) struct Budget<'a> {
     pub(super) nodes: u64,
     pub(super) tolerance: f64,
+    proof_only: bool,
     pub(super) iterations: u64,
     pub(super) stop: &'a dyn Fn() -> bool,
     pub(super) start: Instant,
@@ -273,7 +274,48 @@ impl Budget<'_> {
     }
 }
 
-pub(super) fn evaluate(
+pub(super) struct Dispatch {
+    pub(super) price: Option<f64>,
+    pub(super) point: Option<Incumbent>,
+    pub(super) extra: Option<Incumbent>,
+    pub(super) first: Option<Duration>,
+}
+
+// Charge the same work in a normalized recognition pass and in
+// the original tree. A retry may only finish on a complete proof.
+pub(super) fn run(
+    p: &Problem,
+    ids: &[usize],
+    limits: (&Settings, u64),
+    start: Instant,
+    result: &mut MilpSolution,
+    proof_only: bool,
+) -> Dispatch {
+    let (settings, node_limit) = limits;
+    // At most one root pricing attempt. A normalized visit can
+    // already have spent the LP budget on this same assignment.
+    let nodes = if result.nodes == 0 { node_limit } else { 0 };
+    let mut budget = Budget {
+        tolerance: settings.tolerance,
+        nodes,
+        iterations: settings.iteration_limit.saturating_sub(result.iterations),
+        stop: &|| settings.expired(start),
+        start,
+        first: None,
+        proof_only,
+    };
+    let (price, point, extra) = evaluate(p, ids, &mut budget);
+    result.nodes += nodes - budget.nodes;
+    result.iterations = settings.iteration_limit - budget.iterations;
+    Dispatch {
+        price,
+        point,
+        extra,
+        first: budget.first,
+    }
+}
+
+fn evaluate(
     p: &Problem,
     ids: &[usize],
     budget: &mut Budget<'_>,
@@ -283,7 +325,11 @@ pub(super) fn evaluate(
     };
     let (point, extra, price) = plan::trial(p, ids, &orders, budget)
         .map_or((None, None, None), |(x, y, b)| (Some(x), y, b));
-    let regular = lower(p, orders, &budget.stop);
+    let regular = if budget.proof_only {
+        None
+    } else {
+        lower(p, orders, &budget.stop)
+    };
     let price = price.map(|b| rounding::sum(p.sense().sign() * p.offset(), b).0);
     (
         price.into_iter().chain(regular).reduce(f64::max),

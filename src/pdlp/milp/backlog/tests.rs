@@ -12,6 +12,7 @@ fn evaluate(
         &mut Budget {
             nodes: u64::MAX,
             tolerance: 1e-8,
+            proof_only: false,
             iterations: u64::MAX,
             stop: &stop,
             start: Instant::now(),
@@ -757,5 +758,26 @@ fn the_last_supplier_can_win_across_the_trace_word_boundary() {
         let point = solve(&p, &(gate..count).collect::<Vec<_>>(), || false).unwrap();
         assert_eq!(point.objective, 62. * 13. + 63. * 11. + 1.);
         assert_eq!(point.x[count - 1], 1.);
+    }
+}
+
+#[test]
+fn the_original_tree_does_not_repeat_a_failed_pricing_attempt() {
+    let settings = Settings::default();
+    for seed in 0..16 {
+        let (p, ids, _) = vehicles(5, seed, false, false);
+        let mut result =
+            MilpSolution::presolve(super::super::MilpStatus::NodeLimit, Duration::ZERO);
+        let start = Instant::now();
+        let limits = (&settings, 10000);
+        let _ = run(&p, &ids, limits, start, &mut result, true);
+        let used = (result.nodes, result.iterations);
+        assert!(used.0 > 0 && used.1 > 0);
+        let trial = run(&p, &ids, limits, start, &mut result, false);
+        assert_eq!((result.nodes, result.iterations), used);
+        assert!(trial.first.is_some() && trial.point.is_some());
+        // Only a point accepted by the surrounding search should
+        // change its reported time to the first incumbent.
+        assert!(result.first_incumbent_time.is_none());
     }
 }

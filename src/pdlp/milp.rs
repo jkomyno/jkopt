@@ -1114,6 +1114,9 @@ enum Origin<'a> {
         learning: Option<warm::Learning<'a>>,
     },
     Reduced {
+        // A structural retry may already have run pricing LPs on
+        // the same rows before fixed columns were substituted.
+        priced: bool,
         hint: Option<&'a Incumbent>,
         learning: Option<warm::Learning<'a>>,
     },
@@ -1200,6 +1203,7 @@ fn search(
     let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
     let recognition = matches!(origin, Origin::Recognition);
+    let earlier_pricing = matches!(origin, Origin::Reduced { priced: true, .. });
     let original_search = recognition || matches!(origin, Origin::Original { .. });
 
     let project = matches!(origin, Origin::Original { project: true, .. });
@@ -1210,7 +1214,7 @@ fn search(
             learning,
             ..
         } => (indicators, hint, None, learning),
-        Origin::Reduced { hint, learning } => (None, hint, None, learning),
+        Origin::Reduced { hint, learning, .. } => (None, hint, None, learning),
         Origin::Projection | Origin::Recognition => (None, None, None, None),
         Origin::Neighborhood(point) => (None, None, Some(point), None),
     };
@@ -1403,7 +1407,11 @@ fn search(
             settings,
             node_limit.saturating_sub(answer.nodes),
             report,
-            Origin::Reduced { hint, learning },
+            Origin::Reduced {
+                hint,
+                learning,
+                priced: false,
+            },
         )?;
         full.nodes += answer.nodes;
         full.iterations += answer.iterations;
@@ -1425,6 +1433,7 @@ fn search(
             node_limit,
             report,
             Origin::Reduced {
+                priced: false,
                 hint: None,
                 learning: None,
             },
@@ -1816,6 +1825,28 @@ fn search(
     }
 
     if recognition {
+        // An exact fleet assignment may need the recovered units
+        // or gate directions. Carry its LP charges through the retry.
+        if result.incumbent.is_none()
+            && result.nodes < node_limit
+            && result.iterations < settings.iteration_limit
+        {
+            let proof = backlog::run(
+                problem,
+                integer_columns,
+                (&settings, node_limit),
+                start,
+                &mut result,
+                true,
+            );
+            if let (Some(value), Some(point)) = (proof.price, proof.point)
+                && value == sign * point.objective
+                && !expired()
+            {
+                result.first_incumbent_time = result.first_incumbent_time.or(proof.first);
+                return Ok(result.presolved(point, start.elapsed()));
+            }
+        }
         // The retry has no budget for a generic tree.
         result.status = NodeLimit;
         result.solve_time = start.elapsed();
@@ -1916,7 +1947,11 @@ fn search(
                 learning,
             }
         } else {
-            Origin::Reduced { hint, learning }
+            Origin::Reduced {
+                hint,
+                learning,
+                priced: result.nodes > 0,
+            }
         };
 
         let mut answer = search(
@@ -2448,21 +2483,23 @@ fn search(
     let mut pool = (!implied_upper && !unit_covered).then(nodes::Pool::default);
     let mut closed = f64::INFINITY;
 
-    let mut budget = backlog::Budget {
-        tolerance: settings.tolerance,
-        nodes: node_limit.saturating_sub(result.nodes),
-        iterations: settings.iteration_limit.saturating_sub(result.iterations),
-        stop: &expired,
+    let backlog::Dispatch {
+        price: dispatch,
+        point: schedule,
+        extra: repacked,
+        first,
+    } = backlog::run(
+        original,
+        integer_columns,
+        (&settings, if earlier_pricing { 0 } else { node_limit }),
         start,
-        first: None,
-    };
-    let (dispatch, schedule, repacked) = backlog::evaluate(original, integer_columns, &mut budget);
-    result.nodes = node_limit - budget.nodes;
-    result.iterations = settings.iteration_limit - budget.iterations;
+        &mut result,
+        false,
+    );
     if let Some(point) = schedule
         && result.improves(&point, sign, bound)
     {
-        result.first_incumbent_time = result.first_incumbent_time.or(budget.first);
+        result.first_incumbent_time = result.first_incumbent_time.or(first);
         result.set_incumbent(point, start);
     }
 

@@ -14,6 +14,7 @@ fn budget() -> Budget<'static> {
     Budget {
         nodes: u64::MAX,
         tolerance: 1e-8,
+        proof_only: false,
         iterations: u64::MAX,
         start: Instant::now(),
         first: None,
