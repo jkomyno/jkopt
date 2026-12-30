@@ -17,18 +17,18 @@ mod profile;
 
 use super::super::super::{activate, read::small};
 use super::super::{Incumbent, NONE, Orders, Problem, candidate};
-use super::{CLIENTS, Class, Customer, Fleet, PERIODS, PRODUCTS, Trucks};
+use super::{Class, Customer, Fleet, PERIODS, PRODUCTS, Trucks};
 use layout::Layout;
 
 const WIDTH: usize = 8192;
 const VEHICLES: usize = 12;
 const WORK: usize = 8_000_000;
 
-struct Trace {
-    step: Vec<u16>,
-    split: Vec<[u16; PRODUCTS]>,
-    offset: [usize; CLIENTS],
-}
+// One load key per product and state. The first is the total load
+// for the customer, followed by the individual loads of all but
+// the last product. Feasible indices add without carrying, so
+// subtraction recovers the missing product exactly.
+struct Trace(Vec<u16>);
 
 struct Table {
     profit: Vec<i64>,
@@ -57,42 +57,27 @@ impl Table {
         stop: &dyn Fn() -> bool,
     ) -> Option<Trace> {
         let width = layout.width;
-        let mut path = Trace {
-            step: vec![0; g.customers.len() * width],
-            split: Vec::new(),
-            offset: [0; CLIENTS],
-        };
-        let split = g.customers.iter().filter(|c| c.count > 1).count();
-        path.split.reserve_exact(split * width);
+        let count = g.customers.iter().map(|c| c.count).sum::<usize>();
+        let mut path = Trace(vec![0; count * width]);
+        let mut records = path.0.as_mut_slice();
         let mut states = 1;
         layout.coded(&mut self.load);
         self.profit[..width].fill(-1);
         self.profit[0] = 0;
-        for (i, c) in g.customers.iter().enumerate() {
+        for c in &g.customers {
             if stop() {
                 return None;
             }
-            let offset = path.split.len();
-            path.offset[i] = offset;
-            if c.count > 1 {
-                path.split.resize(offset + width, [0; PRODUCTS]);
-            }
+            let (current, rest) = records.split_at_mut(c.count * width);
+            let (step, split) = current.split_at_mut(width);
+            records = rest;
             let values = &mut self.value[..width];
-            profile::Visits::list(
-                f,
-                layout,
-                c,
-                values,
-                &mut path.split[offset..],
-                &mut self.left,
-                stop,
-            )?;
+            profile::Visits::list(f, layout, c, values, split, &mut self.left, stop)?;
             self.choices.clear();
             self.choices.extend((1..width).filter(|&j| values[j] > 0));
             if self.choices.is_empty() {
                 continue;
             }
-            let step = &mut path.step[i * width..(i + 1) * width];
 
             // Adding a positive load strictly increases the index.
             // A decreasing scan therefore never serves a customer
@@ -140,15 +125,20 @@ impl Trace {
         let width = layout.width;
         let factor = scale / layout.units;
         let mut delivered = [0i64; PERIODS];
-        for (i, c) in g.customers.iter().enumerate().rev() {
-            let code = self.step[i * width + state] as usize;
+        let mut end = self.0.len();
+        for c in g.customers.iter().rev() {
+            end -= c.count * width;
+            let code = self.0[end + state] as usize;
+            let mut last = code;
             state -= code;
             let group = &f.groups[c.group];
             for j in 0..c.count {
-                let key = if c.count == 1 || code == 0 {
-                    code
+                let key = if j + 1 == c.count {
+                    last
                 } else {
-                    self.split[self.offset[i] + code][j] as usize
+                    let part = self.0[end + (j + 1) * width + code] as usize;
+                    last -= part;
+                    part
                 };
                 let mut sent = 0;
                 for slot in &layout.slots[..layout.n] {

@@ -18,7 +18,7 @@ pub(super) struct Visits<'a> {
     fees: [i64; VEHICLES],
     due: [[i64; PRODUCTS]; VEHICLES],
     best: &'a mut [i64],
-    products: &'a mut [[u16; PRODUCTS]],
+    products: &'a mut [u16],
     work: &'a mut usize,
     stop: &'a dyn Fn() -> bool,
 }
@@ -29,7 +29,7 @@ impl Visits<'_> {
         slots: &Layout,
         c: &Customer,
         best: &mut [i64],
-        products: &mut [[u16; PRODUCTS]],
+        products: &mut [u16],
         work: &mut usize,
         stop: &dyn Fn() -> bool,
     ) -> Option<()> {
@@ -60,8 +60,8 @@ impl Visits<'_> {
         if i == self.slots.n {
             if p.profit > self.best[p.index] {
                 self.best[p.index] = p.profit;
-                if !self.products.is_empty() {
-                    self.products[p.index] = p.codes;
+                for (part, key) in self.products.chunks_exact_mut(self.best.len()).zip(p.codes) {
+                    part[p.index] = key;
                 }
             }
             return Some(());
