@@ -328,6 +328,14 @@ pub(super) fn evaluate(
         return None;
     }
 
+    // A lower bound needs at least one choice. Reject an unrelated
+    // maximum before allocating a dense row for each of its loads.
+    let bounds = p.row_bounds();
+
+    if !(0..p.num_rows()).any(|i| bounds.lower()[i] == 1. && bounds.upper()[i] == 1.) {
+        return None;
+    }
+
     let mut available = vec![false; n];
 
     for &j in ids {
@@ -336,7 +344,6 @@ pub(super) fn evaluate(
 
     let mut groups = Vec::new();
     let mut loads = Vec::new();
-    let bounds = p.row_bounds();
 
     for i in 0..p.num_rows() {
         let (cols, vs) = p.constraints().row(i);
@@ -500,6 +507,40 @@ mod tests {
             assert_eq!(peak(&plan), best);
             assert!(plan.iter().zip(&groups).all(|(j, g)| g.contains(j)));
         }
+    }
+
+    #[test]
+    fn split_assignments_and_signed_loads_recover_the_peak_without_an_lp() {
+        use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+        // Three jobs choose one of two periods. The peak relaxation can
+        // attain 6.5, but an integral placement costs at least eight.
+        let mut terms = vec![(6, 6, 5.), (7, 6, -7.)];
+
+        for (i, w) in [4., 4., 5.].into_iter().enumerate() {
+            for j in [2 * i, 2 * i + 1] {
+                terms.push((2 * i, j, -3.));
+                terms.push((2 * i + 1, j, 2.));
+            }
+            terms.push((6, 2 * i, -5. * w));
+            terms.push((7, 2 * i + 1, 7. * w));
+        }
+        let mut lo = vec![f64::NEG_INFINITY; 8];
+        lo[6] = 0.;
+        let p = Problem::minimize(
+            vec![0., 0., 0., 0., 0., 0., 1.],
+            Csr::from_triplets(8, 7, terms).unwrap(),
+            Bounds::new(lo, vec![-3., 2., -3., 2., -3., 2., f64::INFINITY, 0.]).unwrap(),
+            Bounds::new(vec![0.; 7], vec![1., 1., 1., 1., 1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let ids = [0, 1, 2, 3, 4, 5];
+        assert!(evaluate(&p, &ids, || false).is_none());
+        let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!((result.nodes, result.iterations), (0, 0));
+        assert_eq!(result.best_bound, Some(8.));
+        let point = result.incumbent.unwrap();
+        assert_eq!((point.objective, point.violation), (8., 0.));
     }
 
     #[test]

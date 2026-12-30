@@ -2019,6 +2019,18 @@ fn search(
     }
 
     if recognition {
+        // Restoring row units can expose assignment sums and a common
+        // peak. Only an attaining placement settles this retry. Its
+        // objective and every original row are checked on expansion.
+        if let Some((lower, Some(point))) = peak::evaluate(problem, integer_columns, expired)
+            && point.violation == 0.
+            && lower == sign * point.objective
+            && lower >= bound.max(pooled)
+            && !expired()
+        {
+            return Ok(result.presolved(point, start.elapsed()));
+        }
+
         // An exact fleet assignment may need the recovered units
         // or gate directions. Carry its LP charges through the retry.
         if result.incumbent.is_none()
