@@ -161,6 +161,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
     if !(2..=128).contains(&count) {
         return None;
     }
+
     let binary = binary_mask(p.var_bounds(), ids)?;
     let mut amounts = Vec::with_capacity(count);
 
