@@ -4,8 +4,8 @@
 //! drop the remaining capacity limits. If the cheapest remaining
 //! orders fit the original limits, this lower bound is attained.
 //!
-//! The uncapacitated step uses the lower envelope of Wagelmans, Van
-//! Hoesel and Kolen (1992), https://doi.org/10.1287/opre.40.1.S145.
+//! The uncapacitated step uses the lower envelope of
+//! [Wagelmans, Van Hoesel and Kolen (1992)](https://doi.org/10.1287/opre.40.1.S145).
 
 use super::{Flow, Stage};
 
