@@ -101,11 +101,16 @@ impl Spatial {
         self.columns[j].width
     }
 
-    pub(super) fn record(&mut self, e: Separation, pair: u32) -> Option<()> {
+    pub(super) fn record(&mut self, p: &Problem, e: Separation, pair: u32) -> Option<()> {
         let (i, j) = (e.from, e.to);
         self.columns[i].owners &= pair;
         self.columns[j].owners &= pair;
-        let width = u8::try_from(e.distance).ok().filter(|&v| v > 0)?;
+        // Measure each position from its own lower bound. On a
+        // narrow axis only some columns may be translated to [0,1].
+        // Retain the original edge for testing the lifted positions.
+        let lower = p.var_bounds().lower();
+        let width = e.distance + integer(lower[i])? - integer(lower[j])?;
+        let width = u8::try_from(width).ok().filter(|&v| v > 0)?;
         agree(&mut self.columns[i].width, width)?;
         let (a, b) = (self.columns[i].component, self.columns[j].component);
 
@@ -123,10 +128,9 @@ impl Spatial {
         &self,
         p: &Problem,
         mut claim: impl FnMut(usize, usize, usize) -> Option<()>,
-    ) -> Option<([u8; 2], [i32; 2])> {
+    ) -> Option<[u8; 2]> {
         let mut axes = [None; 2];
         let mut sizes = [None; 2];
-        let mut origin = [None; 2];
         let b = p.var_bounds();
 
         for (j, c) in self.columns.iter().enumerate() {
@@ -147,13 +151,11 @@ impl Spatial {
             let low = integer(b.lower()[j])?;
             let high = integer(b.upper()[j])?;
 
-            agree(&mut origin[side], low)?;
-
             let width = i32::from(c.width?);
             agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
         }
 
-        Some(([sizes[0]?, sizes[1]?], [origin[0]?, origin[1]?]))
+        Some([sizes[0]?, sizes[1]?])
     }
 }
 

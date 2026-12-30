@@ -31,7 +31,6 @@ pub(super) struct Model {
     pub(super) floor: Floor,
     pub(super) base: i64,
     jobs: Vec<Work>,
-    origin: [i32; 2],
     release: i32,
     edges: Vec<Option<Separation>>,
     choices: Vec<[u32; 6]>,
@@ -190,7 +189,7 @@ impl Model {
                     {
                         return None;
                     }
-                    space.record(e, pair)?;
+                    space.record(p, e, pair)?;
                 }
             }
         }
@@ -199,8 +198,7 @@ impl Model {
             return None;
         }
 
-        let (mut size, mut origin) =
-            space.assign(p, |i, k, j| agree(&mut jobs[i].coordinates[k], j))?;
+        let mut size = space.assign(p, |i, k, j| agree(&mut jobs[i].coordinates[k], j))?;
 
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
@@ -222,7 +220,6 @@ impl Model {
         }
         if total[0] * u32::from(size[1]) < total[1] * u32::from(size[0]) {
             size.swap(0, 1);
-            origin.swap(0, 1);
 
             for job in &mut jobs {
                 job.coordinates.swap(0, 1);
@@ -255,14 +252,13 @@ impl Model {
             floor,
             base,
             jobs,
-            origin,
             release: release?,
             edges,
             choices,
         })
     }
 
-    pub(super) fn expand(&self, plan: &Plan, pos: [[u8; N]; 2]) -> Option<Vec<f64>> {
+    pub(super) fn expand(&self, p: &Problem, plan: &Plan, pos: [[u8; N]; 2]) -> Option<Vec<f64>> {
         let mut x = vec![0.; self.edges.len()];
 
         for (i, job) in self.jobs.iter().enumerate() {
@@ -270,7 +266,8 @@ impl Model {
             x[job.finish] = x[job.start] + f64::from(job.span);
 
             for (k, axis) in pos.iter().enumerate() {
-                x[job.coordinates[k]?] = f64::from(self.origin[k]) + f64::from(axis[i]);
+                let j = job.coordinates[k]?;
+                x[j] = p.var_bounds().lower()[j] + f64::from(axis[i]);
             }
         }
         select(&mut x, &self.choices, &self.edges)?;

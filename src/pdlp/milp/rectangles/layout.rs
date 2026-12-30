@@ -178,7 +178,7 @@ impl Layout {
 pub(super) fn trial(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Incumbent> {
     let model = read::Model::parse(p, ids)?;
     let (bound, positions) = model.layout.solve(stop)?;
-    let x = model.expand(positions)?;
+    let x = model.expand(p, positions)?;
     let point = candidate(p, x, ids, 0.)?;
     (point.objective * 2. == bound as f64).then_some(point)
 }

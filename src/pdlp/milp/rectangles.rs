@@ -51,7 +51,7 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let plans = calendar::generate(&model.floor, &stop)?;
     let placement = orient::place(&model.floor, &plans, &stop)?;
     let plan = &plans[placement.plan];
-    let x = model.expand(plan, placement.positions)?;
+    let x = model.expand(p, plan, placement.positions)?;
     let point = candidate(p, x, ids, 0.)?;
     (point.objective == (model.base + plan.delay) as f64).then_some(point)
 }

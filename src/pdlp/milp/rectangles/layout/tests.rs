@@ -98,14 +98,22 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
     };
 
     let mut q = [[None; K]; 2];
-    let origin = [-3, 6];
+    let origin = |k: usize, i: usize| {
+        if i == 0 {
+            0
+        } else if seed < 32 {
+            [-3, 6][k]
+        } else {
+            ((17 * i + seed + 5 * k) % 13) as i32 - 6
+        }
+    };
 
     for (k, a) in g.axes.iter().enumerate() {
         for i in 1..g.n {
             q[k][i] = Some(add_col(
                 0.,
-                f64::from(origin[k]),
-                f64::from(origin[k] + a.width[0] - a.width[i]),
+                f64::from(origin(k, i)),
+                f64::from(origin(k, i) + a.width[0] - a.width[i]),
             ));
         }
     }
@@ -128,7 +136,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
                     let z = add_col(0., 0., 1.);
                     group.push((z, 1.));
                     row(
-                        f64::from(axis.width[u]) - 50.,
+                        f64::from(axis.width[u] + origin(k, v) - origin(k, u)) - 50.,
                         &[(q[k][u].unwrap(), -1.), (q[k][v].unwrap(), 1.), (z, -50.)],
                     );
                 }
@@ -147,7 +155,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
                 }
                 let d = add_col(a.weight[i][j] as f64, 0., f64::INFINITY);
                 let rhs = f64::from(a.width[i] - a.width[j]) / 2.
-                    - if j == 0 { f64::from(origin[k]) } else { 0. };
+                    + f64::from(origin(k, j) - origin(k, i));
 
                 for s in [-1., 1.] {
                     let mut terms = vec![(d, 1.), (q[k][i].unwrap(), -s)];
@@ -176,7 +184,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
 
 #[test]
 fn both_distance_signs_and_a_valid_lift_are_required() {
-    for seed in 0..32 {
+    for seed in 0..96 {
         let layout = example(seed);
         let Some(expected) = exhaustive(&layout) else {
             continue;
@@ -188,7 +196,8 @@ fn both_distance_signs_and_a_valid_lift_are_required() {
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected as f64 / 2.);
         let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
-        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.status, MilpStatus::Optimal, "seed {seed}");
+        assert_eq!(result.nodes, 0);
         assert_eq!(result.best_bound, Some(point.objective));
         let (p, ids) = encode(&layout, seed, true);
         assert!(read::Model::parse(&p, &ids).is_none());

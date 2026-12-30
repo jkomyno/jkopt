@@ -95,7 +95,12 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
 
         for r in 0..2 {
             let j = k + 2 + r;
-            lower[j] = r as f64 - 1.;
+            lower[j] = r as f64 - 1.
+                + if seed < 128 {
+                    0.
+                } else {
+                    ((7 * i + seed + 3 * r) % 11) as f64 - 5.
+                };
             upper[j] = lower[j] + f64::from(f.size[r] - a.size[r]);
 
             if seed.is_multiple_of(3) {
@@ -121,7 +126,12 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
                     (k + 2, b + 2, f64::from(w) + delta),
                     (k + 3, b + 3, f64::from(h)),
                 ] {
-                    add(d - 200., &[(from, -1.), (to, 1.), (z, -200.)]);
+                    let shift = if from == k + 1 {
+                        0.
+                    } else {
+                        lower[to] - lower[from]
+                    };
+                    add(d + shift - 200., &[(from, -1.), (to, 1.), (z, -200.)]);
                     group.push((z, 1.));
                     z += 1;
                 }
@@ -146,7 +156,7 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
 
 #[test]
 fn shared_schedule_search_agrees_with_absolute_placement() {
-    for k in 0..128 {
+    for k in 0..192 {
         let f = example(k);
         let expected = exhaustive(&f);
         let (p, ids, base) = encode(&f, k, false);

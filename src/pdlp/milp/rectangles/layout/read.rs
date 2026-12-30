@@ -25,7 +25,6 @@ struct Distance {
 
 pub(super) struct Model {
     pub(super) layout: Layout,
-    origin: [i32; 2],
     coordinates: [[usize; K]; 2],
     edges: Vec<Option<Separation>>,
     groups: Vec<[u32; 4]>,
@@ -145,7 +144,7 @@ impl Model {
             seen[i] |= pair & !(1 << i);
 
             for &z in group {
-                space.record(edges[z as usize]?, pair)?;
+                space.record(p, edges[z as usize]?, pair)?;
             }
         }
 
@@ -154,7 +153,7 @@ impl Model {
         }
 
         let mut columns = [[None; K]; 2];
-        let (size, origin) = space.assign(p, |i, k, j| agree(&mut columns[k][i + 1], j))?;
+        let size = space.assign(p, |i, k, j| agree(&mut columns[k][i + 1], j))?;
 
         for e in edges.iter().flatten() {
             if space.owners(e.from) == space.owners(e.to) {
@@ -182,7 +181,6 @@ impl Model {
 
         let mut model = Self {
             layout,
-            origin,
             coordinates,
             edges,
             groups,
@@ -241,10 +239,17 @@ impl Model {
             };
 
             let offset = |i: usize| {
-                self.layout.axes[k].width[i] + if i == 0 { 2 * self.origin[k] } else { 0 }
+                // Each center is x - lower + width / 2. The
+                // enclosing rectangle is anchored at the origin.
+                let lower = if i == 0 {
+                    0.
+                } else {
+                    p.var_bounds().lower()[self.coordinates[k][i]]
+                };
+                f64::from(self.layout.axes[k].width[i]) - 2. * lower
             };
 
-            if 2. * rhs != f64::from(offset(to) - offset(from)) {
+            if 2. * rhs != offset(to) - offset(from) {
                 return None;
             }
             let (a, b) = (from.min(to), from.max(to));
@@ -279,12 +284,13 @@ impl Model {
         Some(())
     }
 
-    pub(super) fn expand(&self, positions: [[i32; K]; 2]) -> Option<Vec<f64>> {
+    pub(super) fn expand(&self, p: &Problem, positions: [[i32; K]; 2]) -> Option<Vec<f64>> {
         let mut x = vec![0.; self.edges.len()];
 
         for (k, axis) in positions.iter().enumerate() {
             for (i, &pos) in axis.iter().enumerate().take(self.layout.n).skip(1) {
-                x[self.coordinates[k][i]] = f64::from(self.origin[k] + pos);
+                let j = self.coordinates[k][i];
+                x[j] = p.var_bounds().lower()[j] + f64::from(pos);
             }
         }
 
