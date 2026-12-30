@@ -3,7 +3,10 @@
 //! highest-valued prefix reaching that target. Ignore competition for this
 //! bound, then require a disjoint allocation attaining it.
 
-use super::{Incumbent, Problem, candidate, units::quotient};
+use super::{
+    Incumbent, Problem, candidate,
+    units::{parts, quotient},
+};
 use crate::Sense;
 
 #[derive(Clone, Copy)]
@@ -40,6 +43,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     let mut item = vec![None; n];
     let mut defaults = Vec::new();
     let mut recipients = Vec::new();
+    let mut exponent = 0;
     let bounds = p.row_bounds();
 
     for i in 0..p.num_rows() {
@@ -65,6 +69,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
             {
                 return None;
             }
+            // Quotients must be exact. The powers of two in any
+            // exact utility a/scale subtract, so one common unit
+            // preserves comparisons across recipients.
+            if !scale.is_normal() || !values.iter().all(|v| v.is_normal()) {
+                return None;
+            }
+            let smallest = values.iter().map(|&a| parts(a).1).min()?;
+            exponent = exponent.min(smallest - parts(scale).1);
             recipients.push((i, scale));
         }
     }
@@ -73,6 +85,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
         return None;
     }
 
+    let unit = 2_f64.powi(exponent);
+    if !unit.is_normal() {
+        return None;
+    }
     let mut preferences = Vec::new();
 
     for (row, scale) in recipients {
@@ -86,7 +102,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
                 continue;
             }
             // With at most 2^16 entries, all sums are exact in f64.
-            let value = quotient(a, scale)?;
+            let value = quotient(a, scale)? / unit;
             if !(1.0..=1e9).contains(&value) || value.fract() != 0. {
                 return None;
             }
@@ -105,7 +121,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], expired: impl Fn() -> bool) -> O
     let (value, columns) = allocate(&preferences, defaults, expired)?;
 
     let mut x = vec![0.; n];
-    x[level] = value as f64;
+    x[level] = value as f64 * unit;
 
     for j in columns {
         x[j] = 1.;
@@ -377,6 +393,16 @@ mod tests {
         }
         let empty = model([[0.; 4], [1.; 4]]);
         assert_eq!(solve(&empty, &ids, || false).unwrap().objective, 0.);
+    }
+
+    #[test]
+    fn all_recipients_use_a_common_exact_utility_unit() {
+        let ids = (1..9).collect::<Vec<_>>();
+        let p = model([[2., 1., 0.875, 0.25], [1.5, 0.75, 0.25, 1.25]]);
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.objective, 2.);
+        let perturbed = model([[2., 1., 0.875, 0.25_f64.next_up()], [1.5, 0.75, 0.25, 1.25]]);
+        assert!(solve(&perturbed, &ids, || false).is_none());
     }
 
     #[test]
