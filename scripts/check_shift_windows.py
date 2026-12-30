@@ -4,6 +4,7 @@
 # ///
 """Price overlapping shifts by enumerating the loads left in each time slot."""
 
+from functools import lru_cache
 from random import Random
 
 from check_start_choices import Case, Job, mps
@@ -95,10 +96,17 @@ def optimum(case):
     """Match every job with every start. Retain the cheapest partial
     schedule for each vector of loads that future jobs can still see.
     """
+    jobs = tuple(sorted(case.jobs, key=lambda job: min(job.starts)))
+    return _cost(jobs, case.limit, case.peak)
+
+
+# Recounts replay the same schedules under several exact rewrites.
+# Keep only recent inputs and their optimum, never the load profiles.
+@lru_cache(maxsize=128)
+def _cost(jobs, capacity, peak):
     # Use the actual resource amounts, even when loads share an
     # apparent common unit. Keep the byte representation for small jobs.
-    pack = bytes if case.limit <= 255 else tuple
-    jobs = sorted(case.jobs, key=lambda job: min(job.starts))
+    pack = bytes if capacity <= 255 else tuple
     states = {pack(): 0}
     for i, job in enumerate(jobs):
         first = min(job.starts)
@@ -111,10 +119,10 @@ def optimum(case):
                 a = t - first
                 b = a + job.duration
                 span = loads[a:b]
-                if max(span) + job.load > case.limit:
+                if max(span) + job.load > capacity:
                     continue
                 delay = max(0, t - job.due)
-                cost = max(value, delay) if case.peak else value + delay
+                cost = max(value, delay) if peak else value + delay
                 filled = pack(v + job.load for v in span)
                 # Zero padding depends only on the windows already seen.
                 tail = (loads[:a] + filled + loads[b:])[shift:]

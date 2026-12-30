@@ -57,6 +57,19 @@ class OverlappingShifts(KnownOptimum):
             # Cross-check the profile optimum with the tighter 1e-10 run.
             self.assertAlmostEqual(highs_objective(mps(case)), optimum(case))
 
+    def test_cached_optima_distinguish_price_and_capacity(self):
+        jobs = (choices.Job(1, 200, 0, (1, 2)),) * 2
+        for _ in range(2):
+            for suite, capacity, expected in (
+                ("balances", 399, 3),
+                ("direct", 399, 3),
+                ("peak", 399, 2),
+                ("direct-peak", 400, 1),
+                ("balances", 400, 2),
+            ):
+                case = choices.Case(jobs, capacity, suite)
+                self.assertEqual(optimum(case), expected)
+
     def test_equal_footprints_can_have_different_priorities(self):
         for seed in range(731373, 731379):
             for suite in ("paired", "paired-peak"):
