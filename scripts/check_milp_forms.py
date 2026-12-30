@@ -38,6 +38,7 @@ GENERATED = (
     "transport",
     "lanes",
     "scaled-transport",
+    "large-transport",
 )
 FIELDS = (
     "round",
@@ -81,7 +82,7 @@ def fields_for(style):
 
 
 def generated(seed, count, panel="generated"):
-    """Use small instances with independently enumerated optima."""
+    """Use generated instances with independently enumerated optima."""
     import check_balances
     import check_batches
     import check_depots
@@ -108,6 +109,12 @@ def generated(seed, count, panel="generated"):
             "scaled-transport": check_transport.SUITES + check_transport.EXTENDED,
         }[panel]
         families = [(check_transport, suite) for suite in suites]
+    elif panel == "large-transport":
+        import check_transport_scale
+
+        families = [
+            (check_transport_scale, suite) for suite in check_transport_scale.SHAPES
+        ]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
     elif panel == "limits":
