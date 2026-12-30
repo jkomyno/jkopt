@@ -371,7 +371,7 @@ fn scaled_capacity_preserves_every_simultaneous_set() {
 
 #[test]
 fn irregular_capacity_handles_ties_and_single_unit_differences() {
-    // At 2000, the middle pair fits exactly while a 1001 cannot run
+    // At 2000, the first pair fits exactly while a 1001 cannot run
     // with either 1000. All sixty-four entries participate in the lookup.
     let mut jobs = [(0, 1, 1, 1001, 0); N];
     jobs[0].3 = 1000;
@@ -395,6 +395,21 @@ fn irregular_capacity_handles_ties_and_single_unit_differences() {
     assert_eq!(model.minimum(&|| false).unwrap().1, 1);
     let full = make(131072, &[(0, 1, 1, 131072, -65536), (0, 1, 1, 1, -65536)]);
     let prices = bound::Prices::new(&full, &|| false, Vec::new()).unwrap();
-    assert!(i64::from(prices.sum[full.horizon]) * 131072 <= 64 * 1024 * i64::from(SCALE));
+    assert!(bound::charge(prices.sum[full.horizon], 131072, true) <= 64 * 1024 * SCALE);
     assert_eq!(full.minimum(&|| false).unwrap().1, 131073);
+}
+
+#[test]
+fn subunit_load_prices_round_toward_a_lower_bound() {
+    // At one extra bit of cost above an exact multiple the negative
+    // credit must round away from zero. The same charge in two parts
+    // may only get smaller, including across an idle event.
+    assert_eq!(bound::charge(-2049, 1, true), -2);
+    assert_eq!(bound::charge(2049, 1, true), 1);
+    for amount in [1, 1000, 2047, 3009, 65535, 131072] {
+        for price in [1, 3, 127, 2048, 2059, 65536] {
+            let at = |p| bound::charge(p, amount, true);
+            assert!(at(-price) + at(price / 2) + at(price - price / 2) <= 0);
+        }
+    }
 }

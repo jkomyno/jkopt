@@ -340,7 +340,8 @@ impl Search<'_> {
                 }
 
                 if PRICED {
-                    estimate += (self.prices.sum[event] - self.prices.sum[t]) * room as i32;
+                    let change = self.prices.sum[event] - self.prices.sum[t];
+                    estimate += bound::charge(change, room, WIDE);
                 }
                 let delayed = waiting ^ selected;
                 let free =

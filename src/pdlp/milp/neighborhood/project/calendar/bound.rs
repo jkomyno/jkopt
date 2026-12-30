@@ -3,6 +3,19 @@
 
 use super::{CAPACITY, Calendar, HORIZON, SCALE};
 
+// A projected capacity can be as large as 131072, or 2^11 times
+// the direct table size. Keep those bits until after multiplication.
+const EXTRA: u32 = 11;
+
+pub(super) fn charge(price: i32, load: usize, wide: bool) -> i32 {
+    if wide {
+        // A signed shift rounds down even for the capacity credit.
+        ((i64::from(price) * load as i64) >> EXTRA) as i32
+    } else {
+        price * load as i32
+    }
+}
+
 pub(super) struct Prices {
     pub lower: i32,
     pub sum: [i32; HORIZON + 1],
@@ -18,12 +31,14 @@ impl Prices {
     ) -> Option<Self> {
         let sum = propose(model, stop)?;
         // For each job charge its minimum adjusted cost. Subtract the
-        // cost of the available capacity. Actual cost equals this bound
-        // plus the chosen reduced costs and the prices of idle capacity.
+        // cost of available capacity. Adding the chosen reduced costs
+        // and idle charges recovers the actual cost up to rounding.
+        // Every signed term is rounded down, preserving a lower bound.
         // At most 64 jobs with cost <= 65536 + 256 each. Total
         // capacity times total price never exceeds 64 * 1024 * SCALE,
         // so all 64 reduced costs and all idle charges fit in i32.
-        let mut lower = -(model.capacity as i32) * sum[model.horizon];
+        let wide = model.capacity > CAPACITY;
+        let mut lower = charge(-sum[model.horizon], model.capacity, wide);
         let count = model.jobs.iter().map(|j| j.latest + 1 - j.release).sum();
         cost.resize(count, (0, 0));
 
@@ -32,7 +47,7 @@ impl Prices {
             let mut least = i32::MAX;
 
             for (t, item) in (job.release..job.latest + 1).zip(entries.iter_mut()).rev() {
-                let charge = (sum[t + job.duration] - sum[t]) * job.load as i32;
+                let charge = charge(sum[t + job.duration] - sum[t], job.load, wide);
                 let v = job.cost(t) * SCALE + charge;
                 least = least.min(v);
                 *item = (v, least);
@@ -96,8 +111,14 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     // Round down in the same fixed-point units used by the bound.
     // Wide resources need smaller prices to bound the integer product.
     let units = if feasibility { 512 } else { 1024 };
-    let scaled = units * CAPACITY * SCALE as usize / model.capacity.max(CAPACITY);
-    let cap = scaled as f64 / f64::from(SCALE);
+    let precision = if model.capacity > CAPACITY {
+        SCALE << EXTRA
+    } else {
+        SCALE
+    };
+    let scaled =
+        units * CAPACITY as i64 * i64::from(precision) / model.capacity.max(CAPACITY) as i64;
+    let cap = scaled as f64 / f64::from(precision);
     // Discrete loads often leave small gaps in an otherwise full
     // calendar. Nudge the price proposal toward scarcer capacity by
     // a quarter of one load unit. Prices::new still pays for every
@@ -196,7 +217,8 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
                 record = value;
 
                 for t in 1..=n {
-                    best[t] = ((previous[t] * f64::from(SCALE)).round() as i32).max(best[t - 1]);
+                    best[t] =
+                        ((previous[t] * f64::from(precision)).round() as i32).max(best[t - 1]);
                 }
             }
         }
