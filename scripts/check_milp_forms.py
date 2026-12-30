@@ -43,6 +43,7 @@ GENERATED = (
     "costed-covers",
     "adjacent-covers",
     "tree-choices",
+    "peak-loads",
     "transport",
     "lanes",
     "scaled-transport",
@@ -207,6 +208,10 @@ def generated(seed, count, panel="generated"):
         families = [
             (check_transport_scale, suite) for suite in check_transport_scale.SHAPES
         ]
+    elif panel == "peak-loads":
+        import check_peak_loads
+
+        families = [(check_peak_loads, suite) for suite in check_peak_loads.SUITES]
     elif panel == "tree-choices":
         import check_tree_choices
 

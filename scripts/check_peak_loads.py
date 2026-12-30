@@ -12,6 +12,9 @@ from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
 
+SUITES = ("flat", "fixed", "wide")
+
+
 class Job(NamedTuple):
     load: int
     intervals: tuple[range, ...]
@@ -67,5 +70,5 @@ def mps(case, order=None):
 panel = seeded_panel(generate, optimum)
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("flat", "fixed", "wide"), 941650)
+    opts = panel_options(__doc__, SUITES, 941650)
     run_panel(opts, panel, mps, lambda case: {"jobs": len(case.jobs)})

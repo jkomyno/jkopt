@@ -459,6 +459,7 @@ class FormsTest(unittest.TestCase):
             ("transport", 4),
             ("lanes", 4),
             ("scaled-transport", 8),
+            ("peak-loads", 3),
         ):
             _, cases, _ = selection(
                 argparse.ArgumentParser(),
