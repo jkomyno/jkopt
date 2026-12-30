@@ -1402,12 +1402,22 @@ fn search(
     }
 
     if indicators.is_none()
-        && let Some(point) =
+        && let Some(outcome) =
             cardinality::select(problem, integer_columns, settings.iteration_limit, &|| {
                 fraction_expired(5)
             })
     {
-        return Ok(result.presolved(point, start.elapsed()));
+        match outcome {
+            cardinality::Outcome::Optimal(point) => {
+                return Ok(result.presolved(point, start.elapsed()));
+            }
+            cardinality::Outcome::Infeasible if result.incumbent.is_none() && hint.is_none() => {
+                result.status = Infeasible;
+                result.solve_time = start.elapsed();
+                return Ok(result);
+            }
+            cardinality::Outcome::Infeasible => {}
+        }
     }
 
     let ordered = if original_search && indicators.is_none() {

@@ -163,12 +163,17 @@ impl Selection {
     }
 }
 
+pub(in crate::pdlp::milp) enum Outcome {
+    Optimal(Incumbent),
+    Infeasible,
+}
+
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
     limit: u64,
     stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<Outcome> {
     let n = p.num_vars();
     let m = p.num_rows().checked_sub(1)?;
 
@@ -253,8 +258,10 @@ pub(in crate::pdlp::milp) fn solve(
             weights[position[j] * m + r] = w;
         }
 
-        // Every attainable sum has magnitude at most 2^26. Capping the
-        // endpoints beyond it leaves ample space for both translations.
+        // Every attainable integer sum is exactly representable and
+        // has magnitude at most 2^26. Monotone division cannot round
+        // an endpoint past such a sum. Clamping beyond that range
+        // leaves room for both translations.
         let limit = (1 << 27) as f64;
         suffix[r] = Interval {
             lo: (lo / scale).ceil().clamp(-limit, limit) as i32 - shift,
@@ -277,8 +284,15 @@ pub(in crate::pdlp::milp) fn solve(
     search.prepare(k, stop)?;
     search.visit(0, k, negative, 0, stop)?;
 
-    if search.best == i64::MAX || stop() {
+    if stop() {
         return None;
+    }
+    // Budget exhaustion or cancellation exits through ? above. Until
+    // we find a point, no prefix can be excluded by price. The row
+    // intervals contain every completion, so an exhausted search with
+    // no leaf proves the feasible set is empty.
+    if search.best == i64::MAX {
+        return Some(Outcome::Infeasible);
     }
     let (l, h) = rounding::product(sign * unit, (base + search.best) as f64);
 
@@ -295,7 +309,9 @@ pub(in crate::pdlp::milp) fn solve(
         .map(|j| f64::from(search.point & (1u64 << j) != 0))
         .collect();
 
-    candidate(p, x, ids, 0.).filter(|point| point.objective == l)
+    candidate(p, x, ids, 0.)
+        .filter(|point| point.objective == l)
+        .map(Outcome::Optimal)
 }
 
 #[cfg(test)]
@@ -364,9 +380,31 @@ mod tests {
                 })
                 .min_by(f64::total_cmp);
 
-            let found = solve(&p, &ids, u64::MAX, &|| false);
-            assert_eq!(found.map(|v| sign * v.objective), expected, "mask {mask}");
+            let found = match solve(&p, &ids, u64::MAX, &|| false).unwrap() {
+                Outcome::Optimal(v) => Some(sign * v.objective),
+                Outcome::Infeasible => None,
+            };
+            assert_eq!(found, expected, "mask {mask}");
         }
+    }
+
+    #[test]
+    fn only_a_finished_search_can_exclude_all_choices() {
+        let p = Problem::minimize(
+            vec![1., 2., 3., 4.],
+            Csr::from_triplets(3, 4, (0..4).flat_map(|j| [(0, j, 1.), (1 + j / 2, j, 1.)]))
+                .unwrap(),
+            Bounds::new(vec![3., 0., 0.], vec![3.25, 1., 1.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+        let ids = [0, 1, 2, 3];
+        assert!(solve(&p, &ids, 3, &|| false).is_none());
+        assert!(solve(&p, &ids, 4, &|| true).is_none());
+        assert!(matches!(
+            solve(&p, &ids, 4, &|| false),
+            Some(Outcome::Infeasible)
+        ));
     }
 
     #[test]
@@ -386,10 +424,10 @@ mod tests {
             Bounds::new(vec![0.; 64], vec![1.; 64]).unwrap(),
         )
         .unwrap();
-        assert_eq!(
-            solve(&p, &ids, u64::MAX, &|| false).unwrap().objective,
-            125.
-        );
+        let Some(Outcome::Optimal(point)) = solve(&p, &ids, u64::MAX, &|| false) else {
+            panic!("expected an optimal choice");
+        };
+        assert_eq!(point.objective, 125.);
         assert!(solve(&p, &ids, u64::MAX, &|| true).is_none());
 
         for budget in 0..=2 {
