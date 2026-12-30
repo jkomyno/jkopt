@@ -1,0 +1,5 @@
+name	build	iterations	allocations	total_bytes	peak_live_bytes
+qnet1	before	187762	253387	245056383	2771259
+qnet1	after	11110	39492	50440046	2573399
+timtab1	before	278463	1715498	829928545	5931723
+timtab1	after	169133	196	9421786	4207432

@@ -1,11 +1,14 @@
 """Controls for the separately scored MILP trials."""
 
+import io
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from check_milp_forms import FIELDS, trials
-from report_milp_forms import summary, validate
+from report_milp_forms import main, summary, validate
 
 
 class RecountTest(unittest.TestCase):
@@ -100,6 +103,41 @@ class RecountTest(unittest.TestCase):
         self.rows[0]["audited"] = "1"
         with self.assertRaises(ValueError):
             validate(self.rows, self.grid)
+
+
+class SavedComparisons(unittest.TestCase):
+    def test_completeness_and_pass_counts(self):
+        tables = Path(__file__).resolve().parents[1] / "benchmarks/results/milp/sample"
+        for name, options, counts in (
+            ("ordered", "--rounds 3", (207, 216, 93, 93)),
+            (
+                "compact",
+                "--panel compact --rounds 3 --orders original",
+                (153, 165, 99, 108),
+            ),
+            (
+                "generated",
+                "--panel generated --form mixed-complement --orders 851383 392561 --seed 237589 --count 32 --nodes 1",
+                (512, 512, 52, 52),
+            ),
+            (
+                "combined",
+                "--form mixed-complement --orders 893213 672317 583039 572839 103139",
+                (115, 120),
+            ),
+        ):
+            with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
+                mode = "--single" if name == "combined" else "--fail-on-loss"
+                self.assertEqual(
+                    main([str(tables / f"{name}.tsv"), mode, *options.split()]), 0
+                )
+                scores = tuple(
+                    int(fields[1])
+                    for line in output.getvalue().splitlines()
+                    if len(fields := line.split()) == 2
+                    and fields[0] in ("accepted", "audited")
+                )
+                self.assertEqual(scores, counts)
 
 
 if __name__ == "__main__":
