@@ -109,9 +109,21 @@ pub(super) fn join(
 ) -> Option<Option<(i64, [u16; N])>> {
     let n = neighbors.len();
     let mut domains = [Domain::default(); N];
+    let mut links = [0u64; N];
     for i in 0..n {
         if start[i] >= start[i + 1] {
             return Some(None);
+        }
+        // An edge with zero shipment in every allocation at both
+        // endpoints is already consistent in every descendant.
+        let local = &profiles[start[i]..start[i + 1]];
+        let unseen = neighbors[i] & !links[i];
+        budget.take(local.len() * unseen.count_ones() as usize)?;
+        for j in members(unseen) {
+            if local.iter().any(|p| p.quantity[j] != 0) {
+                links[i] |= 1 << j;
+                links[j] |= 1 << i;
+            }
         }
         domains[i] = Domain {
             start: start[i],
@@ -121,7 +133,7 @@ pub(super) fn join(
     let mut active = Vec::with_capacity(2 * profiles.len());
     active.extend(0..profiles.len() as u16);
     let mut search = Search {
-        neighbors,
+        neighbors: &links[..n],
         profiles,
         active,
         current: [0; N],
