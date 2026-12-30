@@ -51,6 +51,9 @@ and optional reserves against independent enumeration, then measures
 how much search and memory the solver saves on rewritten inputs.
 The [shift study](milp-shifts.md) checks changing workloads, due dates
 and resource scales against an independent enumeration of future loads.
+The [grouping study](milp-groups.md) compares schedules, partitions,
+allocations and binary products on 518 generated models. It also checks
+the quality of unfinished searches at fixed LP limits.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

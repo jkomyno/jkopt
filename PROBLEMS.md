@@ -224,11 +224,20 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   all 198 trials ran faster and used fewer instructions. Across
   2,808 generated scheduling trials, passes rose from 1,560 to 2,808
   at a cap of one LP.
+- [x] **Recover grouping and job costs under changed formulations.**
+  Across [seven public models](benchmarks/milp-groups.md#public-models)
+  audited passes rose from 101 to 329 of 329. The solver matched
+  all 2,812 independent checks on 518 generated inputs without an LP.
+- [ ] **Improve partial searches at fixed LP limits.** On
+  [two rewrites](benchmarks/milp-groups.md#partial-searches) of `22433`,
+  the solver found the optimum but returned weaker bounds after 64 LPs.
+  On `tr12-30` the untimed allocation probe found a more expensive
+  incumbent after the same number of LPs.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-shifts.md#sample-and-wider-controls)
+  [latest three rounds](benchmarks/milp-groups.md#sample-and-wider-controls)
   reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
   Signed copies alone reached 58 audited. Combined changes reduced
-  this to 44 without copies and 43 with copies. Recover those passes
+  this to 51 without copies and 50 with copies. Recover those passes
   and investigate numerical errors on `glass4` and `sp98ir`. Reduce
   the 169,133 pivots on `timtab1` and close the remaining six timeouts
   on fresh networks and fare changes.
