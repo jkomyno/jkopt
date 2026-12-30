@@ -10,13 +10,16 @@ use super::{Elimination, Pricing, Problem, components, single_choices, update};
 // the sum stays below 2^47, so every operation is exact in binary64.
 pub(super) const MAX: f64 = 65_536.;
 
+fn small(v: f64) -> bool {
+    v.abs() <= MAX && v.fract() == 0.
+}
+
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let sign = p.sense().sign();
-    let small = |v: f64| v.abs() <= MAX && v.fract() == 0.;
 
     if ids.len() < 4
         || ids.len() >= p.num_vars()
@@ -51,6 +54,11 @@ pub(in crate::pdlp::milp) fn solve(
         }
     }
     let elimination = Elimination::new(p, ids, true, &stop)?;
+    if let Some(schedule) = super::calendar::balances::read(p, &groups, &elimination, &stop) {
+        let mut x = vec![0.; p.num_vars()];
+        let best = schedule.solve(&mut x, &elimination.rows, &stop)?;
+        return checked(p, ids, x, best, &stop);
+    }
     let (mut rows, columns) = elimination.expand(p, &stop)?;
     let prices = Pricing::read(p, &groups, &columns, &rows, &stop)?;
     let parts = components(&groups, &columns, rows.len());
@@ -152,6 +160,17 @@ pub(in crate::pdlp::milp) fn solve(
         x[row.variable] = row.offset + row.value;
     }
 
+    checked(p, ids, x, optimum, &stop)
+}
+
+fn checked(
+    p: &Problem,
+    ids: &[usize],
+    x: Vec<f64>,
+    optimum: f64,
+    stop: &impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let sign = p.sense().sign();
     if stop() || x.iter().any(|&v| !small(v)) {
         return None;
     }
