@@ -224,3 +224,26 @@ fn a_delayed_job_that_fits_can_start_one_slot_after_an_event() {
     let too_short = make(2, &[(0, 0, 1, 1, 0), (0, 1, 3, 1, 0), (1, 1, 1, 2, 1)]);
     assert!(too_short.minimum(&|| false).is_none());
 }
+
+#[test]
+fn exchanging_equal_jobs_respects_release_deadline_and_delay_cost() {
+    // At time 0 only the first job is available. The next two have
+    // conflicting priorities. The tighter deadline has a later due date.
+    let model = make(1, &[(0, 7, 2, 1, 0), (1, 4, 2, 1, 3), (1, 5, 2, 1, 0)]);
+    let order = exchange::Order::new(&model);
+    assert!(!order.inverted(1, 1));
+    assert!(!order.inverted(7, 4));
+    assert!(order.inverted(7, 1));
+
+    let mut room = vec![model.capacity; model.horizon];
+    let best = enumerate(&model.jobs, &mut room, false).unwrap();
+    assert_eq!(model.minimum(&|| false).unwrap().1, best);
+
+    // Late jobs have identical marginal delay even when their due
+    // dates differ. Both may also start in the same batch.
+    let model = make(2, &[(1, 2, 2, 1, 1), (1, 5, 2, 1, -3)]);
+    let order = exchange::Order::new(&model);
+    assert!(order.inverted(3, 2));
+    assert!(!order.inverted(3, 3));
+    assert_eq!(model.minimum(&|| false).unwrap().1, 4);
+}

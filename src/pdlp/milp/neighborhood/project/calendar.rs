@@ -3,6 +3,7 @@
 //! chosen starts and all omitted restrictions in the original problem.
 
 mod bound;
+mod exchange;
 mod read;
 
 use super::{Csr, Pricing, Row};
@@ -84,6 +85,7 @@ impl Events {
 struct Search<'a> {
     model: &'a Calendar,
     events: Events,
+    order: exchange::Order,
     prices: bound::Prices,
     max_load: usize,
     ending: [usize; HORIZON + 1],
@@ -267,7 +269,11 @@ impl Search<'_> {
                 finish = finish.min(t + job.duration);
                 cost += job.cost(t);
             }
-            if used <= capacity && estimate <= limit && cost < self.ceiling {
+            if used <= capacity
+                && estimate <= limit
+                && cost < self.ceiling
+                && !self.order.inverted(waiting, selected)
+            {
                 let room = capacity - used;
                 // Until the next completion, free capacity cannot
                 // increase. Skip releases that cannot start a job.
@@ -367,6 +373,7 @@ impl Calendar {
         let mut search = Search {
             model: self,
             events: Events::new(self),
+            order: exchange::Order::new(self),
             max_load: self.jobs.iter().map(|j| j.load).max()?,
             prices,
             ending: [0; HORIZON + 1],
