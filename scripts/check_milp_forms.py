@@ -22,6 +22,7 @@ SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED)
+GENERATED = ("generated", "delivery", "fleet", "volume", "horizon")
 FIELDS = (
     "round",
     "form",
@@ -86,24 +87,21 @@ def generated(seed, count, panel="generated"):
             *((check_supply, suite) for suite in check_supply.SUITES),
             *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
         ]
-    elif panel == "volume":
-        import check_vehicle_volumes
+    elif panel in ("volume", "fleet", "horizon"):
+        if panel == "volume":
+            import check_vehicle_volumes as source
+        elif panel == "fleet":
+            import check_shared_vehicles as source
+        else:
+            import check_fleet_horizons as source
 
-        families = [
-            (check_vehicle_volumes, suite) for suite in check_vehicle_volumes.SUITES
-        ]
-    elif panel == "fleet":
-        import check_shared_vehicles
-
-        families = [
-            (check_shared_vehicles, suite) for suite in check_shared_vehicles.SUITES
-        ]
+        families = [(source, suite) for suite in source.SUITES]
 
     for k in range(seed, seed + count):
         for module, suite in families:
             model = module.generate(k, suite)
             name = suite
-            if panel in ("delivery", "fleet", "volume"):
+            if panel != "generated":
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
             reference = {
                 "manifest": "generated",
@@ -242,7 +240,7 @@ def selection(parser, argv=None):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
-        choices=("sample", "compact", "generated", "delivery", "fleet", "volume"),
+        choices=("sample", "compact", *GENERATED),
         default="sample",
     )
     parser.add_argument(
@@ -270,7 +268,7 @@ def selection(parser, argv=None):
                 int(order)
             except ValueError:
                 parser.error(f"{args.form} requires integer seeds")
-    if args.panel in ("generated", "delivery", "fleet", "volume"):
+    if args.panel in GENERATED:
         count = args.count if args.count is not None else 24
         if count < 1:
             parser.error("--count must be positive")
@@ -279,9 +277,7 @@ def selection(parser, argv=None):
         )
     else:
         if args.seed is not None or args.count is not None:
-            parser.error(
-                "--seed and --count require --panel generated, delivery or fleet"
-            )
+            parser.error("--seed and --count require a generated panel")
         cases = inputs(args.panel)
     return args, cases, orders
 

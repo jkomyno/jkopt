@@ -1,0 +1,117 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["highspy==1.16.1", "numpy==2.5.5"]
+# ///
+"""Enumerate whole joint inventories on longer shared vehicle calendars."""
+
+from fractions import Fraction
+from math import lcm, prod
+from random import Random
+
+import numpy as np
+from check_shared_vehicles import Date, Schedule, Truck, by_class, loads, mps
+from compare_known_milp import panel_options, run_panel, seeded_panel
+
+
+def exact(data):
+    """Minimum bill over both cargo classes, one load at a time.
+
+    An axis tracks unserved units of each product for each customer.
+    Shifting the whole table by a fixed load tries it from every
+    admissible state. Stock is cumulative, so a single test per day
+    rules out shipping from future supply. The generator bounds all
+    demands and prices well below the int64 sentinel.
+    """
+    n, sizes, days, _ = data
+    count = len(days[0].demand)
+    best = np.zeros([1] * count, dtype=np.int64)
+    left = [0, 0]
+    for demand, penalty, supply, trucks in days:
+        for i, q in enumerate(by_class(demand, n)):
+            left[i] += supply[i] - q
+        shape = tuple(q + d for q, d in zip(best.shape, demand))
+        if prod(shape) > 4_000_000:
+            raise ValueError(shape)
+        # Keep paid stops and exclusive vehicle choices explicit.
+        table = np.full(shape, 1 << 50, dtype=np.int64)
+        table[tuple(slice(q, None) for q in demand)] = best
+        for truck in trucks:
+            after = table.copy()
+            for load, pay in loads(truck, n, sizes, count):
+                if any(v >= m for v, m in zip(load, shape)):
+                    continue
+                dest = after[tuple(slice(m - v) for v, m in zip(load, shape))]
+                origin = table[tuple(slice(v, None) for v in load)]
+                np.minimum(dest, origin + pay, out=dest)
+            table = after
+        positions = np.ogrid[tuple(slice(m) for m in shape)]
+        for k, levels in enumerate(by_class(positions, n)):
+            np.copyto(table, 1 << 50, where=levels + left[k] < 0)
+        delay = sum(q * h for q, h in zip(positions, penalty))
+        best = table + delay
+    return int(best.min())
+
+
+SUITES = ("rolling", "changes", "partial", "bundles")
+
+
+def generate(seed, suite):
+    rng = Random(seed)
+    n = {"rolling": 3, "changes": 4, "partial": 2, "bundles": 2}[suite]
+    goods = 3 if suite == "bundles" else 2
+    periods = 4 if suite == "changes" else rng.randint(4, 6)
+    sizes = (2, 3) if suite == "partial" else rng.choice(((1, 2), (2, 1), (1, 1)))
+    remaining = [10] * (n * goods)
+    days = []
+    for _ in range(periods):
+        demand = tuple(
+            min(q, rng.randint(0, 3 if suite == "rolling" else 1)) for q in remaining
+        )
+        remaining = [q - a for q, a in zip(remaining, demand, strict=True)]
+        penalty = tuple(rng.randint(1, 34) for _ in remaining)
+        supply = (rng.randint(0, 5), rng.randint(0, 4))
+        caps = (
+            (rng.randint(1, 4), rng.randint(2, 5))
+            if suite == "partial"
+            else tuple(
+                lcm(*sizes) * rng.randint(1, 2)
+                for _ in range(3 if suite == "changes" else 2)
+            )
+        )
+        trucks = tuple(
+            Truck(q, tuple(rng.randint(2, 44) for _ in range(n))) for q in caps
+        )
+        days.append(Date(demand, penalty, supply, trucks))
+    return Schedule(n, sizes, days, suite == "bundles")
+
+
+def optimum(data):
+    n, sizes, days, copies = data
+    if all(t.capacity % s == 0 for d in days for t in d.trucks for s in sizes):
+        return exact(data)
+    # When one truck cannot hold a whole number of units, enumerate
+    # volume instead. A common currency makes every price integral.
+    common = lcm(*sizes)
+    days_scaled = []
+    for day in days:
+        weights = [sizes[(i // n) % 2] for i in range(len(day.demand))]
+        demand = tuple(q * w for q, w in zip(day.demand, weights, strict=True))
+        penalty = tuple(
+            b * (common // w) for b, w in zip(day.penalty, weights, strict=True)
+        )
+        supply = tuple(a * b for a, b in zip(day.supply, sizes, strict=True))
+        trucks = tuple(
+            Truck(t.capacity, tuple(c * common for c in t.fees)) for t in day.trucks
+        )
+        days_scaled.append(Date(demand, penalty, supply, trucks))
+    return Fraction(exact(Schedule(n, (1, 1), days_scaled, copies)), common)
+
+
+if __name__ == "__main__":
+    opts = panel_options("Longer vehicle calendars", SUITES, 630851)
+    run_panel(
+        opts,
+        seeded_panel(generate, optimum),
+        mps,
+        lambda model: {"days": len(model.days)},
+    )
