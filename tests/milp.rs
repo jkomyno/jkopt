@@ -1998,24 +1998,38 @@ fn interrupted_root_certifies_only_the_rows_already_priced() {
         (1., Problem::minimize as fn(_, _, _, _) -> _),
         (-1., Problem::maximize),
     ] {
-        let problem = build(
-            vec![sign; 3],
-            Csr::from_triplets(3, 3, (0..3).map(|j| (j, j, 0.5))).unwrap(),
-            Bounds::at_least(vec![0.25; 3]).unwrap(),
-            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
-        )
-        .unwrap();
+        let solve = |cap| {
+            let problem = build(
+                vec![sign; 3],
+                Csr::from_triplets(3, 3, (0..3).map(|j| (j, j, 0.5))).unwrap(),
+                Bounds::at_least(vec![0.25; 3]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![1., cap, cap]).unwrap(),
+            )
+            .unwrap();
 
-        let stopped = solve_milp(
-            &problem,
-            &[0],
-            Settings {
-                iteration_limit: 1,
-                ..Default::default()
-            },
-            1,
-        )
-        .unwrap();
+            solve_milp(
+                &problem,
+                &[0],
+                Settings {
+                    iteration_limit: 1,
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap()
+        };
+
+        // Unit capacities let cover pricing prove the optimum in presolve.
+        let solved = solve(1.);
+        assert_eq!(solved.status, MilpStatus::Optimal);
+        assert_eq!((solved.nodes, solved.iterations), (0, 0));
+        assert_eq!(solved.best_bound, Some(sign * 2.));
+        let point = solved.incumbent.unwrap();
+        assert_eq!(point.objective, sign * 2.);
+        assert_eq!(point.x, [1., 0.5, 0.5]);
+
+        // The larger continuous capacities keep this on the LP path.
+        let stopped = solve(2.);
         assert_eq!(stopped.status, MilpStatus::IterationLimit);
         assert_eq!(stopped.best_bound, Some(sign * 0.5));
     }
