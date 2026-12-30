@@ -17,6 +17,7 @@ enum Signal {
     Implication,
     Capacity,
     Activation,
+    Gate,
     Assignment,
     Objective,
 }
@@ -197,6 +198,18 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         {
             let price = c[cols[k] as usize] * p.sense().sign();
             let upper = hi.is_finite();
+            // The bound 0 <= z <= M*b identifies which endpoint
+            // switches a quantity off. The companion x-z <= M*(1-b)
+            // also has a zero residual at one endpoint but couples two
+            // quantities and gives the opposite capacity suggestion.
+            if count == 1
+                && vars.lower()[cols[k] as usize] == 0.
+                && (a[k] > 0.) == upper
+                && side == if upper { max } else { min }
+            {
+                let j = 1 - k;
+                votes[cols[j] as usize].record(Signal::Gate, (a[j] > 0.) == upper);
+            }
             let increases = if upper { a[k] < 0. } else { a[k] > 0. };
             if price != 0. && (price > 0.) == increases {
                 for (&j, &v) in cols.iter().zip(a) {
@@ -746,6 +759,54 @@ mod tests {
         let q = &change.problem;
         assert_eq!(q.constraints().row(0).1, &[2., 3., 1.]);
         assert_eq!(q.row_bounds().upper()[0], -8.);
+    }
+
+    #[test]
+    fn the_single_quantity_gate_orients_a_product_with_opposing_capacity_rows() {
+        for sign in [1., -1.] {
+            // z <= 5*(3-b), z <= x, x-z <= 5*(b-2). The extra
+            // budget 2*b + 5*y <= 9 looks like a switch for y at
+            // the opposite orientation of b. Prefer its direct gate.
+            let p = Problem::minimize(
+                vec![0.; 4],
+                Csr::from_triplets(
+                    4,
+                    4,
+                    [
+                        (0, 0, sign),
+                        (0, 2, 5. * sign),
+                        (1, 0, 1.),
+                        (1, 1, -1.),
+                        (2, 1, 1.),
+                        (2, 0, -1.),
+                        (2, 2, -5.),
+                        (3, 2, 2.),
+                        (3, 3, 5.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![
+                        if sign > 0. { f64::NEG_INFINITY } else { -15. },
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    ],
+                    vec![if sign > 0. { 15. } else { f64::INFINITY }, 0., -10., 9.],
+                )
+                .unwrap(),
+                Bounds::new(vec![0., 0., 2., 0.], vec![5., 5., 3., 1.]).unwrap(),
+            )
+            .unwrap();
+
+            let change = restore(&p, &[2, 3], &|| false).unwrap();
+            let mut off = [0., 2., 0., 1.];
+            let mut on = [2., 2., 1., 1.];
+            change.expand(&mut off);
+            change.expand(&mut on);
+            assert_eq!(off[..3], [0., 2., 3.]);
+            assert_eq!(on[..3], [2., 2., 2.]);
+        }
     }
 
     #[test]
