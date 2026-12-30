@@ -423,8 +423,29 @@ pub(in crate::pdlp::milp) fn solve(
         (schedule, orders.integer)
     };
 
+    let shared = schedule.fleet.iter().any(|d| d.choice != 0);
+    lift(schedule, integer, p, ids, &stop).or_else(|| {
+        // Whole units can overstate capacity when an item occupies
+        // several units of space. Retry with actual volumes only if
+        // the cheapest whole-load plan could not be lifted. Rebuild
+        // the column map here so it stays out of both search tables.
+        if !shared || stop() {
+            return None;
+        }
+        let orders = read::orders(p, ids, true, &stop)?;
+        vehicles::proof::space::solve(p, ids, &orders, tolerance, &stop)
+    })
+}
+
+fn lift(
+    schedule: Schedule,
+    integer: Vec<bool>,
+    p: &Problem,
+    ids: &[usize],
+    stop: &impl Fn() -> bool,
+) -> Option<Incumbent> {
     let mut x = vec![0.; p.num_vars()];
-    let price = schedule.fill(&mut x, &stop)?;
+    let price = schedule.fill(&mut x, stop)?;
 
     activate(p, &integer, &mut x);
     let sign = p.sense().sign();

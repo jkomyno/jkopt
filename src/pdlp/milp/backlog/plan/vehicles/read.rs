@@ -96,6 +96,10 @@ pub(super) fn carriers(
 
 impl Fleet {
     pub(super) fn read(p: &Problem, o: &Orders) -> Option<Self> {
+        Self::from_orders(p, o, true)
+    }
+
+    pub(super) fn from_orders(p: &Problem, o: &Orders, wide_only: bool) -> Option<Self> {
         let n = o.last.iter().filter(|&&b| b).count();
 
         if !(2..=32).contains(&n) || o.stages.len() > n * DATES {
@@ -105,7 +109,7 @@ impl Fleet {
 
         // Keep small calendars on their exact path. Introducing a
         // heuristic incumbent can suppress other root repairs there.
-        if calendar::dimensions(n, &balances, |_| {}).is_some() {
+        if wide_only && calendar::dimensions(n, &balances, |_| {}).is_some() {
             return None;
         }
         let days = balances.len() / n;

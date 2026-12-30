@@ -527,6 +527,16 @@ pub(super) fn vehicles(
 ) -> (Problem, Vec<usize>, f64) {
     // With equal volumes a stop row can resemble an individual dispatch.
     let second = if seed >= 32 { 1. } else { 2. };
+    weighted_vehicles(n, seed, fixed, blocked, second)
+}
+
+fn weighted_vehicles(
+    n: usize,
+    seed: usize,
+    fixed: bool,
+    blocked: bool,
+    second: f64,
+) -> (Problem, Vec<usize>, f64) {
     let first = 2 * (6 * n + 2);
     let count = first + 4 * (n + 3);
     let mut cost = vec![0.; count];
@@ -720,6 +730,30 @@ fn shared_stop_subsets_charge_once_and_reject_unpaid_capacity() {
             assert!(solve(&q, &ids, || false).is_none());
         }
     }
+}
+
+#[test]
+fn retry_small_calendars_when_whole_loads_do_not_fit() {
+    let mut fractional = false;
+    for seed in 0..32 {
+        let mut previous = None;
+        for fixed in [false, true] {
+            let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 3.);
+            let answer =
+                solve(&p, &ids, || false).unwrap_or_else(|| panic!("seed {seed} fixed {fixed}"));
+            assert!(answer.violation <= 1e-12);
+            let cost = p.sense().sign() * answer.objective;
+            assert!(cost < empty);
+            fractional |= cost.fract().abs() > 0.1;
+            if let Some(other) = previous {
+                assert_eq!(cost, other);
+            }
+            previous = Some(cost);
+            let (q, ids, _) = weighted_vehicles(2, seed, fixed, true, 3.);
+            assert!(solve(&q, &ids, || false).is_none());
+        }
+    }
+    assert!(fractional);
 }
 
 #[test]

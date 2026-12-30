@@ -239,7 +239,7 @@ pub(in crate::pdlp::milp::backlog::plan) fn solve(
     tolerance: f64,
     stop: &dyn Fn() -> bool,
 ) -> Option<Incumbent> {
-    let f = Fleet::read(p, o)?;
+    let f = Fleet::from_orders(p, o, false)?;
     let data = Trucks::read(&f)?;
     if data.days * 2 > VEHICLES || data.scale == 0 {
         return None;
