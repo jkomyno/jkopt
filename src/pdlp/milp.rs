@@ -1933,7 +1933,7 @@ fn search(
         return Ok(answer.postsolve(start, setup, |point| {
             candidate(
                 problem,
-                smaller.expand(problem, point.x),
+                smaller.expand_at(problem, point.x, Some(point.objective)),
                 integer_columns,
                 tolerance,
             )

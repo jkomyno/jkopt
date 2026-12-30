@@ -273,7 +273,7 @@ pub(super) fn trial(
         // Feasibility tolerances are absolute in the original row units.
         let checked = answer.postsolve(start, setup, |point| {
             let mut x = match reduced {
-                Some(r) => r.expand(target, point.x),
+                Some(r) => r.expand_at(target, point.x, Some(point.objective)),
                 None => point.x,
             };
             if let Some(c) = change {

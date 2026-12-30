@@ -12,7 +12,7 @@ pub(super) struct Singleton {
 }
 
 impl Singleton {
-    pub(super) fn restore(self, p: &Problem, x: &mut [f64]) {
+    pub(super) fn restore(self, p: &Problem, x: &mut [f64], cost: Option<f64>) {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
         let (cols, values) = p.constraints().row(self.row);
@@ -22,7 +22,28 @@ impl Singleton {
                 residual.accumulate(-a, x[j as usize]);
             }
         }
-        let value = residual.value() / self.coefficient;
+        let mut value = residual.value() / self.coefficient;
+        // A priced singleton is free and the only objective term.
+        // Rounding its definition before adding the offset can change
+        // the rounded cost. Use an adjacent value only if it preserves
+        // that cost exactly. The parent still checks the defining row.
+        let price = p.objective()[self.column];
+        if price != 0.
+            && value.is_finite()
+            && let Some(target) = cost
+        {
+            let actual = price.mul_add(value, p.offset());
+            if actual != target {
+                let other = if (actual < target) == (price > 0.) {
+                    value.next_up()
+                } else {
+                    value.next_down()
+                };
+                if price.mul_add(other, p.offset()) == target {
+                    value = other;
+                }
+            }
+        }
         x[self.column] = if value.is_finite() {
             value.max(p.var_bounds().lower()[self.column])
         } else {
@@ -401,6 +422,47 @@ mod tests {
                 assert_eq!(best.objective, -2.75);
                 assert_eq!(best.x, [2., -3. * sign, 1., 0., 0.]);
             }
+        }
+    }
+
+    #[test]
+    fn shifted_total_avoids_rounding_the_cost_twice() {
+        // With x=w=1 the exact objective is just above the midpoint
+        // between 3 and its successor. Rounding y first gives a tie.
+        let tail = 5. * 2f64.powi(-54);
+        for sign in [1., -1.] {
+            let p = Problem::minimize(
+                vec![0., 0., sign],
+                Csr::from_triplets(
+                    2,
+                    3,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, tail),
+                        (0, 2, -sign),
+                        (1, 0, 1.),
+                        (1, 1, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![0., 2.]).unwrap(),
+                Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(2.)
+            .unwrap();
+            let ids = &[0, 1];
+            let reduced = project(&p, ids, || false).unwrap();
+            let cost = reduced.problem.objective_value(&[1., 1.]);
+            assert_eq!(cost, 3f64.next_up());
+            let x = reduced.expand_at(&p, vec![1., 1.], Some(cost));
+            assert_eq!(p.objective_value(&x), cost);
+            let result = solve_milp(&p, ids, Settings::default(), 64).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal);
+            assert_eq!(result.best_bound, Some(cost));
+            let point = result.incumbent.unwrap();
+            assert_eq!(point.objective, cost);
+            assert!(point.violation <= f64::EPSILON);
         }
     }
 
