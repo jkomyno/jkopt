@@ -5,6 +5,9 @@
 
 use crate::Problem;
 
+mod conflict;
+use conflict::{Closing, choices};
+
 const N: usize = 128;
 const WIDTH: usize = 12;
 const STATES: usize = 8192;
@@ -25,6 +28,7 @@ struct Step {
     column: u8,
     keep: u16,
     bit: u16,
+    closing: u16,
 }
 
 // For each component start on the far side of a breadth first search.
@@ -145,6 +149,7 @@ fn sweep(adj: &[u128], steps: &mut [Step], reverse: bool) -> Option<(usize, usiz
             column: j as u8,
             keep,
             bit,
+            closing: 0,
         };
     }
     Some((cost, width))
@@ -172,39 +177,6 @@ struct Prefix {
     cost: i32,
     active: u16,
     count: u8,
-}
-
-// Compute each closing position only once, before sorting the rows.
-struct Closing {
-    at: u8,
-    id: u16,
-}
-
-// Every coefficient and activity here is a small integer. Evaluate each
-// row once its last column enters the prefix. Codes 1 and 2 allow the
-// last bit to be off and on, respectively.
-fn choices(p: &Problem, rows: &[Closing], j: usize, x: [u64; 2]) -> u8 {
-    let mut allow = 3;
-    let bounds = p.row_bounds();
-    for row in rows {
-        let i = usize::from(row.id);
-        let (cols, vs) = p.constraints().row(i);
-        let mut sum = 0.;
-        let mut last = 0.;
-        for (&k, &v) in cols.iter().zip(vs) {
-            if k as usize == j {
-                last = v;
-            } else if x[k as usize / 64] & (1u64 << (k % 64)) != 0 {
-                sum += v;
-            }
-        }
-        let allowed = bounds.lower()[i]..=bounds.upper()[i];
-        allow &= u8::from(allowed.contains(&sum)) + 2 * u8::from(allowed.contains(&(sum + last)));
-        if allow == 0 {
-            break;
-        }
-    }
-    allow
 }
 
 // Use disjoint row supports to bound the number of selected bits in
@@ -392,7 +364,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     let mut lower = 0;
     let mut upper = n;
     let mut adj = [0u128; N];
-    let mut local = Vec::with_capacity(price_row);
+    let mut local = Vec::with_capacity(2 * price_row);
     for i in 0..price_row {
         let (cols, vs) = a.row(i);
         if cols.len() == n && vs.iter().all(|v| v.abs() == 1.) {
@@ -418,14 +390,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         if cols.is_empty() || cols.len() > WIDTH + 1 {
             return None;
         }
-        let mask = cols.iter().fold(0u128, |m, &j| m | (1u128 << j));
-        for &j in cols {
-            adj[j as usize] |= mask ^ (1u128 << j);
-        }
-        local.push(Closing {
-            at: 0,
-            id: i as u16,
-        });
+        conflict::include(p, i, &mut adj, &mut local);
     }
     if lower > upper {
         return None;
@@ -438,13 +403,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
     for (i, s) in steps.iter().enumerate() {
         order[s.column as usize] = i;
     }
-    for row in &mut local {
-        let (cols, _) = a.row(usize::from(row.id));
-        row.at = cols.iter().map(|&j| order[j as usize]).max()? as u8;
-    }
-    local.sort_unstable_by_key(|row| row.at);
-    let mut rows = local.as_slice();
-
+    conflict::schedule(p, &mut local, &order, steps)?;
     let mut counts = [Counts::default(); N];
     let mut reversed = polarity.unwrap_or(0);
     if lower == 0 && upper < n {
@@ -469,6 +428,8 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         return None;
     }
 
+    let rules = conflict::compile(p, local, &order, steps);
+    let mut rows = rules.as_slice();
     let mut prices = [0; N];
     let has_total = p.num_vars() > n;
     let mut fixed = 0.;
@@ -499,7 +460,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
         work = work.checked_sub(current.len())?;
         let j = step.column as usize;
         let flip = reversed & (1u128 << j) != 0;
-        let (here, rest) = rows.split_at(rows.partition_point(|row| usize::from(row.at) == k));
+        let (here, rest) = rows.split_at(usize::from(step.closing));
         rows = rest;
 
         let Counts { least, most, full } = counts[k];
@@ -513,7 +474,7 @@ fn optimize(p: &Problem, n: usize, price_row: usize, stop: &dyn Fn() -> bool) ->
                 let entry = &mut memo[prefix.active as usize];
                 if *entry == 4 {
                     work = work.checked_sub(here.len())?;
-                    *entry = choices(p, here, j, prefix.assignment);
+                    *entry = choices(p, here, j, prefix);
                 }
                 allow = *entry;
             }
@@ -676,7 +637,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        let rows = [Closing { at: 1, id: 0 }, Closing { at: 3, id: 1 }];
+        let rows = [Closing::whole(0), Closing::whole(1)];
         let (prefix, suffix) = required(&p, &rows, &[0, 1, 2, 3], 0b1010).unwrap();
         assert_eq!(&prefix[..=4], &[0, 1, 2, 2, 2]);
         assert_eq!(&suffix[..=4], &[2, 1, 0, 0, 0]);
