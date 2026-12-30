@@ -7,7 +7,7 @@
 use super::{Model, PERIODS, PRODUCTS, Plan, SCALE, Scratch, usage};
 
 impl Plan {
-    fn cost(&self, model: &Model, j: usize) -> i64 {
+    pub(super) fn cost(&self, model: &Model, j: usize) -> i64 {
         let n = model.capacity.len();
         let mut start = 0;
         let mut value = 0;
@@ -74,19 +74,28 @@ pub(super) fn lower(
         load: [0; PERIODS],
         amounts: vec![0; model.lots.len()],
     };
+    let mut strongest = [0; PERIODS];
+    let mut peak = i64::MIN;
     for k in 0..rounds {
         if stop() {
             break;
         }
         let mut value = 0;
         for j in 0..m {
-            if work.replace(model, j, &mut other, tolls, Some(0)).is_none() {
+            if work
+                .replace(model, j, &mut other, tolls, Some(0), None)
+                .is_none()
+            {
                 return best;
             }
             value += work.before[0];
         }
         for (&price, &cap) in tolls.iter().zip(&model.capacity) {
             value -= price * i64::from(cap);
+        }
+        if value > peak {
+            strongest[..n].copy_from_slice(tolls);
+            peak = value;
         }
         best = best.max((value + SCALE - 1) / SCALE);
         if best >= cost {
@@ -107,6 +116,9 @@ pub(super) fn lower(
         if k > 0 && prior[..n] == *tolls {
             break;
         }
+    }
+    if peak != i64::MIN {
+        tolls.copy_from_slice(&strongest[..n]);
     }
     best
 }

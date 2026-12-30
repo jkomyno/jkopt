@@ -6,6 +6,7 @@
 use super::{Lot, Model, PERIODS, PRODUCTS, price::SCALE};
 
 mod support;
+mod trace;
 
 const INF: i64 = 1 << 60;
 const CELLS: usize = 1 << 17;
@@ -130,6 +131,7 @@ impl Scratch {
         plan: &mut Plan,
         tolls: &[i64],
         penalty: Option<i64>,
+        mut history: Option<&mut Vec<i64>>,
     ) -> Option<bool> {
         let n = model.capacity.len();
         let path = &model.lots[j * n..][..n];
@@ -180,6 +182,9 @@ impl Scratch {
             }
             for (end, v) in row.iter_mut().enumerate() {
                 *v += SCALE * i64::from(hold) * end as i64;
+            }
+            if let Some(prefix) = &mut history {
+                prefix.extend_from_slice(row);
             }
             std::mem::swap(&mut self.before, &mut self.after);
         }
@@ -276,7 +281,7 @@ pub(super) fn schedule(
                 return feasible;
             }
 
-            match work.replace(model, j, &mut plan, tolls, penalty) {
+            match work.replace(model, j, &mut plan, tolls, penalty, None) {
                 Some(diff) => changed |= diff,
                 None if penalty.is_some() => return false,
                 None => {}
@@ -292,7 +297,7 @@ pub(super) fn schedule(
         plan.write(model, x);
         *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     }
-    feasible
+    trace::improve((&mut work, &mut plan), model, tolls, order, lower, x, stop) || feasible
 }
 
 #[cfg(test)]
