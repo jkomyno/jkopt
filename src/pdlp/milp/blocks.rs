@@ -86,8 +86,10 @@ struct Plan {
 
 fn assignments(widths: impl Iterator<Item = usize>) -> Option<usize> {
     let mut count = 1;
+
     for width in widths {
         count *= width;
+
         if count > LOCAL {
             return None;
         }
@@ -183,17 +185,22 @@ impl<'a> Model<'a> {
 
         for i in 0..p.num_rows() {
             let ids = a.row(i).0;
+
             if ids.len() < 2 {
                 continue;
             }
             let mut score = ids.len();
+
             if assignments(ids.iter().map(|&j| widths[j as usize])).is_none() {
                 required += 1;
+
                 if required > LINKS {
                     return None;
                 }
+
                 score = usize::MAX;
             }
+
             if score > scores[LINKS - 1] {
                 let k = scores.partition_point(|&v| v >= score);
                 scores.copy_within(k..LINKS - 1, k + 1);
@@ -202,6 +209,7 @@ impl<'a> Model<'a> {
                 rows[k] = i;
             }
         }
+
         let choices = scores.partition_point(|&v| v > 0);
         let columns = a.transpose();
 
@@ -278,6 +286,7 @@ impl<'a> Model<'a> {
         let vars = p.var_bounds();
         let sign = p.sense().sign() as i64;
         let mut raw = 0;
+
         for &j in &b.cols {
             x[j] = vars.lower()[j];
             raw += x[j] as i64 * self.costs[j];
@@ -285,6 +294,7 @@ impl<'a> Model<'a> {
 
         for base in (0..size).step_by(stride) {
             let mut best = None;
+
             for code in base..base + stride {
                 if code % 128 == 0 && stop() {
                     return None;
@@ -297,12 +307,14 @@ impl<'a> Model<'a> {
                         let carry = old == vars.upper()[j];
                         x[j] = if carry { vars.lower()[j] } else { old + 1. };
                         raw += (x[j] - old) as i64 * self.costs[j];
+
                         if !carry {
                             break;
                         }
                     }
                 }
                 let cost = sign * raw;
+
                 if best.is_some_and(|(v, _)| cost >= v) {
                     continue;
                 }
@@ -325,7 +337,9 @@ impl<'a> Model<'a> {
             let Some((cost, code)) = best else {
                 continue;
             };
+
             let mut usage = [0; LINKS];
+
             for &j in &b.cols[local..] {
                 for (t, a) in usage.iter_mut().zip(self.weights[j]) {
                     *t += x[j] as i64 * a;
@@ -420,9 +434,11 @@ pub(super) fn solve(
         .iter()
         .map(|b| model.plans(b, &mut x, &stop))
         .collect::<Option<Vec<_>>>()?;
+
     if stop() {
         return None;
     }
+
     let (shape, lower) = dimensions(&model, &mut plans)?;
 
     // With only upper limits, a cheaper plan using no more of any
@@ -456,13 +472,16 @@ pub(super) fn solve(
     // independent tables need space proportional to the sum of
     // capacities, even when the joint volume cannot be indexed.
     let budget = (16384 * p.num_vars()).min(12_000_000);
+
     if let Some((best, picks)) = suffix::best(&plans, shape, lower, budget, &stop) {
         for ((block, list), slot) in model.blocks.iter().zip(&plans).zip(picks) {
             block.decode(p, &model.widths, list[usize::from(slot)].code, &mut x);
         }
         return checked(&model, x, ids, best);
     }
+
     let size = width.checked_mul(height)?.checked_mul(depth)?;
+
     if stop()
         || size > STATES
         || size * plans.len() > 1_000_000
@@ -610,18 +629,22 @@ mod tests {
         let mut entries = Vec::new();
         let mut cost = vec![0.; 20];
         let mut upper = vec![1.; 20];
+
         for i in 0..4 {
             let j = 5 * i;
             cost[j] = -((i + 1) as f64);
             upper[j] = 9.;
             entries.push((i, j, 1.));
             entries.extend((1..=4).map(|k| (i, j + k, -1.)));
+
             for (r, w) in weights.iter().enumerate() {
                 entries.push((4 + r, j, f64::from(w[i])));
             }
         }
+
         let mut hi = vec![0.; 4];
         hi.extend(limits.iter().copied().map(f64::from));
+
         Problem::minimize(
             cost,
             Csr::from_triplets(hi.len(), 20, entries).unwrap(),
@@ -637,6 +660,7 @@ mod tests {
         // admits 10^4 values before filtering. The longer site rows
         // need only 10 * 2^4 assignments each.
         let ids = (0..20).collect::<Vec<_>>();
+
         for capacity in 0..=16 {
             let p = factories(&[[1; 4]], &[capacity]);
             let expected = (0..capacity).map(|k| 4 - k / 4).sum::<i32>();
@@ -653,17 +677,21 @@ mod tests {
         let p = factories(&weights, &limits);
         let ids = (0..20).collect::<Vec<_>>();
         let mut expected = 0;
+
         for mut word in 0..625 {
             let x: [i32; 4] = std::array::from_fn(|_| {
                 let v = word % 5;
                 word /= 5;
                 v
             });
+
             let dot = |c: [i32; 4]| c.into_iter().zip(x).map(|(v, q)| v * q).sum::<i32>();
+
             if weights.into_iter().zip(limits).all(|(w, h)| dot(w) <= h) {
                 expected = expected.max(dot([1, 2, 3, 4]));
             }
         }
+
         let point = solve(&p, &ids, || false).unwrap();
         assert_eq!(point.objective, -f64::from(expected));
         assert_eq!(point.violation, 0.);

@@ -122,6 +122,7 @@ impl Model {
                 }
                 // There is no retiring cohort at entry.
                 let sales = age - usize::from(t == 0);
+
                 for (j, &col) in c.sale[..sales].iter().enumerate() {
                     let held = if j + 1 == age { 0 } else { quantity[j + 1] };
                     x[usize::from(col)] = f64::from(old[i][j] - held);

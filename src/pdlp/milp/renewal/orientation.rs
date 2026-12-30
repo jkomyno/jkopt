@@ -153,6 +153,7 @@ pub(in crate::pdlp::milp) fn orientations(
     // unrepresentable. Try moving all endpoints, then leaving
     // opening sales in place. At most two classes of LIFE ages.
     let mut keep = 0;
+
     if let Some(t) = opening {
         let r = usize::from(t);
         let (ix, w) = a.row(r);
@@ -161,6 +162,7 @@ pub(in crate::pdlp::milp) fn orientations(
         } else {
             rows.lower()[r]
         };
+
         keep = std::iter::once(0)
             .chain((1..=credits).rev())
             .take_while(|_| !stop())
@@ -175,6 +177,7 @@ pub(in crate::pdlp::milp) fn orientations(
                 shifted(side, terms).is_some()
             })?;
     }
+
     Some(
         cols.into_iter()
             .map(move |c| (c.credit & keep == 0).then_some(c.reverse)),

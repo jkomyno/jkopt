@@ -926,10 +926,12 @@ fn solve(
     } else {
         None
     };
+
     let model = if let Some(model) = &translated {
         if let Some(seed) = &mut hint {
             reduce::move_point(problem, model, &mut seed.x);
         }
+
         model
     } else if indicators.is_empty() {
         problem
@@ -990,6 +992,7 @@ fn solve(
             return candidate(problem, point.x, integer_columns, tolerance)
                 .filter(|restored| restored.objective == point.objective);
         }
+
         if indicators.is_empty() {
             return Some(point);
         }

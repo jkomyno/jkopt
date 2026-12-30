@@ -14,9 +14,11 @@ const GROUPS: usize = 12;
 fn subtract(l: &mut f64, u: &mut f64, a: f64, q: f64) {
     if q != 0. && a != 0. {
         let (low, high) = product(-a, q);
+
         if l.is_finite() {
             *l = sum(*l, low).0;
         }
+
         if u.is_finite() {
             *u = sum(*u, high).1;
         }
@@ -61,12 +63,15 @@ fn empty(
             if js.first() != Some(&j) {
                 continue;
             }
+
             let a = vs[0];
             *js = &js[1..];
             *vs = &vs[1..];
+
             if j as usize == pivot {
                 continue;
             }
+
             let flip = *reverse.get_or_insert(a < 0.);
             let low = if vars.lower()[j as usize] >= 0. && vars.upper()[j as usize] <= 1. {
                 0.
@@ -78,9 +83,11 @@ fn empty(
             subtract(l, u, *sign * a, anchor);
             column[r] = if flip { -a } else { a };
         }
+
         if reverse.is_none() {
             continue;
         }
+
         if let Some((_, radix)) = groups[..size].iter_mut().find(|(v, _)| *v == column) {
             *radix += 1;
         } else {
@@ -91,6 +98,7 @@ fn empty(
             size += 1;
         }
     }
+
     let groups = &groups[..size];
     let mut cases = 1;
 
@@ -251,6 +259,7 @@ mod tests {
     fn shifted_and_reversed_switches_match_original_coordinate_enumeration() {
         let start = [-3, 5, -12, 4];
         let weights = [3, -3, -3, 1];
+
         for a in -12..=12 {
             for b in -12..=12 {
                 let lhs = a + weights.iter().zip(start).map(|(x, y)| x * y).sum::<i32>();
@@ -274,6 +283,7 @@ mod tests {
                     Bounds::new(vec![-5., -3., 5., -12., 4.], vec![8., -2., 6., -11., 5.]).unwrap(),
                 )
                 .unwrap();
+
                 let feasible = (0..16).any(|mask: i32| {
                     let bit = |j: usize| (mask >> j) & 1;
                     let x = b - bit(0) - bit(3);

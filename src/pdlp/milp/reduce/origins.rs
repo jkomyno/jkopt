@@ -14,6 +14,7 @@ pub(in crate::pdlp::milp) fn shifted(
     if side.is_infinite() {
         return Some(side);
     }
+
     if let Some(value) = terms.clone().try_fold(side, |current, [a, b]| {
         shift(current, if a == 1. { b } else { exact(product(a, b))? })
     }) {
@@ -52,6 +53,7 @@ pub(in crate::pdlp::milp) fn translate(
 
     let mut lo = lower.to_vec();
     let mut hi = upper.to_vec();
+
     for &j in ids {
         if j >= lo.len() {
             return None;
@@ -64,6 +66,7 @@ pub(in crate::pdlp::milp) fn translate(
 
     let term =
         |j: usize, value: f64| (lo[j] != lower[j] && value != 0.).then_some([lower[j], value]);
+
     let offset = shifted(
         p.offset(),
         p.objective()
@@ -71,9 +74,11 @@ pub(in crate::pdlp::milp) fn translate(
             .enumerate()
             .filter_map(|(j, &c)| term(j, -c)),
     )?;
+
     let total = super::total_column(p);
     let mut a = p.row_bounds().lower().to_vec();
     let mut b = p.row_bounds().upper().to_vec();
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
             return None;

@@ -340,6 +340,7 @@ impl Ledger<'_> {
                 if col != parent || !g.items(self.p).any(|j| j == next) {
                     return None;
                 }
+
                 active[i + 1] = next as u16;
                 sale[i] = s as u16;
             }
@@ -365,6 +366,7 @@ impl Ledger<'_> {
         let mut capacity = [0; LIFE];
 
         let sales = life - usize::from(old.is_empty());
+
         for (i, &j) in sale[..sales].iter().enumerate() {
             credit[i] = -self.price(usize::from(j))?;
 
@@ -537,6 +539,7 @@ impl Model {
                 if std::mem::replace(&mut ledger.charged[j], true) {
                     return None;
                 }
+
                 *slot = j as u16;
             }
         }

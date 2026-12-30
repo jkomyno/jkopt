@@ -182,15 +182,18 @@ fn period_prices_keep_exact_sums_and_round_inexact_sums_down() {
     let ids = (0..p.num_vars()).collect::<Vec<_>>();
     let mut m = Model::read(&p, &ids).unwrap();
     let period = &mut m.periods[0];
+
     for price in [0.125, 1., 0.1, 0.3, f64::from_bits(3), f64::MAX / 8.] {
         period.classes[0].rate = price;
         period.classes[1].rate = price;
+
         for prior in [0., 1., 0.1, 2.0_f64.powi(53)] {
             for units in 1..=7 {
                 let v = period.charge(7 - units, 0, prior).unwrap();
                 assert!(v >= prior && v.is_finite());
                 let n = f64::from(units);
                 assert!(!product_sum_sign([[prior, 1.], [n, price], [-v, 1.]].into_iter()).is_lt());
+
                 if (price == 0.125 || price == 1.) && (prior == 0. || prior == 1.) {
                     assert_eq!(v, prior + n * price);
                 }
@@ -212,8 +215,10 @@ fn required_resales_can_pay_a_negative_opening_budget() {
         upper[2] = 1.;
         lower[3] = 3.;
         upper[3] = 4.;
+
         for r in 0..p.num_rows() {
             let (cols, a) = p.constraints().row(r);
+
             if let Ok(i) = cols.binary_search(&3) {
                 lo[r] += a[i] * 3.;
                 hi[r] += a[i] * 3.;
@@ -456,14 +461,18 @@ fn keep_only_the_opening_credit_that_would_round_the_budget() {
     let mut hi = p.row_bounds().upper().to_vec();
     let mut lower = p.var_bounds().lower().to_vec();
     let mut upper = p.var_bounds().upper().to_vec();
+
     for (j, start) in [(3, 1.), (5, 3.), (10, 9.)] {
         lower[j] = start;
         upper[j] = start + 1.;
     }
+
     for (r, side) in hi.iter_mut().enumerate() {
         let (ix, values) = a.row_mut(r);
+
         if ix.len() > 3 && ix.contains(&5) {
             *side = 0.;
+
             for (&j, v) in ix.iter().zip(values) {
                 if j == 5 {
                     *v = 0.1;

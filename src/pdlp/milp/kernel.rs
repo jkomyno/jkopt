@@ -109,11 +109,13 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     if conflicts.is_empty() || equations.is_empty() {
         return false;
     }
+
     // Every nonzero column must have its own gate. Most unrelated
     // models fail this test, so check the sparse rows before allocating
     // a dense table with one column per decision.
     for &i in &equations {
         let (cols, values) = a.row(i);
+
         if cols.iter().zip(values).any(|(&j, &v)| {
             v.fract() != 0. || v.abs() >= PRIME as f64 || (v != 0. && gates[j as usize].is_none())
         }) {

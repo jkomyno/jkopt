@@ -74,6 +74,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         .iter()
         .filter(|&&j| bit(j))
         .fold(p.offset(), |v, &j| v + c[j] * vars.lower()[j]);
+
     let mut shift = base;
 
     for &j in ids {
@@ -281,6 +282,7 @@ pub(super) fn restore<'a>(
         .iter()
         .copied()
         .filter(|&j| votes[j].reverse() && prices[j] != 0.);
+
     // A standalone translation may round a price or a budget even
     // when the combined translation and reversal are exact. Apply
     // the selected endpoint in one dot product.
@@ -294,6 +296,7 @@ pub(super) fn restore<'a>(
         };
         (v.binary && anchor != 0. && x != 0.).then_some([anchor, x])
     };
+
     let offset = shifted(p.offset(), ids.iter().filter_map(|&j| term(j, -prices[j])))?;
 
     let mut matrix = p.constraints().clone();
@@ -341,12 +344,14 @@ pub(super) fn restore<'a>(
         }
         problem.set_objective(cost).ok()?;
     }
+
     if ids
         .iter()
         .any(|&j| votes[j].binary && vars.lower()[j] != 0.)
     {
         let mut lo = vars.lower().to_vec();
         let mut hi = vars.upper().to_vec();
+
         for &j in ids {
             if votes[j].binary {
                 lo[j] = 0.;
@@ -355,6 +360,7 @@ pub(super) fn restore<'a>(
         }
         problem.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
     }
+
     Some(Change {
         problem,
         votes,
@@ -386,11 +392,13 @@ mod tests {
         assert_eq!(q.var_bounds().upper(), &[1., 1.]);
         assert_eq!(q.objective(), &[0.1, 0.]);
         assert_eq!(q.offset(), 0.);
+
         for bit in [0., 1.] {
             let mut x = [bit, 0.25];
             change.expand(&mut x);
             assert_eq!(x, [4. - bit, 0.25]);
         }
+
         let mut bad = p;
         bad.set_row_bounds(Bounds::new(vec![0.05], vec![0.4]).unwrap())
             .unwrap();
