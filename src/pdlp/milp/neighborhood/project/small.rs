@@ -3,7 +3,7 @@
 //! against a feasible plan in the original model.
 
 use super::super::{Incumbent, candidate, quota_groups};
-use super::{Pricing, Problem, components, project, single_choices, update};
+use super::{Elimination, Pricing, Problem, components, single_choices, update};
 
 // With unit pivots a substituted coefficient sums at most 20,000
 // products of integers bounded by 2^16. Even with the original side
@@ -50,7 +50,8 @@ pub(in crate::pdlp::milp) fn solve(
             return None;
         }
     }
-    let (mut rows, columns) = project(p, ids, true, &stop)?;
+    let elimination = Elimination::new(p, ids, true, &stop)?;
+    let (mut rows, columns) = elimination.expand(p, &stop)?;
     let prices = Pricing::read(p, &groups, &columns, &rows, &stop)?;
     let parts = components(&groups, &columns, rows.len());
     let mut budget = 1usize << 24;

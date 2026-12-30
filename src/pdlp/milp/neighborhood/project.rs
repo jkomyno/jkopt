@@ -4,6 +4,9 @@
 use super::{Csr, Problem};
 
 mod calendar;
+mod substitute;
+
+use substitute::Elimination;
 pub(super) mod small;
 
 struct Row {
@@ -20,160 +23,6 @@ impl Row {
     fn error(&self, x: f64) -> f64 {
         (self.lo - x).max(x - self.hi).max(0.)
     }
-}
-
-// A resolved column is either a switch or one row of an affine map.
-// Append each new expression in row order. One transpose at the end
-// gives the swap loop a contiguous slice for each switch.
-// For an exact bound the caller checks integer input magnitudes first.
-// Permit only unit divisions and nonnegative projected loads in that mode.
-fn project(
-    p: &Problem,
-    ids: &[usize],
-    exact: bool,
-    stop: &impl Fn() -> bool,
-) -> Option<(Vec<Row>, Csr<f64>)> {
-    let n = p.num_vars();
-    const SWITCH: usize = usize::MAX;
-    let mut forms = vec![None; n];
-
-    for &j in ids {
-        forms[j] = Some(SWITCH);
-    }
-
-    let b = p.row_bounds();
-    let mut rows = Vec::<Row>::new();
-    let mut ptr = vec![0u32];
-    let mut indices = Vec::<u32>::new();
-    let mut values = Vec::<f64>::new();
-
-    let mut scratch = vec![0.; n];
-    let mut budget = 2_000_000usize;
-
-    loop {
-        let before = rows.len();
-
-        for i in 0..p.num_rows() {
-            if i % 32 == 0 && stop() {
-                return None;
-            }
-            if b.lower()[i] != b.upper()[i] {
-                continue;
-            }
-            let (cols, vs) = p.constraints().row(i);
-            budget = budget.checked_sub(cols.len() + 1)?;
-            let mut free = cols
-                .iter()
-                .zip(vs)
-                .filter(|&(&j, _)| forms[j as usize].is_none());
-            let Some((&col, &pivot)) = free.next() else {
-                continue;
-            };
-
-            if free.next().is_some() || pivot == 0. {
-                continue;
-            }
-
-            if exact && pivot.abs() != 1. {
-                return None;
-            }
-
-            let j = col as usize;
-            let mut offset = b.lower()[i];
-
-            for (&k, &a) in cols.iter().zip(vs) {
-                if k == col {
-                    continue;
-                }
-                let r = forms[k as usize]?;
-
-                if r == SWITCH {
-                    scratch[k as usize] -= a;
-                } else {
-                    offset -= a * rows[r].offset;
-                    let range = ptr[r] as usize..ptr[r + 1] as usize;
-                    budget = budget.checked_sub(range.len())?;
-
-                    for t in range {
-                        scratch[indices[t] as usize] -= a * values[t];
-                    }
-                }
-            }
-            offset /= pivot;
-
-            if !offset.is_finite() || (exact && offset.abs() > small::MAX) {
-                return None;
-            }
-
-            budget = budget.checked_sub(n)?;
-
-            for (k, entry) in scratch.iter_mut().enumerate() {
-                let v = std::mem::take(entry) / pivot;
-
-                if exact && !(0. ..=small::MAX).contains(&v) {
-                    return None;
-                }
-                if v != 0. {
-                    indices.push(k as u32);
-                    values.push(v);
-                }
-            }
-            if values.len() > 200_000 {
-                return None;
-            }
-            ptr.push(values.len() as u32);
-            forms[j] = Some(rows.len());
-            rows.push(Row {
-                variable: j,
-                offset,
-                lo: p.var_bounds().lower()[j] - offset,
-                hi: p.var_bounds().upper()[j] - offset,
-                value: 0.,
-                weight: 1.,
-                price: None,
-            });
-        }
-
-        if rows.len() == before {
-            break;
-        }
-    }
-
-    if values.is_empty() || stop() {
-        return None;
-    }
-    for i in 0..p.num_rows() {
-        if i % 128 == 0 && stop() {
-            return None;
-        }
-        let (cols, vs) = p.constraints().row(i);
-
-        if let ([a, b], [c, d]) = (cols, vs)
-            && c.abs() == 1.
-            && *c == -*d
-        {
-            // Recover delay >= start + offset in either row orientation.
-            for (sign, offset) in [
-                (*c, p.row_bounds().lower()[i]),
-                (-*c, -p.row_bounds().upper()[i]),
-            ] {
-                let (y, start) = if sign > 0. { (*a, *b) } else { (*b, *a) };
-                let y = y as usize;
-
-                if offset.is_finite()
-                    && p.sense().sign() * p.objective()[y] == 1.
-                    && let Some(r) = forms[start as usize]
-                    && r != SWITCH
-                {
-                    rows[r].price = Some((y, rows[r].offset + offset));
-                }
-            }
-        }
-    }
-    let columns = Csr::from_raw_parts(rows.len(), n, ptr, indices, values)
-        .ok()?
-        .transpose();
-    Some((rows, columns))
 }
 
 fn update(columns: &Csr<f64>, rows: &mut [Row], j: usize, sign: f64) {
@@ -567,7 +416,7 @@ pub(super) fn trial(
     if !single_choices(groups, ids) {
         return None;
     }
-    let (mut rows, columns) = project(p, ids, false, &stop)?;
+    let (mut rows, columns) = Elimination::new(p, ids, false, &stop)?.expand(p, &stop)?;
     let mut prices = Pricing::read(p, groups, &columns, &rows, &stop);
     let mut passes = 1;
 
