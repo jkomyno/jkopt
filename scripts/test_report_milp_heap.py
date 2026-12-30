@@ -144,6 +144,38 @@ class HeapRecord(unittest.TestCase):
 
         self.assertTrue(all(not entries for entries in middle.values()))
 
+    def test_saved_routes_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 0, 0, 0),
+            "heap-gates-ordered": (16, 0, 0, 0),
+            "heap-gates-mixed-shifted": (12, 0, 0, 0),
+            "heap-gates-copies": (12, 0, 0, 0),
+            "heap-gates-mixed-copies": (12, 0, 0, 0),
+            "heap-reserves-ordered": (56, 0, 0, 0),
+            "heap-reserves-mixed-copies": (56, 0, 0, 0),
+            "heap-branches-ordered": (112, 0, 0, 0),
+            "heap-branches-mixed-copies": (112, 0, 0, 0),
+            "heap-long-branches-ordered": (112, 0, 0, 0),
+            "heap-long-branches-mixed-copies": (112, 0, 0, 0),
+            "heap-terminals-ordered": (56, 0, 0, 0),
+            "heap-terminals-mixed-copies": (56, 0, 0, 0),
+            "heap-distribution-ordered": (56, 0, 0, 0),
+            "heap-distribution-mixed-copies": (56, 0, 0, 0),
+        }
+        controls = {"heap-original", "heap-mixed", "heap-copies"}
+        for run, case, a, b in self.saved_pairs("routes", expected):
+            name = run["table"]
+            if name in controls:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (name, case["name"], key))
+            else:
+                self.assertEqual(b["status"], "Optimal", case["name"])
+                self.assertEqual(b["objective"], b["bound"])
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+
     def saved_pairs(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite
