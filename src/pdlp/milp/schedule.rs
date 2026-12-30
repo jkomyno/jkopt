@@ -337,28 +337,51 @@ impl Model {
     // after the earliest release. Matching these sorted lower bounds
     // with sorted due dates minimizes total tardiness by pair exchange.
     fn bound(&self, time: i64, remaining: &[usize]) -> i64 {
-        let mut lengths = [0; MAX];
+        let mut shortest = [(0, 0); MAX];
         let mut dates = [0; MAX];
         let mut release = i64::MAX;
 
         for (k, &j) in remaining.iter().enumerate() {
             let job = &self.jobs[j];
-            lengths[k] = job.duration;
+            shortest[k] = (job.duration, job.due);
             dates[k] = job.due;
             release = release.min(job.release);
         }
         let n = remaining.len();
-        lengths[..n].sort_unstable();
+        shortest[..n].sort_unstable();
         dates[..n].sort_unstable();
 
+        // Each job costs max(t, 2t-due). Keep the line active in
+        // shortest-job order, giving that job weight one or two.
+        // This underestimates the cost in ANY order. The cheapest
+        // order for those lines sorts duration / weight, by exchange.
+        //
+        // A weight-two job of length p passes earlier weight-one
+        // jobs of length q with 2q>p, saving exactly 2q-p each.
+        // Lengths only grow, so remove expired entries once.
+        let mut light = [0; MAX];
+        let (mut front, mut end, mut load) = (0, 0, 0);
+        let mut ranked = 0;
+        let mut priced = 0;
         let mut t = time.max(release);
-        let mut cost = 0;
-
-        for k in 0..n {
-            cost += t + (t - dates[k]).max(0);
-            t += lengths[k];
+        for (k, &(p, due)) in shortest[..n].iter().enumerate() {
+            ranked += t + (t - dates[k]).max(0);
+            priced += t;
+            if t > due {
+                while front < end && light[front] <= p {
+                    load -= light[front];
+                    front += 1;
+                }
+                let savings = load - (end - front) as i64 * p;
+                priced += t - due - savings;
+            } else {
+                light[end] = 2 * p;
+                end += 1;
+                load += 2 * p;
+            }
+            t += p;
         }
-        cost
+        ranked.max(priced)
     }
 }
 
@@ -562,6 +585,43 @@ mod tests {
             order.swap(k, i);
         }
         best
+    }
+
+    #[test]
+    fn both_cost_bounds_hold_under_every_permutation_after_a_fixed_start() {
+        let mut stronger = 0;
+        for seed in 0..48 {
+            let jobs: Vec<_> = (0..6)
+                .map(|i| {
+                    let p = 1 + (seed * 13 + i * 5 + seed * i) % 11;
+                    ((seed + i * i) % 8, 24 - 3 * p + i, p)
+                })
+                .collect();
+            let (p, ids) = instance(&jobs, 200., false);
+            let model = Model::read(&p, &ids).unwrap();
+            let mut order = [0, 1, 2, 3, 4, 5];
+            for time in [0, 2, 9, 24] {
+                let bound = model.bound(time, &order);
+                let delayed: Vec<_> = jobs.iter().map(|&(r, d, p)| (r.max(time), d, p)).collect();
+                let optimum = enumerate(&delayed, &mut order, 0) + 7;
+                assert!(bound <= optimum, "{seed} {time} {bound} {optimum}");
+
+                let mut lengths = jobs.iter().map(|j| j.2).collect::<Vec<_>>();
+                let mut dues = jobs.iter().map(|j| j.1).collect::<Vec<_>>();
+                lengths.sort_unstable();
+                dues.sort_unstable();
+                let mut start = delayed.iter().map(|j| j.0).min().unwrap();
+                let mut ranked = 0;
+                for (p, d) in lengths.into_iter().zip(dues) {
+                    ranked += start + (start - d).max(0);
+                    start += p;
+                }
+                assert!(bound >= ranked);
+                stronger += usize::from(bound > ranked);
+                order.rotate_left(1);
+            }
+        }
+        assert!(stronger > 0);
     }
 
     #[test]
