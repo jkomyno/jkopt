@@ -15,7 +15,7 @@ struct Arc {
 
 pub(super) struct Projection {
     pub problem: Problem,
-    objective: usize,
+    objective: Option<usize>,
     constant: f64,
     gain: f64,
     paths: Vec<(usize, Arc)>,
@@ -66,15 +66,14 @@ impl Projection {
             return None;
         }
 
-        let objective = p.objective().iter().position(|&a| a == 1.)?;
-
-        if vars.lower()[objective] != f64::NEG_INFINITY
-            || vars.upper()[objective] != f64::INFINITY
-            || p.objective()
-                .iter()
-                .enumerate()
-                .any(|(i, &a)| i != objective && a != 0.)
-        {
+        // The switch count can appear directly or through a free total.
+        let price = p.objective();
+        let first = price.iter().position(|&a| a != 0.)?;
+        let objective = (vars.lower()[first] == f64::NEG_INFINITY
+            && vars.upper()[first] == f64::INFINITY)
+            .then_some(first);
+        let terms = if objective.is_some() { 1 } else { m };
+        if price[first] != 1. || price.iter().filter(|&&a| a != 0.).count() != terms {
             return None;
         }
 
@@ -84,6 +83,7 @@ impl Projection {
             if index.get_mut(j)?.replace(k).is_some()
                 || vars.lower()[j] != 0.
                 || vars.upper()[j] != 1.
+                || (objective.is_none() && price[j] != 1.)
             {
                 return None;
             }
@@ -92,7 +92,7 @@ impl Projection {
         let mut next = vec![None; n];
 
         let mut incoming = vec![0; n];
-        let mut constant = None;
+        let mut constant = objective.is_none().then_some(0.);
         let mut gain = None;
 
         for i in 0..p.num_rows() {
@@ -101,11 +101,12 @@ impl Projection {
 
             // z - sum(x) = constant. CSR columns are distinct.
             if rows.lower()[i] == rhs {
+                let total = objective?;
                 if constant.replace(rhs).is_some()
                     || cols.len() != m + 1
                     || !cols.iter().zip(values).all(|(&j, &a)| {
                         let j = j as usize;
-                        (j == objective && a == 1.) || (index[j].is_some() && a == -1.)
+                        (j == total && a == 1.) || (index[j].is_some() && a == -1.)
                     })
                 {
                     return None;
@@ -123,7 +124,7 @@ impl Projection {
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
 
-                if j == objective {
+                if Some(j) == objective {
                     return None;
                 }
                 if let Some(k) = index[j] {
@@ -162,7 +163,9 @@ impl Projection {
         let mut ready = Vec::new();
 
         for (j, &degree) in incoming.iter().enumerate() {
-            if j != objective && (!vars.lower()[j].is_finite() || !vars.upper()[j].is_finite()) {
+            if Some(j) != objective
+                && (!vars.lower()[j].is_finite() || !vars.upper()[j].is_finite())
+            {
                 return None;
             }
             if degree == 0 {
@@ -182,7 +185,7 @@ impl Projection {
                 }
             }
         }
-        if paths.len() + 1 != p.num_rows() {
+        if paths.len() + usize::from(objective.is_some()) != p.num_rows() {
             return None;
         }
 
@@ -341,7 +344,9 @@ impl Projection {
         }
 
         let mut values = p.var_bounds().lower().to_vec();
-        values[self.objective] = self.constant + x.iter().sum::<f64>();
+        if let Some(j) = self.objective {
+            values[j] = self.constant + x.iter().sum::<f64>();
+        }
 
         for (&j, &v) in ids.iter().zip(&x) {
             values[j] = v;
@@ -466,6 +471,8 @@ mod tests {
             rhs[0] = -1.;
             let p = chain(switches, rhs);
             let reduced = Projection::build(&p, &IDS, || false).unwrap();
+            let direct = super::super::reduce::project(&p, &IDS, || false).unwrap();
+            let plain = Projection::build(&direct.problem, &IDS, || false).unwrap();
 
             let solution = reduced.small_solution(|| false).unwrap();
             assert!(feasible(&reduced.problem, &solution));
@@ -480,10 +487,14 @@ mod tests {
                     value >= 0.
                 });
                 assert_eq!(feasible(&reduced.problem, &x), expected);
+                assert_eq!(feasible(&plain.problem, &x), expected);
 
                 if expected {
                     let cost = reduced.problem.objective_value(&x);
                     assert!(reduced.problem.objective_value(&solution) <= cost);
+                    let without_total = plain.expand(&direct.problem, &IDS, x.clone()).unwrap();
+                    assert!(feasible(&direct.problem, &without_total));
+                    assert_eq!(direct.problem.objective_value(&without_total), cost);
                     let full = reduced.expand(&p, &IDS, x).unwrap();
                     assert!(feasible(&p, &full));
                     assert_eq!(p.objective_value(&full), cost);
@@ -508,5 +519,17 @@ mod tests {
         let p = chain([0, 1, 2, 1, 1, 3], [-1.; 6]);
         assert!(Projection::build(&p, &IDS, || true).is_none());
         assert!(Projection::build(&p, &IDS[..3], || false).is_none());
+
+        let mut direct = super::super::reduce::project(&p, &IDS, || false)
+            .unwrap()
+            .problem;
+        let mut cost = direct.objective().to_vec();
+        cost[IDS[2]] = 1.0_f64.next_up();
+        direct.set_objective(cost.clone()).unwrap();
+        assert!(Projection::build(&direct, &IDS, || false).is_none());
+        cost[IDS[2]] = 0.;
+        cost[0] = 1.;
+        direct.set_objective(cost).unwrap();
+        assert!(Projection::build(&direct, &IDS, || false).is_none());
     }
 }
