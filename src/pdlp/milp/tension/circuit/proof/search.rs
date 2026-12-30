@@ -3,7 +3,7 @@
 //! can change freely since each terminal decision is checked against
 //! its actual basis rows and the current branch path.
 
-use super::{Basis, Budget, Model, Phases, Point, Row, project, split};
+use super::{Basis, Budget, Model, Phases, Row, project, split};
 
 struct Pool {
     rows: Vec<Row>,
@@ -45,11 +45,19 @@ impl Pool {
 
     // Let recent cuts compete with the bounds and branch path on every
     // pivot. Allow one pass over the entire pool per child.
-    fn violated(&self, model: &Model, x: &Point, scan: &mut bool) -> Option<usize> {
+    fn violated(&self, model: &Model, basis: &Basis, scan: &mut bool) -> Option<usize> {
+        let x = &basis.x;
         let (mut most, mut index) = model.violated_bound(x);
 
         for &j in &self.front {
-            let v = self.rows[j].violation(x);
+            let row = &self.rows[j];
+            // Only the current basis can confirm that a cut is tight.
+            // A stale slot just costs an extra dot product.
+            if basis.tight[row.slot as usize] == j {
+                continue;
+            }
+
+            let v = row.violation(x);
 
             if v > most {
                 most = v;
@@ -57,6 +65,10 @@ impl Pool {
             }
         }
         for (j, r) in self.rows[self.end..].iter().enumerate() {
+            if basis.tight[r.slot as usize] == self.end + j {
+                continue;
+            }
+
             let v = r.violation(x);
 
             if v > most {
@@ -99,7 +111,7 @@ impl Pool {
                 return (basis.certify(model, &self.rows) >= target).then_some(true);
             }
 
-            let Some(j) = self.violated(model, &basis.x, &mut scan) else {
+            let Some(j) = self.violated(model, basis, &mut scan) else {
                 return Some(false);
             };
             self.touch(j);
@@ -113,6 +125,7 @@ impl Pool {
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
             basis.replace(a, delta, j, r.stride, k);
+            self.rows[j].slot = k as u8;
         }
         None
     }
@@ -213,6 +226,61 @@ pub(super) fn prove(
 
         if first {
             pending.push((choice, pool.rows.len() - 1, target));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Edge;
+    use super::*;
+
+    #[test]
+    fn restoring_a_parent_reprices_pivoted_cuts_and_branch_rows() {
+        let model = Model {
+            n: 3,
+            period: 10,
+            edges: (0..2)
+                .map(|j| Edge {
+                    a: j,
+                    b: j + 1,
+                    origin: 0,
+                    width: 7,
+                    price: 1,
+                    column: j,
+                })
+                .collect(),
+        };
+        let mut basis = Basis::new(&model);
+        let mut budget = Budget {
+            nodes: 10,
+            steps: 100,
+            stop: &|| false,
+        };
+        let mut cut = Row::new(2);
+        cut.push(1, 1).unwrap();
+        let cut = cut.finish().unwrap();
+        for recent in [true, false] {
+            let mut rows = model.bounds();
+            let index = rows.len();
+            if recent {
+                rows.push(cut);
+            }
+            let mut pool = Pool::new(&model, rows);
+            if recent {
+                pool.touch(index);
+            } else {
+                pool.rows.push(cut);
+            }
+            basis.save();
+            assert_eq!(pool.closed(&model, &mut basis, 5, &mut budget), Some(false));
+            assert_eq!(pool.rows[index].slot, 1);
+            assert_eq!(basis.tight[1], index);
+            assert_eq!(basis.x[1], 2.);
+            basis.restore();
+            assert_ne!(basis.tight[1], index);
+            let mut scan = false;
+            assert_eq!(pool.violated(&model, &basis, &mut scan), Some(index));
         }
     }
 }

@@ -29,6 +29,8 @@ struct Term {
 struct Row {
     terms: [Term; TERMS],
     len: u8,
+    // Last pivot position. May be stale after a rollback.
+    slot: u8,
     stride: u8,
     rhs: i32,
     norm: f64,
@@ -39,6 +41,7 @@ impl Row {
         Self {
             terms: [Term::default(); TERMS],
             len: 0,
+            slot: 0,
             stride: 1,
             rhs,
             norm: 0.,
