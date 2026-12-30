@@ -112,6 +112,7 @@ impl Region {
         &self,
         d: [f64; 2],
         line: Line,
+        cutoff: f64,
         costs: &mut Vec<[f64; 2]>,
         minimize: &mut impl FnMut(&[[f64; 2]]) -> (f64, u128),
     ) -> Option<(f64, u128)> {
@@ -127,6 +128,7 @@ impl Region {
         let low = line.minimum(d).max(0.);
 
         costs.clear();
+        let mut free = 0.;
 
         for t in &self.terms {
             let mut price = [0., t.price.minimum(d)];
@@ -138,14 +140,21 @@ impl Region {
                 }
             }
 
+            free = (free + price[0].min(price[1])).next_down();
             costs.push(price);
         }
 
-        let (cost, mask) = minimize(costs);
         let fixed = self
             .threshold
             .mul_add(low, self.common.minimum(d))
             .next_down();
+        // A switch can only become more expensive when the two
+        // budgets are enforced. Skip the constrained assignment if
+        // this vertex cannot lower the bound even with free choices.
+        if (fixed + free).next_down() >= cutoff {
+            return None;
+        }
+        let (cost, mask) = minimize(costs);
         Some(((fixed + cost).next_down(), mask))
     }
 }
@@ -181,7 +190,13 @@ pub(super) fn trial(
                 .filter_map(|&l| line.crossing(l, cap));
 
             for d in [[0.; 2], [cap; 2]].into_iter().chain(crossings) {
-                let Some((cost, mask)) = region.price(d, line, &mut costs, &mut minimize) else {
+                let Some((cost, mask)) = region.price(
+                    d,
+                    line,
+                    if best.is_some() { lower } else { f64::INFINITY },
+                    &mut costs,
+                    &mut minimize,
+                ) else {
                     continue;
                 };
 
