@@ -384,7 +384,13 @@ def signature(path, *, project=None, flipped=frozenset()):
         # both directions, including when its value is exactly zero.
         for bound, value in zip(("lower", "upper"), sides, strict=True):
             if isinstance(value, Fraction):
-                rows.add((key, bound, value))
+                if key:
+                    rows.add((key, bound, value))
+                else:
+                    # No leading coefficient fixes the sign or scale.
+                    # Express each constant side as 0 <= -1, 0 or 1.
+                    slack = value if bound == "upper" else -value
+                    rows.add((key, "upper", (slack > 0) - (slack < 0)))
     if seen != extra:
         raise ValueError("unused auxiliary column")
     offset = Fraction(p.offset_)

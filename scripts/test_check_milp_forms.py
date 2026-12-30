@@ -94,6 +94,22 @@ class FormsTest(unittest.TestCase):
             )
             self.assertEqual((run["accepted"], run["audited"]), (want, want))
 
+    def test_empty_rows_keep_zero_slack_and_the_sign_of_any_constant(self):
+        def empty(kind, side):
+            return MODEL.replace(" E fix", f" E fix\n {kind} void").replace(
+                "rhs fix 0", f"rhs fix 0 void {side}"
+            )
+
+        keys = set()
+        for side in (-5, 0, 3):
+            self.model.write_text(empty("L", side))
+            self.changed.write_text(empty("G", -7 * side))
+            self.assertEqual(signature(self.model), signature(self.changed))
+            keys.add(frozenset(signature(self.model)[3]))
+            for seed in range(10):
+                form(self.model, self.changed, "mixed-complement", seed)
+        self.assertEqual(len(keys), 3)
+
     def test_signed_copies_keep_the_original_bounds_and_integrality(self):
         for seed in range(10):
             form(self.model, self.changed, "redundant", seed)
