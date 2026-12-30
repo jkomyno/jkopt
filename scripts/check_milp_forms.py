@@ -34,6 +34,7 @@ GENERATED = (
     "scaled-fleet",
     "renewal",
     "limits",
+    "cycles",
 )
 FIELDS = (
     "round",
@@ -95,7 +96,9 @@ def generated(seed, count, panel="generated"):
         (check_start_choices, "direct-windows"),
         (check_start_choices, "peak-windows"),
     )
-    if panel == "limits":
+    if panel == "cycles":
+        families = [(check_networks, suite) for suite in check_networks.CYCLES]
+    elif panel == "limits":
         import check_shared_limits
 
         families = [
