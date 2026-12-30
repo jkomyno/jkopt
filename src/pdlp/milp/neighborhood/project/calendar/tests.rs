@@ -335,3 +335,32 @@ fn exhausted_unpriced_search_unwinds_before_pricing_the_same_calendar() {
     };
     assert!(model.search(&stop, WORK, Vec::new()).is_none());
 }
+
+#[test]
+fn scaled_capacity_preserves_every_simultaneous_set() {
+    // Includes coprime loads, an unused remainder, and the largest
+    // possible difference between an upper bound and a row origin.
+    for (capacity, loads, expected) in [
+        (2013, [996, 1000, 1002, 2001], Some(2)),
+        (2000, [1000, 1001, 2000, 1000], None),
+        (65, [1, 2, 63, 64], None),
+        (131072, [65536, 32768, 32768, 32768], Some(4)),
+        (100, [101, 2, 3, 4], None),
+    ] {
+        let jobs = loads.map(|load| (0, 1, 1, load, 0));
+        let model = Calendar::from_jobs(make(capacity, &jobs).jobs, capacity);
+        assert_eq!(model.as_ref().map(|m| m.capacity), expected);
+        if let Some(model) = model {
+            for subset in 0..1 << loads.len() {
+                let input: usize = bits(subset).map(|i| loads[i]).sum();
+                let reduced: usize = model
+                    .jobs
+                    .iter()
+                    .filter(|j| subset & (1 << j.group) != 0)
+                    .map(|j| j.load)
+                    .sum();
+                assert_eq!(input <= capacity, reduced <= model.capacity);
+            }
+        }
+    }
+}

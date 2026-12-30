@@ -3,7 +3,8 @@
 //! when the job stays active for hundreds of slots.
 
 use super::super::{Elimination, Problem, Row};
-use super::{CAPACITY, Calendar, HORIZON, Job, N, WORK};
+use super::read::MAX_LOAD;
+use super::{Calendar, HORIZON, Job, N, WORK};
 
 #[derive(Clone, Copy, Default)]
 struct Choice {
@@ -11,14 +12,14 @@ struct Choice {
     time: i32,
     start: u16,
     end: u16,
-    load: u16,
+    load: u32,
 }
 
 impl Choice {
     fn change(&mut self, t: u16, delta: f64) -> Option<()> {
-        if self.load == 0 && (1. ..=CAPACITY as f64).contains(&delta) {
+        if self.load == 0 && (1. ..=MAX_LOAD).contains(&delta) {
             self.start = t;
-            self.load = delta as u16;
+            self.load = delta as u32;
         } else if self.end == 0 && self.load != 0 && delta == -f64::from(self.load) {
             self.end = t;
         } else {
@@ -31,7 +32,8 @@ impl Choice {
 pub(in super::super) struct Schedule {
     model: Calendar,
     columns: Vec<usize>,
-    times: Vec<usize>,
+    times: [usize; N],
+    loads: [u32; N],
     peak: bool,
 }
 
@@ -66,7 +68,8 @@ pub(in super::super) fn read(
         }
     }
 
-    let mut times = vec![usize::MAX; count];
+    let mut times = [usize::MAX; N];
+    let mut loads = [0; N];
     let mut charges = Vec::with_capacity(count);
     let mut previous = None;
     let mut capacity = None;
@@ -104,7 +107,7 @@ pub(in super::super) fn read(
             charges.push(y);
             continue;
         }
-        if !(1. ..=CAPACITY as f64).contains(&row.hi)
+        if !(1. ..=MAX_LOAD).contains(&row.hi)
             || capacity
                 .replace(row.hi as usize)
                 .is_some_and(|c| c as f64 != row.hi)
@@ -135,7 +138,6 @@ pub(in super::super) fn read(
         return None;
     }
 
-    let capacity = capacity?;
     let mut jobs = Vec::with_capacity(count);
     let mut columns = vec![usize::MAX; groups.iter().map(|g| g.len()).sum()];
     let mut offset = 0;
@@ -161,7 +163,6 @@ pub(in super::super) fn read(
             let end = if c.end == 0 { slots } else { c.end as usize };
             let due = start as i32 - c.time - price as i32;
             if c.load == 0
-                || usize::from(c.load) > capacity
                 || end > HORIZON
                 || end <= start
                 || start > latest
@@ -180,17 +181,13 @@ pub(in super::super) fn read(
             job.due = due;
             columns[offset + start - release] = j;
         }
+        loads[group] = job.load as u32;
         jobs.push(job);
         offset += ids.len();
     }
-    jobs.sort_unstable_by_key(|j| (j.release, j.latest, j.duration, j.load, j.due));
-    let horizon = jobs.iter().map(|j| j.latest + j.duration).max()?;
     Some(Schedule {
-        model: Calendar {
-            jobs,
-            capacity,
-            horizon,
-        },
+        model: Calendar::from_jobs(jobs, capacity?)?,
+        loads,
         columns,
         times,
         peak,
@@ -252,7 +249,7 @@ impl Schedule {
                 x[row.variable] = row.offset + start as f64 - f64::from(job.due) - offset;
                 x[y] = x[y].max(f64::from(job.cost(start)));
                 for v in &mut loads[start..start + job.duration] {
-                    *v += job.load as f64;
+                    *v += f64::from(self.loads[job.group]);
                 }
             }
         }
@@ -277,6 +274,7 @@ mod tests {
         WrongEnd,
         ExtraLimit,
         Oversize,
+        Batches,
     }
 
     // Six jobs, six possible starts, two units of capacity. Each run
@@ -297,7 +295,7 @@ mod tests {
             let r = slots - 1 - t;
             lo[r] = sign(t);
             hi[r] = lo[r];
-            upper[z(t)] = t as f64 + 3.;
+            upper[z(t)] = t as f64 + if layout == Layout::Batches { 2014. } else { 3. };
             matrix.push((r, z(t), sign(t)));
             if t != 0 {
                 matrix.push((r, z(t - 1), -sign(t)));
@@ -338,7 +336,9 @@ mod tests {
                 } else {
                     0
                 };
-                let load = if layout == Layout::Oversize && g == 0 {
+                let load = if layout == Layout::Batches {
+                    995. + g as f64
+                } else if layout == Layout::Oversize && g == 0 {
                     4.
                 } else {
                     1.
@@ -403,6 +403,19 @@ mod tests {
             assert!(read(&p, &groups, &map, &|| false).is_none());
         }
         assert!(solve(&example(false, Layout::ExtraLimit), &ids, || false).is_none());
+    }
+
+    #[test]
+    fn original_loads_survive_both_rescaling_and_the_origin_shift() {
+        let ids = (0..36).collect::<Vec<_>>();
+        for peak in [false, true] {
+            let p = example(peak, Layout::Batches);
+            let answer = solve(&p, &ids, || false).unwrap();
+            assert_eq!(answer.violation, 0.);
+            assert_eq!(answer.objective, if peak { 9. - 4. } else { 9. + 12. });
+            let work = answer.x[36..43].iter().sum::<f64>() - 28.;
+            assert_eq!(work, 2. * (995..=1000).sum::<i32>() as f64);
+        }
     }
 
     #[test]
