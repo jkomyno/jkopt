@@ -64,12 +64,14 @@ impl Events {
         };
 
         let wide = model.capacity > CAPACITY;
+
         if wide {
             for (load, job) in events.loads.iter_mut().zip(&model.jobs) {
                 *load = job.load as u32;
             }
             events.loads.sort_unstable();
         }
+
         for (i, job) in model.jobs.iter().enumerate() {
             let bit = 1u64 << i;
             events.new[job.release] |= bit;
@@ -87,6 +89,7 @@ impl Events {
             } else {
                 job.load
             };
+
             for set in &mut events.fits[first..] {
                 *set |= bit;
             }
@@ -183,6 +186,7 @@ impl Search<'_> {
         }
 
         let t = state.time;
+
         if RECORDS != 0
             && self.events.new[t] != 0
             && history::dominated(past, state, total, self.model, &self.ending)
@@ -195,6 +199,7 @@ impl Search<'_> {
         let eligible =
             self.order
                 .adjacent(self.model, &self.events, self.finishing[t], t, eligible);
+
         let mut next = self.model.horizon;
         let mut completion = self.events.finish[t];
         let mut freed = [self.model.horizon as u16; CAPACITY + 1];
@@ -214,6 +219,7 @@ impl Search<'_> {
                         completion = completion.min(q);
                     }
                     let more = quantity + self.ending[q];
+
                     if WIDE {
                         // Each distinct completion raises available room.
                         // A deficit needs the first cumulative release at
@@ -224,6 +230,7 @@ impl Search<'_> {
                     } else {
                         freed[quantity + 1..=more.min(load)].fill(q as u16);
                     }
+
                     quantity = more;
 
                     if quantity >= load || state.room + quantity == self.model.capacity {
@@ -334,6 +341,7 @@ impl Search<'_> {
                 finish = finish.min(t + job.duration);
                 cost += job.cost(t);
             }
+
             if used <= capacity
                 && estimate <= limit
                 && cost < self.ceiling
@@ -355,9 +363,11 @@ impl Search<'_> {
                     let change = self.prices.sum[event] - self.prices.sum[t];
                     estimate += bound::charge(change, room, WIDE);
                 }
+
                 let delayed = waiting ^ selected;
                 let free =
                     (state.free | self.events.new[t]) & delayed & self.events.fits::<WIDE>(room);
+
                 let mut bound = estimate;
 
                 for i in bits(delayed) {
@@ -378,6 +388,7 @@ impl Search<'_> {
                         // slot if it started at that event.
                         begin = begin.max(event + 1);
                     }
+
                     if begin > job.latest
                         || (free & (1 << i) != 0 && event >= job.release + job.duration)
                     {
@@ -392,6 +403,7 @@ impl Search<'_> {
                         break;
                     }
                 }
+
                 if bound <= limit {
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
@@ -405,6 +417,7 @@ impl Search<'_> {
                     } else {
                         total + t as u16 * selected.count_ones() as u16
                     };
+
                     let result = self.visit::<PRICED, WIDE, RECORDS>(
                         State {
                             time: event,
@@ -424,6 +437,7 @@ impl Search<'_> {
                         self.ending[t + job.duration] -= job.load;
                         self.finishing[t + job.duration] ^= 1 << i;
                     }
+
                     result?;
                 }
             }
@@ -466,6 +480,7 @@ impl Search<'_> {
 
         while bound <= maximum {
             self.ceiling = (bound + step).min(maximum + 1);
+
             if self.model.capacity <= CAPACITY {
                 self.pass::<PRICED, false>(first)?;
             } else {
@@ -494,6 +509,7 @@ impl Calendar {
         if stop() || budget == 0 {
             return None;
         }
+
         let options = self
             .jobs
             .iter()
@@ -505,6 +521,7 @@ impl Calendar {
             sum: [0; HORIZON + 1],
             cost: scratch,
         };
+
         let maximum = self.jobs.iter().map(|j| j.cost(j.latest)).sum::<i32>();
         let mut search = Search {
             model: self,
@@ -528,13 +545,16 @@ impl Calendar {
         // interruption, including both completion tables.
         if trial <= budget / 4 {
             search.budget = trial;
+
             if search.optimize::<false>(maximum).is_some() {
                 search.budget += budget - trial;
                 return Some(search);
             }
+
             if stop() {
                 return None;
             }
+
             search.found = false;
             search.budget = budget - trial;
         }
@@ -628,6 +648,7 @@ pub(super) fn choose(
 ) -> Option<(Vec<usize>, f64)> {
     let (model, options) = read::calendar(part, groups, columns, rows, prices)?;
     let (starts, price) = model.solve(prices.peak, stop)?;
+
     let mut chosen = vec![0; part.len()];
 
     for (i, job) in model.jobs.iter().enumerate() {

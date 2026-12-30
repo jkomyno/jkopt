@@ -17,12 +17,14 @@ impl Order {
             shorter: [0; N],
             within: [0; HORIZON + 1],
         };
+
         for (i, a) in model.jobs.iter().enumerate() {
             for mask in &mut order.within[a.duration..=model.horizon] {
                 *mask |= 1 << i;
             }
             for (j, b) in model.jobs.iter().enumerate() {
                 let release = a.release.max(b.release);
+
                 if a.load != b.load || release > a.latest.min(b.latest) {
                     continue;
                 }
@@ -55,6 +57,7 @@ impl Order {
                 }
             }
         }
+
         order
     }
 
@@ -71,6 +74,7 @@ impl Order {
     ) -> u64 {
         for i in bits(ending) {
             let swap = self.shorter[i] & eligible;
+
             if swap != 0 {
                 let a = &model.jobs[i];
                 let start = time - a.duration;

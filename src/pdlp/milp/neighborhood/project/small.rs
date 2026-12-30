@@ -38,6 +38,7 @@ pub(in crate::pdlp::milp) fn solve(
     {
         return None;
     }
+
     // The exact reader never reorders options. Borrow each sorted
     // input row and defer owning its members until expansion is needed.
     let mut slots = [&[][..]; super::calendar::N];
@@ -48,15 +49,18 @@ pub(in crate::pdlp::milp) fn solve(
         if count != 1 {
             return None;
         }
+
         if let Some(slot) = slots.get_mut(length) {
             *slot = cols;
             length += 1;
         } else {
             rest.push(cols);
         }
+
         covered += cols.len();
         Some(())
     })?;
+
     let groups = &slots[..length];
 
     if covered != ids.len() || p.constraints().values().iter().any(|&a| !small(a)) {
@@ -74,6 +78,7 @@ pub(in crate::pdlp::milp) fn solve(
         }
     }
     let elimination = Elimination::new(p, ids, true, &stop)?;
+
     if rest.is_empty()
         && let Some(schedule) = super::calendar::balances::read(p, groups, &elimination, &stop)
     {
@@ -198,6 +203,7 @@ fn checked(
     stop: &impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let sign = p.sense().sign();
+
     if stop() || x.iter().any(|&v| !small(v)) {
         return None;
     }

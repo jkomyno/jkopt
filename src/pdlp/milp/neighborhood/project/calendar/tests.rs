@@ -89,6 +89,7 @@ fn event_search_matches_arbitrary_slot_enumeration() {
         } else {
             65 + sample(131008)
         };
+
         let mut jobs = Vec::new();
         let priced = trial % 128 >= 96;
         let count = if priced { 9 + sample(3) } else { 4 + sample(4) };
@@ -113,13 +114,16 @@ fn event_search_matches_arbitrary_slot_enumeration() {
                 // Exercise full pricing independently even if the quick
                 // search already completed on this small instance.
                 search.prices = bound::Prices::new(&model, &|| false, Vec::new()).unwrap();
+
                 if let Some(best) = expected {
                     assert!(search.prices.lower <= best * SCALE);
                 }
+
                 search.found = false;
                 let maximum = model.jobs.iter().map(|j| j.cost(j.latest)).sum();
                 search.optimize::<true>(maximum).unwrap();
                 assert_eq!(search.found.then_some(search.ceiling), expected, "{jobs:?}");
+
                 answer
             };
             assert_eq!(answer.map(|(_, cost)| cost), expected, "{jobs:?}");
@@ -326,9 +330,11 @@ fn exhausted_unpriced_search_unwinds_before_pricing_the_same_calendar() {
     assert_eq!(result.ceiling, 286);
     assert!(!result.prices.cost.is_empty());
     assert!(result.budget < WORK - 8192);
+
     for (i, &t) in result.solution[..12].iter().enumerate() {
         assert_eq!(t, i * (i + 1) / 2);
     }
+
     assert!(result.ending.iter().all(|&n| n == 0));
     assert!(result.finishing.iter().all(|&n| n == 0));
 
@@ -354,6 +360,7 @@ fn scaled_capacity_preserves_every_simultaneous_set() {
         let jobs = loads.map(|load| (0, 1, 1, load, 0));
         let model = Calendar::from_jobs(make(capacity, &jobs).jobs, capacity);
         assert_eq!(model.as_ref().map(|m| m.capacity), expected);
+
         if let Some(model) = model {
             for subset in 0..1 << loads.len() {
                 let input: usize = bits(subset).map(|i| loads[i]).sum();
@@ -379,6 +386,7 @@ fn irregular_capacity_handles_ties_and_single_unit_differences() {
     jobs[63].3 = 2000;
     let model = make(2000, &jobs);
     let events = Events::new(&model);
+
     for room in 0..=2000 {
         let expected = model
             .jobs
@@ -388,6 +396,7 @@ fn irregular_capacity_handles_ties_and_single_unit_differences() {
             .fold(0, |mask, (i, _)| mask | (1 << i));
         assert_eq!(events.fits::<true>(room), expected);
     }
+
     let model = make(
         2000,
         &[(0, 2, 1, 1000, 0), (0, 2, 1, 1000, 0), (0, 2, 1, 1001, 0)],
@@ -406,6 +415,7 @@ fn subunit_load_prices_round_toward_a_lower_bound() {
     // may only get smaller, including across an idle event.
     assert_eq!(bound::charge(-2049, 1, true), -2);
     assert_eq!(bound::charge(2049, 1, true), 1);
+
     for amount in [1, 1000, 2047, 3009, 65535, 131072] {
         for price in [1, 3, 127, 2048, 2059, 65536] {
             let at = |p| bound::charge(p, amount, true);

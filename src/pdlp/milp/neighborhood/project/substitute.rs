@@ -147,16 +147,20 @@ impl Elimination {
         let n = p.num_vars();
         let mut ptr = Vec::with_capacity(self.rows.len() + 1);
         ptr.push(0u32);
+
         let mut indices = Vec::<u32>::new();
         let mut values = Vec::<f64>::new();
+
         let mut scratch = vec![0.; n];
 
         for (r, target) in self.rows.iter().enumerate() {
             if r.is_multiple_of(32) && stop() {
                 return None;
             }
+
             let (cols, vs) = p.constraints().row(self.source(target.variable)?);
             let mut pivot = 0.;
+
             for (&k, &a) in cols.iter().zip(vs) {
                 if k as usize == target.variable {
                     pivot = a;
@@ -169,6 +173,7 @@ impl Elimination {
                         let j = row as usize;
                         let range = ptr[j] as usize..ptr[j + 1] as usize;
                         self.budget = self.budget.checked_sub(range.len())?;
+
                         for t in range {
                             scratch[indices[t] as usize] -= a * values[t];
                         }
@@ -177,8 +182,10 @@ impl Elimination {
             }
 
             self.budget = self.budget.checked_sub(n)?;
+
             for (k, entry) in scratch.iter_mut().enumerate() {
                 let v = std::mem::take(entry) / pivot;
+
                 if self.exact && !(0. ..=small::MAX).contains(&v) {
                     return None;
                 }
@@ -195,6 +202,7 @@ impl Elimination {
         if values.is_empty() || stop() {
             return None;
         }
+
         drop(scratch);
         drop(self.forms);
         let columns = Csr::from_raw_parts(self.rows.len(), n, ptr, indices, values)

@@ -50,6 +50,7 @@ pub(super) fn dominated(
     let mut used = model.capacity - state.room;
     let mut loads = [0; SPAN];
     loads[0] = used as u32;
+
     for k in 1..SPAN.min(model.horizon - time) {
         used -= ending[time + k];
         loads[k] = used as u32;
@@ -99,6 +100,7 @@ mod tests {
             lower: 0,
             free: 0,
         };
+
         let test = |table: &mut [Prefix], state, total, end| {
             let mut ending = [0; HORIZON + 1];
             ending[end] = 950;

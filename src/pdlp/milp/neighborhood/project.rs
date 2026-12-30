@@ -7,6 +7,7 @@ mod calendar;
 mod substitute;
 
 use substitute::Elimination;
+
 pub(super) mod small;
 
 struct Row {

@@ -116,8 +116,10 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     } else {
         SCALE
     };
+
     let scaled =
         units * CAPACITY as i64 * i64::from(precision) / model.capacity.max(CAPACITY) as i64;
+
     let cap = scaled as f64 / f64::from(precision);
     // Discrete loads often leave small gaps in an otherwise full
     // calendar. Nudge the price proposal toward scarcer capacity by
@@ -142,6 +144,7 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
         width = width.max(job.latest + 1 - job.release);
 
         let square = (job.load as u64).pow(2);
+
         for t in job.release..=job.latest {
             degree[t] += square;
             degree[t + job.duration] += square;
