@@ -51,7 +51,11 @@ impl Change<'_> {
     pub(super) fn expand(&self, x: &mut [f64]) {
         for (j, (v, choice)) in x.iter_mut().zip(&self.votes).enumerate() {
             if choice.reverse() {
-                *v = self.source.upper()[j] - *v;
+                *v = if choice.binary {
+                    self.source.upper()[j] - *v
+                } else {
+                    -*v
+                };
             } else if choice.binary {
                 *v += self.source.lower()[j];
             }
@@ -63,13 +67,29 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     let vars = p.var_bounds();
     let bit = |j| consecutive(vars.lower()[j], vars.upper()[j]);
 
-    if !ids.iter().any(|&j| bit(j)) {
+    let c = p.objective();
+    let total = super::reduce::total_column(p);
+    let reverse_free = |j: usize| {
+        c[j] * p.sense().sign() < 0.
+            && Some(j) != total
+            && vars.lower()[j] == f64::NEG_INFINITY
+            && vars.upper()[j] == f64::INFINITY
+    };
+
+    if !ids.iter().any(|&j| bit(j)) && !(0..c.len()).any(reverse_free) {
         return None;
     }
 
+    // A free response or cost column can be represented by its
+    // negative. Prefer a positive marginal cost in minimization units.
+    // Negation needs no constant shift. Keep a single explicit total
+    // in its original units until its defining row has been projected.
     let mut votes = vec![Vote::default(); p.num_vars()];
-    let c = p.objective();
-    let total = super::reduce::total_column(p);
+    for (j, vote) in votes.iter_mut().enumerate() {
+        if reverse_free(j) {
+            vote.record(Signal::Price, true);
+        }
+    }
     let base = ids
         .iter()
         .filter(|&&j| bit(j))
@@ -278,10 +298,7 @@ pub(super) fn restore<'a>(
 ) -> Option<Change<'a>> {
     let votes = advise(p, ids, stop)?;
     let prices = p.objective();
-    let changed = ids
-        .iter()
-        .copied()
-        .filter(|&j| votes[j].reverse() && prices[j] != 0.);
+    let changed = (0..prices.len()).filter(|&j| votes[j].reverse() && prices[j] != 0.);
 
     // A standalone translation may round a price or a budget even
     // when the combined translation and reversal are exact. Apply
@@ -372,6 +389,40 @@ pub(super) fn restore<'a>(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn free_price_signs_need_no_shift_or_binary_decision() {
+        for (sign, build) in [
+            (1., Problem::minimize as fn(_, _, _, _) -> _),
+            (-1., Problem::maximize),
+        ] {
+            let p = build(
+                vec![-3. * sign, 2. * sign, -sign, 0.],
+                Csr::from_triplets(1, 4, [(0, 0, -1.), (0, 1, 1.), (0, 2, 2.), (0, 3, -1.)])
+                    .unwrap(),
+                Bounds::at_least(vec![7.]).unwrap(),
+                Bounds::new(
+                    vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 0., 0.],
+                    vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, 5.],
+                )
+                .unwrap(),
+            )
+            .unwrap()
+            .with_offset(0.125)
+            .unwrap();
+            let change = restore(&p, &[3], &|| false).unwrap();
+            let q = &change.problem;
+            assert_eq!(q.objective(), [3. * sign, 2. * sign, -sign, 0.]);
+            assert_eq!(q.offset(), p.offset());
+            assert_eq!(q.var_bounds(), p.var_bounds());
+            let mut point = [4., 1., 2., 2.];
+            let a = q.constraints().row(0).1;
+            let v: f64 = a.iter().zip(point).map(|(&w, x)| w * x).sum();
+            assert!(q.row_bounds().lower()[0] <= v && v <= q.row_bounds().upper()[0]);
+            change.expand(&mut point);
+            assert_eq!(point, [-4., 1., 2., 2.]);
+        }
+    }
 
     #[test]
     fn decimal_cost_can_be_exact_at_one_integer_endpoint_only() {
