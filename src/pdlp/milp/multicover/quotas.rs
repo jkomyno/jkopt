@@ -6,6 +6,8 @@
 
 use super::super::{Incumbent, Problem, candidate, rounding};
 
+mod components;
+
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
@@ -47,6 +49,9 @@ pub(in crate::pdlp::milp) fn solve(
         }
         let mask = cols.iter().fold(0u64, |set, &j| set | 1 << j);
         rows.push((mask, (2. * lo) as u32));
+    }
+    if let Some(x) = components::solve(&rows, binary, n, &stop) {
+        return candidate(p, x, ids, 0.);
     }
     if unit == 1 {
         for (_, v) in &mut rows {

@@ -77,12 +77,24 @@ fn grouping_matches_quarter_grid_on_mixed_demands() {
         }
         let p = instance(10, &rows, i % 4 >= 2);
         let best = enumerate(&rows);
-        if let Some(point) = solve(&p, &ids, || false) {
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(
+            point.objective,
+            -3.25 + p.sense().sign() * f64::from(best) / 4.
+        );
+        let grouped = Cover::new(&rows, 127, 2).unwrap();
+        if let Some(plan) = grouped.search(&|| false) {
             matched += 1;
-            assert_eq!(point.violation, 0.);
             assert_eq!(
-                point.objective,
-                -3.25 + p.sense().sign() * f64::from(best) / 4.
+                4 * plan.selected.count_ones() + 2 * plan.half.count_ones(),
+                best
+            );
+            assert!(
+                rows.iter()
+                    .all(|&(mask, d)| 2 * (mask & plan.selected).count_ones()
+                        + (mask & plan.half).count_ones()
+                        >= d)
             );
         }
     }
@@ -92,11 +104,32 @@ fn grouping_matches_quarter_grid_on_mixed_demands() {
 #[test]
 fn fractional_cost_between_levels_requires_more_proof() {
     for d in [1, 2] {
-        let p = instance(4, &[(1, 2), (6, d), (10, d), (12, d)], false);
+        let rows = [(1, 2), (6, d), (10, d), (12, d)];
+        let p = instance(4, &rows, false);
         // The triangle costs 3/4 or 3/2. A feasible point on the
         // next price level cannot be used to round the optimum up.
-        assert!(solve(&p, &[0], || false).is_none());
+        let unit = if d == 1 { 2 } else { 1 };
+        let scaled = rows.map(|(mask, b)| (mask, b * unit / 2));
+        let grouped = Cover::new(&scaled, 1, unit).unwrap();
+        assert!(grouped.search(&|| false).is_none());
+        let point = solve(&p, &[0], || false).unwrap();
+        assert_eq!(point.objective, -2.25 + 0.75 * f64::from(d));
+        assert_eq!(point.violation, 0.);
     }
+}
+
+#[test]
+fn disconnected_triangles_and_optional_switches() {
+    let rows = [(1, 2), (6, 1), (10, 1), (12, 1), (48, 1), (80, 1), (96, 1)];
+    let p = instance(7, &rows, false);
+    let point = solve(&p, &[0], || false).unwrap();
+    assert_eq!(point.objective, -0.75);
+    assert_eq!(point.x[1..], [0.25; 6]);
+
+    let p = instance(4, &[(3, 2), (5, 2), (9, 2)], false);
+    let point = solve(&p, &[0], || false).unwrap();
+    assert_eq!(point.objective, -2.25);
+    assert_eq!(point.x, [1., 0., 0., 0.]);
 }
 
 #[test]
