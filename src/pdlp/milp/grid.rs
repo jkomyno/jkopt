@@ -2,7 +2,11 @@
 //! Each axis of length L with separation d takes floor(L/d)+1 cells,
 //! including the upper endpoint. Coordinates may be continuous.
 
-use super::{Problem, integral::Signs, rounding::quotient};
+use super::{
+    Problem,
+    integral::Signs,
+    rounding::{quotient, sum},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Point = Vec<u32>;
@@ -74,7 +78,6 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     let rows = p.row_bounds();
 
     let mut gates = vec![None; n];
-    let mut groups = Vec::new();
 
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
@@ -96,45 +99,76 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
             if h.is_finite() {
                 hi[j] = hi[j].min(quotient(h, *scale).1);
             }
-        } else if (2..=12).contains(&cols.len())
-            && cols.iter().all(|&j| binary[j as usize])
-            && a[0] != 0.
-            && a.iter().all(|&v| v == a[0])
-        {
-            // At least one switch must be zero even if the implied
-            // cardinality limit rounds up.
-            let side = if a[0] > 0. { h } else { l };
-
-            if side.is_finite() && quotient(side, a[0]).1 < cols.len() as f64 {
-                groups.push(cols);
-            }
-        } else if cols.len() == 3 && (l > 0. || h < 0.) {
+        } else if cols.len() == 3 {
             let mut from = None;
             let mut to = None;
             let mut gate = None;
 
             for (&j, &v) in cols.iter().zip(a) {
                 if binary[j as usize] {
-                    gate = Some(j as usize);
+                    gate = Some((j as usize, v));
                 } else if v > 0. {
                     to = Some((j, v));
                 } else if v < 0. {
                     from = Some((j, -v));
                 }
             }
-            // Drop the switch when it is off. Only a common multiplier
-            // on the coordinates gives a lower bound on their distance.
-            if let (Some(j), Some((x, vx)), Some((y, vy))) = (gate, from, to)
+            // Either bit value can impose a distance. Keeping just one
+            // implication per column weakens the conflict test safely.
+            if let (Some((j, v)), Some((x, vx)), Some((y, vy))) = (gate, from, to)
                 && vx == vy
-                && let Some(d) = small(quotient(l.max(-h), vx).0)
-                && d > 0
             {
-                gates[j] = Some(if l > 0. { (x, y, d) } else { (y, x, d) });
+                for active in [false, true] {
+                    let shift = if active { -v } else { 0. };
+                    let min = if l.is_finite() { sum(l, shift).0 } else { l };
+                    let max = if h.is_finite() { sum(h, shift).1 } else { h };
+                    if let Some(d) = small(quotient(min.max(-max), vx).0)
+                        && d > 0
+                    {
+                        gates[j] = Some(if min > 0. {
+                            (x, y, d, active)
+                        } else {
+                            (y, x, d, active)
+                        });
+                        break;
+                    }
+                }
             }
         }
     }
 
-    if groups.is_empty() || gates.iter().all(Option::is_none) {
+    if gates.iter().all(Option::is_none) {
+        return false;
+    }
+
+    // A row implies a separation if the assignment with every
+    // direction inactive violates a side. This works with arbitrary
+    // signs and weights. Enclose the activity before comparing.
+    let mut groups = Vec::new();
+    'row: for i in 0..p.num_rows() {
+        if i % 256 == 0 && stop() {
+            return false;
+        }
+        let (cols, a) = p.constraints().row(i);
+        if !(2..=12).contains(&cols.len()) {
+            continue;
+        }
+        let (mut min, mut max) = (0., 0.);
+        for (&j, &v) in cols.iter().zip(a) {
+            let Some((_, _, _, active)) = gates[j as usize] else {
+                continue 'row;
+            };
+            if !active {
+                min = sum(min, v).0;
+                max = sum(max, v).1;
+            }
+        }
+        if min > rows.upper()[i] || max < rows.lower()[i] {
+            groups.push(cols);
+        }
+    }
+
+    if groups.is_empty() {
         return false;
     }
 
@@ -158,7 +192,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         }
 
         for &j in cols {
-            if let Some((x, y, _)) = gates[j as usize] {
+            if let Some((x, y, _, _)) = gates[j as usize] {
                 axes.join(x as usize, y as usize, false);
 
                 for k in [x, y] {
@@ -173,7 +207,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     let mut graphs = BTreeMap::<Grid, Graph>::new();
     let mut directions = Vec::new();
 
-    // At least one gate in each group is zero. Its row then enforces
+    // At least one gate in each group is active. Its row then enforces
     // y - x >= d. Ignore directions impossible even at box extremes.
     'group: for cols in groups {
         if stop() {
@@ -183,7 +217,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         directions.clear();
 
         for &j in cols {
-            let Some((x, y, d)) = gates[j as usize] else {
+            let Some((x, y, d, _)) = gates[j as usize] else {
                 continue 'group;
             };
             let (Some(l), Some(h)) = (small(lo[x as usize]), small(hi[y as usize])) else {
@@ -241,7 +275,7 @@ mod tests {
 
     #[test]
     fn separated_points_include_the_upper_boundary_and_need_every_pair() {
-        for ((n, missing, reverse), rescale) in [
+        for (((n, missing, reverse), rescale), complement) in [
             (9, false, false),
             (10, false, false),
             (10, true, false),
@@ -251,6 +285,7 @@ mod tests {
         ]
         .into_iter()
         .flat_map(|case| [(case, false), (case, true)])
+        .flat_map(|case| (0u32..16).map(move |mask| (case, mask)))
         {
             // Interleave axes and reverse only the second coordinate order.
             let x = |i| if reverse { 2 * i } else { i };
@@ -322,6 +357,22 @@ mod tests {
                 }
             }
 
+            // Try all sixteen choices of active switch values for the
+            // four directed separations, including opposite row signs.
+            let flipped = |j: usize| j >= 2 * n && (complement >> ((j - 2 * n) % 4)) & 1 != 0;
+            for (i, j, a) in &mut entries {
+                if flipped(*j) {
+                    lo[*i] -= *a;
+                    hi[*i] -= *a;
+                    *a = -*a;
+                }
+            }
+            for &j in &ids {
+                if flipped(j) {
+                    point[j] = 1. - point[j];
+                }
+            }
+
             let p = Problem::minimize(
                 vec![0.; point.len()],
                 Csr::from_triplets(lo.len(), point.len(), entries).unwrap(),
@@ -331,6 +382,10 @@ mod tests {
             .unwrap();
 
             if n == 10 && !missing {
+                assert!(conflict(&p, &ids, || false));
+                if !matches!(complement, 0 | 5 | 15) {
+                    continue;
+                }
                 let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
                 assert_eq!(result.status, MilpStatus::Infeasible);
                 assert_eq!(result.nodes, 0);
