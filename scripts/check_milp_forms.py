@@ -23,7 +23,15 @@ SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED)
-GENERATED = ("generated", "delivery", "fleet", "volume", "horizon", "long-fleet")
+GENERATED = (
+    "generated",
+    "delivery",
+    "fleet",
+    "volume",
+    "horizon",
+    "long-fleet",
+    "scaled-fleet",
+)
 FIELDS = (
     "round",
     "form",
@@ -88,7 +96,7 @@ def generated(seed, count, panel="generated"):
             *((check_supply, suite) for suite in check_supply.SUITES),
             *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
         ]
-    elif panel in ("volume", "fleet", "horizon", "long-fleet"):
+    elif panel in ("volume", "fleet", "horizon", "long-fleet", "scaled-fleet"):
         if panel == "volume":
             import check_vehicle_volumes as source
         elif panel == "fleet":
@@ -96,12 +104,22 @@ def generated(seed, count, panel="generated"):
         else:
             import check_fleet_horizons as source
 
-        suites = source.LONG if panel == "long-fleet" else source.SUITES
+        if panel == "long-fleet":
+            suites = source.LONG
+        elif panel == "scaled-fleet":
+            suites = source.SCALED
+        else:
+            suites = source.SUITES
         families = [(source, suite) for suite in suites]
 
     for k in range(seed, seed + count):
         for module, suite in families:
             model = module.generate(k, suite)
+            value = module.optimum(model)
+            if panel == "scaled-fleet":
+                model, factor = module.scaled(model, k)
+                value *= factor
+                suite = f"scaled-{suite}"
             name = suite
             if panel != "generated":
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
@@ -109,7 +127,7 @@ def generated(seed, count, panel="generated"):
                 "manifest": "generated",
                 "name": f"{name}-{k}",
                 "status": "opt",
-                "objective": format(float(module.optimum(model)), ".17g"),
+                "objective": format(float(value), ".17g"),
                 "original": module.mps(model),
             }
             yield reference, reference

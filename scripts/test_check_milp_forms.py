@@ -324,6 +324,7 @@ class FormsTest(unittest.TestCase):
             ("volume", 5),
             ("horizon", 7),
             ("long-fleet", 4),
+            ("scaled-fleet", 6),
         ):
             _, cases, _ = selection(
                 argparse.ArgumentParser(),

@@ -79,6 +79,26 @@ def competition(rng, suite):
 # Vary the number of vehicles independently of the size of each
 # order book. The joint inventory fits even with up to 16 vehicles.
 LONG = ("week", "split", "mixed", "dense")
+SCALED = (*LONG, "heavy", "equal")
+
+
+def scaled(data, seed):
+    """Rescale all flows and stop prices by the same positive factor.
+
+    Multiplying every continuous variable by this factor maps feasible
+    schedules in both directions. All binary decisions stay unchanged.
+    """
+    factor = Random(seed).randrange(11, 83)
+    days = []
+    for day in data.days:
+        trucks = tuple(
+            Truck(factor * t.capacity, tuple(factor * x for x in t.fees))
+            for t in day.trucks
+        )
+        demand = tuple(factor * x for x in day.demand)
+        supply = tuple(factor * x for x in day.supply)
+        days.append(Date(demand, day.penalty, supply, trucks))
+    return data._replace(days=days), factor
 
 
 def long_calendar(rng, suite):
