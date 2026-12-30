@@ -98,7 +98,9 @@ def generated(seed, count, panel="generated"):
     if panel == "limits":
         import check_shared_limits
 
-        families = [(check_shared_limits, suite) for suite in check_shared_limits.SUITES]
+        families = [
+            (check_shared_limits, suite) for suite in check_shared_limits.SUITES
+        ]
     elif panel == "renewal":
         families = [(check_renewals, suite) for suite in check_renewals.SUITES]
     elif panel == "delivery":
@@ -273,7 +275,7 @@ def form(original, target, style, order):
     return target, changes
 
 
-def selection(parser, argv=None):
+def selection(parser, argv=None, *, default_nodes=1_000_000_000):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
@@ -298,7 +300,7 @@ def selection(parser, argv=None):
         help="restrict the comparison to these exact case names, in panel order",
     )
     parser.add_argument("--orders", nargs="+")
-    parser.add_argument("--nodes", type=int, default=1_000_000_000)
+    parser.add_argument("--nodes", type=int, default=default_nodes)
     args = parser.parse_args(argv)
     if args.rounds < 1 or args.nodes < 1:
         parser.error("rounds and node limits must be positive")
@@ -365,8 +367,22 @@ def executable(name):
     return binary
 
 
+def prepare(case, tmp, style, order):
+    """Read the pinned input and validate any changes to its coordinates."""
+    from compare_miplib import unpack
+
+    group, name = case["manifest"], case["name"]
+    original = tmp / f"{name}.mps"
+    if group == "generated":
+        original.write_text(case["original"])
+    elif not unpack(case, original, 128 << 20, ROOT / ".cache/benchmarks" / group):
+        raise ValueError(f"input too large for {name}")
+    path, changes = form(original, tmp / "variant.mps", style, order)
+    return original, path, changes
+
+
 def main():
-    from compare_miplib import run_local, unpack
+    from compare_miplib import run_local
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=executable)
@@ -387,16 +403,8 @@ def main():
         args, cases, orders, paired=bool(args.baseline)
     ):
         with tempfile.TemporaryDirectory() as tmp:
-            group, name = case["manifest"], case["name"]
-            original = Path(tmp) / f"{name}.mps"
-            if group == "generated":
-                original.write_text(case["original"])
-            elif not unpack(
-                case, original, 128 << 20, ROOT / ".cache/benchmarks" / group
-            ):
-                raise ValueError(f"input too large for {name}")
-            path, changes = form(
-                original, Path(tmp) / "variant.mps", args.form, fields["order"]
+            original, path, changes = prepare(
+                case, Path(tmp), args.form, fields["order"]
             )
             for position, label in enumerate(pair, 1):
                 point = Path(tmp) / f"{label}.tsv"
