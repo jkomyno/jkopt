@@ -102,20 +102,30 @@ impl Merge {
 
             if let Some((k, a)) = switch {
                 let a = super::units::quotient(a, unit)?;
-                let bit = usize::from(a < 0.);
-                let delay = rhs - a.min(0.);
+                let mut record = |from, to, a: f64, rhs: f64| {
+                    let bit = usize::from(a < 0.);
+                    let delay = rhs - a.min(0.);
+                    if delay.next_down() <= 0.
+                        || !delay.is_finite()
+                        || switches[k][bit]
+                            .replace(Arc {
+                                from,
+                                to,
+                                lag: delay,
+                            })
+                            .is_some()
+                    {
+                        return None;
+                    }
+                    Some(())
+                };
+                record(from, to, a, rhs)?;
 
-                if delay.next_down() <= 0.
-                    || !delay.is_finite()
-                    || switches[k][bit]
-                        .replace(Arc {
-                            from,
-                            to,
-                            lag: delay,
-                        })
-                        .is_some()
-                {
-                    return None;
+                // Opposite rows with a common switch coefficient can
+                // become the two ends of a range during normalization.
+                let upper = p.row_bounds().upper()[i];
+                if sign > 0. && upper.is_finite() {
+                    record(to, from, -a, super::units::quotient(-upper, unit)?)?;
                 }
             } else {
                 if cols.len() != 2 || rhs <= 0. || lag[to] != 0. || next[from].replace(to).is_some()
@@ -461,6 +471,44 @@ mod tests {
             assert_eq!(restored.objective, point.objective);
             assert_eq!(bound, lower);
             assert_eq!(restored.violation, 0.);
+        }
+    }
+
+    #[test]
+    fn either_side_can_supply_the_upper_endpoint_of_a_switch_range() {
+        for seed in 0..64 {
+            let p = instance(seed, false, false);
+            let mut rows = Vec::new();
+            let mut lower = Vec::new();
+            let mut upper = Vec::new();
+            let side = p.row_bounds().lower();
+            for r in 0..6 {
+                let from = if r < 2 {
+                    r
+                } else {
+                    2 * r - 2 + ((seed >> r) & 1)
+                };
+                let hi = if r < 2 {
+                    f64::INFINITY
+                } else {
+                    -side[if from % 2 == 0 { from + 1 } else { from - 1 }]
+                };
+                let (js, vs) = p.constraints().row(from);
+                lower.push(3. * side[from]);
+                upper.push(3. * hi);
+                rows.extend(js.iter().zip(vs).map(|(&j, &a)| (r, j as usize, 3. * a)));
+            }
+            let packed = p
+                .with_linear_rows(
+                    Csr::from_triplets(6, 8, rows).unwrap(),
+                    Bounds::new(lower, upper).unwrap(),
+                )
+                .unwrap();
+            let (expected, lower) = trial(&p, &IDS, || false).unwrap();
+            let (pt, bound) = trial(&packed, &IDS, || false).unwrap();
+            assert_eq!(bound, lower);
+            assert_eq!(pt.objective, expected.objective);
+            assert_eq!(pt.violation, 0.);
         }
     }
 
