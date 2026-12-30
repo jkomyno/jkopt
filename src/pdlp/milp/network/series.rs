@@ -10,19 +10,19 @@ use super::Network;
 struct Edge {
     // Original flow column receiving the component's inflow.
     column: usize,
-    minimum: i64,
+    minimum: i32,
     // Outflow equals inflow minus internal net demand.
-    demand: i64,
-    cost: u64,
-    extra: u64,
+    demand: i32,
+    cost: u32,
+    extra: u32,
     // Excess over the minimum attainable for the quoted surcharge.
     // Negative when even the minimum has no such realization.
-    spare: i64,
+    spare: i32,
 }
 
 enum Split {
-    Series { net: i64 },
-    Parallel { left_min: i64, right_max: i64 },
+    Series { net: i32 },
+    Parallel { left_min: i32, right_max: i32 },
 }
 
 struct Step {
@@ -40,8 +40,8 @@ impl Step {
         self.restore_limit(x, limit)
     }
 
-    fn restore_limit(&self, x: &mut [f64], limit: i64) {
-        let amount = x[self.left] as i64;
+    fn restore_limit(&self, x: &mut [f64], limit: i32) {
+        let amount = x[self.left] as i32;
         let right = match self.split {
             Split::Series { net } => amount - net,
             Split::Parallel { left_min, .. } => {
@@ -84,7 +84,7 @@ impl Edge {
         self.extra = self.extra.min(b.extra);
     }
 
-    fn series(self, balance: i64, b: Self, history: &mut Vec<Step>) -> Self {
+    fn series(self, balance: i32, b: Self, history: &mut Vec<Step>) -> Self {
         let net = self.demand + balance;
         let minimum = self.minimum.max(net + b.minimum);
         let left = minimum - self.minimum;
@@ -104,7 +104,7 @@ impl Edge {
             demand: net + b.demand,
             cost,
             extra: self.cost + b.cost + self.extra + b.extra - cost,
-            spare: (self.spare - left).min(b.spare - right),
+            spare: (self.spare - left).min(b.spare - right).max(-1),
         }
     }
 }
@@ -148,8 +148,10 @@ impl Network {
             return None;
         }
 
-        // At most 512 integer balances and 2,048 fees and capacities
-        // bounded by 10^6. All restored amounts are exact in binary64.
+        // At most 2,048 fees and capacities of 10^6 each. Even
+        // their sums fit in a signed word. The 512 balances bound
+        // every internal demand and minimum by 512 * 10^6. An
+        // impossible spare is clamped to -1 after each subtraction.
         let mut cost: Vec<_> = self
             .arcs
             .iter()
@@ -158,8 +160,8 @@ impl Network {
                 minimum: 0,
                 demand: 0,
                 cost: 0,
-                extra: arc.cost,
-                spare: arc.capacity as i64,
+                extra: arc.cost as u32,
+                spare: arc.capacity as i32,
             })
             .collect();
 
@@ -203,7 +205,7 @@ impl Network {
                 return None;
             }
 
-            let edge = cost[i].series(self.balance[mid], cost[j], &mut history);
+            let edge = cost[i].series(self.balance[mid] as i32, cost[j], &mut history);
             dest[j] = n;
             nodes[v].input.remove(j);
             if let Some(k) = direct(u, v, &dest) {
@@ -231,15 +233,15 @@ impl Network {
         }
         let u = self.arcs[i].from;
         let edge = cost[i];
-        let input = -self.balance[u];
+        let input = -self.balance[u] as i32;
 
-        if stop() || input < edge.minimum || input - edge.demand != self.balance[v] {
+        if stop() || input < edge.minimum || input - edge.demand != self.balance[v] as i32 {
             return None;
         }
         let price = edge.cost + if input > edge.minimum { edge.extra } else { 0 };
         let (price, mut x) = if input - edge.minimum > edge.spare {
             let Some(answer) = capacity::expand(self, &history, edge.column, input, stop) else {
-                return Some((price, None));
+                return Some((u64::from(price), None));
             };
             answer
         } else {
@@ -255,6 +257,6 @@ impl Network {
                 x[arc.switch] = 1.;
             }
         }
-        Some((price, Some(x)))
+        Some((u64::from(price), Some(x)))
     }
 }

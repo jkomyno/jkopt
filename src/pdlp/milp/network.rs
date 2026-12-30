@@ -757,6 +757,30 @@ mod tests {
     }
 
     #[test]
+    fn full_fee_and_volume_ranges_survive_contraction() {
+        // Eight parallel lanes at each of 256 stages. All 2,048
+        // charges are necessary when each lane can carry 1/8.
+        for (fee, room) in [(1_000_000, 125_000.), (0, 1_000_000.)] {
+            let edges: Vec<_> = (0..256).flat_map(|i| [(i, i + 1, fee); 8]).collect();
+            let mut demand = [0; 257];
+            demand[0] = -1_000_000;
+            demand[256] = 1_000_000;
+            let (p, ids) = instance(&edges, &demand, room);
+            let graph = Network::read(&p, &ids).unwrap();
+            let (price, plan) = graph.series(&|| false).unwrap();
+            assert_eq!(price, 2048 * fee);
+            let checked = candidate(&p, plan.unwrap(), &ids, 0.).unwrap();
+            assert_eq!(checked.objective, price as f64 - 7.);
+        }
+        let edges = vec![(0, 1, 0); 2048];
+        let (p, ids) = instance(&edges, &[-1_000_000, 1_000_000], 1_000_000.);
+        let graph = Network::read(&p, &ids).unwrap();
+        let (price, plan) = graph.series(&|| false).unwrap();
+        assert_eq!(price, 0);
+        assert!(candidate(&p, plan.unwrap(), &ids, 0.).is_some());
+    }
+
+    #[test]
     fn bounded_component_prices_match_every_available_split() {
         // Two branches consume or inject a unit, with a direct route
         // in parallel. Exercise zero fees and both contraction orders.

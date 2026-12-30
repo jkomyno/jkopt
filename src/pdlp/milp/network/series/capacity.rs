@@ -13,21 +13,21 @@ use std::cmp::Reverse;
 
 #[derive(Clone, Copy)]
 struct Offer {
-    limit: i64,
-    price: u64,
+    limit: i32,
+    price: u32,
     // At a parallel split, how much the second component can carry.
-    right: i64,
+    right: i32,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Profile {
-    minimum: i64,
+    minimum: i32,
     begin: usize,
     end: usize,
 }
 
 impl Profile {
-    fn at(self, offers: &[Offer], amount: i64) -> Option<Offer> {
+    fn at(self, offers: &[Offer], amount: i32) -> Option<Offer> {
         if amount < self.minimum {
             return None;
         }
@@ -40,12 +40,12 @@ impl Profile {
 
 struct Table {
     offers: Vec<Offer>,
-    total: i64,
+    total: i32,
     work: usize,
 }
 
 impl Table {
-    fn series(&mut self, a: Profile, b: Profile, net: i64) -> Option<Profile> {
+    fn series(&mut self, a: Profile, b: Profile, net: i32) -> Option<Profile> {
         // Increasing the input increases both path flows by the same
         // amount. Move directly to the next step on either path.
         self.work = self.work.checked_sub(a.end - a.begin + b.end - b.begin)?;
@@ -122,21 +122,21 @@ pub(super) fn expand(
     graph: &Network,
     history: &[Step],
     root: usize,
-    input: i64,
+    input: i32,
     stop: &impl Fn() -> bool,
-) -> Option<(u64, Vec<f64>)> {
+) -> Option<(u32, Vec<f64>)> {
     let n = graph.arcs.len();
     // In a directed series-parallel graph no arc carries more than
     // all external supply, including supply at internal vertices.
     let mut table = Table {
-        total: graph.balance.iter().map(|&v| v.max(0)).sum(),
+        total: graph.balance.iter().map(|&v| v.max(0) as i32).sum(),
         offers: Vec::with_capacity(n * 4),
         work: 1 << 18,
     };
     let mut slots = vec![Profile::default(); 2 * n];
     for a in &graph.arcs {
         let begin = table.offers.len();
-        let limit = (a.capacity as i64).min(table.total);
+        let limit = (a.capacity as i32).min(table.total);
         if a.cost != 0 && limit > 0 {
             table.offers.push(Offer {
                 limit: 0,
@@ -146,7 +146,7 @@ pub(super) fn expand(
         }
         table.offers.push(Offer {
             limit,
-            price: if limit > 0 { a.cost } else { 0 },
+            price: if limit > 0 { a.cost as u32 } else { 0 },
             right: 0,
         });
         slots[a.flow] = Profile {
@@ -176,7 +176,7 @@ pub(super) fn expand(
     let mut x = vec![0.; 2 * n];
     x[root] = input as f64;
     for step in history.iter().rev() {
-        let amount = x[step.left] as i64;
+        let amount = x[step.left] as i32;
         let offer = slots[step.right].at(&table.offers, amount)?;
         step.restore_limit(&mut x, offer.right);
     }
