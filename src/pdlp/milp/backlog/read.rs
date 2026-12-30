@@ -15,7 +15,7 @@ pub(super) struct Link {
     pub(super) mode: i32,
 }
 
-fn triggers(p: &Problem, integer: &[bool], cost: &[f64]) -> Vec<Link> {
+fn triggers(p: &Problem, integer: &[bool], cost: &[f64], unit_rates: bool) -> Vec<Link> {
     let mut link = vec![
         Link {
             gate: NONE,
@@ -46,7 +46,7 @@ fn triggers(p: &Problem, integer: &[bool], cost: &[f64]) -> Vec<Link> {
             continue;
         };
         for j in flows {
-            if integer[j] || cost[j] != 0. {
+            if integer[j] || (!unit_rates && cost[j] != 0.) {
                 continue;
             }
             if cost[z] != 0. {
@@ -61,7 +61,7 @@ fn triggers(p: &Problem, integer: &[bool], cost: &[f64]) -> Vec<Link> {
 }
 
 // Each equality is b_t + sum(x_t) - b_{t-1} = demand_t.
-// Only priced backlogs and unpriced gated flows enter these rows.
+// Only priced backlogs and gated deliveries enter these rows.
 fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(usize, Stage)> {
     let rows = p.row_bounds();
     if rows.lower()[i] != rows.upper()[i] {
@@ -105,9 +105,9 @@ fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(us
 }
 
 // A finite chain must start with an equality containing a priced
-// backlog and one or more unpriced deliveries, all on the same side.
+// backlog and one or more deliveries, all on the same side.
 // Rule out unrelated models before allocating column maps.
-fn starts(p: &Problem) -> bool {
+fn starts(p: &Problem, unit_rates: bool) -> bool {
     let rows = p.row_bounds();
     (0..p.num_rows()).any(|i| {
         if rows.lower()[i] != rows.upper()[i] {
@@ -125,7 +125,8 @@ fn starts(p: &Problem) -> bool {
             .iter()
             .map(|&j| p.objective()[j as usize])
             .filter(|&v| v != 0.);
-        priced.next().is_some_and(|v| small(v.abs()).is_some()) && priced.next().is_none()
+        priced.next().is_some_and(|v| small(v.abs()).is_some())
+            && (unit_rates || priced.next().is_none())
     })
 }
 
@@ -137,7 +138,12 @@ pub(super) struct Orders {
     pub(super) last: Vec<bool>,
 }
 
-pub(super) fn orders(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Orders> {
+pub(super) fn orders(
+    p: &Problem,
+    ids: &[usize],
+    unit_rates: bool,
+    stop: &impl Fn() -> bool,
+) -> Option<Orders> {
     let n = p.num_vars();
     let cost = p.objective();
     let sign = p.sense().sign();
@@ -147,8 +153,8 @@ pub(super) fn orders(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         || p.num_rows() > 8192
         || p.constraints().nnz() > 65536
         || !ids.iter().any(|&j| cost[j] != 0.)
-        || !cost.contains(&0.)
-        || !starts(p)
+        || (!unit_rates && !cost.contains(&0.))
+        || !starts(p, unit_rates)
         || cost.iter().any(|&c| sign * c < 0.)
         || p.var_bounds().lower().iter().any(|&v| v < 0.)
         || stop()
@@ -160,7 +166,7 @@ pub(super) fn orders(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
     for &j in ids {
         integer[j] = true;
     }
-    let link = triggers(p, &integer, cost);
+    let link = triggers(p, &integer, cost, unit_rates);
     let mut stages = Vec::new();
     let mut position = vec![NONE; n];
     for i in 0..p.num_rows() {
@@ -215,7 +221,7 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
         position,
         link,
         last,
-    } = orders(p, ids, stop)?;
+    } = orders(p, ids, false, stop)?;
     let cost = p.objective();
     let sign = p.sense().sign();
     let mut routes = Vec::new();

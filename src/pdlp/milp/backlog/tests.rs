@@ -93,12 +93,24 @@ fn limited(p: &Problem, paired: usize, repeat: bool, first_cap: i32, total_cap: 
                         i32::from(first || (repeat && last)),
                         i32::from(last && !repeat),
                     ];
+                    if qty[..4]
+                        .iter()
+                        .zip(&p.var_bounds().upper()[4..8])
+                        .any(|(&q, &cap)| f64::from(q) > cap)
+                    {
+                        continue;
+                    }
+                    let freight = [a, b, x, y]
+                        .into_iter()
+                        .zip(&c[..4])
+                        .map(|(q, v)| f64::from(q) * v.abs())
+                        .sum::<f64>();
                     let bill: f64 = qty
                         .into_iter()
                         .zip(&c[4..])
                         .map(|(q, v)| f64::from(q) * v.abs())
                         .sum();
-                    best = best.min(bill);
+                    best = best.min(bill + freight);
                 }
             }
         }
@@ -294,4 +306,43 @@ fn an_offset_must_not_hide_the_price_of_an_extra_required_switch() {
     assert!(solve(&p, &ids, || false).is_none());
     let p = p.with_offset(1e30).unwrap();
     assert!(solve(&p, &ids, || false).is_none());
+}
+
+#[test]
+fn positive_unit_rates_and_delivery_deadlines_match_all_shipments() {
+    let ids = (8..14).collect::<Vec<_>>();
+    let mut draw = crate::pdlp::milp::random_index(183779);
+    for seed in 0..192 {
+        for paired in 0..4 {
+            let p = model(seed, paired, false);
+            let mut prices = p.objective().to_vec();
+            for c in &mut prices[..4] {
+                *c = p.sense().sign() * draw(20) as f64;
+            }
+            let mut hi = p.var_bounds().upper().to_vec();
+            if seed % 3 != 0 {
+                hi[6] = 0.;
+            }
+            if paired & 2 == 0 {
+                hi[7] = 0.;
+            }
+            let build = if seed % 2 == 0 {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+            let q = build(
+                prices,
+                p.constraints().clone(),
+                p.row_bounds().clone(),
+                Bounds::new(vec![0.; 14], hi).unwrap(),
+            )
+            .unwrap()
+            .with_offset(p.offset())
+            .unwrap();
+            let point = solve(&q, &ids, || false).unwrap();
+            assert_eq!(q.sense().sign() * point.objective, best(&q, paired, false));
+            assert_eq!(point.violation, 0.);
+        }
+    }
 }

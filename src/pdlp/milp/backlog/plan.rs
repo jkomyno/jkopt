@@ -37,6 +37,7 @@ struct Balance {
     column: usize,
     amount: usize,
     penalty: i64,
+    limit: usize,
 }
 
 struct Pool {
@@ -51,6 +52,7 @@ struct Dispatch {
     capacity: usize,
     modes: [u8; 2],
     deliveries: [u16; STREAMS],
+    rates: [u32; STREAMS],
 }
 
 struct Schedule {
@@ -73,7 +75,21 @@ fn members(mut set: u8) -> impl Iterator<Item = usize> {
 }
 
 impl Dispatch {
-    // All nonempty loads in a mode cost the same. In each pass extend
+    // For a delivery from backlog b to a, the charge is rate·(b-a).
+    // Adding rate·b to every source price leaves just one fixed fee
+    // inside the minimum. Then subtract rate·a at each destination.
+    fn translate(&self, axes: &[Axis], cost: &mut [i64], sign: i64) {
+        for (&rate, a) in self.rates.iter().zip(axes) {
+            if rate != 0 {
+                let step = sign * i64::from(rate);
+                for (i, c) in cost.iter_mut().enumerate() {
+                    *c += step * a.amount(i) as i64;
+                }
+            }
+        }
+    }
+
+    // All nonempty loads now have the same fee. In each pass extend
     // the cheapest reachable source by one more unit along any allowed
     // stream. Read larger indices first as sources, before overwriting
     // them. Retain one predecessor per dispatch and destination.
@@ -85,6 +101,7 @@ impl Dispatch {
         reach: &mut [u16],
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
+        self.translate(axes, cost, 1);
         for (i, v) in via.iter_mut().enumerate() {
             *v = i as u16;
         }
@@ -132,6 +149,7 @@ impl Dispatch {
                 *v = i as u16;
             }
         }
+        self.translate(axes, cost, -1);
         Some(())
     }
 }
@@ -188,7 +206,12 @@ impl Schedule {
                     continue;
                 }
                 for (b, a) in today.iter().zip(&self.axes) {
-                    *bill += a.amount(i) as i64 * b.penalty;
+                    let q = a.amount(i);
+                    if q > b.limit {
+                        *bill = INF;
+                        break;
+                    }
+                    *bill += q as i64 * b.penalty;
                 }
             }
         }
@@ -231,7 +254,7 @@ pub(in crate::pdlp::milp) fn solve(
     if p.num_vars() > 1024 {
         return None;
     }
-    let orders = read::orders(p, ids, &stop)?;
+    let orders = read::orders(p, ids, true, &stop)?;
     let schedule = Schedule::read(p, &orders)?;
     let mut x = vec![0.; p.num_vars()];
     let price = schedule.fill(&mut x, &stop)?;

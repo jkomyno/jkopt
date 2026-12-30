@@ -56,6 +56,7 @@ impl Schedule {
                     column: j,
                     amount: b.demand as usize,
                     penalty: b.penalty,
+                    limit: p.var_bounds().upper()[j].ceil() as usize,
                 }
             })
             .collect::<Vec<_>>();
@@ -77,6 +78,7 @@ impl Schedule {
                 fee: small(p.sense().sign() * p.objective()[gate])?,
                 day: cell[first] / n,
                 deliveries: [u16::MAX; STREAMS],
+                rates: [0; STREAMS],
                 modes: [0; 2],
                 capacity: 0,
             };
@@ -101,6 +103,7 @@ impl Schedule {
                 }
                 covered[j] = true;
                 d.deliveries[k] = j as u16;
+                d.rates[k] = small(p.sense().sign() * p.objective()[j])? as u32;
                 let other = o.link[j].mode;
                 split &= mode.abs() == other.abs();
                 d.modes[usize::from(mode != other)] |= 1 << k;
@@ -164,10 +167,9 @@ fn supplies(
         let Some(at) = cols.iter().position(|&j| flow(j as usize)) else {
             continue;
         };
-        if cols
-            .iter()
-            .any(|&j| o.integer[j as usize] || p.objective()[j as usize] != 0.)
-        {
+        if cols.iter().any(|&j| {
+            o.integer[j as usize] || (!flow(j as usize) && p.objective()[j as usize] != 0.)
+        }) {
             continue;
         }
         let sign = a[at];
