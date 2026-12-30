@@ -37,6 +37,7 @@ GENERATED = (
     "cycles",
     "transport",
     "lanes",
+    "scaled-transport",
 )
 FIELDS = (
     "round",
@@ -98,12 +99,14 @@ def generated(seed, count, panel="generated"):
         (check_start_choices, "direct-windows"),
         (check_start_choices, "peak-windows"),
     )
-    if panel in ("transport", "lanes"):
+    if panel in ("transport", "lanes", "scaled-transport"):
         import check_transport
 
-        suites = (
-            check_transport.SUITES if panel == "transport" else check_transport.EXTENDED
-        )
+        suites = {
+            "transport": check_transport.SUITES,
+            "lanes": check_transport.EXTENDED,
+            "scaled-transport": check_transport.SUITES + check_transport.EXTENDED,
+        }[panel]
         families = [(check_transport, suite) for suite in suites]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
@@ -142,6 +145,9 @@ def generated(seed, count, panel="generated"):
     for k in range(seed, seed + count):
         for module, suite in families:
             model = module.generate(k, suite)
+            if panel == "scaled-transport":
+                model = module.scaled(model, k)
+                suite = f"scaled-{suite}"
             value = module.optimum(model)
             if panel == "scaled-fleet":
                 model, factor = module.scaled(model, k)

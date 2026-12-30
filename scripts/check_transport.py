@@ -24,6 +24,11 @@ class Case(NamedTuple):
     loose: bool = False
     limits: dict[tuple[int, int], int] | None = None
 
+    # The integer oracle works in original units. The writer applies
+    # these factors to the quantities and unit tariffs respectively.
+    flow_unit: float = 1
+    price_unit: float = 1
+
     def cap(self, i, j):
         if (i, j) not in self.prices or (self.blocked and (i, j) == (0, 0)):
             return 0
@@ -59,6 +64,20 @@ def extended(seed, suite):
             rate = rng.randint(-8 if suite == "signed" else 0, 14)
             prices[i, j] = setup, rate
     return Case(supply, tuple(demand), prices, False, many, limits or None)
+
+
+def scaled(case, seed):
+    """Change shipment and currency units without changing the open lanes.
+
+    Scaling the flow, capacity and every margin by a common factor is
+    reversible for continuous shipments. Multiply the setup charges by
+    the same factor. A second factor scales the whole invoice.
+    """
+    rng = Random(seed)
+    multiple = rng.randrange(17, 128, 2)
+    volume = rng.choice([multiple, multiple / 8, multiple / 32, 1 / 16])
+    unit = 1 / (1 << rng.randint(1, 6))
+    return case._replace(flow_unit=volume, price_unit=unit)
 
 
 def generate(seed, suite):
@@ -113,12 +132,13 @@ def optimum(case):
 
     if sum(case.supply) != sum(case.demand):
         raise ValueError("unbalanced margins")
-    return cost(0, case.demand)
+    return cost(0, case.demand) * case.flow_unit * case.price_unit
 
 
 def mps(case, order=None):
-    rows = {f"s{i}": ("E", q) for i, q in enumerate(case.supply)}
-    rows.update({f"d{j}": ("E", q) for j, q in enumerate(case.demand)})
+    volume = case.flow_unit
+    rows = {f"s{i}": ("E", q * volume) for i, q in enumerate(case.supply)}
+    rows.update({f"d{j}": ("E", q * volume) for j, q in enumerate(case.demand)})
     cols, bounds = {}, {}
     for (i, j), (setup, rate) in case.prices.items():
         x, y, gate = (f"{prefix}{i}_{j}" for prefix in "xyg")
@@ -127,6 +147,9 @@ def mps(case, order=None):
         cap = sum(case.supply) if case.loose else min(case.supply[i], case.demand[j])
         if case.limits:
             cap = case.limits.get((i, j), cap)
+        cap *= volume
+        setup *= volume * case.price_unit
+        rate *= case.price_unit
         sign = 1 if (i + j) % 2 else -1
         rows[gate] = ("L" if sign == 1 else "G", 0)
         cols[x] = {"obj": setup, gate: -sign * cap}

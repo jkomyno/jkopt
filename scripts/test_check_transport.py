@@ -4,7 +4,7 @@
 # ///
 import unittest
 
-from check_transport import EXTENDED, SUITES, Case, generate, mps, optimum
+from check_transport import EXTENDED, SUITES, Case, generate, mps, optimum, scaled
 from test_compare_known_milp import KnownOptimum
 
 
@@ -29,6 +29,16 @@ class Transport(KnownOptimum):
             optimum(regular._replace(prices=prices)),
             optimum(regular._replace(blocked=True)),
         )
+
+    def test_unit_changes_retain_the_integral_oracle(self):
+        for suite in (*SUITES, *EXTENDED):
+            for seed in range(71432, 71436):
+                original = generate(seed, suite)
+                case = scaled(original, seed)
+                self.assertEqual(
+                    optimum(case), optimum(original) * case.flow_unit * case.price_unit
+                )
+                self.assert_highs_optimum(mps(case), optimum(case))
 
     def test_enumeration_matches_highs_in_each_order(self):
         for suite in SUITES:
