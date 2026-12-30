@@ -74,7 +74,37 @@ struct Trucks {
     scale: i64,
 }
 
-type Offer = (i64, u16, Prices, Prices);
+// Every assignment uses two tariffs from the same small set.
+// Store their indices alongside the bounds specific to this mask.
+struct Offer {
+    mask: u16,
+    pass: [u8; 2],
+    bound: [i64; 2],
+}
+
+impl Offer {
+    fn total(&self) -> i64 {
+        self.bound[0] + self.bound[1]
+    }
+}
+
+struct Offers {
+    rows: Vec<Offer>,
+    prices: [[Prices; 2]; PERIODS + 1],
+}
+
+impl Offers {
+    fn floor(&self) -> i64 {
+        self.rows[0].total()
+    }
+
+    fn pair(&self, row: &Offer) -> [Prices; 2] {
+        std::array::from_fn(|j| Prices {
+            bound: row.bound[j],
+            ..self.prices[row.pass[j] as usize][j]
+        })
+    }
+}
 
 const MASKS: usize = 1 << PERIODS;
 
@@ -130,15 +160,19 @@ impl Trucks {
     // tighten the cheapest joint assignment. The new tariffs also
     // improve other masks. Stop once a previous focus returns to
     // the front, or after at most one refinement per date.
-    fn offers(&self, budget: &mut Budget<'_>) -> Option<Vec<Offer>> {
+    fn offers(&self, budget: &mut Budget<'_>) -> Option<Offers> {
         let n = 1 << self.days;
         let full = (n - 1) as u16;
         let mut work = master::Work::default();
-        let mut all: Vec<_> = (0..=full)
-            .map(|mask| (0, mask, Prices::default(), Prices::default()))
+        let mut rows: Vec<_> = (0..=full)
+            .map(|mask| Offer {
+                mask,
+                pass: [0; 2],
+                bound: [0; 2],
+            })
             .collect();
         let mut seen = [false; MASKS];
-        let mut initial = [[0; PERIODS]; 2];
+        let mut prices = [[Prices::default(); 2]; PERIODS + 1];
         let mut focus = [full; 2];
         let mut values = [0; MASKS];
 
@@ -146,42 +180,37 @@ impl Trucks {
             for (j, side) in self.classes.iter().enumerate() {
                 let allow = focus[j];
                 let mut p = side.price(self, allow, &mut work, budget)?;
-                if pass == 0 {
-                    initial[j] = p.truck;
-                } else {
+                if pass > 0 {
                     // Fill the omitted dates from the first prices.
                     // They have no effect on the focus assignment.
                     for (t, v) in p.truck.iter_mut().enumerate().take(self.days) {
                         if allow & (1 << t) == 0 {
-                            *v = initial[j][t];
+                            *v = prices[0][j].truck[t];
                         }
                     }
                 }
 
+                prices[pass][j] = p;
                 side.reprice(self, p, &mut values[..n], budget)?;
-                for (sum, mask, a, b) in &mut all {
-                    let (old, index) = if j == 0 {
-                        (&mut *a, *mask)
-                    } else {
-                        (&mut *b, *mask ^ full)
-                    };
-                    let bound = values[index as usize];
-                    if pass == 0 || bound > old.bound {
-                        *old = Prices { bound, ..p };
+                for row in &mut rows {
+                    let mask = if j == 0 { row.mask } else { row.mask ^ full };
+                    let bound = values[mask as usize];
+                    if pass == 0 || bound > row.bound[j] {
+                        row.pass[j] = pass as u8;
+                        row.bound[j] = bound;
                     }
-                    *sum = a.bound + b.bound;
                 }
             }
 
-            let mask = all.iter().min_by_key(|r| r.0)?.1;
+            let mask = rows.iter().min_by_key(|r| r.total())?.mask;
             if std::mem::replace(&mut seen[mask as usize], true) {
                 break;
             }
             focus = [mask, mask ^ full];
         }
-        all.sort_unstable_by_key(|r| r.0);
+        rows.sort_unstable_by_key(|r| (r.total(), r.mask));
 
-        Some(all)
+        Some(Offers { rows, prices })
     }
 }
 
@@ -206,7 +235,7 @@ pub(super) fn price(
 ) -> Option<(f64, Option<Vec<f64>>)> {
     let data = Trucks::read(fleet)?;
     let offers = data.offers(budget)?;
-    let floor = lower(offers[0].0, UNIT);
+    let floor = lower(offers.floor(), UNIT);
 
     if data.scale == 0 {
         return Some((floor, None));

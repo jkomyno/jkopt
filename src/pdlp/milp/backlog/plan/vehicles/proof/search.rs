@@ -12,7 +12,7 @@
 //! Validate any resulting schedule on the original rows.
 
 use super::{
-    Budget, Offer, Trucks, UNIT,
+    Budget, Offers, Trucks, UNIT,
     assign::{Assignment, Trip},
     flow::Flow,
     screen::{Candidate, Screen},
@@ -52,16 +52,16 @@ impl Trucks {
 
     pub(super) fn search(
         &self,
-        all: &[Offer],
+        all: &Offers,
         w: &mut Workspace,
         budget: &mut Budget<'_>,
     ) -> Option<(i64, Option<[Assignment; 2]>)> {
         let full = (1 << self.days) - 1;
-        let mut best = self.down(all[0].0) + self.fees() * self.scale;
+        let mut best = self.down(all.floor()) + self.fees() * self.scale;
         let mut answer = None;
 
-        for &(bound, mask, a, b) in all {
-            if bound >= self.up(best) {
+        for row in &all.rows {
+            if row.total() >= self.up(best) {
                 break;
             }
 
@@ -69,6 +69,8 @@ impl Trucks {
                 return None;
             }
 
+            let mask = row.mask;
+            let [a, b] = all.pair(row);
             let right = &self.classes[1];
             let left = &self.classes[0];
             w.screen.list(

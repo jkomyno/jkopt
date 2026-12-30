@@ -269,7 +269,7 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
         }
         let offers = data.offers(&mut budget()).unwrap();
         let (value, _) = data.search(&offers, &mut w, &mut budget()).unwrap();
-        assert!(offers[0].0 * data.scale <= best * UNIT);
+        assert!(offers.floor() * data.scale <= best * UNIT);
         // With only one customer on each side and a single date,
         // there are no other inventory or packing relaxations.
         let fee = data
@@ -280,7 +280,7 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
             .min()
             .unwrap();
 
-        let cutoff = offers[0].0 * data.scale / UNIT + fee * data.scale;
+        let cutoff = offers.floor() * data.scale / UNIT + fee * data.scale;
         assert_eq!(value, best.min(cutoff), "seed {seed}");
     }
 }
