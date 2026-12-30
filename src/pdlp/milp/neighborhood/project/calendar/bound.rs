@@ -93,6 +93,11 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
     }
     let end = n - usize::from(feasibility);
     let cap = if feasibility { 512. } else { 1024. };
+    // Discrete loads often leave small gaps in an otherwise full
+    // calendar. Nudge the price proposal toward scarcer capacity by
+    // a quarter of one load unit. Prices::new still pays for every
+    // unit of actual capacity when computing the integer bound.
+    let target = model.capacity as f64 - if feasibility { 0. } else { 0.25 };
 
     if feasibility {
         for (t, price) in previous[..=n].iter_mut().enumerate() {
@@ -128,7 +133,7 @@ fn propose(model: &Calendar, stop: &dyn Fn() -> bool) -> Option<[i32; HORIZON + 
             }
 
             let mut gradient = [0.; HORIZON + 1];
-            gradient[n] = -(model.capacity as f64);
+            gradient[n] = -target;
             let mut value = y[n] * gradient[n];
 
             for job in &model.jobs {

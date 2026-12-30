@@ -277,3 +277,13 @@ fn adjacent_swaps_require_both_windows_and_nonincreasing_cost() {
     assert_eq!(&schedule[..3], &[0, 4, 0]);
     assert_eq!(cost, 4);
 }
+
+#[test]
+fn the_price_proposal_cannot_remove_a_unit_of_capacity() {
+    // The first three slots are full with zero delay. Any permanent
+    // reduction in capacity makes this infeasible.
+    let model = make(3, &[(0, 1, 2, 1, 0), (0, 1, 2, 2, 0), (2, 3, 1, 3, 2)]);
+    let prices = bound::Prices::new(&model, &|| false, Vec::new()).unwrap();
+    assert!(prices.lower <= 0);
+    assert_eq!(model.minimum(&|| false).unwrap().1, 0);
+}
