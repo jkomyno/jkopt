@@ -1,0 +1,299 @@
+//! Some formulations use a bit to mark an unused option. Recover
+//! common choice, capacity and cost conventions before recognizing
+//! structure. The suggestions only choose coordinates. Every accepted
+//! substitution must preserve the linear model exactly.
+
+use super::super::rounding;
+use super::{Bounds, Problem, flip};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Signal {
+    #[default]
+    Unknown,
+    Clause,
+    Capacity,
+    Assignment,
+    Objective,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Vote {
+    binary: bool,
+    level: Signal,
+    direction: Option<bool>,
+}
+
+impl Vote {
+    fn record(&mut self, level: Signal, reverse: bool) {
+        if level > self.level {
+            self.level = level;
+            self.direction = Some(reverse);
+        } else if level == self.level && self.direction != Some(reverse) {
+            self.direction = None;
+        }
+    }
+
+    fn reverse(self) -> bool {
+        self.direction == Some(true)
+    }
+}
+
+pub(super) struct Change {
+    pub(super) problem: Problem,
+    votes: Vec<Vote>,
+}
+
+impl Change {
+    pub(super) fn expand(&self, x: &mut [f64]) {
+        for (v, choice) in x.iter_mut().zip(&self.votes) {
+            if choice.reverse() {
+                *v = 1. - *v;
+            }
+        }
+    }
+}
+
+fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vote>> {
+    let vars = p.var_bounds();
+    let bit = |j| vars.lower()[j] == 0. && vars.upper()[j] == 1.;
+    if !ids.iter().any(|&j| bit(j)) {
+        return None;
+    }
+    let mut votes = vec![Vote::default(); p.num_vars()];
+    let c = p.objective();
+    let base = p.offset();
+    let mut shift = base;
+    for &j in ids {
+        if bit(j) {
+            votes[j].binary = true;
+            if c[j].is_sign_negative() != base.is_sign_negative() {
+                shift += c[j];
+            }
+        }
+    }
+    // A one-sided price vector with no fixed charge has a natural
+    // orientation when switching the opposite signs removes the offset.
+    if base != 0. && shift == 0. {
+        for &j in ids {
+            if votes[j].binary && c[j] != 0. {
+                votes[j].record(
+                    Signal::Objective,
+                    c[j].is_sign_negative() != base.is_sign_negative(),
+                );
+            }
+        }
+    }
+
+    let bounds = p.row_bounds();
+    for i in 0..p.num_rows() {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
+        let (cols, a) = p.constraints().row(i);
+        let mut min = 0.;
+        let mut max = 0.;
+        let mut count = 0;
+        let mut uniform = true;
+        for (&j, &v) in cols.iter().zip(a) {
+            if votes[j as usize].binary {
+                count += 1;
+                min += v.min(0.);
+                max += v.max(0.);
+                uniform &= v.abs() == a[0].abs();
+            }
+        }
+        if count == 0 || min == max {
+            continue;
+        }
+        let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
+        let eq = lo == hi;
+        if !eq && lo.is_finite() && hi.is_finite() {
+            continue;
+        }
+        let side = if hi.is_finite() { hi } else { lo };
+        let (level, negate) = if count == cols.len() && count >= 2 && uniform {
+            // A sum of literals may encode an exact choice, an at-most-one
+            // constraint or a cover. For two equal alternatives a partition
+            // gives no information about their common sign.
+            let low = side - min == a[0].abs();
+            let high = max - side == a[0].abs();
+            if !(low || high) || (low && high && eq) {
+                continue;
+            }
+            let negative = if low && high { !hi.is_finite() } else { high };
+            (
+                if eq {
+                    Signal::Assignment
+                } else {
+                    Signal::Clause
+                },
+                negative,
+            )
+        } else if count < cols.len() && (side == min || side == max) {
+            // In a capacity link the inactive configuration often
+            // leaves a homogeneous row in the other variables.
+            (Signal::Capacity, side == max)
+        } else {
+            continue;
+        };
+        for (&j, &v) in cols.iter().zip(a) {
+            let vote = &mut votes[j as usize];
+            if vote.binary {
+                vote.record(level, (v < 0.) != negate);
+            }
+        }
+    }
+    votes.iter().any(|v| v.reverse()).then_some(votes)
+}
+
+fn exact(a: f64, b: f64) -> Option<f64> {
+    if a.is_infinite() {
+        return Some(a);
+    }
+    let (lo, hi) = rounding::sum(a, b);
+    (lo == hi && lo.is_finite()).then_some(lo)
+}
+
+pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Change> {
+    let votes = advise(p, ids, stop)?;
+    let mut offset = p.offset();
+    let mut cost = p.objective().to_vec();
+    for (&vote, c) in votes.iter().zip(&mut cost) {
+        if vote.reverse() {
+            offset = exact(offset, *c)?;
+            *c = -*c;
+        }
+    }
+
+    let mut matrix = p.constraints().clone();
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+    for i in 0..p.num_rows() {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
+        let (cols, a) = matrix.row_mut(i);
+        for (&j, v) in cols.iter().zip(a.iter_mut()) {
+            if votes[j as usize].reverse() {
+                lo[i] = exact(lo[i], -*v)?;
+                hi[i] = exact(hi[i], -*v)?;
+                *v = -*v;
+            }
+        }
+        if flip(a, lo[i], hi[i]) {
+            (lo[i], hi[i]) = (-hi[i], -lo[i]);
+            for v in a {
+                *v = -*v;
+            }
+        }
+    }
+    let mut problem = p
+        .with_linear_rows(matrix, Bounds::new(lo, hi).ok()?)?
+        .with_offset(offset)
+        .ok()?;
+    problem.set_objective(cost).ok()?;
+    Some(Change { problem, votes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Csr;
+
+    #[test]
+    fn reorienting_an_assignment_preserves_costs_and_both_row_sides() {
+        let mut state = 77213u32;
+        let mut draw = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            state >> 8
+        };
+        let ids = (0..7).collect::<Vec<_>>();
+        for case in 0..96 {
+            let sign = if case % 2 == 0 { 1. } else { -1. };
+            let mask = (1 + draw() % 127) as usize;
+            let mut offset = 0.;
+            let mut prices = vec![];
+            for &j in &ids {
+                let c = sign * (1. + f64::from(draw() % 9));
+                if mask & (1 << j) != 0 {
+                    offset += c;
+                    prices.push(-c);
+                } else {
+                    prices.push(c);
+                }
+            }
+            let mut terms = Vec::new();
+            let mut lo = vec![];
+            let mut hi = vec![];
+            for i in 0..12 {
+                for &j in &ids {
+                    terms.push((i, j, f64::from(draw() % 13) - 6.));
+                }
+                lo.push(f64::from(draw() % 17) - 9.);
+                hi.push(lo[i] + f64::from(draw() % 12));
+            }
+            hi[0] = f64::INFINITY;
+            lo[1] = f64::NEG_INFINITY;
+            let p = Problem::minimize(
+                prices,
+                Csr::from_triplets(12, 7, terms).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(offset)
+            .unwrap();
+            let change = restore(&p, &ids, &|| false).unwrap();
+            let q = &change.problem;
+            assert_eq!(q.offset(), 0.);
+            let violations = |p: &Problem, x: &[f64]| {
+                (0..p.num_rows())
+                    .map(|i| {
+                        let lhs = p.constraints().row_dot(i, x);
+                        (lhs - p.row_bounds().upper()[i]).max(p.row_bounds().lower()[i] - lhs)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for bits in 0_usize..128 {
+                let mut x = ids
+                    .iter()
+                    .map(|&j| f64::from(bits & (1 << j) != 0))
+                    .collect::<Vec<_>>();
+                let want = violations(q, &x);
+                let price = q
+                    .objective()
+                    .iter()
+                    .zip(&x)
+                    .map(|(c, v)| c * v)
+                    .sum::<f64>();
+                change.expand(&mut x);
+                assert_eq!(violations(&p, &x), want);
+                assert_eq!(
+                    p.offset()
+                        + p.objective()
+                            .iter()
+                            .zip(&x)
+                            .map(|(c, v)| c * v)
+                            .sum::<f64>(),
+                    price
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_rounded_side_blocks_the_change() {
+        let p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(2, 3, [(0, 0, -1.), (0, 1, 1.), (0, 2, 1.), (1, 0, 0.1)]).unwrap(),
+            Bounds::new(vec![0., f64::NEG_INFINITY], vec![0., 1.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+        let ids = &[0, 1, 2];
+        assert!(advise(&p, ids, &|| false).unwrap()[0].reverse());
+        assert!(restore(&p, ids, &|| false).is_none());
+        assert!(restore(&p, ids, &|| true).is_none());
+        assert!(restore(&p, &[], &|| false).is_none());
+    }
+}
