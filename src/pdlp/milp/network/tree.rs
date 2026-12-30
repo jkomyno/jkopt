@@ -1,5 +1,7 @@
 //! Fixed-charge delivery from a single source or to a single destination.
 
+mod frontier;
+
 use super::{Network, splits};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
@@ -80,6 +82,12 @@ impl Network {
             return None;
         }
         let root = if reverse { to } else { from };
+        let dag = self.order(reverse);
+        if let Some(order) = &dag
+            && let Some(answer) = self.frontier(order, root, reverse, stop)
+        {
+            return Some(answer);
+        }
         let mut sinks = [0; LIMIT];
         let mut count = 0;
         for (i, &value) in self.balance.iter().enumerate() {
@@ -91,7 +99,6 @@ impl Network {
         let n = self.balance.len();
         let subsets = 1usize << count;
 
-        let dag = self.order(reverse);
         let rank = |v: usize| dag.as_ref().map_or(v, |order| usize::from(order[v].rank));
         // In a DAG a tree serving a set must begin no later than its
         // first terminal. Store just that prefix of the topological

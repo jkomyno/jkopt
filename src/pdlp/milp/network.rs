@@ -759,6 +759,48 @@ mod tests {
     }
 
     #[test]
+    fn narrow_delivery_cuts_can_serve_many_terminals_in_either_direction() {
+        let edges: Vec<_> = (1..=24).map(|v| (0, v, v as u64)).collect();
+        let mut b = [1; 25];
+        b[0] = -24;
+        for reverse in [false, true] {
+            let arcs: Vec<_> = edges
+                .iter()
+                .map(|&(i, j, c)| if reverse { (j, i, c) } else { (i, j, c) })
+                .collect();
+            let demand = b.map(|v| if reverse { -v } else { v });
+            let (p, ids) = instance(&arcs, &demand, 24.);
+            let g = Network::read(&p, &ids).unwrap();
+            let (x, price) = g.tree(&|| false).unwrap();
+            assert_eq!(price, 300);
+            assert_eq!(candidate(&p, x, &ids, 0.).unwrap().objective, 293.);
+            let checks = std::cell::Cell::new(0);
+            assert!(
+                g.tree(&|| {
+                    checks.set(checks.get() + 1);
+                    checks.get() > 8
+                })
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn wide_cuts_still_allow_search_by_terminal() {
+        let edges: Vec<_> = (1..=12)
+            .flat_map(|i| [(0, i, 1), (i, 13, i as u64)])
+            .collect();
+        let mut b = [0; 14];
+        b[0] = -1;
+        b[13] = 1;
+        let (p, ids) = instance(&edges, &b, 1.);
+        let g = Network::read(&p, &ids).unwrap();
+        let (x, price) = g.tree(&|| false).unwrap();
+        assert_eq!(price, 2);
+        assert_eq!(candidate(&p, x, &ids, 0.).unwrap().objective, -5.);
+    }
+
+    #[test]
     fn tree_prices_span_the_longest_simple_path() {
         let edges: Vec<_> = (0..2047).map(|i| (i, i + 1, 1_000_000)).collect();
         let mut b = [0; 2048];
