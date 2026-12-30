@@ -44,7 +44,7 @@ pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
     (e == f + r && i128::from(a) == i128::from(b) * i128::from(q)).then_some(ratio)
 }
 
-fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
+pub(super) fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
     let mut odd = 0;
     let mut common = i32::MAX;
     let mut atom = (i64::MAX, i32::MAX);

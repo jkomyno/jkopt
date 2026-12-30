@@ -1401,6 +1401,15 @@ fn search(
         return Ok(result.presolved(point, start.elapsed()));
     }
 
+    if indicators.is_none()
+        && let Some(point) =
+            cardinality::select(problem, integer_columns, settings.iteration_limit, &|| {
+                fraction_expired(5)
+            })
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     let ordered = if original_search && indicators.is_none() {
         ordered_packing(problem, integer_columns)
     } else {

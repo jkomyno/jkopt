@@ -3,8 +3,10 @@
 use super::{Problem, rounding::quotient};
 
 mod packed;
+mod selection;
 
 pub(super) use packed::solve;
+pub(super) use selection::solve as select;
 
 struct Row {
     index: usize,
