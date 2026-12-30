@@ -346,3 +346,65 @@ fn positive_unit_rates_and_delivery_deadlines_match_all_shipments() {
         }
     }
 }
+
+#[test]
+fn one_of_several_offers_may_serve_both_streams() {
+    let mut draw = crate::pdlp::milp::random_index(821107);
+    for seed in 0..256 {
+        let n = 2 + draw(5);
+        let indirect = seed % 2 == 0;
+        let gate = 2 + 2 * n;
+        let choice = if indirect { gate + n } else { gate };
+        let count = choice + n;
+        let mut cost = vec![0.; count];
+        cost[..2].copy_from_slice(&[13., 11.]);
+        let mut triplets = vec![(0, 0, 1.), (1, 1, 1.)];
+        let mut lo = vec![5., 6., f64::NEG_INFINITY];
+        let mut hi = vec![5., 6., 1.];
+        let mut best = 131.;
+        for j in 0..n {
+            let k = 2 + 2 * j;
+            let cap = 1 + draw(8);
+            let fee = 1. + draw(20) as f64;
+            cost[k] = draw(17) as f64;
+            cost[k + 1] = draw(17) as f64;
+            cost[gate + j] = fee;
+            let i = lo.len();
+            triplets.extend([
+                (0, k, 1.),
+                (1, k + 1, 1.),
+                (2, choice + j, 1.),
+                (i, k, 1.),
+                (i, k + 1, 1.),
+                (i, gate + j, -(cap as f64)),
+            ]);
+            lo.push(f64::NEG_INFINITY);
+            hi.push(0.);
+            if indirect {
+                triplets.extend([(i + 1, gate + j, 1.), (i + 1, choice + j, -1.)]);
+                lo.push(f64::NEG_INFINITY);
+                hi.push(0.);
+            }
+            for a in 0..=cap.min(5) {
+                for b in 0..=(cap - a).min(6) {
+                    let price =
+                        131. + fee + (cost[k] - 13.) * a as f64 + (cost[k + 1] - 11.) * b as f64;
+                    best = f64::min(best, price);
+                }
+            }
+        }
+        let mut upper = vec![f64::INFINITY; count];
+        upper[gate..].fill(1.);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(lo.len(), count, triplets).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; count], upper).unwrap(),
+        )
+        .unwrap();
+        let ids = (gate..count).collect::<Vec<_>>();
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.objective, best, "{seed}");
+        assert_eq!(point.violation, 0.);
+    }
+}

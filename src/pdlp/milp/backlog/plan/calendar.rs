@@ -75,6 +75,8 @@ impl Schedule {
             }
             let (cols, a) = p.constraints().row(i);
             let mut d = Dispatch {
+                gate: gate as u16,
+                choice: o.link[gate].choice,
                 fee: small(p.sense().sign() * p.objective()[gate])?,
                 day: cell[first] / n,
                 deliveries: [u16::MAX; STREAMS],
@@ -124,7 +126,17 @@ impl Schedule {
         if (0..p.num_vars()).any(|j| flow(j) && !covered[j]) {
             return None;
         }
-        fleet.sort_unstable_by_key(|d| d.day);
+        let member = |d: &Dispatch| o.link[d.gate as usize].member;
+        fleet.sort_unstable_by_key(|d| (d.day, d.choice, member(d)));
+        for offers in fleet.chunk_by_mut(Dispatch::alternatives) {
+            // Several payments activated by the same member are not
+            // mutually exclusive. Relax the whole choice in that case.
+            if offers.windows(2).any(|w| member(&w[0]) == member(&w[1])) {
+                for d in offers {
+                    d.choice = 0;
+                }
+            }
+        }
         let pools = supplies(p, o, &cell, n, &balances, flow)?;
         // Otherwise fixing a dispatch mode would still leave a
         // coupling capacity across several source pools.

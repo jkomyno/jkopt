@@ -47,6 +47,8 @@ struct Pool {
 }
 
 struct Dispatch {
+    gate: u16,
+    choice: u16,
     day: usize,
     fee: i64,
     capacity: usize,
@@ -75,6 +77,10 @@ fn members(mut set: u8) -> impl Iterator<Item = usize> {
 }
 
 impl Dispatch {
+    fn alternatives(&self, other: &Self) -> bool {
+        self.choice != 0 && self.day == other.day && self.choice == other.choice
+    }
+
     // For a delivery from backlog b to a, the charge is rate·(b-a).
     // Adding rate·b to every source price leaves just one fixed fee
     // inside the minimum. Then subtract rate·a at each destination.
@@ -97,6 +103,7 @@ impl Dispatch {
         &self,
         axes: &[Axis],
         cost: &mut [i64],
+        mut options: Option<&mut [i64]>,
         via: &mut [u16],
         reach: &mut [u16],
         stop: &impl Fn() -> bool,
@@ -141,13 +148,23 @@ impl Dispatch {
                 }
             }
         }
+        if let Some(out) = options.as_deref_mut() {
+            self.translate(axes, out, 1);
+        }
         for (i, v) in via.iter_mut().enumerate() {
             let price = cost[*v as usize] + self.fee;
-            if price < cost[i] {
-                cost[i] = price;
+            let target = match &mut options {
+                Some(out) => &mut out[i],
+                None => &mut cost[i],
+            };
+            if price < *target {
+                *target = price;
             } else {
                 *v = i as u16;
             }
+        }
+        if let Some(out) = options {
+            self.translate(axes, out, -1);
         }
         self.translate(axes, cost, -1);
         Some(())
@@ -178,6 +195,8 @@ impl Schedule {
         cost[0] = 0;
         let mut trace = vec![0_u16; stride * self.fleet.len()];
         let mut reach = vec![0_u16; stride];
+        let mut options = Vec::new();
+        let mut groups = self.fleet.chunk_by(Dispatch::alternatives).peekable();
         let mut next = 0;
         for (day, today) in self.balances.chunks_exact(n).enumerate() {
             if stop() {
@@ -188,13 +207,28 @@ impl Schedule {
             let shift = self.shift(today);
             cost.copy_within(..stride - shift, shift);
             cost[..shift].fill(INF);
-            while let Some(d) = self.fleet.get(next).filter(|d| d.day == day) {
-                if stop() {
-                    return None;
+            while let Some(offers) = groups.next_if(|group| group[0].day == day) {
+                // Alternatives read the same incoming prices and
+                // compete for a single outgoing price per state.
+                let exclusive = offers.len() > 1;
+                if exclusive {
+                    options.clone_from(&cost);
                 }
-                let via = &mut trace[next * stride..][..stride];
-                d.apply(&self.axes, &mut cost, via, &mut reach, stop)?;
-                next += 1;
+                for d in offers {
+                    let via = &mut trace[next * stride..][..stride];
+                    d.apply(
+                        &self.axes,
+                        &mut cost,
+                        exclusive.then_some(options.as_mut_slice()),
+                        via,
+                        &mut reach,
+                        stop,
+                    )?;
+                    next += 1;
+                }
+                if exclusive {
+                    std::mem::swap(&mut cost, &mut options);
+                }
             }
             let pools = &self.pools[day * per_day..][..per_day];
             for (i, bill) in cost.iter_mut().enumerate() {
@@ -228,10 +262,18 @@ impl Schedule {
                     x[pool.column] = self.stock(pool, state) as f64;
                 }
             }
+            let mut selected = 0;
             while next > 0 && self.fleet[next - 1].day == day {
                 next -= 1;
                 let before = trace[next * stride + state] as usize;
                 let d = &self.fleet[next];
+                // The last improving offer won. Earlier offers in
+                // that group all came from the same input states.
+                if state == before || (selected != 0 && selected == d.choice) {
+                    continue;
+                }
+                selected = d.choice;
+                x[d.gate as usize] = 1.;
                 for j in members(d.modes[0] | d.modes[1]) {
                     let a = self.axes[j];
                     x[d.deliveries[j] as usize] = (a.amount(before) - a.amount(state)) as f64;

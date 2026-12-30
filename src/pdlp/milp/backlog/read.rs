@@ -13,13 +13,18 @@ pub(super) fn small(x: f64) -> Option<i64> {
 pub(super) struct Link {
     pub(super) gate: usize,
     pub(super) mode: i32,
+    // At most one distinct member of a nonzero choice may be on.
+    pub(super) choice: u16,
+    pub(super) member: u16,
 }
 
 fn triggers(p: &Problem, integer: &[bool], cost: &[f64], unit_rates: bool) -> Vec<Link> {
     let mut link = vec![
         Link {
             gate: NONE,
-            mode: 0
+            mode: 0,
+            choice: 0,
+            member: 0
         };
         p.num_vars()
     ];
@@ -28,14 +33,28 @@ fn triggers(p: &Problem, integer: &[bool], cost: &[f64], unit_rates: bool) -> Ve
     // most one. A single such pair per column suffices for the bound.
     for i in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(i);
-        let &[j, k] = cols else { continue };
-        if a[0] != a[1]
+        if cols.len() < 2
             || !((a[0] > 0. && rows.upper()[i] == a[0]) || (a[0] < 0. && rows.lower()[i] == a[0]))
         {
             continue;
         }
+        if !cols
+            .iter()
+            .zip(a)
+            .all(|(&j, &v)| integer[j as usize] && v == a[0])
+        {
+            continue;
+        }
+        if unit_rates {
+            for &j in cols {
+                let l = &mut link[j as usize];
+                l.choice = (i + 1) as u16;
+                l.member = j as u16;
+            }
+        }
+        let &[j, k] = cols else { continue };
         let (j, k) = (j as usize, k as usize);
-        if integer[j] && integer[k] && link[j].mode == 0 && link[k].mode == 0 {
+        if link[j].mode == 0 && link[k].mode == 0 {
             link[j].mode = (i + 1) as i32;
             link[k].mode = -link[j].mode;
         }
@@ -46,7 +65,15 @@ fn triggers(p: &Problem, integer: &[bool], cost: &[f64], unit_rates: bool) -> Ve
             continue;
         };
         for j in flows {
-            if integer[j] || (!unit_rates && cost[j] != 0.) {
+            if integer[j] {
+                // A paid dispatch can imply a separate choice variable.
+                if link[j].choice == 0 && link[z].choice != 0 {
+                    link[j].choice = link[z].choice;
+                    link[j].member = link[z].member;
+                }
+                continue;
+            }
+            if !unit_rates && cost[j] != 0. {
                 continue;
             }
             if cost[z] != 0. {
@@ -225,7 +252,7 @@ pub(super) fn series(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Op
     let cost = p.objective();
     let sign = p.sense().sign();
     let mut routes = Vec::new();
-    for (&Link { gate, mode }, &k) in link.iter().zip(&position) {
+    for (&Link { gate, mode, .. }, &k) in link.iter().zip(&position) {
         if gate != NONE && k != NONE {
             routes.push((gate, mode, k));
         }
