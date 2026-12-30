@@ -91,7 +91,6 @@ impl Edge {
             right: b.column,
             split: Split::Series { net },
         });
-
         Self {
             column: self.column,
             minimum,
@@ -103,79 +102,140 @@ impl Edge {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Side {
+    count: u16,
+    // Removing an edge cancels its index in the xor. When only
+    // one edge remains the index is available without a search.
+    index: u16,
+}
+
+impl Side {
+    fn insert(&mut self, i: usize) {
+        self.count += 1;
+        self.index ^= i as u16;
+    }
+
+    fn remove(&mut self, i: usize) {
+        self.count -= 1;
+        self.index ^= i as u16;
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Junction {
+    input: Side,
+    output: Side,
+}
+
+impl Junction {
+    fn reducible(self) -> bool {
+        self.input.count == 1 && self.output.count == 1
+    }
+}
+
 impl Network {
     pub(super) fn series(&self, stop: &impl Fn() -> bool) -> Option<(u64, Option<Vec<f64>>)> {
-        use std::collections::BTreeMap;
-
         let n = self.balance.len();
-
-        if n > 512 || self.arcs.len() > 2048 {
+        if self.arcs.len() > 2048 || n > 512 {
             return None;
         }
+
         // At most 512 integer balances and 2,048 fees and capacities
         // bounded by 10^6. All restored amounts are exact in binary64.
-        let mut history = Vec::with_capacity(self.arcs.len());
-        let mut edges = BTreeMap::new();
-
-        for arc in &self.arcs {
-            let edge = Edge {
+        let mut cost: Vec<_> = self
+            .arcs
+            .iter()
+            .map(|arc| Edge {
                 column: arc.flow,
                 minimum: 0,
                 demand: 0,
                 cost: 0,
                 extra: arc.cost,
                 spare: arc.capacity as i64,
-            };
-            edges
-                .entry((arc.from, arc.to))
-                .and_modify(|a: &mut Edge| a.parallel(edge, &mut history))
-                .or_insert(edge);
-        }
+            })
+            .collect();
 
-        let mut degree = vec![[0; 2]; n];
-
-        while edges.len() > 1 {
+        let mut history = Vec::with_capacity(self.arcs.len());
+        let mut nodes = vec![Junction::default(); n];
+        let mut dest = vec![n; self.arcs.len()];
+        // Each live path keeps an original outgoing edge at its
+        // source. Only its destination changes under contraction.
+        let direct = |u: usize, v: usize, dest: &[usize]| {
+            self.outgoing(u).iter().copied().find(|&k| dest[k] == v)
+        };
+        for u in 0..n {
             if stop() {
                 return None;
             }
-
-            degree.fill([0; 2]);
-
-            for &(u, v) in edges.keys() {
-                degree[u][0] += 1;
-                degree[v][1] += 1;
+            for &i in self.outgoing(u) {
+                let v = self.arcs[i].to;
+                if let Some(k) = direct(u, v, &dest) {
+                    let edge = cost[i];
+                    cost[k].parallel(edge, &mut history);
+                } else {
+                    dest[i] = v;
+                    nodes[u].output.insert(i);
+                    nodes[v].input.insert(i);
+                }
             }
+        }
 
-            let mid = degree.iter().position(|&d| d == [1, 1])?;
-            let &(u, _) = edges.keys().find(|&&(_, v)| v == mid)?;
-            let &(_, v) = edges.keys().find(|&&(u, _)| u == mid)?;
+        let mut queue = Vec::with_capacity(n);
+        queue.extend((0..n).filter(|&v| nodes[v].reducible()));
 
+        while let Some(mid) = queue.pop() {
+            if stop() {
+                return None;
+            }
+            let i = nodes[mid].input.index as usize;
+            let j = nodes[mid].output.index as usize;
+            let u = self.arcs[i].from;
+            let v = dest[j];
             if u == v {
                 return None;
             }
-            let a = edges.remove(&(u, mid))?;
-            let b = edges.remove(&(mid, v))?;
-            let merged = a.series(self.balance[mid], b, &mut history);
-            edges
-                .entry((u, v))
-                .and_modify(|a| a.parallel(merged, &mut history))
-                .or_insert(merged);
+
+            let edge = cost[i].series(self.balance[mid], cost[j], &mut history);
+            dest[j] = n;
+            nodes[v].input.remove(j);
+            if let Some(k) = direct(u, v, &dest) {
+                cost[k].parallel(edge, &mut history);
+                dest[i] = n;
+                nodes[u].output.remove(i);
+                // Only a parallel merge reduces a surviving degree.
+                // Neither endpoint could be queued before this merge.
+                for vertex in [u, v] {
+                    if nodes[vertex].reducible() {
+                        queue.push(vertex);
+                    }
+                }
+            } else {
+                cost[i] = edge;
+                dest[i] = v;
+                nodes[v].input.insert(i);
+            }
         }
-        let ((u, v), edge) = edges.pop_first()?;
+
+        let mut remaining = dest.iter().enumerate().filter(|&(_, &v)| v < n);
+        let (i, &v) = remaining.next()?;
+        if remaining.next().is_some() {
+            return None;
+        }
+        let u = self.arcs[i].from;
+        let edge = cost[i];
         let input = -self.balance[u];
 
         if stop() || input < edge.minimum || input - edge.demand != self.balance[v] {
             return None;
         }
         let price = edge.cost + if input > edge.minimum { edge.extra } else { 0 };
-
         if input - edge.minimum > edge.spare {
             return Some((price, None));
         }
 
         let mut x = vec![0.; 2 * self.arcs.len()];
         x[edge.column] = input as f64;
-
         for step in history.iter().rev() {
             step.restore(&mut x);
         }
