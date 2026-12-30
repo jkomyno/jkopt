@@ -22,7 +22,10 @@ use super::{Class, Customer, Fleet, PERIODS, PRODUCTS, Trucks};
 use layout::Layout;
 
 const WIDTH: usize = 8192;
-const VEHICLES: usize = 12;
+// Product histories are linear in the number of vehicles. Only the
+// table joining disjoint subsets needs a smaller limit.
+const VEHICLES: usize = 3 * PERIODS;
+const SUBSET_BITS: usize = 12;
 const WORK: usize = 8_000_000;
 
 // One load key per product and state. The first is the total load
@@ -234,7 +237,8 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     if data.scale == 0 || left.pool == right.pool {
         return None;
     }
-    if left.index().is_none()
+    if left.n > SUBSET_BITS
+        || left.index().is_none()
         || right.index().is_none()
         || prefer_products(f, data, [&left, &right])
     {
@@ -314,7 +318,7 @@ pub(in crate::pdlp::milp::backlog::plan) fn solve(
     let f = Fleet::from_orders(p, o, false)?;
     let data = Trucks::read(&f)?;
 
-    if data.days * 2 > VEHICLES || data.scale == 0 {
+    if data.scale == 0 {
         return None;
     }
 

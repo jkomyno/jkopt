@@ -527,7 +527,7 @@ pub(super) fn vehicles(
 ) -> (Problem, Vec<usize>, f64) {
     // With equal volumes a stop row can resemble an individual dispatch.
     let second = if seed >= 32 { 1. } else { 2. };
-    weighted_vehicles(n, seed, fixed, blocked, second)
+    weighted_vehicles(n, seed, fixed, blocked, second, 2)
 }
 
 fn weighted_vehicles(
@@ -536,9 +536,10 @@ fn weighted_vehicles(
     fixed: bool,
     blocked: bool,
     second: f64,
+    days: usize,
 ) -> (Problem, Vec<usize>, f64) {
-    let first = 2 * (6 * n + 2);
-    let count = first + 4 * (n + 3);
+    let first = days * (6 * n + 2);
+    let count = first + days * 2 * (n + 3);
     let mut cost = vec![0.; count];
 
     let mut upper = vec![f64::INFINITY; count];
@@ -567,7 +568,7 @@ fn weighted_vehicles(
     let mut outstanding = vec![0; n * 2];
     let mut ids = Vec::new();
 
-    for day in 0..2 {
+    for day in 0..days {
         let start = day * (6 * n + 2);
         let b = |j| start + 4 * n + j;
         let h = |k| start + 6 * n + k;
@@ -740,7 +741,7 @@ fn retry_small_calendars_when_whole_loads_do_not_fit() {
         let mut previous = None;
 
         for fixed in [false, true] {
-            let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 3.);
+            let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 3., 2);
             let answer =
                 solve(&p, &ids, || false).unwrap_or_else(|| panic!("seed {seed} fixed {fixed}"));
             assert!(answer.violation <= 1e-12);
@@ -752,7 +753,7 @@ fn retry_small_calendars_when_whole_loads_do_not_fit() {
                 assert_eq!(cost, other);
             }
             previous = Some(cost);
-            let (q, ids, _) = weighted_vehicles(2, seed, fixed, true, 3.);
+            let (q, ids, _) = weighted_vehicles(2, seed, fixed, true, 3., 2);
             assert!(solve(&q, &ids, || false).is_none());
         }
     }
@@ -894,5 +895,26 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
         let witness = result.incumbent.unwrap();
         assert_eq!(witness.violation, 0.);
         assert_eq!(witness.objective, reference.objective);
+    }
+}
+
+#[test]
+fn product_history_handles_more_trucks_than_the_subset_table() {
+    for days in 7..=8 {
+        for seed in 0..8 {
+            let mut bill = None;
+            for fixed in [false, true] {
+                let (p, ids, empty) = weighted_vehicles(2, seed, fixed, false, 2., days);
+                let answer = solve(&p, &ids, || false)
+                    .unwrap_or_else(|| panic!("days {days} seed {seed} fixed {fixed}"));
+                assert_eq!(answer.violation, 0.);
+                let cost = p.sense().sign() * answer.objective;
+                assert!(cost < empty);
+                if let Some(other) = bill {
+                    assert_eq!(cost, other);
+                }
+                bill = Some(cost);
+            }
+        }
     }
 }

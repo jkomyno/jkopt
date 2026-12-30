@@ -9,6 +9,7 @@
 //! therefore bound all joint continuations of a partial schedule.
 //! Enumerate only those that can still improve the best joint cost.
 
+use super::super::UNIT;
 use super::{Class, Fleet, Layout, Trucks, VEHICLES, WIDTH, WORK};
 use crate::pdlp::milp::backlog::plan::Axis;
 
@@ -255,8 +256,25 @@ struct Search<'a> {
     current: [[u16; VEHICLES]; 2],
 }
 
+// Measure each class in its own volume units. If total demand
+// would fill the fleet, charge the full estimated opportunity cost.
+// The toll reaches zero when spare space could fit the load again.
+// Each dated bound stays valid for any nonnegative discount.
+fn pressure(data: &Trucks, layouts: [&Layout; 2]) -> i64 {
+    let mut load = 0;
+    for (g, l) in data.classes.iter().zip(layouts) {
+        let q = g.demand[l.pool].min(g.supply[l.pool]) * l.units;
+        let space = l.slots[..l.n]
+            .iter()
+            .map(|s| s.capacity as i64)
+            .sum::<i64>();
+        load += q.min(space) * UNIT / space.max(1);
+    }
+    (2 * load - UNIT).clamp(0, UNIT)
+}
+
 impl Search<'_> {
-    fn price(&mut self) -> Option<()> {
+    fn price(&mut self, pressure: i64) -> Option<()> {
         for i in (0..self.n).rev() {
             let a = self.sides[0].price(i, &mut self.work)?;
             let b = self.sides[1].price(i, &mut self.work)?;
@@ -264,7 +282,8 @@ impl Search<'_> {
             // this vehicle over all permissible incoming loads. Use
             // the lower of those averages as a shared price. Any
             // nonnegative choice is valid, including the overflow cap.
-            let toll = a.min(b).min((1 << 62) - self.prices[i + 1]);
+            let rate = i128::from(a.min(b)) * i128::from(pressure) / i128::from(UNIT);
+            let toll = (rate as i64).min((1 << 62) - self.prices[i + 1]);
             self.prices[i] = toll + self.prices[i + 1];
 
             for g in &mut self.sides {
@@ -396,7 +415,7 @@ pub(super) fn allocate(
         answer: [[0; VEHICLES]; 2],
         current: [[0; VEHICLES]; 2],
     };
-    search.price()?;
+    search.price(pressure(data, layouts))?;
     search.seed()?;
     search.visit(0, [0, 0], 0)?;
 
