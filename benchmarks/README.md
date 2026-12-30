@@ -35,6 +35,9 @@ schedules and changes to physical units.
 The [coordinate study](milp-coordinates.md) shifts binary choices
 to consecutive integers, varies shared production limits and measures
 Rust allocation requests inside each solve.
+The [transport and cycle study](milp-transport.md) compares shipment
+prices, exact reference checks, CPU work and memory. It also examines
+a public model whose cheapest plan passes only within tolerance.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

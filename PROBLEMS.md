@@ -194,14 +194,19 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   cut relaxations from 2,909 to 206. The [allocation counter](benchmarks/milp-coordinates.md#allocation-counts)
   measured 655,552 requests before and 424 after at 4,096 nodes.
   All 784 longer or rescaled trials finished before the first LP.
-- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-coordinates.md#sample-and-wider-controls)
-  reached 52/72 supplied and 56/72 audited. Sixteen inputs timed out.
-  At equal node caps, `gen-ip002`, `gen-ip054`, `mas74` and `mas76`
-  matched on objectives, bounds and iteration counts. Improve the
-  bounds on `ran14x18-disj-8` across orders. At 800 nodes, both
-  trials with seed 174387 weakened by 2.81. Reduce simplex work
-  on periodic schedules and measure CPU cost even when a structural
-  method uses no pivots.
+- [x] **Price fixed-charge shipments before branching.** The
+  [transport study](benchmarks/milp-transport.md) matched 2,816
+  generated optima under a one-LP cap. On `ran14x18-disj-8` all ten
+  runs matched 3,712 within the original tolerance. The [row audit](benchmarks/milp-transport.md#what-3712-means)
+  found no exactly feasible plan through 3,776. Nine of 36 rewrites
+  still exceeded the one-LP budget after scaling.
+- [ ] **Close more of the compact panel.** [The latest three rounds](benchmarks/milp-transport.md#wider-controls)
+  reached 53/72 supplied and 57/72 audited. Fifteen inputs timed out.
+  Combined changes of units, coordinates and row form cut the audited
+  count to 42. Recover the inventory structure of `supportcase20` after
+  those changes. At 320 LPs without a deadline both builds requested
+  39.72 GB. Reduce simplex work on periodic schedules and measure CPU
+  cost even when a structural method uses no pivots.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.
