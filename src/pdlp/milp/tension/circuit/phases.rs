@@ -67,6 +67,7 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
 
 struct Shift {
     events: u64,
+    touched: u64,
     start: usize,
     end: usize,
 }
@@ -116,17 +117,20 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
 
     for events in groups {
         let start = terms.len();
+        let mut touched = 0_u64;
 
         for (i, e) in links.iter().enumerate() {
             let a = events >> e.a & 1;
 
             if a != events >> e.b & 1 {
                 terms.push((i as u16, a != 0));
+                touched |= 1_u64 << e.a | 1_u64 << e.b;
             }
         }
         if terms.len() != start {
             cuts.push(Shift {
                 events,
+                touched,
                 start,
                 end: terms.len(),
             });
@@ -212,7 +216,7 @@ impl Search {
         level: usize,
         temp: i32,
         draw: &mut impl FnMut(usize) -> usize,
-    ) {
+    ) -> bool {
         let mut score = [0; LIMIT];
         let p = self.period as usize;
 
@@ -238,7 +242,7 @@ impl Search {
         let best = *score[..p].iter().min().unwrap();
         // Zero shift wins ties when no random choice is requested.
         if temp == 0 && score[0] == best {
-            return;
+            return false;
         }
         let limit = if temp > 0 {
             let sample = (draw(1 << 24) + 1) as f64 / (1 << 24) as f64;
@@ -265,6 +269,24 @@ impl Search {
                 }
             }
         }
+        dx != 0
+    }
+
+    // With exact prices and deterministic ties, the next visit to a
+    // locally optimal shift can only move if a crossing link changed.
+    // Two sweeps cover every change since the preceding visit, even
+    // when the order of the shifts is shuffled between sweeps.
+    fn settle(&self, x: &mut Phases, moves: &[Shift], previous: u64) -> u64 {
+        let mut changed = 0_u64;
+
+        for cut in moves {
+            if (previous | changed) & cut.touched != 0
+                && self.move_set(x, cut, LEVELS.len() - 1, 0, &mut |_| unreachable!())
+            {
+                changed |= cut.events;
+            }
+        }
+        changed
     }
 
     fn value(&self, time: &Phases) -> Option<i32> {
@@ -300,6 +322,8 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
     for _ in 0..224 {
         let mut x = std::array::from_fn(|_| draw(p) as i32);
 
+        let mut previous = u64::MAX;
+
         for r in 0..10 {
             let work = LIMIT * search.terms.len();
 
@@ -312,15 +336,13 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
                 moves.swap(k, draw(k + 1));
             }
 
-            let level = r.min(LEVELS.len() - 1);
-            let temp = if r >= 7 {
-                0
+            if r >= LEVELS.len() {
+                previous = search.settle(&mut x, &moves, previous);
             } else {
-                heat * (10 - r as i32).pow(2) / 100
-            };
-
-            for cut in &moves {
-                search.move_set(&mut x, cut, level, temp, &mut draw);
+                let temp = heat * (10 - r as i32).pow(2) / 100;
+                for cut in &moves {
+                    search.move_set(&mut x, cut, r, temp, &mut draw);
+                }
             }
         }
         if let Some(v) = search.value(&x)
@@ -383,6 +405,7 @@ mod tests {
                 engine.terms[0].1 = i == 0;
                 let cut = Shift {
                     events: 1 << i,
+                    touched: 3,
                     start: 0,
                     end: 1,
                 };
@@ -422,6 +445,45 @@ mod tests {
                         assert_eq!(table[..p], link.cost[..p]);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn skipping_unchanged_cuts_preserves_every_shuffled_sweep() {
+        let mut draw = random_index(973453);
+        for p in 2..=LIMIT {
+            let links = (0..LIMIT)
+                .map(|a| Link {
+                    a,
+                    b: (a + 1) % LIMIT,
+                    table: [0; LEVELS.len()],
+                    narrow: a % 4 == 0,
+                    cost: std::array::from_fn(|_| draw(4) as i32),
+                })
+                .collect::<Vec<_>>();
+            let (mut moves, terms) = shifts(&links, LIMIT);
+            let search = Search::new(p as i32, links, terms);
+            let mut expected = std::array::from_fn(|_| draw(p) as i32);
+            let mut actual = expected;
+            let mut previous = u64::MAX;
+
+            for _ in 0..8 {
+                for j in (1..moves.len()).rev() {
+                    moves.swap(j, draw(j + 1));
+                }
+                let changed = search.settle(&mut actual, &moves, previous);
+                let mut all = 0;
+                for cut in &moves {
+                    if search.move_set(&mut expected, cut, LEVELS.len() - 1, 0, &mut |_| {
+                        panic!("deterministic sweep used randomness")
+                    }) {
+                        all |= cut.events;
+                    }
+                }
+                assert_eq!(actual, expected);
+                assert_eq!(changed, all);
+                previous = changed;
             }
         }
     }
