@@ -1,4 +1,4 @@
-//! Fixed-size selections subject to weighted resource limits.
+//! Cardinality-constrained selections under weighted resource limits.
 //!
 //! Sort literals by increasing change in cost. For each suffix and
 //! remaining count, compute the interval of partial activities that
@@ -11,49 +11,77 @@ use crate::Incumbent;
 
 const WIDTH: usize = 64;
 const ROWS: usize = 64;
+const INTERVALS: usize = 1 << 16;
 const WORK: usize = 1 << 18;
 
-// Replace x by 1 - x at negative coefficients. Either the selected
-// items or the omitted items now have a fixed count. Use the smaller.
-fn count(p: &Problem) -> Option<(usize, usize, u64)> {
+// Turn negative coefficients into complemented literals. Prefer a fixed
+// count (the smaller of the selected and omitted sets). Otherwise keep
+// a range whose cost cannot fall when adding an item.
+fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
     let n = p.num_vars();
-    (0..p.num_rows()).find_map(|i| {
+    let all = u64::MAX >> (WIDTH - n);
+    let mut range = None;
+    for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
-
         if cols.len() != n {
-            return None;
+            continue;
         }
-
         let unit = values[0].abs();
-
         if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
-            return None;
+            continue;
         }
-        let l = rounding::quotient(p.row_bounds().lower()[i], unit).0.ceil();
-        let h = rounding::quotient(p.row_bounds().upper()[i], unit)
-            .1
-            .floor();
-
-        if l != h || l.abs() > n as f64 {
-            return None;
+        let lower = p.row_bounds().lower()[i];
+        let upper = p.row_bounds().upper()[i];
+        let l = if lower.is_finite() {
+            rounding::quotient(lower, unit).0.ceil()
+        } else {
+            lower
+        };
+        let h = if upper.is_finite() {
+            rounding::quotient(upper, unit).1.floor()
+        } else {
+            upper
+        };
+        if l.is_nan() || h.is_nan() {
+            continue;
         }
-
         let negative = cols
             .iter()
             .zip(values)
             .fold(0u64, |b, (&j, &v)| b | (u64::from(v < 0.) << j));
-        let k = usize::try_from(l as i64 + i64::from(negative.count_ones())).ok()?;
-
-        if k == 0 || k >= n {
-            return None;
+        let shift = f64::from(negative.count_ones());
+        let low = (l + shift).max(0.);
+        let high = (h + shift).min(n as f64);
+        if high < low {
+            continue;
         }
-
-        Some(if k > n - k {
-            (i, n - k, negative ^ (u64::MAX >> (WIDTH - n)))
-        } else {
-            (i, k, negative)
-        })
-    })
+        let (low, high) = (low as usize, high as usize);
+        if low == high && low > 0 && low < n {
+            return Some(if low > n - low {
+                (i, n - low, n - low, negative ^ all)
+            } else {
+                (i, low, low, negative)
+            });
+        }
+        if range.is_none() {
+            let rising = |bits: u64| {
+                p.objective().iter().enumerate().all(|(j, &price)| {
+                    let c = p.sense().sign() * price;
+                    if bits & (1 << j) == 0 {
+                        c >= 0.
+                    } else {
+                        c <= 0.
+                    }
+                })
+            };
+            if low > 0 && rising(negative) {
+                range = Some((i, low, high, negative));
+            } else if high < n && rising(negative ^ all) {
+                range = Some((i, n - high, n - low, negative ^ all));
+            }
+        }
+    }
+    range
 }
 
 #[derive(Clone, Copy, Default)]
@@ -77,14 +105,16 @@ struct Selection {
 }
 
 impl Selection {
-    fn prepare(&mut self, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
+    fn prepare(&mut self, from: usize, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
         let stride = (self.n + 1) * self.m;
 
         // With no further choices the activity itself must fit.
-        for j in 1..=self.n {
-            self.suffix.copy_within(0..self.m, j * self.m);
+        if from == 0 {
+            for j in 1..=self.n {
+                self.suffix.copy_within(0..self.m, j * self.m);
+            }
         }
-        for left in 1..k {
+        for left in from.max(1)..k {
             if stop() {
                 return None;
             }
@@ -181,7 +211,7 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
 
-    let (choice, k, negative) = count(p)?;
+    let (choice, k, maximum, negative) = count(p)?;
     // A selected prefix needs at least k visits. Respect short
     // iteration limits even though the search uses no LP iterations.
     // Pure feasibility models have no price ordering to exploit.
@@ -194,7 +224,7 @@ pub(in crate::pdlp::milp) fn solve(
 
     // Keep at most half a MiB of intervals. A stopped or incomplete
     // search leaves the full problem to the ordinary solver.
-    if size > 65_536 || !binary(p, ids) || stop() {
+    if size > INTERVALS || !binary(p, ids) || stop() {
         return None;
     }
 
@@ -281,8 +311,23 @@ pub(in crate::pdlp::milp) fn solve(
         point: 0,
         work,
     };
-    search.prepare(k, stop)?;
+    search.prepare(0, k, stop)?;
     search.visit(0, k, negative, 0, stop)?;
+    // Every larger selection costs at least its sorted prefix. Add
+    // just the missing layer of row bounds while that can improve.
+    for take in k + 1..=maximum {
+        if search.prefix[take] >= search.best {
+            break;
+        }
+        let needed = (n + 1) * m * take;
+        if needed > INTERVALS || search.work < take {
+            return None;
+        }
+        search.suffix.reserve_exact(needed - search.suffix.len());
+        search.suffix.resize(needed, Interval::default());
+        search.prepare(take - 1, take, stop)?;
+        search.visit(0, take, negative, 0, stop)?;
+    }
 
     if stop() {
         return None;
@@ -385,6 +430,124 @@ mod tests {
                 Outcome::Infeasible => None,
             };
             assert_eq!(found, expected, "mask {mask}");
+        }
+    }
+
+    #[test]
+    fn signed_ranges_match_exhaustive_weighted_covers() {
+        let n = 8;
+        let ids = (0..n).rev().collect::<Vec<_>>();
+        let mut outcomes = [0; 2];
+        for mask in 0u32..256 {
+            let neg = |j: usize| if mask & (1 << j) == 0 { 1. } else { -1. };
+            let sign = if mask & 1 == 0 { 1. } else { -1. };
+            let dir = if mask & 2 == 0 { 1. } else { -1. };
+            let k = 1 + mask % 4;
+            let cap = k + 2;
+            let shift = f64::from(mask.count_ones());
+            let lower = (f64::from(k) - shift - 0.25) * dir;
+            let upper = (f64::from(cap) - shift + 0.5) * dir;
+            let build = if sign > 0. {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+            let p = build(
+                (0..n)
+                    .map(|j| sign * neg(j) * ((3 * j + mask as usize) % 7) as f64)
+                    .collect(),
+                Csr::from_triplets(
+                    3,
+                    n,
+                    (0..n).flat_map(|j| {
+                        [
+                            (0, j, neg(j) * dir),
+                            (1, j, (j % 4) as f64 - 1.),
+                            (2, j, 2. - (j % 5) as f64),
+                        ]
+                    }),
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![lower.min(upper), f64::from(mask % 7), -1.],
+                    vec![lower.max(upper), 6., 0.],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(-3.25)
+            .unwrap();
+            let expected = (0u32..256)
+                .filter(|x| (k..=cap).contains(&(x ^ mask).count_ones()))
+                .filter_map(|x| {
+                    let point = (0..n)
+                        .map(|j| f64::from(x & (1 << j) != 0))
+                        .collect::<Vec<_>>();
+                    let b = p.row_bounds();
+                    (1..3)
+                        .all(|i| {
+                            let v = p.constraints().row_dot(i, &point);
+                            b.lower()[i] <= v && v <= b.upper()[i]
+                        })
+                        .then(|| sign * p.objective_value(&point))
+                })
+                .min_by(f64::total_cmp);
+            let found = match solve(&p, &ids, u64::MAX, &|| false).unwrap() {
+                Outcome::Optimal(v) => Some(sign * v.objective),
+                Outcome::Infeasible => None,
+            };
+            outcomes[usize::from(found.is_some())] += 1;
+            assert_eq!(found, expected, "mask {mask}");
+        }
+        assert!(outcomes.iter().all(|&n| n > 0));
+    }
+
+    #[test]
+    fn more_items_can_cost_less_and_require_extra_work() {
+        // A single item covers both rows at cost ten. The two
+        // specialists together cover them for three.
+        for direction in [-1., 1.] {
+            let rhs = direction;
+            let p = Problem::minimize(
+                vec![1., 2., 10.],
+                Csr::from_triplets(
+                    3,
+                    3,
+                    [
+                        (0, 0, direction),
+                        (0, 1, direction),
+                        (0, 2, direction),
+                        (1, 0, 1.),
+                        (1, 2, 1.),
+                        (2, 1, 1.),
+                        (2, 2, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![
+                        if direction > 0. {
+                            rhs
+                        } else {
+                            f64::NEG_INFINITY
+                        },
+                        1.,
+                        1.,
+                    ],
+                    vec![if direction < 0. { rhs } else { f64::INFINITY }, 1., 1.],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+            )
+            .unwrap();
+            let ids = [2, 0, 1];
+            assert!(solve(&p, &ids, 3, &|| false).is_none());
+            assert!(solve(&p, &ids, u64::MAX, &|| true).is_none());
+            let Some(Outcome::Optimal(point)) = solve(&p, &ids, u64::MAX, &|| false) else {
+                panic!("expected an optimal choice");
+            };
+            assert_eq!(point.objective, 3.);
         }
     }
 
