@@ -295,12 +295,13 @@ pub(super) fn trial(
             return Ok(true);
         }
 
-        // Intersecting one-sided rows or removing an outer total can expose
-        // a new definition. Substitute once, with the remaining budget.
+        // Intersecting one-sided rows can expose both an objective
+        // definition and now-singleton slacks in duplicate balances.
+        // Substitute once, keeping the remaining budget.
         let model = change.map_or(target, |c| &c.problem);
 
         if ids.len() < model.num_vars()
-            && reduce::total_column(model).is_some()
+            && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
             && let Some(reduced) = reduce::project(model, ids, expired)
         {
             return visit(Some(reduced), change);

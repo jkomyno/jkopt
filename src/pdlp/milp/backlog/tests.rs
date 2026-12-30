@@ -781,3 +781,70 @@ fn the_original_tree_does_not_repeat_a_failed_pricing_attempt() {
         assert!(result.first_incumbent_time.is_none());
     }
 }
+
+#[test]
+fn duplicate_balance_rows_can_hide_a_free_slack_column() {
+    use super::super::{MilpStatus, units};
+    for seed in 0..16 {
+        let (p, ids, _) = vehicles(2, seed, false, false);
+        let reference = solve(&p, &ids, || false).unwrap();
+        let mut upper = p.var_bounds().upper().to_vec();
+        let mut objective = p.objective().to_vec();
+        let mut rhs = Vec::new();
+        let mut entries = Vec::new();
+        for i in 0..p.num_rows() {
+            let (cols, a) = p.constraints().row(i);
+            let lo = p.row_bounds().lower()[i];
+            let hi = p.row_bounds().upper()[i];
+            let b = if hi.is_finite() { hi } else { lo };
+            let slack = if lo == hi {
+                None
+            } else {
+                upper.push(f64::INFINITY);
+                objective.push(0.);
+                Some((objective.len() - 1, if hi.is_finite() { 1. } else { -1. }))
+            };
+            for scale in [1., -3.] {
+                let row = rhs.len();
+                rhs.push(scale * b);
+                for (&j, &v) in cols.iter().zip(a) {
+                    entries.push((row, j as usize, scale * v));
+                }
+                if let Some((j, v)) = slack {
+                    entries.push((row, j, scale * v));
+                }
+            }
+        }
+        let n = objective.len();
+        let build = if seed % 2 == 0 {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+        let q = build(
+            objective,
+            Csr::from_triplets(rhs.len(), n, entries).unwrap(),
+            Bounds::new(rhs.clone(), rhs).unwrap(),
+            Bounds::new(vec![0.; n], upper).unwrap(),
+        )
+        .unwrap();
+        let mut result = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
+        let mut floor = f64::NEG_INFINITY;
+        let ok = units::trial(
+            &q,
+            &ids,
+            (&Settings::default(), 1),
+            Instant::now(),
+            &mut result,
+            &mut floor,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(ok, "seed {seed}");
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.nodes, 0);
+        let witness = result.incumbent.unwrap();
+        assert_eq!(witness.violation, 0.);
+        assert_eq!(witness.objective, reference.objective);
+    }
+}
