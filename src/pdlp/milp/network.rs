@@ -80,13 +80,18 @@ impl Network {
         let mut balance = Vec::with_capacity(m);
         let mut signs = Signs::new(m);
 
-        let mut first = vec![None; 2 * n];
+        // A lane or switch occupies one column. The checks above
+        // bound the number of columns by 20,000 and rows by 12,048.
+        #[derive(Clone, Copy, Default)]
+        struct Column {
+            first: Option<(u16, bool)>,
+            second: Option<u16>,
+            paired: Option<u16>,
+            capacity: u32,
+            closed: bool,
+        }
 
-        let mut second = vec![None; 2 * n];
-
-        let mut link = vec![None; 2 * n];
-
-        let mut closed = vec![false; 2 * n];
+        let mut columns = vec![Column::default(); 2 * n];
         let rows = p.row_bounds();
 
         for i in 0..p.num_rows() {
@@ -98,7 +103,7 @@ impl Network {
                 && binary[*j as usize]
                 && ((vs[0] > 0. && rows.upper()[i] == 0.) || (vs[0] < 0. && rows.lower()[i] == 0.))
             {
-                closed[*j as usize] = true;
+                columns[*j as usize].closed = true;
                 continue;
             }
 
@@ -119,14 +124,15 @@ impl Network {
                     if binary[j] || a.abs() != 1. {
                         return None;
                     }
-                    if let Some((u, positive)) = first[j] {
-                        if second[j].replace(node).is_some()
-                            || !signs.join(node, u, positive == (a > 0.))
+                    let entry = &mut columns[j];
+                    if let Some((u, positive)) = entry.first {
+                        if entry.second.replace(node as u16).is_some()
+                            || !signs.join(node, usize::from(u), positive == (a > 0.))
                         {
                             return None;
                         }
                     } else {
-                        first[j] = Some((node, a > 0.));
+                        entry.first = Some((node as u16, a > 0.));
                     }
                 }
             } else {
@@ -140,14 +146,15 @@ impl Network {
                 let j = flows.next()?;
                 let k = usize::from(js[0] as usize != j);
                 // Rounding the limit outwards preserves a relaxation.
-                let cap = (vs[1 - k].abs() as u64).div_ceil(vs[k].abs() as u64);
+                let cap = (vs[1 - k].abs() as u32).div_ceil(vs[k].abs() as u32);
 
                 if binary[j]
-                    || link[j].replace((z, cap)).is_some()
-                    || link[z].replace((j, cap)).is_some()
+                    || columns[j].paired.replace(z as u16).is_some()
+                    || columns[z].paired.replace(j as u16).is_some()
                 {
                     return None;
                 }
+                columns[j].capacity = cap;
             }
         }
 
@@ -166,8 +173,12 @@ impl Network {
 
         for j in 0..2 * n {
             if !binary[j] {
-                let (u, positive) = first[j]?;
-                let (v, (z, cap)) = (second[j]?, link[j]?);
+                let col = columns[j];
+                let (first, positive) = col.first?;
+                let u = usize::from(first);
+                let v = usize::from(col.second?);
+                let z = usize::from(col.paired?);
+                let cap = u64::from(col.capacity);
                 let (from, to) = if positive ^ signs.root(u).1 {
                     (v, u)
                 } else {
@@ -176,7 +187,7 @@ impl Network {
 
                 let rate = u64::try_from(small(p.objective()[j])?).ok()?;
 
-                if !closed[z] {
+                if !columns[z].closed {
                     offsets[to] += 1;
                     offsets[m + from] += 1;
                 }
@@ -187,7 +198,7 @@ impl Network {
                     switch: z,
                     cost: p.objective()[z] as u64,
                     rate,
-                    capacity: if closed[z] {
+                    capacity: if columns[z].closed {
                         0
                     } else {
                         cap.min(p.var_bounds().upper()[j].ceil() as u64)
@@ -208,7 +219,7 @@ impl Network {
         let mut incident = vec![0; size];
 
         for (i, arc) in arcs.iter().enumerate().rev() {
-            if !closed[arc.switch] {
+            if !columns[arc.switch].closed {
                 for j in [arc.to, m + arc.from] {
                     offsets[j] -= 1;
                     incident[offsets[j]] = i;
