@@ -40,6 +40,7 @@ GENERATED = (
     "stock-prices",
     "shared-lots",
     "line-prices",
+    "costed-covers",
     "transport",
     "lanes",
     "scaled-transport",
@@ -204,6 +205,10 @@ def generated(seed, count, panel="generated"):
         families = [
             (check_transport_scale, suite) for suite in check_transport_scale.SHAPES
         ]
+    elif panel == "costed-covers":
+        import check_costed_covers
+
+        families = [(check_costed_covers, suite) for suite in check_costed_covers.SUITES]
     elif panel == "line-prices":
         import check_line_prices
 
