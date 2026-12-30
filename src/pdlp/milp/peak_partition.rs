@@ -507,15 +507,18 @@ impl Search<'_> {
 
     // Dispatch once per group. The residual-average divisor then stays
     // constant over every job choice and every resource in both bounds.
-    fn choose(
-        &mut self,
-        state: State,
-        mask: u32,
-        available: u32,
-        load: Loads,
-        left: u32,
-        groups: usize,
-    ) -> bool {
+    fn choose(&mut self, state: State, mut available: u32, count: usize, groups: usize) -> bool {
+        // Equal-size groups can be permuted. Label the one containing
+        // the first free job next, including at the root when all sizes
+        // agree. Only a group of exceptional size needs a free choice.
+        let (mask, load, left) = if count == self.size {
+            let i = available.trailing_zeros() as usize;
+            available &= available - 1;
+            (1 << i, self.weights[i], (count - 1) as u32)
+        } else {
+            (0, [0; WIDTH], count as u32)
+        };
+
         match groups {
             2 => self.group::<2>(state, mask, available, load, left),
             3 => self.group::<3>(state, mask, available, load, left),
@@ -626,17 +629,7 @@ impl Search<'_> {
             return self.best != total(&self.floor);
         }
 
-        // Remaining groups are interchangeable. Take the one
-        // containing the first unused item next.
-        let first = unused.trailing_zeros() as usize;
-        self.choose(
-            next,
-            1 << first,
-            unused & (unused - 1),
-            self.weights[first],
-            self.size as u32 - 1,
-            GROUPS - 1,
-        )
+        self.choose(next, unused, self.size, GROUPS - 1)
     }
 }
 
@@ -707,16 +700,8 @@ pub(super) fn trial(
         remaining,
     };
 
-    let visit = |search: &mut Search<'_>| {
-        search.choose(
-            start,
-            0,
-            u32::MAX >> (WIDTH - n),
-            [0; WIDTH],
-            model.first_size as u32,
-            m,
-        )
-    };
+    let all = u32::MAX >> (WIDTH - n);
+    let visit = |search: &mut Search<'_>| search.choose(start, all, model.first_size, m);
 
     // Minimize the residual-average bound over the first two groups.
     // Only an exhaustive pass certifies this stronger lower bound.
@@ -948,6 +933,26 @@ mod tests {
 
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
+        }
+    }
+
+    #[test]
+    fn only_interchangeable_groups_may_start_with_the_heaviest_job() {
+        // A three-job group containing 9 must reach at least 11.
+        // Putting 9 and 1 together gives an optimal peak of 10.
+        let weights = [9, 5, 4, 3, 2, 1, 1].map(|x| vec![x]);
+
+        for sizes in [[3, 2, 2], [2, 3, 2], [2, 2, 3], [2, 2, 2]] {
+            let n = sizes.iter().sum::<usize>();
+            let (p, ids) = model(&weights[..n], &sizes, 0.);
+            let (point, lower) = trial(&p, &ids, || false, || {}).unwrap();
+
+            assert_eq!(point.objective, 8.);
+            assert_eq!(lower, Some(8.));
+            if n == 7 {
+                let exceptional = sizes.iter().position(|&s| s == 3).unwrap();
+                assert_eq!(point.x[exceptional * n], 0.);
+            }
         }
     }
 
