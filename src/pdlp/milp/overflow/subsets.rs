@@ -4,6 +4,8 @@
 
 use super::{Bin, SCALE};
 
+mod placement;
+
 pub(super) const JOBS: usize = 12;
 const INF: i64 = i64::MAX / 2;
 
@@ -35,6 +37,15 @@ fn costs(bin: &Bin, prices: &mut [i64]) {
 // Twelve jobs and at most eight resources per bin give total cost
 // below 12 * 8 * 10^5 * 2^20. Four bits record each destination.
 pub(super) fn solve(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64; JOBS])> {
+    if stop() {
+        return None;
+    }
+    // Bound the extra work by twice the number of subset entries.
+    let budget = 2 << bins[0].column.len();
+    placement::solve(bins, budget, stop).or_else(|| if stop() { None } else { table(bins, stop) })
+}
+
+fn table(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64; JOBS])> {
     let n = bins[0].column.len();
     let size = 1_usize << n;
     let mut states = vec![(INF, 0_u64); size];
@@ -92,6 +103,47 @@ pub(super) fn solve(bins: &[Bin], stop: &impl Fn() -> bool) -> Option<(i64, [u64
 mod tests {
     use super::super::Resource;
     use super::*;
+
+    #[test]
+    fn placement_search_agrees_with_the_table_on_asymmetric_and_repeated_bins() {
+        for seed in 0..96 {
+            let n = 4 + seed % 6;
+            let bins = (0..2 + (seed / 3) % (n - 1))
+                .map(|k| {
+                    let b = if seed % 2 == 0 { k % 2 } else { k };
+                    Bin {
+                        column: (0..n).collect(),
+                        resources: (0..1 + (seed + b) % 3)
+                            .map(|d| Resource {
+                                slack: 0,
+                                capacity: ((seed + b * 3 + d * 7) % 29) as f64 / 3.,
+                                weight: (0..n)
+                                    .map(|i| {
+                                        ((i * 5 + b * 7 + d * 11 + seed * (i + 1)) % 19) as f64 / 5.
+                                    })
+                                    .collect(),
+                            })
+                            .collect(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            let (price, chosen) = placement::solve(&bins, 1 << 18, &|| false).unwrap();
+            assert_eq!(price, table(&bins, &|| false).unwrap().0, "case {seed}");
+            let mut prices = vec![0; 1 << n];
+            let mut total = 0;
+            let mut seen = 0;
+            for (bin, &mask) in bins.iter().zip(&chosen) {
+                assert_ne!(mask, 0);
+                assert_eq!(seen & mask, 0);
+                seen |= mask;
+                costs(bin, &mut prices);
+                total += prices[mask as usize];
+            }
+            assert_eq!(total, price);
+            assert_eq!(seen, (1 << n) - 1);
+            assert!(placement::solve(&bins, 1, &|| false).is_none());
+        }
+    }
 
     #[test]
     fn filling_a_bin_can_require_more_than_two_slots() {
