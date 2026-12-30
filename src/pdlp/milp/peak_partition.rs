@@ -344,15 +344,6 @@ fn total(v: &Loads) -> u32 {
     v.iter().map(|&x| u32::from(x)).sum()
 }
 
-fn residual_average(rest: u8, groups: usize) -> u8 {
-    match groups {
-        2 => rest,
-        3 => rest.div_ceil(2),
-        4 => rest.div_ceil(3),
-        _ => rest.div_ceil(4),
-    }
-}
-
 impl Search<'_> {
     // Until the first feasible partition, allow a branch even if it
     // exceeds the trial level. An interrupted solve needs that witness.
@@ -376,13 +367,13 @@ impl Search<'_> {
 
     // One bound charges the lightest completion to this group. The
     // other spreads the least possible remainder over the other groups.
-    fn partial(state: State, load: Loads, range: Completion, groups: usize) -> u32 {
+    fn partial<const GROUPS: usize>(state: State, load: Loads, range: Completion) -> u32 {
         let mut minimum = [0; WIDTH];
 
         for (r, &v) in load.iter().enumerate() {
             let peak = state.peak[r].max(v + range.lightest[r]);
             let rest = state.remaining[r].saturating_sub(v + range.heaviest[r]);
-            minimum[r] = peak.max(residual_average(rest, groups));
+            minimum[r] = peak.max(rest.div_ceil((GROUPS - 1) as u8));
         }
 
         total(&minimum)
@@ -513,17 +504,36 @@ impl Search<'_> {
         }
     }
 
+    // Dispatch once per group. The residual-average divisor then stays
+    // constant over every job choice and every resource in both bounds.
+    fn choose(
+        &mut self,
+        state: State,
+        mask: u32,
+        available: u32,
+        load: Loads,
+        left: u32,
+        groups: usize,
+    ) -> bool {
+        match groups {
+            2 => self.group::<2>(state, mask, available, load, left),
+            3 => self.group::<3>(state, mask, available, load, left),
+            4 => self.group::<4>(state, mask, available, load, left),
+            5 => self.group::<5>(state, mask, available, load, left),
+            _ => unreachable!(),
+        }
+    }
+
     // Enumerate a group in increasing job order. Permuting unassigned
     // twins leaves the previously assigned jobs fixed, so always use
     // the first available representatives of each equivalence class.
-    fn choose(
+    fn group<const GROUPS: usize>(
         &mut self,
         state: State,
         mask: u32,
         mut available: u32,
         load: Loads,
         left: u32,
-        groups: usize,
     ) -> bool {
         if left <= 2 && self.best != u32::MAX && available.count_ones() >= left {
             if self.interrupted() {
@@ -533,7 +543,7 @@ impl Search<'_> {
             let start = available.trailing_zeros() as usize;
             let range = self.suffix[start][left as usize - 1];
 
-            if self.skip(Self::partial(state, load, range, groups)) {
+            if self.skip(Self::partial::<GROUPS>(state, load, range)) {
                 return true;
             }
         }
@@ -553,9 +563,9 @@ impl Search<'_> {
             }
             let chosen = mask | 1 << i;
             let complete = if left == 1 {
-                self.bound(state, chosen, next, groups)
+                self.bound::<GROUPS>(state, chosen, next)
             } else {
-                self.choose(state, chosen, available, next, left - 1, groups)
+                self.group::<GROUPS>(state, chosen, available, next, left - 1)
             };
 
             if !complete {
@@ -566,7 +576,7 @@ impl Search<'_> {
     }
 
     #[inline(always)]
-    fn bound(&mut self, state: State, mask: u32, load: Loads, groups: usize) -> bool {
+    fn bound<const GROUPS: usize>(&mut self, state: State, mask: u32, load: Loads) -> bool {
         if self.interrupted() {
             return false;
         }
@@ -581,23 +591,23 @@ impl Search<'_> {
             let rest = state.remaining[r] - v;
             next.peak[r] = peak;
             next.remaining[r] = rest;
-            minimum[r] = peak.max(residual_average(rest, groups));
+            minimum[r] = peak.max(rest.div_ceil((GROUPS - 1) as u8));
         }
         let cost = total(&minimum);
 
         if self.skip(cost) {
             return true;
         }
-        if groups == self.cutoff {
+        if GROUPS == self.cutoff {
             self.best = cost;
             return true;
         }
 
-        self.groups[groups - 1] = mask;
+        self.groups[GROUPS - 1] = mask;
         next.used |= mask;
         let unused = u32::MAX >> (WIDTH - self.weights.len()) & !next.used;
 
-        if groups == 2 {
+        if GROUPS == 2 {
             let initial = self.best == u32::MAX;
 
             if initial {
@@ -624,7 +634,7 @@ impl Search<'_> {
             unused & (unused - 1),
             self.weights[first],
             self.size as u32 - 1,
-            groups - 1,
+            GROUPS - 1,
         )
     }
 }
@@ -977,6 +987,35 @@ mod tests {
             assert_eq!(point.objective, expected as f64);
             assert_eq!(bound, Some(point.objective));
         }
+    }
+
+    #[test]
+    fn residual_bound_rounds_every_byte_up_before_summing() {
+        fn check<const GROUPS: usize>() {
+            for start in (0..=u8::MAX).step_by(WIDTH) {
+                let remaining = std::array::from_fn(|r| start + r as u8);
+                let peak = std::array::from_fn(|r| if r % 3 == 0 { u8::MAX } else { 0 });
+                let state = State {
+                    used: 0,
+                    peak,
+                    remaining,
+                };
+                let expected: u32 = (0..WIDTH)
+                    .map(|r| {
+                        let average = u32::from(remaining[r]).div_ceil(GROUPS as u32 - 1);
+                        average.max(u32::from(peak[r]))
+                    })
+                    .sum();
+                assert_eq!(
+                    Search::partial::<GROUPS>(state, [0; WIDTH], Completion::default()),
+                    expected
+                );
+            }
+        }
+        check::<2>();
+        check::<3>();
+        check::<4>();
+        check::<5>();
     }
 
     #[test]
