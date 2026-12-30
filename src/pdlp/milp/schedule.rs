@@ -32,10 +32,17 @@ impl Job {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Switch {
+    column: u16,
+    // Value which permits the reverse order.
+    relaxed: bool,
+}
+
 struct Model {
     jobs: Vec<Job>,
-    // switch[i*n+j] relaxes the requirement that i precede j.
-    switch: Vec<usize>,
+    // switch[i*n+j] controls the requirement that i precede j.
+    switch: Vec<Option<Switch>>,
     totals: Vec<(usize, usize, i64)>,
     offset: i64,
 }
@@ -70,19 +77,29 @@ impl Model {
             let (js, vs) = p.constraints().row(i);
             let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
 
+            let (sign, rhs) = if hi.is_finite() { (1., hi) } else { (-1., -lo) };
             match (js, vs) {
-                ([a, b], [1., 1.]) if lo == 1. && hi == 1. => {
+                ([a, b], [s, t])
+                    if lo == hi
+                        && s.abs() == 1.
+                        && t.abs() == 1.
+                        && ((*s == *t && lo == *s) || (*s == -*t && lo == 0.))
+                        && binary[*a as usize]
+                        && binary[*b as usize] =>
+                {
+                    // x+y=1 and x=y are the two possible encodings
+                    // after either ordering bit has been reversed.
                     let (a, b) = (*a as usize, *b as usize);
-
                     for (j, k) in [(a, b), (b, a)] {
-                        if !binary[j] || mate[j].replace(k).is_some_and(|old| old != k) {
+                        let pair = (k as u16, *s != *t);
+                        if mate[j].replace(pair).is_some_and(|old| old != pair) {
                             return None;
                         }
                     }
                 }
                 ([a, b], [s, t]) if s.abs() == 1. && *s == -*t => {
                     let (a, b) = (*a as usize, *b as usize);
-                    let (start, late) = if *s == 1. { (a, b) } else { (b, a) };
+                    let (start, late) = if *s == sign { (a, b) } else { (b, a) };
                     let release = small(vars.lower()[start])?;
 
                     if release < 0 || vars.lower()[late] != 0. || jobs.len() == MAX {
@@ -92,28 +109,39 @@ impl Model {
                         start,
                         late,
                         release,
-                        due: small(hi)?,
+                        due: small(rhs)?,
                         duration: 0,
                     });
                 }
-                ([_, _, _], _) if vs.iter().any(|&v| v > 1.) => {
+                ([_, _, _], _) if vs.iter().any(|v| v.abs() > 1.) => {
                     let col = |v| Some(js[vs.iter().position(|&x| x == v)?] as usize);
-                    let k = vs.iter().position(|&v| v > 1.)?;
-                    let duration = small(lo)?;
-
-                    if duration <= 0 || small(vs[k]).is_none() {
+                    let k = vs.iter().position(|v| v.abs() > 1.)?;
+                    let z = js[k] as usize;
+                    if !binary[z] {
                         return None;
                     }
-                    edges.push((col(-1.)?, col(1.)?, js[k] as usize, duration));
+                    // In upper form a positive switch coefficient
+                    // relaxes at zero, a negative one at one. Read
+                    // the required delay at the opposite endpoint.
+                    let big = small(sign * vs[k])?;
+                    let duration = big.max(0) - small(rhs)?;
+                    if duration <= 0 || duration > LIMIT as i64 {
+                        return None;
+                    }
+                    let bit = Switch {
+                        column: z as u16,
+                        relaxed: big < 0,
+                    };
+                    edges.push((col(sign)?, col(-sign)?, bit, duration));
                 }
                 _ if totals.len() < 2 => {
-                    let k = vs.iter().position(|&v| v == -1.)?;
+                    let k = vs.iter().position(|&v| v == -sign)?;
 
-                    if vs.iter().enumerate().any(|(l, &v)| l != k && v != 1.) {
+                    if vs.iter().enumerate().any(|(l, &v)| l != k && v != sign) {
                         return None;
                     }
 
-                    totals.push((i, js[k] as usize, small(hi)?));
+                    totals.push((i, js[k] as usize, small(rhs)?));
                 }
                 _ => return None,
             }
@@ -159,26 +187,31 @@ impl Model {
             index[job.start] = Some(i);
         }
 
-        let mut switch = vec![usize::MAX; n * n];
+        let mut switch = vec![None; n * n];
 
-        for (a, b, z, duration) in edges {
+        for (a, b, bit, duration) in edges {
+            let z = bit.column as usize;
             let (i, j) = (index[a]?, index[b]?);
 
             if i == j
                 || std::mem::replace(&mut used[z], true)
                 || cost[z] != 0.
-                || switch[i * n + j] != usize::MAX
+                || switch[i * n + j].is_some()
                 || (jobs[i].duration != 0 && jobs[i].duration != duration)
             {
                 return None;
             }
-            switch[i * n + j] = z;
+            switch[i * n + j] = Some(bit);
             jobs[i].duration = duration;
         }
 
         for i in 0..n {
             for j in 0..i {
-                if mate[switch[i * n + j]] != Some(switch[j * n + i]) {
+                let a = switch[i * n + j]?;
+                let b = switch[j * n + i]?;
+                // Exactly one separation must be active. Equal
+                // bit values therefore need opposite polarities.
+                if mate[a.column as usize] != Some((b.column, a.relaxed != b.relaxed)) {
                     return None;
                 }
             }
@@ -233,7 +266,10 @@ impl Model {
             x[job.late] = (start - job.due).max(0) as f64;
 
             for &j in &order[..k] {
-                x[self.switch[i * order.len() + j]] = 1.;
+                let after = self.switch[i * order.len() + j]?;
+                let before = self.switch[j * order.len() + i]?;
+                x[after.column as usize] = f64::from(after.relaxed);
+                x[before.column as usize] = f64::from(!before.relaxed);
             }
 
             time = start + job.duration;
@@ -469,6 +505,58 @@ mod tests {
             order.swap(k, i);
         }
         best
+    }
+
+    #[test]
+    fn reversed_order_bits_must_still_force_exactly_one_direction() {
+        let data = [(0, -1, 2), (4, 5, 4), (1, 3, 2)];
+        let (p, ids) = instance(&data, 100., false);
+        let expected = enumerate(&data, &mut [0, 1, 2], 0) as f64;
+        for mask in 0..1 << ids.len() {
+            let mut rows = Vec::new();
+            let mut lo = p.row_bounds().lower().to_vec();
+            let mut hi = p.row_bounds().upper().to_vec();
+            for i in 0..p.num_rows() {
+                let (columns, vs) = p.constraints().row(i);
+                let reverse = (i + mask) % 3 != 0;
+                for (&j, &v) in columns.iter().zip(vs) {
+                    let j = j as usize;
+                    let flip = j >= 6 && mask & (1 << (j - 6)) != 0;
+                    if flip {
+                        lo[i] -= v;
+                        hi[i] -= v;
+                    }
+                    rows.push((i, j, if flip != reverse { -v } else { v }));
+                }
+                if reverse {
+                    (lo[i], hi[i]) = (-hi[i], -lo[i]);
+                }
+            }
+            let other = p
+                .with_linear_rows(
+                    Csr::from_triplets(p.num_rows(), p.num_vars(), rows).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                )
+                .unwrap();
+            let (point, bound) = trial(&other, &ids, || false, || {}).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected);
+            assert_eq!(bound, Some(expected));
+        }
+
+        // If both opposite edges can be relaxed at once, the
+        // permutation optimum is no longer a valid lower bound.
+        let mut a = p.constraints().clone();
+        let k = (0..p.num_rows())
+            .find(|&r| a.row(r).1.contains(&100.))
+            .unwrap();
+        let row = a.row_mut(k).1;
+        *row.iter_mut().find(|x| **x == 100.).unwrap() = -100.;
+        let mut lower = p.row_bounds().lower().to_vec();
+        lower[k] -= 100.;
+        let bounds = Bounds::new(lower, p.row_bounds().upper().to_vec()).unwrap();
+        let bad = p.with_linear_rows(a, bounds).unwrap();
+        assert!(Model::read(&bad, &ids).is_none());
     }
 
     #[test]
