@@ -1,0 +1,61 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	costed_covers-links-801767	Optimal	250	250	0	0	0	114	40375	19040
+1	ordered	original	1	baseline	costed_covers-links-801767	Optimal	250	250	0	1	23	291	98304	42136
+1	ordered	original	1	baseline	costed_covers-groups-801767	NodeLimit	271	243	0	1	41	322	98742	36910
+1	ordered	original	1	jkopt	costed_covers-groups-801767	Optimal	271	271	0	0	0	139	36920	14120
+1	ordered	original	1	jkopt	costed_covers-ties-801767	Optimal	15	15	0	0	0	139	36920	14120
+1	ordered	original	1	baseline	costed_covers-ties-801767	NodeLimit	15	13	0	1	34	318	86190	29614
+1	ordered	original	1	baseline	costed_covers-links-801768	NodeLimit	385	282	0	1	32	226	131309	56593
+1	ordered	original	1	jkopt	costed_covers-links-801768	Optimal	385	385	0	0	0	4	20989	20968
+1	ordered	original	1	jkopt	costed_covers-groups-801768	Optimal	184	184	0	0	0	4	3300	3288
+1	ordered	original	1	baseline	costed_covers-groups-801768	NodeLimit	184	162	0	1	17	285	47254	15980
+1	ordered	original	1	baseline	costed_covers-ties-801768	NodeLimit		12		1	21	298	50858	18564
+1	ordered	original	1	jkopt	costed_covers-ties-801768	Optimal	14	14	0	0	0	4	3300	3288
+1	ordered	original	1	jkopt	costed_covers-links-801769	Optimal	257	257	0	0	0	38	37147	33176
+1	ordered	original	1	baseline	costed_covers-links-801769	NodeLimit	257	232	0	1	55	363	243926	88078
+1	ordered	original	1	baseline	costed_covers-groups-801769	NodeLimit	158	125	0	1	23	501	148090	33543
+1	ordered	original	1	jkopt	costed_covers-groups-801769	Optimal	158	158	0	0	0	46	31920	17263
+1	ordered	original	1	jkopt	costed_covers-ties-801769	Optimal	9	9	0	0	0	46	31920	17263
+1	ordered	original	1	baseline	costed_covers-ties-801769	Optimal	9	9	0	1	18	498	147322	33543
+1	ordered	original	1	baseline	costed_covers-links-801770	NodeLimit	280	185	0	1	32	450	185857	66659
+1	ordered	original	1	jkopt	costed_covers-links-801770	Optimal	202	202	0	0	0	228	76569	31620
+1	ordered	original	1	jkopt	costed_covers-groups-801770	Optimal	229	229	0	0	0	140	32828	11424
+1	ordered	original	1	baseline	costed_covers-groups-801770	NodeLimit	229	215	0	1	35	341	81792	27228
+1	ordered	original	1	baseline	costed_covers-ties-801770	NodeLimit	15	14	0	1	34	345	91664	34140
+1	ordered	original	1	jkopt	costed_covers-ties-801770	Optimal	15	15	0	0	0	140	32828	11424
+1	ordered	original	1	jkopt	costed_covers-links-801771	Optimal	325	325	0	0	0	89	24186	10096
+1	ordered	original	1	baseline	costed_covers-links-801771	Optimal	325	325	0	1	21	210	54382	26207
+1	ordered	original	1	baseline	costed_covers-groups-801771	NodeLimit		105		1	13	303	61770	23753
+1	ordered	original	1	jkopt	costed_covers-groups-801771	Optimal	122	122	0	0	0	92	22886	9044
+1	ordered	original	1	jkopt	costed_covers-ties-801771	Optimal	7	7	0	0	0	92	22886	9044
+1	ordered	original	1	baseline	costed_covers-ties-801771	NodeLimit		6		1	12	306	61162	23401
+1	ordered	reverse	1	baseline	costed_covers-links-801767	Optimal	250	250	0	1	31	292	115200	54680
+1	ordered	reverse	1	jkopt	costed_covers-links-801767	Optimal	250	250	0	0	0	114	40375	19040
+1	ordered	reverse	1	jkopt	costed_covers-groups-801767	Optimal	271	271	0	0	0	140	37016	14120
+1	ordered	reverse	1	baseline	costed_covers-groups-801767	NodeLimit	271	243	0	1	32	319	85950	29358
+1	ordered	reverse	1	baseline	costed_covers-ties-801767	NodeLimit	15	13	0	1	26	322	87502	30510
+1	ordered	reverse	1	jkopt	costed_covers-ties-801767	Optimal	15	15	0	0	0	140	37016	14120
+1	ordered	reverse	1	jkopt	costed_covers-links-801768	Optimal	385	385	0	0	0	4	20989	20968
+1	ordered	reverse	1	baseline	costed_covers-links-801768	NodeLimit	385	282	0	1	33	225	129261	55569
+1	ordered	reverse	1	baseline	costed_covers-groups-801768	NodeLimit	184	162	0	1	17	288	47542	15980
+1	ordered	reverse	1	jkopt	costed_covers-groups-801768	Optimal	184	184	0	0	0	4	3300	3288
+1	ordered	reverse	1	jkopt	costed_covers-ties-801768	Optimal	14	14	0	0	0	4	3300	3288
+1	ordered	reverse	1	baseline	costed_covers-ties-801768	NodeLimit		12		1	24	304	55882	22300
+1	ordered	reverse	1	baseline	costed_covers-links-801769	NodeLimit	257	232	0	1	75	325	232117	84654
+1	ordered	reverse	1	jkopt	costed_covers-links-801769	Optimal	257	257	0	0	0	38	37147	33176
+1	ordered	reverse	1	jkopt	costed_covers-groups-801769	Optimal	158	158	0	0	0	50	32464	17263
+1	ordered	reverse	1	baseline	costed_covers-groups-801769	NodeLimit	158	125	0	1	30	512	150218	33543
+1	ordered	reverse	1	baseline	costed_covers-ties-801769	Optimal	9	9	0	1	22	246	119531	33543
+1	ordered	reverse	1	jkopt	costed_covers-ties-801769	Optimal	9	9	0	0	0	50	32464	17263
+1	ordered	reverse	1	jkopt	costed_covers-links-801770	Optimal	202	202	0	0	0	229	76665	31620
+1	ordered	reverse	1	baseline	costed_covers-links-801770	NodeLimit	280	185	0	1	42	577	229880	89518
+1	ordered	reverse	1	baseline	costed_covers-groups-801770	NodeLimit	245	215	0	1	32	342	82304	27484
+1	ordered	reverse	1	jkopt	costed_covers-groups-801770	Optimal	229	229	0	0	0	140	32828	11424
+1	ordered	reverse	1	jkopt	costed_covers-ties-801770	Optimal	15	15	0	0	0	140	32828	11424
+1	ordered	reverse	1	baseline	costed_covers-ties-801770	NodeLimit	15	14	0	1	35	344	83472	27228
+1	ordered	reverse	1	baseline	costed_covers-links-801771	Optimal	325	325	0	1	21	210	54382	26207
+1	ordered	reverse	1	jkopt	costed_covers-links-801771	Optimal	325	325	0	0	0	89	24186	10096
+1	ordered	reverse	1	jkopt	costed_covers-groups-801771	Optimal	122	122	0	0	0	92	22886	9044
+1	ordered	reverse	1	baseline	costed_covers-groups-801771	NodeLimit		105		1	13	303	61770	23753
+1	ordered	reverse	1	baseline	costed_covers-ties-801771	NodeLimit		6		1	12	306	60322	22921
+1	ordered	reverse	1	jkopt	costed_covers-ties-801771	Optimal	7	7	0	0	0	92	22886	9044

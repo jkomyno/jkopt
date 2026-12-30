@@ -1,0 +1,9 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	objective	393253	holdout	stein9inf	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18928658	6549751	3.97		0.000085417	0.004401	1	1				0
+1	objective	393253	holdout	stein9inf	baseline	2	NodeLimit	inf			min		4.0000000000000000e0			1	12	1	1	1e-08	19420918	7015753	4.77		0.000164542	0.004574	0	0				0
+1	objective	393253	miplib	assign1-5-8	baseline	1	Optimal	opt	211.999999999998	211.999999999998	min	2.1200000000000000e2	2.1200000000000000e2	0.0	0	0	0	1	1	1e-08	6985554946	1424655282	4.81	0.000291833	0.317888000	0.322602	1	1				0
+1	objective	393253	miplib	assign1-5-8	jkopt	2	Optimal	opt	211.999999999998	211.999999999998	min	2.1200000000000000e2	2.1200000000000000e2	0.0	0	0	0	1	1	1e-08	5284136340	1136850916	4.88	0.000246709	0.254570792	0.259706	1	1				0
+1	objective	735197	holdout	stein9inf	baseline	1	NodeLimit	inf			min		4.0000000000000000e0			1	12	1	1	1e-08	19522058	6720189	4.77		0.000177250	0.004384	0	0				0
+1	objective	735197	holdout	stein9inf	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18949667	6217859	4.0		0.000075916	0.004248	1	1				0
+1	objective	735197	miplib	assign1-5-8	jkopt	1	Optimal	opt	211.999999999998	211.999999999998	min	2.1200000000000000e2	2.1200000000000000e2	0.0	0	0	0	1	1	1e-08	5270539658	1131193962	4.89	0.000227583	0.252652834	0.257469	1	1				0
+1	objective	735197	miplib	assign1-5-8	baseline	2	Optimal	opt	211.999999999998	211.999999999998	min	2.1200000000000000e2	2.1200000000000000e2	0.0	0	0	0	1	1	1e-08	6924181196	1399041246	4.83	0.000292666	0.312389791	0.317704	1	1				0

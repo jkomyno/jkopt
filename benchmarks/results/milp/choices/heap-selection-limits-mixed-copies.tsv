@@ -1,0 +1,31 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	493117	1	jkopt	selections-cover-799890	Optimal	27	27	0	0	0	128	32992	20460
+1	mixed-copies	493117	1	baseline	selections-cover-799890	Optimal	27	27	0	0	0	128	32992	20460
+1	mixed-copies	493117	1	baseline	selections-conflicts-799890	Optimal	18	18	0	0	0	128	34432	21900
+1	mixed-copies	493117	1	jkopt	selections-conflicts-799890	Optimal	18	18	0	0	0	128	34432	21900
+1	mixed-copies	493117	1	jkopt	selections-targets-799890	Infeasible				0	0	119	19483	10456
+1	mixed-copies	493117	1	baseline	selections-targets-799890	NodeLimit		18		1	3060	11602	3493422	125248
+1	mixed-copies	493117	1	baseline	selections-cover-799891	Optimal	2	2	0	0	0	134	42792	27916
+1	mixed-copies	493117	1	jkopt	selections-cover-799891	Optimal	2	2	0	0	0	161	49332	27916
+1	mixed-copies	493117	1	jkopt	selections-conflicts-799891	Optimal	-3	-3	0	0	0	154	41177	22908
+1	mixed-copies	493117	1	baseline	selections-conflicts-799891	Optimal	-3	-3	0	0	0	128	36549	22908
+1	mixed-copies	493117	1	baseline	selections-targets-799891	Optimal	24	24	0	0	0	123	21547	10856
+1	mixed-copies	493117	1	jkopt	selections-targets-799891	Optimal	24	24	0	0	0	147	24463	10856
+1	mixed-copies	493117	1	jkopt	selections-cover-799892	Optimal	26	26	0	0	0	128	30743	18816
+1	mixed-copies	493117	1	baseline	selections-cover-799892	Optimal	26	26	0	0	0	128	30743	18816
+1	mixed-copies	493117	1	baseline	selections-conflicts-799892	NodeLimit		43		1	3249	9772	5562219	160799
+1	mixed-copies	493117	1	jkopt	selections-conflicts-799892	Infeasible				0	0	131	40162	26428
+1	mixed-copies	493117	1	jkopt	selections-targets-799892	Infeasible				0	0	119	17811	9348
+1	mixed-copies	493117	1	baseline	selections-targets-799892	NodeLimit		6		1	3165	10527	2829855	113134
+1	mixed-copies	493117	1	baseline	selections-cover-799893	Optimal	-3	-3	0	0	0	229	71080	42148
+1	mixed-copies	493117	1	jkopt	selections-cover-799893	Optimal	-3	-3	0	0	0	256	78936	42148
+1	mixed-copies	493117	1	jkopt	selections-conflicts-799893	Optimal	97	97	0	0	0	254	90526	52496
+1	mixed-copies	493117	1	baseline	selections-conflicts-799893	Optimal	97	97	0	0	0	227	82590	52496
+1	mixed-copies	493117	1	baseline	selections-targets-799893	NodeLimit		120		1	3215	10745	3463709	141604
+1	mixed-copies	493117	1	jkopt	selections-targets-799893	Infeasible				0	0	143	28123	12924
+1	mixed-copies	493117	1	jkopt	selections-cover-799894	Infeasible				0	0	149	34247	18760
+1	mixed-copies	493117	1	baseline	selections-cover-799894	Infeasible				1	16	343	82413	28545
+1	mixed-copies	493117	1	baseline	selections-conflicts-799894	Optimal	26	26	0	0	0	133	37151	23464
+1	mixed-copies	493117	1	jkopt	selections-conflicts-799894	Optimal	26	26	0	0	0	160	43055	23464
+1	mixed-copies	493117	1	jkopt	selections-targets-799894	Infeasible				0	0	143	20451	9444
+1	mixed-copies	493117	1	baseline	selections-targets-799894	Infeasible				1	7	348	50040	19356

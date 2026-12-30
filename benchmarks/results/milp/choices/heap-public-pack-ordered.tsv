@@ -1,0 +1,19 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	stein9inf	Infeasible				0	0	3	1517	1508
+1	ordered	original	1	baseline	stein9inf	NodeLimit		4		1	12	158	23085	8202
+1	ordered	original	1	baseline	assign1-5-8	Optimal	212	212	0	0	0	72	40464	12792
+1	ordered	original	1	jkopt	assign1-5-8	Optimal	212	212	0	0	0	41	37656	12792
+1	ordered	original	1	jkopt	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	394	650686	197911
+1	ordered	original	1	baseline	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	404	658558	197911
+1	ordered	reverse	1	baseline	stein9inf	NodeLimit		4		1	12	124	19581	8202
+1	ordered	reverse	1	jkopt	stein9inf	Infeasible				0	0	3	1517	1508
+1	ordered	reverse	1	jkopt	assign1-5-8	Optimal	212	212	0	0	0	40	35784	12792
+1	ordered	reverse	1	baseline	assign1-5-8	Optimal	212	212	0	0	0	71	38592	12792
+1	ordered	reverse	1	baseline	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	404	658558	197911
+1	ordered	reverse	1	jkopt	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	394	650686	197911
+1	ordered	174387	1	jkopt	stein9inf	Infeasible				0	0	3	1517	1508
+1	ordered	174387	1	baseline	stein9inf	NodeLimit		4		1	11	145	22337	8202
+1	ordered	174387	1	baseline	assign1-5-8	Optimal	212	212	0	0	0	72	40464	12792
+1	ordered	174387	1	jkopt	assign1-5-8	Optimal	212	212	0	0	0	41	37656	12792
+1	ordered	174387	1	jkopt	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	394	650686	197911
+1	ordered	174387	1	baseline	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	404	658558	197911

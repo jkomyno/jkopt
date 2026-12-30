@@ -257,6 +257,91 @@ class HeapRecord(unittest.TestCase):
                 self.assertLessEqual(float(b["violation"]), 1e-8, instance)
                 self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
 
+    def test_saved_choices_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 1),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 1, 1, 0),
+            "heap-public-pack-ordered": (9, 0, 0, 0),
+            "heap-public-pack-signed": (6, 0, 0, 0),
+            "heap-public-pack-mixed-shifted": (6, 0, 0, 0),
+            "heap-public-pack-mixed-copies": (6, 0, 0, 0),
+            "heap-public-line-ordered": (3, 0, 0, 0),
+            "heap-public-line-signed": (2, 0, 0, 0),
+            "heap-public-line-mixed-shifted": (2, 0, 0, 0),
+            "heap-public-line-mixed-copies": (2, 0, 0, 0),
+            "heap-public-root-ordered": (6, 0, 2, 3),
+            "heap-public-root-signed": (4, 2, 1, 1),
+            "heap-public-root-mixed-shifted": (4, 0, 0, 0),
+            "heap-public-root-mixed-copies": (4, 0, 0, 0),
+            "heap-public-close": (6, 0, 0, 3),
+            "heap-public-close-mixed": (2, 0, 0, 0),
+            "heap-partitions-ordered": (30, 0, 0, 0),
+            "heap-partitions-mixed-shifted": (15, 0, 0, 0),
+            "heap-partitions-mixed-copies": (15, 0, 0, 0),
+            "heap-overloads-ordered": (40, 0, 0, 0),
+            "heap-overloads-mixed-shifted": (20, 0, 0, 0),
+            "heap-overloads-mixed-copies": (20, 0, 0, 0),
+            "heap-selections-ordered": (30, 0, 0, 0),
+            "heap-selections-mixed-shifted": (15, 10, 15, 5),
+            "heap-selections-mixed-copies": (15, 10, 15, 5),
+            "heap-selection-limits-ordered": (30, 0, 0, 0),
+            "heap-selection-limits-mixed-shifted": (15, 6, 6, 0),
+            "heap-selection-limits-mixed-copies": (15, 6, 6, 0),
+            "heap-costed-covers-ordered": (30, 0, 0, 0),
+            "heap-costed-covers-mixed-shifted": (15, 0, 0, 0),
+            "heap-costed-covers-mixed-copies": (15, 0, 0, 0),
+            "heap-adjacent-covers-ordered": (30, 12, 17, 13),
+            "heap-adjacent-covers-mixed-shifted": (15, 1, 1, 0),
+            "heap-adjacent-covers-mixed-copies": (15, 1, 2, 0),
+            "heap-shared-lots-ordered": (40, 0, 0, 0),
+            "heap-shared-lots-mixed-shifted": (20, 0, 0, 0),
+            "heap-shared-lots-mixed-copies": (20, 0, 0, 0),
+            "heap-line-prices-ordered": (30, 0, 0, 0),
+            "heap-line-prices-mixed-shifted": (15, 0, 0, 0),
+            "heap-line-prices-mixed-copies": (15, 0, 0, 0),
+            "heap-check-spread": (1, 0, 0, 0),
+            "heap-check-roots": (18, 0, 0, 0),
+        }
+        controls = {"heap-mixed", "heap-copies", "heap-check-spread", "heap-check-roots"}
+        for run, case, a, b in self.saved_pairs("choices", expected):
+            name = run["table"]
+            instance = case["name"]
+            if instance == "tr12-30":
+                self.assertEqual(b["status"], "NodeLimit")
+                self.assertEqual(b["nodes"], "64")
+                self.assertEqual((b["objective"], b["bound"]), ("130967", "130153"))
+                self.assertLess(float(b["objective"]), float(a["objective"]))
+                self.assertGreater(float(b["bound"]), float(a["bound"]))
+                self.assertLess(int(b["iterations"]), int(a["iterations"]))
+            elif instance == "aligninq" and b["nodes"] == "64":
+                self.assertEqual(b["status"], "NodeLimit")
+                self.assertEqual((b["objective"], b["bound"]), ("2713", "2682"))
+            elif name in controls or (
+                name == "heap-original" and instance not in ("22433", "stein9inf")
+            ):
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (name, instance, key))
+            elif name.startswith("heap-adjacent-covers-") and b["status"] == "NodeLimit":
+                self.assertEqual(instance, "adjacent_covers-overlap-803648")
+                self.assertEqual(b["nodes"], "64")
+                self.assertLess(float(b["bound"]), float(case["objective"]))
+                self.assertGreaterEqual(float(b["objective"]), float(case["objective"]))
+            elif case["status"] == "inf":
+                self.assertEqual(b["status"], "Infeasible", instance)
+                self.assertEqual((b["objective"], b["bound"]), ("", ""))
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+            else:
+                self.assertEqual(b["status"], "Optimal", instance)
+                self.assertAlmostEqual(float(b["objective"]), float(b["bound"]))
+                self.assertLessEqual(float(b["violation"]), 1e-8, instance)
+                if instance in ("aligninq", "22433"):
+                    cost = 2713 if instance == "aligninq" else 21477
+                    self.assertAlmostEqual(float(b["objective"]), cost)
+                elif not name.startswith("heap-adjacent-covers-"):
+                    self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+
     def saved_pairs(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite

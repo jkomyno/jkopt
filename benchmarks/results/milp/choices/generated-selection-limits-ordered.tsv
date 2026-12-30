@@ -1,0 +1,97 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	generated	selections-cover-799890	jkopt	1	Optimal	opt	27	27	min	2.7000000000000000e1	2.7000000000000000e1	0.0	0	0	0	1	1	1e-08	19965109	6836893	4.08	0.000090500	0.000094875	0.00484	1	1				0
+1	ordered	original	generated	selections-cover-799890	baseline	2	Optimal	opt	27	27	min	2.7000000000000000e1	2.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20265902	7267082	4.03	0.000092915	0.000096583	0.004829	1	1				0
+1	ordered	original	generated	selections-conflicts-799890	baseline	1	Optimal	opt	18	18	min	1.8000000000000000e1	1.8000000000000000e1	0.0	0	0	0	1	1	1e-08	19913433	6853215	4.02	0.000075458	0.000078750	0.004496	1	1				0
+1	ordered	original	generated	selections-conflicts-799890	jkopt	2	Optimal	opt	18	18	min	1.8000000000000000e1	1.8000000000000000e1	0.0	0	0	0	1	1	1e-08	20288381	6610388	4.09	0.000089332	0.000094208	0.004554	1	1				0
+1	ordered	original	generated	selections-targets-799890	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18829980	6255402	4.08		0.000079208	0.004122	1	1				0
+1	ordered	original	generated	selections-targets-799890	baseline	2	NodeLimit	inf			min		1.8000000000000000e1			1	2015	1	1	1e-08	20723253	6824789	4.8		0.000235916	0.004164	0	0				0
+1	ordered	original	generated	selections-cover-799891	baseline	1	Optimal	opt	2	2	min	2.0000000000000000e0	2.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20102440	6355376	4.05	0.000078334	0.000082083	0.004347	1	1				0
+1	ordered	original	generated	selections-cover-799891	jkopt	2	Optimal	opt	2	2	min	2.0000000000000000e0	2.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20409993	6638630	4.12	0.000086875	0.000091750	0.004133	1	1				0
+1	ordered	original	generated	selections-conflicts-799891	jkopt	1	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19994384	6323877	4.08	0.000073917	0.000077458	0.004377	1	1				0
+1	ordered	original	generated	selections-conflicts-799891	baseline	2	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20103224	6460611	3.97	0.000084500	0.000087959	0.004218	1	1				0
+1	ordered	original	generated	selections-targets-799891	baseline	1	Optimal	opt	24	24	min	2.4000000000000000e1	2.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19771067	6299210	3.98	0.000071668	0.000074542	0.004214	1	1				0
+1	ordered	original	generated	selections-targets-799891	jkopt	2	Optimal	opt	24	24	min	2.4000000000000000e1	2.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20105099	6420817	4.08	0.000085375	0.000089166	0.004219	1	1				0
+1	ordered	original	generated	selections-cover-799892	jkopt	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20127471	6661772	4.06	0.000080332	0.000084083	0.00432	1	1				0
+1	ordered	original	generated	selections-cover-799892	baseline	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20090385	6871523	4.02	0.000089458	0.000092917	0.004187	1	1				0
+1	ordered	original	generated	selections-conflicts-799892	baseline	1	NodeLimit	inf			min		4.3000000000000000e1			1	16	1	1	1e-08	19962232	7011508	4.91		0.000182792	0.004534	0	0				0
+1	ordered	original	generated	selections-conflicts-799892	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19099675	6393115	4.06		0.000094666	0.004419	1	1				0
+1	ordered	original	generated	selections-targets-799892	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18785024	6177589	4.09		0.000083834	0.004438	1	1				0
+1	ordered	original	generated	selections-targets-799892	baseline	2	NodeLimit	inf			min		6.0000000000000000e0			1	6	1	1	1e-08	19242558	6881462	4.78		0.000169166	0.00459	0	0				0
+1	ordered	original	generated	selections-cover-799893	baseline	1	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20290747	6741894	4.05	0.000086499	0.000090500	0.004377	1	1				0
+1	ordered	original	generated	selections-cover-799893	jkopt	2	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20501264	7145930	4.14	0.000091375	0.000096166	0.004924	1	1				0
+1	ordered	original	generated	selections-conflicts-799893	jkopt	1	Optimal	opt	97	97	min	9.7000000000000000e1	9.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20586165	7155382	4.14	0.000088667	0.000093167	0.004541	1	1				0
+1	ordered	original	generated	selections-conflicts-799893	baseline	2	Optimal	opt	97	97	min	9.7000000000000000e1	9.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20638387	6673540	4.06	0.000100210	0.000104125	0.004374	1	1				0
+1	ordered	original	generated	selections-targets-799893	baseline	1	NodeLimit	inf			min		1.2000000000000000e2			1	5183	1	1	1e-08	153177131	26847555	5.83		0.004898958	0.009513	0	0				0
+1	ordered	original	generated	selections-targets-799893	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18998267	7154537	4.08		0.000099291	0.005133	1	1				0
+1	ordered	original	generated	selections-cover-799894	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18988007	6941591	4.0		0.000092625	0.004828	1	1				0
+1	ordered	original	generated	selections-cover-799894	baseline	2	Infeasible	inf			min					1	2013	1	1	1e-08	20863620	6980431	4.75		0.000264042	0.004779	1	1				0
+1	ordered	original	generated	selections-conflicts-799894	baseline	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19972903	6489303	4.0	0.000076833	0.000079958	0.004503	1	1				0
+1	ordered	original	generated	selections-conflicts-799894	jkopt	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20282378	6654555	4.08	0.000088500	0.000093208	0.004226	1	1				0
+1	ordered	original	generated	selections-targets-799894	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18786996	6036872	4.08		0.000075625	0.004253	1	1				0
+1	ordered	original	generated	selections-targets-799894	baseline	2	Infeasible	inf			min					1	2012	1	1	1e-08	20420362	6741203	4.72		0.000214625	0.004126	1	1				0
+1	ordered	original	generated	selections-cover-799895	baseline	1	Optimal	opt	15	15	min	1.5000000000000000e1	1.5000000000000000e1	0.0	0	0	0	1	1	1e-08	20214683	6530864	4.05	0.000080459	0.000083708	0.004255	1	1				0
+1	ordered	original	generated	selections-cover-799895	jkopt	2	Optimal	opt	15	15	min	1.5000000000000000e1	1.5000000000000000e1	0.0	0	0	0	1	1	1e-08	20589061	6477374	4.14	0.000087749	0.000092125	0.004409	1	1				0
+1	ordered	original	generated	selections-conflicts-799895	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19730088	6410868	4.12		0.000101292	0.004973	1	1				0
+1	ordered	original	generated	selections-conflicts-799895	baseline	2	NodeLimit	inf			min		8.4000000000000000e1			1	4750	1	1	1e-08	194402144	37726519	6.16		0.007562875	0.011653	0	0				0
+1	ordered	original	generated	selections-targets-799895	baseline	1	Optimal	opt	107	107	min	1.0700000000000000e2	1.0700000000000000e2	0.0	0	0	0	1	1	1e-08	19962399	6400466	4.0	0.000079293	0.000082083	0.004278	1	1				0
+1	ordered	original	generated	selections-targets-799895	jkopt	2	Optimal	opt	107	107	min	1.0700000000000000e2	1.0700000000000000e2	0.0	0	0	0	1	1	1e-08	20149958	6493285	4.09	0.000086709	0.000090667	0.004222	1	1				0
+1	ordered	original	generated	selections-cover-799896	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19087533	6165028	4.03		0.000076625	0.004437	1	1				0
+1	ordered	original	generated	selections-cover-799896	baseline	2	Infeasible	inf			min					1	2015	1	1	1e-08	20865330	6706050	4.75		0.000224125	0.004192	1	1				0
+1	ordered	original	generated	selections-conflicts-799896	baseline	1	Optimal	opt	44	44	min	4.4000000000000000e1	4.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20093616	7162328	4.03	0.000077875	0.000080958	0.003918	1	1				0
+1	ordered	original	generated	selections-conflicts-799896	jkopt	2	Optimal	opt	44	44	min	4.4000000000000000e1	4.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20540117	7394568	4.11	0.000101500	0.000106583	0.004941	1	1				0
+1	ordered	original	generated	selections-targets-799896	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18792375	7926877	4.08		0.000100875	0.004969	1	1				0
+1	ordered	original	generated	selections-targets-799896	baseline	2	Infeasible	inf			min					1	2019	1	1	1e-08	20501030	8270383	4.77		0.000247042	0.005285	1	1				0
+1	ordered	original	generated	selections-cover-799897	baseline	1	Optimal	opt	5	5	min	5.0000000000000000e0	5.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20056327	7462273	4.03	0.000088416	0.000092042	0.00502	1	1				0
+1	ordered	original	generated	selections-cover-799897	jkopt	2	Optimal	opt	5	5	min	5.0000000000000000e0	5.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20332735	7607150	4.11	0.000096750	0.000101459	0.004964	1	1				0
+1	ordered	original	generated	selections-conflicts-799897	jkopt	1	Optimal	opt	34	34	min	3.4000000000000000e1	3.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19997930	6712140	4.09	0.000084833	0.000089292	0.004607	1	1				0
+1	ordered	original	generated	selections-conflicts-799897	baseline	2	Optimal	opt	34	34	min	3.4000000000000000e1	3.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20279636	6839487	4.03	0.000091418	0.000095375	0.004686	1	1				0
+1	ordered	original	generated	selections-targets-799897	baseline	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19695555	6505986	3.98	0.000077666	0.000080958	0.004346	1	1				0
+1	ordered	original	generated	selections-targets-799897	jkopt	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20055344	6584300	4.11	0.000086249	0.000090333	0.00434	1	1				0
+1	ordered	reverse	generated	selections-cover-799890	baseline	1	Optimal	opt	27	27	min	2.7000000000000000e1	2.7000000000000000e1	0.0	0	0	0	1	1	1e-08	19881205	6482208	3.97	0.000082167	0.000085542	0.004772	1	1				0
+1	ordered	reverse	generated	selections-cover-799890	jkopt	2	Optimal	opt	27	27	min	2.7000000000000000e1	2.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20160796	6591053	4.06	0.000084125	0.000088125	0.004618	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799890	jkopt	1	Optimal	opt	18	18	min	1.8000000000000000e1	1.8000000000000000e1	0.0	0	0	0	1	1	1e-08	19974135	6892308	4.08	0.000081918	0.000086042	0.004389	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799890	baseline	2	Optimal	opt	18	18	min	1.8000000000000000e1	1.8000000000000000e1	0.0	0	0	0	1	1	1e-08	20134464	6606408	4.02	0.000086125	0.000089791	0.004209	1	1				0
+1	ordered	reverse	generated	selections-targets-799890	baseline	1	NodeLimit	inf			min		1.8000000000000000e1			1	2017	1	1	1e-08	20681025	6801110	4.81		0.000230792	0.004485	0	0				0
+1	ordered	reverse	generated	selections-targets-799890	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18788840	6103465	4.05		0.000089084	0.004327	1	1				0
+1	ordered	reverse	generated	selections-cover-799891	jkopt	1	Optimal	opt	2	2	min	2.0000000000000000e0	2.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20178832	6916961	4.12	0.000082959	0.000088042	0.004907	1	1				0
+1	ordered	reverse	generated	selections-cover-799891	baseline	2	Optimal	opt	2	2	min	2.0000000000000000e0	2.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20299066	6906972	4.02	0.000087125	0.000090792	0.004722	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799891	baseline	1	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19833220	6813644	3.97	0.000079958	0.000083042	0.004397	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799891	jkopt	2	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20149798	6627568	4.08	0.000087500	0.000091875	0.004737	1	1				0
+1	ordered	reverse	generated	selections-targets-799891	jkopt	1	Optimal	opt	24	24	min	2.4000000000000000e1	2.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19831227	6508146	4.08	0.000076375	0.000080167	0.004339	1	1				0
+1	ordered	reverse	generated	selections-targets-799891	baseline	2	Optimal	opt	24	24	min	2.4000000000000000e1	2.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19926213	6464920	3.98	0.000086040	0.000089333	0.004535	1	1				0
+1	ordered	reverse	generated	selections-cover-799892	baseline	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19934650	6488830	4.02	0.000080791	0.000083666	0.004305	1	1				0
+1	ordered	reverse	generated	selections-cover-799892	jkopt	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20178965	6883112	4.06	0.000092792	0.000096834	0.004345	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799892	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19096935	6416052	4.08		0.000084792	0.004348	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799892	baseline	2	NodeLimit	inf			min		4.3000000000000000e1			1	16	1	1	1e-08	19772766	7081432	4.91		0.000193666	0.003996	0	0				0
+1	ordered	reverse	generated	selections-targets-799892	baseline	1	NodeLimit	inf			min		6.0000000000000000e0			1	6	1	1	1e-08	19148131	6930311	4.77		0.000158958	0.004488	0	0				0
+1	ordered	reverse	generated	selections-targets-799892	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18821266	6795747	4.09		0.000094333	0.00444	1	1				0
+1	ordered	reverse	generated	selections-cover-799893	jkopt	1	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20304556	6942990	4.12	0.000089167	0.000093709	0.004423	1	1				0
+1	ordered	reverse	generated	selections-cover-799893	baseline	2	Optimal	opt	-3	-3	min	-3.0000000000000000e0	-3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20423140	6887357	4.05	0.000093501	0.000097542	0.004483	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799893	baseline	1	Optimal	opt	97	97	min	9.7000000000000000e1	9.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20570583	7110095	4.06	0.000095542	0.000099292	0.004653	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799893	jkopt	2	Optimal	opt	97	97	min	9.7000000000000000e1	9.7000000000000000e1	0.0	0	0	0	1	1	1e-08	20655005	6714641	4.12	0.000101127	0.000105709	0.004506	1	1				0
+1	ordered	reverse	generated	selections-targets-799893	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18895456	5987815	4.08		0.000073000	0.003809	1	1				0
+1	ordered	reverse	generated	selections-targets-799893	baseline	2	NodeLimit	inf			min		1.2000000000000000e2			1	5204	1	1	1e-08	152166898	26313684	5.8		0.004768042	0.008337	0	0				0
+1	ordered	reverse	generated	selections-cover-799894	baseline	1	Infeasible	inf			min					1	2010	1	1	1e-08	20726744	6435555	4.73		0.000184334	0.004227	1	1				0
+1	ordered	reverse	generated	selections-cover-799894	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18943971	5910378	4.02		0.000079417	0.003593	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799894	jkopt	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20079366	6223658	4.09	0.000072000	0.000075292	0.003813	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799894	baseline	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	20199236	6521277	4.0	0.000078250	0.000081250	0.004266	1	1				0
+1	ordered	reverse	generated	selections-targets-799894	baseline	1	Infeasible	inf			min					1	2016	1	1	1e-08	20437052	6354393	4.77		0.000188958	0.004363	1	1				0
+1	ordered	reverse	generated	selections-targets-799894	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18747304	5773576	4.08		0.000074209	0.003902	1	1				0
+1	ordered	reverse	generated	selections-cover-799895	jkopt	1	Optimal	opt	15	15	min	1.5000000000000000e1	1.5000000000000000e1	0.0	0	0	0	1	1	1e-08	20359965	6865913	4.14	0.000074709	0.000078625	0.004429	1	1				0
+1	ordered	reverse	generated	selections-cover-799895	baseline	2	Optimal	opt	15	15	min	1.5000000000000000e1	1.5000000000000000e1	0.0	0	0	0	1	1	1e-08	20435210	6320000	4.06	0.000081083	0.000084292	0.004335	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799895	baseline	1	NodeLimit	inf			min		8.4000000000000000e1			1	4620	1	1	1e-08	192863221	37701421	6.11		0.007139375	0.01124	0	0				0
+1	ordered	reverse	generated	selections-conflicts-799895	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19777055	6010812	4.16		0.000099000	0.003859	1	1				0
+1	ordered	reverse	generated	selections-targets-799895	jkopt	1	Optimal	opt	107	107	min	1.0700000000000000e2	1.0700000000000000e2	0.0	0	0	0	1	1	1e-08	20009581	6263100	4.09	0.000077917	0.000080792	0.00396	1	1				0
+1	ordered	reverse	generated	selections-targets-799895	baseline	2	Optimal	opt	107	107	min	1.0700000000000000e2	1.0700000000000000e2	0.0	0	0	0	1	1	1e-08	20076495	6119725	4.02	0.000081084	0.000083875	0.00376	1	1				0
+1	ordered	reverse	generated	selections-cover-799896	baseline	1	Infeasible	inf			min					1	2011	1	1	1e-08	20851466	6342164	4.7		0.000202542	0.00394	1	1				0
+1	ordered	reverse	generated	selections-cover-799896	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19001742	5958591	4.03		0.000076541	0.004076	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799896	jkopt	1	Optimal	opt	44	44	min	4.4000000000000000e1	4.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20202612	6433555	4.09	0.000074542	0.000077958	0.003881	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799896	baseline	2	Optimal	opt	44	44	min	4.4000000000000000e1	4.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20296675	6376957	4.0	0.000081918	0.000085084	0.004002	1	1				0
+1	ordered	reverse	generated	selections-targets-799896	baseline	1	Infeasible	inf			min					1	2014	1	1	1e-08	20554284	6407888	4.75		0.000190125	0.004137	1	1				0
+1	ordered	reverse	generated	selections-targets-799896	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18817279	6270105	4.06		0.000072250	0.003897	1	1				0
+1	ordered	reverse	generated	selections-cover-799897	jkopt	1	Optimal	opt	5	5	min	5.0000000000000000e0	5.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20187056	6383571	4.12	0.000072792	0.000076834	0.004318	1	1				0
+1	ordered	reverse	generated	selections-cover-799897	baseline	2	Optimal	opt	5	5	min	5.0000000000000000e0	5.0000000000000000e0	0.0	0	0	0	1	1	1e-08	20241228	6403699	4.05	0.000078250	0.000081500	0.003944	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799897	baseline	1	Optimal	opt	34	34	min	3.4000000000000000e1	3.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20014849	6168629	4.02	0.000072376	0.000075250	0.003955	1	1				0
+1	ordered	reverse	generated	selections-conflicts-799897	jkopt	2	Optimal	opt	34	34	min	3.4000000000000000e1	3.4000000000000000e1	0.0	0	0	0	1	1	1e-08	20244702	6300376	4.08	0.000075167	0.000078458	0.004032	1	1				0
+1	ordered	reverse	generated	selections-targets-799897	jkopt	1	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19789860	6130438	4.11	0.000071834	0.000074667	0.003777	1	1				0
+1	ordered	reverse	generated	selections-targets-799897	baseline	2	Optimal	opt	26	26	min	2.6000000000000000e1	2.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19927182	6421412	4.0	0.000076083	0.000078875	0.004023	1	1				0
