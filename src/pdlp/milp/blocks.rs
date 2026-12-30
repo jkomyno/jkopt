@@ -452,27 +452,22 @@ pub(super) fn solve(
     }
 
     let [width, height, depth] = shape;
-    let size = width.checked_mul(height)?.checked_mul(depth)?;
-
-    // Limit work relative to the original model too. A wide table
-    // can cost more than solving a small root relaxation directly.
+    // Limit both approaches relative to the original model. The
+    // independent tables need space proportional to the sum of
+    // capacities, even when the joint volume cannot be indexed.
     let budget = (16384 * p.num_vars()).min(12_000_000);
-
-    if stop()
-        || size > STATES
-        || size * plans.len() > 1_000_000
-        || plans.iter().map(Vec::len).sum::<usize>() > budget / size
-    {
-        return None;
-    }
-
-    if let Some((best, picks)) = suffix::best(&plans, shape, lower, &stop) {
+    if let Some((best, picks)) = suffix::best(&plans, shape, lower, budget, &stop) {
         for ((block, list), slot) in model.blocks.iter().zip(&plans).zip(picks) {
             block.decode(p, &model.widths, list[usize::from(slot)].code, &mut x);
         }
         return checked(&model, x, ids, best);
     }
-    if stop() {
+    let size = width.checked_mul(height)?.checked_mul(depth)?;
+    if stop()
+        || size > STATES
+        || size * plans.len() > 1_000_000
+        || plans.iter().map(Vec::len).sum::<usize>() > budget / size
+    {
         return None;
     }
 
@@ -611,11 +606,7 @@ mod tests {
         make(cost, a, rows, vars).unwrap().with_offset(11.).unwrap()
     }
 
-    #[test]
-    fn a_narrow_row_can_require_more_assignments_than_any_local_table() {
-        // Four independent sites. The short shared capacity row
-        // admits 10^4 values before filtering. The longer site rows
-        // need only 10 * 2^4 assignments each.
+    fn factories(weights: &[[i32; 4]], limits: &[i32]) -> Problem {
         let mut entries = Vec::new();
         let mut cost = vec![0.; 20];
         let mut upper = vec![1.; 20];
@@ -623,30 +614,59 @@ mod tests {
             let j = 5 * i;
             cost[j] = -((i + 1) as f64);
             upper[j] = 9.;
-            entries.push((4, j, 1.));
             entries.push((i, j, 1.));
             entries.extend((1..=4).map(|k| (i, j + k, -1.)));
+            for (r, w) in weights.iter().enumerate() {
+                entries.push((4 + r, j, f64::from(w[i])));
+            }
         }
-        let a = Csr::from_triplets(5, 20, entries).unwrap();
+        let mut hi = vec![0.; 4];
+        hi.extend(limits.iter().copied().map(f64::from));
+        Problem::minimize(
+            cost,
+            Csr::from_triplets(hi.len(), 20, entries).unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY; hi.len()], hi).unwrap(),
+            Bounds::new(vec![0.; 20], upper).unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_narrow_row_can_require_more_assignments_than_any_local_table() {
+        // Four independent sites. The short shared capacity row
+        // admits 10^4 values before filtering. The longer site rows
+        // need only 10 * 2^4 assignments each.
         let ids = (0..20).collect::<Vec<_>>();
-        let bounds = Bounds::new(vec![0.; 20], upper).unwrap();
         for capacity in 0..=16 {
-            let p = Problem::minimize(
-                cost.clone(),
-                a.clone(),
-                Bounds::new(
-                    vec![f64::NEG_INFINITY; 5],
-                    vec![0., 0., 0., 0., capacity as f64],
-                )
-                .unwrap(),
-                bounds.clone(),
-            )
-            .unwrap();
+            let p = factories(&[[1; 4]], &[capacity]);
             let expected = (0..capacity).map(|k| 4 - k / 4).sum::<i32>();
             let point = solve(&p, &ids, || false).unwrap();
             assert_eq!(point.objective, -f64::from(expected));
             assert_eq!(point.violation, 0.);
         }
+    }
+
+    #[test]
+    fn large_joint_volume_can_fit_separate_resource_tables() {
+        let weights = [[3, 5, 7, 9], [7, 4, 8, 2], [9, 9, 4, 1]];
+        let limits = [55, 51, 53];
+        let p = factories(&weights, &limits);
+        let ids = (0..20).collect::<Vec<_>>();
+        let mut expected = 0;
+        for mut word in 0..625 {
+            let x: [i32; 4] = std::array::from_fn(|_| {
+                let v = word % 5;
+                word /= 5;
+                v
+            });
+            let dot = |c: [i32; 4]| c.into_iter().zip(x).map(|(v, q)| v * q).sum::<i32>();
+            if weights.into_iter().zip(limits).all(|(w, h)| dot(w) <= h) {
+                expected = expected.max(dot([1, 2, 3, 4]));
+            }
+        }
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.objective, -f64::from(expected));
+        assert_eq!(point.violation, 0.);
     }
 
     #[test]

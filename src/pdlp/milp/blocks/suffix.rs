@@ -69,11 +69,20 @@ pub(super) fn best(
     plans: &[Vec<Plan>],
     shape: [usize; LINKS],
     lower: [usize; LINKS],
+    budget: usize,
     stop: &impl Fn() -> bool,
 ) -> Option<(i64, [u16; MAX])> {
     let span = shape.iter().sum::<usize>();
-    let size = shape.iter().product::<usize>();
-    if plans.len() > MAX || span * 2 >= size {
+    let size = shape.into_iter().fold(1usize, usize::saturating_mul);
+    if plans.len() > MAX || span * 2 >= size || span * (plans.len() + 1) > 1_000_000 || stop() {
+        return None;
+    }
+    let count = plans.iter().map(Vec::len).sum::<usize>();
+    let remaining = budget.checked_sub(span.checked_mul(count)?)?;
+    let work = (size.saturating_mul(count) / 4)
+        .clamp(4096, 1_000_000)
+        .min(remaining);
+    if work < count {
         return None;
     }
     let offset = [0, shape[0], shape[0] + shape[1]];
@@ -104,7 +113,6 @@ pub(super) fn best(
         }
     }
 
-    let work = (size * plans.iter().map(Vec::len).sum::<usize>() / 4).clamp(4096, 1_000_000);
     let mut tail = Tail {
         plans,
         table,
@@ -169,7 +177,7 @@ mod tests {
                     evaluate(&plans, &indices, shape, lo)
                 })
                 .min();
-            let answer = best(&plans, shape, lo, &|| false);
+            let answer = best(&plans, shape, lo, 100000, &|| false);
             assert_eq!(answer.map(|p| p.0), expected);
             if let Some((cost, picks)) = answer {
                 assert_eq!(evaluate(&plans, &picks, shape, lo), Some(cost));
@@ -194,7 +202,10 @@ mod tests {
             calls.set(calls.get() + 1);
             calls.get() > 4
         };
-        assert!(best(&plans, [10; 3], [0; 3], &stop).is_none());
-        assert_eq!(best(&plans, [10; 3], [0; 3], &|| false).unwrap().0, -8);
+        assert!(best(&plans, [10; 3], [0; 3], 100000, &stop).is_none());
+        assert_eq!(
+            best(&plans, [10; 3], [0; 3], 100000, &|| false).unwrap().0,
+            -8
+        );
     }
 }
