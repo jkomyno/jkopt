@@ -666,6 +666,23 @@ impl Problem {
         self.replace_var_bounds(vars).map(drop)
     }
 
+    // A dive changes only already validated binary columns. Detach
+    // the session from its parent on the first write. All subsequent
+    // fixings and reversals share the two private bound vectors.
+    pub(crate) fn update_binary_bounds(
+        &mut self,
+        columns: impl Iterator<Item = (usize, Option<bool>)>,
+    ) {
+        let vars = Arc::make_mut(&mut self.vars);
+        for (j, bit) in columns {
+            debug_assert!(matches!(vars.lower[j], 0. | 1.) && matches!(vars.upper[j], 0. | 1.));
+            (vars.lower[j], vars.upper[j]) = match bit {
+                Some(on) => (f64::from(on), f64::from(on)),
+                None => (0., 1.),
+            };
+        }
+    }
+
     /// Return the old storage for the next LP when no other session uses it.
     pub(crate) fn replace_var_bounds(
         &mut self,

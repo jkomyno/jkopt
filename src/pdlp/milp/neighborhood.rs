@@ -730,7 +730,8 @@ impl Search<'_, '_> {
             return None;
         }
 
-        self.dive(solver, lo, hi, cost)
+        solver.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+        self.dive(solver, cost)
     }
 
     fn local(
@@ -754,23 +755,12 @@ impl Search<'_, '_> {
             child.extend_basis(&solver.problem, parent);
         }
 
-        self.dive(
-            &mut solver,
-            self.p.var_bounds().lower().to_vec(),
-            self.p.var_bounds().upper().to_vec(),
-            cost,
-        )
+        self.dive(&mut solver, cost)
     }
 
     // Round a batch of variables after each LP. If that closes the box, undo
     // the batch and try the opposite value of its least certain member once.
-    fn dive(
-        &mut self,
-        solver: &mut Solver,
-        mut lo: Vec<f64>,
-        mut hi: Vec<f64>,
-        cost: f64,
-    ) -> Option<Incumbent> {
+    fn dive(&mut self, solver: &mut Solver, cost: f64) -> Option<Incumbent> {
         let p = self.p;
         let sign = p.sense().sign();
         let whole = self.integers.len() == p.num_vars()
@@ -788,18 +778,15 @@ impl Search<'_, '_> {
 
         let mut cutoff = if cost.is_finite() { below(cost) } else { cost };
         let mut found = None;
-        let mut batch = Vec::<(usize, f64)>::new();
+        let mut batch = Vec::new();
 
         for _ in 0..DIVE_LPS {
-            let bounds = Bounds::new(lo.clone(), hi.clone()).expect("ordered binary box");
-            solver.set_var_bounds(bounds).expect("same variables");
-
             let Some(lp) = self.ask(solver) else { break };
             let value = sign * certificate::linear_objective(p, &lp.x);
 
             match lp.status {
                 Status::Optimal if value <= cutoff => {
-                    batch = roundings(self.integers, &lp.x, &lo, &hi);
+                    batch = roundings(self.integers, &lp.x, solver.problem.var_bounds());
 
                     if let Some(point) =
                         candidate(p, lp.x, self.integers, solver.settings.tolerance)
@@ -813,20 +800,18 @@ impl Search<'_, '_> {
                         break;
                     }
 
-                    for &(j, v) in &batch {
-                        (lo[j], hi[j]) = (v, v);
-                    }
+                    solver
+                        .problem
+                        .update_binary_bounds(batch.iter().map(|&(j, v)| (j, Some(v))));
                 }
                 Status::Optimal | Status::Infeasible => {
-                    let Some(&(last, v)) = batch.last() else {
+                    let Some((last, v)) = batch.pop() else {
                         break;
                     };
-
-                    for (j, _) in batch.drain(..) {
-                        (lo[j], hi[j]) = (0., 1.);
-                    }
-
-                    (lo[last], hi[last]) = (1. - v, 1. - v);
+                    let reset = batch.drain(..).map(|(j, _)| (j, None));
+                    solver
+                        .problem
+                        .update_binary_bounds(reset.chain([(last, Some(!v))]));
                 }
                 _ => break,
             }
@@ -838,8 +823,8 @@ impl Search<'_, '_> {
 
 // Keep selected variables, then round the fifth of the fractional ones that
 // are closest to an integer. Ties go up, since a one propagates further.
-fn roundings(ids: &[usize], x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f64)> {
-    let open = |j: &usize| lo[*j] < hi[*j];
+fn roundings(ids: &[usize], x: &[f64], bounds: &Bounds) -> Vec<(usize, bool)> {
+    let open = |j: &usize| bounds.lower()[*j] < bounds.upper()[*j];
     let distance = |j: usize| x[j].min(1. - x[j]);
     let mut fractional = ids
         .iter()
@@ -864,7 +849,7 @@ fn roundings(ids: &[usize], x: &[f64], lo: &[f64], hi: &[f64]) -> Vec<(usize, f6
         .filter(open)
         .filter(|&j| x[j] >= 1. - INTEGRAL)
         .chain(fractional)
-        .map(|j| (j, f64::from(x[j] >= 0.5)))
+        .map(|j| (j, x[j] >= 0.5))
         .collect()
 }
 
@@ -1526,6 +1511,21 @@ mod tests {
     }
 
     #[test]
+    fn undo_a_batch_in_the_same_private_box() {
+        let p = cycle(6);
+        let mut q = p.clone();
+        q.update_binary_bounds([(1, Some(true)), (5, Some(false)), (3, Some(true))].into_iter());
+        let storage = q.var_bounds().lower().as_ptr();
+        assert_eq!(q.var_bounds().lower(), &[0., 1., 0., 1., 0., 0.]);
+        assert_eq!(q.var_bounds().upper(), &[1., 1., 1., 1., 1., 0.]);
+        q.update_binary_bounds([(1, None), (5, None), (3, Some(false))].into_iter());
+        assert_eq!(storage, q.var_bounds().lower().as_ptr());
+        assert_eq!(q.var_bounds().lower(), &[0.; 6]);
+        assert_eq!(q.var_bounds().upper(), &[1., 1., 1., 0., 1., 1.]);
+        assert_eq!(p.var_bounds(), &unit(6));
+    }
+
+    #[test]
     fn dive_reverses_an_infeasible_rounding() {
         let a = Csr::from_triplets(1, 1, [(0, 0, 5.)]).unwrap();
         let rows = Bounds::at_most(vec![4.]).unwrap();
@@ -1537,7 +1537,9 @@ mod tests {
             spent: false,
             solve: &mut |s| Some(s.solve()),
         };
-        let point = s.dive(&mut solver, vec![0.], vec![1.], f64::INFINITY);
+        let point = s.dive(&mut solver, f64::INFINITY);
+        assert_eq!(p.var_bounds(), &unit(1));
+        assert_eq!(solver.problem.var_bounds().upper(), &[0.]);
 
         assert_eq!(point.unwrap().x, [0.]);
     }
