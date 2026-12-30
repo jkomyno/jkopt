@@ -329,6 +329,7 @@ mod tests {
             let weights: Vec<_> = (0..6)
                 .map(|k| {
                     let weight = 1 + (seed * 13 + k * 7) % (2 * m + 1);
+
                     if seed >= 96 && seed >> k & 1 != 0 {
                         -weight
                     } else {
@@ -400,6 +401,7 @@ mod tests {
     fn complements_lift_the_same_lot_inequality_at_the_halfway_point() {
         let ids = [false, true, true];
         let x = [0., 13. / 16., 0.5];
+
         for factor in [1., -7.] {
             let p = model(&[-13], 8, 4., -13, factor);
             let cuts = candidates(&p, &ids, &x, 1, &|| false);

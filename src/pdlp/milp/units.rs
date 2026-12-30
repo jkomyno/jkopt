@@ -241,6 +241,7 @@ pub(super) fn trial(
                      change: Option<&polarity::Change>|
      -> Result<bool, MilpError> {
         let target = change.map_or(target, |c| &c.problem);
+
         if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
             return Ok(false);
         }
@@ -276,9 +277,11 @@ pub(super) fn trial(
                 Some(r) => r.expand_at(target, point.x, Some(point.objective)),
                 None => point.x,
             };
+
             if let Some(c) = change {
                 c.expand(&mut x);
             }
+
             candidate(problem, x, ids, settings.tolerance.min(1e-8))
                 .filter(|p| p.objective == point.objective)
         });
@@ -295,6 +298,7 @@ pub(super) fn trial(
         // Intersecting one-sided rows or removing an outer total can expose
         // a new definition. Substitute once, with the remaining budget.
         let model = change.map_or(target, |c| &c.problem);
+
         if ids.len() < model.num_vars()
             && reduce::total_column(model).is_some()
             && let Some(reduced) = reduce::project(model, ids, expired)
@@ -303,6 +307,7 @@ pub(super) fn trial(
         }
         Ok(false)
     };
+
     if attempt(None)? {
         return Ok(true);
     }

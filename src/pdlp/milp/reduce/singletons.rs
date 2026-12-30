@@ -28,17 +28,20 @@ impl Singleton {
         // the rounded cost. Use an adjacent value only if it preserves
         // that cost exactly. The parent still checks the defining row.
         let price = p.objective()[self.column];
+
         if price != 0.
             && value.is_finite()
             && let Some(target) = cost
         {
             let actual = price.mul_add(value, p.offset());
+
             if actual != target {
                 let other = if (actual < target) == (price > 0.) {
                     value.next_up()
                 } else {
                     value.next_down()
                 };
+
                 if price.mul_add(other, p.offset()) == target {
                     value = other;
                 }
@@ -430,6 +433,7 @@ mod tests {
         // With x=w=1 the exact objective is just above the midpoint
         // between 3 and its successor. Rounding y first gives a tie.
         let tail = 5. * 2f64.powi(-54);
+
         for sign in [1., -1.] {
             let p = Problem::minimize(
                 vec![0., 0., sign],
@@ -451,6 +455,7 @@ mod tests {
             .unwrap()
             .with_offset(2.)
             .unwrap();
+
             let ids = &[0, 1];
             let reduced = project(&p, ids, || false).unwrap();
             let cost = reduced.problem.objective_value(&[1., 1.]);

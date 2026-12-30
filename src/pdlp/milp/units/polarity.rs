@@ -58,28 +58,34 @@ impl Change {
 fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vote>> {
     let vars = p.var_bounds();
     let bit = |j| vars.lower()[j] == 0. && vars.upper()[j] == 1.;
+
     if !ids.iter().any(|&j| bit(j)) {
         return None;
     }
+
     let mut votes = vec![Vote::default(); p.num_vars()];
     let c = p.objective();
     let total = super::reduce::total_column(p);
     let base = p.offset();
     let mut shift = base;
+
     for &j in ids {
         if bit(j) {
             votes[j].binary = true;
+
             if c[j].is_sign_negative() != base.is_sign_negative() {
                 shift += c[j];
             }
         }
     }
+
     if let Some(signs) = super::super::renewal::orientations(p, ids, stop) {
         for (vote, reverse) in votes.iter_mut().zip(signs) {
             if vote.binary {
                 vote.direction = Some(reverse);
             }
         }
+
         return votes.iter().any(|v| v.reverse()).then_some(votes);
     }
 
@@ -92,6 +98,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         } else {
             Signal::Price
         };
+
         for &j in ids {
             if votes[j].binary && c[j] != 0. {
                 votes[j].record(signal, c[j].is_sign_negative() != base.is_sign_negative());
@@ -100,6 +107,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     }
 
     let bounds = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
             return None;
@@ -109,6 +117,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         let mut max = 0.;
         let mut count = 0;
         let mut uniform = true;
+
         for (&j, &v) in cols.iter().zip(a) {
             if votes[j as usize].binary {
                 count += 1;
@@ -120,8 +129,10 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         if count == 0 || min == max {
             continue;
         }
+
         let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
         let eq = lo == hi;
+
         if !eq && lo.is_finite() && hi.is_finite() {
             continue;
         }
@@ -133,6 +144,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             // gives no information about their common sign.
             let low = side - min == a[0].abs();
             let high = max - side == a[0].abs();
+
             if !(low || high) || (low && high && eq) {
                 continue;
             }
@@ -171,22 +183,28 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             let Some((&j, &w)) = large.next() else {
                 continue;
             };
+
             if w.abs() != limit || large.next().is_some() {
                 continue;
             }
+
             gate = Some(j);
+
             (Signal::Activation, !upper)
         } else {
             continue;
         };
+
         for (&j, &v) in cols.iter().zip(a) {
             let vote = &mut votes[j as usize];
+
             if vote.binary {
                 let negative = if gate == Some(j) { !negate } else { negate };
                 vote.record(level, (v < 0.) != negative);
             }
         }
     }
+
     votes.iter().any(|v| v.reverse()).then_some(votes)
 }
 
@@ -200,6 +218,7 @@ fn shifted(side: f64, terms: impl Iterator<Item = f64> + Clone) -> Option<f64> {
     if let Some(value) = terms.clone().try_fold(side, super::reduce::shift) {
         return Some(value);
     }
+
     let signed = terms.map(|v| [-1., v]).chain([[1., side]]);
     let value = rounded_dot(signed.clone());
     (value.is_finite() && product_sum_sign(signed.chain([[-1., value]])).is_eq()).then_some(value)
@@ -217,6 +236,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
     let mut matrix = p.constraints().clone();
     let mut lo = p.row_bounds().lower().to_vec();
     let mut hi = p.row_bounds().upper().to_vec();
+
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
             return None;
@@ -228,13 +248,16 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
             .filter_map(|(&j, &v)| votes[j as usize].reverse().then_some(v));
         lo[i] = shifted(lo[i], moved.clone())?;
         hi[i] = shifted(hi[i], moved)?;
+
         for (&j, v) in cols.iter().zip(a.iter_mut()) {
             if votes[j as usize].reverse() {
                 *v = -*v;
             }
         }
+
         if flip(a, lo[i], hi[i]) {
             (lo[i], hi[i]) = (-hi[i], -lo[i]);
+
             for v in a {
                 *v = -*v;
             }
@@ -244,9 +267,12 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Op
         .with_linear_rows(matrix, Bounds::new(lo, hi).ok()?)?
         .with_offset(offset)
         .ok()?;
+
     let mut changed = changed.peekable();
+
     if changed.peek().is_some() {
         let mut cost = prices.to_vec();
+
         for j in changed {
             cost[j] = -cost[j];
         }
@@ -267,14 +293,18 @@ mod tests {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             state >> 8
         };
+
         let ids = (0..7).collect::<Vec<_>>();
+
         for case in 0..96 {
             let sign = if case % 2 == 0 { 1. } else { -1. };
             let mask = (1 + draw() % 127) as usize;
             let mut offset = 0.;
             let mut prices = vec![];
+
             for &j in &ids {
                 let c = sign * (1. + f64::from(draw() % 9));
+
                 if mask & (1 << j) != 0 {
                     offset += c;
                     prices.push(-c);
@@ -282,13 +312,16 @@ mod tests {
                     prices.push(c);
                 }
             }
+
             let mut terms = Vec::new();
             let mut lo = vec![];
             let mut hi = vec![];
+
             for i in 0..12 {
                 for &j in &ids {
                     terms.push((i, j, f64::from(draw() % 13) - 6.));
                 }
+
                 lo.push(f64::from(draw() % 17) - 9.);
                 hi.push(lo[i] + f64::from(draw() % 12));
             }
@@ -314,6 +347,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
             };
+
             for bits in 0_usize..128 {
                 let mut x = ids
                     .iter()
@@ -384,6 +418,7 @@ mod tests {
         let q = &change.problem;
         assert_eq!(q.offset(), 11.);
         assert_eq!(q.objective(), &[0., 0., 1., 1., 1., 1.]);
+
         for i in 0..4 {
             assert_eq!(q.constraints().row(i).1, &[1., -1., -4.]);
             assert_eq!(q.row_bounds().upper()[i], -1.5);
@@ -393,10 +428,12 @@ mod tests {
     #[test]
     fn one_switch_can_control_several_binary_quantities() {
         let ids = [0, 1, 2];
+
         for bits in 1..8 {
             for sign in [-1., 1.] {
                 let mut rhs = 0.;
                 let mut terms = vec![];
+
                 for (j, w) in [2., 3., -9., 1.].into_iter().enumerate() {
                     let v = if bits & (1 << j) != 0 {
                         rhs -= w;
@@ -406,6 +443,7 @@ mod tests {
                     };
                     terms.push((0, j, sign * v));
                 }
+
                 // A second row resembles an isolated capacity
                 // link if read without the stronger activation row.
                 let demand = f64::from(bits & 1 == 0);
@@ -415,6 +453,7 @@ mod tests {
                 } else {
                     Bounds::new(vec![-rhs, demand], vec![f64::INFINITY; 2])
                 };
+
                 let p = Problem::minimize(
                     vec![0.; 4],
                     Csr::from_triplets(2, 4, terms).unwrap(),
@@ -467,6 +506,7 @@ mod tests {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
+
         let ids = &[0, 1, 2];
         assert!(advise(&p, ids, &|| false).unwrap()[0].reverse());
         assert!(restore(&p, ids, &|| false).is_none());

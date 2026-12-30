@@ -223,11 +223,13 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         let (gate, enabled) = columns.row(reward).0.iter().find_map(|&r| {
             let i = r as usize;
             let (cols, v) = a.row(i);
+
             if cols.len() != 2 {
                 return None;
             }
             let other = usize::from(cols[0] as usize == reward);
             let j = cols[other] as usize;
+
             if !binary[j] || v[1 - other] == 0. {
                 return None;
             }
@@ -239,6 +241,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             } else {
                 (-v[other], -rows.lower()[i])
             };
+
             if b > 0. && h == b {
                 Some((j, false))
             } else if b < 0. && h == 0. {
@@ -369,6 +372,7 @@ mod tests {
             let flipped = flip & (1 << i) != 0;
             let coefficient = if flipped { -8. } else { 8. };
             let threshold = if flipped { target - 8. } else { target };
+
             entries.extend([
                 (0, reward, 1.),
                 (r, reward, 1.),

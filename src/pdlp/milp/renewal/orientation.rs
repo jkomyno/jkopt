@@ -31,16 +31,21 @@ pub(in crate::pdlp::milp) fn orientations(
             ..Item::default()
         })
         .collect::<Vec<_>>();
+
     let mut pairs = 0;
+
     for r in 0..p.num_rows() {
         if r % 256 == 0 && stop() {
             return None;
         }
         let (ix, v) = a.row(r);
+
         if ix.len() < 3 || rows.lower()[r] == rows.upper()[r] {
             continue;
         }
+
         let mut priced = ix.iter().filter(|&&j| price[j as usize] != 0.);
+
         match (priced.next(), priced.next()) {
             (Some(&j), None) if ix.len() <= LIFE + 1 => {
                 // All ages contributing to one service share a shortage.
@@ -55,6 +60,7 @@ pub(in crate::pdlp::milp) fn orientations(
                 // Assume a charge until we can identify resale credits.
                 for (&j, &w) in ix.iter().zip(v) {
                     let unit = &mut cols[j as usize];
+
                     // A second currency unit may leave an equivalent
                     // budget with different decimal coefficients. Use
                     // the first incidence for the period label.
@@ -67,15 +73,20 @@ pub(in crate::pdlp::milp) fn orientations(
             _ => return None,
         }
     }
+
     if !(2..=32).contains(&pairs) {
         return None;
     }
+
     let mut previous = vec![false; p.num_rows()];
+
     for r in 0..p.num_rows() {
         let (ix, _) = a.row(r);
+
         if ix.len() != 3 || rows.lower()[r] != rows.upper()[r] {
             continue;
         }
+
         // The carried unit and the sale appear in the same budget.
         // Its predecessor is charged in the previous period.
         let mut items = ix.iter().map(|&j| j as usize);
@@ -87,13 +98,17 @@ pub(in crate::pdlp::milp) fn orientations(
         cols[sale].reverse ^= true;
         cols[old].next = Some(kept as u16);
     }
+
     for r in 0..p.num_rows() {
         let (ix, v) = a.row(r);
         let &[x, y] = ix else { continue };
+
         if rows.lower()[r] != rows.upper()[r] {
             continue;
         }
+
         let (mut active, mut other) = (x as usize, y as usize);
+
         if cols[active].ages == 0 {
             std::mem::swap(&mut active, &mut other);
         }
@@ -111,5 +126,6 @@ pub(in crate::pdlp::milp) fn orientations(
                     .is_none());
         cols[other].reverse ^= sale;
     }
+
     Some(cols.into_iter().map(|c| c.reverse))
 }

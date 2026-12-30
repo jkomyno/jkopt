@@ -122,6 +122,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
                     let shift = if active { -v } else { 0. };
                     let min = if l.is_finite() { sum(l, shift).0 } else { l };
                     let max = if h.is_finite() { sum(h, shift).1 } else { h };
+
                     if let Some(d) = small(quotient(min.max(-max), vx).0)
                         && d > 0
                     {
@@ -145,19 +146,24 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     // direction inactive violates a side. This works with arbitrary
     // signs and weights. Enclose the activity before comparing.
     let mut groups = Vec::new();
+
     'row: for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
             return false;
         }
         let (cols, a) = p.constraints().row(i);
+
         if !(2..=12).contains(&cols.len()) {
             continue;
         }
+
         let (mut min, mut max) = (0., 0.);
+
         for (&j, &v) in cols.iter().zip(a) {
             let Some((_, _, _, active)) = gates[j as usize] else {
                 continue 'row;
             };
+
             if !active {
                 min = sum(min, v).0;
                 max = sum(max, v).1;
@@ -360,6 +366,7 @@ mod tests {
             // Try all sixteen choices of active switch values for the
             // four directed separations, including opposite row signs.
             let flipped = |j: usize| j >= 2 * n && (complement >> ((j - 2 * n) % 4)) & 1 != 0;
+
             for (i, j, a) in &mut entries {
                 if flipped(*j) {
                     lo[*i] -= *a;
@@ -367,6 +374,7 @@ mod tests {
                     *a = -*a;
                 }
             }
+
             for &j in &ids {
                 if flipped(j) {
                     point[j] = 1. - point[j];
@@ -383,9 +391,11 @@ mod tests {
 
             if n == 10 && !missing {
                 assert!(conflict(&p, &ids, || false));
+
                 if !matches!(complement, 0 | 5 | 15) {
                     continue;
                 }
+
                 let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
                 assert_eq!(result.status, MilpStatus::Infeasible);
                 assert_eq!(result.nodes, 0);

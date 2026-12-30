@@ -211,11 +211,13 @@ fn no_certificate_for_a_singular_or_unrepresentable_frame() {
 #[test]
 fn shared_signs_work_for_both_selected_and_excluded_customers() {
     let ids = [0, 1, 2, 3, 4, 5];
+
     for bits in 1..63 {
         let weights = [[0., 1., 5., 7., 8., 2.], [-1., -2., -4., -8., -16., -32.]];
         let rows = weights.iter().enumerate().flat_map(|(i, w)| {
             ids.map(|j| (i, j, if bits & (1 << j) != 0 { -w[j] } else { w[j] }))
         });
+
         let rhs = weights
             .map(|w| {
                 ids.iter()
@@ -223,6 +225,7 @@ fn shared_signs_work_for_both_selected_and_excluded_customers() {
                     .sum::<f64>()
             })
             .to_vec();
+
         let p = Problem::minimize(
             vec![0.; 6],
             Csr::from_triplets(2, 6, rows).unwrap(),
