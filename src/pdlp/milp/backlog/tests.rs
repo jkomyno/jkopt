@@ -764,10 +764,12 @@ fn the_last_supplier_can_win_across_the_trace_word_boundary() {
 #[test]
 fn the_original_tree_does_not_repeat_a_failed_pricing_attempt() {
     let settings = Settings::default();
+
     for seed in 0..16 {
         let (p, ids, _) = vehicles(5, seed, false, false);
         let mut result =
             MilpSolution::presolve(super::super::MilpStatus::NodeLimit, Duration::ZERO);
+
         let start = Instant::now();
         let limits = (&settings, 10000);
         let _ = run(&p, &ids, limits, start, &mut result, true);
@@ -792,6 +794,7 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
         let mut objective = p.objective().to_vec();
         let mut rhs = Vec::new();
         let mut entries = Vec::new();
+
         for i in 0..p.num_rows() {
             let (cols, a) = p.constraints().row(i);
             let lo = p.row_bounds().lower()[i];
@@ -804,9 +807,11 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
                 objective.push(0.);
                 Some((objective.len() - 1, if hi.is_finite() { 1. } else { -1. }))
             };
+
             for scale in [1., -3.] {
                 let row = rhs.len();
                 rhs.push(scale * b);
+
                 for (&j, &v) in cols.iter().zip(a) {
                     entries.push((row, j as usize, scale * v));
                 }
@@ -821,6 +826,7 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
         } else {
             Problem::maximize
         };
+
         let q = build(
             objective,
             Csr::from_triplets(rhs.len(), n, entries).unwrap(),
@@ -828,6 +834,7 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
             Bounds::new(vec![0.; n], upper).unwrap(),
         )
         .unwrap();
+
         let mut result = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
         let mut floor = f64::NEG_INFINITY;
         let ok = units::trial(

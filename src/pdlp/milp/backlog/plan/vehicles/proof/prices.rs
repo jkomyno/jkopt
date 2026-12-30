@@ -1,6 +1,7 @@
 //! Price the best opening dates for one group of compatible loads.
 //! The input prices are nonnegative integers. Each date permits a
 //! regular stop, possibly a discounted stop, or no stop.
+
 use super::{Class, Customer, PERIODS, PRODUCTS, Times, Trucks};
 
 // With 32 streams, eight dates and data bounded by 2^20,
@@ -26,6 +27,7 @@ impl Plan {
     pub(super) fn visits(self, t: usize) -> bool {
         (self.cheap | self.full) & (1 << t) != 0
     }
+
     pub(super) fn small(self, t: usize) -> bool {
         self.cheap & (1 << t) != 0
     }
@@ -57,6 +59,7 @@ impl Prices {
 impl Customer {
     pub(super) fn evaluate(&self, days: usize, plan: Plan, price: Prices) -> i64 {
         let mut earned = 0;
+
         for t in 0..days {
             if plan.visits(t) {
                 earned -= UNIT * self.fee[usize::from(!plan.small(t))][t];
@@ -64,6 +67,7 @@ impl Customer {
         }
         for item in self.products() {
             let mut best = 0;
+
             for t in (0..days).rev() {
                 if plan.visits(t) {
                     let toll = if plan.small(t) {
@@ -81,6 +85,7 @@ impl Customer {
 
     pub(super) fn usage(&self, days: usize, plan: Plan, price: Prices) -> Demand {
         let mut load = Demand::default();
+
         for t in 0..days {
             if plan.visits(t) {
                 load.profit -= self.fee[usize::from(!plan.small(t))][t];
@@ -89,6 +94,7 @@ impl Customer {
         for item in self.products() {
             let mut best = 0;
             let mut date = 0;
+
             for t in (0..days).rev() {
                 if plan.visits(t) {
                     let toll = if plan.small(t) {
@@ -96,7 +102,9 @@ impl Customer {
                     } else {
                         0
                     };
+
                     let value = item.saved[t] * UNIT - price.stock[item.stock] - toll;
+
                     if value > best {
                         best = value;
                         date = t;
@@ -106,6 +114,7 @@ impl Customer {
                     let q = item.demand[t];
                     load.profit += item.saved[date] * q;
                     load.goods[item.stock] += q;
+
                     if plan.small(date) {
                         load.volume[date] += item.weight * q;
                     }
@@ -142,9 +151,11 @@ impl Customer {
             value: [[0; N]; 2],
             fee: [0; 2],
         }; PERIODS];
+
         for (t, d) in calendar.iter_mut().enumerate().take(days) {
             d.allowed = allow & (1 << t) != 0;
             d.fee = [self.fee[0][t] * UNIT, self.fee[1][t] * UNIT];
+
             for (j, item) in self.products().iter().enumerate() {
                 d.qty[j] = item.demand[t];
                 let v = item.saved[t] * UNIT - price.stock[item.stock];
@@ -180,19 +191,24 @@ fn walk<const N: usize>(
     };
     let bit = 1 << rest.len();
     let mut value = score;
+
     for (q, v) in date.qty.iter().zip(best) {
         value += q * v;
     }
     walk(rest, best, plan, value, emit);
+
     for j in usize::from(!date.allowed)..2 {
         let mut next = plan;
+
         if j == 0 {
             next.cheap |= bit;
         } else {
             next.full |= bit;
         }
+
         let mut updated = best;
         let mut earned = score - date.fee[j];
+
         for (k, v) in updated.iter_mut().enumerate() {
             *v = (*v).max(date.value[j][k]);
             earned += date.qty[k] * *v;

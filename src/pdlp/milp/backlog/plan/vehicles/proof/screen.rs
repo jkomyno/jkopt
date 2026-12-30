@@ -7,7 +7,9 @@ use super::{Budget, CLIENTS, Class, Plan, Prices, Trucks, UNIT, assign::Assignme
 const STOCK: [i64; 4] = [6, 7, 9, 10];
 const TRUCK: usize = 5;
 const TESTS: usize = 1 + super::PRODUCTS * STOCK.len() + super::PERIODS * TRUCK;
+
 type Bills = [i64; TESTS];
+
 struct OptionCost {
     plan: Plan,
     loss: Bills,
@@ -18,6 +20,7 @@ struct Line {
     customer: usize,
     choices: Vec<OptionCost>,
 }
+
 #[derive(Default, Clone, Copy)]
 pub(super) struct Candidate {
     pub(super) price: i64,
@@ -35,6 +38,7 @@ impl Screen {
     fn scenarios(&mut self, model: &Class, data: &Trucks, allow: u16, base: Prices) {
         self.prices.clear();
         self.prices.push(base);
+
         for (j, &stock) in base.stock.iter().enumerate() {
             if stock > 0 {
                 for factor in STOCK {
@@ -44,12 +48,15 @@ impl Screen {
                 }
             }
         }
+
         for t in 0..data.days {
             if allow & (1 << t) == 0 {
                 continue;
             }
+
             let rate = model.customers.iter().map(|c| c.fee[0][t]).min().unwrap() * UNIT
                 / data.small[t].max(1);
+
             let stock = base.truck[t];
             let changes: [i64; TRUCK] = [
                 0,
@@ -58,6 +65,7 @@ impl Screen {
                 stock + rate * 3 / 4,
                 stock + rate * 2,
             ];
+
             for v in changes {
                 let mut p = base;
                 p.truck[t] = v;
@@ -78,29 +86,38 @@ impl Screen {
         budget: &mut Budget<'_>,
     ) -> Option<()> {
         let model = &data.classes[side];
+
         answers.clear();
+
         let slack = cutoff - price.bound;
+
         if slack <= 0 {
             return Some(());
         }
+
         self.scenarios(model, data, allow, price);
         let k = self.prices.len();
         let mut start = [0; TESTS];
+
         // Count each pass over the retained plans at a new tariff.
         for _ in 0..k {
             if !budget.step() {
                 return None;
             }
         }
+
         for (b, &p) in start.iter_mut().zip(&self.prices) {
             *b = model.base * UNIT - p.rebate(model, data, allow);
         }
+
         let n = model.customers.len();
         let lines = &mut self.lines[..n];
+
         for (i, (c, line)) in model.customers.iter().zip(lines.iter_mut()).enumerate() {
             if (budget.stop)() {
                 return None;
             }
+
             let mut max = 0;
             line.customer = i;
             line.choices.clear();
@@ -116,7 +133,9 @@ impl Screen {
                 if max - gain >= slack || line.choices.len() > 1024 {
                     return;
                 }
+
                 let mut loss = [0; TESTS];
+
                 for (j, &p) in self.prices.iter().enumerate() {
                     loss[j] = if j == 0 {
                         gain
@@ -127,26 +146,32 @@ impl Screen {
                 }
                 line.choices.push(OptionCost { plan, loss });
             });
+
             if line.choices.len() > 1024 {
                 return None;
             }
+
             for (bound, v) in start.iter_mut().zip(top).take(k) {
                 *bound -= v;
             }
+
             for cost in &mut line.choices {
                 for (v, max) in cost.loss.iter_mut().zip(top).take(k) {
                     *v = max - *v;
                 }
             }
         }
+
         for line in &mut *lines {
             line.choices
                 .retain(|c| (0..k).all(|j| c.loss[j] + start[j] < cutoff));
             line.choices.sort_unstable_by_key(|c| c.loss[0]);
+
             if line.choices.is_empty() {
                 return Some(());
             }
         }
+
         lines.sort_unstable_by_key(|l| l.choices.len());
         let mut walk = Walk {
             answers,
@@ -166,6 +191,7 @@ impl Screen {
         Some(())
     }
 }
+
 struct Walk<'a, 'b> {
     answers: &'a mut Vec<Candidate>,
     cutoff: i64,
@@ -179,6 +205,7 @@ struct Walk<'a, 'b> {
     prices: &'a [Prices],
     allocation: Assignment,
 }
+
 impl Walk<'_, '_> {
     // Decreases and increases can interact. Try all individually
     // preferred rates together, computing the entire bill afresh.
@@ -187,6 +214,7 @@ impl Walk<'_, '_> {
         let mut changes = 0;
         let mut choose = |n| {
             let mut best = 0;
+
             for k in start..start + n {
                 if cost[k] > cost[best] {
                     best = k;
@@ -196,24 +224,30 @@ impl Walk<'_, '_> {
             changes += usize::from(best != 0);
             self.prices[best]
         };
+
         let mut trial = self.prices[0];
+
         for (j, v) in trial.stock.iter_mut().enumerate() {
             if *v > 0 {
                 *v = choose(STOCK.len()).stock[j];
             }
         }
+
         for (t, v) in trial.truck.iter_mut().enumerate().take(self.data.days) {
             if self.allow & (1 << t) != 0 {
                 *v = choose(TRUCK).truck[t];
             }
         }
+
         if changes < 2 {
             return Some(cost[0]);
         }
+
         if !self.budget.step() {
             return None;
         }
         let mut price = self.model.base * UNIT - trial.rebate(self.model, self.data, self.allow);
+
         for (c, &plan) in self.model.customers.iter().zip(&self.allocation.stops) {
             price -= c.evaluate(self.data.days, plan, trial);
         }
@@ -223,10 +257,12 @@ impl Walk<'_, '_> {
     fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16) -> Option<()> {
         let Some((line, other)) = lines.split_first() else {
             let price = combine(&cost[..self.k], self.truck);
+
             if price >= self.cutoff {
                 return Some(());
             }
             let price = price.max(self.joint(cost)?);
+
             if price >= self.cutoff {
                 return Some(());
             }
@@ -237,9 +273,12 @@ impl Walk<'_, '_> {
             });
             return (self.answers.len() <= 50000).then_some(());
         };
+
         let mut next = [0; TESTS];
+
         'p: for p in &line.choices {
             self.visits += 1;
+
             if self.visits > 4_000_000 || (self.visits.is_multiple_of(1024) && (self.budget.stop)())
             {
                 return None;
@@ -247,11 +286,14 @@ impl Walk<'_, '_> {
             if p.loss[0] + cost[0] >= self.cutoff {
                 break;
             }
+
             for ((out, c), delta) in next.iter_mut().zip(cost).zip(&p.loss).take(self.k) {
                 let v = c + delta;
+
                 if v >= self.cutoff {
                     continue 'p;
                 }
+
                 *out = v;
             }
             self.allocation.stops[line.customer] = p.plan;
@@ -272,6 +314,7 @@ fn combine(cost: &[i64], truck: usize) -> i64 {
     let mut stock = base;
     let mut increase = base;
     let mut decrease = base;
+
     for &[a, b, c, d] in cost[1..truck].as_chunks::<4>().0 {
         stock += a.max(b).max(c).max(d).max(base) - base;
     }
@@ -287,6 +330,7 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
     // All four demands can wait for any of the later visits.
     // Test inactive dates, tied best dates and several stock pools.
     let mut screen = Screen::default();
+
     for seed in 0..96 {
         let mut data = super::tests::single_date(seed);
         data.days = 4;
@@ -294,17 +338,21 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
             count: 3,
             ..Default::default()
         };
+
         let mut base = Prices::default();
+
         for (j, u) in customer.items.iter_mut().enumerate().take(3) {
             u.stock = j % 2;
             u.weight = j as i64 + 1;
             base.stock[u.stock] = seed * 11;
+
             for k in 0..4 {
                 u.demand[k] = (seed + 3 * k as i64 + j as i64) % 4;
                 u.saved[k] = 2 + (seed + 2 * k as i64 + j as i64) % 8;
                 base.truck[k] = (seed * 37 + 3 * k as i64) % 512;
             }
         }
+
         let model = &data.classes[0];
         let allow = 15;
         screen.scenarios(model, &data, allow, base);
@@ -322,14 +370,17 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
                     .unwrap();
                 tests[j]
             };
+
             let mut up = base;
             let mut down = base;
             let mut stock = base;
+
             for k in 0..4 {
                 let start = truck + k * TRUCK;
                 up.truck[k] = select(start + 2, 3).truck[k];
                 down.truck[k] = select(start, 2).truck[k];
             }
+
             if truck > 1 {
                 stock.stock[0] = select(1, 4).stock[0];
                 stock.stock[1] = select(5, 4).stock[1];

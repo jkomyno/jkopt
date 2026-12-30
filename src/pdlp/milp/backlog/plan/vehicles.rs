@@ -184,6 +184,7 @@ impl<F: Fn() -> bool> Search<'_, F> {
                 for (a, b) in next.iter_mut().zip(loads) {
                     *a += b;
                 }
+
                 self.current[t] = Pick {
                     stop: j as u16,
                     loads: loads.map(|v| v as u32),
@@ -239,14 +240,17 @@ impl Fleet {
 
     fn reserve(&mut self, g: usize, picks: &[Pick], factor: i32) {
         let pools = self.stocks.len() / self.days;
+
         for pick in picks {
             let offer = &self.stops[pick.stop as usize];
+
             for (j, &load) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
                 let q = i64::from(load) * i64::from(factor);
                 let truck = &mut self.vehicles[offer.vehicle];
                 truck.free -= offer.weight[j] * q;
                 truck.used += factor;
                 truck.mode = if truck.used == 0 { 0 } else { offer.mode };
+
                 for t in offer.day..self.days {
                     self.stocks[t * pools + self.groups[g].sources[j]].available -= q;
                 }
@@ -258,17 +262,21 @@ impl Fleet {
         for b in &self.balances {
             x[b.column] = b.amount as f64;
         }
+
         for (g, plan) in plans.iter().enumerate() {
             for pick in &plan.picks {
                 let offer = &self.stops[pick.stop as usize];
+
                 for (j, &q) in pick.loads.iter().enumerate().filter(|&(_, &q)| q > 0) {
                     x[offer.columns[j] as usize] = q as f64;
+
                     for t in offer.day..self.days {
                         x[self.balances[t * self.n + self.groups[g].streams[j]].column] -= q as f64;
                     }
                 }
             }
         }
+
         for stock in &self.stocks {
             if stock.column != NONE {
                 x[stock.column] = stock.available as f64;
@@ -286,9 +294,11 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     let stop = budget.stop;
     let mut fleet = Fleet::read(p, o)?;
     let pricing = proof::ready(fleet.days, budget);
+
     if budget.proof_only && !pricing {
         return None;
     }
+
     let n = fleet.groups.len();
     let mut plans = vec![exchange::Plan::default(); 2 * n + n.min(exchange::BATCH)];
     let (best, scratch) = plans.split_at_mut(n);
@@ -300,17 +310,22 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     };
     fleet.seed(best, &stop)?;
     let mut first = point(&fleet, best)?;
+
     budget.found();
+
     let mut lower = None;
+
     if pricing {
         for (g, plan) in best.iter().enumerate() {
             fleet.reserve(g, &plan.picks, -1);
         }
         if let Some((value, witness)) = proof::price(&fleet, budget, p.num_vars()) {
             lower = Some(value);
+
             if let Some(mut x) = witness {
                 super::activate(p, &o.integer, &mut x);
                 let sign = p.sense().sign();
+
                 if let Some(point) = candidate(p, x, ids, budget.tolerance.min(1e-8))
                     && sign * (point.objective - first.objective) < 0.
                 {
@@ -325,9 +340,11 @@ pub(in crate::pdlp::milp::backlog) fn trial(
             fleet.reserve(g, &plan.picks, 1);
         }
     }
+
     if budget.proof_only {
         return None;
     }
+
     let extra = if fleet.exchange(best, scratch, &stop) {
         point(&fleet, best)
     } else {

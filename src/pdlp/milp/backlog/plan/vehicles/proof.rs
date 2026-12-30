@@ -29,6 +29,7 @@ const PERIODS: usize = 8;
 const PRODUCTS: usize = 4;
 const CLIENTS: usize = 8;
 const ROUNDS: usize = 24;
+
 type Times = [i64; PERIODS];
 
 #[derive(Default, Clone, Copy)]
@@ -79,12 +80,15 @@ impl Trucks {
         let full = (1 << self.days) - 1;
         let mut work = master::Work::default();
         let mut all = Vec::with_capacity(1 << self.days);
+
         for mask in 0..=full {
             let a = self.classes[0].price(self, mask, &mut work, budget)?;
             let b = self.classes[1].price(self, mask ^ full, &mut work, budget)?;
             all.push((a.bound + b.bound, mask, a, b));
         }
+
         all.sort_unstable_by_key(|r| r.0);
+
         Some(all)
     }
 }
@@ -111,14 +115,17 @@ pub(super) fn price(
     let data = Trucks::read(fleet)?;
     let offers = data.offers(budget)?;
     let floor = lower(offers[0].0, UNIT);
+
     if data.scale == 0 {
         return Some((floor, None));
     }
+
     let mut w = search::Workspace::default();
     let Some((cost, answer)) = data.search(&offers, &mut w, budget) else {
         return Some((floor, None));
     };
     let point = answer.and_then(|a| data.lift(fleet, &a, &mut w.flow, budget, width));
+
     Some((floor.max(lower(cost, data.scale)), point))
 }
 

@@ -1203,6 +1203,7 @@ fn search(
     let main_tree = matches!(origin, Origin::Original { .. } | Origin::Reduced { .. });
 
     let recognition = matches!(origin, Origin::Recognition);
+
     let earlier_pricing = matches!(origin, Origin::Reduced { priced: true, .. });
     let original_search = recognition || matches!(origin, Origin::Original { .. });
 
@@ -1839,6 +1840,7 @@ fn search(
                 &mut result,
                 true,
             );
+
             if let (Some(value), Some(point)) = (proof.price, proof.point)
                 && value == sign * point.objective
                 && !expired()
@@ -2496,6 +2498,7 @@ fn search(
         &mut result,
         false,
     );
+
     if let Some(point) = schedule
         && result.improves(&point, sign, bound)
     {
@@ -3563,6 +3566,7 @@ fn search(
         {
             best = sign * point.objective;
             result.set_incumbent(point, start);
+
             if matches!(result.status, NodeLimit | IterationLimit) && dominated(global, best) {
                 result.status = Optimal;
             }

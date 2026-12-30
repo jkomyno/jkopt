@@ -17,6 +17,7 @@ use super::{
     flow::Flow,
     screen::{Candidate, Screen},
 };
+
 #[derive(Default)]
 pub(super) struct Workspace {
     pub(super) flow: Flow,
@@ -25,6 +26,7 @@ pub(super) struct Workspace {
     pub(super) other: Vec<Candidate>,
     pub(super) rows: Vec<(u16, Assignment)>,
 }
+
 impl Trucks {
     fn fees(&self) -> i64 {
         self.classes
@@ -36,15 +38,18 @@ impl Trucks {
             .min()
             .unwrap()
     }
+
     // Round cutoffs up and lower bounds down. A tick of the
     // relaxed bill need not be an integer number of flow units.
     fn up(&self, scaled: i64) -> i64 {
         let product = i128::from(scaled) * i128::from(UNIT);
         (-(-product).div_euclid(i128::from(self.scale))) as i64
     }
+
     fn down(&self, ticks: i64) -> i64 {
         (i128::from(ticks) * i128::from(self.scale)).div_euclid(i128::from(UNIT)) as i64
     }
+
     pub(super) fn search(
         &self,
         all: &[Offer],
@@ -54,13 +59,16 @@ impl Trucks {
         let full = (1 << self.days) - 1;
         let mut best = self.down(all[0].0) + self.fees() * self.scale;
         let mut answer = None;
+
         for &(bound, mask, a, b) in all {
             if bound >= self.up(best) {
                 break;
             }
+
             if (budget.stop)() {
                 return None;
             }
+
             let right = &self.classes[1];
             let left = &self.classes[0];
             w.screen.list(
@@ -75,16 +83,19 @@ impl Trucks {
             // The other side sees only the set of occupied dates.
             // A cheaper plan using a subset dominates on every pairing.
             w.rows.clear();
+
             for c in &w.cheap {
                 if c.price + a.bound >= self.up(best) {
                     break;
                 }
+
                 if w.rows
                     .iter()
                     .any(|&(u, v)| u & c.used == u && self.up(v.bill) <= c.price)
                 {
                     continue;
                 }
+
                 let mut trip = Trip {
                     trucks: self,
                     class: right,
@@ -92,10 +103,13 @@ impl Trucks {
                     plan: c.assignment,
                     fixed: 0,
                 };
+
                 let limit = best - self.down(a.bound);
+
                 if let Some(b) = trip.fit(&mut w.flow, limit, budget)? {
                     w.rows
                         .retain(|&(u, v)| u & c.used != c.used || v.bill < b.bill);
+
                     if !w
                         .rows
                         .iter()
@@ -105,6 +119,7 @@ impl Trucks {
                     }
                 }
             }
+
             w.rows.sort_unstable_by_key(|e| e.1.bill);
             let Some((_, first)) = w.rows.first() else {
                 continue;
@@ -118,6 +133,7 @@ impl Trucks {
                 &mut w.other,
                 budget,
             )?;
+
             for &(m, second) in &w.rows {
                 for c in &w.other {
                     if c.price >= self.up(best - second.bill) {
@@ -130,6 +146,7 @@ impl Trucks {
                         plan: c.assignment,
                         fixed: 0,
                     };
+
                     if let Some(x) = trip.fit(&mut w.flow, best - second.bill, budget)? {
                         best = x.bill + second.bill;
                         answer = Some([x, second]);
@@ -137,6 +154,7 @@ impl Trucks {
                 }
             }
         }
+
         Some((best, answer))
     }
 }

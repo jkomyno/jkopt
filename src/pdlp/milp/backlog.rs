@@ -258,6 +258,7 @@ impl Budget<'_> {
     fn found(&mut self) {
         self.first = Some(self.start.elapsed());
     }
+
     fn node(&mut self) -> bool {
         if self.nodes == 0 || (self.stop)() {
             return false;
@@ -265,6 +266,7 @@ impl Budget<'_> {
         self.nodes -= 1;
         true
     }
+
     fn step(&mut self) -> bool {
         if self.iterations == 0 {
             return false;
@@ -307,6 +309,7 @@ pub(super) fn run(
     let (price, point, extra) = evaluate(p, ids, &mut budget);
     result.nodes += nodes - budget.nodes;
     result.iterations = settings.iteration_limit - budget.iterations;
+
     Dispatch {
         price,
         point,
@@ -325,12 +328,15 @@ fn evaluate(
     };
     let (point, extra, price) = plan::trial(p, ids, &orders, budget)
         .map_or((None, None, None), |(x, y, b)| (Some(x), y, b));
+
     let regular = if budget.proof_only {
         None
     } else {
         lower(p, orders, &budget.stop)
     };
+
     let price = price.map(|b| rounding::sum(p.sense().sign() * p.offset(), b).0);
+
     (
         price.into_iter().chain(regular).reduce(f64::max),
         point,

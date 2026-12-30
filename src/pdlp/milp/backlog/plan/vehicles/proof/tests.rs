@@ -73,7 +73,9 @@ fn all_profiles_match_independent_delivery_dates() {
             count: 1 + seed % 4,
             ..Default::default()
         };
+
         let mut p = Prices::default();
+
         for t in 0..days {
             c.fee[0][t] = (1 + (t + seed) % 7) as i64;
             c.fee[1][t] = (1 + (2 * t + seed) % 11) as i64;
@@ -83,21 +85,25 @@ fn all_profiles_match_independent_delivery_dates() {
             u.stock = (seed + i) % 3;
             u.weight = (seed % 7 + i + 1) as i64;
             p.stock[u.stock] = ((i * 401 + seed * 7) % 1673) as i64;
+
             for t in 0..days {
                 u.demand[t] = ((i * 2 + t * 3 + seed) % 5) as i64;
                 u.saved[t] = ((days - t) * (1 + (seed + i) % 7)) as i64;
             }
         }
+
         let mut seen = std::collections::BTreeSet::new();
         c.profiles(days, allow, p, |plan, gain| {
             assert_eq!(plan.cheap & !allow, 0);
             assert_eq!(plan.cheap & plan.full, 0);
             assert!(seen.insert((plan.cheap, plan.full)));
             let mut exact = 0;
+
             for t in 0..days {
                 if plan.visits(t) {
                     exact -= c.fee[usize::from(!plan.small(t))][t] * UNIT;
                 }
+
                 for u in c.products() {
                     let profit = (t..days)
                         .filter(|&j| plan.visits(j))
@@ -136,8 +142,10 @@ fn all_profiles_match_independent_delivery_dates() {
 #[test]
 fn transport_cost_matches_all_two_by_two_allocations() {
     let mut f = flow::Flow::default();
+
     for seed in 0i64..512 {
         f.clear();
+
         let caps = [seed % 4, (seed / 4) % 4, (seed / 16) % 4, (seed / 64) % 4];
         let costs = [
             (seed * 3) % 19 - 12,
@@ -145,15 +153,20 @@ fn transport_cost_matches_all_two_by_two_allocations() {
             (seed * 11) % 23 - 17,
             (seed * 17) % 11 - 6,
         ];
+
         for i in 0..2 {
             f.arc(0, 2 + i, caps[i], 0);
             f.arc(4 + i, 1, caps[2 + i], 0);
         }
+
         let mut arcs = [0; 4];
+
         for (i, &cost) in costs.iter().enumerate() {
             arcs[i] = f.arc(2 + i / 2, 4 + i % 2, 3, cost);
         }
+
         let mut best = 0;
+
         for a in 0..=caps[0].min(caps[2]) {
             for b in 0..=(caps[0] - a).min(caps[3]) {
                 for c in 0..=caps[1].min(caps[2] - a) {
@@ -163,6 +176,7 @@ fn transport_cost_matches_all_two_by_two_allocations() {
                 }
             }
         }
+
         let base = 1000;
         assert_eq!(f.cost(base, &mut budget()), Some(base + best));
         assert_eq!(
@@ -173,6 +187,7 @@ fn transport_cost_matches_all_two_by_two_allocations() {
             best
         );
     }
+
     let mut b = budget();
     b.iterations = 0;
     f.clear();
@@ -190,11 +205,13 @@ pub(super) fn single_date(seed: i64) -> Trucks {
         large: [2 + seed / 5 % 5; PERIODS],
         regular: [1 + seed % 2; PERIODS],
     };
+
     for (i, g) in data.classes.iter_mut().enumerate() {
         let mut c = Customer {
             count: 1,
             ..Default::default()
         };
+
         let k = i as i64;
         c.fee[0][0] = 1 + (seed * 7 + 3 * k) % 11;
         c.fee[1][0] = 1 + (seed * 11 + 5 * k) % 13;
@@ -215,17 +232,21 @@ pub(super) fn single_date(seed: i64) -> Trucks {
 #[test]
 fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
     let mut w = search::Workspace::default();
+
     for seed in 0..768 {
         let data = single_date(seed);
         // Give every available vehicle to either customer or neither.
         // Several stops on the same date can split a delivery.
         let mut best = i64::MAX;
+
         for mut choice in 0..3u32.pow(1 + data.regular[0] as u32) {
             let mut space = [0; 2];
             let mut bill = 0;
+
             for k in 0..=data.regular[0] {
                 let id = (choice % 3) as usize;
                 choice /= 3;
+
                 if id == 2 {
                     continue;
                 }
@@ -253,6 +274,7 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
             .map(|r| r[0])
             .min()
             .unwrap();
+
         let cutoff = offers[0].0 * data.scale / UNIT + fee * data.scale;
         assert_eq!(value, best.min(cutoff), "seed {seed}");
     }
@@ -267,7 +289,9 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
     g.supply[0] = 6;
     g.base = 0;
     g.customers.clear();
+
     let mut plan = assign::Assignment::default();
+
     for stop in plan.stops.iter_mut().take(3) {
         let mut c = Customer {
             count: 1,
@@ -288,6 +312,7 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
         plan,
         fixed: 0,
     };
+
     let mut f = flow::Flow::default();
     let mut b = budget();
     // Two trucks can take volumes 4 and 5. The aggregated bill

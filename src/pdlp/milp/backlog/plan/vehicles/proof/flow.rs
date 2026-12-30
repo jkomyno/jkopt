@@ -16,6 +16,7 @@ struct Arc {
     cost: i64,
     free: i64,
 }
+
 pub(super) struct Flow {
     n: usize,
     first: [u16; VERTICES],
@@ -25,6 +26,7 @@ pub(super) struct Flow {
     queue: [u16; VERTICES],
     waiting: [bool; VERTICES],
 }
+
 impl Default for Flow {
     fn default() -> Self {
         Self {
@@ -45,12 +47,14 @@ impl Flow {
         self.first[..self.n].fill(NONE);
         self.edges.clear();
     }
+
     pub(super) fn node(&mut self) -> usize {
         let i = self.n;
         self.n += 1;
         self.first[i] = NONE;
         i
     }
+
     pub(super) fn arc(&mut self, x: usize, y: usize, cap: i64, cost: i64) -> u16 {
         let pos = self.edges.len() as u16;
         self.edges.push(Arc {
@@ -79,36 +83,46 @@ impl Flow {
     fn paths(&mut self, all: bool) -> Option<()> {
         let mut length = if all { self.n } else { 1 };
         let mut front = 0;
+
         self.dist[..self.n].fill(INF);
         self.dist[..length].fill(0);
         self.waiting[..self.n].fill(false);
+
         for i in 0..length {
             self.waiting[i] = true;
             self.queue[i] = i as u16;
         }
+
         let mut work = 0;
+
         while length > 0 {
             let u = self.queue[front] as usize;
             self.waiting[u] = false;
             front = (front + 1) % VERTICES;
             length -= 1;
             work += 1;
+
             if work > self.n * self.n {
                 return None;
             }
             let mut next = self.first[u];
+
             while next != NONE {
                 let j = next;
                 let arc = &self.edges[j as usize];
                 next = arc.next;
                 let v = arc.end as usize;
+
                 if arc.free <= 0 || (!all && v == 0) {
                     continue;
                 }
+
                 let d = self.dist[u] + arc.cost;
+
                 if d < self.dist[v] {
                     self.dist[v] = d;
                     self.parent[v] = j;
+
                     if (all || v != 1) && !self.waiting[v] {
                         self.waiting[v] = true;
                         self.queue[(front + length) % VERTICES] = v as u16;
@@ -128,13 +142,17 @@ impl Flow {
         let edge = self.arc(1, 0, 1, 0);
         self.edges[edge as usize + 1].free = 1;
         self.paths(true)?;
+
         if self.dist[0] != self.dist[1] {
             return None;
         }
+
         let mut lower = i128::from(base);
+
         for pair in self.edges[..edge as usize].as_chunks::<2>().0 {
             let rc =
                 pair[0].cost + self.dist[pair[1].end as usize] - self.dist[pair[0].end as usize];
+
             if rc < 0 {
                 lower += i128::from(rc) * i128::from(pair[0].free + pair[1].free);
             }
@@ -149,29 +167,37 @@ impl Flow {
         if !budget.node() {
             return None;
         }
+
         let mut value = base;
+
         for _ in 0..2048 {
             self.paths(false)?;
+
             if self.dist[1] >= 0 {
                 return self.certify(base, value);
             }
+
             if !budget.step() {
                 return None;
             }
+
             let mut amount = INF;
             let mut end = 1;
             let mut hops = 0;
+
             while end != 0 {
                 let j = self.parent[end] as usize;
                 amount = amount.min(self.edges[j].free);
                 end = self.edges[j ^ 1].end as usize;
                 hops += 1;
+
                 if hops >= self.n {
                     return None;
                 }
             }
             value = value.checked_add(amount.checked_mul(self.dist[1])?)?;
             end = 1;
+
             while end != 0 {
                 let j = self.parent[end] as usize;
                 self.edges[j].free -= amount;
