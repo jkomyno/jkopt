@@ -261,7 +261,7 @@ pub(in crate::pdlp::milp) fn project(
         problem,
         integers: ids.iter().map(|&j| index[j] as usize).collect(),
         columns,
-        values: vec![0.; n],
+        values: Vec::new(),
         copies: Vec::new(),
         singletons,
     })

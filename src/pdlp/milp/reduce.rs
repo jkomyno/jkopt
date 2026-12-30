@@ -59,6 +59,11 @@ impl Reduced {
         free: Vec<f64>,
         mut cost: Option<&mut f64>,
     ) -> Vec<f64> {
+        // Only fixed columns need values saved through search. For
+        // a projection, reserve the original point only if one exists.
+        if self.values.is_empty() {
+            self.values = vec![0.; parent.num_vars()];
+        }
         for (j, x) in self.columns.into_iter().zip(free) {
             self.values[j] = x;
         }
@@ -234,7 +239,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         problem,
         integers: (0..columns.len()).collect(),
         columns,
-        values: vec![0.; n],
+        values: Vec::new(),
         copies,
         singletons: Vec::new(),
     })

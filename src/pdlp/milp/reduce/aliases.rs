@@ -270,7 +270,7 @@ pub(in crate::pdlp::milp) fn aliases(
         problem,
         integers: ids.iter().map(|&j| links[j].source as usize).collect(),
         columns,
-        values: vec![0.; n],
+        values: Vec::new(),
         copies,
         singletons: Vec::new(),
     })
