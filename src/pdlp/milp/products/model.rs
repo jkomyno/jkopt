@@ -10,6 +10,7 @@ enum Role {
     Bit(usize),
     Product(usize, usize),
     Shared(usize),
+    Private(usize, f64),
     Threshold,
 }
 
@@ -100,7 +101,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
     }
 
     let mut role = vec![Role::Unknown; n];
-    let mut switches = Vec::new();
+    let mut switches = Vec::with_capacity(ids.len());
 
     for (i, &j) in ids.iter().enumerate() {
         if p.var_bounds().upper()[j] != 1. || role[j] != Role::Unknown {
@@ -158,30 +159,34 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         return None;
     }
 
-    let columns = a.transpose();
+    // One incidence is a possible private slack. A second incidence
+    // identifies the common threshold. These slots already have room
+    // for both the row number and coefficient.
     let mut threshold = None;
-    let mut slacks = Vec::new();
-
-    for j in 0..n {
-        if role[j] == Role::Unknown {
-            let (rows, values) = columns.row(j);
-
-            if costs[j] < 1. {
-                return None;
-            }
-            if rows.len() == 1 {
-                slacks.push((rows[0] as usize, j, values[0]));
-            } else {
-                if threshold.replace(j).is_some() {
-                    return None;
+    for r in 0..p.num_rows() {
+        let (cols, vs) = a.row(r);
+        for (&j, &unit) in cols.iter().zip(vs) {
+            let j = j as usize;
+            match role[j] {
+                Role::Unknown if costs[j] >= 1. => role[j] = Role::Private(r, unit),
+                Role::Private(..) if threshold.is_none() => {
+                    threshold = Some(j);
+                    role[j] = Role::Threshold;
                 }
-                role[j] = Role::Threshold;
+                Role::Unknown | Role::Private(..) => return None,
+                _ => {}
             }
         }
     }
     let threshold = threshold?;
+    if role.contains(&Role::Unknown) {
+        return None;
+    }
 
-    for (r, slack, unit) in slacks {
+    for (slack, &kind) in role.iter().enumerate() {
+        let Role::Private(r, unit) = kind else {
+            continue;
+        };
         // The private slack identifies the side giving the loss floor.
         // Express the row in slack units only if every ratio is exact.
         let rhs = if unit > 0. {
@@ -220,7 +225,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
                     loss.jump = -v;
                     i
                 }
-                Role::Unknown if j == slack => continue,
+                Role::Private(..) if j == slack => continue,
                 _ => return None,
             };
 
