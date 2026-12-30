@@ -25,10 +25,16 @@ fn entries(p: &Problem, r: usize) -> impl Iterator<Item = (usize, f64)> {
 }
 
 struct Group {
-    items: Vec<usize>,
+    life: usize,
     row: usize,
     shortage: usize,
     demand: u32,
+}
+
+impl Group {
+    fn items<'a>(&'a self, p: &'a Problem) -> impl Iterator<Item = usize> + 'a {
+        entries(p, self.row).filter_map(|(j, _)| (j != self.shortage).then_some(j))
+    }
 }
 
 struct Market {
@@ -65,7 +71,8 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
         return None;
     }
 
-    let mut markets = Vec::new();
+    let mut markets = Vec::with_capacity(pairs.len());
+    let mut combined = Vec::with_capacity(2 * (LIFE + 1));
 
     for (r, mut j, mut k) in pairs {
         if !rb.lower()[groups[j]?].is_finite() {
@@ -78,12 +85,8 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
 
         let group = |shortage: usize, needs: &[f64]| -> Option<Group> {
             let row = groups[shortage]?;
-            let items = entries(p, row)
-                .filter_map(|(j, _)| (j != shortage).then_some(j))
-                .collect();
-
             Some(Group {
-                items,
+                life: p.constraints().row(row).0.len() - 1,
                 row,
                 shortage,
                 demand: integer(needs[row])?,
@@ -92,7 +95,7 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
 
         let groups = [group(j, rb.lower())?, group(k, rb.upper())?];
 
-        let mut combined = Vec::new();
+        combined.clear();
 
         for g in &groups {
             combined.extend(entries(p, g.row));
@@ -109,9 +112,8 @@ fn markets(p: &Problem) -> Option<Vec<Market>> {
             rb.upper()[row].is_finite()
                 && cols.len() > combined.len()
                 && groups.iter().all(|g| {
-                    g.items
-                        .iter()
-                        .all(|&col| cols.binary_search(&(col as u32)).is_ok())
+                    g.items(p)
+                        .all(|col| cols.binary_search(&(col as u32)).is_ok())
                 })
         })?;
         markets.push(Market {
@@ -223,7 +225,7 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
         }
     }
 
-    let mut ordered = Vec::new();
+    let mut ordered = Vec::with_capacity(markets.len());
     let mut now = previous.iter().position(Option::is_none)?;
 
     loop {
@@ -245,11 +247,11 @@ fn links(p: &Problem, markets: &[Market], owner: &[Option<(usize, usize)>]) -> O
 }
 
 impl Links {
-    fn initial(&self, g: &Group) -> Option<Vec<usize>> {
-        let life = g.items.len();
+    fn initial(&self, p: &Problem, g: &Group) -> Option<Vec<usize>> {
+        let life = g.life;
         let mut order = vec![None; life];
 
-        for &col in &g.items {
+        for col in g.items(p) {
             let mut j = col;
             let mut age = life - 1;
 
@@ -304,10 +306,10 @@ impl Ledger<'_> {
         let mut active = Vec::new();
         let mut sale = Vec::new();
         let mut initial_cap = [127; LIFE];
-        let life = g.items.len();
+        let life = g.life;
 
         if old.is_empty() {
-            active = self.links.initial(g)?;
+            active = self.links.initial(self.p, g)?;
 
             for (j, &col) in active.iter().enumerate().skip(1) {
                 let Source::Initial(n, s) = self.links.incoming[col]? else {
@@ -322,10 +324,9 @@ impl Ledger<'_> {
                 return None;
             }
 
-            let purchase = *g
-                .items
-                .iter()
-                .find(|&&j| matches!(self.links.incoming[j], Some(Source::Purchase(_))))?;
+            let purchase = g
+                .items(self.p)
+                .find(|&j| matches!(self.links.incoming[j], Some(Source::Purchase(_))))?;
             active.push(purchase);
 
             for &col in &old[..life - 1] {
@@ -334,7 +335,7 @@ impl Ledger<'_> {
                     return None;
                 };
 
-                if col != parent || !g.items.contains(&next) {
+                if col != parent || !g.items(self.p).any(|j| j == next) {
                     return None;
                 }
                 active.push(next);
@@ -433,12 +434,11 @@ impl Model {
 
         for (t, m) in markets.iter().enumerate() {
             for (g, group) in m.groups.iter().enumerate() {
-                if std::mem::replace(&mut used[group.shortage], true)
-                    || group.items.len() > markets.len()
+                if std::mem::replace(&mut used[group.shortage], true) || group.life > markets.len()
                 {
                     return None;
                 }
-                for &j in &group.items {
+                for j in group.items(p) {
                     if owner[j].replace((t, g)).is_some() {
                         return None;
                     }
@@ -453,7 +453,7 @@ impl Model {
             prices: vec![None; n],
         };
 
-        let mut periods = Vec::<Period>::new();
+        let mut periods = Vec::<Period>::with_capacity(markets.len());
         let mut start = Stock::default();
         let mut max = Stock::default();
 
