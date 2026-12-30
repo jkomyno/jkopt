@@ -208,6 +208,61 @@ class SavedComparisons(unittest.TestCase):
                 "--panel compact --only neos-4954672-berkel --form mixed-complement --orders 491117 201919 359237 611623 920573",
                 (5, 5, 0, 0),
             ),
+            (
+                "calendars/compact",
+                "--panel compact --orders original --rounds 3",
+                (156, 168, 156, 168),
+            ),
+            (
+                "calendars/sample",
+                "--panel sample --orders original reverse 174387 --rounds 2",
+                (138, 144, 138, 144),
+            ),
+            (
+                "calendars/rewrite",
+                "--panel sample --form mixed-complement --orders 911547 217661 708419",
+                (69, 72, 69, 72),
+            ),
+            (
+                "calendars/fleet",
+                "--panel compact --only neos-4954672-berkel --orders original reverse 174387 435511 470194 --rounds 3",
+                (15, 15, 15, 15),
+            ),
+            (
+                "calendars/small",
+                "--panel compact --only neos-4954672-berkel --nodes 512 --orders original reverse 174387 435511 470194 --rounds 2",
+                (10, 10, 0, 0),
+            ),
+            (
+                "calendars/cap",
+                "--panel compact --only neos-4954672-berkel --nodes 4096 --orders original reverse 174387 435511 470194 --rounds 2",
+                (10, 10, 0, 0),
+            ),
+            (
+                "calendars/alias",
+                "--panel compact --only neos-4954672-berkel --form mixed-complement --orders 201139 908861 451513 49013 680383 --rounds 2",
+                (10, 10, 10, 10),
+            ),
+            (
+                "calendars/fixed800",
+                "--panel compact --only ran14x18-disj-8 --nodes 800 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "calendars/fixed32000",
+                "--panel compact --only mas74 mas76 --nodes 32000 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "calendars/fixed48000",
+                "--panel compact --only gen-ip002 gen-ip054 --nodes 48000 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
+            (
+                "calendars/fixed160",
+                "--panel compact --only neos-1396125 --nodes 160 --orders original reverse 174387 --rounds 2",
+                (0, 0, 0, 0),
+            ),
         ):
             check_saved(self, name, options, counts)
 

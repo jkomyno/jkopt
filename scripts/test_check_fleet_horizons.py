@@ -82,6 +82,31 @@ class FleetHorizons(KnownOptimum):
                 "--panel horizon --seed 201733 --count 20 --orders original --nodes 4096",
                 (140, 140, 140, 140),
             ),
+            (
+                "calendars/week",
+                "--panel long-fleet --seed 907831 --count 20 --nodes 1 --orders original reverse 578111",
+                (240, 240, 0, 0),
+            ),
+            (
+                "calendars/mixed",
+                "--panel long-fleet --form mixed-complement --seed 584813 --count 20 --nodes 1 --orders 940637 43193",
+                (160, 160, 2, 2),
+            ),
+            (
+                "calendars/scale",
+                "--panel scaled-fleet --form mixed-complement --seed 781621 --count 20 --nodes 1 --orders 82973 107521",
+                (240, 240, 0, 0),
+            ),
+            (
+                "calendars/batch",
+                "--panel scaled-fleet --seed 501983 --count 12 --nodes 1 --orders original 741103",
+                (144, 144, 0, 0),
+            ),
+            (
+                "calendars/week-full",
+                "--panel long-fleet --seed 907831 --count 20 --nodes 4096 --orders original",
+                (80, 80, 79, 79),
+            ),
         ):
             check_saved(self, name, options, counts)
 
