@@ -234,6 +234,45 @@ impl Network {
         })
     }
 
+    // Kahn's algorithm reuses the incoming degree array for ranks.
+    // Once enqueued, a vertex has no unprocessed predecessors.
+    fn order(&self, reverse: bool) -> Option<(Vec<usize>, Vec<usize>)> {
+        let n = self.balance.len();
+        let mut rank = Vec::with_capacity(n);
+        let mut order = Vec::with_capacity(n);
+        for v in 0..n {
+            let count = if reverse {
+                self.outgoing(v)
+            } else {
+                self.incoming(v)
+            }
+            .len();
+            rank.push(count);
+            if count == 0 {
+                order.push(v);
+            }
+        }
+
+        for i in 0..n {
+            let v = *order.get(i)?;
+            rank[v] = i;
+            let next = if reverse {
+                self.incoming(v)
+            } else {
+                self.outgoing(v)
+            };
+            for &k in next {
+                let arc = &self.arcs[k];
+                let neighbor = if reverse { arc.from } else { arc.to };
+                rank[neighbor] -= 1;
+                if rank[neighbor] == 0 {
+                    order.push(neighbor);
+                }
+            }
+        }
+        Some((order, rank))
+    }
+
     // Directed Steiner tree relaxation for a single source. Every feasible
     // support contains a rooted tree reaching all positive demands. Drop
     // capacities here, then check the reconstructed flow in the original LP.
@@ -270,33 +309,55 @@ impl Network {
         let n = self.balance.len();
         let subsets = 1usize << count;
 
-        if n * subsets > 131_072 {
+        let dag = self.order(reverse);
+        let rank = |v: usize| dag.as_ref().map_or(v, |(_, rank)| rank[v]);
+        // In a DAG a tree serving a set must begin no later than its
+        // first terminal. Store just that prefix of the topological
+        // order. Removing a terminal can only extend this prefix, so
+        // both sides of a split include every index we need.
+        let mut offset = [0usize; (1 << LIMIT) + 1];
+        for mask in 1..subsets {
+            let rest = mask & (mask - 1);
+            let width = if rest == 0 {
+                n
+            } else {
+                offset[rest + 1] - offset[rest]
+            };
+            let t = sinks[mask.trailing_zeros() as usize];
+            let end = if dag.is_some() {
+                width.min(rank(t) + 1)
+            } else {
+                width
+            };
+            offset[mask + 1] = offset[mask] + end;
+        }
+        let size = offset[subsets];
+        if size > 131_072 || rank(root) >= size - offset[subsets - 1] || stop() {
             return None;
         }
-        let mut cost = vec![u64::MAX; n * subsets];
-
-        let mut step = vec![Step::Terminal; n * subsets];
-
+        let mut cost = vec![u64::MAX; size];
+        let mut step = vec![Step::Terminal; size];
         let mut demand = [0; 1 << LIMIT];
-        let mut heap = BinaryHeap::with_capacity(n);
+        let mut heap = BinaryHeap::with_capacity(if dag.is_some() { 0 } else { n });
 
         for mask in 1..subsets {
             if stop() {
                 return None;
             }
 
-            let base = mask * n;
+            let base = offset[mask];
+            let width = offset[mask + 1] - base;
             let t = sinks[mask.trailing_zeros() as usize];
             demand[mask] = demand[mask & (mask - 1)] + self.balance[t].abs();
 
             if mask.is_power_of_two() {
-                cost[base + t] = 0;
+                cost[base + rank(t)] = 0;
             }
             // At the first branching vertex the two subtrees pay for
             // disjoint edges. A terminal can itself be the branch point.
             for (left, right) in splits(mask) {
-                for v in 0..n {
-                    let split = cost[left * n + v].saturating_add(cost[right * n + v]);
+                for v in 0..width {
+                    let split = cost[offset[left] + v].saturating_add(cost[offset[right] + v]);
 
                     // On a tie keep the largest left mask, as in
                     // the descending tree search.
@@ -306,16 +367,36 @@ impl Network {
                     }
                 }
             }
-            // Reverse shortest paths pay for the shared trunk once.
-            for v in 0..n {
-                if cost[base + v] != u64::MAX {
-                    heap.push(Reverse((cost[base + v], v)));
+            // A single reverse sweep settles all predecessors on a
+            // DAG. Only a cycle needs the shortest-path heap.
+            if dag.is_none() {
+                for v in 0..n {
+                    if cost[base + v] != u64::MAX {
+                        heap.push(Reverse((cost[base + v], v)));
+                    }
                 }
             }
-            while let Some(Reverse((d, v))) = heap.pop() {
-                if d != cost[base + v] {
-                    continue;
-                }
+
+            let mut cursor = width;
+            loop {
+                let (d, v) = if let Some((order, _)) = &dag {
+                    if cursor == 0 {
+                        break;
+                    }
+                    cursor -= 1;
+                    let price = cost[base + cursor];
+                    if price == u64::MAX {
+                        continue;
+                    }
+                    (price, order[cursor])
+                } else if let Some(Reverse((d, v))) = heap.pop() {
+                    if d != cost[base + v] {
+                        continue;
+                    }
+                    (d, v)
+                } else {
+                    break;
+                };
                 let lanes = if reverse {
                     self.outgoing(v)
                 } else {
@@ -324,17 +405,19 @@ impl Network {
                 for &k in lanes {
                     let a = &self.arcs[k];
                     let prev = if reverse { a.to } else { a.from };
-                    let u = base + prev;
+                    let u = base + rank(prev);
 
                     if d + a.cost < cost[u] {
                         cost[u] = d + a.cost;
                         step[u] = Step::Arc(k as u16);
-                        heap.push(Reverse((cost[u], prev)));
+                        if dag.is_none() {
+                            heap.push(Reverse((cost[u], prev)));
+                        }
                     }
                 }
             }
         }
-        let best = cost[(subsets - 1) * n + root];
+        let best = cost[offset[subsets - 1] + rank(root)];
 
         if best == u64::MAX {
             return None;
@@ -351,7 +434,7 @@ impl Network {
             len -= 1;
             let (mut mask, mut v) = pending[len];
             loop {
-                match step[mask * n + v] {
+                match step[offset[mask] + rank(v)] {
                     Step::Terminal => break,
                     Step::Split(left) => {
                         let left = usize::from(left);
@@ -800,6 +883,49 @@ mod tests {
             let plan = candidate(&p, x, &ids, 0.).unwrap();
             assert_eq!(plan.objective, -3.);
             assert!(graph.tree(&|| true).is_none());
+        }
+    }
+
+    #[test]
+    fn tree_prefixes_match_all_supports_with_and_without_cycles() {
+        for seed in 0..128 {
+            let cross = if seed % 2 == 0 { (1, 3) } else { (3, 1) };
+            let edges = [(0, 1), (0, 2), (1, 2), (1, 4), (2, 3), (3, 4), cross]
+                .map(|(i, j)| (i, j, ((i * 7 + j * 3 + seed * 3) * (seed + 1) % 17) as u64));
+            let demand = [-3, 1, 0, 1, 1];
+            let mut best = u64::MAX;
+            for set in 1..1usize << edges.len() {
+                let mut seen = 1_u32;
+                let mut fee = 0;
+                for (j, &(_, _, cost)) in edges.iter().enumerate() {
+                    if set & (1 << j) != 0 {
+                        fee += cost;
+                    }
+                }
+                for _ in 0..4 {
+                    for (j, &(u, v, _)) in edges.iter().enumerate() {
+                        if set & (1 << j) != 0 && seen & (1 << u) != 0 {
+                            seen |= 1 << v;
+                        }
+                    }
+                }
+                if seen & 0b11010 == 0b11010 {
+                    best = best.min(fee);
+                }
+            }
+            for reverse in [false, true] {
+                let b = demand.map(|v| if reverse { -v } else { v });
+                let arcs = edges.map(|(i, j, c)| if reverse { (j, i, c) } else { (i, j, c) });
+                let (p, ids) = instance(&arcs, &b, 3.);
+                let graph = Network::read(&p, &ids).unwrap();
+                assert_eq!(graph.order(reverse).is_some(), seed % 2 == 0);
+                let (x, price) = graph.tree(&|| false).unwrap();
+                assert_eq!(price, best);
+                assert_eq!(
+                    candidate(&p, x, &ids, 0.).unwrap().objective,
+                    price as f64 - 7.
+                );
+            }
         }
     }
 
