@@ -6,7 +6,22 @@ use super::{
     Problem,
     rounding::{product, sum},
 };
-use std::collections::BTreeMap;
+
+const ROWS: usize = 16;
+const GROUPS: usize = 12;
+
+// Subtract one product from a row interval, rounding outwards.
+fn subtract(l: &mut f64, u: &mut f64, a: f64, q: f64) {
+    if q != 0. && a != 0. {
+        let (low, high) = product(-a, q);
+        if l.is_finite() {
+            *l = sum(*l, low).0;
+        }
+        if u.is_finite() {
+            *u = sum(*u, high).1;
+        }
+    }
+}
 
 fn empty(
     p: &Problem,
@@ -15,47 +30,71 @@ fn empty(
     work: &mut usize,
     stop: &impl Fn() -> bool,
 ) -> bool {
-    let mut columns = BTreeMap::new();
-    let mut sides = Vec::new();
+    let mut cursors = [(&[][..], &[][..]); ROWS];
+    let mut sides = [(0., 0., 0.); ROWS];
+    let vars = p.var_bounds();
 
     for (r, &i) in rows.iter().enumerate() {
         let (ids, values) = p.constraints().row(i);
-        let mut sign = 1.;
-
-        for (&j, &a) in ids.iter().zip(values) {
-            if j as usize == pivot {
-                sign = a;
-            } else {
-                columns.entry(j).or_insert_with(|| vec![0.; rows.len()])[r] = a;
-            }
-        }
-
+        cursors[r] = (ids, values);
+        let sign = values[ids.binary_search(&(pivot as u32)).unwrap()];
         let (l, u) = (p.row_bounds().lower()[i], p.row_bounds().upper()[i]);
-        sides.push(if sign > 0. {
+        sides[r] = if sign > 0. {
             (l, u, sign)
         } else {
             (-u, -l, sign)
-        });
+        };
     }
+    let sides = &mut sides[..rows.len()];
+    let cursors = &mut cursors[..rows.len()];
+    let mut groups = [([0.; ROWS], 0_usize); GROUPS];
+    let mut size = 0;
 
-    // Identical columns contribute only their count. A group of m
-    // switches therefore needs m+1 cases, including zero.
-    let mut groups: Vec<(Vec<f64>, usize)> = Vec::new();
+    // Merge the sorted rows one column at a time. Use the same
+    // direction for opposite columns so each group contributes
+    // only its count. The anchor need not have an exact product.
+    while let Some(&j) = cursors.iter().filter_map(|(js, _)| js.first()).min() {
+        let mut column = [0.; ROWS];
+        let mut reverse = None;
 
-    for column in columns.into_values() {
-        if let Some((_, radix)) = groups.iter_mut().find(|(v, _)| *v == column) {
+        for (r, (js, vs)) in cursors.iter_mut().enumerate() {
+            if js.first() != Some(&j) {
+                continue;
+            }
+            let a = vs[0];
+            *js = &js[1..];
+            *vs = &vs[1..];
+            if j as usize == pivot {
+                continue;
+            }
+            let flip = *reverse.get_or_insert(a < 0.);
+            let low = if vars.lower()[j as usize] >= 0. && vars.upper()[j as usize] <= 1. {
+                0.
+            } else {
+                vars.lower()[j as usize]
+            };
+            let anchor = if flip { low + 1. } else { low };
+            let (l, u, sign) = &mut sides[r];
+            subtract(l, u, *sign * a, anchor);
+            column[r] = if flip { -a } else { a };
+        }
+        if reverse.is_none() {
+            continue;
+        }
+        if let Some((_, radix)) = groups[..size].iter_mut().find(|(v, _)| *v == column) {
             *radix += 1;
         } else {
-            if groups.len() >= 12 {
+            if size == GROUPS {
                 return false;
             }
-            groups.push((column, 2));
+            groups[size] = (column, 2);
+            size += 1;
         }
     }
-
+    let groups = &groups[..size];
     let mut cases = 1;
 
-    for (_, radix) in &groups {
+    for (_, radix) in groups {
         cases *= radix;
 
         if cases > 4096 {
@@ -81,22 +120,11 @@ fn empty(
         for (r, &(mut l, mut u, sign)) in sides.iter().enumerate() {
             let mut code = case;
 
-            for (values, radix) in &groups {
+            for (values, radix) in groups {
                 let count = code % radix;
                 code /= radix;
 
-                if count == 0 || values[r] == 0. {
-                    continue;
-                }
-                let (a, b) = product(-sign * values[r], count as f64);
-
-                if l.is_finite() {
-                    l = sum(l, a).0;
-                }
-
-                if u.is_finite() {
-                    u = sum(u, b).1;
-                }
+                subtract(&mut l, &mut u, sign * values[r], count as f64);
             }
             lo = lo.max(l);
             hi = hi.min(u);
@@ -126,7 +154,8 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
     let mut binary = vec![false; p.num_vars()];
 
     for &j in ids {
-        binary[j] = vars.lower()[j] >= 0. && vars.upper()[j] <= 1.;
+        binary[j] = (vars.lower()[j] >= 0. && vars.upper()[j] <= 1.)
+            || super::reduce::consecutive(vars.lower()[j], vars.upper()[j]);
     }
 
     let mut sets = vec![vec![]; p.num_vars()];
@@ -149,7 +178,7 @@ pub(super) fn conflict(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> b
         {
             let rows = &mut sets[j as usize];
 
-            if rows.len() < 16 {
+            if rows.len() < ROWS {
                 rows.push(i);
             }
         }
@@ -212,6 +241,43 @@ mod tests {
                     (-5..=5).contains(&x)
                         && (e..=e + 1).contains(&(-x + count + 5 * flag))
                         && (-2..=4).contains(&(x + 2 * flag))
+                });
+                assert_eq!(conflict(&p, &[1, 2, 3, 4], || false), !feasible);
+            }
+        }
+    }
+
+    #[test]
+    fn shifted_and_reversed_switches_match_original_coordinate_enumeration() {
+        let start = [-3, 5, -12, 4];
+        let weights = [3, -3, -3, 1];
+        for a in -12..=12 {
+            for b in -12..=12 {
+                let lhs = a + weights.iter().zip(start).map(|(x, y)| x * y).sum::<i32>();
+                let rhs = b + start[0] + start[3];
+                let p = Problem::minimize(
+                    vec![0.; 5],
+                    Csr::from_triplets(
+                        2,
+                        5,
+                        [(0, 0, -1.), (1, 0, 1.), (1, 1, 1.), (1, 4, 1.)]
+                            .into_iter()
+                            .chain(
+                                weights
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(j, &w)| (0, j + 1, w as f64)),
+                            ),
+                    )
+                    .unwrap(),
+                    Bounds::equal_to(vec![lhs as f64, rhs as f64]).unwrap(),
+                    Bounds::new(vec![-5., -3., 5., -12., 4.], vec![8., -2., 6., -11., 5.]).unwrap(),
+                )
+                .unwrap();
+                let feasible = (0..16).any(|mask: i32| {
+                    let bit = |j: usize| (mask >> j) & 1;
+                    let x = b - bit(0) - bit(3);
+                    (-5..=8).contains(&x) && -x + 3 * (bit(0) - bit(1) - bit(2)) + bit(3) == a
                 });
                 assert_eq!(conflict(&p, &[1, 2, 3, 4], || false), !feasible);
             }
