@@ -3,6 +3,7 @@
 //! leaves a permutation problem with release dates and nondecreasing costs.
 
 pub(super) mod batches;
+mod exchange;
 
 use super::{Incumbent, Problem, candidate};
 use crate::Sense;
@@ -419,7 +420,11 @@ impl Search<'_> {
         if cost + self.model.bound(time, &order[k..]) >= self.cost {
             return true;
         }
+        let choices = self.model.choices(order, k, time);
         for i in k..order.len() {
+            if choices & (1 << order[i]) == 0 {
+                continue;
+            }
             order.swap(k, i);
             let (finish, extra) = self.model.jobs[order[k]].place(time);
             let done = self.visit(order, k + 1, finish, cost + extra, stop);
@@ -622,6 +627,21 @@ mod tests {
             }
         }
         assert!(stronger > 0);
+    }
+
+    #[test]
+    fn equal_adjacent_costs_keep_the_shorter_first_optimum() {
+        // Orders [0,1,2] and [1,0,2] both cost 9 before the offset.
+        // A shorter-first tie at the root and an index tie on the
+        // next pair would exclude both optimal continuations.
+        let data = [(0, 0, 3), (0, 2, 2), (0, 8, 2)];
+        let (p, ids) = instance(&data, 100., false);
+        let model = Model::read(&p, &ids).unwrap();
+        assert_ne!(model.choices(&[1, 0, 2], 1, 2) & 1, 0);
+        let (point, bound) = trial(&p, &ids, || false, || {}).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 2.);
+        assert_eq!(bound, Some(2.));
     }
 
     #[test]
