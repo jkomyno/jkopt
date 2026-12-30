@@ -90,7 +90,7 @@ impl Trace<'_> {
 }
 
 pub(super) fn improve(
-    (work, plan): (&mut Scratch, &mut Plan),
+    (work, plan): (&mut Scratch, &Plan),
     model: &Model,
     tolls: &[i64],
     order: &[usize],
@@ -128,13 +128,10 @@ pub(super) fn improve(
     let mut prefix = Vec::with_capacity(cells);
     let mut price = 0;
     for j in 0..m {
-        if work
-            .replace(model, j, plan, tolls, Some(0), Some(&mut prefix))
-            .is_none()
-        {
+        let Some(cost) = work.price(model, j, plan, tolls, Some(0), Some(&mut prefix)) else {
             return false;
-        }
-        price += work.before[0];
+        };
+        price += cost;
     }
     for (t, &limit) in model.capacity.iter().enumerate() {
         price -= tolls[t] * i64::from(limit);
@@ -216,14 +213,14 @@ mod tests {
             let exact = stock::solve(&model, &mut [0.; 27], &|| false).unwrap() as i64;
             for until in [0, 1, 2, 4, 8, usize::MAX] {
                 let mut x = [-1.; 27];
-                let mut trial = Plan {
+                let trial = Plan {
                     load: direct.load,
                     amounts: direct.amounts.clone(),
                 };
                 let mut bound = 0;
                 let checks = Cell::new(0);
                 let found = improve(
-                    (&mut Scratch::new(&model), &mut trial),
+                    (&mut Scratch::new(&model), &trial),
                     &model,
                     &[i64::from(seed % 3) * SCALE, 0, i64::from(seed % 7) * 2375],
                     &[2, 0, 1],

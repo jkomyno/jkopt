@@ -23,15 +23,23 @@ impl Plan {
         value * SCALE
     }
 
-    fn adjust(&self, model: &Model, j: usize, other: &Self, difference: i64, tolls: &mut [i64]) {
+    fn adjust(
+        &self,
+        model: &Model,
+        j: usize,
+        other: &[u16],
+        difference: i64,
+        old: &[i64],
+        tolls: &mut [i64],
+    ) {
         let mut violation = difference;
         let mut norm = 0i64;
         let mut delta = [0i64; PERIODS];
         for (t, &price) in tolls.iter().enumerate() {
             let i = j * tolls.len() + t;
-            let use_at = |plan: &Self| i64::from(usage(&model.lots[i], plan.amounts[i]));
-            let change = use_at(other) - use_at(self);
-            violation -= change * price;
+            let load = i64::from(usage(&model.lots[i], other[t]));
+            let change = load - i64::from(usage(&model.lots[i], self.amounts[i]));
+            violation += load * old[t] - change * price;
             if self.load[t] == model.capacity[t] && (change > 0 || price > 0) {
                 delta[t] = change;
                 norm += change * change;
@@ -75,10 +83,6 @@ pub(super) fn lower(
         return best;
     }
     let rounds = ((1 << 18) / cells.sum::<usize>()).min(48);
-    let mut other = Plan {
-        load: [0; PERIODS],
-        amounts: vec![0; model.lots.len()],
-    };
     let mut strongest = [0; PERIODS];
     let mut peak = i64::MIN;
     let mut balancing = !feasible;
@@ -88,15 +92,32 @@ pub(super) fn lower(
         if stop() {
             break;
         }
-        let mut value = 0;
-        for j in 0..m {
-            if work
-                .replace(model, j, &mut other, tolls, Some(0), None)
-                .is_none()
-            {
-                return best;
+        // Evaluate this pass at common fixed prices. Updates only
+        // affect the next pass, so a single product buffer suffices.
+        let mut proposal = [0; PERIODS];
+        let next = &mut proposal[..n];
+        next.copy_from_slice(tolls);
+        if k == 0 && !balancing {
+            for (t, price) in next.iter_mut().enumerate() {
+                if plan.load[t] < model.capacity[t] {
+                    *price = 0;
+                }
             }
-            value += work.before[0];
+        }
+        let mut load = [0u32; PERIODS];
+        let mut value = 0;
+        for (j, &charge) in charges[..m].iter().enumerate() {
+            let Some(price) = work.price(model, j, plan, tolls, Some(0), None) else {
+                return best;
+            };
+            value += price;
+            if balancing {
+                for (t, used) in load[..n].iter_mut().enumerate() {
+                    *used += usage(&model.lots[j * n + t], work.orders[t]);
+                }
+            } else {
+                plan.adjust(model, j, &work.orders, charge - price, tolls, next);
+            }
         }
         for (&price, &cap) in tolls.iter().zip(&model.capacity) {
             value -= price * i64::from(cap);
@@ -115,7 +136,7 @@ pub(super) fn lower(
         if balancing {
             let mut changed = false;
             for (t, v) in tolls.iter_mut().enumerate() {
-                let slope = f64::from(other.load[t]) - f64::from(model.capacity[t]);
+                let slope = f64::from(load[t]) - f64::from(model.capacity[t]);
                 if slope == 0. || (*v == 0 && slope < 0.) {
                     continue;
                 }
@@ -131,21 +152,11 @@ pub(super) fn lower(
             step *= 0.93;
             continue;
         }
-        if k == 0 {
-            for (t, price) in tolls.iter_mut().enumerate() {
-                if plan.load[t] < model.capacity[t] {
-                    *price = 0;
-                }
-            }
-        }
-        let mut prior = [0i64; PERIODS];
-        prior[..n].copy_from_slice(tolls);
-        for (j, &charge) in charges[..m].iter().enumerate() {
-            plan.adjust(model, j, &other, charge - other.cost(model, j), tolls);
-        }
-        if k >= 11 || (k > 0 && prior[..n] == *tolls) {
+        if k >= 11 || (k > 0 && next == tolls) {
             balancing = true;
             tolls.copy_from_slice(&strongest[..n]);
+        } else {
+            tolls.copy_from_slice(next);
         }
     }
     if peak != i64::MIN {

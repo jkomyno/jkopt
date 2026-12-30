@@ -81,6 +81,20 @@ fn usage(lot: &Lot, q: u16) -> u32 {
 }
 
 impl Plan {
+    fn replace(&mut self, model: &Model, j: usize, orders: &[u16]) -> bool {
+        let n = model.capacity.len();
+        let mut changed = false;
+        for (t, &q) in orders[..n].iter().enumerate() {
+            let i = j * n + t;
+            let lot = &model.lots[i];
+            let old = self.amounts[i];
+            self.load[t] = self.load[t] - usage(lot, old) + usage(lot, q);
+            changed |= old != q;
+            self.amounts[i] = q;
+        }
+        changed
+    }
+
     fn feasible(&self, model: &Model) -> bool {
         self.load
             .iter()
@@ -103,6 +117,7 @@ struct Scratch {
     after: Vec<i64>,
     pred: Vec<u16>,
     queue: Vec<u16>,
+    orders: [u16; PERIODS],
 }
 
 impl Scratch {
@@ -121,21 +136,22 @@ impl Scratch {
             after: vec![0; width],
             pred: vec![0; width * model.capacity.len()],
             queue: vec![0; width],
+            orders: [0; PERIODS],
         }
     }
 
-    fn replace(
+    fn price(
         &mut self,
         model: &Model,
         j: usize,
-        plan: &mut Plan,
+        plan: &Plan,
         tolls: &[i64],
         penalty: Option<i64>,
         mut history: Option<&mut Vec<i64>>,
-    ) -> Option<bool> {
+    ) -> Option<i64> {
         let n = model.capacity.len();
         let path = &model.lots[j * n..][..n];
-        let amounts = &mut plan.amounts[j * n..][..n];
+        let amounts = &plan.amounts[j * n..][..n];
         let stride = self.before.len();
         let mut width = 1;
         self.before[0] = 0;
@@ -193,21 +209,19 @@ impl Scratch {
             return None;
         }
 
-        // Backtrack only after a full path succeeds. A failed hard
-        // replacement leaves the old order quantities untouched.
-        let mut changed = false;
+        // A prefix table already contains every path price. Otherwise
+        // retain just one product at a time for the caller to consume.
+        if history.is_some() {
+            return Some(self.before[0]);
+        }
         let mut end = 0;
         for t in (0..n).rev() {
             let s = usize::from(self.pred[t * stride + end]);
-            let lot = &path[t];
-            let q = (end + lot.stage.data[0] as usize - s) as u16;
-            plan.load[t] = plan.load[t] - usage(lot, amounts[t]) + usage(lot, q);
-            changed |= amounts[t] != q;
-            amounts[t] = q;
+            self.orders[t] = (end + path[t].stage.data[0] as usize - s) as u16;
             end = s;
         }
         debug_assert_eq!(end, 0);
-        Some(changed)
+        Some(self.before[0])
     }
 }
 
@@ -281,8 +295,8 @@ pub(super) fn schedule(
                 return feasible;
             }
 
-            match work.replace(model, j, &mut plan, tolls, penalty, None) {
-                Some(diff) => changed |= diff,
+            match work.price(model, j, &plan, tolls, penalty, None) {
+                Some(_) => changed |= plan.replace(model, j, &work.orders),
                 None if penalty.is_some() => return false,
                 None => {}
             }
@@ -297,7 +311,7 @@ pub(super) fn schedule(
         plan.write(model, x);
     }
     *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
-    trace::improve((&mut work, &mut plan), model, tolls, order, lower, x, stop) || feasible
+    trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop) || feasible
 }
 
 #[cfg(test)]
