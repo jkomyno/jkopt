@@ -2,7 +2,7 @@
 //! Each prefix has one new production variable and one distinct inventory.
 //! Row order and the order of the columns within a prefix are immaterial.
 
-use super::{Flow, INF, Problem, Stage, gate, small};
+use super::{Flow, Gates, INF, Problem, Stage, gates, small};
 
 pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) -> Option<Flow> {
     let n = integers.len();
@@ -14,47 +14,18 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     if !(2..=1024).contains(&n)
         || !(3 * n..=3 * n + 16).contains(&m)
         || !(2 * n..=3 * n + 16).contains(&p.num_rows())
-        || a.nnz() < n * (n + 1) / 2 + 3 * n
+        || a.nnz() < n * (n + 1) / 2 + 2 * n
         || a.nnz() > n * (n + 1) / 2 + 4 * n + 16 * m + 16
         || p.sense() != crate::Sense::Minimize
         || vars.lower().iter().any(|&v| v != 0.)
     {
         return None;
     }
-    let binary = super::super::binary_mask(vars, integers)?;
-
-    let mut known = vec![false; m];
-
-    let mut switches = vec![None; m];
-
-    for i in 0..p.num_rows() {
-        if i.is_multiple_of(32) && expired() {
-            return None;
-        }
-
-        if rows.lower()[i] == rows.upper()[i] {
-            continue;
-        }
-        let (cols, weights) = a.row(i);
-        if let [j] = cols {
-            let up = vars.upper()[*j as usize];
-            let (lo, hi) = match weights[0] {
-                1. => (0., up),
-                -1. => (-up, 0.),
-                _ => return None,
-            };
-            if rows.lower()[i] > lo || rows.upper()[i] < hi {
-                return None;
-            }
-        } else {
-            let (x, y, cap) = gate(p, i, &binary)?;
-
-            if known[y] || switches[x].replace((y, cap)).is_some() {
-                return None;
-            }
-            known[y] = true;
-        }
-    }
+    let Gates {
+        binary,
+        used: mut known,
+        switches,
+    } = gates(p, integers, &expired)?;
 
     let mut prefixes = vec![None; n];
     let mut bills = Vec::with_capacity(m - 3 * n);
@@ -134,9 +105,9 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         width = width.max(limit as usize + 1);
         stages.push(Stage {
             produce: x,
-            switch: y,
+            switch: usize::from(y),
             stock: Some(s),
-            data: [demand, cap, 0, 0, 0, limit],
+            data: [demand, u32::from(cap), 0, 0, 0, limit],
         });
     }
 

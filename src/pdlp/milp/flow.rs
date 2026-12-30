@@ -88,9 +88,81 @@ fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
     }
 }
 
-fn gate(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, u32)> {
-    let (x, y, upper) = gate_bound(problem, i, binary)?;
-    Some((x, y, small(upper)?))
+struct Gates {
+    binary: Vec<bool>,
+    used: Vec<bool>,
+    switches: Vec<Option<(u16, u16)>>,
+}
+
+fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gates> {
+    let vars = p.var_bounds();
+    let rows = p.row_bounds();
+    let binary = super::binary_mask(vars, ids)?;
+    let mut used = vec![false; p.num_vars()];
+    let mut switches = vec![None; p.num_vars()];
+    let mut closed = false;
+
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(64) && expired() {
+            return None;
+        }
+        let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+        if lo == hi {
+            continue;
+        }
+        let (cols, weights) = p.constraints().row(i);
+        let (x, y, cap) = if let [j] = cols {
+            let x = *j as usize;
+            let a = weights[0];
+            if lo > 0. || hi < 0. {
+                return None;
+            }
+            if !binary[x] && (a > 0. && hi == 0. || a < 0. && lo == 0.) {
+                // In x <= 0*y the zero term disappears. Mark the
+                // quantity itself until all explicit switches are known.
+                closed = true;
+                (x, x, 0)
+            } else if (a == 1. && hi >= vars.upper()[x]) || (a == -1. && lo <= -vars.upper()[x]) {
+                continue;
+            } else {
+                return None;
+            }
+        } else {
+            let (x, y, cap) = gate_bound(p, i, &binary)?;
+            if used[y] {
+                return None;
+            }
+            used[y] = true;
+            (x, y, small(cap)?)
+        };
+
+        if switches[x]
+            .replace((u16::try_from(y).ok()?, cap as u16))
+            .is_some()
+        {
+            return None;
+        }
+    }
+
+    // Each remaining switch has only a nonnegative direct or derived
+    // price. A closed period never needs it. Any bijection works.
+    if closed {
+        let mut free = ids.iter().copied();
+        for (x, entry) in switches.iter_mut().enumerate() {
+            if let Some((j, _)) = entry
+                && usize::from(*j) == x
+            {
+                let y = free.find(|&j| !used[j])?;
+                used[y] = true;
+                *j = u16::try_from(y).ok()?;
+            }
+        }
+    }
+    ids.iter().all(|&j| used[j]).then_some(Gates {
+        binary,
+        used,
+        switches,
+    })
 }
 
 // Scaling the whole row must preserve the exact capacity.
@@ -161,28 +233,11 @@ impl Flow {
         {
             return None;
         }
-        let binary = super::binary_mask(vars, integers)?;
-
-        let mut switches = vec![None; m];
-
-        let mut used = vec![false; m];
-
-        for i in 0..2 * n {
-            if i.is_multiple_of(128) && expired() {
-                return None;
-            }
-
-            if rows.lower()[i] == rows.upper()[i] {
-                continue;
-            }
-            let (x, y, cap) = gate(problem, i, &binary)?;
-
-            if used[y] || switches[x].is_some() {
-                return None;
-            }
-            switches[x] = Some((y, cap));
-            used[y] = true;
-        }
+        let Gates {
+            binary,
+            mut used,
+            switches,
+        } = gates(problem, integers, &expired)?;
 
         let mut next = vec![None; m];
         let mut roots = Vec::new();
@@ -207,6 +262,7 @@ impl Flow {
             }
             used[x] = true;
             let (y, cap) = switches[x]?;
+            let (y, cap) = (usize::from(y), u32::from(cap));
             let scale = val[k];
             let demand = small(exact_ratio(rows.lower()[i], scale)?)?;
             let (mut input, mut output) = (None, None);
@@ -508,6 +564,66 @@ mod tests {
             assert_eq!(flow.point(&p, &table, &mut x, || false), Some(7));
             assert_eq!(x, [3., 0., 0., 1., 0., 0., 3., 3.]);
             assert!(candidate(&p, x, &ids, 0.).is_some());
+        }
+    }
+
+    #[test]
+    fn unavailable_periods_do_not_need_a_stored_zero_coefficient() {
+        use crate::{Bounds, Csr};
+        // The middle setup is cheap but its period cannot produce.
+        for cumulative in [false, true] {
+            for sign in [1., -2.] {
+                let mut entries = vec![
+                    (0, 0, 1.),
+                    (0, 6, -1.),
+                    (1, 1, 1.),
+                    (1, 7, -1.),
+                    (2, 2, 1.),
+                    (3, 1, sign),
+                    (4, 2, 1.),
+                    (4, 5, -4.),
+                    (5, 0, 1.),
+                    (5, 3, -4.),
+                ];
+                let mut upper = vec![4., 0., 4., 1., 1., 1., 4., 4.];
+                let mut c = vec![0., 0., 0., 3., 1., 10., 1., 1.];
+                if cumulative {
+                    entries.extend([(1, 0, 1.), (2, 0, 1.), (2, 1, 1.), (2, 8, -1.)]);
+                    upper.push(4.);
+                    c.push(1.);
+                } else {
+                    entries.extend([(1, 6, 1.), (2, 7, 1.)]);
+                }
+                let mut lo = vec![
+                    0.,
+                    2.,
+                    if cumulative { 4. } else { 2. },
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ];
+                let mut hi = vec![lo[0], lo[1], lo[2], 0., 0., 0.];
+                if sign < 0. {
+                    lo[3] = 0.;
+                    hi[3] = f64::INFINITY;
+                }
+                let n = c.len();
+                let p = Problem::minimize(
+                    c,
+                    Csr::from_triplets(6, n, entries).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                    Bounds::new(vec![0.; n], upper).unwrap(),
+                )
+                .unwrap();
+                for ids in [[3, 4, 5], [4, 5, 3]] {
+                    let flow = Flow::recognize(&p, &ids, Device::Cpu, || false).unwrap();
+                    let table = flow.cpu(|| false).unwrap();
+                    let mut x = vec![0.; n];
+                    assert_eq!(flow.point(&p, &table, &mut x, || false), Some(9));
+                    assert_eq!(&x[..8], &[4., 0., 0., 1., 0., 0., 4., 2.]);
+                    assert!(candidate(&p, x, &ids, 0.).is_some());
+                }
+            }
         }
     }
 
