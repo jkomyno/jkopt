@@ -11,6 +11,7 @@ enum Signal {
     #[default]
     Unknown,
     Monotone,
+    Load,
     Price,
     Clause,
     Implication,
@@ -187,6 +188,25 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             continue;
         }
         let side = if hi.is_finite() { hi } else { lo };
+        // A two-way assignment equality is symmetric. A priced upper
+        // envelope can still identify the positive load direction of
+        // each option. More specific choice and switch votes prevail.
+        if !eq
+            && count + 1 == cols.len()
+            && let Some(k) = cols.iter().position(|&j| !votes[j as usize].binary)
+        {
+            let price = c[cols[k] as usize] * p.sense().sign();
+            let upper = hi.is_finite();
+            let increases = if upper { a[k] < 0. } else { a[k] > 0. };
+            if price != 0. && (price > 0.) == increases {
+                for (&j, &v) in cols.iter().zip(a) {
+                    let j = j as usize;
+                    if votes[j].binary && c[j] == 0. {
+                        votes[j].record(Signal::Load, (v < 0.) == upper);
+                    }
+                }
+            }
+        }
         let mut gate = None;
         let (level, negate) = if count == cols.len() && count >= 2 && uniform {
             // A sum of literals may encode an exact choice, an at-most-one
@@ -457,6 +477,49 @@ mod tests {
 
             for i in 0..p.num_rows() {
                 assert_eq!(holds(&p, i, &x), holds(&change.problem, i, &y));
+            }
+        }
+    }
+
+    #[test]
+    fn one_sided_costs_orient_two_way_choices_in_either_sense() {
+        for (price, build) in [
+            (1., Problem::minimize as fn(_, _, _, _) -> _),
+            (-1., Problem::maximize),
+        ] {
+            // x0 = x1 in stored coordinates. The actual choices are
+            // 1 - x0 and x1. The peak covers 3(1 - x0) and 5 x1.
+            let p = build(
+                vec![0., 0., price],
+                Csr::from_triplets(
+                    3,
+                    3,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, -1.),
+                        (1, 0, -3.),
+                        (1, 2, -1.),
+                        (2, 1, -5.),
+                        (2, 2, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![0., f64::NEG_INFINITY, 0.],
+                    vec![0., -3., f64::INFINITY],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+            let change = restore(&p, &[0, 1], &|| false).unwrap();
+            assert_eq!(change.problem.constraints().row(0).1, &[1., 1.]);
+            assert_eq!(change.problem.row_bounds().lower()[0], 1.);
+            assert_eq!(change.problem.row_bounds().upper()[0], 1.);
+            for mut x in [[1., 0., 3.], [0., 1., 5.]] {
+                let y = x;
+                change.expand(&mut x);
+                assert_eq!(x, [1. - y[0], y[1], y[2]]);
             }
         }
     }
