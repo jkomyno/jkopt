@@ -308,6 +308,31 @@ impl Model {
         candidate(p, x, ids, 0.)
     }
 
+    // If even the last release in a prefix plus every duration
+    // fits before the next release, the prefix may be run first.
+    // Moving its jobs ahead in their original order can only advance
+    // their starts. Later jobs can still start at their original times.
+    fn windows(&self) -> [usize; MAX] {
+        let n = self.jobs.len();
+        let mut jobs: [usize; MAX] = std::array::from_fn(|i| i);
+        jobs[..n].sort_unstable_by_key(|&j| self.jobs[j].release);
+        let mut window = [0; MAX];
+        let mut number = 0;
+        let mut finish = 0;
+        let mut span = 0;
+        for &j in &jobs[..n] {
+            let job = &self.jobs[j];
+            if span > 0 && job.release >= finish {
+                number += 1;
+                span = 0;
+            }
+            window[j] = number;
+            span += job.duration;
+            finish = job.release + span;
+        }
+        window
+    }
+
     // The kth start cannot precede the sum of the k-1 shortest jobs
     // after the earliest release. Matching these sorted lower bounds
     // with sorted due dates minimizes total tardiness by pair exchange.
@@ -339,7 +364,7 @@ impl Model {
 
 struct Search<'a> {
     model: &'a Model,
-    best: Vec<usize>,
+    best: &'a mut [usize],
     cost: i64,
     visits: usize,
 }
@@ -392,32 +417,45 @@ pub(super) fn trial(
     found: impl FnOnce(),
 ) -> Option<(Incumbent, Option<f64>)> {
     let model = Model::read(p, ids)?;
-    let mut order = model.seed();
+    let order = model.seed();
     let seed = model.point(p, ids, &order)?;
 
     found();
 
-    let mut search = Search {
-        model: &model,
-        best: order.clone(),
-        cost: model.cost(&order),
-        visits: 0,
-    };
-    let complete = search.visit(&mut order, 0, 0, 0, &stop);
+    let windows = model.windows();
+    let mut best = [0; MAX];
+    let best = &mut best[..order.len()];
+    best.copy_from_slice(&order);
+    best.sort_by_key(|&j| windows[j]);
 
-    // The relaxed optimum is a lower bound even if the inactive sides
-    // exclude its schedule. An interrupted search can only use the root
-    // bound, never the cost of the best permutation seen so far.
-    let lower = if complete {
-        search.cost
-    } else {
-        model.bound(0, &order)
-    };
+    let mut lower = 0;
+    let mut visits = 0;
+    let mut interrupted = false;
+    let mut scratch = [0; MAX];
+    for block in best.chunk_by_mut(|a, b| windows[*a] == windows[*b]) {
+        let sequence = &mut scratch[..block.len()];
+        sequence.copy_from_slice(block);
+        let mut search = Search {
+            model: &model,
+            best: block,
+            cost: model.cost(sequence),
+            visits,
+        };
+        // Share the original work budget. An interrupted or unvisited
+        // block contributes only its independent lower bound.
+        if !interrupted && search.visit(sequence, 0, 0, 0, &stop) {
+            lower += search.cost;
+        } else {
+            interrupted = true;
+            lower += model.bound(0, sequence);
+        }
+        visits = search.visits;
+    }
 
-    let point = if search.best == order {
+    let point = if best == order.as_slice() {
         seed
     } else {
-        model.point(p, ids, &search.best).unwrap_or(seed)
+        model.point(p, ids, best).unwrap_or(seed)
     };
     Some((point, Some((model.offset + lower) as f64)))
 }
@@ -524,6 +562,42 @@ mod tests {
             order.swap(k, i);
         }
         best
+    }
+
+    #[test]
+    fn release_gaps_preserve_cost_and_unvisited_bounds() {
+        for delay in [0, 5, 11, 12, 60] {
+            let data = [
+                (delay, 7, 5),
+                (0, 0, 2),
+                (delay + 1, 19, 3),
+                (3, 3, 2),
+                (2, 8, 4),
+                (delay + 45, 10, 1),
+            ];
+            let (p, ids) = instance(&data, 1000., false);
+            let model = Model::read(&p, &ids).unwrap();
+            let windows = model.windows();
+            assert!(windows[5] > windows[0]);
+            if delay >= 11 {
+                assert!(windows[0] > windows[3]);
+            }
+            let expected = enumerate(&data, &mut [0, 1, 2, 3, 4, 5], 0) as f64;
+            for limit in 0..=4 {
+                let passes = std::cell::Cell::new(0);
+                let stop = || {
+                    passes.set(passes.get() + 1);
+                    passes.get() > limit
+                };
+                let (point, bound) = trial(&p, &ids, stop, || {}).unwrap();
+                assert_eq!(point.violation, 0.);
+                assert!(bound.unwrap() <= expected && expected <= point.objective);
+                if limit == 4 {
+                    assert_eq!(point.objective, expected);
+                    assert_eq!(bound, Some(expected));
+                }
+            }
+        }
     }
 
     #[test]
