@@ -1,0 +1,342 @@
+//! Schedule one product against everything already booked on the line.
+//! Initially charge for overruns, then enforce the residual capacities.
+//! Each move can relocate any number of orders along one product path.
+//! Only a complete plan satisfying every line limit can become a point.
+
+use super::{Lot, Model, PERIODS, PRODUCTS, price::SCALE};
+
+const INF: i64 = 1 << 60;
+const CELLS: usize = 1 << 17;
+
+struct Window {
+    lo: usize,
+    hi: usize,
+    fee: i64,
+    unit: i64,
+}
+
+impl Window {
+    // At demand plus closing stock r, eligible opening stocks s lie
+    // in [r-hi, r-lo]. Each enters and leaves the deque at most once.
+    // Rank them by opening cost minus unit*s. Compare by differences
+    // to avoid evaluating a fee outside its production interval.
+    fn apply(
+        &self,
+        demand: usize,
+        from: &[i64],
+        to: &mut [i64],
+        pred: &mut [u16],
+        queue: &mut [u16],
+    ) {
+        if self.lo > self.hi {
+            return;
+        }
+
+        let (mut front, mut tail, mut next) = (0, 0, 0);
+        for (end, value) in to.iter_mut().enumerate() {
+            let r = demand + end;
+            let first = r.saturating_sub(self.hi);
+            if front < tail && usize::from(queue[front]) < first {
+                front += 1;
+            }
+
+            next = next.max(first);
+            while next < from.len() && next + self.lo <= r {
+                if from[next] < INF {
+                    while front < tail {
+                        let s = usize::from(queue[tail - 1]);
+                        if from[s] + self.unit * ((next - s) as i64) < from[next] {
+                            break;
+                        }
+                        tail -= 1;
+                    }
+                    queue[tail] = next as u16;
+                    tail += 1;
+                }
+                next += 1;
+            }
+
+            if front < tail {
+                let s = usize::from(queue[front]);
+                let cost = from[s] + self.unit * (r - s) as i64 + self.fee;
+                if cost < *value {
+                    *value = cost;
+                    pred[end] = s as u16;
+                }
+            }
+        }
+    }
+}
+
+struct Plan {
+    load: [u32; PERIODS],
+    amounts: Vec<u16>,
+}
+
+fn usage(lot: &Lot, q: u16) -> u32 {
+    if q == 0 { 0 } else { u32::from(q) + lot.time }
+}
+
+impl Plan {
+    fn feasible(&self, model: &Model) -> bool {
+        self.load
+            .iter()
+            .zip(&model.capacity)
+            .all(|(&load, &room)| load <= room)
+    }
+
+    fn write(&self, model: &Model, x: &mut [f64]) {
+        let mut stock = 0;
+        for (lot, &q) in model.lots.iter().zip(&self.amounts) {
+            stock = stock + u32::from(q) - lot.stage.data[0];
+            lot.stage.assign(x, u32::from(q), stock);
+        }
+        debug_assert_eq!(stock, 0);
+    }
+}
+
+struct Scratch {
+    before: Vec<i64>,
+    after: Vec<i64>,
+    pred: Vec<u16>,
+    queue: Vec<u16>,
+}
+
+impl Scratch {
+    fn new(model: &Model) -> Self {
+        // This truncation is only a primal heuristic. Its costs never
+        // enter a lower bound or an infeasibility decision.
+        let limit = model
+            .lots
+            .iter()
+            .map(|lot| lot.stage.data[5])
+            .max()
+            .unwrap() as usize;
+        let width = (1 + limit).min(4096).min(CELLS / model.lots.len());
+        Self {
+            before: vec![0; width],
+            after: vec![0; width],
+            pred: vec![0; width * model.capacity.len()],
+            queue: vec![0; width],
+        }
+    }
+
+    fn replace(
+        &mut self,
+        model: &Model,
+        j: usize,
+        plan: &mut Plan,
+        tolls: &[i64],
+        penalty: Option<i64>,
+    ) -> Option<bool> {
+        let n = model.capacity.len();
+        let path = &model.lots[j * n..][..n];
+        let amounts = &mut plan.amounts[j * n..][..n];
+        let stride = self.before.len();
+        let mut width = 1;
+        self.before[0] = 0;
+        for (t, lot) in path.iter().enumerate() {
+            let [d, limit, setup, unit, hold, max_stock] = lot.stage.data;
+            let others = plan.load[t] - usage(lot, amounts[t]);
+            let free = model.capacity[t].saturating_sub(others);
+            let room = limit.min(free.saturating_sub(lot.time)) as usize;
+            let toll = if penalty.is_some() { tolls[t] } else { 0 };
+            let unit = SCALE * i64::from(unit) + toll;
+            let fee = SCALE * i64::from(setup) + toll * i64::from(lot.time);
+
+            let from = &self.before[..width];
+            width = stride.min(1 + max_stock as usize);
+            let row = &mut self.after[..width];
+            let back = &mut self.pred[t * stride..][..width];
+            let demand = d as usize;
+            for (end, v) in row.iter_mut().enumerate() {
+                let required = demand + end;
+                *v = from.get(required).copied().unwrap_or(INF);
+                back[end] = required as u16;
+            }
+            Window {
+                lo: 1,
+                hi: room,
+                unit,
+                fee,
+            }
+            .apply(demand, from, row, back, &mut self.queue);
+            if let Some(rate) = penalty {
+                // For q above the free interval the surcharge is
+                // rate*(q + setup time - remaining line time).
+                Window {
+                    lo: room + 1,
+                    hi: limit as usize,
+                    unit: unit + rate,
+                    fee: fee + rate * (i64::from(lot.time) - i64::from(free)),
+                }
+                .apply(demand, from, row, back, &mut self.queue);
+            }
+            for (end, v) in row.iter_mut().enumerate() {
+                *v += SCALE * i64::from(hold) * end as i64;
+            }
+            std::mem::swap(&mut self.before, &mut self.after);
+        }
+
+        if self.before[0] >= INF {
+            return None;
+        }
+
+        // Backtrack only after a full path succeeds. A failed hard
+        // replacement leaves the old order quantities untouched.
+        let mut changed = false;
+        let mut end = 0;
+        for t in (0..n).rev() {
+            let s = usize::from(self.pred[t * stride + end]);
+            let lot = &path[t];
+            let q = (end + lot.stage.data[0] as usize - s) as u16;
+            plan.load[t] = plan.load[t] - usage(lot, amounts[t]) + usage(lot, q);
+            changed |= amounts[t] != q;
+            amounts[t] = q;
+            end = s;
+        }
+        debug_assert_eq!(end, 0);
+        Some(changed)
+    }
+}
+
+// Scale the penalty schedule with the holding cost and the setup charge
+// per unit demanded. The last passes minimize the true cost with the
+// other orders fixed.
+fn rate(model: &Model) -> i64 {
+    let (mut holding, mut fees, mut units) = (0, 0, 0);
+    for lot in &model.lots {
+        holding += i64::from(lot.stage.data[4]);
+        fees += i64::from(lot.stage.data[2]);
+        units += i64::from(lot.stage.data[0]);
+    }
+    (SCALE * holding / model.lots.len() as i64 + SCALE * fees / (8 * units.max(1)))
+        .clamp(1, 65535 * SCALE)
+}
+
+pub(super) fn schedule(
+    model: &Model,
+    tolls: &[i64],
+    x: &mut [f64],
+    stop: &impl Fn() -> bool,
+) -> bool {
+    if stop() {
+        return false;
+    }
+    let n = model.capacity.len();
+    let m = model.lots.len() / n;
+    let mut list = [0; PRODUCTS];
+    let order = &mut list[..m];
+    for (j, id) in order.iter_mut().enumerate() {
+        *id = j;
+    }
+    // Column numbering and row order should not decide who goes first.
+    order.sort_unstable_by(|&a, &b| {
+        let key = |j: usize| {
+            model.lots[j * n..][..n]
+                .iter()
+                .map(|lot| (lot.stage.data, lot.time))
+        };
+        key(a).cmp(key(b))
+    });
+
+    let mut work = Scratch::new(model);
+    let mut plan = Plan {
+        load: [0; PERIODS],
+        amounts: vec![0; model.lots.len()],
+    };
+    let unit = rate(model);
+    let mut feasible = false;
+    for penalty in [
+        Some(0),
+        Some(unit / 16),
+        Some(unit / 4),
+        Some(unit),
+        Some(4 * unit),
+        Some(16 * unit),
+        None,
+        None,
+    ] {
+        if feasible && penalty.is_some() {
+            continue;
+        }
+        let mut changed = false;
+        for &j in order.iter() {
+            if stop() {
+                if feasible {
+                    plan.write(model, x);
+                }
+                return feasible;
+            }
+
+            match work.replace(model, j, &mut plan, tolls, penalty) {
+                Some(diff) => changed |= diff,
+                None if penalty.is_some() => return false,
+                None => {}
+            }
+        }
+        feasible = plan.feasible(model);
+        if penalty.is_none() && !changed {
+            break;
+        }
+        order.rotate_left(1);
+    }
+    if feasible {
+        plan.write(model, x);
+    }
+    feasible
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn both_affine_segments_match_enumerating_every_production_amount() {
+        let mut from = [0; 16];
+        let mut queue = [0; 16];
+        let mut pred = [0; 19];
+        for d in 0..7 {
+            for (s, v) in from.iter_mut().enumerate() {
+                *v = if (s + d) % 5 == 0 {
+                    INF
+                } else {
+                    ((17 * s + 21 * d) % 23) as i64
+                };
+            }
+            for room in 0..=12 {
+                for max in 1..=12 {
+                    let mut to = [INF; 19];
+                    let price = |q: usize| 6 + 3 * q as i64 + 7 * q.saturating_sub(room) as i64;
+                    Window {
+                        lo: 1,
+                        hi: room.min(max),
+                        unit: 3,
+                        fee: 6,
+                    }
+                    .apply(d, &from, &mut to, &mut pred, &mut queue);
+                    Window {
+                        lo: room + 1,
+                        hi: max,
+                        unit: 10,
+                        fee: 6 - 7 * room as i64,
+                    }
+                    .apply(d, &from, &mut to, &mut pred, &mut queue);
+                    for (end, &best) in to.iter().enumerate() {
+                        let r = end + d;
+                        let expected = (1..=max.min(r))
+                            .filter_map(|q| {
+                                from.get(r - q).filter(|&&c| c < INF).map(|&c| c + price(q))
+                            })
+                            .min()
+                            .unwrap_or(INF);
+                        assert_eq!(best, expected);
+                        if best < INF {
+                            let s = usize::from(pred[end]);
+                            assert_eq!(from[s] + price(r - s), best);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

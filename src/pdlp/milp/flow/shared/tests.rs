@@ -150,7 +150,8 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         let Some(cost) = stock::solve(&model, &mut x, &|| false) else {
             continue;
         };
-        let bound = price::lower(&model, &|| false) as u64;
+        let bound =
+            price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| false) as u64;
         assert!(bound <= cost, "mask {mask}, lower {bound}, optimum {cost}");
         if bound == cost {
             closed += 1;
@@ -159,7 +160,10 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         }
     }
     assert!(closed > 100 && open > 100);
-    assert_eq!(price::lower(&model, &|| true), 0);
+    assert_eq!(
+        price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| true),
+        0
+    );
 }
 
 #[test]
@@ -176,6 +180,22 @@ fn long_paths_keep_charges_exact_at_the_supported_limits() {
         path[PERIODS - 1].stage.data[0] = LIMIT;
         path[0].time = 0;
     }
-    let lower = price::lower(&model, &|| false);
+    let lower = price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| false);
     assert!(lower >= PRODUCTS as i64 * i64::from(LIMIT).pow(2));
+}
+
+#[test]
+fn residual_line_plans_are_checked_against_the_split_order() {
+    for terminal in [false, true] {
+        let (p, ids) = instance(terminal, true);
+        let model = Model::read(&p, &ids, &|| false).unwrap();
+        let mut x = vec![0.; p.num_vars()];
+        let mut tolls = [0; PERIODS];
+        let bound = price::lower(&model, &mut tolls[..2], &|| false);
+        assert!(repair::schedule(&model, &tolls, &mut x, &|| false));
+        let best = candidate(&p, x, &ids, 0.).unwrap();
+        assert_eq!(best.objective, 19.);
+        assert!(bound <= 19);
+        assert!(!repair::schedule(&model, &tolls, &mut [], &|| true));
+    }
 }

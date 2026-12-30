@@ -173,7 +173,7 @@ impl Sweep {
     }
 }
 
-pub(super) fn lower(model: &Model, stop: &impl Fn() -> bool) -> i64 {
+pub(super) fn lower(model: &Model, tolls: &mut [i64], stop: &impl Fn() -> bool) -> i64 {
     let n = model.capacity.len();
     let m = model.lots.len() / n;
     let mut pass = Sweep {
@@ -182,13 +182,12 @@ pub(super) fn lower(model: &Model, stop: &impl Fn() -> bool) -> i64 {
         changes: Vec::with_capacity(m * 8),
     };
 
-    let mut tolls = [0; PERIODS];
     let mut best = 0;
     for _ in 0..4 {
         if stop() {
             break;
         }
-        let value = pass.update(model, &mut tolls[..n]);
+        let value = pass.update(model, tolls);
         if value <= best {
             break;
         }

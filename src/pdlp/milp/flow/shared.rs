@@ -9,6 +9,7 @@ use super::{Stage, gate_bound, small};
 use crate::Sense;
 
 mod price;
+mod repair;
 mod stock;
 
 #[cfg(test)]
@@ -299,6 +300,17 @@ pub(in crate::pdlp::milp) fn solve(
             .then_some((point.objective, Some(point)));
     }
 
-    let lower = price::lower(&model, &stop);
-    Some((p.offset() + lower as f64, None))
+    let mut tolls = [0; PERIODS];
+    let tolls = &mut tolls[..model.capacity.len()];
+    let lower = p.offset() + price::lower(&model, tolls, &stop) as f64;
+    let point = if repair::schedule(&model, tolls, &mut x, &stop) {
+        let point = candidate(p, x, ids, 0.)?;
+        if lower > point.objective {
+            return None;
+        }
+        Some(point)
+    } else {
+        None
+    };
+    Some((lower, point))
 }
