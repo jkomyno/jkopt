@@ -392,7 +392,9 @@ impl Calendar {
             stop,
         };
 
-        let step = (self.jobs.len() as i32 * 2).isqrt().max(1);
+        // A narrow increase repeats almost the same subset search
+        // near the optimum. Advance two square-root steps at once.
+        let step = 2 * (self.jobs.len() as i32 * 2).isqrt();
         let mut bound = (first.lower.max(0) + SCALE - 1) / SCALE;
 
         while bound <= maximum {
