@@ -29,6 +29,7 @@ struct Allocation {
     rows: Vec<Demand>,
     n: usize,
     items: Vec<usize>,
+    inverted: u128,
 }
 
 fn integer(v: f64) -> Option<i32> {
@@ -63,6 +64,51 @@ fn fixed(p: &Problem, ids: &[usize]) -> Vec<bool> {
         }
     }
     fixed
+}
+
+// A customer may be marked with a bit for exclusion instead of
+// service. Align the load signs before ordering customers. Keep the
+// input convention if any two demands suggest conflicting settings.
+fn orientations(rows: &[Demand], n: usize) -> u128 {
+    let (mut seen, mut inverted) = (0_u128, 0_u128);
+    for r in rows
+        .iter()
+        .filter(|r| r.slack.is_some())
+        .chain(rows.iter().filter(|r| r.slack.is_none()))
+    {
+        let (mut used, mut negative) = (0_u128, 0_u128);
+        for (j, &v) in r.a[..n].iter().enumerate() {
+            if v != 0 {
+                used |= 1 << j;
+            }
+            if v < 0 {
+                negative |= 1 << j;
+            }
+        }
+        // A missing load says nothing about the customer. Compare
+        // signs only where demands overlap. A row without a shortfall
+        // variable can also be negated as a whole.
+        let common = seen & used;
+        if (negative ^ inverted) & common != 0 {
+            if r.slack.is_some() || (negative ^ inverted) & common != common {
+                return 0;
+            }
+            negative ^= used;
+        }
+        // Each magnitude is at most 10^6 and MAX <= 80, so even
+        // the sum of all load magnitudes fits comfortably in i32.
+        let adjusted = r.a[..n]
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| negative >> j & 1 != 0)
+            .fold(r.rhs, |b, (_, v)| b - *v);
+        if integer(f64::from(adjusted)).is_none() {
+            return 0;
+        }
+        seen |= used;
+        inverted |= negative;
+    }
+    inverted
 }
 
 impl Allocation {
@@ -186,6 +232,24 @@ impl Allocation {
             return None;
         }
 
+        let switches = orientations(&rows, n);
+        if switches != 0 {
+            for r in &mut rows {
+                for (j, v) in r.a[..n].iter_mut().enumerate() {
+                    if switches >> j & 1 != 0 {
+                        r.rhs -= *v;
+                        *v = -*v;
+                    }
+                }
+                if r.slack.is_none() && r.rhs < 0 {
+                    r.rhs = -r.rhs;
+                    for v in &mut r.a[..n] {
+                        *v = -*v;
+                    }
+                }
+            }
+        }
+
         // Stable physical roles under file reordering. Start with
         // customers serving the greatest aggregate demand.
         rows.sort_unstable_by_key(|r| {
@@ -209,7 +273,16 @@ impl Allocation {
 
         let items = order[..n].iter().map(|&j| items[j]).collect();
 
-        Some(Self { rows, n, items })
+        let inverted = order[..n]
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (k, &j)| mask | (((switches >> j) & 1) << k));
+        Some(Self {
+            rows,
+            n,
+            items,
+            inverted,
+        })
     }
 }
 
@@ -242,7 +315,7 @@ pub(in crate::pdlp::milp) fn solve(
     let mut x = vec![0.; p.num_vars()];
 
     for (i, &j) in model.items.iter().enumerate() {
-        x[j] = ((mask >> i) & 1) as f64;
+        x[j] = (((mask ^ model.inverted) >> i) & 1) as f64;
     }
 
     for r in &model.rows {
