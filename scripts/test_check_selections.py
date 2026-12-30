@@ -4,11 +4,31 @@
 # ///
 import unittest
 
-from check_selections import SUITES, Resource, Selection, generate, mps, optimum
+from check_selections import (
+    LIMITS,
+    SUITES,
+    Resource,
+    Selection,
+    generate,
+    limits,
+    minimum,
+    mps,
+    optimum,
+)
 from test_compare_known_milp import KnownOptimum
 
 
 class Selections(KnownOptimum):
+    def test_capacity_families_include_both_empty_and_feasible_sets(self):
+        for suite in LIMITS:
+            statuses = set()
+            for seed in range(82931, 82939):
+                case = limits(seed, suite)
+                value = minimum(case)
+                statuses.add(value is None)
+                self.assert_highs_optimum(mps(case, seed), value)
+            self.assertEqual(statuses, {False, True}, suite)
+
     def test_bounds_and_price_floor_survive_every_order(self):
         for seed in range(93841, 93847):
             for suite in SUITES:

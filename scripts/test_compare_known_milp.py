@@ -32,6 +32,9 @@ class KnownOptimum(unittest.TestCase):
             solver.setOptionValue("dual_feasibility_tolerance", 1e-9)
             self.assertEqual(solver.readModel(str(path)), highspy.HighsStatus.kOk)
             solver.run()
+            if expected is None:
+                self.assertEqual(solver.getModelStatus(), highspy.HighsModelStatus.kInfeasible)
+                return
             self.assertEqual(solver.getModelStatus(), highspy.HighsModelStatus.kOptimal)
             self.assertAlmostEqual(solver.getObjectiveValue(), float(expected), places=places)
 

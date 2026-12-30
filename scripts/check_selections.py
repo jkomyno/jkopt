@@ -12,6 +12,7 @@ from compare_known_milp import panel_options, run_panel, seeded_panel
 from mps_order import binary_mps
 
 SUITES = ("roles", "balances", "payments")
+LIMITS = ("cover", "conflicts", "targets")
 
 
 class Resource(NamedTuple):
@@ -56,7 +57,36 @@ def generate(seed, suite):
     return Selection(count, prices, tuple(resources), budget)
 
 
-def optimum(case):
+def limits(seed, suite):
+    """Choose capacities independently of any proposed assignment."""
+    rng = Random(seed)
+    n = rng.randint(10, 16)
+    count = n // 2
+    prices = tuple(rng.randint(-8, 25) for _ in range(n))
+    resources = []
+    if suite == "cover":
+        count -= 1
+        for _ in range(n + 4):
+            support = rng.sample(range(n), max(2, n // 4))
+            weights = tuple(int(j in support) for j in range(n))
+            resources.append(Resource(weights, 1, len(support), rng.choice((-3, 5))))
+    elif suite == "conflicts":
+        edges = list(combinations(range(n), 2))
+        for edge in rng.sample(edges, rng.randint(n, 2 * n)):
+            weights = tuple(int(j in edge) for j in range(n))
+            resources.append(Resource(weights, 0, 1, rng.choice((-2, 1))))
+    elif suite == "targets":
+        count = rng.randint(3, n - 3)
+        for _ in range(3):
+            weights = tuple(rng.randint(-5, 5) for _ in range(n))
+            low = rng.randint(-4, 3)
+            resources.append(Resource(weights, low, low + 1, rng.choice((-7, 3))))
+    else:
+        raise ValueError(f"unknown capacity family {suite}")
+    return Selection(count, prices, tuple(resources), None)
+
+
+def minimum(case):
     # Enumerate sets in the physical units, independent of the model's
     # auxiliary variables, signs, row multipliers and column ordering.
     best = None
@@ -71,6 +101,11 @@ def optimum(case):
             for r in case.resources
         ):
             best = value
+    return best
+
+
+def optimum(case):
+    best = minimum(case)
     if best is None:
         raise ValueError("infeasible selection")
     return best

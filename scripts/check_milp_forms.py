@@ -50,6 +50,7 @@ GENERATED = (
     "job-starts",
     "start-windows",
     "selections",
+    "selection-limits",
     "products",
     "weighted-products",
     "overloads",
@@ -172,10 +173,11 @@ def generated(seed, count, panel="generated"):
         import check_product_bounds as products
 
         families = [(products, suite) for suite in products.SUITES]
-    elif panel == "selections":
-        import check_selections
+    elif panel in ("selections", "selection-limits"):
+        import check_selections as choices
 
-        families = [(check_selections, suite) for suite in check_selections.SUITES]
+        suites = choices.SUITES if panel == "selections" else choices.LIMITS
+        families = [(choices, suite) for suite in suites]
     elif panel in ("job-starts", "start-windows"):
         import check_job_starts
 
@@ -247,6 +249,9 @@ def generated(seed, count, panel="generated"):
         for module, suite in families:
             if panel == "products":
                 model, value = module.priced(suite, k, k)
+            elif panel == "selection-limits":
+                model = module.limits(k, suite)
+                value = module.minimum(model)
             else:
                 model = module.generate(k, suite)
                 if panel == "scaled-transport":
@@ -260,11 +265,12 @@ def generated(seed, count, panel="generated"):
             name = suite
             if panel != "generated":
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
+            empty = panel == "selection-limits" and value is None
             reference = {
                 "manifest": "generated",
                 "name": f"{name}-{k}",
-                "status": "opt",
-                "objective": format(float(value), ".17g"),
+                "status": "inf" if empty else "opt",
+                "objective": "" if empty else format(float(value), ".17g"),
                 "original": module.mps(model),
             }
             yield reference, reference
