@@ -101,20 +101,25 @@ fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Other,
+    Closed,
+    Switch,
+    Product(u16, u16),
+}
+
 struct Gates {
-    binary: Vec<bool>,
     used: Vec<bool>,
-    switches: Vec<Option<(u16, u16)>>,
+    role: Vec<Role>,
 }
 
 fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gates> {
-    let vars = p.var_bounds();
+    use Role::*;
     let rows = p.row_bounds();
-    let binary = super::binary_mask(vars, ids)?;
-    let mut used = vec![false; p.num_vars()];
-    let mut switches = vec![None; p.num_vars()];
-    let mut closed = false;
-
+    let binary = super::binary_mask(p.var_bounds(), ids)?;
+    let mut role = vec![Other; p.num_vars()];
+    let mut closed = 0;
     for i in 0..p.num_rows() {
         if i.is_multiple_of(64) && expired() {
             return None;
@@ -124,58 +129,56 @@ fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gate
             continue;
         }
         let (cols, weights) = p.constraints().row(i);
-        let (x, y, cap) = if let [j] = cols {
+        let (x, entry) = if let [j] = cols {
             let x = *j as usize;
             let a = weights[0];
             if lo > 0. || hi < 0. {
                 return None;
             }
+            let upper = p.var_bounds().upper()[x];
             if !binary[x] && (a > 0. && hi == 0. || a < 0. && lo == 0.) {
-                // In x <= 0*y the zero term disappears. Mark the
-                // quantity itself until all explicit switches are known.
-                closed = true;
-                (x, x, 0)
-            } else if (a == 1. && hi >= vars.upper()[x]) || (a == -1. && lo <= -vars.upper()[x]) {
+                // In x <= 0*y the zero term disappears.
+                closed += 1;
+                (x, Closed)
+            } else if (a == 1. && hi >= upper) || (a == -1. && lo <= -upper) {
                 continue;
             } else {
                 return None;
             }
         } else {
             let (x, y, cap) = gate_bound(p, i, &binary)?;
-            if used[y] {
+            if role[y] != Other {
                 return None;
             }
-            used[y] = true;
-            (x, y, small(cap)?)
+            role[y] = Switch;
+            (x, Product(u16::try_from(y).ok()?, small(cap)? as u16))
         };
-
-        if switches[x]
-            .replace((u16::try_from(y).ok()?, cap as u16))
-            .is_some()
-        {
+        if role[x] != Other {
             return None;
         }
+        role[x] = entry;
     }
 
-    // Each remaining switch has only a nonnegative direct or derived
-    // price. A closed period never needs it. Any bijection works.
-    if closed {
-        let mut free = ids.iter().copied();
-        for (x, entry) in switches.iter_mut().enumerate() {
-            if let Some((j, _)) = entry
-                && usize::from(*j) == x
-            {
-                let y = free.find(|&j| !used[j])?;
-                used[y] = true;
-                *j = u16::try_from(y).ok()?;
-            }
+    // Closed periods never use their switches. Each remaining switch
+    // has a nonnegative direct or derived price so any bijection works.
+    let mut next = 0;
+    for &j in ids {
+        if role[j] == Switch {
+            continue;
         }
+        if closed == 0 {
+            return None;
+        }
+        while role[next] != Closed {
+            next += 1;
+        }
+        role[next] = Product(u16::try_from(j).ok()?, 0);
+        role[j] = Switch;
+        closed -= 1;
     }
-    ids.iter().all(|&j| used[j]).then_some(Gates {
-        binary,
-        used,
-        switches,
-    })
+    // Every binary has now been assigned and every other column is
+    // still free for a balance, an inventory, or an accounting total.
+    (closed == 0).then_some(Gates { used: binary, role })
 }
 
 // Scaling the whole row must preserve the exact capacity.
@@ -262,11 +265,7 @@ impl Flow {
         {
             return None;
         }
-        let Gates {
-            binary,
-            mut used,
-            switches,
-        } = gates(problem, integers, &expired)?;
+        let Gates { mut used, role } = gates(problem, integers, &expired)?;
 
         let mut next = vec![None; m];
         let mut roots = 0;
@@ -284,13 +283,17 @@ impl Flow {
             // A gate identifies production even when demand vanishes.
             // Its coefficient fixes the sign and unit of the balance.
             let (col, val) = a.row(i);
-            let k = col.iter().position(|&j| switches[j as usize].is_some())?;
+            let k = col
+                .iter()
+                .position(|&j| matches!(role[j as usize], Role::Product(..)))?;
             let x = col[k] as usize;
             if used[x] {
                 return None;
             }
             used[x] = true;
-            let (y, cap) = switches[x]?;
+            let Role::Product(y, cap) = role[x] else {
+                return None;
+            };
             let (y, cap) = (usize::from(y), u32::from(cap));
             let scale = val[k];
             let demand = small(exact_ratio(rows.lower()[i], scale)?)?;
@@ -301,7 +304,7 @@ impl Flow {
                 if j == x {
                     continue;
                 }
-                if binary[j] || switches[j].is_some() {
+                if role[j] != Role::Other {
                     return None;
                 }
                 if v == scale && input.is_none() {

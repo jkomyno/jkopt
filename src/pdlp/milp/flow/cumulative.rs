@@ -2,7 +2,7 @@
 //! Each prefix has one new production variable and one distinct inventory.
 //! Row order and the order of the columns within a prefix are immaterial.
 
-use super::{Flow, Gates, INF, Problem, Stage, gates, small};
+use super::{Flow, Gates, INF, Problem, Role, Stage, gates, small};
 
 pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) -> Option<Flow> {
     let n = integers.len();
@@ -22,9 +22,8 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         return None;
     }
     let Gates {
-        binary,
         used: mut known,
-        switches,
+        role,
     } = gates(p, integers, &expired)?;
 
     let mut prefixes = vec![None; n];
@@ -41,16 +40,17 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         // Every production column has a gate. The one other column in
         // a prefix is its inventory, even for zero demand in period one.
         let (col, val) = a.row(i);
-        let k = col.iter().position(|&j| switches[j as usize].is_none())?;
+        let k = col
+            .iter()
+            .position(|&j| !matches!(role[j as usize], Role::Product(..)))?;
         let s = col[k] as usize;
         let sign = -val[k];
         if col.len() >= 2
-            && !binary[s]
+            && role[s] == Role::Other
             && sign.abs() == 1.
-            && col
-                .iter()
-                .zip(val)
-                .all(|(&j, &v)| j as usize == s || (v == sign && switches[j as usize].is_some()))
+            && col.iter().zip(val).all(|(&j, &v)| {
+                j as usize == s || (v == sign && matches!(role[j as usize], Role::Product(..)))
+            })
         {
             let total = small(sign * rows.lower()[i])?;
             if prefixes
@@ -90,7 +90,9 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         }
         known[s] = true;
         known[x] = true;
-        let (y, cap) = switches[x]?;
+        let Role::Product(y, cap) = role[x] else {
+            return None;
+        };
         let demand = total.checked_sub(previous)?;
         previous = total;
 
