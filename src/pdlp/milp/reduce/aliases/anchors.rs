@@ -1,0 +1,247 @@
+//! Choose between redundant representations of the same column.
+//! A free coordinate can link two distinct bounded columns. Assigning
+//! its entries to either is exact, but one choice can merge prices in
+//! the same row or break a repeated pattern in the rest of the matrix.
+//! The scores here never drop a row or relax an equality.
+
+use super::{Link, Problem, identity, join};
+use std::cmp::Reverse;
+
+#[derive(Clone, Copy)]
+struct Edge {
+    copy: u32,
+    owner: u32,
+    negative: bool,
+}
+
+impl Edge {
+    fn apply(self, links: &mut [Link]) {
+        let link = &mut links[self.copy as usize];
+        link.source = self.owner;
+        link.negative = self.negative;
+    }
+}
+
+// Separate short links from larger sums. Keep equalities last, so
+// a pair of boundary periods can match despite a missing balance.
+type Profile = [u32; 3];
+
+struct Patterns {
+    entries: Vec<(u32, u32)>,
+    known: Vec<Profile>,
+}
+
+impl Patterns {
+    fn rows(&self, j: u32) -> &[(u32, u32)] {
+        let start = self.entries.partition_point(|&(k, _)| k < j);
+        let tail = &self.entries[start..];
+        &tail[..tail.partition_point(|&(k, _)| k == j)]
+    }
+
+    fn profile(&self, p: &Problem, j: u32) -> Profile {
+        let mut counts = [0; 3];
+        let bounds = p.row_bounds();
+        for &(_, i) in self.rows(j) {
+            let i = i as usize;
+            let k = if bounds.lower()[i] == bounds.upper()[i] {
+                2
+            } else {
+                usize::from(p.constraints().row(i).0.len() > 2)
+            };
+            counts[k] += 1;
+        }
+        counts
+    }
+
+    fn matches(&self, key: Profile) -> (i8, i8) {
+        let broad = self
+            .known
+            .binary_search_by(|v| v[..2].cmp(&key[..2]))
+            .is_ok();
+        (
+            i8::from(broad),
+            i8::from(self.known.binary_search(&key).is_ok()),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Anchor {
+    // Count surviving links, excluding edges to a single free copy.
+    neighbors: u32,
+    split: bool,
+}
+
+pub(super) fn resolve(p: &Problem, links: &mut [Link], stop: &impl Fn() -> bool) -> Option<()> {
+    for (j, t) in links.iter_mut().enumerate() {
+        t.source = j as u32;
+        t.negative = false;
+    }
+
+    let mut edges = Vec::new();
+    let mut anchors = vec![Anchor::default(); links.len()];
+    let mut internal = Vec::new();
+    for i in 0..p.num_rows() {
+        if i % 512 == 0 && stop() {
+            return None;
+        }
+        let Some((mut a, mut b, negative)) = identity(p, i) else {
+            continue;
+        };
+        if !links[a].free {
+            std::mem::swap(&mut a, &mut b);
+        }
+        if !links[a].free {
+            anchors[a].neighbors += 1;
+            anchors[b].neighbors += 1;
+        } else if links[b].free {
+            internal.push(i as u32);
+        } else {
+            edges.push(Edge {
+                copy: a as u32,
+                owner: b as u32,
+                negative,
+            });
+        }
+    }
+
+    edges.sort_unstable_by_key(|e| (e.copy, e.owner));
+    edges.dedup_by_key(|e| (e.copy, e.owner));
+
+    // Apply all unambiguous assignments first, independent of row
+    // order. Their entries are part of the evidence for other choices.
+    let mut choices = 0;
+    for range in edges.chunk_by(|a, b| a.copy == b.copy) {
+        if let [edge] = range {
+            edge.apply(links);
+        } else {
+            choices += 1;
+            for edge in range {
+                let owner = &mut anchors[edge.owner as usize];
+                owner.split = true;
+                owner.neighbors += 1;
+            }
+        }
+    }
+
+    if choices != 0 {
+        choose(p, links, &edges, &anchors, choices, stop)?;
+    }
+    for i in internal {
+        let (a, b, negative) = identity(p, i as usize)?;
+        join(links, a, b, negative);
+    }
+    Some(())
+}
+
+fn choose(
+    p: &Problem,
+    links: &mut [Link],
+    edges: &[Edge],
+    anchors: &[Anchor],
+    choices: usize,
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
+    let a = p.constraints();
+    let mut patterns = Patterns {
+        entries: Vec::with_capacity(a.nnz()),
+        known: Vec::new(),
+    };
+    for i in 0..p.num_rows() {
+        if i % 512 == 0 && stop() {
+            return None;
+        }
+        if identity(p, i).is_none() {
+            patterns.entries.extend(
+                a.row(i)
+                    .0
+                    .iter()
+                    .map(|&j| (links[j as usize].source, i as u32)),
+            );
+        }
+    }
+    patterns.entries.sort_unstable();
+    for (j, anchor) in anchors.iter().enumerate() {
+        if anchor.neighbors != 0 && !anchor.split {
+            patterns.known.push(patterns.profile(p, j as u32));
+        }
+    }
+    patterns.known.sort_unstable();
+    patterns.known.dedup();
+
+    // Count the other decisions shared by two sets of rows without
+    // comparing every pair. The copy index timestamps each counter.
+    let mut overlap = vec![(u32::MAX, 0u32); links.len()];
+    let mut selected = Vec::with_capacity(choices);
+    let mut budget = a.nnz().saturating_mul(8);
+    for range in edges.chunk_by(|a, b| a.copy == b.copy) {
+        if range.len() < 2 {
+            continue;
+        }
+        if stop() {
+            return None;
+        }
+        let copy = range[0].copy;
+        let extra = patterns.profile(p, copy);
+        for &(_, r) in patterns.rows(copy) {
+            let cols = a.row(r as usize).0;
+            budget = budget.checked_sub(cols.len())?;
+            for &j in cols {
+                let t = &mut overlap[links[j as usize].source as usize];
+                if t.0 != copy {
+                    *t = (copy, 0);
+                }
+                t.1 += 1;
+            }
+        }
+
+        let mut best = None;
+        for &edge in range {
+            let before = patterns.profile(p, edge.owner);
+            let after = std::array::from_fn(|i| before[i] + extra[i]);
+            let (wide, all) = patterns.matches(after);
+            let (old, prior) = patterns.matches(before);
+            let mut merges = 0;
+            let mut shared = 0u64;
+            for &(_, r) in patterns.rows(edge.owner) {
+                let cols = a.row(r as usize).0;
+                budget = budget.checked_sub(cols.len())?;
+                for &j in cols {
+                    let k = links[j as usize].source;
+                    let (stamp, n) = overlap[k as usize];
+                    if k == copy {
+                        merges += 1;
+                    } else if stamp == copy && k != edge.owner {
+                        shared += u64::from(n);
+                    }
+                }
+            }
+            // On a tie, attach a simple bound or two-term inequality
+            // to a leaf. Prefer a well-connected anchor for balances
+            // and larger sums. For a pure junction count all uses.
+            let size = patterns.rows(edge.owner).len();
+            let degree = anchors[edge.owner as usize].neighbors as i64;
+            let connectivity = match extra {
+                [0, 0, 0] => degree + size as i64,
+                [_, 0, 0] => -degree,
+                _ => degree,
+            };
+            let score = (
+                Reverse(merges),
+                wide - old,
+                all - prior,
+                shared,
+                connectivity,
+                Reverse(size),
+            );
+            if best.is_none_or(|(key, _)| score > key) {
+                best = Some((score, edge));
+            }
+        }
+        selected.push(best?.1);
+    }
+    for edge in selected {
+        edge.apply(links);
+    }
+    Some(())
+}

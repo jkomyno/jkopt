@@ -4,6 +4,8 @@
 
 use super::{Bounds, CopyColumn, Csr, Problem, Reduced, Sense, exact, sum};
 
+mod anchors;
+
 #[derive(Clone, Copy)]
 struct Link {
     source: u32,
@@ -29,6 +31,41 @@ fn root(links: &mut [Link], mut j: usize) -> (usize, bool) {
         j = parent.source as usize;
     }
     (j, negative)
+}
+
+// An identity x = ±y is invariant under any common nonzero scale.
+// Bounded and integer columns can be endpoints but never disappear.
+fn identity(p: &Problem, i: usize) -> Option<(usize, usize, bool)> {
+    let rows = p.row_bounds();
+    if rows.lower()[i] != 0. || rows.upper()[i] != 0. {
+        return None;
+    }
+    let (cols, coeff) = p.constraints().row(i);
+    let [a, b] = *cols else { return None };
+    (coeff[0] != 0. && coeff[0].abs() == coeff[1].abs()).then_some((
+        a as usize,
+        b as usize,
+        coeff[0] == coeff[1],
+    ))
+}
+
+// Return false when both components already have an anchor.
+// The remaining equality stays in the reduced matrix.
+fn join(links: &mut [Link], a: usize, b: usize, negative: bool) -> bool {
+    let (mut u, na) = root(links, a);
+    let (mut v, nb) = root(links, b);
+    if u == v {
+        return true;
+    }
+    if !links[u].free && !links[v].free {
+        return false;
+    }
+    if !links[v].free {
+        std::mem::swap(&mut u, &mut v);
+    }
+    links[v].source = u as u32;
+    links[v].negative = na ^ nb ^ negative;
+    true
 }
 
 fn matrix(
@@ -105,24 +142,16 @@ pub(in crate::pdlp::milp) fn aliases(
         return None;
     }
 
-    let rows = p.row_bounds();
     let mut links = Vec::new();
-    let mut removed = 0;
+    let mut ambiguous = false;
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
             return None;
         }
-        if rows.lower()[i] != 0. || rows.upper()[i] != 0. {
-            continue;
-        }
-        let (cols, coeff) = p.constraints().row(i);
-        let [a, b] = *cols else {
+        let Some((a, b, negative)) = identity(p, i) else {
             continue;
         };
-        if coeff[0] == 0.
-            || coeff[0].abs() != coeff[1].abs()
-            || !(free(a as usize) || free(b as usize))
-        {
+        if !free(a) && !free(b) {
             continue;
         }
 
@@ -139,19 +168,20 @@ pub(in crate::pdlp::milp) fn aliases(
             }
         }
 
-        let (mut u, na) = root(&mut links, a as usize);
-        let (mut v, nb) = root(&mut links, b as usize);
-        if u == v || (!links[u].free && !links[v].free) {
-            continue;
+        if (links[a].free || links[b].free) && !join(&mut links, a, b, negative) {
+            ambiguous = true;
         }
-        if !links[v].free {
-            std::mem::swap(&mut u, &mut v);
-        }
-        links[v].source = u as u32;
-        links[v].negative = na ^ nb ^ (coeff[0] == coeff[1]);
-        removed += 1;
     }
 
+    if ambiguous {
+        anchors::resolve(p, &mut links, &stop)?;
+    }
+
+    let removed = links
+        .iter()
+        .enumerate()
+        .filter(|(j, t)| *j != t.source as usize)
+        .count();
     if removed == 0 || stop() {
         return None;
     }
@@ -342,6 +372,110 @@ mod tests {
             )
             .unwrap();
             assert!(aliases(&p, &[0], || false).is_none());
+        }
+    }
+
+    #[test]
+    fn ambiguous_joins_keep_separate_prices_and_respect_signs() {
+        // Both x and y can represent z. Substituting x into the
+        // third row would round the coefficient 0.1 + 0.2.
+        for sign in [1., -1.] {
+            for i in [0, 1] {
+                let p = Problem::minimize(
+                    vec![0., 0., sign],
+                    Csr::from_triplets(
+                        3,
+                        3,
+                        [
+                            (i, 0, 1.),
+                            (i, 2, -sign),
+                            (1 - i, 1, -7.),
+                            (1 - i, 2, 7. * sign),
+                            (2, 0, 0.1),
+                            (2, 2, 0.2 * sign),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![0.; 3], vec![0., 0., 1.]).unwrap(),
+                    Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY])
+                        .unwrap(),
+                )
+                .unwrap();
+                let r = aliases(&p, &[0, 1], || false).unwrap();
+                assert_eq!(r.problem.constraints().row(1).1, [0.1, 0.2]);
+                assert_eq!(r.problem.objective(), [0., 1.]);
+                assert_eq!(r.expand(&p, vec![1., 1.]), [1., 1., sign]);
+            }
+        }
+    }
+
+    #[test]
+    fn pure_join_uses_the_most_connected_survivor_in_either_order() {
+        for center in 0..3 {
+            for reverse in [false, true] {
+                let mut entries = vec![(3, center, 1.)];
+                for j in 0..3 {
+                    let i = if reverse { 2 - j } else { j };
+                    entries.extend([(i, j, 1.), (i, 3, -1.)]);
+                }
+                let p = Problem::minimize(
+                    vec![0.; 4],
+                    Csr::from_triplets(4, 4, entries).unwrap(),
+                    Bounds::new(vec![0.; 4], vec![0., 0., 0., 1.]).unwrap(),
+                    Bounds::new(
+                        vec![0., 0., 0., f64::NEG_INFINITY],
+                        vec![1., 1., 1., f64::INFINITY],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                let r = aliases(&p, &[0, 1, 2], || false).unwrap();
+                assert_eq!(r.problem.num_rows(), 3);
+                for i in 0..2 {
+                    assert!(r.problem.constraints().row(i).0.contains(&(center as u32)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signed_chains_preserve_every_integer_slice() {
+        use crate::pdlp::milp::candidate;
+        // Two assignments meet at a free column, and a chain of
+        // free columns connects the second and third assignments.
+        let edges = [(0, 3), (1, 3), (1, 4), (4, 5), (5, 2)];
+        let ids = [0, 1, 2];
+        for mask in 0..64 {
+            let sign = |i: usize| if mask & (1 << i) == 0 { 1. } else { -1. };
+            let mut entries = Vec::new();
+            for (i, &(j, k)) in edges.iter().enumerate() {
+                let r = if mask < 32 { i } else { 4 - i };
+                let a = [0.25, 1., 2., -3., -7.][i];
+                entries.extend([(r, j, a), (r, k, -a * sign(i))]);
+            }
+            entries.extend([(5, 3, 1.), (5, 4, 2.), (5, 5, -1.), (5, 1, 3.)]);
+            let p = Problem::minimize(
+                vec![1., 2., 3., -1., -2., 1.],
+                Csr::from_triplets(6, 6, entries).unwrap(),
+                Bounds::new(vec![0., 0., 0., 0., 0., -3.], vec![0., 0., 0., 0., 0., 2.]).unwrap(),
+                Bounds::new(
+                    [[-1.; 3], [f64::NEG_INFINITY; 3]].concat(),
+                    [[1.; 3], [f64::INFINITY; 3]].concat(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let r = aliases(&p, &ids, || false).unwrap();
+            assert_eq!(r.columns, ids);
+            for code in 0..27 {
+                let x = f64::from(code % 3 - 1);
+                let y = f64::from(code / 3 % 3 - 1);
+                let z = f64::from(code / 9 - 1);
+                let original = vec![x, y, z, sign(0) * x, sign(2) * y, sign(4) * z];
+                let prior = candidate(&p, original, &ids, 0.);
+                let after = candidate(&r.problem, vec![x, y, z], &r.integers, 0.);
+                assert_eq!(prior.map(|p| p.objective), after.map(|p| p.objective));
+            }
         }
     }
 }
