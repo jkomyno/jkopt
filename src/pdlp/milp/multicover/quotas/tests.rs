@@ -266,3 +266,27 @@ fn overlapping_prices_match_four_resource_vertices() {
     }
     assert!(proved >= 128, "{proved}");
 }
+
+#[test]
+fn cardinality_iterator_matches_all_sparse_submasks_in_order() {
+    let columns = [0, 2, 11, 18, 24, 31, 37, 48, 63];
+    for packed in 0..1 << columns.len() {
+        let mask = bits(packed).fold(0u64, |m, b| m | (1 << columns[b.trailing_zeros() as usize]));
+        let mut expected = vec![vec![]; columns.len() + 1];
+        let mut subset = mask;
+        loop {
+            expected[subset.count_ones() as usize].push(subset);
+            if subset == 0 {
+                break;
+            }
+            subset = (subset - 1) & mask;
+        }
+        for count in 0..=mask.count_ones() {
+            assert!(choices(mask, count).eq(expected[count as usize].iter().copied()));
+        }
+    }
+    let mask = u64::MAX << (64 - GROUP_WIDTH);
+    for count in [1, GROUP_WIDTH as u32 - 1] {
+        assert_eq!(choices(mask, count).count(), GROUP_WIDTH);
+    }
+}

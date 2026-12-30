@@ -76,6 +76,7 @@ pub(in crate::pdlp::milp) fn solve(
 
 const BLOCKS: usize = 64;
 const GROUPS: usize = 16;
+const GROUP_WIDTH: usize = 20;
 
 #[derive(Clone, Copy, Debug)]
 struct Row {
@@ -228,7 +229,7 @@ impl Cover {
                     items |= column;
                 }
             }
-            if items.count_ones() > 20 {
+            if items.count_ones() as usize > GROUP_WIDTH {
                 return None;
             }
             groups.push(Group {
@@ -377,6 +378,28 @@ impl Cover {
     }
 }
 
+// Enumerate k-subsets of an arbitrary column mask from high to low.
+// Advance the omitted columns in ascending order. Move their lowest
+// movable bit up by one slot, packing any lower bits at the bottom.
+fn choices(items: u64, count: u32) -> impl Iterator<Item = u64> {
+    let mut low = [0u64; GROUP_WIDTH + 1];
+    for (i, b) in bits(items).enumerate() {
+        low[i + 1] = low[i] | b;
+    }
+    let mut skip = Some(low[(items.count_ones() - count) as usize]);
+    std::iter::from_fn(move || {
+        let omitted = skip?;
+        // The negation masks out positions below the lowest omitted bit.
+        let pivot = (items & !omitted & omitted.wrapping_neg()).isolate_lowest_one();
+        skip = (pivot != 0).then(|| {
+            let below = pivot - 1;
+            let left = (omitted & below).count_ones() - 1;
+            (omitted & !below) | pivot | low[left as usize]
+        });
+        Some(items ^ omitted)
+    })
+}
+
 impl Search<'_> {
     // The first k members of each group stand for all k-subsets.
     // Replace those representatives when testing individual rows.
@@ -419,23 +442,18 @@ impl Search<'_> {
             // Other groups are represented by arbitrary members of the
             // chosen cardinality. Each retained pair sees their exact sum.
             let fixed = base & !g.items;
-            let mut choice = g.items;
-            self.work.spend(1 << g.items.count_ones())?;
-            while choice != 0 {
-                if choice.count_ones() == count {
-                    self.work.spend(g.pairs.len() + 1)?;
-                    let mut required = need;
-                    let fits = g.pairs.iter().all(|p| {
-                        let d = p.minimum(fixed | choice, c.unit);
-                        let i = p.block;
-                        required[i] = required[i].max(d);
-                        d <= limit && d <= c.unit * c.blocks[i].resources.count_ones()
-                    });
-                    if fits && c.within(&required, limit) {
-                        list.push(choice);
-                    }
+            for choice in choices(g.items, count) {
+                self.work.spend(g.pairs.len() + 1)?;
+                let mut required = need;
+                let fits = g.pairs.iter().all(|p| {
+                    let d = p.minimum(fixed | choice, c.unit);
+                    let i = p.block;
+                    required[i] = required[i].max(d);
+                    d <= limit && d <= c.unit * c.blocks[i].resources.count_ones()
+                });
+                if fits && c.within(&required, limit) {
+                    list.push(choice);
                 }
-                choice = (choice - 1) & g.items;
             }
             if list.is_empty() {
                 return Some(());
