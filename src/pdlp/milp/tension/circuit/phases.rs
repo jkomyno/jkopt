@@ -192,6 +192,27 @@ fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
     c
 }
 
+// Pack four consecutive candidate shifts into a nibble. A line
+// has at most 64 choices. Exclude padding before sampling a rank.
+fn choices(score: &Phases, p: usize, limit: i32) -> u64 {
+    let mut mask = 0_u64;
+
+    for (i, &[a, b, c, d]) in score
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(p.div_ceil(4))
+        .enumerate()
+    {
+        let group = u8::from(a <= limit)
+            | (u8::from(b <= limit) << 1)
+            | (u8::from(c <= limit) << 2)
+            | (u8::from(d <= limit) << 3);
+        mask |= u64::from(group) << (i * 4);
+    }
+    mask & (u64::MAX >> (LIMIT - p))
+}
+
 struct Search {
     period: i32,
     reverse_end: [u8; LIMIT],
@@ -280,14 +301,13 @@ impl Search {
             best
         };
 
-        let mut options = [0; LIMIT];
-        let mut count = 0;
-
-        for (k, &v) in score[..p].iter().enumerate() {
-            options[count] = k as i32;
-            count += usize::from(v <= limit);
-        }
-        let dx = options[if temp == 0 { 0 } else { draw(count) }];
+        let options = choices(&score, p, limit);
+        let rank = if temp == 0 {
+            0
+        } else {
+            draw(options.count_ones() as usize)
+        };
+        let dx = bits(options).nth(rank).expect("minimum is eligible") as i32;
 
         if dx != 0 {
             for j in bits(cut.events) {
@@ -423,8 +443,8 @@ mod tests {
             }
 
             let engine = Search::new(p as i32, vec![link], vec![0]);
-            for d in 0..p {
-                let end = engine.reverse_end[d] as usize;
+            for (d, &end) in engine.reverse_end[..p].iter().enumerate() {
+                let end = end as usize;
                 assert_eq!((end - 1) % p, d);
                 assert!((LIMIT..2 * LIMIT).contains(&end));
             }
@@ -479,6 +499,19 @@ mod tests {
     }
 
     #[test]
+    fn shift_ranks_preserve_ties_and_exclude_padding() {
+        let mut draw = random_index(52179);
+
+        for p in 2..=LIMIT {
+            let score = std::array::from_fn(|i| if i < p { draw(7) as i32 } else { 0 });
+            for limit in -1..=7 {
+                let expected = (0..p).filter(|&j| score[j] <= limit);
+                assert!(bits(choices(&score, p, limit)).eq(expected));
+            }
+        }
+    }
+
+    #[test]
     fn skipping_unchanged_cuts_preserves_every_shuffled_sweep() {
         let mut draw = random_index(973453);
         for p in 2..=LIMIT {
@@ -494,12 +527,12 @@ mod tests {
             let (mut moves, terms) = shifts(&links, LIMIT);
             for cut in &moves {
                 let mut seen = 0_u64;
-                for k in cut.start..cut.end {
-                    let i = terms[k] as usize;
+                for (offset, &i) in terms[cut.start..cut.end].iter().enumerate() {
+                    let i = i as usize;
                     let edge = &links[i];
                     let left = (cut.events >> edge.a) & 1;
                     assert_ne!(left, (cut.events >> edge.b) & 1);
-                    assert_eq!(left != 0, k >= cut.reverse);
+                    assert_eq!(left != 0, cut.start + offset >= cut.reverse);
                     assert_eq!(seen >> i & 1, 0);
                     seen |= 1 << i;
                 }
