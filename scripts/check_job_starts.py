@@ -4,6 +4,7 @@
 # ///
 """Single-machine job schedules with one or two ordering bits per pair."""
 
+from functools import cache
 from random import Random
 from typing import NamedTuple
 
@@ -11,6 +12,7 @@ from check_schedule import minimum
 from mps_order import binary_mps
 
 SUITES = ("paired", "shared", "hybrid")
+WINDOWS = ("priority", "crowded", "separated")
 
 
 class Jobs(NamedTuple):
@@ -22,6 +24,26 @@ class Jobs(NamedTuple):
 
 
 def generate(seed, suite):
+    if suite in WINDOWS:
+        rng = Random(seed)
+        divided = suite == "separated"
+        n = 20 + seed % 5 if divided else 12 + seed % 4
+        jobs = []
+        for i in range(n):
+            length = rng.randint(1, rng.choice([5, 12, 25]))
+            release = rng.randint(0, 6 if suite == "crowded" else 4 * n)
+            due = rng.randint(-6, 6 * n)
+            if suite == "priority":
+                due = 6 * n + rng.randint(-8, 8) - 4 * length
+            jobs.append((release, due, length))
+        if divided:
+            # Release the second group beyond every first-group finish.
+            offset = max(r for r, _, _ in jobs) + sum(p for _, _, p in jobs)
+            jobs[n // 2 :] = [(r + offset, d + offset, p) for r, d, p in jobs[n // 2 :]]
+        rng.shuffle(jobs)
+        return Jobs(
+            *zip(*jobs, strict=True), SUITES[(seed // 4) % len(SUITES)], seed % 2 == 0
+        )
     if suite not in SUITES:
         raise ValueError(f"unknown schedule {suite}")
     rng = Random(seed)
@@ -32,8 +54,31 @@ def generate(seed, suite):
     return Jobs(release, due, length, suite, seed % 2 == 0)
 
 
+@cache
+def block_price(jobs):
+    return minimum(*zip(*jobs, strict=True))
+
+
 def optimum(case):
-    return minimum(case.release, case.due, case.length)
+    # At a gap, every job already released can finish before the
+    # next block starts. Move these jobs into the gap in their current
+    # order. Their starts can only advance, and later jobs can keep
+    # their times. This makes the exact subset programs independent.
+    jobs = sorted(zip(case.release, case.due, case.length, strict=True))
+    start = 0
+    finish = 0
+    span = 0
+    value = 0
+    for i, (release, _, duration) in enumerate(jobs):
+        if i and release >= finish:
+            value += block_price(tuple(jobs[start:i]))
+            start = i
+            span = 0
+        # The last release plus all lengths is an upper bound on
+        # the finish of any earliest permutation of this prefix.
+        span += duration
+        finish = release + span
+    return value + block_price(tuple(jobs[start:]))
 
 
 def mps(case, order=None):

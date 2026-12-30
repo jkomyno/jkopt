@@ -5,7 +5,7 @@
 import unittest
 from itertools import permutations
 
-from check_job_starts import SUITES, generate, mps, optimum
+from check_job_starts import SUITES, Jobs, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
 
 
@@ -19,6 +19,22 @@ def cost(case, sequence):
 
 
 class JobStarts(KnownOptimum):
+    def test_gap_can_split_unsorted_release_times(self):
+        for gap in (0, 1, 6, 9, 20):
+            case = Jobs(
+                (gap, 1, 2, gap + 1, gap, 1),
+                (4, 2, 0, 9, 5, 11),
+                (3, 3, 2, 1, 2, 2),
+                "hybrid",
+                True,
+            )
+            price = min(cost(case, p) for p in permutations(range(6)))
+            self.assertEqual(optimum(case), price)
+            self.assert_highs_optimum(mps(case), price)
+        largest = generate(93949, "separated")
+        self.assertEqual(len(largest.release), 24)
+        self.assertGreater(optimum(largest), 0)
+
     def test_explicit_permutations_and_two_cost_encodings(self):
         for seed in range(7035, 7039):
             case = generate(seed, "shared")

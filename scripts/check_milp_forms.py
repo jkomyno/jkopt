@@ -48,6 +48,7 @@ GENERATED = (
     "distribution",
     "sequences",
     "job-starts",
+    "start-windows",
     "selections",
     "group-costs",
     "partitions",
@@ -153,10 +154,15 @@ def generated(seed, count, panel="generated"):
         import check_selections
 
         families = [(check_selections, suite) for suite in check_selections.SUITES]
-    elif panel == "job-starts":
+    elif panel in ("job-starts", "start-windows"):
         import check_job_starts
 
-        families = [(check_job_starts, suite) for suite in check_job_starts.SUITES]
+        suites = (
+            check_job_starts.SUITES
+            if panel == "job-starts"
+            else check_job_starts.WINDOWS
+        )
+        families = [(check_job_starts, suite) for suite in suites]
     elif panel == "sequences":
         import check_merges
 
