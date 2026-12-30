@@ -83,6 +83,81 @@ impl Shortfall {
     }
 }
 
+// Keep the two largest previous shortfalls for cheap pair and
+// triple bounds on the next row. Amounts are in quarters.
+#[derive(Default)]
+struct Prices {
+    first: Shortfall,
+    second: Shortfall,
+    lower: u32,
+    free: u64,
+    required: u64,
+}
+
+impl Prices {
+    fn new(free: u64, spare: u32) -> Self {
+        Self {
+            free: if spare > 4 { free } else { 0 },
+            ..Self::default()
+        }
+    }
+
+    fn charge(&mut self, items: u64, short: u32, resources: u64, spare: u32) -> bool {
+        let first = self.first;
+        let second = self.second;
+        // Price a pair at one per row or a triple at one half.
+        // Only columns carrying more than one unit of price can
+        // reduce the bound, by the excess times their capacity.
+        let intersect = first.columns & items;
+        let share = second.columns & items;
+        let a = (first.amount + short).saturating_sub(4 * intersect.count_ones());
+        let b = (second.amount + short).saturating_sub(4 * share.count_ones());
+        let common = intersect & share;
+        let load =
+            (first.amount + second.amount + short).saturating_sub(4 * common.count_ones()) / 2;
+        let due = short.max(a).max(b).max(load);
+        if due >= spare {
+            return false;
+        }
+        self.lower = self.lower.max(due);
+        // Omitting an overpriced switch costs its excess. Adding an
+        // underpriced one costs its deficit. Force or discard the
+        // switch if this alone would use the entire margin.
+        // With at most four quarters to spare no switch can enter.
+        if spare > 4 && due + 4 >= spare {
+            if load + 2 >= spare {
+                self.required |= common;
+                self.free &= (first.columns & second.columns) | intersect | share;
+            } else if load + 4 >= spare {
+                self.free &= items | first.columns | second.columns;
+            }
+            if short + 4 >= spare {
+                self.free &= items;
+            }
+            if a + 4 >= spare {
+                self.free &= items | first.columns;
+                self.required |= intersect;
+            }
+            if b + 4 >= spare {
+                self.free &= items | second.columns;
+                self.required |= share;
+            }
+        }
+        let current = Shortfall {
+            amount: short,
+            columns: items & (resources | self.free),
+        };
+        if short > first.amount {
+            self.second = first;
+            self.first = current;
+        } else if short > second.amount {
+            self.second = current;
+        }
+
+        true
+    }
+}
+
 struct Search<'a> {
     resources: u64,
     rows: Vec<Row>,
@@ -165,70 +240,47 @@ impl Search<'_> {
         Some(())
     }
 
-    fn visit(&mut self, chosen: u64, mut free: u64) -> Option<()> {
+    fn visit(&mut self, chosen: u64, free: u64) -> Option<()> {
         self.work.spend(self.rows.len() + 1)?;
         let cost = 4 * chosen.count_ones();
         if cost >= self.best {
             return Some(());
         }
+        let spare = self.best - cost;
+        let mut prices = Prices::new(free, spare);
         for c in &mut self.components {
             c.need.fill(0);
         }
 
         self.active.clear();
-        let mut max_need = 0;
-        let mut first = Shortfall::default();
-        let mut second = Shortfall::default();
         let mut useful = 0;
         let mut forced = 0;
+
         let mut width = u32::MAX;
         for r in &self.rows {
             let fixed = (chosen & r.items).count_ones();
             let short = r.need.saturating_sub(4 * fixed);
-            // Charge a pair of rows for the sum of their shortfalls,
-            // less at most one unit for each remaining common column.
-            // Compare against the two largest earlier shortfalls.
-            let a = first.total(short, r.items);
-            let b = second.total(short, r.items);
-            let due = short.max(a).max(b);
-            if cost + due >= self.best {
+            if short == 0 {
+                continue;
+            }
+            if !prices.charge(r.items, short, self.resources, spare) {
                 return Some(());
-            }
-            max_need = max_need.max(due);
-
-            // A switch outside the priced rows costs a full extra unit.
-            if cost + due + 4 >= self.best {
-                free &= r.items
-                    | if due == short {
-                        0
-                    } else if due == a {
-                        first.columns
-                    } else {
-                        second.columns
-                    };
-            }
-            let current = Shortfall {
-                amount: short,
-                columns: r.items & (self.resources | free),
-            };
-            if short > first.amount {
-                second = first;
-                first = current;
-            } else if short > second.amount {
-                second = current;
             }
             if fixed < r.mandatory {
                 let add = r.mandatory - fixed;
-                let choices = r.items & free;
+                let choices = r.items & prices.free;
                 let n = choices.count_ones();
-                if n < add || cost + 4 * add >= self.best {
+                if n < add || 4 * add >= spare {
                     return Some(());
+                }
+                if n == add {
+                    prices.required |= choices;
                 }
                 if n - add + 1 < width {
                     forced = choices;
                     width = n - add + 1;
                 }
-            } else if forced == 0 && short > 0 {
+            } else if forced == 0 {
                 if self.components.is_empty() {
                     self.active.push(Shortfall {
                         amount: short,
@@ -242,6 +294,17 @@ impl Search<'_> {
             }
         }
 
+        let compelled = prices.required & !self.resources;
+        let mut free = prices.free;
+        let first = prices.first;
+        let second = prices.second;
+        let max_need = prices.lower;
+        if compelled != 0 {
+            if compelled & !free == 0 {
+                return self.visit(chosen | compelled, free & !compelled);
+            }
+            return Some(());
+        }
         if forced == 0 {
             if self.components.is_empty() {
                 self.overlapping(chosen, cost, max_need)?;
@@ -319,7 +382,7 @@ pub(super) fn solve(
         if s.count_ones() > 3 {
             // For a large connected cover, prefer the block counts to
             // branching on individual switches and repricing triples.
-            if binary.count_ones() > 32 {
+            if binary.count_ones() as usize * rows.len() > 2048 {
                 return None;
             }
             support.clear();
@@ -371,6 +434,33 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pair_and_triple_fixings_preserve_every_improving_assignment() {
+        // Three switches and one continuous column. For each point
+        // ask for the full contribution it makes in each of three rows.
+        // Set the cutoff only a quarter above the cost of the point.
+        for point in 0u64..8 {
+            for y in [0, 2, 4] {
+                let cost = 4 * point.count_ones() + y;
+                let spare = cost + 1;
+                for masks in 0u64..4096 {
+                    let mut prices = Prices::new(7, spare);
+                    for i in [0, 4, 8] {
+                        let items = (masks >> i) & 15;
+                        let need =
+                            4 * (point & items).count_ones() + if items & 8 != 0 { y } else { 0 };
+                        if need > 0 {
+                            assert!(prices.charge(items, need, 8, spare));
+                        }
+                    }
+                    assert!(prices.lower <= cost);
+                    assert_eq!(point & !prices.free, 0);
+                    assert_eq!(prices.required & 7 & !point, 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_three_resource_face_matches_exhaustive_quarter_allocations() {
         let mut c = Component::new(0b111);
