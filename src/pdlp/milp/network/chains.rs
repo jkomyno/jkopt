@@ -21,6 +21,7 @@ pub(super) struct Chains(Vec<Lane>);
 
 fn junction(p: &Problem, row: usize) -> Option<(u16, u16)> {
     let b = p.row_bounds();
+
     if b.lower()[row] != 0. || b.upper()[row] != 0. {
         return None;
     }
@@ -56,9 +57,11 @@ impl Chains {
                 })
                 .collect(),
         );
+
         for (a, b) in pairs {
             let u = chains.root(a);
             let v = chains.root(b);
+
             if u == v || columns[u].binary || columns[v].binary {
                 return None;
             }
@@ -76,6 +79,7 @@ impl Chains {
     // can keep the original column costs, limits and result indices.
     pub(super) fn balance(&mut self, p: &Problem, i: usize, j: usize) -> Option<usize> {
         let u = self.root(j as u16);
+
         if let Some((a, _)) = junction(p, i) {
             if j != a as usize {
                 let edge = self.0[u].edge as usize;
@@ -86,6 +90,7 @@ impl Chains {
         }
         let lane = &mut self.0[u];
         lane.ports += 1;
+
         match lane.ports {
             1 => Some(u),
             2 => Some(lane.tail as usize),

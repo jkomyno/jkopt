@@ -91,7 +91,9 @@ impl Network {
                 return None;
             }
         }
+
         let mut columns = vec![Column::default(); 2 * n];
+
         for &j in ids {
             if columns[j].binary {
                 return None;
@@ -101,6 +103,7 @@ impl Network {
 
         Self::lanes(p, &mut columns, None).or_else(|| {
             let chains = chains::Chains::new(p, &columns)?;
+
             for col in &mut columns {
                 *col = Column {
                     binary: col.binary,
@@ -157,9 +160,12 @@ impl Network {
                         Some(c) => c.balance(p, i, j)?,
                         None => j,
                     };
+
                     let entry = &mut columns[j];
+
                     if let Some((_, positive)) = entry.first {
                         let same = positive == (a > 0.);
+
                         if entry.second.replace((node as u16, same)).is_some() {
                             return None;
                         }
@@ -194,6 +200,7 @@ impl Network {
                     Some(c) => c.gate(j)?,
                     None => j,
                 };
+
                 if columns[j].binary || columns[j].partner != 0 || columns[z].partner != 0 {
                     return None;
                 }
@@ -207,9 +214,11 @@ impl Network {
         // Only a mixture of row directions needs a parity forest.
         let mut signs = if mixed {
             let mut forest = Signs::new(balance.len());
+
             for col in columns.iter().filter(|col| !col.binary) {
                 let (u, _) = col.first?;
                 let (v, same) = col.second?;
+
                 if !forest.join(u as usize, v as usize, same) {
                     return None;
                 }
@@ -220,6 +229,7 @@ impl Network {
                     *b = -*b;
                 }
             }
+
             Some(forest)
         } else {
             None
@@ -587,18 +597,22 @@ mod tests {
     #[test]
     fn equal_flows_can_share_one_column_for_all_gates_and_balances() {
         let (p, ids) = instance(&[(0, 1, 7), (1, 2, 2), (2, 3, 6)], &[-3, 0, 0, 3], 4.);
+
         // All three gates and both end balances were placed on x0.
         // Either equality may be oriented in either direction.
         for hub in 0..3 {
             for signs in 0..4 {
                 let mut entries = vec![(0, hub, -1.), (3, hub, 1.)];
+
                 for (r, member) in (0..3).filter(|&j| j != hub).enumerate() {
                     let a = if signs & (1 << r) == 0 { 1. } else { -1. };
                     entries.extend([(r + 1, hub, a), (r + 1, member, -a)]);
                 }
+
                 for k in 0..3 {
                     entries.extend([(4 + k, hub, 1.), (4 + k, 3 + k, -4.)]);
                 }
+
                 let make = |e| {
                     p.with_linear_rows(Csr::from_triplets(7, 6, e).unwrap(), p.row_bounds().clone())
                         .unwrap()
@@ -745,6 +759,7 @@ mod tests {
         // Crossing lanes prevent two-terminal contraction. The optimal
         // routes visit both customers and pay the shared stem once.
         let edges = [(0, 1, 1), (0, 2, 5), (1, 2, 1), (1, 3, 7), (2, 3, 2)];
+
         for reverse in [false, true] {
             let arcs = edges.map(|(u, v, c)| if reverse { (v, u, c) } else { (u, v, c) });
             let b = [-2, 0, 1, 1].map(|x| if reverse { -x } else { x });
@@ -765,11 +780,14 @@ mod tests {
             let cross = if seed % 2 == 0 { (1, 3) } else { (3, 1) };
             let edges = [(0, 1), (0, 2), (1, 2), (1, 4), (2, 3), (3, 4), cross]
                 .map(|(i, j)| (i, j, ((i * 7 + j * 3 + seed * 3) * (seed + 1) % 17) as u64));
+
             let demand = [-3, 1, 0, 1, 1];
             let mut best = u64::MAX;
+
             for set in 1..1usize << edges.len() {
                 let mut seen = 1_u32;
                 let mut fee = 0;
+
                 for (j, &(_, _, cost)) in edges.iter().enumerate() {
                     if set & (1 << j) != 0 {
                         fee += cost;
@@ -786,6 +804,7 @@ mod tests {
                     best = best.min(fee);
                 }
             }
+
             for reverse in [false, true] {
                 let b = demand.map(|v| if reverse { -v } else { v });
                 let arcs = edges.map(|(i, j, c)| if reverse { (j, i, c) } else { (i, j, c) });
@@ -816,11 +835,13 @@ mod tests {
         let edges: Vec<_> = (1..=24).map(|v| (0, v, v as u64)).collect();
         let mut b = [1; 25];
         b[0] = -24;
+
         for reverse in [false, true] {
             let arcs: Vec<_> = edges
                 .iter()
                 .map(|&(i, j, c)| if reverse { (j, i, c) } else { (i, j, c) })
                 .collect();
+
             let demand = b.map(|v| if reverse { -v } else { v });
             let (p, ids) = instance(&arcs, &demand, 24.);
             let g = Network::read(&p, &ids).unwrap();
@@ -843,6 +864,7 @@ mod tests {
         let edges: Vec<_> = (1..=12)
             .flat_map(|i| [(0, i, 1), (i, 13, i as u64)])
             .collect();
+
         let mut b = [0; 14];
         b[0] = -1;
         b[13] = 1;
@@ -885,6 +907,7 @@ mod tests {
             let checked = candidate(&p, plan.unwrap(), &ids, 0.).unwrap();
             assert_eq!(checked.objective, price as f64 - 7.);
         }
+
         let edges = vec![(0, 1, 0); 2048];
         let (p, ids) = instance(&edges, &[-1_000_000, 1_000_000], 1_000_000.);
         let graph = Network::read(&p, &ids).unwrap();
@@ -904,9 +927,11 @@ mod tests {
             let give = seed / 3 % 3;
             let input = take + seed / 9 % 6;
             let mut expected = u64::MAX;
+
             for left in take..=input {
                 for right in 0..=input - left {
                     let flow = [left, left - take, right, right + give, input - left - right];
+
                     if flow.iter().zip(limits).all(|(&x, c)| x <= c) {
                         let value = flow
                             .iter()
@@ -927,7 +952,9 @@ mod tests {
                     (2, 3, fees[3]),
                     (0, 3, fees[4]),
                 ];
+
                 let mut upper = limits.map(|u| u as f64);
+
                 if reverse {
                     edges.reverse();
                     upper.reverse();
@@ -942,6 +969,7 @@ mod tests {
                 let g = Network::read(&p, &ids).unwrap();
                 let (lower, plan) = g.series(&|| false).unwrap();
                 assert!(lower <= expected);
+
                 if expected == u64::MAX {
                     assert!(plan.is_none());
                 } else {
@@ -1032,6 +1060,7 @@ mod tests {
         };
         let g = Network::read(&make(2., -7., 2), &ids).unwrap();
         assert_eq!(g.arcs[0].capacity, 4);
+
         for (flow, gate, z) in [
             (2., 7., 2),
             (-2., 7., 2),
@@ -1041,6 +1070,7 @@ mod tests {
         ] {
             assert!(Network::read(&make(flow, gate, z), &ids).is_none());
         }
+
         assert!(Network::read(&p, &[2, 2]).is_none());
     }
 

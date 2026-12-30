@@ -98,6 +98,7 @@ impl Edge {
             right: b.column,
             split: Split::Series { net },
         });
+
         Self {
             column: self.column,
             minimum,
@@ -144,6 +145,7 @@ impl Junction {
 impl Network {
     pub(super) fn series(&self, stop: &impl Fn() -> bool) -> Option<(u64, Option<Vec<f64>>)> {
         let n = self.balance.len();
+
         if self.arcs.len() > 2048 || n > 512 {
             return None;
         }
@@ -166,19 +168,24 @@ impl Network {
             .collect();
 
         let mut history = Vec::with_capacity(self.arcs.len());
+
         let mut nodes = vec![Junction::default(); n];
+
         let mut dest = vec![n; self.arcs.len()];
         // Each live path keeps an original outgoing edge at its
         // source. Only its destination changes under contraction.
         let direct = |u: usize, v: usize, dest: &[usize]| {
             self.outgoing(u).iter().copied().find(|&k| dest[k] == v)
         };
+
         for u in 0..n {
             if stop() {
                 return None;
             }
+
             for &i in self.outgoing(u) {
                 let v = self.arcs[i].to;
+
                 if let Some(k) = direct(u, v, &dest) {
                     let edge = cost[i];
                     cost[k].parallel(edge, &mut history);
@@ -197,10 +204,12 @@ impl Network {
             if stop() {
                 return None;
             }
+
             let i = nodes[mid].input.index as usize;
             let j = nodes[mid].output.index as usize;
             let u = self.arcs[i].from;
             let v = dest[j];
+
             if u == v {
                 return None;
             }
@@ -208,10 +217,12 @@ impl Network {
             let edge = cost[i].series(self.balance[mid] as i32, cost[j], &mut history);
             dest[j] = n;
             nodes[v].input.remove(j);
+
             if let Some(k) = direct(u, v, &dest) {
                 cost[k].parallel(edge, &mut history);
                 dest[i] = n;
                 nodes[u].output.remove(i);
+
                 // Only a parallel merge reduces a surviving degree.
                 // Neither endpoint could be queued before this merge.
                 for vertex in [u, v] {
@@ -228,9 +239,11 @@ impl Network {
 
         let mut remaining = dest.iter().enumerate().filter(|&(_, &v)| v < n);
         let (i, &v) = remaining.next()?;
+
         if remaining.next().is_some() {
             return None;
         }
+
         let u = self.arcs[i].from;
         let edge = cost[i];
         let input = -self.balance[u] as i32;
@@ -247,11 +260,13 @@ impl Network {
         } else {
             let mut x = vec![0.; 2 * self.arcs.len()];
             x[edge.column] = input as f64;
+
             for step in history.iter().rev() {
                 step.restore(&mut x);
             }
             (price, x)
         };
+
         for arc in &self.arcs {
             if x[arc.flow] > 0. {
                 x[arc.switch] = 1.;

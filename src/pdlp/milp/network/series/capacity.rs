@@ -52,9 +52,11 @@ impl Table {
         let minimum = a.minimum.max(net + b.minimum);
         let begin = self.offers.len();
         let (mut i, mut j) = (a.begin, b.begin);
+
         while i < a.end && j < b.end {
             let (x, y) = (self.offers[i], self.offers[j]);
             let limit = x.limit.min(y.limit + net);
+
             if limit >= minimum {
                 self.offers.push(Offer {
                     limit,
@@ -75,15 +77,19 @@ impl Table {
 
     fn parallel(&mut self, a: Profile, b: Profile) -> Option<Profile> {
         let minimum = a.minimum + b.minimum;
+
         if minimum > self.total {
             return None;
         }
+
         let pairs = (a.end - a.begin).checked_mul(b.end - b.begin)?;
         self.work = self.work.checked_sub(pairs)?;
         let begin = self.offers.len();
         self.offers.reserve(pairs);
+
         for i in a.begin..a.end {
             let x = self.offers[i];
+
             for j in b.begin..b.end {
                 let y = self.offers[j];
                 self.offers.push(Offer {
@@ -98,8 +104,10 @@ impl Table {
         // an offer for every admissible inflow.
         self.offers[begin..].sort_unstable_by_key(|o| (Reverse(o.limit), o.price));
         let mut end = begin;
+
         for i in begin..self.offers.len() {
             let quote = self.offers[i];
+
             if end == begin || quote.price < self.offers[end - 1].price {
                 self.offers[end] = quote;
                 end += 1;
@@ -107,6 +115,7 @@ impl Table {
         }
         self.offers.truncate(end);
         self.offers[begin..].reverse();
+
         Some(Profile {
             minimum,
             begin,
@@ -133,10 +142,13 @@ pub(super) fn expand(
         offers: Vec::with_capacity(n * 4),
         work: 1 << 18,
     };
+
     let mut slots = vec![Profile::default(); 2 * n];
+
     for a in &graph.arcs {
         let begin = table.offers.len();
         let limit = (a.capacity as i32).min(table.total);
+
         if a.cost != 0 && limit > 0 {
             table.offers.push(Offer {
                 limit: 0,
@@ -160,6 +172,7 @@ pub(super) fn expand(
         if stop() {
             return None;
         }
+
         let (a, b) = (slots[step.left], slots[step.right]);
         let result = match step.split {
             Split::Series { net } => table.series(a, b, net)?,
@@ -173,8 +186,10 @@ pub(super) fn expand(
     }
 
     let best = slots[root].at(&table.offers, input)?.price;
+
     let mut x = vec![0.; 2 * n];
     x[root] = input as f64;
+
     for step in history.iter().rev() {
         let amount = x[step.left] as i32;
         let offer = slots[step.right].at(&table.offers, amount)?;

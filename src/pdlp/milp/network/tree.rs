@@ -20,6 +20,7 @@ impl Network {
         let n = self.balance.len();
         let mut order = vec![Position::default(); n];
         let mut len = 0;
+
         for v in 0..n {
             let count = if reverse {
                 self.outgoing(v)
@@ -28,6 +29,7 @@ impl Network {
             }
             .len();
             order[v].rank = count as u16;
+
             if count == 0 {
                 order[len].vertex = v as u16;
                 len += 1;
@@ -46,10 +48,12 @@ impl Network {
                 self.outgoing(v)
             };
             order[v].slot.pending = next.len() as u16;
+
             for &k in next {
                 let arc = &self.arcs[k];
                 let neighbor = if reverse { arc.from } else { arc.to };
                 order[neighbor].rank -= 1;
+
                 if order[neighbor].rank == 0 {
                     order[len].vertex = neighbor as u16;
                     len += 1;
@@ -70,11 +74,13 @@ impl Network {
         let from = negative.next()?.0;
         let to = positive.next()?.0;
         let reverse = negative.next().is_some();
+
         if (reverse && positive.next().is_some()) || stop() {
             return None;
         }
         let root = if reverse { to } else { from };
         let mut dag = self.order(reverse);
+
         if let Some(order) = &mut dag
             && let Some(answer) = self.frontier(order, root, reverse, stop)
         {
@@ -93,6 +99,7 @@ impl Network {
         // At most eight terminals and 10,000 arcs. The choices
         // fit in four bytes even on a 64-bit target.
         const LIMIT: usize = 8;
+
         #[derive(Clone, Copy)]
         enum Step {
             Terminal,
@@ -102,6 +109,7 @@ impl Network {
 
         let mut sinks = [0; LIMIT];
         let mut count = 0;
+
         for (i, &value) in self.balance.iter().enumerate() {
             if value != 0 && (value < 0) == reverse {
                 *sinks.get_mut(count)? = i;
@@ -117,6 +125,7 @@ impl Network {
         // order. Removing a terminal can only extend this prefix, so
         // both sides of a split include every index we need.
         let mut offset = [0usize; (1 << LIMIT) + 1];
+
         for mask in 1..subsets {
             let rest = mask & (mask - 1);
             let width = if rest == 0 {
@@ -124,6 +133,7 @@ impl Network {
             } else {
                 offset[rest + 1] - offset[rest]
             };
+
             let t = sinks[mask.trailing_zeros() as usize];
             let end = if dag.is_some() {
                 width.min(rank(t) + 1)
@@ -133,6 +143,7 @@ impl Network {
             offset[mask + 1] = offset[mask] + end;
         }
         let size = offset[subsets];
+
         if size > 131_072 || rank(root) >= size - offset[subsets - 1] || stop() {
             return None;
         }
@@ -140,6 +151,7 @@ impl Network {
         // arcs, each priced at most 1,000,000. Only nonminimal
         // combinations or unreachable subsets can saturate.
         let mut cost = vec![u32::MAX; size];
+
         let mut step = vec![Step::Terminal; size];
         let mut demand = [0; 1 << LIMIT];
         let mut heap = BinaryHeap::with_capacity(if dag.is_some() { 0 } else { n });
@@ -189,6 +201,7 @@ impl Network {
             }
 
             let mut cursor = width;
+
             loop {
                 let (d, v) = if let Some(order) = dag {
                     if cursor == 0 {
@@ -196,9 +209,11 @@ impl Network {
                     }
                     cursor -= 1;
                     let price = current[cursor];
+
                     if price == u32::MAX {
                         continue;
                     }
+
                     (price, usize::from(order[cursor].vertex))
                 } else if let Some(Reverse((d, v))) = heap.pop() {
                     if d != current[v] {
@@ -213,15 +228,18 @@ impl Network {
                 } else {
                     self.incoming(v)
                 };
+
                 for &k in lanes {
                     let a = &self.arcs[k];
                     let prev = if reverse { a.to } else { a.from };
                     let u = rank(prev);
 
                     let via = d.saturating_add(a.cost as u32);
+
                     if via < current[u] {
                         current[u] = via;
                         choice[u] = Step::Arc(k as u16);
+
                         if dag.is_none() {
                             heap.push(Reverse((current[u], prev)));
                         }
@@ -242,9 +260,11 @@ impl Network {
         let mut pending = [(0, 0); LIMIT];
         pending[0] = (subsets - 1, root);
         let mut len = 1;
+
         while len != 0 {
             len -= 1;
             let (mut mask, mut v) = pending[len];
+
             loop {
                 match step[offset[mask] + rank(v)] {
                     Step::Terminal => break,
