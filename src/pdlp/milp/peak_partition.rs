@@ -205,6 +205,7 @@ impl Model {
             for (v, w) in values.iter_mut().zip(&weights) {
                 *v = w[r];
             }
+
             values.sort_unstable_by(|a, b| b.cmp(a));
             let sum = |v: &[u8]| v.iter().map(|&x| u16::from(x)).sum::<u16>();
 
@@ -261,6 +262,7 @@ impl Model {
             }
         }
         rows.sort_unstable();
+
         let mut twins = [0; WIDTH];
 
         for i in 0..n {
@@ -963,6 +965,7 @@ mod tests {
 
             assert_eq!(point.objective, 8.);
             assert_eq!(lower, Some(8.));
+
             if n == 7 {
                 let exceptional = sizes.iter().position(|&s| s == 3).unwrap();
                 assert_eq!(point.x[exceptional * n], 0.);

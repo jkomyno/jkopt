@@ -11,11 +11,13 @@ impl Plan {
         let n = model.capacity.len();
         let mut start = 0;
         let mut value = 0;
+
         for i in j * n..j * n + n {
             let [d, _, setup, unit, hold, _] = model.lots[i].stage.data;
             let made = u32::from(self.amounts[i]);
             start = start + made - d;
             value += i64::from(unit) * i64::from(made) + i64::from(hold) * i64::from(start);
+
             if made != 0 {
                 value += i64::from(setup);
             }
@@ -35,11 +37,13 @@ impl Plan {
         let mut violation = difference;
         let mut norm = 0i64;
         let mut delta = [0i64; PERIODS];
+
         for (t, &price) in tolls.iter().enumerate() {
             let i = j * tolls.len() + t;
             let load = i64::from(usage(&model.lots[i], other[t]));
             let change = load - i64::from(usage(&model.lots[i], self.amounts[i]));
             violation += load * old[t] - change * price;
+
             if self.load[t] == model.capacity[t] && (change > 0 || price > 0) {
                 delta[t] = change;
                 norm += change * change;
@@ -51,6 +55,7 @@ impl Plan {
         // Floating point proposes tolls only. The dynamic programs
         // below verify their value with integral arithmetic.
         let step = violation as f64 / norm as f64;
+
         for (price, change) in tolls.iter_mut().zip(delta) {
             *price = (*price + (step * change as f64).round() as i64).clamp(0, 65535 * SCALE);
         }
@@ -68,16 +73,20 @@ pub(super) fn lower(
     let n = model.capacity.len();
     let m = model.lots.len() / n;
     let mut charges = [0; PRODUCTS];
+
     for (j, charge) in charges[..m].iter_mut().enumerate() {
         *charge = plan.cost(model, j);
     }
+
     let feasible = plan.feasible(model);
     let cost = if feasible {
         charges.iter().sum::<i64>() / SCALE
     } else {
         i64::MAX
     };
+
     let cells = model.lots.iter().map(|lot| lot.stage.data[5] as usize + 1);
+
     // A clipped row is fine for a proposal, never for a proof.
     if best >= cost || cells.clone().any(|width| width > work.before.len()) || stop() {
         return best;
@@ -88,15 +97,18 @@ pub(super) fn lower(
     let mut balancing = !feasible;
     let mut norms = [0.; PERIODS];
     let mut step = super::rate(model) as f64 / 2.;
+
     for k in 0..rounds {
         if stop() {
             break;
         }
+
         // Evaluate this pass at common fixed prices. Updates only
         // affect the next pass, so a single product buffer suffices.
         let mut proposal = [0; PERIODS];
         let next = &mut proposal[..n];
         next.copy_from_slice(tolls);
+
         if k == 0 && !balancing {
             for (t, price) in next.iter_mut().enumerate() {
                 if plan.load[t] < model.capacity[t] {
@@ -104,13 +116,16 @@ pub(super) fn lower(
                 }
             }
         }
+
         let mut load = [0u32; PERIODS];
         let mut value = 0;
+
         for (j, &charge) in charges[..m].iter().enumerate() {
             let Some(price) = work.price(model, j, plan, tolls, Some(0), None) else {
                 return best;
             };
             value += price;
+
             if balancing {
                 for (t, used) in load[..n].iter_mut().enumerate() {
                     *used += usage(&model.lots[j * n + t], work.orders[t]);
@@ -119,6 +134,7 @@ pub(super) fn lower(
                 plan.adjust(model, j, &work.orders, charge - price, tolls, next);
             }
         }
+
         for (&price, &cap) in tolls.iter().zip(&model.capacity) {
             value -= price * i64::from(cap);
         }
@@ -127,16 +143,20 @@ pub(super) fn lower(
             peak = value;
         }
         best = best.max((value + SCALE - 1) / SCALE);
+
         if best >= cost {
             break;
         }
+
         // When the schedule is missing or cannot be supported, the
         // alternative products still give the slope for every toll.
         // Normalize each period by the load fluctuations seen there.
         if balancing {
             let mut changed = false;
+
             for (t, v) in tolls.iter_mut().enumerate() {
                 let slope = f64::from(load[t]) - f64::from(model.capacity[t]);
+
                 if slope == 0. || (*v == 0 && slope < 0.) {
                     continue;
                 }
@@ -146,12 +166,15 @@ pub(super) fn lower(
                 changed |= *v != new;
                 *v = new;
             }
+
             if !changed {
                 break;
             }
+
             step *= 0.93;
             continue;
         }
+
         if k >= 11 || (k > 0 && next == tolls) {
             balancing = true;
             tolls.copy_from_slice(&strongest[..n]);
@@ -159,8 +182,10 @@ pub(super) fn lower(
             tolls.copy_from_slice(next);
         }
     }
+
     if peak != i64::MIN {
         tolls.copy_from_slice(&strongest[..n]);
     }
+
     best
 }

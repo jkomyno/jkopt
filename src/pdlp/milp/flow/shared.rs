@@ -49,6 +49,7 @@ impl Model {
     fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
         let n = ids.len();
         let periods = p.num_rows().checked_sub(2 * n)?;
+
         if !(2..=PERIODS).contains(&periods) || !n.is_multiple_of(periods) {
             return None;
         }
@@ -70,6 +71,7 @@ impl Model {
         }
 
         let binary = binary_mask(vars, ids)?;
+
         let mut cols = vec![Column::default(); p.num_vars()];
         let mut supplies = Vec::with_capacity(n);
         let mut lines = Vec::with_capacity(periods);
@@ -86,7 +88,9 @@ impl Model {
                 lines.push(i);
                 continue;
             };
+
             let index = supplies.len() as u16;
+
             if supplies.len() == n
                 || cols[x].lot.replace(index).is_some()
                 || cols[y].lot.replace(index).is_some()
@@ -112,6 +116,7 @@ impl Model {
         }
 
         let mut roots = Vec::with_capacity(products);
+
         for i in 0..p.num_rows() {
             let rhs = rows.lower()[i];
 
@@ -125,6 +130,7 @@ impl Model {
             let x = js[k] as usize;
             let index = cols[x].lot?;
             let stage = &mut supplies[usize::from(index)].lot.stage;
+
             if x != usize::from(stage.produce) || std::mem::replace(&mut cols[x].defined, true) {
                 return None;
             }
@@ -132,15 +138,19 @@ impl Model {
             let unit = values[k];
             stage.data[0] = small(quotient(rhs, unit)?)?;
             let mut start = true;
+
             for (&j, &v) in js.iter().zip(values) {
                 let j = j as usize;
+
                 if j == x {
                     continue;
                 }
                 let col = &mut cols[j];
+
                 if col.lot.is_some() {
                     return None;
                 }
+
                 if v == unit && start && col.next.is_none() {
                     start = false;
                     col.next = Some(index);
@@ -175,6 +185,7 @@ impl Model {
         }
 
         let mut limits = [0; PERIODS];
+
         for (t, &i) in lines.iter().enumerate() {
             let (js, values) = a.row(i);
             let k = js.iter().position(|&j| !binary[j as usize])?;
@@ -200,9 +211,11 @@ impl Model {
                     if v != scale || supply.line.replace(t).is_some() {
                         return None;
                     }
+
                     count += 1;
                 }
             }
+
             if count != products
                 || js.iter().any(|&j| {
                     let index = cols[j as usize].lot.unwrap();
@@ -217,12 +230,15 @@ impl Model {
         // chronological order of line capacities. Consume each lot once.
         let mut slots = [0; PERIODS];
         let mut lots = Vec::with_capacity(n);
+
         for (j, root) in roots.into_iter().enumerate() {
             let mut next = Some(root);
             let mut demand = 0;
+
             for slot in &mut slots[..periods] {
                 let entry = &mut supplies[usize::from(next?)];
                 let t = entry.line.take()?;
+
                 if j == 0 {
                     *slot = t;
                 } else if *slot != t {
@@ -239,6 +255,7 @@ impl Model {
                 return None;
             }
         }
+
         let capacity = slots[..periods].iter().map(|&t| limits[t]).collect();
         let mut model = Self { lots, capacity };
         model.tighten()?;
@@ -251,8 +268,10 @@ impl Model {
     fn tighten(&mut self) -> Option<()> {
         let n = self.capacity.len();
         let m = self.lots.len() / n;
+
         for path in self.lots.chunks_exact_mut(n) {
             let mut left = 0;
+
             for step in path.iter_mut().rev() {
                 let data = &mut step.stage.data;
                 data[5] = data[5].min(left);
@@ -262,8 +281,10 @@ impl Model {
 
         let mut stock = [0; PRODUCTS];
         let mut reserved = [0; PRODUCTS];
+
         for (t, &capacity) in self.capacity.iter().enumerate() {
             let mut room = capacity;
+
             for j in 0..m {
                 let lot = self.at(j, t);
                 let need = lot.stage.data[0].saturating_sub(stock[j]);
@@ -293,7 +314,9 @@ pub(in crate::pdlp::milp) fn solve(
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
     let model = Model::read(p, ids, &stop)?;
+
     let mut x = vec![0.; p.num_vars()];
+
     if let Some(value) = stock::solve(&model, &mut x, &stop) {
         let point = candidate(p, x, ids, 0.)?;
         return (point.objective == p.offset() + value as f64)
@@ -307,6 +330,7 @@ pub(in crate::pdlp::milp) fn solve(
     let lower = p.offset() + bound as f64;
     let point = if found {
         let point = candidate(p, x, ids, 0.)?;
+
         if lower > point.objective {
             return None;
         }

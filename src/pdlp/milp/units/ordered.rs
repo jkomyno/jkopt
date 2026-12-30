@@ -27,6 +27,7 @@ struct Row {
 impl Ordered {
     pub fn expand(self, point: Vec<f64>, cost: &mut f64) -> Vec<f64> {
         let mut x = vec![0.; point.len()];
+
         for (j, v) in self.columns.into_iter().zip(point) {
             x[j] = if self.reverse[j] { 1. - v } else { v };
         }
@@ -39,6 +40,7 @@ impl Ordered {
 
     pub fn build(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Self> {
         let n = ids.len();
+
         if !(8..=20000).contains(&n)
             || p.num_rows() > 4096
             || !(2 * n..=500_000).contains(&p.constraints().nnz())
@@ -58,6 +60,7 @@ impl Ordered {
             return None;
         }
         let normal = super::restore(p, &stop);
+
         // Joining the two sides of an equation can reveal a private
         // total or other removable continuous columns.
         if let Some(source) = normal.as_ref()
@@ -76,9 +79,11 @@ impl Ordered {
         let prices = Prices::read(p, ids, stop)?;
         let mut rows = prices.rows(p, ids.len(), stop)?;
         let columns = rows.order(p, ids, &prices);
+
         if stop() {
             return None;
         }
+
         let (matrix, sides) = rows.matrix(p, &columns, &prices)?;
         let reverse = prices.reverse;
         let c = p.objective();
@@ -86,15 +91,18 @@ impl Ordered {
             p.offset(),
             ids.iter().filter(|&&j| reverse[j]).map(|&j| [1., -c[j]]),
         )?;
+
         let cost = columns
             .iter()
             .map(|&j| if reverse[j] { -c[j] } else { c[j] })
             .collect();
+
         let reorder = |v: &[f64]| columns.iter().map(|&j| v[j]).collect();
         let build = match p.sense() {
             Sense::Minimize => Problem::minimize,
             Sense::Maximize => Problem::maximize,
         };
+
         let problem = build(
             cost,
             matrix,
@@ -137,10 +145,12 @@ impl Prices {
         if size > n + 1 || stop() {
             return None;
         }
+
         let account = if size == n {
             None
         } else {
             let j = c.iter().position(|&v| v != 0.)?;
+
             if c[j] * sign != 1.
                 || ids.iter().any(|&k| c[k] != 0.)
                 || !p.var_bounds().upper()[j].is_finite()
@@ -163,14 +173,17 @@ impl Prices {
                         .all(|(&v, &price)| v == price || v == -price)
                 }
         })?;
+
         let mut prices = vec![0i32; size];
         let source = a.row(price_row).1;
+
         for &j in ids {
             let price = if let Some(k) = account {
                 -source[j] * source[k]
             } else {
                 sign * c[j]
             };
+
             if price.fract() != 0. || !(1. ..=65535.).contains(&price.abs()) {
                 return None;
             }
@@ -178,6 +191,7 @@ impl Prices {
         }
 
         let reverse: Vec<_> = prices.iter().map(|&v| v < 0).collect();
+
         Some(Self {
             account,
             price_row,
@@ -198,6 +212,7 @@ impl Prices {
         let mut target = None;
         let mut quota = false;
         let mut mixed = false;
+
         for i in 0..p.num_rows() {
             if i.is_multiple_of(128) && stop() {
                 return None;
@@ -207,8 +222,10 @@ impl Prices {
             let mut min = 0.;
             let mut max = 0.;
             let mut unit = true;
+
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
+
                 if v.fract() != 0. || v.abs() > 65535. || (Some(j) == account && i != price_row) {
                     return None;
                 }
@@ -222,10 +239,12 @@ impl Prices {
             }
             let lo = reduce::shift(sides.lower()[i], shift)?;
             let hi = reduce::shift(sides.upper()[i], shift)?;
+
             if i == price_row
                 && let Some(j) = account
             {
                 let sense = -vs[j];
+
                 if lo.fract() != 0. || lo.abs() > (1u64 << 50) as f64 {
                     return None;
                 }
@@ -250,10 +269,13 @@ impl Prices {
                 (true, true) if -lo < hi || (-lo == hi && -min > max) => (-1, -lo, Some(-hi)),
                 (true, true) => (1, hi, Some(lo)),
             };
+
             let invalid = |v: f64| v.fract() != 0. || v.abs() > (1u64 << 50) as f64;
+
             if invalid(rhs) || lower.is_some_and(invalid) {
                 return None;
             }
+
             let mut row = Row {
                 i,
                 sign: orientation,
@@ -262,10 +284,12 @@ impl Prices {
                 start: keys.len(),
                 end: keys.len(),
             };
+
             if i == price_row {
                 target = Some(row);
                 continue;
             }
+
             quota |= unit && cols.len() == n && ((min == 0. && lo > 0.) || (max == 0. && hi < 0.));
             mixed |= min < 0. && max > 0.;
             keys.extend(
@@ -277,6 +301,7 @@ impl Prices {
             keys[row.start..].sort_unstable();
             rows.push(row);
         }
+
         if !quota || !mixed || stop() {
             return None;
         }
@@ -318,6 +343,7 @@ impl Rows {
         rows.sort_unstable_by(|a, b| key(a).cmp(&key(b)));
         let mut edges = Vec::with_capacity(keys.len());
         let mut rank = 0;
+
         for (k, r) in rows.iter().enumerate() {
             if k > 0 && key(r) != key(&rows[k - 1]) {
                 rank += 1;
@@ -328,8 +354,10 @@ impl Rows {
                 (j, r.sign * w as i32, rank)
             }));
         }
+
         edges.sort_unstable();
         let mut offsets = vec![0usize; size + 1];
+
         for &(j, _, _) in &edges {
             offsets[j as usize + 1] += 1;
         }
@@ -350,6 +378,7 @@ impl Rows {
                         .cmp(links(k).iter().map(|&(_, v, r)| (v, r)))
                 })
         });
+
         if let Some(j) = prices.account {
             columns.push(j);
         }
@@ -362,31 +391,41 @@ impl Rows {
             mut target,
             keys,
         } = self;
+
         let a = p.constraints();
         let size = p.num_vars();
         let mut index = vec![0u32; size];
+
         for (i, &j) in columns.iter().enumerate() {
             index[j] = i as u32;
         }
+
         // Use the final column positions to break row ties and to
         // write the matrix directly without duplicate detection.
         target.start = keys.len();
         target.end = target.start + a.row(target.i).0.len();
+
         let mut entries = vec![(0u32, 0i32); target.end];
+
         for row in rows.iter().chain([&target]) {
             let (cols, vs) = a.row(row.i);
             let block = &mut entries[row.start..row.end];
+
             for (slot, (&j, &v)) in block.iter_mut().zip(cols.iter().zip(vs)) {
                 let j = j as usize;
                 let v = v as i32 * row.sign;
                 *slot = (index[j], if prices.reverse[j] { -v } else { v });
             }
+
             block.sort_unstable_by_key(|&(j, _)| j);
         }
+
         let support = |r: &Row| &entries[r.start..r.end];
+
         for same in rows.chunk_by_mut(|a, b| a.key(&keys) == b.key(&keys)) {
             same.sort_unstable_by(|a, b| support(a).cmp(support(b)));
         }
+
         drop(keys);
 
         rows.push(target);
@@ -395,14 +434,18 @@ impl Rows {
         let mut ptr = Vec::with_capacity(rows.len() + 1);
         let mut cols = Vec::with_capacity(entries.len());
         let mut values = Vec::with_capacity(entries.len());
+
         ptr.push(0);
+
         for r in &rows {
             let factor = if r.rhs < 0 && r.lower.is_none() {
                 -1.
             } else {
                 1.
             };
+
             let side = r.rhs as f64 * factor;
+
             if factor > 0. {
                 lower.push(r.lower.map_or(f64::NEG_INFINITY, |v| v as f64));
                 upper.push(side);
@@ -436,15 +479,19 @@ mod tests {
         let index = |j: usize| (j * 3 + mask) % size;
         // A cyclic shift works at both widths, including nine.
         let index = |j: usize| if total { (j + mask) % size } else { index(j) };
+
         let mut fees = vec![0.; size];
         let mut constant = 13.;
+
         let mut upper = vec![1.; size];
+
         if total {
             fees[index(8)] = sign;
             upper[index(8)] = 24.;
         } else {
             for (j, &fee) in PRICE.iter().enumerate() {
                 fees[index(j)] = if swap(j) { -sign * fee } else { sign * fee };
+
                 if swap(j) {
                     constant += sign * fee;
                 }
@@ -457,9 +504,11 @@ mod tests {
             ([0., 0., 0., 1., 1., -1., 0., 0.], f64::NEG_INFINITY, 1.),
             (PRICE, 0., if total { 0. } else { 24. }),
         ];
+
         let mut lo = vec![0.; rows.len()];
         let mut hi = lo.clone();
         let mut entries = Vec::new();
+
         for (i, (a, low, high)) in rows.into_iter().enumerate() {
             let r = (i + mask) % rows.len();
             let scale = if (mask + i).is_multiple_of(2) {
@@ -467,7 +516,9 @@ mod tests {
             } else {
                 -0.5
             };
+
             let mut shift = 0.;
+
             for (j, v) in a.into_iter().enumerate() {
                 if swap(j) {
                     shift += v;
@@ -477,17 +528,21 @@ mod tests {
             if total && i + 1 == rows.len() {
                 entries.push((r, index(8), -scale));
             }
+
             lo[r] = scale * (low - shift);
             hi[r] = scale * (high - shift);
+
             if scale < 0. {
                 std::mem::swap(&mut lo[r], &mut hi[r]);
             }
         }
+
         let build = if maximize {
             Problem::maximize
         } else {
             Problem::minimize
         };
+
         let p = build(
             fees,
             Csr::from_triplets(rows.len(), size, entries).unwrap(),
@@ -497,6 +552,7 @@ mod tests {
         .unwrap()
         .with_offset(constant)
         .unwrap();
+
         (p, (0..8).map(index).collect())
     }
 
@@ -508,24 +564,29 @@ mod tests {
                     let (p, ids) = example(mask, total, maximize);
                     assert!(Ordered::build(&p, &ids, || true).is_none());
                     let order = Ordered::build(&p, &ids, || false).unwrap();
+
                     for choice in 0..256 {
                         let mut x = vec![0.; p.num_vars()];
                         let mut bill = 0.;
+
                         for (j, &col) in ids.iter().enumerate() {
                             let on = (choice >> j) & 1;
                             bill += PRICE[j] * on as f64;
                             x[col] = (on ^ ((mask >> j) & 1)) as f64;
                         }
+
                         if total {
                             let z = (0..x.len()).find(|j| !ids.contains(j)).unwrap();
                             x[z] = bill;
                         }
+
                         let view = order
                             .columns
                             .iter()
                             .map(|&j| {
                                 let col =
                                     order.projection.as_ref().map_or(j, |(_, r)| r.columns[j]);
+
                                 if order.reverse[j] {
                                     1. - x[col]
                                 } else {
@@ -533,6 +594,7 @@ mod tests {
                                 }
                             })
                             .collect();
+
                         let a = candidate(&p, x, &ids, 0.);
                         let b = candidate(&order.problem, view, &order.ids, 0.);
                         assert_eq!(a.map(|v| v.objective), b.map(|v| v.objective));

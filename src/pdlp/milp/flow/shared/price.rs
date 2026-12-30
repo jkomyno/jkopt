@@ -37,6 +37,7 @@ fn orders(path: &[Lot], t: usize, mut visit: impl FnMut(usize, Line)) {
     let mut delivered = i64::from(unit);
     let mut quantity = 0;
     let mut cost = 0;
+
     for (i, step) in path.iter().enumerate().skip(t) {
         let [d, _, _, _, hold, _] = step.stage.data;
         quantity += i64::from(d);
@@ -66,11 +67,13 @@ fn insert(hull: &mut [Line], mut len: usize, line: Line) -> usize {
     while len >= 2 {
         let a = hull[len - 2];
         let b = hull[len - 1];
+
         if i128::from(a.cost - b.cost) * i128::from(line.load - b.load)
             > i128::from(b.cost - line.cost) * i128::from(b.load - a.load)
         {
             break;
         }
+
         len -= 1;
     }
     hull[len] = line;
@@ -86,6 +89,7 @@ fn drops(hull: &[Line], changes: &mut Vec<(i64, i64)>) {
         let w = pair[1].load - pair[0].load;
         let whole = v / w;
         let rest = v % w;
+
         if whole > 0 {
             changes.push((whole, w - rest));
         }
@@ -99,9 +103,12 @@ fn choose(changes: &mut [(i64, i64)], mut room: i64) -> i64 {
     if room < 0 {
         return MAX_TOLL;
     }
+
     changes.sort_unstable_by_key(|&(toll, _)| -toll);
+
     for &(toll, weight) in changes.iter() {
         room -= weight;
+
         if room < 0 {
             return toll.min(MAX_TOLL);
         }
@@ -122,11 +129,14 @@ impl Sweep {
     // reuse the old suffix distances from u onward.
     fn update(&mut self, model: &Model, tolls: &mut [i64]) -> i64 {
         let n = tolls.len();
+
         self.left.fill(i64::MAX);
+
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let at = j * (n + 1);
             let right = &mut self.right[at..=at + n];
             self.left[at] = 0;
+
             for t in (0..n).rev() {
                 let mut best = i64::MAX;
                 orders(path, t, |u, line| {
@@ -137,19 +147,24 @@ impl Sweep {
         }
 
         let mut total = 0;
+
         for (t, toll) in tolls.iter_mut().enumerate() {
             self.changes.clear();
+
             let mut room = i64::from(model.capacity[t]);
+
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
                 let at = j * (n + 1);
                 let left = &self.left[at..=at + n];
                 let right = &self.right[at..=at + n];
                 let mut hull = [Line::default(); PERIODS + 1];
                 let mut len = 0;
+
                 if t > 0 {
                     hull[0].cost = (t + 1..=n).map(|u| left[u] + right[u]).min().unwrap();
                     len = 1;
                 }
+
                 orders(path, t, |u, mut line| {
                     line.cost += left[t] + right[u];
                     len = insert(&mut hull, len, line);
@@ -160,6 +175,7 @@ impl Sweep {
 
             *toll = choose(&mut self.changes, room);
             total -= *toll * i64::from(model.capacity[t]);
+
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
                 let at = j * (n + 1);
                 let left = &mut self.left[at..=at + n];
@@ -168,6 +184,7 @@ impl Sweep {
                 });
             }
         }
+
         // Only distances recomputed at the selected tolls enter the bound.
         total + self.left.chunks_exact(n + 1).map(|row| row[n]).sum::<i64>()
     }
@@ -183,11 +200,14 @@ pub(super) fn lower(model: &Model, tolls: &mut [i64], stop: &impl Fn() -> bool) 
     };
 
     let mut best = 0;
+
     for _ in 0..4 {
         if stop() {
             break;
         }
+
         let value = pass.update(model, tolls);
+
         if value <= best {
             break;
         }

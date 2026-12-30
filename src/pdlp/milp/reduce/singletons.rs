@@ -751,6 +751,7 @@ mod tests {
                     Bounds::new(vec![0., 4., 0., 0.], vec![1., 6., 1., 1.]).unwrap(),
                 )
                 .unwrap();
+
                 let ids = [3, 0, 2];
                 let reduced = project(&p, &ids, || false).unwrap();
                 assert_eq!(reduced.problem.num_vars(), 3);

@@ -40,11 +40,13 @@ impl Moves<'_> {
             return;
         };
         let last = room_for_stock.min(limit).min(left.saturating_sub(lot.time));
+
         for q in first..=last {
             let end = stock + q - d;
             let position = index + stride * end as usize;
             let mut value = cost + u64::from(hold) * u64::from(end);
             let mut room = left;
+
             if q != 0 {
                 room -= q + lot.time;
                 value += u64::from(setup) + u64::from(unit) * u64::from(q);
@@ -74,8 +76,10 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
 
     for t in 0..n {
         let mut width = 1;
+
         for j in 0..m {
             width *= 1 + model.at(j, t).stage.data[5] as usize;
+
             if width > STATES - states {
                 return None;
             }
@@ -86,8 +90,11 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
     }
 
     let largest = *widths.iter().max()?;
+
     let mut back = vec![0u16; states];
+
     let mut before = vec![INF; largest];
+
     let mut after = vec![INF; largest];
     let mut prev = [0; PRODUCTS];
     let mut end = [0; PRODUCTS];
@@ -102,9 +109,11 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
             if price == INF {
                 continue;
             }
+
             if stop() {
                 return None;
             }
+
             if t > 0 {
                 decode(model, t - 1, i, &mut prev[..m]);
             }
@@ -125,16 +134,19 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
     }
 
     let best = before[0];
+
     if best == INF || stop() {
         return None;
     }
 
     let mut k = 0;
+
     for t in (0..n).rev() {
         offset -= widths[t + 1];
         decode(model, t, k, &mut end[..m]);
         k = usize::from(back[offset + k]);
         prev.fill(0);
+
         if t > 0 {
             decode(model, t - 1, k, &mut prev[..m]);
         }

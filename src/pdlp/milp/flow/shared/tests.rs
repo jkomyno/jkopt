@@ -19,6 +19,7 @@ fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
         vec![(0, 1.), (1, 1.), (4, 1.), (5, 1.)],
         vec![(2, 1.), (3, 1.), (6, 1.), (7, 1.)],
     ];
+
     if terminal {
         for j in 0..2 {
             rows[6 + j].push((10 + j, -1.));
@@ -26,23 +27,28 @@ fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
             cost.push(0.);
         }
     }
+
     let mut hi = vec![0., 0., 0., 0., 0., 1., 4., 1., 4., 6.];
     let mut lo = hi.clone();
     let mut entries = Vec::new();
+
     for (i, row) in rows.iter().enumerate() {
         if !(4..8).contains(&i) {
             lo[i] = f64::NEG_INFINITY;
         }
         let k = if mixed && i % 3 != 0 { -3. } else { 1. };
+
         if k < 0. {
             std::mem::swap(&mut lo[i], &mut hi[i]);
         }
         lo[i] *= k;
         hi[i] *= k;
+
         for &(j, x) in row {
             entries.push((i, j, x * k));
         }
     }
+
     let n = cost.len();
     let p = Problem::minimize(
         cost,
@@ -51,6 +57,7 @@ fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
         Bounds::new(vec![0.; n], upper).unwrap(),
     )
     .unwrap();
+
     (p, vec![2, 1, 3, 0])
 }
 
@@ -74,8 +81,10 @@ fn shared_capacity_can_force_a_split_order() {
 fn a_setup_must_use_the_same_resource_as_its_production() {
     let (p, ids) = instance(false, false);
     let mut triples = Vec::new();
+
     for i in 0..p.num_rows() {
         let (cols, a) = p.constraints().row(i);
+
         for (&j, &v) in cols.iter().zip(a) {
             let j = match (i, j) {
                 (8, 0) => 2,
@@ -99,6 +108,7 @@ fn a_setup_must_use_the_same_resource_as_its_production() {
 fn a_large_cartesian_product_exits_before_reserving_the_table() {
     let (p, ids) = instance(false, false);
     let mut model = Model::read(&p, &ids, &|| false).unwrap();
+
     for lot in &mut model.lots {
         lot.stage.data[5] = LIMIT;
     }
@@ -109,6 +119,7 @@ fn a_large_cartesian_product_exits_before_reserving_the_table() {
 fn required_setups_bound_other_products_even_with_unlimited_storage() {
     let (p, ids) = instance(true, true);
     let mut model = Model::read(&p, &ids, &|| false).unwrap();
+
     for lot in &mut model.lots {
         lot.stage.data[5] = LIMIT;
     }
@@ -133,7 +144,9 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
     let mut model = Model::read(&p, &ids, &|| false).unwrap();
     let mut closed = 0;
     let mut open = 0;
+
     let mut x = vec![0.; p.num_vars()];
+
     for mask in 0..4096u32 {
         for (i, lot) in model.lots.iter_mut().enumerate() {
             let code = (mask >> (3 * i)) & 7;
@@ -145,22 +158,27 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
                 (code + 1) % 3,
                 if i % 2 == 0 { 3 } else { 0 },
             ];
+
             lot.time = code >> 2;
         }
+
         let Some(cost) = stock::solve(&model, &mut x, &|| false) else {
             continue;
         };
+
         let mut tolls = [0; 2];
         let mut bound = price::lower(&model, &mut tolls, &|| false);
         assert!(
             bound <= cost as i64,
             "mask {mask}, lower {bound}, optimum {cost}"
         );
+
         if bound == cost as i64 {
             closed += 1;
         } else {
             open += 1;
         }
+
         let mut plan = vec![0.; x.len()];
         repair::schedule(&model, &mut tolls, &mut bound, &mut plan, &|| false);
         assert!(
@@ -185,10 +203,12 @@ fn long_paths_keep_charges_exact_at_the_supported_limits() {
         lots: vec![lot; PRODUCTS * PERIODS],
         capacity: vec![LIMIT; PERIODS],
     };
+
     for path in model.lots.as_chunks_mut::<PERIODS>().0 {
         path[PERIODS - 1].stage.data[0] = LIMIT;
         path[0].time = 0;
     }
+
     let lower = price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| false);
     assert!(lower >= PRODUCTS as i64 * i64::from(LIMIT).pow(2));
 }
@@ -198,6 +218,7 @@ fn residual_line_plans_are_checked_against_the_split_order() {
     for terminal in [false, true] {
         let (p, ids) = instance(terminal, true);
         let model = Model::read(&p, &ids, &|| false).unwrap();
+
         let mut x = vec![0.; p.num_vars()];
         let mut tolls = [0; PERIODS];
         let mut bound = price::lower(&model, &mut tolls[..2], &|| false);

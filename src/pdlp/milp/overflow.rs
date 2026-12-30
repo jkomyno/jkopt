@@ -42,18 +42,21 @@ fn read(p: &Problem, ids: &[usize]) -> Option<Vec<Bin>> {
     // from a single choice before allocating per-column scratch.
     let width = (0..p.num_rows()).find_map(|i| {
         let v = bounds.lower()[i];
+
         if v == 0. || v != bounds.upper()[i] {
             return None;
         }
         let (_, values) = p.constraints().row(i);
         values.iter().all(|&a| a == v).then_some(values.len())
     })?;
+
     if !(2..=64).contains(&width) || !ids.len().is_multiple_of(width) {
         return None;
     }
 
     let count = ids.len() / width;
     let charges = p.num_rows().checked_sub(count + width)?;
+
     if !(width..=(2 * width).clamp(subsets::JOBS, 64)).contains(&count)
         || !(width..=(8 * width).min(n - ids.len())).contains(&charges)
     {

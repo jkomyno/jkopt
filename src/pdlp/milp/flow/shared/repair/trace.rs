@@ -39,17 +39,22 @@ impl Trace<'_> {
         } else {
             self.model.lots[index - 1].stage.data[5]
         };
+
         let first = required.saturating_sub(stocked);
+
         if first > last {
             return Some(false);
         }
+
         let before = self.fuel;
         self.fuel = before.checked_sub((last - first + 1) as usize)?;
+
         if self.fuel / 2048 != before / 2048 && (self.stop)() {
             return None;
         }
 
         let priced = self.prefix[self.offset[index] + usize::from(end)];
+
         for q in first..=last {
             let start = required - q;
             let load = if q > 0 { q + lot.time } else { 0 };
@@ -58,6 +63,7 @@ impl Trace<'_> {
             } else {
                 self.prefix[self.offset[index - 1] + start as usize]
             };
+
             if cost >= INF {
                 continue;
             }
@@ -66,8 +72,10 @@ impl Trace<'_> {
                     + i64::from(q) * i64::from(unit)
                     + if q > 0 { i64::from(setup) } else { 0 });
             cost += self.tolls[t] * i64::from(load);
+
             debug_assert!(cost >= priced);
             let remaining = allowance - (cost - priced);
+
             if remaining < 0 {
                 continue;
             }
@@ -80,6 +88,7 @@ impl Trace<'_> {
                 self.visit(t, pos + 1, free - load, remaining)?
             };
             self.end[j] = end;
+
             if found {
                 lot.stage.assign(self.x, q, u32::from(end));
                 return Some(true);
@@ -102,31 +111,38 @@ pub(super) fn improve(
     let m = order.len();
     let mut offset = [0; LOTS];
     let mut cells = 0;
+
     if model.lots.len() > LOTS || stop() {
         return false;
     }
     for (i, lot) in model.lots.iter().enumerate() {
         let width = 1 + lot.stage.data[5] as usize;
+
         if width > work.before.len() {
             return false;
         }
+
         offset[i] = cells;
         cells += width;
+
         if cells > CELLS {
             return false;
         }
     }
+
     let ceiling = if plan.feasible(model) {
         (0..m).map(|j| plan.cost(model, j)).sum::<i64>() / SCALE
     } else {
         i64::MAX
     };
+
     if *lower >= ceiling {
         return false;
     }
 
     let mut prefix = Vec::with_capacity(cells);
     let mut price = 0;
+
     for j in 0..m {
         let Some(cost) = work.price(model, j, plan, tolls, Some(0), Some(&mut prefix)) else {
             return false;
@@ -136,6 +152,7 @@ pub(super) fn improve(
     for (t, &limit) in model.capacity.iter().enumerate() {
         price -= tolls[t] * i64::from(limit);
     }
+
     *lower = (*lower).max((price + SCALE - 1) / SCALE);
 
     let mut trace = Trace {
@@ -149,10 +166,12 @@ pub(super) fn improve(
         fuel: WORK,
         stop,
     };
+
     for _ in 0..64 {
         if *lower >= ceiling || stop() {
             return false;
         }
+
         match trace.visit(n - 1, 0, model.capacity[n - 1], *lower * SCALE - price) {
             Some(true) => return true,
             Some(false) => *lower += 1,
@@ -174,15 +193,18 @@ mod tests {
     #[test]
     fn backwards_enumeration_and_early_stops_respect_the_joint_optimum() {
         let mut verified = 0;
+
         for seed in 0..192u32 {
             let mut model = Model {
                 capacity: vec![4, 5, 3],
                 lots: vec![],
             };
+
             let mut direct = Plan {
                 load: [0; PERIODS],
                 amounts: vec![0; 9],
             };
+
             for i in 0..9u16 {
                 let t = usize::from(i % 3);
                 let code = seed.rotate_right(u32::from(i)) % 37;
@@ -205,18 +227,21 @@ mod tests {
                     time,
                 });
                 direct.amounts[usize::from(i)] = d as u16;
+
                 if d > 0 {
                     direct.load[t] += d + time;
                 }
             }
             assert!(!direct.feasible(&model));
             let exact = stock::solve(&model, &mut [0.; 27], &|| false).unwrap() as i64;
+
             for until in [0, 1, 2, 4, 8, usize::MAX] {
                 let mut x = [-1.; 27];
                 let trial = Plan {
                     load: direct.load,
                     amounts: direct.amounts.clone(),
                 };
+
                 let mut bound = 0;
                 let checks = Cell::new(0);
                 let found = improve(
@@ -233,11 +258,13 @@ mod tests {
                     },
                 );
                 assert!(bound <= exact);
+
                 if found {
                     assert_eq!(bound, exact);
                     let mut cost = 0.;
                     let mut load = [0; 3];
                     let mut start = 0.;
+
                     for (i, step) in model.lots.iter().enumerate() {
                         let [d, limit, setup, unit, hold, max] = step.stage.data;
                         let (q, on, end) = (x[i], x[i + 9], x[i + 18]);
@@ -254,6 +281,7 @@ mod tests {
                 } else {
                     assert_eq!(x, [-1.; 27]);
                 }
+
                 if until == usize::MAX && found {
                     verified += 1;
                 }

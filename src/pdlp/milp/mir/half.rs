@@ -13,6 +13,7 @@ const SIZE: usize = 64 * WORDS;
 // the root relaxation is improving.
 const KEEP: usize = 12;
 pub(in crate::pdlp::milp) const ROUNDS: u64 = 6;
+
 type Bits = [u64; WORDS];
 
 #[derive(Clone, Copy)]
@@ -45,6 +46,7 @@ impl Pattern {
     fn combine(&mut self, other: &Self) {
         self.odd ^= other.odd;
         self.slack += other.slack;
+
         for i in 0..WORDS {
             self.columns[i] ^= other.columns[i];
             self.rows[i] ^= other.rows[i];
@@ -72,15 +74,19 @@ impl Pool<'_> {
     // plus one binary bound per column. All sums fit in i32.
     fn build(&mut self, set: Bits) -> i32 {
         let mut rhs = 0;
+
         self.dense.fill(0);
+
         for k in members(set) {
             let row = &self.rows[k];
             rhs += row.rhs;
             let (cols, a) = self.p.constraints().row(row.index);
+
             for (&j, &v) in cols.iter().zip(a) {
                 self.dense[j as usize] += row.sign * v as i32;
             }
         }
+
         // Add x <= 1 or -x <= 0 to make each odd coefficient even.
         for (c, &v) in self.dense.iter_mut().zip(self.x) {
             if *c & 1 != 0 {
@@ -88,8 +94,10 @@ impl Pool<'_> {
                 *c += 2 * upper - 1;
                 rhs += upper;
             }
+
             *c /= 2;
         }
+
         rhs.div_euclid(2)
     }
 
@@ -98,12 +106,15 @@ impl Pool<'_> {
             return;
         }
         let mut loss = pat.slack;
+
         for i in members(pat.columns) {
             loss += self.loss[i];
+
             if loss >= 1. - 1e-6 {
                 return;
             }
         }
+
         if self.selected.iter().any(|&(_, set, _)| set == pat.rows) {
             return;
         }
@@ -112,6 +123,7 @@ impl Pool<'_> {
         let mut excess = -f64::from(b);
         let mut norm = 0.;
         let mut length = 0;
+
         for (&c, &v) in self.dense.iter().zip(self.x) {
             if c != 0 {
                 length += 1;
@@ -125,6 +137,7 @@ impl Pool<'_> {
         }
         let score = excess / norm.sqrt();
         let k = self.selected.partition_point(|&(s, _, _)| s >= score);
+
         if k < KEEP {
             if self.selected.len() == KEEP {
                 self.selected.pop();
@@ -140,13 +153,18 @@ impl Pool<'_> {
         stop: &impl Fn() -> bool,
     ) -> Option<()> {
         let mut pivot = [usize::MAX; SIZE];
+
         basis.clear();
+
         let mut count = 0usize;
+
         for &row in patterns {
             if stop() {
                 return None;
             }
+
             let mut r = row;
+
             while let Some(j) = first(&r.columns) {
                 if r.slack >= 1. {
                     break;
@@ -156,10 +174,13 @@ impl Pool<'_> {
                     basis.push(r);
                     break;
                 }
+
                 count += 1;
+
                 if count.is_multiple_of(32) && stop() {
                     return None;
                 }
+
                 r.combine(&basis[pivot[j]]);
                 self.consider(&r);
             }
@@ -169,10 +190,12 @@ impl Pool<'_> {
 
     fn cuts(mut self) -> Vec<Cut> {
         let mut cuts = Vec::with_capacity(self.selected.len());
+
         for (_, set, length) in std::mem::take(&mut self.selected) {
             let rhs = self.build(set);
             let mut js = Vec::with_capacity(length);
             let mut vs = Vec::with_capacity(length);
+
             for (j, &v) in self.dense.iter().enumerate() {
                 if v != 0 {
                     js.push(j as u32);
@@ -194,18 +217,23 @@ pub(in crate::pdlp::milp) fn separate(
 ) -> Option<()> {
     let p = solver.problem();
     let n = p.num_vars();
+
     if n > 20000 || rows > 4096 || stop() {
         return None;
     }
+
     let vars = p.var_bounds();
+
     let mut at = vec![u16::MAX; n];
     let mut fraction = Vec::with_capacity(SIZE);
+
     for &j in ids {
         if vars.lower()[j] < 0. || vars.upper()[j] > 1. {
             return None;
         }
         at[j] = SIZE as u16;
         let distance = x[j].min(1. - x[j]);
+
         if distance > 1e-7 {
             if fraction.len() == SIZE {
                 return None;
@@ -213,8 +241,10 @@ pub(in crate::pdlp::milp) fn separate(
             fraction.push((distance, j));
         }
     }
+
     fraction.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     let mut loss = Vec::with_capacity(fraction.len());
+
     for (i, (v, j)) in fraction.into_iter().enumerate() {
         at[j] = i as u16;
         loss.push(v);
@@ -228,18 +258,23 @@ pub(in crate::pdlp::milp) fn separate(
     let mut source = Vec::with_capacity(rows.min(SIZE));
     let bounds = p.row_bounds();
     let matrix = p.constraints();
+
     for i in 0..rows {
         if i.is_multiple_of(64) && stop() {
             return None;
         }
+
         if source.len() == SIZE {
             break;
         }
+
         let (cols, vs) = matrix.row(i);
+
         if cols.iter().any(|&j| at[j as usize] == u16::MAX) || !vs.iter().copied().all(super::small)
         {
             continue;
         }
+
         let ax = matrix.row_dot(i, x);
         let (lo, hi) = (bounds.lower()[i], bounds.upper()[i]);
         let (slack, sign, b) = if hi - ax <= ax - lo {
@@ -247,18 +282,23 @@ pub(in crate::pdlp::milp) fn separate(
         } else {
             (ax - lo, -1, -lo)
         };
+
         if slack >= 1. || !super::small(b) {
             continue;
         }
+
         let mut columns = [0; WORDS];
         let mut odd = b as i32 & 1 != 0;
+
         for (&j, &v) in cols.iter().zip(vs) {
             if v as i32 & 1 == 0 {
                 continue;
             }
+
             let j = j as usize;
             odd ^= x[j] > 0.5;
             let k = usize::from(at[j]);
+
             if k < SIZE {
                 columns[k / 64] |= 1 << (k % 64);
             }
@@ -266,12 +306,14 @@ pub(in crate::pdlp::milp) fn separate(
         if first(&columns).is_none() {
             continue;
         }
+
         let k = source.len();
         source.push(Row {
             index: i,
             sign,
             rhs: b as i32,
         });
+
         let mut mask = [0; WORDS];
         mask[k / 64] = 1 << (k % 64);
         patterns.push(Pattern {
@@ -281,6 +323,7 @@ pub(in crate::pdlp::milp) fn separate(
             odd,
         });
     }
+
     if patterns.len() < 2 {
         return None;
     }
@@ -293,6 +336,7 @@ pub(in crate::pdlp::milp) fn separate(
         dense: vec![0; n],
         selected: Vec::with_capacity(KEEP),
     };
+
     let width = |r: &Pattern| r.columns.iter().map(|w| w.count_ones()).sum::<u32>();
     pool.scan(&patterns, &mut basis, &stop)?;
     patterns.sort_unstable_by(|a, b| {
@@ -303,9 +347,11 @@ pub(in crate::pdlp::milp) fn separate(
     pool.scan(&patterns, &mut basis, &stop)?;
     patterns.sort_unstable_by_key(|r| std::cmp::Reverse(width(r)));
     pool.scan(&patterns, &mut basis, &stop)?;
+
     if stop() {
         return None;
     }
+
     super::super::partition::append_many(solver, pool.cuts())
 }
 
@@ -318,14 +364,19 @@ mod tests {
     fn zero_half_cuts_preserve_all_literal_choices_and_negative_sides() {
         for n in [3, 5, 7] {
             let ids: Vec<_> = (0..n).collect();
+
             for mask in 0..1usize << n {
                 let flip = |j: usize| (mask >> j) & 1 != 0;
                 let mut triples = Vec::new();
+
                 let mut low = vec![f64::NEG_INFINITY; n];
+
                 let mut high = vec![f64::INFINITY; n];
+
                 for i in 0..n {
                     let mut side = 1.;
                     let scale = if i % 2 == 0 { 1. } else { -1. };
+
                     for j in [i, (i + 1) % n] {
                         side -= f64::from(flip(j));
                         triples.push((i, j, if flip(j) { -scale } else { scale }));
@@ -336,6 +387,7 @@ mod tests {
                         low[i] = -side;
                     }
                 }
+
                 let p = Problem::maximize(
                     (0..n).map(|j| if flip(j) { -1. } else { 1. }).collect(),
                     Csr::from_triplets(n, n, triples).unwrap(),
@@ -350,6 +402,7 @@ mod tests {
                 assert!(separate(&mut solver, &ids, &root.x, n, || true).is_none());
                 separate(&mut solver, &ids, &root.x, n, || false).unwrap();
                 let q = solver.problem();
+
                 for m in 0..1usize << n {
                     let x: Vec<_> = (0..n).map(|j| ((m >> j) & 1) as f64).collect();
                     let valid = |p: &Problem| {

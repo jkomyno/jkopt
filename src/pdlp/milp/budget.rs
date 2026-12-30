@@ -39,6 +39,7 @@ impl Choice {
         // selected. Dropping it reverses every signed row change.
         let swap = u32::from(self.cost < 0);
         let mut delta = self.cost;
+
         for &e in self.terms(edges) {
             delta += fees[(e ^ swap) as usize];
         }
@@ -70,6 +71,7 @@ impl Repair {
         let a = p.constraints();
         let vars = p.var_bounds();
         let total = p.objective().iter().position(|&v| v != 0.)?;
+
         if p.sense().sign() * p.objective()[total] <= 0.
             || !vars.upper()[total].is_finite()
             || ids
@@ -81,10 +83,13 @@ impl Repair {
         let bounds = p.row_bounds();
         let budget = (0..m).find(|&i| a.row(i).0.len() == n + 1)?;
         let costs = a.row(budget).1;
+
         if bounds.lower()[budget] != 0. || bounds.upper()[budget] != 0. || costs[total] != -1. {
             return None;
         }
+
         let count = ids.iter().map(|&j| root[j]).sum::<f64>();
+
         if count < 1. || count > n as f64 / 2. {
             return None;
         }
@@ -93,20 +98,26 @@ impl Repair {
         // as write cursors. The budget contributes one term per column.
         let average = root[total] / count;
         let active = |&j: &usize| root[j] > 1e-8 || costs[j] < 1.5 * average;
+
         let mut next = vec![0u32; n + 1];
+
         for &j in a.col_idx() {
             next[j as usize] += 1;
         }
         if next[total] != 1 {
             return None;
         }
+
         let mut choices = Vec::with_capacity(ids.iter().copied().filter(active).count());
         let mut start = 0;
+
         for &j in ids {
             let cost = costs[j];
+
             if !(1. ..=1e6).contains(&cost) || cost.fract() != 0. {
                 return None;
             }
+
             if !active(&j) {
                 next[j] = u32::MAX;
                 continue;
@@ -129,25 +140,33 @@ impl Repair {
         if choices.is_empty() {
             return None;
         }
+
         let mut edges = vec![0; start as usize];
         let mut rows = Vec::with_capacity(m - 1);
         let mut changes = Vec::with_capacity(m - 1);
+
         for i in 0..m {
             if i == budget {
                 continue;
             }
+
             let mut slot = [u32::MAX; 65];
             let mut activity = 0;
             let (cols, values) = a.row(i);
+
             for (&j, &v) in cols.iter().zip(values) {
                 if v.abs() > 64. || v.fract() != 0. {
                     return None;
                 }
+
                 let j = j as usize;
+
                 if next[j] == u32::MAX {
                     continue;
                 }
+
                 let magnitude = v.abs() as usize;
+
                 if slot[magnitude] == u32::MAX {
                     slot[magnitude] = 2 * changes.len() as u32;
                     changes.push(Change {
@@ -157,6 +176,7 @@ impl Repair {
                 }
                 edges[next[j] as usize] = slot[magnitude] + u32::from(v < 0.);
                 next[j] += 1;
+
                 if root[j] > 0.5 {
                     activity += v as i32;
                 }
@@ -193,6 +213,7 @@ impl Repair {
     fn flip(&mut self, i: usize) -> i64 {
         let c = &mut self.choices[i];
         let mut residual = 0;
+
         for &e in c.terms(&self.edges) {
             let change = &self.changes[e as usize / 2];
             let r = &mut self.rows[change.row as usize];
@@ -202,6 +223,7 @@ impl Repair {
             residual += i64::from(r.error(r.activity) - before);
         }
         c.cost = -c.cost;
+
         residual
     }
 
@@ -211,29 +233,36 @@ impl Repair {
             .iter()
             .map(|c| i64::from((-c.cost).max(0)))
             .sum::<i64>();
+
         let mut residual = self
             .rows
             .iter()
             .map(|r| i64::from(r.error(r.activity)))
             .sum::<i64>();
+
         let mut best = None;
         let mut cutoff = p.var_bounds().upper()[self.total].floor();
         let mut random = random_index(12345678);
         let work = self.edges.len() + self.choices.len() + p.num_rows();
+
         let mut fees = vec![0; self.changes.len() * 2];
 
         for step in 0..(96_000_000 / work).min(25_000) {
             if step % 32 == 0 && stop() {
                 break;
             }
+
             self.refresh(&mut fees);
+
             let mut pick = None;
             let mut score = i32::MAX;
+
             for (i, c) in self.choices.iter().enumerate() {
                 if c.until as usize > step {
                     continue;
                 }
                 let delta = c.delta(&self.edges, &fees);
+
                 if delta < score || (delta == score && random(2) == 0) {
                     pick = Some(i);
                     score = delta;
@@ -242,6 +271,7 @@ impl Repair {
             let Some(i) = pick else {
                 break;
             };
+
             // Raise prices at a local minimum and periodically relax
             // them to revisit previously tight rows.
             if score >= 0 {
@@ -257,9 +287,11 @@ impl Repair {
             value += i64::from(self.choices[i].cost);
             self.choices[i].until = (step + 2 + random(6)) as u16;
             residual += self.flip(i);
+
             if residual == 0 && value as f64 <= cutoff {
                 let mut x = vec![0.; p.num_vars()];
                 x[self.total] = value as f64;
+
                 for col in self.choices.iter() {
                     x[usize::from(col.column)] = f64::from(col.cost < 0);
                 }
@@ -269,6 +301,7 @@ impl Repair {
                 }
             }
         }
+
         best
     }
 }
@@ -280,6 +313,7 @@ pub(super) fn trial(
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let n = ids.len();
+
     if p.num_vars() != n + 1
         || !(16..=4096).contains(&n)
         || p.num_rows() > 2048
@@ -304,20 +338,25 @@ mod tests {
         let mut c = vec![0.; 21];
         c[total] = 1.;
         hi[total] = 500.;
+
         let mut rows = vec![(3, total, -1.)];
         let mut root = vec![0.; 21];
+
         for &j in &ids {
             root[j] = [0., 0.125, 0.25, 0.75][j % 4];
             let price = if j % 4 == 0 { 150. } else { j as f64 + 1. };
             root[total] += price * root[j];
             rows.push((3, j, price));
+
             for i in [0, 1, 2, 4, 5] {
                 let v = [64., -1., 0., -64., 2., -2., 1.][(j + i * 3) % 7];
+
                 if v != 0. {
                     rows.push((i, j, v));
                 }
             }
         }
+
         let p = Problem::minimize(
             c,
             Csr::from_triplets(6, 21, rows).unwrap(),
@@ -339,18 +378,22 @@ mod tests {
                 .max(v - p.row_bounds().upper()[i])
                 .max(0.) as i64
         };
+
         let mut fees = vec![0; 2 * repair.changes.len()];
+
         for step in 0..103 {
             for (i, row) in repair.rows.iter_mut().enumerate() {
                 row.weight = ((step + i * 300) % 2001) as i32;
             }
             repair.refresh(&mut fees);
+
             for choice in &repair.choices {
                 let j = usize::from(choice.column);
                 let mut y = x.clone();
                 y[j] = 1. - y[j];
                 let price = |v: &[f64]| p.constraints().row_dot(3, v) as i64;
                 let mut expected = price(&y) - price(&x);
+
                 for (row, i) in repair.rows.iter().zip([0, 1, 2, 4, 5]) {
                     expected += i64::from(row.weight) * (error(i, &y) - error(i, &x));
                 }

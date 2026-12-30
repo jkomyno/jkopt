@@ -2061,6 +2061,7 @@ fn search(
             report,
             Origin::Ordered,
         )?;
+
         return Ok(answer.postsolve_projection(
             start,
             setup,
@@ -3002,6 +3003,7 @@ fn search(
                 };
                 prices::bound_with(work, node, domain, &lp.y, step)
             };
+
             match lp.status {
                 Status::TimeLimit | Status::IterationLimit => {
                     // An unfinished simplex iterate can still certify a dual
@@ -3275,6 +3277,7 @@ fn search(
                         } else {
                             None
                         };
+
                         let next = half.or_else(|| {
                             mir::separate(
                                 &mut solver,

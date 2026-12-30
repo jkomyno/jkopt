@@ -39,15 +39,20 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
     let n = p.num_vars();
     let all = u64::MAX >> (WIDTH - n);
     let mut range = None;
+
     for i in 0..p.num_rows() {
         let (cols, values) = p.constraints().row(i);
+
         if cols.len() != n {
             continue;
         }
+
         let unit = values[0].abs();
+
         if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
             continue;
         }
+
         let lower = p.row_bounds().lower()[i];
         let upper = p.row_bounds().upper()[i];
         let l = if lower.is_finite() {
@@ -55,14 +60,17 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
         } else {
             lower
         };
+
         let h = if upper.is_finite() {
             rounding::quotient(upper, unit).1.floor()
         } else {
             upper
         };
+
         if l.is_nan() || h.is_nan() {
             continue;
         }
+
         let negative = cols
             .iter()
             .zip(values)
@@ -70,10 +78,12 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
         let shift = f64::from(negative.count_ones());
         let low = (l + shift).max(0.);
         let high = (h + shift).min(n as f64);
+
         if high < low {
             continue;
         }
         let (low, high) = (low as usize, high as usize);
+
         if low == high && low > 0 && low < n {
             return Some(if low > n - low {
                 (i, n - low, n - low, negative ^ all)
@@ -81,10 +91,12 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
                 (i, low, low, negative)
             });
         }
+
         if range.is_none() {
             let rising = |bits: u64| {
                 p.objective().iter().enumerate().all(|(j, &price)| {
                     let c = p.sense().sign() * price;
+
                     if bits & (1 << j) == 0 {
                         c >= 0.
                     } else {
@@ -92,6 +104,7 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
                     }
                 })
             };
+
             if low > 0 && rising(negative) {
                 range = Some((i, low, high, negative));
             } else if high < n && rising(negative ^ all) {
@@ -99,6 +112,7 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
             }
         }
     }
+
     range
 }
 
@@ -165,6 +179,7 @@ impl Selection {
     fn any_count(&mut self) {
         let m = self.m;
         self.suffix.copy_within(0..m, self.n * m);
+
         for r in (0..self.n * m).rev() {
             let prev = self.suffix[r + m];
             let a = self.weights[r];
@@ -212,6 +227,7 @@ impl Selection {
                     limit.lo <= s && s <= limit.hi
                 })
             };
+
             if !fits(b) {
                 continue;
             }
@@ -357,6 +373,7 @@ pub(in crate::pdlp::milp) fn solve(
         point: 0,
         work,
     };
+
     if k == maximum {
         search.prepare(k, stop)?;
         search.visit::<false>(0, k, k, negative, 0, stop)?;
@@ -368,6 +385,7 @@ pub(in crate::pdlp::milp) fn solve(
     if stop() {
         return None;
     }
+
     // Budget exhaustion or cancellation exits through ? above. Until
     // we find a point, no prefix can be excluded by price. The row
     // intervals contain every completion, so an exhausted search with
@@ -474,6 +492,7 @@ mod tests {
         let n = 8;
         let ids = (0..n).rev().collect::<Vec<_>>();
         let mut outcomes = [0; 2];
+
         for mask in 0u32..256 {
             let neg = |j: usize| if mask & (1 << j) == 0 { 1. } else { -1. };
             let sign = if mask & 1 == 0 { 1. } else { -1. };
@@ -488,6 +507,7 @@ mod tests {
             } else {
                 Problem::maximize
             };
+
             let p = build(
                 (0..n)
                     .map(|j| sign * neg(j) * ((3 * j + mask as usize) % 7) as f64)
@@ -514,12 +534,14 @@ mod tests {
             .unwrap()
             .with_offset(-3.25)
             .unwrap();
+
             let expected = (0u32..256)
                 .filter(|x| (k..=cap).contains(&(x ^ mask).count_ones()))
                 .filter_map(|x| {
                     let point = (0..n)
                         .map(|j| f64::from(x & (1 << j) != 0))
                         .collect::<Vec<_>>();
+
                     let b = p.row_bounds();
                     (1..3)
                         .all(|i| {
@@ -529,6 +551,7 @@ mod tests {
                         .then(|| sign * p.objective_value(&point))
                 })
                 .min_by(f64::total_cmp);
+
             let found = match solve(&p, &ids, u64::MAX, &|| false).unwrap() {
                 Outcome::Optimal(v) => Some(sign * v.objective),
                 Outcome::Infeasible => None,
@@ -577,6 +600,7 @@ mod tests {
                 Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
             )
             .unwrap();
+
             let ids = [2, 0, 1];
             assert!(solve(&p, &ids, 3, &|| false).is_none());
             assert!(solve(&p, &ids, u64::MAX, &|| true).is_none());
@@ -597,6 +621,7 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
+
         let ids = [0, 1, 2, 3];
         assert!(solve(&p, &ids, 3, &|| false).is_none());
         assert!(solve(&p, &ids, 4, &|| true).is_none());
@@ -645,6 +670,7 @@ mod tests {
             Bounds::new(vec![0.; 64], vec![1.; 64]).unwrap(),
         )
         .unwrap();
+
         let Some(Outcome::Optimal(point)) = solve(&p, &ids, u64::MAX, &|| false) else {
             panic!("expected an optimal choice");
         };

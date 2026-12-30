@@ -78,6 +78,7 @@ pub(super) fn box_minimum(
             large = vec![0.; 3 * n];
             &mut large[..]
         };
+
         let (sums, tail_rates) = rates.split_at_mut(n);
         let (errors, remainders) = tail_rates.split_at_mut(n);
         minimum::<false>(p, vars, y, tail, cost, [sums, errors, remainders])
@@ -97,9 +98,11 @@ impl BoxPrices<'_> {
         y: &[f64],
     ) -> Option<f64> {
         let n = p.num_vars();
+
         if self.0.iter().any(|v| v.len() < n) {
             return super::lower_bound(p, vars, y);
         }
+
         let rates = self.0.each_mut().map(|v| &mut **v);
         let cost = Some(p.sense().sign());
         let (estimate, _) = minimum::<true>(p, vars, y, &[], cost, rates);
@@ -136,6 +139,7 @@ fn minimum<const BORROWED: bool>(
     const UNBOUNDED: (Option<f64>, f64) = (Some(f64::NEG_INFINITY), f64::INFINITY);
     let n = p.num_vars();
     let [sums, errors, remainders] = rates.map(|v| &mut v[..n]);
+
     if BORROWED {
         // A node check uses the unrefined row prices and the signed
         // objective. Writing its costs resets all leading sums.
@@ -143,6 +147,7 @@ fn minimum<const BORROWED: bool>(
         errors.fill(0.);
         remainders.fill(0.);
     }
+
     let size = n + p.num_rows();
     let factor = FilteredDot::factor(size);
 
@@ -304,6 +309,7 @@ mod tests {
     fn box_prices_reset_after_an_unbounded_or_different_sized_problem() {
         let mut scratch = [[f64::NAN; 512]; 3];
         let mut work = BoxPrices(scratch.each_mut().map(|v| &mut v[..]));
+
         for n in [129, 128, 512, 513, 57, 300, 129] {
             let p = Problem::maximize(
                 vec![-1.; n],
@@ -339,6 +345,7 @@ mod tests {
         let wide = 2f64.powi(200);
         let tiny = 2f64.powi(-800);
         let row = [wide, 1., -wide, tiny, -tiny];
+
         for sense in [Problem::minimize, Problem::maximize] {
             let p = sense(
                 (0..n).map(|j| if j % 2 == 0 { 1. } else { -2. }).collect(),
@@ -352,6 +359,7 @@ mod tests {
                 Bounds::new(vec![-3.; n], vec![2.; n]).unwrap(),
             )
             .unwrap();
+
             for y in [
                 [1.; 5],
                 [1., 1., 1., 0., tiny],
