@@ -59,7 +59,9 @@ fn shared_capacity_can_force_a_split_order() {
     for terminal in [false, true] {
         for mixed in [false, true] {
             let (p, ids) = instance(terminal, mixed);
-            let point = solve(&p, &ids, || false).unwrap();
+            let (lower, point) = solve(&p, &ids, || false).unwrap();
+            let point = point.unwrap();
+            assert_eq!(lower, 19.);
             assert_eq!(point.objective, 19.);
             assert_eq!(point.violation, 0.);
             assert_eq!(&point.x[4..10], &[1., 1., 3., 1., 1., 0.]);
@@ -121,4 +123,59 @@ fn required_setups_bound_other_products_even_with_unlimited_storage() {
     assert_eq!(stock::solve(&model, &mut x, &|| false), Some(19));
     model.capacity[0] = 1;
     assert!(model.tighten().is_none());
+}
+
+#[test]
+fn line_prices_never_exclude_split_supply_or_zero_demand() {
+    // Vary demand, setup times, holding charges and production
+    // prices on short products with a shared final bottleneck.
+    let (p, ids) = instance(true, false);
+    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let mut closed = 0;
+    let mut open = 0;
+    let mut x = vec![0.; p.num_vars()];
+    for mask in 0..4096u32 {
+        for (i, lot) in model.lots.iter_mut().enumerate() {
+            let code = (mask >> (3 * i)) & 7;
+            lot.stage.data = [
+                code % 3,
+                4,
+                code * 2,
+                7 - code,
+                (code + 1) % 3,
+                if i % 2 == 0 { 3 } else { 0 },
+            ];
+            lot.time = code >> 2;
+        }
+        let Some(cost) = stock::solve(&model, &mut x, &|| false) else {
+            continue;
+        };
+        let bound = price::lower(&model, &|| false) as u64;
+        assert!(bound <= cost, "mask {mask}, lower {bound}, optimum {cost}");
+        if bound == cost {
+            closed += 1;
+        } else {
+            open += 1;
+        }
+    }
+    assert!(closed > 100 && open > 100);
+    assert_eq!(price::lower(&model, &|| true), 0);
+}
+
+#[test]
+fn long_paths_keep_charges_exact_at_the_supported_limits() {
+    let (p, ids) = instance(false, false);
+    let mut lot = Model::read(&p, &ids, &|| false).unwrap().lots[0];
+    lot.stage.data = [0, LIMIT, LIMIT, LIMIT, LIMIT, LIMIT];
+    lot.time = LIMIT;
+    let mut model = Model {
+        lots: vec![lot; PRODUCTS * PERIODS],
+        capacity: vec![LIMIT; PERIODS],
+    };
+    for path in model.lots.as_chunks_mut::<PERIODS>().0 {
+        path[PERIODS - 1].stage.data[0] = LIMIT;
+        path[0].time = 0;
+    }
+    let lower = price::lower(&model, &|| false);
+    assert!(lower >= PRODUCTS as i64 * i64::from(LIMIT).pow(2));
 }

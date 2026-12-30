@@ -1401,12 +1401,16 @@ fn search(
         return Ok(result.presolved(point, start.elapsed()));
     }
 
-    if (main_tree || recognition)
-        && indicators.is_none()
-        && let Some(point) = flow::shared_inventory(problem, integer_columns, expired)
-    {
-        return Ok(result.presolved(point, start.elapsed()));
-    }
+    let shared = if (main_tree || recognition) && indicators.is_none() {
+        match flow::shared_inventory(problem, integer_columns, || fraction_expired(5)) {
+            Some((lower, Some(point))) if lower == point.objective => {
+                return Ok(result.presolved(point, start.elapsed()));
+            }
+            answer => answer,
+        }
+    } else {
+        None
+    };
 
     if indicators.is_none()
         && let Some(outcome) =
@@ -1674,7 +1678,12 @@ fn search(
 
     let mut gate_cut = None;
     let mut routed = false;
-    let priced = if original_search
+    let priced = if let Some((lower, point)) = shared {
+        result.best_bound = Some(lower);
+        result.first_incumbent_time = point.as_ref().map(|_| start.elapsed());
+        result.incumbent = point;
+        true
+    } else if original_search
         && indicators.is_none()
         && tension::circuit::solve(
             problem,
@@ -1683,7 +1692,8 @@ fn search(
             start,
             node_limit,
             &mut result,
-        ) {
+        )
+    {
         routed = true;
         true
     } else if let Some(model) = planning::Model::read(problem, integer_columns, expired) {

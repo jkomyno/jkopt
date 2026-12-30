@@ -8,6 +8,7 @@ use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
 use super::{Stage, gate_bound, small};
 use crate::Sense;
 
+mod price;
 mod stock;
 
 #[cfg(test)]
@@ -289,10 +290,15 @@ pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
     stop: impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<(f64, Option<Incumbent>)> {
     let model = Model::read(p, ids, &stop)?;
     let mut x = vec![0.; p.num_vars()];
-    let value = stock::solve(&model, &mut x, &stop)?;
-    let point = candidate(p, x, ids, 0.)?;
-    (point.objective == p.offset() + value as f64).then_some(point)
+    if let Some(value) = stock::solve(&model, &mut x, &stop) {
+        let point = candidate(p, x, ids, 0.)?;
+        return (point.objective == p.offset() + value as f64)
+            .then_some((point.objective, Some(point)));
+    }
+
+    let lower = price::lower(&model, &stop);
+    Some((p.offset() + lower as f64, None))
 }
