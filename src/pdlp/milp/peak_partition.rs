@@ -140,10 +140,13 @@ impl Model {
         let mut allowance = [0; WIDTH];
 
         for i in loads {
-            if b.upper()[i] != f64::INFINITY {
+            let (sign, free) = if b.upper()[i] == f64::INFINITY {
+                (1., byte(-b.lower()[i])?)
+            } else if b.lower()[i] == f64::NEG_INFINITY {
+                (-1., byte(b.upper()[i])?)
+            } else {
                 return None;
-            }
-            let free = byte(-b.lower()[i])?;
+            };
             let (js, v) = a.row(i);
             let mut r = None;
             let mut g = None;
@@ -157,8 +160,8 @@ impl Model {
                         return None;
                     }
 
-                    row[item[j]?] = byte(-c)?;
-                } else if c != 1. || r.replace(peaks.binary_search(&j).ok()?).is_some() {
+                    row[item[j]?] = byte(-sign * c)?;
+                } else if c != sign || r.replace(peaks.binary_search(&j).ok()?).is_some() {
                     return None;
                 }
             }
@@ -934,6 +937,45 @@ mod tests {
 
             let (p, ids) = model(&weights, &sizes, 1.);
             assert!(Model::read(&p, &ids).is_none());
+        }
+    }
+
+    #[test]
+    fn each_load_may_have_its_own_direction() {
+        let weights = [
+            vec![5, 0],
+            vec![2, 6],
+            vec![3, 4],
+            vec![1, 6],
+            vec![2, 7],
+            vec![0, 9],
+        ];
+        let (p, ids) = model(&weights, &[2, 2, 2], 0.);
+        let expected = enumerate(&weights, &[2, 2, 2]);
+        for bits in 0..64 {
+            let mut rows = Vec::new();
+            let mut lo = p.row_bounds().lower().to_vec();
+            let mut hi = p.row_bounds().upper().to_vec();
+            for i in 0..p.num_rows() {
+                let (js, vs) = p.constraints().row(i);
+                let sign = if i >= 9 && bits & (1 << (i - 9)) != 0 {
+                    (lo[i], hi[i]) = (-hi[i], -lo[i]);
+                    -1.
+                } else {
+                    1.
+                };
+                rows.extend(js.iter().zip(vs).map(|(&j, &v)| (i, j as usize, sign * v)));
+            }
+            let other = p
+                .with_linear_rows(
+                    Csr::from_triplets(p.num_rows(), p.num_vars(), rows).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                )
+                .unwrap();
+            let (point, bound) = trial(&other, &ids, || false, || {}).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, expected as f64);
+            assert_eq!(bound, Some(point.objective));
         }
     }
 
