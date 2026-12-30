@@ -19,7 +19,9 @@ struct Group {
     words: usize,
 }
 
-#[derive(Clone, Copy, Default)]
+// Each directed lane has a bit set per positive quantity that actually
+// occurs. Slot zero is the union, complemented to test an idle lane.
+#[derive(Clone, Copy)]
 struct Support {
     offset: usize,
     amounts: u64,
@@ -152,13 +154,12 @@ impl Search<'_> {
 }
 
 pub(super) fn join(
-    neighbors: &[u64],
     profiles: &[Pattern],
-    start: &[usize; N + 1],
+    start: &[usize],
     slack: i64,
     budget: &mut Budget<'_>,
 ) -> Option<Option<(i64, [u16; N])>> {
-    let n = neighbors.len();
+    let n = start.len() - 1;
     let mut domains = [Domain::default(); N];
     let mut links = [0u64; N];
     for i in 0..n {
@@ -193,6 +194,7 @@ pub(super) fn join(
         count
     ];
     let mut size = 0;
+    let mut scratch = 0;
     for i in 0..n {
         let group = groups[i];
         let local = &profiles[start[i]..start[i + 1]];
@@ -208,6 +210,9 @@ pub(super) fn join(
         }
         let offset = size;
         size += group.words;
+        // An assigned neighbor filters each open group at most once
+        // down a branch. Siblings reuse the same space.
+        scratch += group.words * links[i].count_ones() as usize;
         domains[i] = Domain {
             offset,
             first: start[i] as u16,
@@ -215,8 +220,7 @@ pub(super) fn join(
         };
     }
     budget.take(size)?;
-    let mut active =
-        Vec::with_capacity(size + groups[..n].iter().map(|g| g.words).sum::<usize>() * n);
+    let mut active = Vec::with_capacity(size + scratch);
     active.resize(size, 0);
     for i in 0..n {
         let group = groups[i];

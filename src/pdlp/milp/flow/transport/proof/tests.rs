@@ -406,7 +406,7 @@ fn matching_keeps_the_cheapest_consistent_choice_in_any_lane_order() {
             remaining: 100_000,
             stop: &|| false,
         };
-        let got = search::join(&links, &patterns, &start, slack, &mut budget).unwrap();
+        let got = search::join(&patterns, &start[..=links.len()], slack, &mut budget).unwrap();
         assert_eq!(got.map(|(price, _)| price), expected);
     }
 }
@@ -453,13 +453,13 @@ fn matching_intersects_all_words_and_treats_zero_as_a_quantity() {
                 remaining: 100_000,
                 stop: &|| false,
             };
-            let found = search::join(&[2, 1], &profiles, &start, count + 3, &mut budget)
+            let found = search::join(&profiles, &start[..=2], count + 3, &mut budget)
                 .unwrap()
                 .unwrap();
             assert_eq!(found.0, count + 3);
             assert_eq!(i64::from(found.1[1]), count);
             assert!(
-                search::join(&[2, 1], &profiles, &start, count + 2, &mut budget)
+                search::join(&profiles, &start[..=2], count + 2, &mut budget)
                     .unwrap()
                     .is_none()
             );

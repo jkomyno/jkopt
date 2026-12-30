@@ -331,9 +331,7 @@ pub(in crate::pdlp::milp) fn solve(
                 continue;
             }
         };
-        if let Some((loss, selection)) =
-            search::join(neighbors, &options, &start, slack, &mut budget)?
-        {
+        if let Some((loss, selection)) = search::join(&options, &start[..=n], slack, &mut budget)? {
             let mut x = vec![0.; p.num_vars()];
             let mut total = 0;
             for e in &edges {

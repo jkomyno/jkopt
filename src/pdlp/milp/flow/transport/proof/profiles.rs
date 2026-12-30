@@ -11,6 +11,7 @@ pub(super) enum Limit {
     Work,
 }
 
+#[derive(Clone, Copy, Default)]
 struct Choice<'a> {
     other: usize,
     price: &'a [i64],
@@ -81,9 +82,9 @@ pub(super) fn build(
 ) -> Result<[usize; N + 1], Limit> {
     out.clear();
     let mut start = [0; N + 1];
-    let mut entries = Vec::with_capacity(amounts.len());
+    let mut scratch = [Choice::default(); N];
     for (i, &units) in amounts.iter().enumerate() {
-        entries.clear();
+        let mut count = 0;
         // Parallel edges are excluded, so these losses refer to
         // distinct neighbors. Charge them only for this local test.
         for edge in edges {
@@ -92,12 +93,14 @@ pub(super) fn build(
             }
             let side = usize::from(edge.ends[1] == i);
             let from = edge.tails[1 - side];
-            entries.push(Choice {
+            scratch[count] = Choice {
                 other: edge.ends[1 - side],
                 price: &table.prices[edge.prices(side)],
                 with_neighbor: &table.tails[from..=from + edge.cap],
-            });
+            };
+            count += 1;
         }
+        let entries = &mut scratch[..count];
         budget
             .take((units + 1) * (units + 1) * entries.len())
             .ok_or(Limit::Work)?;
@@ -126,7 +129,7 @@ pub(super) fn build(
             loss: -best[i],
         };
         List {
-            entries: &entries,
+            entries,
             suffix,
             width,
         }
