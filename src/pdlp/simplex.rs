@@ -17,6 +17,7 @@ use super::{
 };
 use crate::Csr;
 use factor::Factor;
+use std::sync::{Arc, Weak};
 
 // Reserve five bits for amplification of small bound errors when a
 // row coefficient is large enough for rounding to consume the tolerance.
@@ -210,19 +211,27 @@ fn pricing_runs(rows: &Csr<f64>) -> Vec<(usize, usize)> {
     }
 }
 
-pub(super) struct Simplex {
+// Equilibration and pricing depend only on the fixed matrix. Sibling
+// LPs share these arrays but always own their factors, basis and work.
+struct Matrix {
     rows: Csr<f64>,
     columns: Csr<f64>,
     pricing_rows: PricingRows,
-    factor: Box<Factor>,
-    weights: Vec<f64>,
     scale: Vec<f64>,
+}
+
+pub(super) struct Simplex {
+    matrix: Arc<Matrix>,
+    // Set only for the default scaling used by branch probes.
+    source: Weak<Csr<f64>>,
+    factor: Factor,
+    weights: Vec<f64>,
     basic: Vec<usize>,
     status: Vec<BasisStatus>,
     cold: bool,
     energy_scaled: bool,
     pricing: DualPricing,
-    work: Box<Workspace>,
+    work: Workspace,
 }
 
 // Reuse allocations between node LPs. Only the basis and pricing
@@ -475,7 +484,22 @@ impl Moves {
 
 impl Simplex {
     pub(super) fn new(problem: &Problem) -> Result<Self, SettingsError> {
-        Self::equilibrate(problem, None, false)
+        let mut simplex = Self::equilibrate(problem, None, false)?;
+        simplex.source = problem.constraint_identity();
+        Ok(simplex)
+    }
+
+    pub(super) fn probe(&self, problem: &Problem) -> Result<Self, SettingsError> {
+        // A custom scaling or a changed coefficient invalidates the
+        // cache, even if the dimensions are still the same.
+        if !std::ptr::eq(self.source.as_ptr(), problem.constraints()) {
+            return Self::new(problem);
+        }
+        Ok(Self::with_matrix(
+            problem,
+            Arc::clone(&self.matrix),
+            vec![1.; problem.num_rows()],
+        ))
     }
 
     pub(super) fn automatic(problem: &Problem, iterations: u64) -> Result<Self, SettingsError> {
@@ -573,14 +597,14 @@ impl Simplex {
         }
 
         let mut order: Vec<_> = (0..n)
-            .filter(|&j| p.objective()[j] == 0. && self.columns.row(j).0.len() <= 6)
+            .filter(|&j| p.objective()[j] == 0. && self.matrix.columns.row(j).0.len() <= 6)
             .collect();
-        order.sort_by_key(|&j| self.columns.row(j).0.len());
+        order.sort_by_key(|&j| self.matrix.columns.row(j).0.len());
         let mut covered = vec![false; p.num_rows()];
         let mut count = 0;
 
         for j in order {
-            let (ix, vs) = self.columns.row(j);
+            let (ix, vs) = self.matrix.columns.row(j);
             let mut best = None;
             let mut largest = 0_f64;
             let mut score = 0.;
@@ -610,7 +634,7 @@ impl Simplex {
         if count > 0
             && !self
                 .factor
-                .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+                .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights)
         {
             self.reset(p);
         }
@@ -634,7 +658,7 @@ impl Simplex {
         for &(i, j) in groups {
             direction.fill(0.);
 
-            let (rows, values) = self.columns.row(j);
+            let (rows, values) = self.matrix.columns.row(j);
 
             for (&r, &v) in rows.iter().zip(values) {
                 direction[r as usize] = v;
@@ -814,23 +838,32 @@ impl Simplex {
     }
 
     fn with_scale(problem: &Problem, scale: Vec<f64>) -> Self {
-        let (n, m) = (problem.num_vars(), problem.num_rows());
+        let n = problem.num_vars();
         let mut rows = problem.constraints().clone();
         let row_scale: Vec<_> = scale[n..].iter().map(|&d| -1.0 / d).collect();
         rows.scale(&row_scale, &scale[..n]);
-        let mut simplex = Self {
+        let matrix = Arc::new(Matrix {
             pricing_rows: PricingRows::new(&rows),
             columns: rows.transpose(),
             rows,
-            factor: Box::default(),
-            weights: vec![1.0; m],
-            status: vec![Basic; scale.len()],
             scale,
-            basic: vec![0; m],
+        });
+        // Reset overwrites each scale with its starting edge weight.
+        Self::with_matrix(problem, matrix, row_scale)
+    }
+
+    fn with_matrix(problem: &Problem, matrix: Arc<Matrix>, weights: Vec<f64>) -> Self {
+        let mut simplex = Self {
+            status: vec![Basic; matrix.scale.len()],
+            basic: vec![0; problem.num_rows()],
+            matrix,
+            source: Weak::new(),
+            factor: Factor::default(),
+            weights,
             cold: true,
             energy_scaled: false,
             pricing: DualPricing::Exact,
-            work: Box::default(),
+            work: Workspace::default(),
         };
         simplex.reset(problem);
         simplex
@@ -876,7 +909,7 @@ impl Simplex {
             *j = n + i;
         }
 
-        *self.factor = Factor::default();
+        self.factor = Factor::default();
         self.weights.fill(1.0);
     }
 
@@ -891,7 +924,7 @@ impl Simplex {
     // Scaling preserves the row indices. A primal heuristic can borrow
     // this adjacency without depending on the signs or scales in [-A I].
     pub(super) fn column_rows(&self, j: usize) -> &[u32] {
-        self.columns.row(j).0
+        self.matrix.columns.row(j).0
     }
 
     pub(super) fn partition_basis(&self) -> PartitionBasis {
@@ -936,7 +969,7 @@ impl Simplex {
         }
         self.cold = !self
             .factor
-            .rebuild(&self.columns, &mut self.basic, &mut self.weights);
+            .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights);
 
         if self.cold {
             self.reset(problem);
@@ -1031,7 +1064,7 @@ impl Simplex {
         self.weights.fill(1.);
         self.cold = !self
             .factor
-            .rebuild(&self.columns, &mut self.basic, &mut self.weights);
+            .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights);
 
         if self.cold {
             self.reset(problem);
@@ -1102,10 +1135,13 @@ impl Simplex {
 
         prices.clear();
         prices.resize(self.basic.len(), 0.);
-        prices[k] = -self.scale[j];
+        prices[k] = -self.matrix.scale[j];
         self.factor.solve_transpose(prices);
 
-        for (v, d) in prices.iter_mut().zip(&self.scale[self.columns.nrows()..]) {
+        for (v, d) in prices
+            .iter_mut()
+            .zip(&self.matrix.scale[self.matrix.columns.nrows()..])
+        {
             *v /= d;
         }
 
@@ -1123,7 +1159,7 @@ impl Simplex {
         let n = problem.num_vars();
         let rows = problem.row_bounds();
         let error = |v: &[f64]| -> f64 {
-            self.scale[n..]
+            self.matrix.scale[n..]
                 .iter()
                 .enumerate()
                 .map(|(i, scale)| {
@@ -1166,9 +1202,9 @@ impl Simplex {
 
     // Scatter a sparse linear combination of rows of [-A I].
     fn price(&self, prices: &mut [f64]) {
-        let (structural, activity) = prices.split_at_mut(self.rows.ncols());
+        let (structural, activity) = prices.split_at_mut(self.matrix.rows.ncols());
 
-        let runs = match &self.pricing_rows {
+        let runs = match &self.matrix.pricing_rows {
             PricingRows::Sparse(runs) => runs.as_slice(),
             PricingRows::Dense(entries) if activity.iter().all(|v| v.is_finite()) => {
                 for (&value, row) in activity.iter().zip(entries.chunks_exact(structural.len())) {
@@ -1187,7 +1223,7 @@ impl Simplex {
 
         for (i, &value) in activity.iter().enumerate() {
             if value != 0.0 {
-                let (indices, entries) = self.rows.row(i);
+                let (indices, entries) = self.matrix.rows.row(i);
 
                 let mut end = 0;
 
@@ -1217,7 +1253,7 @@ impl Simplex {
     }
 
     fn pivot_row(&self, row: usize, pivot: &mut Pivot) {
-        let n = self.rows.ncols();
+        let n = self.matrix.rows.ncols();
         let prices = &mut pivot.prices;
         let support = &mut pivot.support;
         clear_work(prices, support);
@@ -1242,7 +1278,7 @@ impl Simplex {
             let mut size = support.len();
 
             for &i in support.iter() {
-                size += self.rows.row(i).0.len();
+                size += self.matrix.rows.row(i).0.len();
 
                 if size > 2 * limit {
                     support.clear();
@@ -1254,7 +1290,7 @@ impl Simplex {
             let count = support.len();
 
             for i in support.iter_mut() {
-                let (indices, entries) = self.rows.row(*i);
+                let (indices, entries) = self.matrix.rows.row(*i);
                 *i += n;
                 let value = prices[*i];
 
@@ -1294,7 +1330,7 @@ impl Simplex {
                 continue;
             }
 
-            let (indices, entries) = self.rows.row(i);
+            let (indices, entries) = self.matrix.rows.row(i);
 
             if support.len() + indices.len() <= limit {
                 support.extend(indices.iter().map(|&j| j as usize));
@@ -1322,10 +1358,10 @@ impl Simplex {
         clear_work(direction, affected);
 
         let limit = Factor::index_limit(direction.len());
-        let n = self.rows.ncols();
+        let n = self.matrix.rows.ncols();
 
         if column < n {
-            let (indices, entries) = self.columns.row(column);
+            let (indices, entries) = self.matrix.columns.row(column);
 
             if indices.len() <= limit {
                 affected.extend(indices.iter().map(|&i| i as usize));
@@ -1356,38 +1392,35 @@ impl Simplex {
         let balance = phase == Phase::DualFeasibility
             && m >= 512
             && (self.energy_scaled || n.saturating_mul(4) >= m.saturating_mul(7))
-            && self.rows.nnz() / m >= 6;
+            && self.matrix.rows.nnz() / m >= 6;
 
         let mut bounds = std::mem::take(&mut self.work.bounds);
         bounds.clear();
-        bounds.extend(
-            intervals(problem)
-                .zip(&self.scale)
-                .enumerate()
-                .map(|(j, (b, &d))| {
-                    if phase == Phase::DualFeasibility {
-                        // Any positive finite box intersects every recession
-                        // ray near zero. On wide bases temper variable scaling
-                        // and allow more activity in heavily scaled rows.
-                        let radius = if !balance {
-                            1.
-                        } else if j < n {
-                            1. / d.sqrt()
-                        } else {
-                            d.sqrt()
-                        };
-                        Interval {
-                            lo: if b.lo.is_finite() { 0.0 } else { -radius },
-                            hi: if b.hi.is_finite() { 0.0 } else { radius },
-                        }
+        bounds.extend(intervals(problem).zip(&self.matrix.scale).enumerate().map(
+            |(j, (b, &d))| {
+                if phase == Phase::DualFeasibility {
+                    // Any positive finite box intersects every recession
+                    // ray near zero. On wide bases temper variable scaling
+                    // and allow more activity in heavily scaled rows.
+                    let radius = if !balance {
+                        1.
+                    } else if j < n {
+                        1. / d.sqrt()
                     } else {
-                        Interval {
-                            lo: b.lo / d,
-                            hi: b.hi / d,
-                        }
+                        d.sqrt()
+                    };
+                    Interval {
+                        lo: if b.lo.is_finite() { 0.0 } else { -radius },
+                        hi: if b.hi.is_finite() { 0.0 } else { radius },
                     }
-                }),
-        );
+                } else {
+                    Interval {
+                        lo: b.lo / d,
+                        hi: b.hi / d,
+                    }
+                }
+            },
+        ));
         let width = self.status.len();
         let mut edge = std::mem::take(&mut self.work.edge);
         edge.clear();
@@ -1437,7 +1470,7 @@ impl Simplex {
             problem
                 .objective()
                 .iter()
-                .zip(&self.scale)
+                .zip(&self.matrix.scale)
                 .map(|(&v, &d)| v * d * problem.sense().sign()),
         );
 
@@ -1447,8 +1480,8 @@ impl Simplex {
 
         // Activity prices are not needed until the forward solve is
         // complete. Store its right hand side in their final slots.
-        let n = self.rows.ncols();
-        reduced.extend((0..self.basic.len()).map(|i| -z[n + i] - self.rows.row_dot(i, z)));
+        let n = self.matrix.rows.ncols();
+        reduced.extend((0..self.basic.len()).map(|i| -z[n + i] - self.matrix.rows.row_dot(i, z)));
         self.factor.solve(&mut reduced[n..]);
 
         for (i, &j) in self.basic.iter().enumerate() {
@@ -1769,7 +1802,7 @@ impl Simplex {
     // they cost a single forward solve, independent of the batch size.
     fn apply_flips(&mut self, state: &mut State, pivot: &mut Pivot, eps: f64) {
         let rhs = &mut pivot.cross;
-        let n = self.rows.ncols();
+        let n = self.matrix.rows.ncols();
 
         let touched = &mut pivot.cross_support;
         clear_work(rhs, touched);
@@ -1787,7 +1820,7 @@ impl Simplex {
             let delta = value - state.z[j];
 
             if j < n {
-                let (indices, values) = self.columns.row(j);
+                let (indices, values) = self.matrix.columns.row(j);
                 indexed &= touched.len() + indices.len() <= limit;
 
                 if indexed {
@@ -1868,7 +1901,7 @@ impl Simplex {
             .fold(distance, |max, (_, j, side, limit, pivot)| {
                 // Crossing a variable at zero can buy an apparent
                 // objective improvement on a nearly parallel row.
-                if j < self.columns.nrows()
+                if j < self.matrix.columns.nrows()
                     && state.z[j] == 0.
                     && state.bounds[j].endpoint(side) == 0.
                 {
@@ -2071,7 +2104,7 @@ impl Simplex {
         // Dual steepest edge. After the exchange, inverse row i becomes
         // r_i - (direction[i] / d) r_row. One forward solve supplies all
         // cross terms <r_i, r_row> for the squared norms.
-        let n = self.rows.ncols();
+        let n = self.matrix.rows.ncols();
         let inverse_row = &pivot.prices[n..];
         let touched = &mut pivot.cross_support;
         let norm = if pivot.support.is_empty() {
@@ -2118,7 +2151,7 @@ impl Simplex {
     }
 
     fn large_rows(&self, tolerance: f64) -> bool {
-        self.scale[self.columns.nrows()..]
+        self.matrix.scale[self.matrix.columns.nrows()..]
             .iter()
             .any(|&d| d * (8. * f64::EPSILON) > tolerance)
     }
@@ -2127,13 +2160,13 @@ impl Simplex {
         let n = problem.num_vars();
         let x: Vec<_> = state.z[..n]
             .iter()
-            .zip(&self.scale)
+            .zip(&self.matrix.scale)
             .map(|(z, d)| z * d)
             .collect();
 
         let mut delta: Vec<_> = state.z[n..]
             .iter()
-            .zip(&self.scale[n..])
+            .zip(&self.matrix.scale[n..])
             .enumerate()
             .map(|(i, (&z, &d))| certificate::activity_minus(problem, i, &x, z * d) / d)
             .collect();
@@ -2165,7 +2198,7 @@ impl Simplex {
 
         if !state.z[n..]
             .iter()
-            .zip(&self.scale[n..])
+            .zip(&self.matrix.scale[n..])
             .any(|(&z, &d)| z.abs().max(1.) * d > threshold)
         {
             return None;
@@ -2207,14 +2240,14 @@ impl Simplex {
     }
 
     fn amplified(&self, j: usize, miss: f64, tolerance: f64) -> bool {
-        let n = self.columns.nrows();
-        miss * self.scale[j] > tolerance
+        let n = self.matrix.columns.nrows();
+        miss * self.matrix.scale[j] > tolerance
             || (j < n && {
-                let (indices, entries) = self.columns.row(j);
+                let (indices, entries) = self.matrix.columns.row(j);
                 indices
                     .iter()
                     .zip(entries)
-                    .any(|(&i, a)| miss * a.abs() * self.scale[n + i as usize] > tolerance)
+                    .any(|(&i, a)| miss * a.abs() * self.matrix.scale[n + i as usize] > tolerance)
             })
     }
 
@@ -2230,7 +2263,7 @@ impl Simplex {
     ) -> bool {
         if !self
             .factor
-            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+            .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights)
         {
             return false;
         }
@@ -2549,13 +2582,13 @@ impl Simplex {
                     }
                     direction.truncate(n);
 
-                    for (a, d) in direction.iter_mut().zip(&self.scale) {
+                    for (a, d) in direction.iter_mut().zip(&self.matrix.scale) {
                         *a *= d;
                     }
 
                     let vertex = state.z[..n]
                         .iter()
-                        .zip(&self.scale)
+                        .zip(&self.matrix.scale)
                         .map(|(v, d)| v * d)
                         .collect();
                     let points = std::iter::once(vertex)
@@ -2600,7 +2633,7 @@ impl Simplex {
         let n = problem.num_vars();
         let y: Vec<_> = inverse
             .iter()
-            .zip(&self.scale[n..])
+            .zip(&self.matrix.scale[n..])
             .map(|(a, d)| a * sign / d)
             .collect();
 
@@ -2650,7 +2683,7 @@ impl Simplex {
         let shifted = y
             .iter()
             .zip(shift)
-            .zip(&self.scale[n..])
+            .zip(&self.matrix.scale[n..])
             .map(|((&a, b), d)| a + 1e-9 * b / d)
             .collect();
         let proof = certificate::farkas(problem, bounds, shifted)
@@ -2666,7 +2699,7 @@ impl Simplex {
     // Move each nonbasic variable slightly inside its interval and solve
     // for the basic ones, which absorb the shift if strictly feasible.
     fn interior(&self, state: &State) -> Vec<f64> {
-        let n = self.rows.ncols();
+        let n = self.matrix.rows.ncols();
         let mut z = state.z.clone();
 
         for &j in &self.basic {
@@ -2685,7 +2718,7 @@ impl Simplex {
         }
 
         let mut rhs: Vec<_> = (0..self.basic.len())
-            .map(|i| -z[n + i] - self.rows.row_dot(i, &z))
+            .map(|i| -z[n + i] - self.matrix.rows.row_dot(i, &z))
             .collect();
         self.factor.solve(&mut rhs);
 
@@ -2694,7 +2727,7 @@ impl Simplex {
         }
         z.truncate(n);
 
-        for (v, d) in z.iter_mut().zip(&self.scale) {
+        for (v, d) in z.iter_mut().zip(&self.matrix.scale) {
             *v *= d;
         }
 
@@ -2711,7 +2744,7 @@ impl Simplex {
         y: &mut [f64],
     ) -> Vec<f64> {
         let n = x.len();
-        let units = &self.scale[n..];
+        let units = &self.matrix.scale[n..];
         let mut residual: Vec<_> = products
             .activity
             .iter()
@@ -2737,14 +2770,14 @@ impl Simplex {
 
         for (i, &j) in self.basic.iter().enumerate() {
             if j < n {
-                x[j] += self.scale[j] * residual[i];
+                x[j] += self.matrix.scale[j] * residual[i];
                 // B contains -A with power-of-two scaling. Subtract the
                 // transpose product before rounding, as for the primal
                 // residual above. One ulp here can move the dual bound.
                 let cost = problem.sense().sign() * problem.objective()[j];
                 let mut reduced = certificate::Dot::default();
-                reduced.add(cost, self.scale[j]);
-                let (indices, entries) = self.columns.row(j);
+                reduced.add(cost, self.matrix.scale[j]);
+                let (indices, entries) = self.matrix.columns.row(j);
 
                 for (&row, &a) in indices.iter().zip(entries) {
                     let r = row as usize;
@@ -2753,7 +2786,7 @@ impl Simplex {
                 price[i] = reduced.value();
 
                 if !price[i].is_finite() {
-                    price[i] = (cost - products.aty[j]) * self.scale[j];
+                    price[i] = (cost - products.aty[j]) * self.matrix.scale[j];
                 }
             }
         }
@@ -2834,11 +2867,11 @@ impl Simplex {
         let (x, activity) = state.z.split_at_mut(problem.num_vars());
         let mut y = state.reduced.split_off(problem.num_vars());
 
-        for (v, d) in x.iter_mut().zip(&self.scale) {
+        for (v, d) in x.iter_mut().zip(&self.matrix.scale) {
             *v *= d;
         }
 
-        for (v, d) in y.iter_mut().zip(&self.scale[problem.num_vars()..]) {
+        for (v, d) in y.iter_mut().zip(&self.matrix.scale[problem.num_vars()..]) {
             *v /= d;
         }
 
@@ -3068,6 +3101,42 @@ mod tests {
     use crate::Bounds;
 
     #[test]
+    fn branch_probes_share_only_matching_default_coefficients() {
+        let build = |a| {
+            Problem::maximize(
+                vec![1., 2.],
+                Csr::from_triplets(1, 2, [(0, 0, a), (0, 1, 1.)]).unwrap(),
+                Bounds::at_most(vec![3.]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+            )
+            .unwrap()
+        };
+        let p = build(16.);
+        let mut parent = Simplex::new(&p).unwrap();
+        let settings = Settings::default();
+        let lp = parent.solve(&p, &settings);
+        assert_eq!(lp.status, Status::Optimal);
+        let mut child = p.clone();
+        child
+            .set_var_bounds(Bounds::new(vec![0.; 2], vec![1., 0.]).unwrap())
+            .unwrap();
+        let mut probe = parent.probe(&child).unwrap();
+        assert!(Arc::ptr_eq(&parent.matrix, &probe.matrix));
+        probe.extend_basis(&child, &parent);
+        assert_eq!(probe.solve(&child, &settings).objective, 3. / 16.);
+        assert_eq!(parent.solve(&p, &settings).objective, lp.objective);
+        let different = build(8.);
+        let mut rebuilt = parent.probe(&different).unwrap();
+        assert!(!Arc::ptr_eq(&parent.matrix, &rebuilt.matrix));
+        assert_eq!(rebuilt.solve(&different, &settings).objective, 2.25);
+
+        let plain = Simplex::unscaled(&p).unwrap();
+        let standard = plain.probe(&p).unwrap();
+        assert!(!Arc::ptr_eq(&plain.matrix, &standard.matrix));
+        assert_eq!(parent.matrix.scale, standard.matrix.scale);
+    }
+
+    #[test]
     fn zero_cost_start_compares_violations_in_scaled_rows() {
         // With x=0 the scaled errors are (1, 1, 0). At x=1 they are
         // (0, 0, 1), even though the last row has the largest units.
@@ -3116,8 +3185,8 @@ mod tests {
         .unwrap();
         let dense = Simplex::new(&p).unwrap();
         let mut sparse = Simplex::new(&p).unwrap();
-        sparse.pricing_rows = PricingRows::Sparse(vec![]);
-        assert!(matches!(dense.pricing_rows, PricingRows::Dense(_)));
+        Arc::get_mut(&mut sparse.matrix).unwrap().pricing_rows = PricingRows::Sparse(vec![]);
+        assert!(matches!(dense.matrix.pricing_rows, PricingRows::Dense(_)));
 
         for first in [0., -1e-10, 3.25, f64::INFINITY] {
             let mut prices = vec![0.25; n];
@@ -3402,17 +3471,17 @@ mod tests {
         };
         let lp = build(128);
         let m = lp.num_rows();
-        let scale = Simplex::automatic(&lp, 512).unwrap().scale;
+        let scale = &Simplex::automatic(&lp, 512).unwrap().matrix.scale;
         assert!(scale[0] < scale[30]);
         assert!(scale[2 * m] > 1.);
         assert_eq!(
-            Simplex::automatic(&lp, 511).unwrap().scale,
-            Simplex::new(&lp).unwrap().scale
+            Simplex::automatic(&lp, 511).unwrap().matrix.scale,
+            Simplex::new(&lp).unwrap().matrix.scale
         );
         let large = build(1025);
         assert_eq!(
-            Simplex::automatic(&large, 10000).unwrap().scale,
-            Simplex::new(&large).unwrap().scale
+            Simplex::automatic(&large, 10000).unwrap().matrix.scale,
+            Simplex::new(&large).unwrap().matrix.scale
         );
     }
 
@@ -3433,21 +3502,24 @@ mod tests {
         };
         let p = build(1.);
         let scaled = Simplex::automatic(&p, 1024).unwrap();
-        assert_eq!(&scaled.scale[..n], &[1.; 256]);
-        assert_eq!(&scaled.scale[n..], &[8.; 256]);
+        assert_eq!(&scaled.matrix.scale[..n], &[1.; 256]);
+        assert_eq!(&scaled.matrix.scale[n..], &[8.; 256]);
         assert_eq!(
-            Simplex::automatic(&p, 1023).unwrap().scale,
-            Simplex::new(&p).unwrap().scale
+            Simplex::automatic(&p, 1023).unwrap().matrix.scale,
+            Simplex::new(&p).unwrap().matrix.scale
         );
         let concentrated = build(100.);
         assert_eq!(
-            Simplex::automatic(&concentrated, 1024).unwrap().scale,
-            Simplex::new(&concentrated).unwrap().scale
+            Simplex::automatic(&concentrated, 1024)
+                .unwrap()
+                .matrix
+                .scale,
+            Simplex::new(&concentrated).unwrap().matrix.scale
         );
         let tiny = build(1e-12);
         assert_eq!(
-            Simplex::automatic(&tiny, 1024).unwrap().scale,
-            Simplex::new(&tiny).unwrap().scale
+            Simplex::automatic(&tiny, 1024).unwrap().matrix.scale,
+            Simplex::new(&tiny).unwrap().matrix.scale
         );
     }
 
@@ -3519,7 +3591,7 @@ mod tests {
         .unwrap();
         let mut reused = Simplex::unscaled(&p).unwrap();
         let mut fresh = Simplex::unscaled(&p).unwrap();
-        fresh.pricing_rows = PricingRows::Sparse(vec![]);
+        Arc::get_mut(&mut fresh.matrix).unwrap().pricing_rows = PricingRows::Sparse(vec![]);
 
         for (k, limit) in [1, 0, 1000, 2, 1000].into_iter().enumerate() {
             p.set_objective((0..n).map(|j| 1. + ((j + 3 * k) % 19) as f64).collect())
@@ -3535,7 +3607,7 @@ mod tests {
                 ..Settings::default()
             };
 
-            *fresh.work = Workspace::default();
+            fresh.work = Workspace::default();
             let a = reused.solve(&p, &settings);
             let b = fresh.solve(&p, &settings);
             assert_eq!(

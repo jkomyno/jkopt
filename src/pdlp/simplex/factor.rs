@@ -130,9 +130,15 @@ pub(super) struct Factor {
     factor_nnz: usize,
     // Count actual entries, excluding dense padding, for the rebuild policy.
     update_nnz: usize,
+    rebuild: Option<Box<Rebuild>>,
+}
+
+// Starting from an activity basis requires no elimination. Allocate
+// the workspace at the first rebuild and keep its buffers thereafter.
+#[derive(Default)]
+struct Rebuild {
     elimination: Elimination,
     spare: Vec<Entries>,
-    // Rebuild scratch. Keep the buffers across basis changes.
     active: Vec<bool>,
     pivots: Entries,
     upper: Vec<Eta>,
@@ -376,7 +382,8 @@ impl Factor {
         let m = basic.len();
         let n = columns.nrows();
 
-        let active = &mut self.active;
+        let scratch = self.rebuild.get_or_insert_default();
+        let active = &mut scratch.active;
         active.clear();
         active.resize(m, true);
 
@@ -386,7 +393,7 @@ impl Factor {
             }
         }
 
-        let workspace = &mut self.spare;
+        let workspace = &mut scratch.spare;
 
         for mut e in self.factors.drain(..) {
             if e.entries.capacity() > 0 {
@@ -395,14 +402,14 @@ impl Factor {
             }
         }
 
-        let matrix = &mut self.elimination;
+        let matrix = &mut scratch.elimination;
         matrix.reset(m);
         matrix
             .columns
             .reserve_exact(active.iter().filter(|&&a| a).count());
         // Unit activity columns can be eliminated immediately. Their
         // rows contribute only to the upper triangular factor.
-        let pivots = &mut self.pivots;
+        let pivots = &mut scratch.pivots;
         pivots.clear();
         pivots.extend(basic.iter().copied().zip(weights.iter().copied()));
 
@@ -422,7 +429,7 @@ impl Factor {
                 .filter_map(|(i, &v)| (!v).then_some((i, 1.0))),
         );
 
-        let upper = &mut self.upper;
+        let upper = &mut scratch.upper;
         upper.clear();
         upper.reserve(matrix.columns.len());
 

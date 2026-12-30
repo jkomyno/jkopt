@@ -584,6 +584,12 @@ impl Problem {
         &self.constraints
     }
 
+    // Keep an identity for cached representations without extending
+    // the lifetime of the matrix data.
+    pub(crate) fn constraint_identity(&self) -> std::sync::Weak<Csr<f64>> {
+        Arc::downgrade(&self.constraints)
+    }
+
     /// Bounds on `A x`.
     #[must_use]
     pub fn row_bounds(&self) -> &Bounds {

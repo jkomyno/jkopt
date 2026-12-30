@@ -430,7 +430,7 @@ fn evaluate(
     child.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
     let simplex = match workspace {
         Some(simplex) => simplex,
-        None => workspace.insert(Simplex::new(&child).ok()?),
+        None => workspace.insert(parent.probe(&child).ok()?),
     };
     simplex.extend_basis(&child, parent);
 

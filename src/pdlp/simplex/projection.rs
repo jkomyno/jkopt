@@ -204,7 +204,7 @@ impl Simplex {
         mut y: Vec<f64>,
         expired: impl Fn() -> bool,
     ) -> Option<Certificate> {
-        let units = &self.scale[problem.num_vars()..];
+        let units = &self.matrix.scale[problem.num_vars()..];
         let rows = problem.row_bounds();
 
         for (v, d) in y.iter_mut().zip(units) {
@@ -232,7 +232,7 @@ impl Simplex {
                     continue;
                 }
 
-                let (indices, values) = self.columns.row(j);
+                let (indices, values) = self.matrix.columns.row(j);
                 let mut price = 0.0;
                 let mut magnitude = 0.0;
                 let mut length = 0.0;

@@ -53,10 +53,10 @@ impl Simplex {
         let mut state = self.start(p, Phase::Optimize);
 
         for (j, &v) in x.iter().enumerate() {
-            state.z[j] = v / self.scale[j];
+            state.z[j] = v / self.matrix.scale[j];
         }
         for i in 0..p.num_rows() {
-            state.z[n + i] = p.constraints().row_dot(i, x) / self.scale[n + i];
+            state.z[n + i] = p.constraints().row_dot(i, x) / self.matrix.scale[n + i];
         }
         let mut direction = vec![0.; p.num_rows()];
         let mut count = 0;
@@ -74,7 +74,7 @@ impl Simplex {
 
             direction.fill(0.);
 
-            let (ids, values) = self.columns.row(j);
+            let (ids, values) = self.matrix.columns.row(j);
 
             for (&i, &a) in ids.iter().zip(values) {
                 direction[i as usize] = a;
@@ -133,9 +133,11 @@ impl Simplex {
                 self.factor.update(row, &direction, &[]);
 
                 if self.factor.needs_rebuild(n)
-                    && !self
-                        .factor
-                        .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+                    && !self.factor.rebuild(
+                        &self.matrix.columns,
+                        &mut self.basic,
+                        &mut self.weights,
+                    )
                 {
                     self.reset(p);
                     self.cold = true;
@@ -146,7 +148,7 @@ impl Simplex {
 
         if !self
             .factor
-            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+            .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights)
         {
             self.reset(p);
             self.cold = true;
@@ -237,6 +239,7 @@ impl Simplex {
             }
 
             if !self
+                .matrix
                 .rows
                 .row(i)
                 .0
@@ -267,7 +270,7 @@ impl Simplex {
 
             row.fill(0.);
 
-            let (ids, a) = self.rows.row(i);
+            let (ids, a) = self.matrix.rows.row(i);
 
             for (&j, &v) in ids.iter().zip(a) {
                 let k = pos[j as usize];
@@ -350,7 +353,7 @@ impl Simplex {
         let mut delta = vec![0.; p.num_vars()];
 
         for (&j, &v) in cols.iter().zip(&d) {
-            delta[j] = v * self.scale[j];
+            delta[j] = v * self.matrix.scale[j];
         }
 
         if delta.iter().any(|v| !v.is_finite()) {
@@ -436,7 +439,7 @@ impl Simplex {
         }
         if !self
             .factor
-            .rebuild(&self.columns, &mut self.basic, &mut self.weights)
+            .rebuild(&self.matrix.columns, &mut self.basic, &mut self.weights)
         {
             self.reset(p);
             self.cold = true;
