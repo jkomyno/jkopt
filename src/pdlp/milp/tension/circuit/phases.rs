@@ -69,15 +69,20 @@ struct Shift {
     events: u64,
     touched: u64,
     start: usize,
+    reverse: usize,
     end: usize,
 }
 
-fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
+fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<u16>) {
     let mut near = [0_u64; LIMIT];
-
-    for e in links.iter().filter(|e| e.narrow) {
-        near[e.a] |= 1 << e.b;
-        near[e.b] |= 1 << e.a;
+    let mut neighbors = [0_u64; LIMIT];
+    for e in links {
+        neighbors[e.a] |= 1 << e.b;
+        neighbors[e.b] |= 1 << e.a;
+        if e.narrow {
+            near[e.a] |= 1 << e.b;
+            near[e.b] |= 1 << e.a;
+        }
     }
 
     let component = |i: usize, skip: u64| {
@@ -92,7 +97,8 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
         done
     };
 
-    let mut groups = Vec::new();
+    let narrow: usize = near[..n].iter().map(|m| m.count_ones() as usize).sum();
+    let mut groups = Vec::with_capacity(n + narrow + narrow / 2 + links.len());
     let mut parts = [0_u64; LIMIT];
 
     for i in 0..n {
@@ -113,17 +119,35 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
     groups.dedup();
 
     let mut cuts = Vec::with_capacity(groups.len());
-    let mut terms = Vec::new();
+    // The graph has one tariff per unordered pair. Count each
+    // crossing once, from its endpoint inside the shifted group.
+    let count = groups
+        .iter()
+        .map(|&events| {
+            bits(events)
+                .map(|j| (neighbors[j] & !events).count_ones() as usize)
+                .sum::<usize>()
+        })
+        .sum();
+    let mut terms = Vec::with_capacity(count);
 
     for events in groups {
         let start = terms.len();
+        let mut reverse = start;
         let mut touched = 0_u64;
 
         for (i, e) in links.iter().enumerate() {
             let a = events >> e.a & 1;
 
             if a != events >> e.b & 1 {
-                terms.push((i as u16, a != 0));
+                // Keep the two orientations contiguous. Costs are
+                // integral, so their order within each part is free.
+                let last = terms.len();
+                terms.push(i as u16);
+                if a == 0 {
+                    terms.swap(reverse, last);
+                    reverse += 1;
+                }
                 touched |= 1_u64 << e.a | 1_u64 << e.b;
             }
         }
@@ -132,6 +156,7 @@ fn shifts(links: &[Link], n: usize) -> (Vec<Shift>, Vec<(u16, bool)>) {
                 events,
                 touched,
                 start,
+                reverse,
                 end: terms.len(),
             });
         }
@@ -171,12 +196,12 @@ struct Search {
     period: i32,
     reverse_end: [u8; LIMIT],
     links: Vec<Link>,
-    terms: Vec<(u16, bool)>,
+    terms: Vec<u16>,
     tables: Vec<[i32; LIMIT * 2]>,
 }
 
 impl Search {
-    fn new(period: i32, mut links: Vec<Link>, terms: Vec<(u16, bool)>) -> Self {
+    fn new(period: i32, mut links: Vec<Link>, terms: Vec<u16>) -> Self {
         let p = period as usize;
         let size = links
             .iter()
@@ -220,25 +245,29 @@ impl Search {
         let mut score = [0; LIMIT];
         let p = self.period as usize;
 
-        for &(i, reverse) in &self.terms[cut.start..cut.end] {
-            let link = &self.links[i as usize];
-            let diff = (time[link.b] - time[link.a] + self.period) as usize;
-            let d = if diff >= p { diff - p } else { diff };
-            let table = &self.tables[link.table[level] as usize];
+        for (indexes, reverse) in [
+            (cut.start..cut.reverse, false),
+            (cut.reverse..cut.end, true),
+        ] {
+            for &i in &self.terms[indexes] {
+                let link = &self.links[i as usize];
+                let diff = (time[link.b] - time[link.a] + self.period) as usize;
+                let d = if diff >= p { diff - p } else { diff };
+                let table = &self.tables[link.table[level] as usize];
 
-            if reverse {
-                let end = self.reverse_end[d] as usize;
+                if reverse {
+                    let end = self.reverse_end[d] as usize;
 
-                for (v, &c) in score.iter_mut().zip(table[end - LIMIT..end].iter().rev()) {
-                    *v += c;
-                }
-            } else {
-                for (v, &c) in score.iter_mut().zip(&table[d..d + LIMIT]) {
-                    *v += c;
+                    for (v, &c) in score.iter_mut().zip(table[end - LIMIT..end].iter().rev()) {
+                        *v += c;
+                    }
+                } else {
+                    for (v, &c) in score.iter_mut().zip(&table[d..d + LIMIT]) {
+                        *v += c;
+                    }
                 }
             }
         }
-
         let best = *score[..p].iter().min().unwrap();
         // Zero shift wins ties when no random choice is requested.
         if temp == 0 && score[0] == best {
@@ -393,7 +422,7 @@ mod tests {
                 assert_eq!(v, best);
             }
 
-            let mut engine = Search::new(p as i32, vec![link], vec![(0, false)]);
+            let engine = Search::new(p as i32, vec![link], vec![0]);
             for d in 0..p {
                 let end = engine.reverse_end[d] as usize;
                 assert_eq!((end - 1) % p, d);
@@ -402,11 +431,11 @@ mod tests {
 
             for i in [0, 1] {
                 let mut x = std::array::from_fn(|_| draw(p) as i32);
-                engine.terms[0].1 = i == 0;
                 let cut = Shift {
                     events: 1 << i,
                     touched: 3,
                     start: 0,
+                    reverse: i,
                     end: 1,
                 };
                 engine.move_set(&mut x, &cut, 0, 0, &mut draw);
@@ -463,6 +492,23 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             let (mut moves, terms) = shifts(&links, LIMIT);
+            for cut in &moves {
+                let mut seen = 0_u64;
+                for k in cut.start..cut.end {
+                    let i = terms[k] as usize;
+                    let edge = &links[i];
+                    let left = (cut.events >> edge.a) & 1;
+                    assert_ne!(left, (cut.events >> edge.b) & 1);
+                    assert_eq!(left != 0, k >= cut.reverse);
+                    assert_eq!(seen >> i & 1, 0);
+                    seen |= 1 << i;
+                }
+                let crossing = links
+                    .iter()
+                    .filter(|e| (cut.events >> e.a ^ cut.events >> e.b) & 1 != 0)
+                    .count();
+                assert_eq!(seen.count_ones() as usize, crossing);
+            }
             let search = Search::new(p as i32, links, terms);
             let mut expected = std::array::from_fn(|_| draw(p) as i32);
             let mut actual = expected;
