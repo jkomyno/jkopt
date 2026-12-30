@@ -5,6 +5,7 @@
 pub(super) mod balances;
 mod bound;
 mod exchange;
+mod history;
 mod read;
 
 use super::{Csr, Pricing, Row};
@@ -163,7 +164,12 @@ impl Search<'_> {
     /// job starting after release must have been blocked immediately
     /// before its start. Otherwise shifting it one period earlier is
     /// feasible, with a nonincreasing cost and a smaller sum of starts.
-    fn visit<const PRICED: bool, const WIDE: bool>(&mut self, state: State) -> Option<()> {
+    fn visit<const PRICED: bool, const WIDE: bool, const RECORDS: usize>(
+        &mut self,
+        state: State,
+        past: &mut [history::Prefix; RECORDS],
+        total: u16,
+    ) -> Option<()> {
         if state.lower > (self.ceiling - 1) * SCALE {
             return Some(());
         }
@@ -177,6 +183,12 @@ impl Search<'_> {
         }
 
         let t = state.time;
+        if RECORDS != 0
+            && self.events.new[t] != 0
+            && history::dominated(past, state, total, self.model, &self.ending)
+        {
+            return Some(());
+        }
         let waiting = state.pending & self.events.arrived[t];
         let newly_possible = self.events.new[t] | !self.events.fits::<WIDE>(state.previous);
         let eligible = waiting & self.events.fits::<WIDE>(state.room) & newly_possible;
@@ -387,15 +399,25 @@ impl Search<'_> {
                         self.ending[t + job.duration] += job.load;
                         self.finishing[t + job.duration] |= 1 << i;
                     }
-                    let result = self.visit::<PRICED, WIDE>(State {
-                        time: event,
-                        pending: state.pending ^ selected,
-                        room: room + self.ending[event],
-                        previous: room,
-                        cost,
-                        lower: estimate,
-                        free,
-                    });
+                    // The sum of starts is at most 64 * 255.
+                    let sum = if RECORDS == 0 {
+                        0
+                    } else {
+                        total + t as u16 * selected.count_ones() as u16
+                    };
+                    let result = self.visit::<PRICED, WIDE, RECORDS>(
+                        State {
+                            time: event,
+                            pending: state.pending ^ selected,
+                            room: room + self.ending[event],
+                            previous: room,
+                            cost,
+                            lower: estimate,
+                            free,
+                        },
+                        past,
+                        sum,
+                    );
 
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
@@ -412,6 +434,18 @@ impl Search<'_> {
             subset = (subset - 1) & choices;
         }
         Some(())
+    }
+
+    // Start fresh at each ceiling. An earlier search may have pruned
+    // the same prefix under a stricter cutoff. Long jobs and the short
+    // price-free probe need neither records nor a sum of start times.
+    fn pass<const PRICED: bool, const WIDE: bool>(&mut self, first: State) -> Option<()> {
+        if PRICED && history::supported(self.model) {
+            let mut past = [history::Prefix::default(); history::SLOTS];
+            self.visit::<PRICED, WIDE, { history::SLOTS }>(first, &mut past, 0)
+        } else {
+            self.visit::<PRICED, WIDE, 0>(first, &mut [], 0)
+        }
     }
 
     fn optimize<const PRICED: bool>(&mut self, maximum: i32) -> Option<()> {
@@ -433,9 +467,9 @@ impl Search<'_> {
         while bound <= maximum {
             self.ceiling = (bound + step).min(maximum + 1);
             if self.model.capacity <= CAPACITY {
-                self.visit::<PRICED, false>(first)?;
+                self.pass::<PRICED, false>(first)?;
             } else {
-                self.visit::<PRICED, true>(first)?;
+                self.pass::<PRICED, true>(first)?;
             }
 
             if self.found {
