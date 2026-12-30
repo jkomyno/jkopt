@@ -38,6 +38,7 @@ GENERATED = (
     "cycles",
     "inventory",
     "stock-prices",
+    "shared-lots",
     "transport",
     "lanes",
     "scaled-transport",
@@ -202,6 +203,10 @@ def generated(seed, count, panel="generated"):
         families = [
             (check_transport_scale, suite) for suite in check_transport_scale.SHAPES
         ]
+    elif panel == "shared-lots":
+        import check_shared_lots
+
+        families = [(check_shared_lots, suite) for suite in check_shared_lots.SUITES]
     elif panel in ("inventory", "stock-prices"):
         import check_lot_flows
 
