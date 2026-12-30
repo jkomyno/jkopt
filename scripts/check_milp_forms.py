@@ -47,6 +47,7 @@ GENERATED = (
     "terminals",
     "distribution",
     "shifts",
+    "large-shifts",
     "reserves",
 )
 FIELDS = (
@@ -133,10 +134,11 @@ def generated(seed, count, panel="generated"):
             "distribution": routes.DISTRIBUTION,
         }[panel]
         families = [(routes, suite) for suite in suites]
-    elif panel == "shifts":
+    elif panel in ("shifts", "large-shifts"):
         import check_shift_windows as shifts
 
-        families = [(shifts, suite) for suite in shifts.SUITES]
+        suites = shifts.SUITES if panel == "shifts" else shifts.LARGE
+        families = [(shifts, suite) for suite in suites]
     elif panel == "large-transport":
         import check_transport_scale
 

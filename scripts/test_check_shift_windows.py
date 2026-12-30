@@ -5,7 +5,7 @@
 import unittest
 
 import check_start_choices as choices
-from check_shift_windows import SUITES, generate, mps, optimum
+from check_shift_windows import LARGE, SUITES, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
 
 
@@ -21,6 +21,25 @@ class OverlappingShifts(KnownOptimum):
             for suite in SUITES:
                 case = generate(seed, suite)
                 self.assert_highs_optimum(mps(case), optimum(case))
+
+    def test_large_loads_use_the_original_units(self):
+        for suite in LARGE:
+            case = generate(671443, suite)
+            self.assertGreater(case.limit, 255)
+            self.assert_highs_optimum(mps(case), optimum(case))
+            small = case._replace(
+                jobs=tuple(sorted(case.jobs, key=lambda j: min(j.starts))[:4])
+            )
+            self.assertEqual(optimum(small), choices.optimum(small))
+
+        # A single extra item makes the first overlapping pair too large.
+        jobs = (
+            choices.Job(1, 1000, 1, (1, 2)),
+            choices.Job(1, 1001, 1, (1, 2)),
+        )
+        case = choices.Case(jobs, 2000, "direct")
+        self.assertEqual(optimum(case), 1)
+        self.assertEqual(optimum(case._replace(limit=2001)), 0)
 
     def test_equal_footprints_can_have_different_priorities(self):
         for seed in range(731373, 731379):

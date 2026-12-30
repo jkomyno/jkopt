@@ -10,9 +10,35 @@ from check_start_choices import Case, Job, mps
 from compare_known_milp import panel_options, run_panel, seeded_panel
 
 SUITES = ("balances", "direct", "peak", "direct-peak", "paired", "paired-peak")
+LARGE = (
+    "units",
+    "direct-units",
+    "noisy-peak",
+    "direct-noisy",
+    "noisy",
+    "direct-units-peak",
+)
 
 
 def generate(seed, suite):
+    if suite in LARGE:
+        direct = suite.startswith("direct-")
+        peak = suite.endswith("-peak")
+        encoding = "peak" if peak else "balances"
+        if direct:
+            encoding = "direct-peak" if peak else "direct"
+        case = generate(seed, encoding)
+        # Each resource unit represents a batch of items. Leave some
+        # spare items and vary the individual batch sizes independently.
+        rng = Random(197 * seed)
+        unit = rng.choice((331, 487, 512, 923, 1024, 2017, 3037))
+        spread = rng.randint(1, 7) if "noisy" in suite else 0
+        capacity = case.limit * (unit + spread) + rng.randrange(unit // 4)
+        jobs = tuple(
+            job._replace(load=job.load * unit + rng.randint(-spread, spread))
+            for job in case.jobs
+        )
+        return Case(jobs, capacity, encoding)
     if suite not in SUITES:
         raise ValueError(f"unknown schedule {suite}")
     rng = Random(seed)
@@ -52,17 +78,18 @@ def optimum(case):
     """Match every job with every start. Retain the cheapest partial
     schedule for each vector of loads that future jobs can still see.
     """
-    if not 1 <= case.limit <= 255:
-        raise ValueError("load profiles require one byte per slot")
+    # Use the actual resource amounts, even when loads share an
+    # apparent common unit. Keep the byte representation for small jobs.
+    pack = bytes if case.limit <= 255 else tuple
     jobs = sorted(case.jobs, key=lambda job: min(job.starts))
-    states = {b"": 0}
+    states = {pack(): 0}
     for i, job in enumerate(jobs):
         first = min(job.starts)
         end = max(job.starts) + job.duration - first
         shift = min(jobs[i + 1].starts) - first if i + 1 < len(jobs) else 0
         new = {}
         for profile, value in states.items():
-            loads = profile.ljust(end, b"\0")
+            loads = profile + pack([0] * (end - len(profile)))
             for t in job.starts:
                 a = t - first
                 b = a + job.duration
@@ -71,8 +98,9 @@ def optimum(case):
                     continue
                 delay = max(0, t - job.due)
                 cost = max(value, delay) if case.peak else value + delay
-                filled = bytes(v + job.load for v in span)
-                tail = (loads[:a] + filled + loads[b:])[shift:].rstrip(b"\0")
+                filled = pack(v + job.load for v in span)
+                # Zero padding depends only on the windows already seen.
+                tail = (loads[:a] + filled + loads[b:])[shift:]
                 if tail not in new or cost < new[tail]:
                     new[tail] = cost
         if not new:
@@ -82,7 +110,7 @@ def optimum(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, SUITES, 469361)
+    opts = panel_options(__doc__, SUITES + LARGE, 469361)
     run_panel(
         opts,
         seeded_panel(generate, optimum),
