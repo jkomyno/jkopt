@@ -259,6 +259,46 @@ fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
 }
 
 #[test]
+fn interrupted_bounds_survive_only_completed_siblings() {
+    let mut advances = 0;
+    for seed in 1..=384 {
+        let model = free_chords(seed);
+        let mut optimum = i64::MAX;
+        enumerate(&model, |_, cost| optimum = optimum.min(cost));
+        for stop_at_node in [true, false] {
+            let mut last = 0;
+            for k in 1..=10 {
+                let mut budget = full();
+                if stop_at_node {
+                    budget.nodes = k;
+                } else {
+                    budget.steps = k;
+                }
+                let mut lower = 0;
+                // Withhold the witness to force an incomplete proof.
+                // Even at the last pivot it cannot justify best+1.
+                let result = search::prove(
+                    &model,
+                    (model.bounds(), Basis::new(&model)),
+                    optimum + 1,
+                    &mut budget,
+                    &mut lower,
+                    |_| None,
+                );
+                assert!(result.is_none());
+                assert!(
+                    last <= lower && lower <= optimum,
+                    "seed {seed}, limit {k}, {last} -> {lower}, optimum {optimum}"
+                );
+                advances += usize::from(lower > last);
+                last = lower;
+            }
+        }
+    }
+    assert!(advances > 0, "all certified progress was lost at the limit");
+}
+
+#[test]
 fn no_cutoff_on_incomplete_or_unverified_branches() {
     let model = (1..=384)
         .map(free_chords)

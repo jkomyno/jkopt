@@ -237,6 +237,13 @@ pub(super) fn prove(
 
         if first {
             pending.push((choice, pool.rows.len() - 1, target));
+        } else if pending.is_empty() && !closed {
+            // Every discarded sibling excluded all costs below this
+            // target or an earlier, higher one. This is the only live
+            // subtree, so its checked bound is global up to the target.
+            // Keep it even if the next pivot exhausts the budget.
+            let certified = current.certify(model, &pool.rows);
+            *lower = (*lower).max(certified.min(target));
         }
     }
 }
