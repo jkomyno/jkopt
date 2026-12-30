@@ -142,10 +142,45 @@ fn stop_callbacks_and_small_residuals_are_respected() {
 
 #[test]
 fn margins_must_form_a_bipartite_graph() {
-    assert!(bipartite(&[6, 9, 9, 6]));
-    assert!(!bipartite(&[6, 5, 3, 0]));
+    assert!(colors(&[6, 9, 9, 6]).is_some());
+    assert!(colors(&[6, 5, 3, 0]).is_none());
     let mut wide = [0; N];
     wide[0] = 1 << 63;
     wide[63] = 1;
-    assert!(bipartite(&wide));
+    assert!(colors(&wide).is_some());
+}
+
+#[test]
+fn compact_forests_match_nonnegative_shipments_and_reject_saturated_costs() {
+    fn forest_cost(p: &Problem) -> Option<f64> {
+        let (lanes, margins) = read(p, &IDS)?;
+        let amounts = margins.into_iter().map(|q| q as usize).collect::<Vec<_>>();
+        let mut neighbors = vec![0; amounts.len()];
+        let edges = connect(p, &IDS, lanes, &amounts, &mut neighbors)?;
+        let (x, total) =
+            forest::allocate(&edges, &amounts, colors(&neighbors)?, p.num_vars(), &|| {
+                false
+            })?;
+        let point = candidate(p, x, &IDS, 0.)?;
+        assert_eq!(point.objective, f64::from(total) + p.offset());
+        Some(f64::from(total))
+    }
+    let mut draw = random_index(57131);
+    for _ in 0..1024 {
+        let [c, d, e] = std::array::from_fn(|_| 1 + draw(12) as i32);
+        let a = 1 + draw((c + d + e - 1) as usize) as i32;
+        let amounts = [a, c + d + e - a, c, d, e];
+        let costs = std::array::from_fn(|_| [draw(23) as i32, draw(9) as i32]);
+        let p = instance(amounts, costs, c, 100.);
+        assert_eq!(forest_cost(&p), enumerate(amounts, costs, c).map(f64::from));
+    }
+    let margins = [3, 3, 2, 2, 2];
+    let p = instance(margins, [[21845, 0]; 6], 2, 100.);
+    assert_eq!(forest_cost(&p), None);
+    assert_eq!(solve(&p, &IDS, 0., || false).unwrap().objective, 87380.625);
+    assert_eq!(forest_cost(&instance(margins, [[1, 0]; 6], 1, 100.)), None);
+    assert_eq!(
+        forest_cost(&instance(margins, [[0, 32768]; 6], 2, 100.)),
+        None
+    );
 }

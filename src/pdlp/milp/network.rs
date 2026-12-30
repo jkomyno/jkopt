@@ -30,7 +30,7 @@ fn small(x: f64) -> Option<i64> {
 
 // Keep the highest bit on the right, visiting each unordered
 // partition once. The smaller side grows in mask order.
-fn splits(set: usize) -> impl Iterator<Item = (usize, usize)> {
+pub(super) fn splits(set: usize) -> impl Iterator<Item = (usize, usize)> {
     let mut right = (set - 1) & set;
     std::iter::from_fn(move || {
         if right <= set / 2 {

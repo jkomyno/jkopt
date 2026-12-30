@@ -13,6 +13,7 @@
 
 use super::{Incumbent, Lane, Problem, candidate, read, small};
 
+mod forest;
 mod prices;
 mod profiles;
 mod search;
@@ -126,7 +127,7 @@ impl Tables {
 
 // Without the coloring, a triangle of unit margins admits a half
 // unit on each lane even though no integral assignment is possible.
-fn bipartite(neighbors: &[u64]) -> bool {
+fn colors(neighbors: &[u64]) -> Option<[u64; 2]> {
     let mut unvisited = u64::MAX >> (N - neighbors.len());
     let mut color = [0u64; 2];
     while unvisited != 0 {
@@ -137,13 +138,13 @@ fn bipartite(neighbors: &[u64]) -> bool {
             unvisited &= !layer;
             let adjacent = members(layer).fold(0, |mask, i| mask | neighbors[i]);
             if adjacent & color[side] != 0 {
-                return false;
+                return None;
             }
             layer = adjacent & unvisited;
             side ^= 1;
         }
     }
-    true
+    Some(color)
 }
 
 fn closed(p: &Problem) -> Vec<bool> {
@@ -237,8 +238,16 @@ pub(in crate::pdlp::milp) fn solve(
     let mut neighbors = [0u64; N];
     let mut edges = connect(p, ids, lanes, amounts, &mut neighbors)?;
     let neighbors = &neighbors[..n];
-    if !bipartite(neighbors) || stop() {
+    let sides = colors(neighbors)?;
+    if stop() {
         return None;
+    }
+    if let Some((x, total)) = forest::allocate(&edges, amounts, sides, p.num_vars(), &stop)
+        && let Some(point) = candidate(p, x, ids, tol.min(1e-8))
+        && point.objective == p.offset() + f64::from(total)
+        && !stop()
+    {
+        return Some(point);
     }
     edges.sort_unstable_by_key(|e| (std::cmp::Reverse(e.cost(e.cap) / e.cap as i64), e.flow));
     let mut table = Tables::new(&mut edges, amounts);
