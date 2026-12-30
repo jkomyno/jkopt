@@ -296,6 +296,14 @@ struct Pricing {
 }
 
 impl Pricing {
+    // Delay columns must either all coincide or all be distinct.
+    // Reusing a price for just a subset would change the objective.
+    fn shared(charges: &mut [usize]) -> Option<bool> {
+        charges.sort_unstable();
+        let same = charges.first()? == charges.last()?;
+        (same || charges.windows(2).all(|p| p[0] != p[1])).then_some(same)
+    }
+
     // Independent charges add. A shared charge only pays for the peak.
     fn combine(&self, current: f64, next: f64) -> f64 {
         if self.peak {
@@ -366,14 +374,7 @@ impl Pricing {
             }
         }
 
-        charges.sort_unstable();
-        charges.dedup();
-        let peak = charges.len() == 1;
-
-        if !peak && charges.len() != groups.len() {
-            return None;
-        }
-
+        let peak = Self::shared(&mut charges)?;
         Some(Self { cost, starts, peak })
     }
 

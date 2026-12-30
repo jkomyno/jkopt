@@ -2,9 +2,9 @@
 //! its load once and removes it once. These endpoints suffice even
 //! when the job stays active for hundreds of slots.
 
-use super::super::{Elimination, Problem, Row};
+use super::super::{Elimination, Pricing, Problem, Row, small};
 use super::read::MAX_LOAD;
-use super::{Calendar, HORIZON, Job, N, WORK};
+use super::{Calendar, HORIZON, Job, N};
 
 #[derive(Clone, Copy, Default)]
 struct Choice {
@@ -51,7 +51,7 @@ pub(in super::super) fn read(
     if !(2..=N).contains(&count)
         || !(2..=HORIZON + 1).contains(&slots)
         || map.rows.iter().filter(|row| row.price.is_some()).count() != count
-        || groups.iter().fold(1usize, |n, g| n.saturating_mul(g.len())) <= 16_384
+        || groups.iter().fold(1usize, |n, g| n.saturating_mul(g.len())) <= small::ENUMERATE
     {
         return None;
     }
@@ -70,7 +70,7 @@ pub(in super::super) fn read(
 
     let mut times = [usize::MAX; N];
     let mut loads = [0; N];
-    let mut charges = Vec::with_capacity(count);
+    let mut charges = [0; N];
     let mut previous = None;
     let mut capacity = None;
     let mut t = 0u16;
@@ -99,12 +99,13 @@ pub(in super::super) fn read(
                 }
                 choices[j].time = a as i32;
             }
-            let start = &mut times[owner?];
+            let group = owner?;
+            let start = &mut times[group];
             if *start != usize::MAX {
                 return None;
             }
             *start = r;
-            charges.push(y);
+            charges[group] = y;
             continue;
         }
         if !(1. ..=MAX_LOAD).contains(&row.hi)
@@ -131,13 +132,7 @@ pub(in super::super) fn read(
         t += 1;
     }
 
-    charges.sort_unstable();
-    charges.dedup();
-    let peak = charges.len() == 1;
-    if !peak && charges.len() != count {
-        return None;
-    }
-
+    let peak = Pricing::shared(&mut charges[..count])?;
     let mut jobs = Vec::with_capacity(count);
     let mut columns = vec![usize::MAX; groups.iter().map(|g| g.len()).sum()];
     let mut offset = 0;
@@ -230,11 +225,7 @@ impl Schedule {
                 }
                 &part
             };
-            let (starts, cost) = if self.peak {
-                model.minimum_peak(stop, WORK)?
-            } else {
-                model.minimum(stop)?
-            };
+            let (starts, cost) = model.solve(self.peak, stop)?;
             best = if self.peak {
                 best.max(cost)
             } else {
@@ -379,7 +370,12 @@ mod tests {
     fn balance_endpoints_restore_loads_local_times_and_charges() {
         let ids = (0..36).collect::<Vec<_>>();
         let members = (0..36).collect::<Vec<u32>>();
-        let groups = members.chunks_exact(6).collect::<Vec<_>>();
+        let groups = members
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .map(|g| g.as_slice())
+            .collect::<Vec<_>>();
         for peak in [false, true] {
             let p = example(peak, Layout::Connected);
             let map = Elimination::new(&p, &ids, true, &|| false).unwrap();

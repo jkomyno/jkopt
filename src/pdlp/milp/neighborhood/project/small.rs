@@ -9,6 +9,7 @@ use super::{Elimination, Pricing, Problem, components, update};
 // products of integers bounded by 2^16. Even with the original side
 // the sum stays below 2^47, so every operation is exact in binary64.
 pub(super) const MAX: f64 = 65_536.;
+pub(super) const ENUMERATE: usize = 16_384;
 
 fn small(v: f64) -> bool {
     v.abs() <= MAX && v.fract() == 0.
@@ -110,7 +111,7 @@ pub(in crate::pdlp::milp) fn solve(
         }
 
         let mut best = f64::INFINITY;
-        let cases = if count > 16_384 {
+        let cases = if count > ENUMERATE {
             (chosen, best) =
                 super::calendar::choose(&part, &groups, &columns, &rows, &prices, &stop)?;
             0

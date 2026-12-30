@@ -413,3 +413,10 @@ fn subunit_load_prices_round_toward_a_lower_bound() {
         }
     }
 }
+
+#[test]
+fn partial_peak_sharing_keeps_the_general_solver() {
+    assert_eq!(Pricing::shared(&mut [3, 5, 1, 2]), Some(false));
+    assert_eq!(Pricing::shared(&mut [7, 7, 7, 7]), Some(true));
+    assert_eq!(Pricing::shared(&mut [1, 9, 4, 9]), None);
+}

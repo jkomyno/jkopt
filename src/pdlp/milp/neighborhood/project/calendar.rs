@@ -543,6 +543,14 @@ impl Calendar {
         Some(search)
     }
 
+    fn solve(&self, peak: bool, stop: &dyn Fn() -> bool) -> Option<([usize; N], i32)> {
+        if peak {
+            self.minimum_peak(stop, WORK)
+        } else {
+            self.minimum(stop)
+        }
+    }
+
     fn minimum(&self, stop: &dyn Fn() -> bool) -> Option<([usize; N], i32)> {
         let search = self.search(stop, WORK, Vec::new())?;
         search.found.then_some((search.solution, search.ceiling))
@@ -619,12 +627,7 @@ pub(super) fn choose(
     stop: &dyn Fn() -> bool,
 ) -> Option<(Vec<usize>, f64)> {
     let (model, options) = read::calendar(part, groups, columns, rows, prices)?;
-    let (starts, price) = if prices.peak {
-        model.minimum_peak(stop, WORK)?
-    } else {
-        model.minimum(stop)?
-    };
-
+    let (starts, price) = model.solve(prices.peak, stop)?;
     let mut chosen = vec![0; part.len()];
 
     for (i, job) in model.jobs.iter().enumerate() {
