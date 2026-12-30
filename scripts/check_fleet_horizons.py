@@ -76,8 +76,41 @@ def competition(rng, suite):
     return Schedule(n, sizes, days, False)
 
 
+# Vary the number of vehicles independently of the size of each
+# order book. The joint inventory fits even with up to 16 vehicles.
+LONG = ("week", "split", "mixed", "dense")
+
+
+def long_calendar(rng, suite):
+    n = {"week": 4, "split": 3, "dense": 5, "mixed": 3}[suite]
+    goods = 3 if suite == "mixed" else 2
+    periods = 5 if suite == "dense" else rng.randint(7, 8)
+    sizes = (2, 3) if suite == "split" else rng.choice(((1, 1), (1, 2)))
+    units = 3 if suite == "week" else 2
+    calendar = [[0] * (goods * n) for _ in range(periods)]
+    for j in range(goods * n):
+        for _ in range(units):
+            calendar[rng.randrange(periods)][j] += 1
+    days = []
+    for demand in calendar:
+        penalty = tuple(rng.randint(1, 15) for _ in demand)
+        supply = (rng.randint(0, 5), rng.randint(0, 5))
+        caps = (2, 4)
+        if suite == "dense":
+            caps = (2, 4, 2)
+        elif suite == "split":
+            caps = (rng.randint(2, 5), rng.randint(1, 3))
+        trucks = tuple(
+            Truck(q, tuple(rng.randint(3, 27) for _ in range(n))) for q in caps
+        )
+        days.append(Date(tuple(demand), penalty, supply, trucks))
+    return Schedule(n, sizes, days, suite == "mixed")
+
+
 def generate(seed, suite):
     rng = Random(seed)
+    if suite in LONG:
+        return long_calendar(rng, suite)
     if suite in COMPETITION:
         return competition(rng, suite)
     n = {"rolling": 3, "changes": 4, "partial": 2, "bundles": 2}[suite]
@@ -131,7 +164,7 @@ def optimum(data):
 
 
 if __name__ == "__main__":
-    opts = panel_options("Longer vehicle calendars", SUITES, 630851)
+    opts = panel_options("Longer vehicle calendars", (*SUITES, *LONG), 630851)
     run_panel(
         opts,
         seeded_panel(generate, optimum),

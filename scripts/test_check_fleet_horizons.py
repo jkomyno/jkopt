@@ -6,7 +6,7 @@ import unittest
 
 import check_shared_vehicles as whole
 import check_vehicle_volumes as volume
-from check_fleet_horizons import SUITES, generate, mps, optimum
+from check_fleet_horizons import LONG, SUITES, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
 from test_report_milp_forms import check_saved
 
@@ -30,6 +30,13 @@ class FleetHorizons(KnownOptimum):
             for seed in range(1827, 1831):
                 model = generate(seed, suite)
                 self.assert_highs_optimum(mps(model, 283091), optimum(model))
+
+    def test_extended_calendars_match_an_independent_solver(self):
+        for suite in LONG:
+            for seed in range(8433, 8436):
+                model = generate(seed, suite)
+                self.assertGreater(sum(len(d.trucks) for d in model.days), 12)
+                self.assert_highs_optimum(mps(model, 981539), optimum(model))
 
     def test_generated_comparisons(self):
         for name, options, counts in (

@@ -319,8 +319,16 @@ class FormsTest(unittest.TestCase):
             form(self.model, self.changed, "mixed-complement", 43103)
 
     def test_fleet_targets_survive_permutation_and_sign_changes(self):
-        for panel, count in (("fleet", 6), ("volume", 5), ("horizon", 7)):
-            cases = list(generated(517987, 1, panel))
+        for panel, count in (
+            ("fleet", 6),
+            ("volume", 5),
+            ("horizon", 7),
+            ("long-fleet", 4),
+        ):
+            _, cases, _ = selection(
+                argparse.ArgumentParser(),
+                ["--panel", panel, "--seed", "517987", "--count", "1"],
+            )
             self.assertEqual(len({case["name"] for case, _ in cases}), count)
             for case, exact in cases:
                 self.assertEqual(case, exact)

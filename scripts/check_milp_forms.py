@@ -23,7 +23,7 @@ SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED)
-GENERATED = ("generated", "delivery", "fleet", "volume", "horizon")
+GENERATED = ("generated", "delivery", "fleet", "volume", "horizon", "long-fleet")
 FIELDS = (
     "round",
     "form",
@@ -88,7 +88,7 @@ def generated(seed, count, panel="generated"):
             *((check_supply, suite) for suite in check_supply.SUITES),
             *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
         ]
-    elif panel in ("volume", "fleet", "horizon"):
+    elif panel in ("volume", "fleet", "horizon", "long-fleet"):
         if panel == "volume":
             import check_vehicle_volumes as source
         elif panel == "fleet":
@@ -96,7 +96,8 @@ def generated(seed, count, panel="generated"):
         else:
             import check_fleet_horizons as source
 
-        families = [(source, suite) for suite in source.SUITES]
+        suites = source.LONG if panel == "long-fleet" else source.SUITES
+        families = [(source, suite) for suite in suites]
 
     for k in range(seed, seed + count):
         for module, suite in families:
