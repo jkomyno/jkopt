@@ -281,7 +281,7 @@ mod tests {
         let cut = cut.finish().unwrap();
 
         for recent in [true, false] {
-            let mut rows = model.bounds();
+            let mut rows = model.bounds(0);
             let index = rows.len();
 
             if recent {

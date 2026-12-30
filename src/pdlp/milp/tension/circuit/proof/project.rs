@@ -141,17 +141,9 @@ fn combine(model: &Model, a: &Row, b: &Row, u: i64, v: i64) -> Option<Row> {
     out.finish()
 }
 
-fn closest(model: &Model, rows: &[Row], basis: &Basis) -> Vec<Row> {
+fn closest(model: &Model, rows: Vec<Row>, basis: &Basis) -> Vec<Row> {
     let n = model.edges.len();
     let first = n * 2;
-    let mut selected = Vec::with_capacity(rows.len() - first);
-
-    for r in &rows[first..] {
-        if let Some(q) = combine(model, r, r, 1, 0) {
-            selected.push(q);
-        }
-    }
-    unique(&mut selected);
 
     // Keep the priced rows even if the last solve was ill conditioned.
     let mut active = Vec::with_capacity(n);
@@ -161,6 +153,14 @@ fn closest(model: &Model, rows: &[Row], basis: &Basis) -> Vec<Row> {
             active.push(rows[j]);
         }
     }
+    // After saving the active cuts, compact the remaining candidates
+    // in the original allocation. The initial box rows are redundant.
+    let mut selected: Vec<_> = rows
+        .into_iter()
+        .skip(first)
+        .filter_map(|r| combine(model, &r, &r, 1, 0))
+        .collect();
+    unique(&mut selected);
     let limit = 4 * n;
 
     if selected.len() > limit {
@@ -260,10 +260,8 @@ pub(super) fn reduce(
     budget: &Budget<'_>,
 ) -> Option<Projection> {
     let tree = spanning(model);
-    let mut cuts = closest(model, &root.0, &root.1);
-    // Release the full inverse and cut pool before saving any
-    // descendant bases.
-    drop(root);
+    let mut cuts = closest(model, root.0, &root.1);
+    drop(root.1);
 
     let removed = eliminate(model, &mut cuts, &tree, budget)?;
     let mut index = [None; MAX];
@@ -294,7 +292,9 @@ pub(super) fn reduce(
     });
     unique(&mut cuts);
 
-    let mut rows = reduced.bounds();
+    // Append every branch to this same pool. Allow room for the
+    // path without doubling the entire cut allocation on descent.
+    let mut rows = reduced.bounds(cuts.len() + (2 * reduced.edges.len()).min(MAX));
     rows.extend(cuts);
     Some(Projection {
         model: reduced,

@@ -257,8 +257,8 @@ impl Model {
         (most, index)
     }
 
-    fn bounds(&self) -> Vec<Row> {
-        let mut rows = Vec::with_capacity(2 * self.edges.len());
+    fn bounds(&self, extra: usize) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(2 * self.edges.len() + extra);
 
         for (i, e) in self.edges.iter().enumerate() {
             for (s, rhs) in [(1, 0), (-1, -e.width)] {

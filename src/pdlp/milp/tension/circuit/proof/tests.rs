@@ -186,7 +186,7 @@ fn projected_branching_proves_only_attainable_lower_bounds() {
             let mut lower = 0;
             let result = search::prove(
                 &model,
-                (model.bounds(), Basis::new(&model)),
+                (model.bounds(0), Basis::new(&model)),
                 target,
                 &mut budget,
                 &mut lower,
@@ -219,7 +219,7 @@ fn cheaper_leaves_supply_checked_witnesses_and_tighten_the_cutoff() {
         let mut improvements = 0;
         let result = search::prove(
             &model,
-            (model.bounds(), Basis::new(&model)),
+            (model.bounds(0), Basis::new(&model)),
             10000,
             &mut full(),
             &mut lower,
@@ -279,7 +279,7 @@ fn interrupted_bounds_survive_only_completed_siblings() {
                 // Even at the last pivot it cannot justify best+1.
                 let result = search::prove(
                     &model,
-                    (model.bounds(), Basis::new(&model)),
+                    (model.bounds(0), Basis::new(&model)),
                     optimum + 1,
                     &mut budget,
                     &mut lower,
@@ -309,7 +309,7 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
         })
         .unwrap();
     let basis = Basis::new(&model);
-    let rows = model.bounds();
+    let rows = model.bounds(0);
 
     for mut budget in [
         Budget { nodes: 1, ..full() },
@@ -323,7 +323,7 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
         assert!(
             search::prove(
                 &model,
-                (model.bounds(), Basis::new(&model)),
+                (model.bounds(0), Basis::new(&model)),
                 1,
                 &mut budget,
                 &mut lower,
@@ -346,7 +346,7 @@ fn no_cutoff_on_incomplete_or_unverified_branches() {
 fn direct_box_scan_matches_the_first_most_violated_row() {
     for seed in 1..=192 {
         let model = sample(157 * seed);
-        let rows = model.bounds();
+        let rows = model.bounds(0);
 
         for step in [-4., -1e-6, -0.5e-6, 0., 1., 4.] {
             let mut x = [0.; MAX];

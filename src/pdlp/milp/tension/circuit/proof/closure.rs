@@ -92,24 +92,40 @@ impl Paths {
             rows.push(row.finish().expect("nonempty walk"));
         };
 
-        let mut out = vec![Vec::new(); self.n];
+        // Two forward steps per link, one in each direction. Fill
+        // their contiguous ranges backwards to preserve input order.
+        let mut start = [0; LIMIT + 1];
+        let mut links = [0_u16; 2 * MAX];
 
         for e in &self.edges {
+            start[e.from] += usize::from(e.forward);
+        }
+        for i in 1..=self.n {
+            start[i] += start[i - 1];
+        }
+        for (j, e) in self.edges.iter().enumerate().rev() {
             if e.forward {
-                out[e.from].push(e);
+                start[e.from] -= 1;
+                links[start[e.from]] = j as u16;
             }
         }
 
-        for (i, edges) in out.iter().enumerate() {
-            for &a in edges {
+        let out = |i: usize| {
+            links[start[i]..start[i + 1]]
+                .iter()
+                .map(|&j| &self.edges[j as usize])
+        };
+
+        for i in 0..self.n {
+            for a in out(i) {
                 if a.to <= i {
                     continue;
                 }
-                for &b in &out[a.to] {
+                for b in out(a.to) {
                     if b.to == i && b.column != a.column {
                         add(&[a, b]);
                     } else if b.to > i {
-                        for &c in &out[b.to] {
+                        for c in out(b.to) {
                             if c.to == i {
                                 add(&[a, b, c]);
                             }
@@ -269,7 +285,7 @@ pub(super) fn generate(
     lower: &mut i64,
 ) -> Option<(Vec<Row>, Basis)> {
     let mut basis = Basis::new(model);
-    let mut rows = model.bounds();
+    let mut rows = model.bounds(0);
     let mut paths = Paths::new(model);
     paths.seed(model, &mut rows);
 
@@ -323,4 +339,52 @@ pub(super) fn generate(
     }
 
     Some((rows, basis))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Edge;
+    use super::*;
+
+    #[test]
+    fn parallel_links_preserve_walk_order_at_the_event_and_link_limits() {
+        let model = Model {
+            n: LIMIT,
+            period: 10,
+            edges: (0..MAX)
+                .map(|column| Edge {
+                    column,
+                    a: column % LIMIT,
+                    b: (column + 1) % LIMIT,
+                    origin: 1,
+                    width: 3,
+                    price: 1,
+                })
+                .collect(),
+        };
+        let mut rows = Vec::new();
+        Paths::new(&model).seed(&model, &mut rows);
+
+        // Only pairs of distinct parallel links can close in <=3 steps.
+        // The last group runs back to the first event.
+        let copies = MAX / LIMIT;
+        assert_eq!(rows.len(), MAX * (copies - 1));
+        for row in &rows {
+            let [a, b] = row.entries() else {
+                panic!("expected pair")
+            };
+            assert_ne!(a.col, b.col);
+            assert_eq!(a.col as usize % LIMIT, b.col as usize % LIMIT);
+            assert_eq!(a.coeff, -b.coeff);
+            assert_eq!(row.rhs, 0);
+        }
+        let first = rows[..copies - 1]
+            .iter()
+            .map(|r| r.entries()[1].col)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            first,
+            (1..copies).map(|i| (i * LIMIT) as u8).collect::<Vec<_>>()
+        );
+    }
 }
