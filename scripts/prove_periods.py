@@ -7,10 +7,12 @@
 The checker retains the original vertices and individual rows. HiGHS
 suggests splits, LP multipliers and infeasibility rays. Every terminal
 claim is checked by integer addition against the current row bounds.
+With --replay, HiGHS only reads the MPS file. No LP is solved.
 """
 
 import argparse
 import hashlib
+import io
 from pathlib import Path
 from typing import NamedTuple
 
@@ -160,71 +162,131 @@ def unwrap(arcs, period, n, cost):
 
 
 def audit(rows, arcs, lo, hi, weights, goal):
+    require(len(rows) == len(arcs), "incomplete multiplier vector")
     total = 0
     gradient = [0] * len(weights)
-    for r, v in enumerate(rows):
-        k = round(v)
+    for r, k in enumerate(rows):
         if k:
+            require(type(k) is int, "nonintegral multiplier")
             gradient[arcs[r].i] -= k
             gradient[arcs[r].j] += k
             total += k * (lo[r] if k > 0 else hi[r])
     require(gradient == weights and total >= goal, "invalid integer LP certificate")
 
 
-def prove(target, arcs, period, gradient, cost):
+def decode(lines, size):
+    """Preorder splits, or changes from the preceding bound or ray."""
+    last = {"B": [0] * size, "R": [0] * size}
+    for line in lines:
+        words = line.split()
+        require(words, "blank proof step")
+        kind, *changes = words
+        if kind == "S":
+            require(len(changes) == 2, "invalid split step")
+            yield kind, tuple(map(int, changes))
+            continue
+        require(kind in last, "unknown proof step")
+        row = last[kind]
+        previous = -1
+        for change in changes:
+            index, value = map(int, change.split(":"))
+            require(previous < index < size, "invalid multiplier index")
+            row[index] = value
+            previous = index
+        yield kind, row
+
+
+def encode(stream, previous, kind, step):
+    if kind == "S":
+        print(kind, *step, file=stream)
+        return
+    old = previous[kind]
+    print(kind, *(f"{j}:{v}" for j, v in enumerate(step) if v != old[j]), file=stream)
+    previous[kind] = step
+
+
+def suggest(solver, arcs, period, order, lo, hi, cutoff):
+    solver.run()
+    status = solver.getModelStatus()
+    if status == h.HighsModelStatus.kInfeasible:
+        _, ok, y = solver.getDualRay()
+        require(ok, "no ray")
+        return "R", [round(v) for v in y]
+    require(status == h.HighsModelStatus.kOptimal, "incomplete LP")
+    sol = solver.getSolution()
+    if solver.getObjectiveValue() >= cutoff - 0.1:
+        return "B", [round(v) for v in sol.row_dual]
+    x = [round(v) for v in sol.col_value]
+    for r in order:
+        i, j, l, u, _ = arcs[r]
+        delta = x[j] - x[i]
+        q = (delta - l) // period
+        left = u + period * q
+        right = l + period * (q + 1)
+        if lo[r] <= left < delta < right <= hi[r]:
+            return "S", (r, q)
+    raise ValueError("unclosed feasible leaf")
+
+
+def prove(target, arcs, period, gradient, cost, *, replay=None, record=None):
     n = len(gradient)
     lo, hi, order, offset = unwrap(arcs, period, n, cost)
-    solver = h.Highs()
-    solver.silent()
-    solver.setOptionValue("threads", 1)
-    solver.setOptionValue("presolve", "off")
-    solver.setOptionValue("solver", "simplex")
-    for c in gradient:
-        solver.addCol(c, -h.kHighsInf, h.kHighsInf, 0, [], [])
-    for r, e in enumerate(arcs):
-        solver.addRow(lo[r], hi[r], 2, [e.i, e.j], [-1.0, 1.0])
+    require(replay is None or record is None, "cannot record during replay")
+    steps = decode(replay, len(arcs)) if replay is not None else None
+    solver = None
+    if steps is None:
+        solver = h.Highs()
+        solver.silent()
+        solver.setOptionValue("threads", 1)
+        solver.setOptionValue("presolve", "off")
+        solver.setOptionValue("solver", "simplex")
+        for c in gradient:
+            solver.addCol(c, -h.kHighsInf, h.kHighsInf, 0, [], [])
+        for r, e in enumerate(arcs):
+            solver.addRow(lo[r], hi[r], 2, [e.i, e.j], [-1.0, 1.0])
     nodes = duals = rays = 0
+    if record is not None:
+        previous = {"B": [0] * len(arcs), "R": [0] * len(arcs)}
+
+    def narrow(r, a, b):
+        lo[r], hi[r] = a, b
+        if solver is not None:
+            solver.changeRowBounds(r, a, b)
 
     def visit():
         nonlocal nodes, duals, rays
         nodes += 1
-        solver.run()
-        status = solver.getModelStatus()
-        if status == h.HighsModelStatus.kInfeasible:
-            _, ok, y = solver.getDualRay()
-            require(ok, "no ray")
-            audit(y, arcs, lo, hi, [0] * n, 1)
+        if steps is None:
+            kind, step = suggest(solver, arcs, period, order, lo, hi, target - offset)
+        else:
+            entry = next(steps, None)
+            require(entry is not None, "truncated proof")
+            kind, step = entry
+        if record is not None:
+            encode(record, previous, kind, step)
+        if kind == "R":
+            audit(step, arcs, lo, hi, [0] * n, 1)
             rays += 1
-            return
-        require(status == h.HighsModelStatus.kOptimal, "incomplete LP")
-        sol = solver.getSolution()
-        if solver.getObjectiveValue() + offset >= target - 0.1:
-            audit(sol.row_dual, arcs, lo, hi, gradient, target - offset)
+        elif kind == "B":
+            audit(step, arcs, lo, hi, gradient, target - offset)
             duals += 1
-            return
-        x = [round(v) for v in sol.col_value]
-        for r in order:
-            i, j, l, u, _ = arcs[r]
-            delta = x[j] - x[i]
-            q = (delta - l) // period
-            left = u + period * q
-            right = l + period * (q + 1)
-            if left < delta < right and lo[r] <= left and right <= hi[r]:
-                # Every lap has difference <=left or >=right. Both
-                # children must certify, even if an LP hint is wrong.
-                a, b = lo[r], hi[r]
-                hi[r] = left
-                solver.changeRowBounds(r, a, left)
-                visit()
-                lo[r], hi[r] = right, b
-                solver.changeRowBounds(r, right, b)
-                visit()
-                lo[r] = a
-                solver.changeRowBounds(r, a, b)
-                return
-        raise ValueError("unclosed feasible leaf")
+        else:
+            r, q = step
+            require(0 <= r < len(arcs), "invalid split row")
+            # The input arc determines both endpoints. Since every lap
+            # is integral, both children together cover all feasible values.
+            a, b = lo[r], hi[r]
+            left = arcs[r].high + period * q
+            right = arcs[r].low + period * (q + 1)
+            require(a <= left < right <= b, "invalid split interval")
+            narrow(r, a, left)
+            visit()
+            narrow(r, right, b)
+            visit()
+            narrow(r, a, b)
 
     visit()
+    require(steps is None or next(steps, None) is None, "extra proof steps")
     require(nodes == 2 * (duals + rays) - 1, "incomplete tree")
     return nodes, duals, rays
 
@@ -233,10 +295,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("point", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write-tree", type=Path, help="save a checked preorder proof")
+    mode.add_argument(
+        "--replay", type=Path, help="verify a saved tree without LP calls"
+    )
     args = parser.parse_args()
+    if args.write_tree is not None and args.write_tree.resolve() in (
+        args.archive.resolve(),
+        args.point.resolve(),
+    ):
+        parser.error("proof output must differ from both inputs")
     digest = hashlib.sha256(args.archive.read_bytes()).hexdigest()
     data = read(args.archive, args.point)
-    nodes, duals, rays = prove(*data)
+    if args.replay is not None:
+        with args.replay.open() as stream:
+            nodes, duals, rays = prove(*data, replay=stream)
+    else:
+        record = io.StringIO() if args.write_tree is not None else None
+        nodes, duals, rays = prove(*data, record=record)
+        if record is not None:
+            args.write_tree.write_text(record.getvalue())
     print("archive\tsha256\tobjective\tnodes\tdual_bounds\tcontradictions")
     print(args.archive.name, digest, data[0], nodes, duals, rays, sep="\t")
 
