@@ -2,7 +2,7 @@
 //! redundant variable can move any gate or balance to a different
 //! member of a set of equal flows. The set still incurs every fee.
 
-use super::Problem;
+use super::{Column, Problem};
 
 const END: u16 = u16::MAX;
 
@@ -40,7 +40,7 @@ impl Chains {
         j as usize
     }
 
-    pub(super) fn new(p: &Problem, binary: &[bool]) -> Option<Self> {
+    pub(super) fn new(p: &Problem, columns: &[Column]) -> Option<Self> {
         let mut pairs = (0..p.num_rows()).filter_map(|i| junction(p, i)).peekable();
         pairs.peek()?;
         // Network::read admits at most 20,000 columns.
@@ -59,7 +59,7 @@ impl Chains {
         for (a, b) in pairs {
             let u = chains.root(a);
             let v = chains.root(b);
-            if u == v || binary[u] || binary[v] {
+            if u == v || columns[u].binary || columns[v].binary {
                 return None;
             }
             let tail = chains.0[u].tail as usize;

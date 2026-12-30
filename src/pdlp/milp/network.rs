@@ -6,9 +6,22 @@ mod forest;
 mod series;
 mod tree;
 
-use super::{Duration, Incumbent, Problem, candidate, integral::Signs, links::gated_columns};
+use super::{Duration, Incumbent, Problem, candidate, integral::Signs};
 use crate::Sense;
 use std::{cmp::Reverse, collections::BinaryHeap};
+
+// The network reader admits at most 20,000 columns and 12,048 rows.
+// A switch and its lane share a pair of column indices.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    first: Option<(u16, bool)>,
+    second: Option<(u16, bool)>,
+    // One-based index. Zero means no private partner yet.
+    partner: u16,
+    capacity: u32,
+    binary: bool,
+    closed: bool,
+}
 
 struct Arc {
     from: usize,
@@ -71,38 +84,43 @@ impl Network {
         }
         small(p.offset())?;
 
-        let binary = super::binary_mask(p.var_bounds(), ids)?;
-
+        // Reversed switches can have negative fees before
+        // normalization. Reject these before allocating lane storage.
         for &j in ids {
-            if small(p.objective()[j])? < 0 {
+            if p.var_bounds().upper()[j] != 1. || small(p.objective()[j])? < 0 {
                 return None;
             }
         }
+        let mut columns = vec![Column::default(); 2 * n];
+        for &j in ids {
+            if columns[j].binary {
+                return None;
+            }
+            columns[j].binary = true;
+        }
 
-        Self::lanes(p, &binary, None).or_else(|| {
-            let chains = chains::Chains::new(p, &binary)?;
-            Self::lanes(p, &binary, Some(chains))
+        Self::lanes(p, &mut columns, None).or_else(|| {
+            let chains = chains::Chains::new(p, &columns)?;
+            for col in &mut columns {
+                *col = Column {
+                    binary: col.binary,
+                    ..Column::default()
+                };
+            }
+            Self::lanes(p, &mut columns, Some(chains))
         })
     }
 
-    fn lanes(p: &Problem, binary: &[bool], mut chains: Option<chains::Chains>) -> Option<Self> {
+    fn lanes(
+        p: &Problem,
+        columns: &mut [Column],
+        mut chains: Option<chains::Chains>,
+    ) -> Option<Self> {
         let n = p.num_vars() / 2;
         let m = p.num_rows() - n;
         let mut balance = Vec::with_capacity(m);
-        let mut signs = Signs::new(m);
+        let mut mixed = false;
 
-        // A lane or switch occupies one column. The checks above
-        // bound the number of columns by 20,000 and rows by 12,048.
-        #[derive(Clone, Copy, Default)]
-        struct Column {
-            first: Option<(u16, bool)>,
-            second: Option<u16>,
-            paired: Option<u16>,
-            capacity: u32,
-            closed: bool,
-        }
-
-        let mut columns = vec![Column::default(); 2 * n];
         let rows = p.row_bounds();
 
         for i in 0..p.num_rows() {
@@ -111,7 +129,7 @@ impl Network {
             // A one-sided row may close a lane without eliminating
             // the switch. Leave its columns at zero in the full point.
             if let [j] = js
-                && binary[*j as usize]
+                && columns[*j as usize].binary
                 && ((vs[0] > 0. && rows.upper()[i] == 0.) || (vs[0] < 0. && rows.lower()[i] == 0.))
             {
                 columns[*j as usize].closed = true;
@@ -132,7 +150,7 @@ impl Network {
                 for (&j, &a) in js.iter().zip(vs) {
                     let j = j as usize;
 
-                    if binary[j] || a.abs() != 1. {
+                    if columns[j].binary || a.abs() != 1. {
                         return None;
                     }
                     let j = match &mut chains {
@@ -140,12 +158,12 @@ impl Network {
                         None => j,
                     };
                     let entry = &mut columns[j];
-                    if let Some((u, positive)) = entry.first {
-                        if entry.second.replace(node as u16).is_some()
-                            || !signs.join(node, usize::from(u), positive == (a > 0.))
-                        {
+                    if let Some((_, positive)) = entry.first {
+                        let same = positive == (a > 0.);
+                        if entry.second.replace((node as u16, same)).is_some() {
                             return None;
                         }
+                        mixed |= same;
                     } else {
                         entry.first = Some((node as u16, a > 0.));
                     }
@@ -153,35 +171,59 @@ impl Network {
             } else {
                 // Each positive flow activates a private switch.
                 // Keep its capacity in case the cheapest forest is infeasible.
-                if js.len() != 2 || vs.iter().any(|&a| small(a).is_none()) {
+                let [a, b] = *js else {
+                    return None;
+                };
+                let pair = [a as usize, b as usize];
+                let k = usize::from(columns[pair[0]].binary);
+                let j = pair[k];
+                let z = pair[1 - k];
+                let flow = small(vs[k])?;
+                let gate = small(vs[1 - k])?;
+
+                if !columns[z].binary
+                    || !((flow > 0 && gate < 0 && rows.upper()[i] == 0.)
+                        || (flow < 0 && gate > 0 && rows.lower()[i] == 0.))
+                {
                     return None;
                 }
-
-                let (z, mut flows) = gated_columns(p, binary, i)?;
-                let j = flows.next()?;
-                let k = usize::from(js[0] as usize != j);
                 // Rounding the limit outwards preserves a relaxation.
-                let cap = (vs[1 - k].abs() as u32).div_ceil(vs[k].abs() as u32);
+                let cap = (gate.unsigned_abs() as u32).div_ceil(flow.unsigned_abs() as u32);
 
                 let j = match &mut chains {
                     Some(c) => c.gate(j)?,
                     None => j,
                 };
-                if binary[j]
-                    || columns[j].paired.replace(z as u16).is_some()
-                    || columns[z].paired.replace(j as u16).is_some()
-                {
+                if columns[j].binary || columns[j].partner != 0 || columns[z].partner != 0 {
                     return None;
                 }
+                columns[j].partner = z as u16 + 1;
+                columns[z].partner = j as u16 + 1;
                 columns[j].capacity = cap;
             }
         }
 
-        for (i, b) in balance.iter_mut().enumerate() {
-            if signs.root(i).1 {
-                *b = -*b;
+        // Ordinary incidence columns already have opposite signs.
+        // Only a mixture of row directions needs a parity forest.
+        let mut signs = if mixed {
+            let mut forest = Signs::new(balance.len());
+            for col in columns.iter().filter(|col| !col.binary) {
+                let (u, _) = col.first?;
+                let (v, same) = col.second?;
+                if !forest.join(u as usize, v as usize, same) {
+                    return None;
+                }
             }
-        }
+
+            for (i, b) in balance.iter_mut().enumerate() {
+                if forest.root(i).1 {
+                    *b = -*b;
+                }
+            }
+            Some(forest)
+        } else {
+            None
+        };
         let m = balance.len();
 
         if m < 2 || balance.iter().sum::<i64>() != 0 {
@@ -191,14 +233,14 @@ impl Network {
         let mut arcs = Vec::with_capacity(n);
 
         for j in 0..2 * n {
-            if !binary[j] {
+            if !columns[j].binary {
                 let col = columns[j];
                 let (first, positive) = col.first?;
                 let u = usize::from(first);
-                let v = usize::from(col.second?);
-                let z = usize::from(col.paired?);
+                let v = usize::from(col.second?.0);
+                let z = usize::from(col.partner.checked_sub(1)?);
                 let cap = u64::from(col.capacity);
-                let (from, to) = if positive ^ signs.root(u).1 {
+                let (from, to) = if positive ^ signs.as_mut().is_some_and(|s| s.root(u).1) {
                     (v, u)
                 } else {
                     (u, v)
@@ -966,6 +1008,40 @@ mod tests {
         .unwrap();
 
         (p, (4..8).collect())
+    }
+
+    #[test]
+    fn only_a_private_binary_upper_limit_is_a_gate() {
+        let (p, ids) = instance(&[(0, 1, 7), (0, 1, 9)], &[-3, 3], 4.);
+        let make = |a, b, z| {
+            let entries = vec![
+                (0, 0, -1.),
+                (1, 0, 1.),
+                (0, 1, -1.),
+                (1, 1, 1.),
+                (2, 0, a),
+                (2, z, b),
+                (3, 1, 1.),
+                (3, 3, -4.),
+            ];
+            p.with_linear_rows(
+                Csr::from_triplets(4, 4, entries).unwrap(),
+                p.row_bounds().clone(),
+            )
+            .unwrap()
+        };
+        let g = Network::read(&make(2., -7., 2), &ids).unwrap();
+        assert_eq!(g.arcs[0].capacity, 4);
+        for (flow, gate, z) in [
+            (2., 7., 2),
+            (-2., 7., 2),
+            (2., -7., 3),
+            (2., -7., 1),
+            (0.5, -7., 2),
+        ] {
+            assert!(Network::read(&make(flow, gate, z), &ids).is_none());
+        }
+        assert!(Network::read(&p, &[2, 2]).is_none());
     }
 
     #[test]
