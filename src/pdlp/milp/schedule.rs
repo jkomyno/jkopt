@@ -386,11 +386,21 @@ impl Model {
     }
 }
 
+// The largest finish is (MAX+1)*LIMIT. Each job costs at most
+// twice that plus LIMIT, so the entire prefix fits in u32.
+#[derive(Clone, Copy, Default)]
+struct Prefix {
+    jobs: u32,
+    finish: u32,
+    cost: u32,
+}
+
 struct Search<'a> {
     model: &'a Model,
     best: &'a mut [usize],
     cost: i64,
     visits: usize,
+    history: [Prefix; 256],
 }
 
 impl Search<'_> {
@@ -399,7 +409,7 @@ impl Search<'_> {
     fn visit(
         &mut self,
         order: &mut [usize],
-        k: usize,
+        used: u32,
         time: i64,
         cost: i64,
         stop: &impl Fn() -> bool,
@@ -412,10 +422,29 @@ impl Search<'_> {
         if cost >= self.cost {
             return true;
         }
+        let k = used.count_ones() as usize;
         if k == order.len() {
             self.best.copy_from_slice(order);
             self.cost = cost;
             return true;
+        }
+        if used != 0 {
+            // An earlier, cheaper prefix with exactly the same jobs
+            // can follow any remaining order. Check the full mask:
+            // collisions can only discard a pruning opportunity.
+            let index = (used.wrapping_mul(0x9e37_79b9) >> 24) as usize;
+            let prior = &mut self.history[index];
+            if prior.jobs == used
+                && i64::from(prior.finish) <= time
+                && i64::from(prior.cost) <= cost
+            {
+                return true;
+            }
+            *prior = Prefix {
+                jobs: used,
+                finish: time as u32,
+                cost: cost as u32,
+            };
         }
         if cost + self.model.bound(time, &order[k..]) >= self.cost {
             return true;
@@ -427,7 +456,8 @@ impl Search<'_> {
             }
             order.swap(k, i);
             let (finish, extra) = self.model.jobs[order[k]].place(time);
-            let done = self.visit(order, k + 1, finish, cost + extra, stop);
+            let next = used | (1 << order[k]);
+            let done = self.visit(order, next, finish, cost + extra, stop);
             order.swap(k, i);
 
             if !done {
@@ -468,6 +498,7 @@ pub(super) fn trial(
             best: block,
             cost: model.cost(sequence),
             visits,
+            history: [Prefix::default(); 256],
         };
         // Share the original work budget. An interrupted or unvisited
         // block contributes only its independent lower bound.
@@ -627,6 +658,48 @@ mod tests {
             }
         }
         assert!(stronger > 0);
+    }
+
+    #[test]
+    fn some_retained_first_job_starts_an_optimal_permutation() {
+        let mut state = 731913u64;
+        let mut draw = |limit| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((state >> 32) as i64) % limit
+        };
+        let mut eliminated = 0;
+        for seed in 0..192 {
+            let time = draw(17);
+            let jobs: Vec<_> = (0..6)
+                .map(|_| {
+                    let p = draw(17) + 1;
+                    let release = draw(1 + seed % 32).max(time);
+                    let due = if seed % 2 == 0 {
+                        60 - 3 * p
+                    } else {
+                        draw(80) - 15
+                    };
+                    (release, due, p)
+                })
+                .collect();
+            let (p, ids) = instance(&jobs, 500., false);
+            let model = Model::read(&p, &ids).unwrap();
+            let mut order = [0, 1, 2, 3, 4, 5];
+            let choices = model.choices(&order, 0, time);
+            let optimum = enumerate(&jobs, &mut order, 0);
+            let mut best = i64::MAX;
+            for i in 0..order.len() {
+                if choices & (1 << i) == 0 {
+                    eliminated += 1;
+                    continue;
+                }
+                order.swap(0, i);
+                best = best.min(enumerate(&jobs, &mut order, 1));
+                order.swap(0, i);
+            }
+            assert_eq!(best, optimum, "{seed} {jobs:?}");
+        }
+        assert!(eliminated > 0);
     }
 
     #[test]

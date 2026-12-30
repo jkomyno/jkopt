@@ -11,6 +11,36 @@ impl Job {
 }
 
 impl Model {
+    // Move a ready job of length p from later in the sequence
+    // to the front. Each displaced job costs at most 2p extra,
+    // and the suffix after the moved job can keep its times.
+    //
+    // If the displaced jobs have total length L, the move saves
+    // at least L and at least 2L-slack on the ready job. In each
+    // comparison charge every possible deficit of an intermediate
+    // job to the first job. A longer first job cannot be optimal.
+    fn first_limit(&self, free: &[usize], time: i64) -> i64 {
+        let mut limit = i64::MAX;
+        for &i in free {
+            let job = &self.jobs[i];
+            let p = job.duration;
+            if job.release > time || p >= limit {
+                continue;
+            }
+            let mut once = 2 * p;
+            let mut twice = p + ((job.due - time).max(0) + 1) / 2;
+            for &k in free {
+                if k != i {
+                    let q = self.jobs[k].duration;
+                    once += (2 * p - q).max(0);
+                    twice += (p - q).max(0);
+                }
+            }
+            limit = limit.min(once.min(twice));
+        }
+        limit
+    }
+
     pub(super) fn choices(&self, order: &[usize], depth: usize, time: i64) -> u32 {
         let (prefix, free) = order.split_at(depth);
         let earliest = free
@@ -19,13 +49,19 @@ impl Model {
             .min()
             .unwrap();
         let latest = free.iter().map(|&j| self.jobs[j].release).max().unwrap();
+        let limit = if time < latest {
+            self.first_limit(free, time)
+        } else {
+            i64::MAX
+        };
+        let max_length = free.iter().map(|&j| self.jobs[j].duration).max().unwrap();
         let mut choices = 0;
 
         for &j in free {
             let job = &self.jobs[j];
             // Another job fits entirely inside the idle interval.
             // Moving it forward strictly improves its own start.
-            if job.release >= earliest {
+            if job.release >= earliest || job.duration > limit {
                 continue;
             }
 
@@ -65,7 +101,16 @@ impl Model {
                 // max(0, B-delta-slack) - max(0, B-early).
                 // This is at most delta under the following test.
                 // In ties prefer the shorter job first.
-                early <= slack + 2 * delta
+                if early <= slack + 2 * delta {
+                    return true;
+                }
+                // With m intervening jobs we save (m+1)*delta
+                // on starts. Only (m+2)*delta < early-slack
+                // can lose. For these short interiors the most
+                // extra lateness is other.duration + m*max_length
+                // minus slack. Charge only positive excess per job.
+                let count = ((early - slack - 1) / delta - 2).min(free.len() as i64 - 2);
+                other.duration + count * (max_length - delta).max(0) <= slack + delta
             });
             if !dominated {
                 choices |= 1 << j;
