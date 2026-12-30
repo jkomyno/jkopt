@@ -156,6 +156,10 @@ up to `1e-8` times the larger magnitude or one count as ties.
 The incumbent on `neos-4954672-berkel` improved from 3,004,124 to
 2,929,313. Its relative gap decreased. The other two gaps increased.
 
+A [later comparison](milp-delivery.md#public-controls) raises the
+first bound on `neos-4954672-berkel` to 2,325,968. The larger
+delivery model still reaches the deadline.
+
 ## Reproduce the comparison
 
 Run `mise run bench-test` to recount all four panels and check the
@@ -198,8 +202,29 @@ mise exec -- uv run scripts/prove_periods.py \
 mise exec -- python3 scripts/prove_renewals.py --case aoos --case coxs
 ```
 
-For the memory comparison, decompress the original MPS files listed
-in each heap table. Run `mise exec -- python3 scripts/netlib_heap.py
-"$BASE" "$NEW" --milp-nodes 64 --scope pdlp --tolerance 1e-8 --only
-<paths>` on macOS with `leaks` and `malloc_history`. For 512 and
-10,000, change the cap and add `--allow-optimal`.
+For the memory comparison on macOS, use `leaks` and `malloc_history`.
+The following example expands the original files for the 64-LP table.
+For 512 and 10,000, change the input table and cap, then add
+`--allow-optimal` to the last command.
+
+```sh
+inputs=$(mktemp -d)
+PYTHONPATH=scripts mise exec -- python3 - "$inputs" <<'PY'
+import csv
+import gzip
+import sys
+from pathlib import Path
+from report_miplib_progress import manifest
+
+cases = manifest("compact")
+with open("benchmarks/results/milp/sample/heap-64.tsv") as table:
+    for row in csv.DictReader(table, delimiter="\t"):
+        if row["build"] == "before":
+            name = row["name"]
+            root = Path(".cache/benchmarks") / cases[name]["manifest"]
+            with gzip.open(root / (name + ".mps.gz")) as archive:
+                (Path(sys.argv[1]) / (name + ".mps")).write_bytes(archive.read())
+PY
+mise exec -- python3 scripts/netlib_heap.py "$BASE" "$NEW" --milp-nodes 64 \
+  --scope pdlp --tolerance 1e-8 --only "$inputs"/*.mps
+```

@@ -176,11 +176,17 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   The solver matched all 512 independently enumerated trials within
   one LP relaxation. Six controls used 78% fewer allocations at equal
   pivot counts.
+- [x] **Resolve fixed-charge deliveries with small stock ranges.**
+  [Eight independent families](benchmarks/milp-delivery.md) passed
+  1,200/1,200 trials before the first LP, up from 25 at the one-LP
+  cap. On eight memory controls, allocations fell from 2,052 to 136.
 - [ ] **Close more of the compact panel.** [The December 30 comparison](benchmarks/milp-sample.md#what-remains-open)
   reached 51/72 supplied and 55/72 audited in each of three rounds.
-  Seventeen inputs timed out. Check the weaker median bounds on
-  `mas76`, `neos-4954672-berkel` and `ran14x18-disj-8` against equal
-  node caps and new orderings. Reduce the remaining simplex work
+  Seventeen inputs timed out. At [one LP](benchmarks/milp-delivery.md#public-controls),
+  the bound on `neos-4954672-berkel` rose from 1,150,229.18 to
+  2,325,968. Improve the timed incumbent cost, which rose by 61,529.
+  Compare `mas76` and `ran14x18-disj-8` at equal node caps and
+  additional orderings. Reduce the remaining simplex work
   on periodic schedules and measure CPU cost even when a structural
   method uses no pivots.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)

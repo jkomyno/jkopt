@@ -157,6 +157,12 @@ Every earlier pass held. Seventeen models timed out and three median
 bounds weakened. On six [equal-work controls](benchmarks/milp-sample.md#heap-measurements),
 solver allocations fell 78% with identical pivot counts.
 
+On [eight small delivery families](benchmarks/milp-delivery.md), jkopt
+matched all 1,200 enumerated optima across five input layouts, up
+from 25 at the one-LP cap. On the larger `neos-4954672-berkel`
+the first lower bound more than doubled. The one-second gap improved
+from 30.74% to 20.60%, with a higher incumbent cost.
+
 ### December 28 regression comparison
 
 In [five paired rounds on 160 models](benchmarks/regressions.md#results-after-the-repairs),
