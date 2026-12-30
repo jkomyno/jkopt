@@ -197,28 +197,37 @@ impl Flow {
             if rows.lower()[i] != rows.upper()[i] {
                 continue;
             }
-            let demand = small(rows.lower()[i])?;
+            // A gate identifies production even when demand vanishes.
+            // Its coefficient fixes the sign and unit of the balance.
             let (col, val) = a.row(i);
-            let (mut production, mut input, mut output) = (None, None, None);
+            let k = col.iter().position(|&j| switches[j as usize].is_some())?;
+            let x = col[k] as usize;
+            if used[x] {
+                return None;
+            }
+            used[x] = true;
+            let (y, cap) = switches[x]?;
+            let scale = val[k];
+            let demand = small(exact_ratio(rows.lower()[i], scale)?)?;
+            let (mut input, mut output) = (None, None);
 
             for (&j, &v) in col.iter().zip(val) {
                 let j = j as usize;
-
-                match v {
-                    1. if switches[j].is_some() && production.is_none() && !used[j] => {
-                        production = Some(j);
-                        used[j] = true;
-                    }
-                    1. if !binary[j] && switches[j].is_none() && input.is_none() => input = Some(j),
-                    -1. if switches[j].is_none() && output.is_none() && !used[j] => {
-                        output = Some(j);
-                        used[j] = true;
-                    }
-                    _ => return None,
+                if j == x {
+                    continue;
+                }
+                if binary[j] || switches[j].is_some() {
+                    return None;
+                }
+                if v == scale && input.is_none() {
+                    input = Some(j);
+                } else if v == -scale && output.is_none() && !used[j] {
+                    output = Some(j);
+                    used[j] = true;
+                } else {
+                    return None;
                 }
             }
-            let x = production?;
-            let (y, cap) = switches[x]?;
             let (fixed, unit) = (small(costs[y])?, small(costs[x])?);
             let (hold, limit) = if let Some(s) = output {
                 (small(costs[s])?, small(vars.upper()[s])?)
@@ -457,6 +466,50 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn production_orients_empty_and_positive_periods_independently() {
+        use crate::{Bounds, Csr};
+        let ids = [3, 4, 5];
+        for mask in 0..512 {
+            let mut rows = Vec::new();
+            let mut lo = vec![0.; 6];
+            let mut hi = lo.clone();
+            for t in 0..3 {
+                let sign = [1., -1., 0.125, -0.5, 3., -7., 2.5, -12.][(mask >> (3 * t)) & 7];
+                lo[t] = if t == 2 { 3. * sign } else { 0. };
+                hi[t] = lo[t];
+                rows.push((t, t, sign));
+                if t > 0 {
+                    rows.push((t, 5 + t, sign));
+                }
+                if t < 2 {
+                    rows.push((t, 6 + t, -sign));
+                }
+                lo[3 + t] = f64::NEG_INFINITY;
+                rows.push((3 + t, t, 1.));
+                rows.push((3 + t, 3 + t, -3.));
+            }
+            let p = Problem::minimize(
+                vec![0., 0., 0., 1., 10., 20., 1., 1.],
+                Csr::from_triplets(6, 8, rows).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(vec![0.; 8], vec![3., 3., 3., 1., 1., 1., 3., 3.]).unwrap(),
+            )
+            .unwrap();
+            let mut changed = p.constraints().clone();
+            changed.row_mut(1).1[0] = changed.row(1).1[0].next_up();
+            let bad = p.with_linear_rows(changed, p.row_bounds().clone()).unwrap();
+            assert!(Flow::recognize(&bad, &ids, Device::Cpu, || false).is_none());
+            let flow = Flow::recognize(&p, &ids, Device::Cpu, || false)
+                .unwrap_or_else(|| panic!("mask {mask}"));
+            let table = flow.cpu(|| false).unwrap();
+            let mut x = vec![0.; 8];
+            assert_eq!(flow.point(&p, &table, &mut x, || false), Some(7));
+            assert_eq!(x, [3., 0., 0., 1., 0., 0., 3., 3.]);
+            assert!(candidate(&p, x, &ids, 0.).is_some());
+        }
+    }
 
     #[test]
     fn moving_minimum_matches_enumeration_with_gaps_and_empty_windows() {
