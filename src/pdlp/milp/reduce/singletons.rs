@@ -137,8 +137,22 @@ pub(in crate::pdlp::milp) fn project(
         && (continuous > 1 || cost.is_none_or(|j| ids.contains(&j)))
         && (0..n).filter(bounded_slack).count() > ids.iter().copied().filter(bounded_slack).count();
 
-    if !bounded && total.is_none() && !(0..n).any(unpriced) {
-        return None;
+    if total.is_none() && !(0..n).any(unpriced) {
+        // Only the all-private projection could remove a column. Each
+        // continuous variable needs its own equality and any priced
+        // one must carry the entire objective.
+        if !bounded
+            || (0..m)
+                .filter(|&i| rows.lower()[i] == rows.upper()[i])
+                .take(continuous)
+                .count()
+                < continuous
+            || (cost.is_none()
+                && p.objective().iter().filter(|&&c| c != 0.).count()
+                    > ids.iter().filter(|&&j| p.objective()[j] != 0.).count())
+        {
+            return None;
+        }
     }
 
     // Reuse the column counts as the old-to-new index map.
