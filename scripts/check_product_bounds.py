@@ -305,23 +305,32 @@ def mps(problem, order=None):
     return "\n".join(lines) + "\n"
 
 
+SUITES = ("small", "overlap", "dyadic", "grouped")
+
+
+def priced(suite, seed, i):
+    """Price a seeded model at position i in the size and unit cycle."""
+    if suite == "small":
+        p = small(seed, i // 4 % 6 + 3, i % 2 + 1, i % 4 == 3)
+    elif suite == "overlap":
+        p = overlapping(seed, i // 8 % 5 + 4, i // 4 % 2 + 1)
+    elif suite == "dyadic":
+        p = small(seed, i % 6 + 3, 2)
+        rng = Random(seed)
+        units = tuple(2.0 ** rng.randint(-6, 6) for _ in range(2))
+        scale = 2.0 ** rng.randint(-5, -1)
+        return rescale(p, units, scale), exhaustive(p) * Fraction(scale)
+    elif suite == "grouped":
+        p = grouped(seed, (16, 24, 32, 48, 64)[i % 5])
+        return p, sorted_optimum(p)
+    else:
+        raise ValueError(f"unknown product suite {suite}")
+    return p, exhaustive(p)
+
+
 def cases(suite, seed, count):
     for i in range(count):
-        if suite == "small":
-            p = small(seed + i, i // 4 % 6 + 3, i % 2 + 1, i % 4 == 3)
-            yield seed + i, p, exhaustive(p)
-        elif suite == "overlap":
-            p = overlapping(seed + i, i // 8 % 5 + 4, i // 4 % 2 + 1)
-            yield seed + i, p, exhaustive(p)
-        elif suite == "dyadic":
-            p = small(seed + i, i % 6 + 3, 2)
-            rng = Random(seed + i)
-            units = tuple(2.0 ** rng.randint(-6, 6) for _ in range(2))
-            scale = 2.0 ** rng.randint(-5, -1)
-            yield seed + i, rescale(p, units, scale), exhaustive(p) * Fraction(scale)
-        else:
-            p = grouped(seed + i, (16, 24, 32, 48, 64)[i % 5])
-            yield seed + i, p, sorted_optimum(p)
+        yield seed + i, *priced(suite, seed + i, i)
 
 
 def dimensions(case):
@@ -331,5 +340,5 @@ def dimensions(case):
 if __name__ == "__main__":
     from compare_known_milp import panel_options, run_panel
 
-    opts = panel_options(__doc__, ("small", "overlap", "dyadic", "grouped"), 472010)
+    opts = panel_options(__doc__, SUITES, 472010)
     run_panel(opts, cases, mps, dimensions)

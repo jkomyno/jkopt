@@ -4,19 +4,39 @@ import unittest
 from fractions import Fraction
 
 from check_product_bounds import (
+    SUITES,
     Case,
     Switch,
+    cases,
+    dimensions,
     exhaustive,
     fixed,
     grouped,
     mps,
     overlapping,
+    priced,
     rescale,
     sorted_optimum,
 )
 
 
 class ProductTest(unittest.TestCase):
+    def test_individual_cases_keep_the_original_size_cycle(self):
+        expected = {
+            "small": [(3, 1), (3, 2), (3, 1)],
+            "overlap": [(4, 1)] * 3,
+            "dyadic": [(3, 2), (4, 2), (5, 2)],
+            "grouped": [(16, 2), (24, 2), (32, 2)],
+        }
+        for suite in SUITES:
+            for i, (seed, model, value) in enumerate(cases(suite, 716486, 3)):
+                self.assertEqual(seed, 716486 + i)
+                size, axes = expected[suite][i]
+                self.assertEqual(dimensions(model), {"size": size, "axes": axes})
+                self.assertEqual(priced(suite, seed, i), (model, value))
+        with self.assertRaises(ValueError):
+            priced("unpriced", 1, 0)
+
     def test_change_factor_units_and_loss_scale(self):
         item = Switch((4, 3, -1), [((6, -2, 1), (-4, 3, -2))])
         case = Case((3, 2), 1, (0, 4, -2), [item], [([1], 1)])

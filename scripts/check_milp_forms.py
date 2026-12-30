@@ -50,6 +50,7 @@ GENERATED = (
     "job-starts",
     "start-windows",
     "selections",
+    "products",
     "group-costs",
     "partitions",
     "shifts",
@@ -150,6 +151,10 @@ def generated(seed, count, panel="generated"):
             "irregular-shifts": shifts.IRREGULAR,
         }[panel]
         families = [(shifts, suite) for suite in suites]
+    elif panel == "products":
+        import check_product_bounds as products
+
+        families = [(products, suite) for suite in products.SUITES]
     elif panel == "selections":
         import check_selections
 
@@ -223,11 +228,14 @@ def generated(seed, count, panel="generated"):
 
     for k in range(seed, seed + count):
         for module, suite in families:
-            model = module.generate(k, suite)
-            if panel == "scaled-transport":
-                model = module.scaled(model, k)
-                suite = f"scaled-{suite}"
-            value = module.optimum(model)
+            if panel == "products":
+                model, value = module.priced(suite, k, k)
+            else:
+                model = module.generate(k, suite)
+                if panel == "scaled-transport":
+                    model = module.scaled(model, k)
+                    suite = f"scaled-{suite}"
+                value = module.optimum(model)
             if panel == "scaled-fleet":
                 model, factor = module.scaled(model, k)
                 value *= factor
