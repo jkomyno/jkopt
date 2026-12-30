@@ -21,6 +21,12 @@ explains the error estimates, limits and solver choices.
 
 ## Run a benchmark
 
+The [December 30 MILP comparison](milp-sample.md) includes the
+24-model sample, the 72-model panel, transformed formulations,
+independently enumerated inputs and memory traces.
+[Recount the supplied and audited scores](milp-sample.md#reproduce-the-comparison)
+from the saved rows or rerun the comparisons on new binaries.
+
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
 commands. The full panels cover 72 integer, 41 continuous cone

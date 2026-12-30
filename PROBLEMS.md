@@ -167,6 +167,22 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 
 ## MILP scorecard
 
+- [x] **Finish the 24 sample MILPs at one second.** Across three input
+  orders and three rounds, [all 216 trials](benchmarks/milp-sample.md)
+  finished on time. The supplied references accepted 207. An
+  [integer proof](benchmarks/results/milp/periods/proof.tsv) confirms
+  the remaining objective of 3,942. Keep the two scores separate.
+  The combined formulation changes passed 120/120 audited checks.
+  The solver matched all 512 independently enumerated trials within
+  one LP relaxation. Six controls used 78% fewer allocations at equal
+  pivot counts.
+- [ ] **Close more of the compact panel.** [The December 30 comparison](benchmarks/milp-sample.md#what-remains-open)
+  reached 51/72 supplied and 55/72 audited in each of three rounds.
+  Seventeen inputs timed out. Check the weaker median bounds on
+  `mas76`, `neos-4954672-berkel` and `ran14x18-disj-8` against equal
+  node caps and new orderings. Reduce the remaining simplex work
+  on periodic schedules and measure CPU cost even when a structural
+  method uses no pivots.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

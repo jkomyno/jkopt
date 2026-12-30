@@ -145,6 +145,20 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 
 ## Solver benchmarks
 
+On December 30, jkopt passed **103 of 108** models in the
+[one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
+All 24 MILPs finished within one second each. The supplied references
+accepted **23/24**. An independent integer proof confirms the one
+disputed objective, giving **24/24** with audited references.
+
+In [three paired MILP rounds](benchmarks/milp-sample.md), the wider
+panel rose from 33 to 51 passes out of 72 with the supplied references.
+Every earlier pass held. Seventeen models timed out and three median
+bounds weakened. On six [equal-work controls](benchmarks/milp-sample.md#heap-measurements),
+solver allocations fell 78% with identical pivot counts.
+
+### December 28 regression comparison
+
 In [five paired rounds on 160 models](benchmarks/regressions.md#results-after-the-repairs),
 jkopt passed **465 of 800 trials**, up from 410. Every previous pass held.
 The builds alternated on one Apple M5 Pro CPU thread. The counts
