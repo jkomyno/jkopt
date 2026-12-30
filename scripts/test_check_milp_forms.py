@@ -44,6 +44,56 @@ class FormsTest(unittest.TestCase):
         self.model.write_text(MODEL)
         self.changed = Path(tmp.name) / "variant.mps"
 
+    def test_binary_complement_moves_both_row_sides_and_objective_offset(self):
+        self.model.write_text(
+            MODEL.replace("BND x 4", "BND x 1").replace(
+                "rhs fix 0", "rhs fix 0 cost 0.125"
+            )
+        )
+        expected = signature(self.model)
+        for style in ("complement", "mixed-complement"):
+            model, flipped = form(self.model, self.changed, style, 0)
+            self.assertEqual(flipped, {"x"})
+            self.assertNotEqual(signature(model)[1], expected[1])
+            self.assertEqual(
+                signature(model, project=expected[2], flipped=flipped), expected
+            )
+            self.assertNotEqual(signature(model, project=expected[2]), expected)
+            with self.assertRaises(ValueError):
+                signature(model, project=expected[2], flipped={"y"})
+
+    def test_inexact_shift_keeps_whole_column_in_its_original_orientation(self):
+        # The decimal side 0.1 and its binary64 representation shift by
+        # two different deltas if we simply write -1.9.
+        for text in (
+            MODEL,
+            MODEL.replace("BND x 4", "BND x 1").replace("cap 5", "cap 0.1"),
+        ):
+            self.model.write_text(text)
+            _, flipped = form(self.model, self.changed, "complement", 0)
+            self.assertEqual(flipped, set())
+            self.assertEqual(signature(self.model), signature(self.changed))
+
+    def test_check_both_coordinates_of_complemented_solutions(self):
+        self.model.write_text(MODEL.replace("BND x 4", "BND x 1"))
+        model, flipped = form(self.model, self.changed, "complement", 0)
+        self.assertEqual(flipped, {"x"})
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-1"}
+        for x, mapping, want in [(0, flipped, 1), (0, set(), 0), (1, flipped, 0)]:
+            point.write_text(f"x\t{x}\ny\t0\n")
+            run = {"status": "Optimal", "objective": -1, "bound": -1, "solve_s": 0.1}
+            check(
+                run,
+                self.model,
+                point,
+                reference,
+                reference,
+                expanded=model,
+                flipped=mapping,
+            )
+            self.assertEqual((run["accepted"], run["audited"]), (want, want))
+
     def test_signed_copies_keep_the_original_bounds_and_integrality(self):
         for seed in range(10):
             form(self.model, self.changed, "redundant", seed)

@@ -200,7 +200,102 @@ def add_objective(source, target, seed):
     reorder_columns(target, target, seed + 3)
 
 
-def signature(path, *, project=None):
+def complement(source, target, seed, domains):
+    """Replace a random subset of binary variables by 1 - x without rounding."""
+    import highspy
+
+    rng = Random(seed)
+    candidates = {
+        name: []
+        for name, (kind, lo, hi, _) in domains.items()
+        if kind == highspy.HighsVarType.kInteger
+        and lo == 0
+        and hi == 1
+        and rng.randrange(2)
+    }
+    source_lines = source.read_text().splitlines()
+    section = ""
+    rhs = {}
+    label = None
+    lines = []
+    position = None
+    for line in source_lines:
+        words = line.split()
+        if words and not line.startswith("*"):
+            if not line[0].isspace():
+                section = words[0].upper()
+                if section == "RANGES":
+                    raise ValueError("unsupported ranges")
+                if section == "RHS":
+                    position = len(lines) + 1
+            elif section == "RHS":
+                if label is not None and label != words[0]:
+                    raise ValueError("multiple RHS vectors")
+                label = words[0]
+                for name, value in zip(words[1::2], words[2::2], strict=True):
+                    if name in rhs:
+                        raise ValueError(f"duplicate RHS for {name}")
+                    rhs[name] = Decimal(value.upper().replace("D", "E"))
+                continue
+            elif (
+                section == "COLUMNS"
+                and words[0] in candidates
+                and words[1].upper() != "'MARKER'"
+            ):
+                for name, value in zip(words[1::2], words[2::2], strict=True):
+                    candidates[words[0]].append(
+                        (name, Decimal(value.upper().replace("D", "E")))
+                    )
+        lines.append(line)
+    if position is None:
+        raise ValueError("missing RHS section")
+
+    # Each changed side (including the negated objective offset) must
+    # remain exact in decimal and after parsing into binary64.
+    flipped = set()
+    with localcontext() as ctx:
+        ctx.prec = 800
+        for column, terms in candidates.items():
+            updates = {}
+            for name, value in terms:
+                old = updates.get(name, rhs.get(name, Decimal(0)))
+                new = old - value
+                if (
+                    not math.isfinite(float(new))
+                    or Fraction(new) != Fraction(old) - Fraction(value)
+                    or Fraction(float(new))
+                    != Fraction(float(old)) - Fraction(float(value))
+                ):
+                    break
+                updates[name] = new
+            else:
+                rhs.update(updates)
+                flipped.add(column)
+
+    lines[position:position] = [
+        f"    {label or 'rhs'} {name} {value}" for name, value in rhs.items()
+    ]
+    output = []
+    section = ""
+    for line in lines:
+        words = line.split()
+        if words and not line.startswith("*"):
+            if not line[0].isspace():
+                section = words[0].upper()
+            elif (
+                section == "COLUMNS"
+                and words[0] in flipped
+                and words[1].upper() != "'MARKER'"
+            ):
+                for name, value in zip(words[1::2], words[2::2], strict=True):
+                    output.append(f"    {words[0]} {name} {scaled(value, -1)}")
+                continue
+        output.append(line)
+    target.write_text("\n".join(output) + "\n")
+    return flipped
+
+
+def signature(path, *, project=None, flipped=frozenset()):
     """Independently compare domains, objective and exact rational inequalities."""
     import highspy
 
@@ -266,6 +361,17 @@ def signature(path, *, project=None):
                     lo = -math.inf
                 else:
                     hi = math.inf
+        if flipped:
+            # Convert the parsed constraint back using exact rationals,
+            # independently of the generator's decimal arithmetic.
+            shift = sum(
+                (Fraction(x) for name, x in terms if name in flipped), Fraction()
+            )
+            terms = [(name, -x if name in flipped else x) for name, x in terms]
+            if math.isfinite(lo):
+                lo = Fraction(lo) - shift
+            if math.isfinite(hi):
+                hi = Fraction(hi) - shift
         divisor = Fraction(terms[0][1] if terms else 1)
         if divisor < 0:
             lo, hi = hi, lo
@@ -281,4 +387,11 @@ def signature(path, *, project=None):
                 rows.add((key, bound, value))
     if seen != extra:
         raise ValueError("unused auxiliary column")
-    return p.sense_, p.offset_, columns, rows
+    offset = Fraction(p.offset_)
+    for name in flipped:
+        kind, lo, hi, price = columns[name]
+        if kind != highspy.HighsVarType.kInteger or (lo, hi) != (0, 1):
+            raise ValueError(f"complemented a nonbinary column {name}")
+        offset += Fraction(price)
+        columns[name] = kind, lo, hi, -price
+    return p.sense_, offset, columns, rows
