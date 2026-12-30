@@ -21,6 +21,29 @@ fn parts(x: f64) -> (i64, i32) {
     )
 }
 
+// A normal binary64 magnitude is an odd integer times a power of
+// two. Compare the factors explicitly, including the exponent near
+// underflow, so subnormal rounding cannot make the check pass.
+pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
+    if scale == 1. && value.is_finite() {
+        return Some(value);
+    }
+    if !scale.is_normal() {
+        return None;
+    }
+    if value == 0. {
+        return Some(0.);
+    }
+    let ratio = value / scale;
+    if !value.is_normal() || !ratio.is_normal() {
+        return None;
+    }
+    let (a, e) = parts(value);
+    let (b, f) = parts(scale);
+    let (q, r) = parts(ratio);
+    (e == f + r && i128::from(a) == i128::from(b) * i128::from(q)).then_some(ratio)
+}
+
 fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
     let mut odd = 0;
     let mut common = i32::MAX;
@@ -468,6 +491,18 @@ mod tests {
         assert_eq!(divisor(&[3., 6.], 0., 6.0_f64.next_up()), 1.);
         assert_eq!(divisor(&[3., 6.0_f64.next_up()], 0., 6.), 1.);
         assert_eq!(divisor(&[3., 6.], 0., f64::from_bits(3)), 1.);
+    }
+
+    #[test]
+    fn exact_quotient_checks_rounding_and_the_normal_boundary() {
+        assert_eq!(quotient(21., -6.), Some(-3.5));
+        assert_eq!(quotient(1., 3.), None);
+        assert_eq!(quotient(0., 0.), None);
+        assert_eq!(quotient(f64::MAX, 0.5), None);
+        let twice = 2. * f64::MIN_POSITIVE;
+        assert_eq!(quotient(twice, 2.), Some(f64::MIN_POSITIVE));
+        assert_eq!(twice.next_down() / 2., f64::MIN_POSITIVE);
+        assert_eq!(quotient(twice.next_down(), 2.), None);
     }
 
     #[test]

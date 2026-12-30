@@ -57,9 +57,22 @@ impl Merge {
         for (i, &rhs) in p.row_bounds().lower().iter().enumerate() {
             let (cols, values) = p.constraints().row(i);
 
-            if let ([j], [1.]) = (cols, values) {
+            // An upper inequality can encode the same precedence
+            // in the opposite direction. Read each in lower form.
+            let (sign, rhs) = if rhs.is_finite() {
+                (1., rhs)
+            } else {
+                (-1., -p.row_bounds().upper()[i])
+            };
+
+            if let ([j], [a]) = (cols, values)
+                && *a * sign > 0.
+            {
                 let j = *j as usize;
-                release[j] = release[j].max(rhs);
+                if index[j].is_some() {
+                    return None;
+                }
+                release[j] = release[j].max(super::units::quotient(rhs, a.abs())?);
                 continue;
             }
             if !(2..=3).contains(&cols.len()) || !rhs.is_finite() {
@@ -67,22 +80,28 @@ impl Merge {
             }
 
             let (mut from, mut to, mut switch) = (None, None, None);
+            let mut unit = None;
 
             for (&j, &a) in cols.iter().zip(values) {
                 let j = j as usize;
 
+                let a = sign * a;
                 if let Some(k) = index[j] {
                     switch = Some((k, a));
-                } else if a == -1. {
+                } else if a == 0. || unit.replace(a.abs()).is_some_and(|u| u != a.abs()) {
+                    return None;
+                } else if a < 0. {
                     from = Some(j);
-                } else if a == 1. {
+                } else {
                     to = Some(j);
                 }
             }
 
-            let (from, to) = (from?, to?);
+            let (from, to, unit) = (from?, to?, unit?);
+            let rhs = super::units::quotient(rhs, unit)?;
 
             if let Some((k, a)) = switch {
+                let a = super::units::quotient(a, unit)?;
                 let bit = usize::from(a < 0.);
                 let delay = rhs - a.min(0.);
 
@@ -395,6 +414,54 @@ mod tests {
             answer.gap,
             Some((point.objective - lower) / point.objective)
         );
+    }
+
+    #[test]
+    fn sign_of_each_release_and_precedence_is_independent() {
+        let p = instance(47, false, false);
+        let (point, lower) = trial(&p, &IDS, || false).unwrap();
+        for mask in 0..1024 {
+            let mut rows = Vec::new();
+            let mut lo = Vec::new();
+            let mut hi = Vec::new();
+            for r in 0..p.num_rows() {
+                let (js, vs) = p.constraints().row(r);
+                let rhs = p.row_bounds().lower()[r];
+                let scale = [0.25, 3., 5., 8., 1., 7.][(r + mask) % 6];
+                let sign = if mask & (1 << r) == 0 { scale } else { -scale };
+                lo.push(if sign > 0. {
+                    rhs * scale
+                } else {
+                    f64::NEG_INFINITY
+                });
+                hi.push(if sign > 0. {
+                    f64::INFINITY
+                } else {
+                    -rhs * scale
+                });
+                rows.extend(js.iter().zip(vs).map(|(&j, &a)| (r, j as usize, sign * a)));
+            }
+            // A redundant release gives both signs of a single-column row.
+            if mask % 2 == 0 {
+                rows.push((10, 0, -5.));
+                lo.push(f64::NEG_INFINITY);
+                hi.push(-5. * p.var_bounds().lower()[0]);
+            } else {
+                rows.push((10, 0, 0.25));
+                lo.push(0.25 * p.var_bounds().lower()[0]);
+                hi.push(f64::INFINITY);
+            }
+            let model = p
+                .with_linear_rows(
+                    Csr::from_triplets(11, 8, rows).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                )
+                .unwrap();
+            let (restored, bound) = trial(&model, &IDS, || false).unwrap();
+            assert_eq!(restored.objective, point.objective);
+            assert_eq!(bound, lower);
+            assert_eq!(restored.violation, 0.);
+        }
     }
 
     #[test]
