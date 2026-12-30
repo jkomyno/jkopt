@@ -4,7 +4,7 @@
 //! finite set of vertices works for every assignment.
 
 use super::{Incumbent, Model, Problem, counts::Counts};
-use crate::scalar::products::rounded_dot;
+use crate::pdlp::rounding::rounded_pairs;
 
 #[derive(Clone, Copy, Default)]
 struct Line {
@@ -17,10 +17,11 @@ impl Line {
     // Replacing the common part by its cheaper endpoint for each term
     // independently can only lower the objective.
     fn lower(axis: usize, h: f64, offset: f64, jump: f64, a: [f64; 2], b: [f64; 2]) -> Self {
-        let rate = rounded_dot(a.into_iter().chain(b).map(|v| [v, 1.]))
+        let rate = rounded_pairs(a.into_iter().chain(b).map(|v| [v, 1.]))
             .next_down()
             .min(0.);
-        let intercept = rounded_dot([[offset, 1.], [jump, 1.], [rate, h]].into_iter()).next_down();
+        let intercept =
+            rounded_pairs([[offset, 1.], [jump, 1.], [rate, h]].into_iter()).next_down();
         Self {
             intercept,
             slope: (a[axis] + b[axis]).next_down(),

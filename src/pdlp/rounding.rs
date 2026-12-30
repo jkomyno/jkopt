@@ -95,3 +95,59 @@ impl FilteredDot {
         (lo == hi && lo != 0.).then_some(lo)
     }
 }
+
+/// Match the exact accumulator when rounding a sum of products.
+/// If compensation cannot settle the final bit, replay the terms.
+#[inline]
+pub(super) fn rounded_pairs(terms: impl Iterator<Item = [f64; 2]> + Clone) -> f64 {
+    let mut dot = FilteredDot::default();
+    let mut size = 0;
+    for [a, b] in terms.clone() {
+        if a != 0. && b != 0. {
+            dot.add(a, b);
+            size += 1;
+        }
+    }
+    dot.rounded(size)
+        .unwrap_or_else(|| crate::scalar::products::rounded_dot(terms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rounded_pairs;
+    use crate::scalar::products::rounded_dot;
+
+    #[test]
+    fn filtered_pairs_match_exact_bits_through_cancellation_and_extreme_scales() {
+        let tiny = f64::from_bits(1);
+        let half = f64::EPSILON / 2.;
+        let compare = |v: &[[f64; 2]]| {
+            let terms = v.iter().copied();
+            assert_eq!(
+                rounded_pairs(terms.clone()).to_bits(),
+                rounded_dot(terms).to_bits(),
+                "{v:?}"
+            );
+        };
+        for s in [-1., 1.] {
+            for y in [half.next_down(), half, half.next_up()] {
+                compare(&[[s, 1.], [s, y]]);
+            }
+            compare(&[[s * tiny, 0.5], [0., -1.]]);
+            compare(&[[s * f64::MAX, 2.], [-s * f64::MAX, 1.]]);
+            compare(&[[s * 1e250, 1e250], [-s * 1e250, 1e250], [s * tiny, 0.75]]);
+        }
+        let mut state = 0x61362c04297f2a0d_u64;
+        let mut draw = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            f64::from_bits(state & !(1 << 52))
+        };
+        for i in 0..4096 {
+            let mut terms: [[f64; 2]; 8] = std::array::from_fn(|_| [draw(), draw()]);
+            if i % 2 == 0 {
+                terms[6] = [-terms[0][0], terms[0][1]];
+            }
+            compare(&terms);
+        }
+    }
+}

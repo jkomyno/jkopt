@@ -2,7 +2,7 @@
 //! Only the final price vector enters the lower bound calculation.
 
 use super::{Budget, MAX_SWITCHES};
-use crate::scalar::products::rounded_dot;
+use crate::pdlp::rounding::rounded_pairs;
 
 fn lagrange(c: [f64; 2], mu: [f64; 2]) -> f64 {
     c[0] * mu[0] + c[1] * mu[1]
@@ -65,7 +65,7 @@ impl Budget {
         stop: &impl Fn() -> bool,
     ) -> Option<(f64, Option<u128>)> {
         let mu = self.prices(cost, stop)?;
-        let mut floor = rounded_dot((0..2).map(|i| [-self.upper[i], mu[i]])).next_down();
+        let mut floor = rounded_pairs((0..2).map(|i| [-self.upper[i], mu[i]])).next_down();
         let mut base = State {
             mask: 0,
             cost: 0.,
@@ -76,7 +76,8 @@ impl Budget {
         let changes = &mut changes[..cost.len()];
 
         for (j, (&[off, on], &b)) in cost.iter().zip(&self.columns).enumerate() {
-            let yes = rounded_dot([[on, 1.], [b[0], mu[0]], [b[1], mu[1]]].into_iter()).next_down();
+            let yes =
+                rounded_pairs([[on, 1.], [b[0], mu[0]], [b[1], mu[1]]].into_iter()).next_down();
             let chosen = yes < off;
             let sign = if chosen { -1. } else { 1. };
             let delta = if chosen { off - on } else { on - off };

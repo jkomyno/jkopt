@@ -3,7 +3,7 @@
 //! on a rectangle in (d,v) takes its minimum at a corner.
 
 use super::{Incumbent, Problem, candidate};
-use crate::scalar::products::rounded_dot;
+use crate::pdlp::rounding::rounded_pairs;
 
 mod counts;
 mod model;
@@ -58,7 +58,7 @@ impl Loss {
 
     fn value(&self, on: bool, [u, v]: [f64; 2]) -> f64 {
         let [a, b] = if on { self.active } else { [0.; 2] };
-        rounded_dot(
+        rounded_pairs(
             [
                 [self.offset, 1.],
                 [if on { self.jump } else { 0. }, 1.],
@@ -73,7 +73,7 @@ impl Loss {
 
     fn lower(&self, on: bool, d: f64, v: f64) -> f64 {
         let [a, b] = if on { self.active } else { [0.; 2] };
-        rounded_dot(
+        rounded_pairs(
             [
                 [self.offset, 1.],
                 [if on { self.jump } else { 0. }, 1.],
@@ -92,7 +92,7 @@ impl Loss {
 
 fn linear(costs: &[f64], cols: [Option<usize>; 2], d: f64, v: f64, offset: f64) -> f64 {
     let [a, b] = cols.map(|j| j.map_or(0., |j| costs[j]));
-    rounded_dot([[offset, 1.], [a, d], [a, v], [b, v]].into_iter()).next_down()
+    rounded_pairs([[offset, 1.], [a, d], [a, v], [b, v]].into_iter()).next_down()
 }
 
 #[derive(Clone, Copy)]
