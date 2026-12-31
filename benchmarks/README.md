@@ -41,6 +41,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Local balances and costs](milp-elimination.md) | Signed rates, overlapping groups, continuous surcharges and infeasible budgets |
 | [LP throughput](milp-throughput.md) | MILP search at fixed LP limits and deadlines, allocation reuse and independent LP and QP checks |
 | [Continuous placements](milp-placements.md) | Affine alternatives, separate start and finish prices, coupled clearances and recovery after introducing slacks |
+| [Equivalent MILP objectives](milp-charges.md) | Moving prices across balance rows, single-LP tests on 20 generated families and recovery of partial bounds |
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

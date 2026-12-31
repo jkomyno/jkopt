@@ -272,20 +272,34 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   rose from 684 to 4,310 verified optima on 1,010 models. All finished
   without an LP. Allocation requests fell 82.15%. On the five public
   rounds `glass4` now finishes in 25–26 ms with zero residual.
+- [x] **Recover the 24-model sample after moving costs across balances.**
+  [1,056 paired trials](benchmarks/milp-charges.md) rose from 519 to
+  1,056 audited matches. Earlier presentations kept 1,272 of 1,272.
+  A size check before allocating placement state also reversed the
+  previous [11 increases](benchmarks/milp-charges.md#allocation-counts).
+- [x] **Keep partial bounds without an incumbent.** On
+  [six orderings](benchmarks/milp-charges.md#keeping-a-bound-before-the-first-point)
+  of `aligninq` the number of available bounds rose from three to six
+  at 64 LPs. None of the six searches closed the gap.
 - [ ] **Recover more points after introducing slacks.** The
   [645 targeted trials](benchmarks/milp-placements.md#rewriting-glass4)
   on `glass4` reached 509 passes with 136 numerical errors. Keep the
   original row tolerance and distinguish failures to reconstruct a
-  binary64 point from infeasibility. Avoid allocating placement state
-  when the choice equations cannot cover the switches.
+  binary64 point from infeasibility.
+- [ ] **Generalize price recovery across model families.** Of
+  [2,432 generated tests](benchmarks/milp-charges.md#generated-models),
+  1,829 met the one-LP cap. The remaining 603 involve inventory,
+  shared production, reserves, deliveries, group costs and selections.
+  Use independent references, new seeds and changes to constraints as
+  well as prices. Reduce the 316 increases in requested bytes.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-placements.md#sample-and-wider-controls)
+  [latest five rounds](benchmarks/milp-charges.md#previous-forms-as-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed out.
-  Of the 60 unfinished searches, 12 bounds strengthened and 17 weakened.
-  One `neos-1396125` incumbent improved and one worsened. At fixed LP
-  limits all 20 extra trials matched in objective and bound. Combined
-  changes with signed copies reached 59 audited. Investigate the timeout
-  on `ran14x18-disj-8` and the numerical error on `sp98ir`.
+  Of the 60 unfinished searches, 12 bounds strengthened and nine
+  weakened beyond `1e-8`. Mixed copies reached 57 audited with
+  timeouts on `ran14x18-disj-8`, `timtab1` and `bppc8-02` and a
+  numerical error on `sp98ir`. With transferred costs, audited
+  checks reached 51/72 or 49/72 with additional changes.
   Reduce the 169,133 pivots on `timtab1` and close the remaining six
   timeouts on fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
