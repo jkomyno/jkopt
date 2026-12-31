@@ -45,8 +45,8 @@ impl Range {
 
 // Use one price so that an improvement with no overload forces a
 // change on a known date. Prefer a large potential excess at a high
-// price. Half the supporting price gives equal weight to the original
-// and priced objectives. Any nonnegative price gives a valid bound.
+// price. Discount the price when the individual limits barely exceed
+// line capacity. Any nonnegative price gives a valid lower bound.
 fn bottleneck(model: &Model, tolls: &[i64]) -> (usize, i64) {
     let n = model.capacity.len();
     let mut load = [0; PERIODS];
@@ -61,7 +61,8 @@ fn bottleneck(model: &Model, tolls: &[i64]) -> (usize, i64) {
         let score = price * i64::from(load[t].saturating_sub(model.capacity[t]));
         if score > best {
             best = score;
-            choice = (t, price / 2);
+            let capacity = i64::from(model.capacity[t].max(1));
+            choice = (t, price.min(score / capacity));
         }
     }
     choice

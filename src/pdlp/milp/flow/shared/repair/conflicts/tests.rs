@@ -227,3 +227,21 @@ fn a_load_split_partitions_quantities_even_across_the_setup_jump() {
         }
     }
 }
+
+#[test]
+fn the_line_price_scales_with_possible_overload_in_any_units() {
+    for unit in [1, 3, 2000] {
+        let mut m = line(vec![4 * unit, 4 * unit], 3, |_, t| {
+            let limit = if t == 0 { 3 * unit } else { 2 * unit };
+            ([unit, limit, 0, 1, 1, unit], 0)
+        });
+        let prices = [SCALE, 5 * SCALE];
+        // Period one can exceed capacity by two units. Give it half
+        // the price. With six units of excess the price is capped.
+        assert_eq!(bottleneck(&m, &prices), (1, 5 * SCALE / 2));
+        m.capacity[1] = 2 * unit;
+        assert_eq!(bottleneck(&m, &prices), (1, 5 * SCALE));
+        m.capacity[1] = 6 * unit;
+        assert_eq!(bottleneck(&m, &prices), (0, SCALE));
+    }
+}
