@@ -92,7 +92,9 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
     // Alternate between the two ends of one buffer. Consecutive
     // rows cannot overlap when it spans the largest adjacent pair.
     let cells = widths[..=n].windows(2).map(|w| w[0] + w[1]).max()?;
+
     let mut back = vec![0u16; states];
+
     let mut costs = vec![INF; cells];
     let mut prev = [0; PRODUCTS];
     let mut end = [0; PRODUCTS];

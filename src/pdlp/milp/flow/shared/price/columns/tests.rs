@@ -21,6 +21,7 @@ fn negative_marginal_holding_can_force_a_change_of_source() {
             1,
         )
     });
+
     let mut x = [0.; 12];
     let mut lower = 0;
     let mut charged = 0;
@@ -46,7 +47,9 @@ fn interrupted_and_complete_prices_bound_every_joint_stock_optimum() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) % range
     };
+
     let (mut verified, mut strict, mut attained) = (0, 0, 0);
+
     for _ in 0..1024 {
         let n = 2 + draw(5) as usize;
         let m = 2 + draw(2) as usize;
@@ -64,13 +67,16 @@ fn interrupted_and_complete_prices_bound_every_joint_stock_optimum() {
                 draw(3),
             )
         });
+
         let mut x = vec![0.; 3 * model.lots.len()];
         let Some(exact) = stock::solve(&model, &mut x, &|| false) else {
             continue;
         };
         let exact = exact as i64;
+
         for mut budget in [0, 1, 3, 200] {
             let mut lower = 0;
+
             x.fill(-1.);
             let cost = improve(&model, &mut lower, None, &mut x, || {
                 if budget == 0 {
@@ -82,6 +88,7 @@ fn interrupted_and_complete_prices_bound_every_joint_stock_optimum() {
             assert!(lower <= exact);
             verified += 1;
             strict += usize::from(lower < exact);
+
             if let Some(cost) = cost {
                 assert_eq!(value(&model, &x), cost);
                 assert!(cost >= exact);
@@ -101,6 +108,7 @@ fn fine_tolls_support_maximum_demand_and_holding_intervals() {
         let d = if t == j { k } else { 0 };
         ([d, k, k, k, k, k], 0)
     });
+
     let cost = i64::from(k) * i64::from(k + 1) * PRODUCTS as i64;
     let mut p = [0.; PERIODS];
     p[..PRODUCTS].fill(f64::from(k));
@@ -130,6 +138,7 @@ fn successive_price_limits_keep_the_two_most_valuable_early_orders() {
                 1,
             )
         });
+
         let mut lower = 0;
         let mut x = [0.; 24];
         let mut fuel = 64;
@@ -140,6 +149,7 @@ fn successive_price_limits_keep_the_two_most_valuable_early_orders() {
         assert_eq!(cost, Some(36006));
         assert_eq!(lower, 36006);
         assert_eq!(value(&model, &x), lower);
+
         for (j, unit) in units.iter().enumerate() {
             assert_eq!(x[6 * j + 2], if *unit > 6 { 3000. } else { 0. });
         }

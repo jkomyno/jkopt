@@ -44,6 +44,7 @@ impl Search<'_> {
     // INF means the box is empty. None means interrupted.
     fn minimum(&mut self, j: usize) -> Option<i64> {
         self.left = self.left.checked_sub(self.cells[j])?;
+
         if (self.stop)() {
             return None;
         }
@@ -63,14 +64,17 @@ impl Search<'_> {
             };
             (window, None)
         });
+
         Some(best.unwrap_or(INF))
     }
 
     fn solve(&mut self) -> Option<()> {
         let mut total = 0;
+
         for &j in self.order {
             self.cost[j] = self.minimum(j)?;
             total += self.cost[j];
+
             if total >= self.best {
                 return Some(());
             }
@@ -82,12 +86,15 @@ impl Search<'_> {
     fn visit(&mut self, total: i64, depth: usize) -> Option<()> {
         let n = self.model.capacity.len();
         let (mut at, mut excess, mut count) = (0, 0, 1);
+
         // Prefer a line that forces a large change per movable order.
         for (t, &capacity) in self.model.capacity.iter().enumerate() {
             let over = self.plan.load[t].saturating_sub(capacity);
+
             if over == 0 {
                 continue;
             }
+
             let movable = self
                 .order
                 .iter()
@@ -96,9 +103,11 @@ impl Search<'_> {
                     self.plan.amounts[i] > self.bounds[i].lo
                 })
                 .count() as u32;
+
             if movable == 0 {
                 return Some(());
             }
+
             if over * count > excess * movable {
                 (at, excess, count) = (t, over, movable);
             }
@@ -108,9 +117,11 @@ impl Search<'_> {
             self.best = total;
             return Some(());
         }
+
         if depth == DEPTH {
             return None;
         }
+
         self.split(at, excess.div_ceil(count), total, depth)
     }
 
@@ -118,6 +129,7 @@ impl Search<'_> {
         let n = self.model.capacity.len();
         let saved = self.reserved[t];
         let mut minimum = [0; PRODUCTS];
+
         for &j in self.order {
             minimum[j] = self.bounds[j * n + t].lo;
         }
@@ -130,10 +142,12 @@ impl Search<'_> {
             let lot = &self.model.lots[i];
             let load = usage(lot, self.plan.amounts[i]);
             let old = self.bounds[i];
+
             if load < step {
                 continue;
             }
             let hi = (load - step).saturating_sub(lot.time) as u16;
+
             if hi < old.lo {
                 continue;
             }
@@ -143,6 +157,7 @@ impl Search<'_> {
             let cost = self.minimum(j)?;
             debug_assert!(cost >= previous);
             let bound = total - previous + cost;
+
             if bound < self.best {
                 let mut orders = [0; PERIODS];
                 orders[..n].copy_from_slice(&self.plan.amounts[j * n..][..n]);
@@ -160,6 +175,7 @@ impl Search<'_> {
             self.reserved[t] += usage(lot, lo) - usage(lot, old.lo);
         }
         self.reserved[t] = saved;
+
         for &j in self.order {
             self.bounds[j * n + t].lo = minimum[j];
         }
@@ -181,6 +197,7 @@ pub(super) fn improve(
     } else {
         INF
     };
+
     if *lower * SCALE >= ceiling || stop() {
         return false;
     }
@@ -190,8 +207,10 @@ pub(super) fn improve(
     let mut cells = [0; PRODUCTS];
     let mut bounds = [Range::default(); PERIODS * PRODUCTS];
     let n = model.capacity.len();
+
     for (i, lot) in model.lots.iter().enumerate() {
         let width = lot.stage.data[5] as usize + 1;
+
         if width > work.width() {
             return false;
         }
@@ -212,11 +231,14 @@ pub(super) fn improve(
         x,
         stop,
     };
+
     if search.solve().is_some() && search.best < INF {
         debug_assert!(search.best >= *lower * SCALE);
         *lower = search.best / SCALE;
     }
+
     search.best < ceiling
 }
+
 #[cfg(test)]
 mod tests;

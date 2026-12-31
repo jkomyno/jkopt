@@ -49,9 +49,11 @@ pub(super) fn improve(
 ) -> bool {
     let m = model.lots.len() / model.capacity.len();
     let mut upper = ceiling.unwrap_or(HIGH);
+
     if m > ITEMS || *bound >= upper || stop() {
         return false;
     }
+
     let Some(prices) = Prices::new(model, tolls) else {
         return false;
     };
@@ -64,17 +66,20 @@ pub(super) fn improve(
     };
     *bound = (*bound).max(first.lower);
     let mut found = false;
+
     if let Some(masks) = first.plan
         && let Some(value) = plan::improve(model, &masks, upper, x, stop)
     {
         upper = value;
         found = true;
     }
+
     // If even one complete relaxed path costs less than the feasible
     // plan, retaining more paths cannot certify that plan. Save the
     // wider search for gaps it might close.
     if *bound < upper && upper != HIGH && upper <= first.relaxed_upper && !stop() {
         let width = (2 << m).clamp(256, 1 << 14);
+
         if let Some(next) = path::run(model, &prices, width, upper, false, stop) {
             *bound = (*bound).max(next.lower);
         }

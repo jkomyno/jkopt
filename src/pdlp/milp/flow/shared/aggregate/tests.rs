@@ -10,6 +10,7 @@ fn carrying_across_two_short_dates_can_use_different_products() {
         let hold = [[1, 4, 0], [4, 2, 0]][j][t];
         ([2000, 6000, 5, 0, hold, if t == 2 { 0 } else { 4096 }], 0)
     });
+
     let mut x = [0.; 18];
     let expected = 6 * 5 + 550 + 2 * 100;
     assert_eq!(solve(&m, &mut x, &|| false), Some(expected));
@@ -36,6 +37,7 @@ fn production_limits_reserve_stock_before_pricing_any_excess() {
             0,
         )
     });
+
     let mut x = [0.; 12];
     let expected = 12 + 4 + 2 * 4 + 2;
     assert_eq!(solve(&m, &mut x, &|| false), Some(expected));
@@ -51,6 +53,7 @@ fn closure_charges_can_be_negative_and_include_every_product() {
         PRODUCTS,
         |_, t| ([1, 2, 10, 0, 1, if t == 0 { 1 } else { 0 }], 0),
     );
+
     let mut x = vec![0.; m.lots.len() * 3];
     let expected = PRODUCTS as i64 * 11;
     assert_eq!(solve(&m, &mut x, &|| false), Some(expected));
@@ -68,6 +71,7 @@ fn an_unattainable_aggregate_bound_cannot_export_a_plan() {
             0,
         )
     });
+
     let mut x = [-1.; 12];
     assert_eq!(solve(&m, &mut x, &|| false), None);
     assert_eq!(x, [-1.; 12]);
@@ -80,7 +84,9 @@ fn aggregate_cost_is_a_bound_on_every_joint_stock_optimum() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) % range
     };
+
     let (mut verified, mut strict, mut attained) = (0, 0, 0);
+
     for _ in 0..2048 {
         let n = 2 + draw(5) as usize;
         let m = 2 + draw(2) as usize;
@@ -98,12 +104,15 @@ fn aggregate_cost_is_a_bound_on_every_joint_stock_optimum() {
                 draw(3),
             )
         });
+
         let mut x = vec![0.; 3 * model.lots.len()];
         let Some(exact) = stock::solve(&model, &mut x, &|| false) else {
             continue;
         };
         let exact = exact as i64;
+
         let mut days = vec![Date::EMPTY; n];
+
         let mut orders = vec![0; model.lots.len()];
         let base = reserve(&model, &mut days, &mut orders).unwrap();
         let (price, _) = intervals(&days, &|| false).unwrap();
@@ -111,6 +120,7 @@ fn aggregate_cost_is_a_bound_on_every_joint_stock_optimum() {
         verified += 1;
         strict += usize::from(base + price < exact);
         x.fill(-1.);
+
         if let Some(result) = solve(&model, &mut x, &|| false) {
             assert_eq!(value(&model, &x), exact);
             assert_eq!(result, exact);

@@ -28,29 +28,35 @@ where
     T: Copy + Default + PartialOrd + std::ops::Add<Output = T>,
 {
     let mut tail = [(T::default(), 0); PERIODS + 1];
+
     for t in (0..path.len()).rev() {
         orders(path, t, |e, a| {
             let v = price(t, a) + tail[e].0;
+
             if e == t + 1 || v < tail[t].0 {
                 let setup = if a.load == 0 { 0 } else { 1u64 << t };
                 tail[t] = (v, tail[e].1 | setup);
             }
         });
     }
+
     tail[0]
 }
 
 fn verify(model: &Model, tolls: &[f64]) -> i64 {
     let mut p = [0; PERIODS];
     let mut bound = 0i128;
+
     for (t, (&v, &k)) in tolls.iter().zip(&model.capacity).enumerate() {
         p[t] = (v.clamp(0., f64::from(LIMIT)) * FINE as f64).round() as i64;
         bound -= i128::from(p[t]) * i128::from(k);
     }
+
     for path in model.lots.chunks_exact(model.capacity.len()) {
         let (cost, _) = cheapest(path, |t, a| a.cost * (FINE / SCALE) + a.load * p[t]);
         bound += i128::from(cost);
     }
+
     // With switches fixed an integral flow is optimal.
     ((bound + i128::from(FINE - 1)).max(0) / i128::from(FINE)) as i64
 }
@@ -72,6 +78,7 @@ impl Column {
 
     fn quantities(self, model: &Model, q: &mut [u32]) {
         let mut demand = 0;
+
         for t in (0..q.len()).rev() {
             demand += model.at(self.index, t).stage.data[0];
             q[t] = if self.mask >> t & 1 != 0 {
@@ -88,9 +95,11 @@ impl Column {
         let m = a.len() - n;
         a.fill(0.);
         a[self.index] = 1.;
+
         if self.index < m {
             let mut q = [0; PERIODS];
             self.quantities(model, &mut q[..n]);
+
             for t in 0..n {
                 if q[t] > 0 {
                     a[m + t] = f64::from(q[t] + model.at(self.index, t).time);
@@ -130,6 +139,7 @@ impl Basis {
             products: m,
             size,
         };
+
         for i in 0..size {
             s.ids[i].index = i;
             s.inverse[i * size + i] = 1.;
@@ -139,15 +149,19 @@ impl Basis {
                 f64::from(model.capacity[i - m])
             };
         }
+
         let mut a = [0.; ROWS];
+
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let (v, col) = Column::price(path, j, s.tolls());
             s.dual[j] = v;
             col.fill(model, &mut a[..size]);
+
             for (i, &load) in a[..size].iter().enumerate().skip(m) {
                 s.inverse[i * size + j] = -load;
                 s.values[i] -= load;
             }
+
             s.ids[j] = col;
         }
         s
@@ -161,12 +175,14 @@ impl Basis {
     fn leaving(&self) -> Option<usize> {
         let mut best = 0.;
         let mut out = None;
+
         for (i, row) in self.inverse.chunks_exact(self.size).enumerate() {
             if self.values[i] >= -1e-7 {
                 continue;
             }
             let d = &row[self.products..];
             let key = self.values[i] / dot(d, d).sqrt().max(1e-20);
+
             if key < best {
                 best = key;
                 out = Some(i);
@@ -190,21 +206,25 @@ impl Basis {
         let d = &self.inverse[out * r..][..r];
         let mut step = f64::INFINITY;
         let mut first = None;
+
         for (i, &change) in d.iter().enumerate().skip(m) {
             if change < -1e-10 {
                 let ratio = -self.dual[i] / change;
+
                 if ratio < step {
                     step = ratio.max(0.);
                     first = Some(Column { index: i, mask: 0 });
                 }
             } else if change > 1e-10 {
                 let cap = (f64::from(LIMIT) - self.dual[i]) / change;
+
                 if cap < step {
                     step = cap;
                     first = None;
                 }
             }
         }
+
         let increasing = d[m..].iter().all(|&x| x >= 0.);
         // All reduced costs are affine in the step. A product feasible
         // both at zero and at a trial step stays feasible when another
@@ -212,28 +232,36 @@ impl Basis {
         let mut cleared = [false; PRODUCTS];
         let mut a = [0.; ROWS];
         let mut trial = [0.; PERIODS];
+
         while step > 1e-13 && step.is_finite() {
             if !spend() {
                 return None;
             }
+
             for t in m..r {
                 trial[t - m] = self.dual[t] + step * d[t];
             }
+
             let current = step;
+
             for (j, path) in model.lots.chunks_exact(r - m).enumerate() {
                 if cleared[j] || (increasing && d[j] >= 0.) {
                     continue;
                 }
                 let (value, col) = Column::price(path, j, &trial[..r - m]);
                 let gap = self.dual[j] - current * d[j] - value;
+
                 if gap <= 1e-7 {
                     cleared[j] = true;
                     continue;
                 }
+
                 col.fill(model, &mut a[..r]);
                 let slope = dot(d, &a);
+
                 if slope < -1e-10 {
                     let limit = (current + gap / slope).max(0.);
+
                     if limit < step {
                         step = limit;
                         first = Some(col);
@@ -244,6 +272,7 @@ impl Basis {
                 break;
             }
         }
+
         first.map(|col| (col, step))
     }
 
@@ -253,11 +282,13 @@ impl Basis {
         col.fill(model, &mut a[..r]);
         let row = &self.inverse[out * r..][..r];
         let denom = dot(row, &a);
+
         if denom >= -1e-10 || !denom.is_finite() {
             return None;
         }
         self.values[out] /= denom;
         let mut direction = [0.; ROWS];
+
         for i in 0..r {
             self.dual[i] += if i < self.products { -step } else { step } * row[i];
             direction[i] = row[i] / denom;
@@ -268,8 +299,10 @@ impl Basis {
                 continue;
             }
             let factor = dot(other, &a);
+
             if factor != 0. {
                 self.values[i] -= factor * self.values[out];
+
                 for j in 0..r {
                     other[j] -= factor * direction[j];
                 }
@@ -283,9 +316,11 @@ impl Basis {
         let n = self.size - self.products;
         let mut orders = [0u32; PERIODS * PRODUCTS];
         let mut weights = [0.; PRODUCTS];
+
         for i in 0..self.size {
             let col = self.ids[i];
             let j = col.index;
+
             if j < self.products && self.values[i] > weights[j] {
                 col.quantities(model, &mut orders[j * n..][..n]);
                 weights[j] = self.values[i];
@@ -303,14 +338,17 @@ pub(in super::super) fn improve(
     mut spend: impl FnMut() -> bool,
 ) -> Option<i64> {
     let mut basis = Basis::new(model);
+
     while let Some(row) = basis.leaving() {
         let Some((col, step)) = basis.entering(model, row, &mut spend) else {
             break;
         };
+
         if !spend() || basis.pivot(model, row, col, step).is_none() {
             break;
         }
     }
+
     *lower = (*lower).max(verify(model, basis.tolls()));
     basis.propose(model, ceiling.unwrap_or(i64::MAX), x)
 }

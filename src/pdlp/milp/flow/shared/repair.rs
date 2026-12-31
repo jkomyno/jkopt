@@ -148,8 +148,10 @@ impl Scratch {
         let cap = max_width(model);
         let mut width = 1;
         let mut longest = 0;
+
         for path in model.lots.chunks_exact(model.capacity.len()) {
             let mut cells = 0;
+
             for lot in path {
                 let size = cap.min(1 + lot.stage.data[5] as usize);
                 width = width.max(size);
@@ -157,6 +159,7 @@ impl Scratch {
             }
             longest = longest.max(cells);
         }
+
         Self {
             rows: vec![0; 2 * width],
             indices: vec![0; width + longest],
@@ -200,6 +203,7 @@ impl Scratch {
                 unit,
                 fee,
             };
+
             // For q above the free interval the surcharge is
             // rate*(q + setup time - remaining line time).
             let excess = penalty.map(|rate| Window {
@@ -208,6 +212,7 @@ impl Scratch {
                 unit: unit + rate,
                 fee: fee + rate * (i64::from(lot.time) - i64::from(free)),
             });
+
             (normal, excess)
         })
     }
@@ -243,11 +248,13 @@ impl Scratch {
                     *v = from.get(required).copied().unwrap_or(INF);
                     back[end] = required as u16;
                 }
+
                 normal.lo = 1;
             } else {
                 row.fill(INF);
             }
             normal.apply(demand, from, row, back, queue);
+
             if let Some(window) = excess {
                 window.apply(demand, from, row, back, queue);
             }
@@ -341,13 +348,16 @@ pub(super) fn schedule(
     let publish = |plan: &Plan, x: &mut [f64]| {
         if let Some(value) = ceiling {
             let cost: i64 = (0..m).map(|j| plan.cost(model, j)).sum();
+
             if cost >= value * SCALE {
                 return false;
             }
         }
+
         plan.write(model, x);
         true
     };
+
     let unit = rate(model);
     let mut feasible = false;
 
@@ -387,12 +397,14 @@ pub(super) fn schedule(
         order.rotate_left(1);
     }
     let improved = feasible && publish(&plan, x);
+
     // A prior schedule is passed only for clipped inventory tables.
     // In that case this is a primal heuristic and none of the
     // table-based proofs can use the incomplete rows.
     if ceiling.is_some() {
         return improved;
     }
+
     *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop)
         || conflicts::improve(&mut work, &mut plan, model, order, lower, x, stop)

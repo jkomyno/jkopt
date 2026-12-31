@@ -2907,6 +2907,7 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
     for (d, fee, lp) in [(5000., 1., 0), (32768., 4., 1)] {
         let expected = 5. * d + 3. * fee - 17.;
         let mut entries = Vec::new();
+
         for j in 0..4 {
             entries.push((j, j, -(d + 1.)));
             entries.push((j, j + 4, 1.));
@@ -2915,6 +2916,7 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
             entries.push((8 + j / 2, j, 1.));
             entries.push((8 + j / 2, j + 4, 1.));
         }
+
         let p = Problem::minimize(
             vec![fee, fee, fee, fee, 0., 0., 4., 4., 1., 1.],
             Csr::from_triplets(10, 10, entries).unwrap(),
@@ -2943,20 +2945,24 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
         .unwrap()
         .with_offset(-17.)
         .unwrap();
+
         let ids = [0, 1, 2, 3];
         let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
         assert_eq!(result.status, MilpStatus::Optimal);
         assert_eq!(result.nodes, lp);
+
         if lp == 0 {
             assert_eq!(result.iterations, 0);
         } else {
             assert!(result.iterations > 2);
         }
+
         assert_eq!(result.best_bound, Some(expected));
         let point = result.incumbent.unwrap();
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected);
         assert!(point.x[8..] == [0., d] || point.x[8..] == [d, 0.]);
+
         for limit in 0..result.iterations {
             let short = solve_milp(
                 &p,

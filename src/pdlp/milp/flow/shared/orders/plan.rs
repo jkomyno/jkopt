@@ -19,10 +19,12 @@ impl Plan {
             units: [0; ITEMS * PERIODS],
             load: [0; PERIODS],
         };
+
         let n = model.capacity.len();
 
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let mut required = 0;
+
             for (t, lot) in path.iter().enumerate().rev() {
                 required += lot.stage.data[0];
 
@@ -48,25 +50,31 @@ impl Plan {
 
         for j in 0..m {
             let available = self.units[j * n + t];
+
             if available == 0 {
                 continue;
             }
 
             let mut held = 0;
+
             for at in (0..t).rev() {
                 let [_, limit, _, unit, hold, _] = model.at(j, at).stage.data;
                 held += hold;
+
                 if !open(masks, j, at) {
                     continue;
                 }
                 let room = model.capacity[at].saturating_sub(self.load[at]);
                 let free = limit.saturating_sub(self.units[j * n + at]);
                 let quantity = room.min(free).min(available);
+
                 if quantity != 0 {
                     let cost = unit + held - model.at(j, t).stage.data[3];
+
                     if best.is_none_or(|(price, _, _, _)| cost < price) {
                         best = Some((cost, j, at, quantity));
                     }
+
                     // Costs are nondecreasing as we move earlier.
                     break;
                 }
@@ -91,11 +99,13 @@ pub(super) fn improve(
     stop: &dyn Fn() -> bool,
 ) -> Option<i64> {
     let mut plan = Plan::new(model, masks)?;
+
     for (t, &capacity) in model.capacity.iter().enumerate() {
         while plan.load[t] > capacity {
             if stop() {
                 return None;
             }
+
             plan.move_earlier(model, masks, t)?;
         }
     }

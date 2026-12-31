@@ -112,6 +112,7 @@ impl Model {
                 line: None,
             });
         }
+
         if supplies.len() != n || unused.len() != 0 || stop() {
             return None;
         }
@@ -313,14 +314,18 @@ impl Model {
         if orders.len() != self.lots.len() {
             return None;
         }
+
         let mut load = [0; PERIODS];
         let n = self.capacity.len();
         let mut cost = 0;
+
         for (path, quantities) in self.lots.chunks_exact(n).zip(orders.chunks_exact(n)) {
             let mut stock = 0u32;
+
             for (t, (lot, &q)) in path.iter().zip(quantities).enumerate() {
                 let [d, limit, fee, unit, hold, max_stock] = lot.stage.data;
                 stock = (stock + q).checked_sub(d)?;
+
                 if q > limit || stock > max_stock {
                     return None;
                 }
@@ -334,14 +339,18 @@ impl Model {
                 return None;
             }
         }
+
         if !allowed.contains(&cost) || load.iter().zip(&self.capacity).any(|(a, b)| a > b) {
             return None;
         }
+
         let mut stock = 0;
+
         for (lot, &q) in self.lots.iter().zip(orders) {
             stock = stock + q - lot.stage.data[0];
             lot.stage.assign(x, q, stock);
         }
+
         Some(cost)
     }
 
@@ -376,6 +385,7 @@ pub(in crate::pdlp::milp) fn solve(
     let n = model.capacity.len();
     let (mut bound, proved) = price::lower(&model, &mut tolls[..n], &mut x, &stop);
     let mut best = proved.then_some(bound);
+
     if proved {
         units.restore(&model, &mut x);
     }
@@ -387,8 +397,10 @@ pub(in crate::pdlp::milp) fn solve(
         units.restore(&model, x);
         (p.objective_value(x) - p.offset()) as i64 / i64::from(units.price)
     };
+
     if !proved && !clipped {
         let mut trial = tolls;
+
         if repair::schedule(&model, &mut trial[..n], &mut bound, None, &mut x, &stop) {
             best = Some(cost(&mut x));
         }
@@ -397,6 +409,7 @@ pub(in crate::pdlp::milp) fn solve(
     {
         best = Some(cost(&mut x));
     }
+
     // Price one continuous master only while a gap remains. Charge
     // both the initial and final pricing pass, all ratio searches
     // and every basis change, including unsuccessful attempts.
@@ -405,6 +418,7 @@ pub(in crate::pdlp::milp) fn solve(
         result.iterations += 2;
         let cells = model.lots.len() * (n + 1) / 2;
         let mut fuel = ((1 << 20) / cells).min(512);
+
         let point = price::columns::improve(&model, &mut bound, best, &mut x, || {
             if fuel == 0 || result.iterations >= iteration_limit || stop() {
                 return false;

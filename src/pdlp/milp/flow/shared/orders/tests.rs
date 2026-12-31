@@ -46,7 +46,9 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) % range
     };
+
     let (mut checked, mut plans, mut strict) = (0, 0, 0);
+
     for _ in 0..512 {
         let n = 2 + draw(4) as usize;
         let items = 2 + draw(2) as usize;
@@ -62,6 +64,7 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
             ];
             (data, draw(3))
         });
+
         let mut x = vec![0.; 3 * items * n];
         let Some(cost) = stock::solve(&m, &mut x, &|| false) else {
             continue;
@@ -73,6 +76,7 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
         let rows = Prices::new(&m, &prices).unwrap();
         let wider = path::run(&m, &rows, 1024, HIGH, false, &|| false).unwrap();
         assert!(wider.lower <= cost);
+
         for width in [1, 3, 32] {
             for upper in [HIGH, cost + 1] {
                 let proof = path::run(&m, &rows, width, upper, true, &|| false).unwrap();
@@ -80,6 +84,7 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
                 assert!(proof.lower <= proof.relaxed_upper);
                 assert!(wider.lower <= proof.relaxed_upper);
                 strict += usize::from(proof.lower < cost);
+
                 if let Some(plan) = proof.plan
                     && let Some(total) = plan::improve(&m, &plan, upper, &mut x, &|| false)
                 {
@@ -89,7 +94,9 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
                 }
             }
         }
+
         let mut lower = 0;
+
         if improve(&m, &prices, &mut lower, None, &mut x, &|| false) {
             assert!(value(&m, &x) >= cost);
         }
@@ -135,6 +142,7 @@ fn large_prices_and_long_holding_intervals_do_not_overflow() {
         let d = if j == t { k } else { 0 };
         ([d, k, k, k, k, k], 0)
     });
+
     let mut tolls = [0; PERIODS];
     tolls[..ITEMS].fill(i64::from(k) * SCALE);
     let prices = Prices::new(&m, &tolls).unwrap();

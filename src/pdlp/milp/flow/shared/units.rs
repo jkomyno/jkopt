@@ -28,8 +28,10 @@ impl Units {
             let [d, limit, _, _, _, stock] = lot.stage.data;
             [d, limit, stock, lot.time]
         });
+
         for q in model.capacity.iter().copied().chain(inputs) {
             common = gcd(common, i64::from(q));
+
             if common == 1 {
                 return Self::ID;
             }
@@ -40,6 +42,7 @@ impl Units {
         let quantity = common as u32;
         let mut price = common;
         let mut largest = 0;
+
         for lot in &model.lots {
             let [_, _, fee, unit, hold, _] = lot.stage.data;
             price = gcd(price, i64::from(fee));
@@ -47,6 +50,7 @@ impl Units {
         }
         let price = price as u32;
         let multiplier = quantity / price;
+
         if largest > LIMIT / multiplier {
             return Self::ID;
         }
@@ -54,6 +58,7 @@ impl Units {
         for capacity in &mut model.capacity {
             *capacity /= quantity;
         }
+
         for lot in &mut model.lots {
             let [d, limit, fee, unit, hold, stock] = &mut lot.stage.data;
             *d /= quantity;
@@ -64,6 +69,7 @@ impl Units {
             *stock /= quantity;
             lot.time /= quantity;
         }
+
         Self { quantity, price }
     }
 
@@ -71,6 +77,7 @@ impl Units {
         if self.quantity != 1 {
             for lot in &model.lots {
                 x[usize::from(lot.stage.produce)] *= f64::from(self.quantity);
+
                 if let Some(stock) = lot.stage.stock {
                     x[usize::from(stock)] *= f64::from(self.quantity);
                 }
@@ -124,6 +131,7 @@ mod tests {
         for field in 0..5 {
             let mut m = multiple(512, 0);
             let lot = &mut m.lots[0];
+
             match field {
                 0 => lot.stage.data[0] -= 1,
                 1 => lot.stage.data[1] -= 1,

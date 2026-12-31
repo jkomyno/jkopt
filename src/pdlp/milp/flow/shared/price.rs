@@ -120,8 +120,10 @@ fn choose(changes: &mut [(i64, i64)], mut room: i64, center: bool) -> i64 {
         None if unbounded => (low + 1).min(MAX_TOLL),
         None => low,
     };
+
     for &(toll, weight) in changes.iter() {
         room -= weight;
+
         if room < 0 {
             return middle(toll.min(MAX_TOLL), high);
         }
@@ -160,24 +162,30 @@ impl Sweep {
         let n = tolls.len();
         let mut room = [0; PERIODS];
         room[..n].copy_from_slice(&model.capacity);
+
         let mut amounts = [0; PERIODS * super::PRODUCTS];
+
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let left = &self.rows[j * (n + 1)..][..=n];
             let mut end = n;
             let mut qty = 0;
             let mut carrying = 0;
+
             for t in (0..n).rev() {
                 let [d, limit, fee, unit, hold, stock] = path[t].stage.data;
+
                 if qty > stock {
                     return false;
                 }
                 carrying += i64::from(hold) * i64::from(qty);
                 qty += d;
+
                 if qty == 0 {
                     end = t;
                     continue;
                 }
                 let load = qty + path[t].time;
+
                 if load > room[t] || qty > limit {
                     continue;
                 }
@@ -185,6 +193,7 @@ impl Sweep {
                 let price = cost * SCALE + i64::from(load) * tolls[t];
                 let extra = left[t] + price - left[end];
                 debug_assert!(extra >= 0);
+
                 if extra <= budget {
                     budget -= extra;
                     room[t] -= load;
@@ -194,10 +203,12 @@ impl Sweep {
                     carrying = 0;
                 }
             }
+
             if end != 0 {
                 return false;
             }
         }
+
         model
             .accept(&amounts[..model.lots.len()], target..=target, x)
             .is_some()
@@ -291,26 +302,32 @@ pub(super) fn lower(
     // the work by the number of possible order arcs on all paths.
     let arcs = model.lots.len() * (n + 1) / 2;
     let rounds = ((1 << 14) / arcs).clamp(4, 16);
+
     // When the interior solution still ties, take the smallest
     // maximizing prices. Keeping scarce capacity cheap can expose
     // another support and give the stock search cheaper alternatives.
     for (center, count) in [(true, rounds), (false, 4)] {
         tolls.fill(0);
+
         let mut previous = 0;
+
         for _ in 0..count {
             if stop() {
                 break;
             }
+
             let value = pass.update(model, tolls, center);
             // Prefer a shortest path before spending the allowance
             // on an alternative that could displace another product.
             let target = rounded(value);
             let budget = target * SCALE - value;
+
             if pass.recover(model, tolls, target, 0, x)
                 || (budget > 0 && pass.recover(model, tolls, target, budget, x))
             {
                 return (target, true);
             }
+
             if value <= previous {
                 break;
             }

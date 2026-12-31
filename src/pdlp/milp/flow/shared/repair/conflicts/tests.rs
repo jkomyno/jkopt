@@ -11,6 +11,7 @@ fn direct(model: &Model) -> Plan {
         load: [0; PERIODS],
         amounts: Vec::new(),
     };
+
     for (i, lot) in model.lots.iter().enumerate() {
         let q = lot.stage.data[0] as u16;
         plan.amounts.push(q);
@@ -50,6 +51,7 @@ fn a_truncated_inventory_is_never_an_exact_branch() {
     });
     let mut work = Scratch::new(&m);
     work.rows.truncate(2);
+
     let mut x = [-1.; 12];
     let mut bound = 0;
     assert!(!improve(
@@ -72,7 +74,9 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) % range
     };
+
     let (mut verified, mut infeasible_start, mut better) = (0, 0, 0);
+
     for _ in 0..768 {
         let n = 2 + draw(4) as usize;
         let items = 2 + draw(2) as usize;
@@ -88,6 +92,7 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
             ];
             (data, draw(4))
         });
+
         let mut x = vec![0.; 3 * items * n];
         let Some(cost) = stock::solve(&m, &mut x, &|| false) else {
             continue;
@@ -97,12 +102,15 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
         assert_eq!(value(&m, &x), cost);
         let mut work = Scratch::new(&m);
         let mut order: Vec<_> = (0..items).collect();
+
         for _ in 0..2 {
             order.reverse();
+
             for until in [0, 2, 6, usize::MAX] {
                 let mut plan = direct(&m);
                 let mut lower = 0;
                 let initial = plan.feasible(&m);
+
                 if initial {
                     plan.write(&m, &mut x);
                 } else {
@@ -124,12 +132,15 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
                     },
                 );
                 assert!(lower <= cost);
+
                 if !found {
                     assert_eq!(original, x);
                 }
+
                 if found || initial {
                     assert!(value(&m, &x) >= cost);
                 }
+
                 if until == usize::MAX {
                     assert_eq!(lower, cost);
                     assert_eq!(value(&m, &x), cost);

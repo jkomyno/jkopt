@@ -43,14 +43,17 @@ fn advance(model: &Model, j: usize, t: usize) -> Option<i64> {
 fn first(model: &Model, offers: &mut [Offer], stride: usize, toll: i64) -> i64 {
     let n = model.capacity.len();
     let capacity = model.capacity[0] as usize;
+
     if capacity > 4096 {
         return 0;
     }
     let mut row = vec![u32::MAX; capacity + 1];
     row[0] = 0;
+
     for (j, table) in offers.chunks_exact_mut(stride).enumerate() {
         let mut tail = [0; PERIODS + 1];
         let mut at = stride;
+
         for t in (1..n).rev() {
             at -= n - t;
             tail[t] = table[at..at + n - t]
@@ -60,12 +63,14 @@ fn first(model: &Model, offers: &mut [Offer], stride: usize, toll: i64) -> i64 {
                 .min()
                 .unwrap_or(HIGH);
         }
+
         let time = model.at(j, 0).time;
         let start = &mut table[..n];
 
         // If no units are due, omitting a setup also releases its
         // time. Its toll cancels at most an equal extra spare charge.
         let mut best = HIGH;
+
         for (a, &suffix) in start.iter().zip(&tail[1..]) {
             best = best.min(suffix + if a.load == time { 0 } else { a.difference });
         }
@@ -78,11 +83,13 @@ fn first(model: &Model, offers: &mut [Offer], stride: usize, toll: i64) -> i64 {
         // order so that no item can be used twice.
         for used in (0..=capacity).rev() {
             let cost = std::mem::replace(&mut row[used], u32::MAX);
+
             if cost == u32::MAX {
                 continue;
             }
             for a in start.iter() {
                 let w = if a.load == time { 0 } else { a.load as usize };
+
                 if used + w > capacity {
                     break;
                 }
@@ -90,6 +97,7 @@ fn first(model: &Model, offers: &mut [Offer], stride: usize, toll: i64) -> i64 {
             }
         }
     }
+
     row.iter()
         .enumerate()
         .map(|(k, &c)| i64::from(c) + ((capacity - k) as i64) * toll)
@@ -107,6 +115,7 @@ impl Prices {
 
         for t in 1..n {
             let mut least = HIGH;
+
             for j in 0..m {
                 least = least.min(advance(model, j, t)?);
             }
@@ -126,12 +135,14 @@ impl Prices {
 
         for j in 0..m {
             let mut at = j * stride;
+
             for (t, &price) in toll.iter().take(n).enumerate() {
                 let lot = model.at(j, t);
                 let mut load = lot.time;
                 let [_, _, fee, unit, _, _] = lot.stage.data;
                 let mut cost = i64::from(fee);
                 let mut rate = i64::from(unit);
+
                 for e in t + 1..=n {
                     let [d, _, _, _, holding, _] = model.at(j, e - 1).stage.data;
                     load += d;
@@ -143,26 +154,32 @@ impl Prices {
                         load,
                         credit: 0,
                     };
+
                     at += 1;
                 }
             }
         }
         let head = first(model, &mut offers, stride, toll[0]);
         base += head;
+
         for j in 0..m {
             let mut prefix = [HIGH; PERIODS + 1];
             prefix[0] = 0;
+
             for t in 0..n {
                 if model.at(j, t).stage.data[0] != 0 {
                     break;
                 }
                 prefix[t + 1] = 0;
             }
+
             let mut at = j * stride;
+
             for t in 0..n {
                 // Before visiting t, prefix[e] is the cheapest way
                 // to cover dates before e using setups before t.
                 let prior = prefix[t];
+
                 for skip in &mut prefix[t + 1..=n] {
                     let a = &mut offers[at];
                     let open = prior + a.difference;
@@ -203,12 +220,14 @@ impl Prices {
         earlier: &[u8],
     ) -> Option<i64> {
         let mut least = HIGH;
+
         for (j, &date) in later.iter().enumerate() {
             if usize::from(date) != t + 1 {
                 continue;
             }
 
             let mut cost = advance(model, j, t + 1)?;
+
             if usize::from(earlier[j]) != t {
                 if t == 0 {
                     continue;
@@ -217,6 +236,7 @@ impl Prices {
             }
             least = least.min(cost);
         }
+
         (least < HIGH).then(|| (least - self.minimum[t + 1]) * SCALE)
     }
 }

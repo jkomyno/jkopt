@@ -65,11 +65,13 @@ impl Date {
             item: j as u16,
         };
         self.count += 1;
+
         if q == 0 || q > room {
             return;
         }
         self.minimum = self.minimum.min(q);
         let change = i64::from(cost) * i64::from(q) - i64::from(fee);
+
         // Sum all strictly beneficial closures. Otherwise a single
         // cheapest closure gives the minimum over nonempty subsets.
         if change < 0 && self.charge < 0 {
@@ -83,6 +85,7 @@ impl Date {
 
     fn price(&self, mut units: u32) -> Option<i64> {
         let mut total = 0;
+
         for slot in &self.slots[..self.count] {
             if units == 0 {
                 break;
@@ -98,8 +101,10 @@ impl Date {
 fn reserve(model: &Model, days: &mut [Date], orders: &mut [u32]) -> Option<i64> {
     let n = days.len();
     let mut total = 0;
+
     for (j, product) in model.lots.chunks_exact(n).enumerate() {
         let mut end = 0;
+
         for t in (0..n).rev() {
             let lot = product[t];
             let [d, limit, fee, unit, holding, _] = lot.stage.data;
@@ -107,27 +112,32 @@ fn reserve(model: &Model, days: &mut [Date], orders: &mut [u32]) -> Option<i64> 
             let start = d + end - q;
             orders[j * n + t] = q;
             let day = &mut days[t];
+
             if q > 0 {
                 day.excess += (q + lot.time) as i32;
                 total += i64::from(fee);
             }
             total += i64::from(q) * i64::from(unit) + i64::from(end) * i64::from(holding);
+
             if t != 0 {
                 let [_, _, _, prior, hold, largest] = product[t - 1].stage.data;
                 let room = largest.checked_sub(start)?;
                 let rate = (prior + hold).checked_sub(unit)?;
                 day.offer(j, rate, room, q, fee);
             }
+
             end = start;
         }
         if end > 0 {
             return None;
         }
     }
+
     for (day, &limit) in days.iter_mut().zip(&model.capacity) {
         day.excess -= limit as i32;
         day.slots[..day.count].sort_unstable_by_key(|s| s.cost);
     }
+
     Some(total)
 }
 
@@ -138,15 +148,18 @@ fn intervals(days: &[Date], stop: &impl Fn() -> bool) -> Option<(i64, u64)> {
     let n = days.len();
     let mut best = [HIGH; PERIODS + 1];
     let mut masks = [0u64; PERIODS + 1];
+
     for end in 1..=n {
         if stop() {
             return None;
         }
+
         let (mut cost, mut need) = match days.get(end) {
             Some(d) if d.closed == 0 => continue,
             Some(d) => (d.charge, d.minimum),
             None => (0, 0),
         };
+
         for t in (0..end).rev() {
             if best[t] != HIGH && best[t] + cost < best[end] {
                 best[end] = best[t] + cost;
@@ -158,6 +171,7 @@ fn intervals(days: &[Date], stop: &impl Fn() -> bool) -> Option<(i64, u64)> {
                 break;
             };
             cost += price;
+
             if t == 0 && cost < best[end] {
                 best[end] = cost;
                 masks[end] = 0;
@@ -172,17 +186,20 @@ fn intervals(days: &[Date], stop: &impl Fn() -> bool) -> Option<(i64, u64)> {
 fn transfer(days: &[Date], orders: &mut [u32], mask: u64) -> Option<()> {
     let n = days.len();
     let mut moved = 0u32;
+
     for t in (1..n).rev() {
         let d = &days[t];
         let mut required = moved.saturating_add_signed(d.excess);
         let closing = (mask >> t) & 1 != 0;
         moved = 0;
+
         for s in &d.slots[..d.count] {
             let i = usize::from(s.item) * n + t;
             let q = if closing {
                 if d.closed & (1 << s.item) == 0 {
                     continue;
                 }
+
                 orders[i]
             } else {
                 if required == 0 {
@@ -210,7 +227,9 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
     let base = reserve(model, days, orders)?;
     let (price, mask) = intervals(days, stop)?;
     let bound = base + price;
+
     transfer(days, orders, mask)?;
+
     model.accept(orders, bound..=bound, x)
 }
 

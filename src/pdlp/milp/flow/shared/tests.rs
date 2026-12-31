@@ -170,11 +170,14 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         };
 
         let mut tolls = [0; 2];
+
         let mut plan = vec![0.; x.len()];
         let (mut bound, found) = price::lower(&model, &mut tolls, &mut plan, &|| false);
+
         if found {
             assert_eq!(bound, cost as i64);
         }
+
         assert!(
             bound <= cost as i64,
             "mask {mask}, lower {bound}, optimum {cost}"
@@ -262,6 +265,7 @@ pub(super) fn line(
 ) -> Model {
     let n = capacity.len();
     let mut lots = Vec::new();
+
     for j in 0..items {
         for t in 0..n {
             let (data, time) = data(j, t);
@@ -282,6 +286,7 @@ pub(super) fn value(model: &Model, x: &[f64]) -> i64 {
     let n = model.capacity.len();
     let mut load = [0; PERIODS];
     let mut value = 0;
+
     for (i, lot) in model.lots.iter().enumerate() {
         let t = i % n;
         let [d, limit, fee, unit, hold, max_stock] = lot.stage.data;
@@ -299,9 +304,11 @@ pub(super) fn value(model: &Model, x: &[f64]) -> i64 {
             + i64::from(fee) * open as i64
             + i64::from(hold) * stock as i64;
     }
+
     for (used, allowed) in load.iter().zip(&model.capacity) {
         assert!(used <= allowed);
     }
+
     value
 }
 
@@ -351,6 +358,7 @@ fn alternating_large_and_small_stock_rows_share_one_cost_buffer() {
             };
             ([1, 5, 0, 1, 1 + j as u32, stock], 0)
         });
+
         let mut x = vec![0.; n * 6];
         let expected = 2 * n as u64 + 9;
         assert_eq!(stock::solve(&model, &mut x, &|| false), Some(expected));
@@ -374,6 +382,7 @@ fn an_interior_line_price_can_separate_two_demand_blocks() {
             1,
         )
     });
+
     let mut x = [0.; 12];
     let mut tolls = [0; 2];
     let (lower, found) = price::lower(&m, &mut tolls, &mut x, &|| false);
@@ -402,6 +411,7 @@ fn rounding_allows_an_alternative_path_when_a_line_is_already_full() {
             1,
         )
     });
+
     let mut x = [0.; 12];
     let (lower, found) = price::lower(&m, &mut [0; 2], &mut x, &|| false);
     assert!(found);

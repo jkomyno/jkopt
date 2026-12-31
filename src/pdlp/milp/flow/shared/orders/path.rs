@@ -66,6 +66,7 @@ impl Search<'_> {
                 true
             }
         });
+
         if self.table.len() > self.width {
             let (_, next, _) = self
                 .table
@@ -78,6 +79,7 @@ impl Search<'_> {
 
     fn extend(&mut self, old: &State, s: State, load: i32, top: usize) -> Option<()> {
         self.fuel = self.fuel.checked_sub(1)?;
+
         if self.fuel.is_multiple_of(4096) && (self.stop)() {
             return None;
         }
@@ -90,6 +92,7 @@ impl Search<'_> {
         } else {
             i64::from(over) * (self.prices.minimum[t] * SCALE - rate)
         };
+
         if (t != 0 || over + old.pending as i32 <= 0) && s.cost + fee < self.limit {
             let extra = if old.pending == 0 {
                 Some(0)
@@ -99,12 +102,14 @@ impl Search<'_> {
             };
             if let Some(price) = extra {
                 let cost = s.cost + fee + price * i64::from(old.pending);
+
                 if cost < self.limit {
                     self.table.push(State {
                         cost,
                         pending: over.max(0) as u32,
                         ..s
                     });
+
                     if self.table.len() == self.batch {
                         self.trim();
                     }
@@ -115,9 +120,11 @@ impl Search<'_> {
         for i in 0..top {
             let action = self.actions[i];
             let cost = s.cost + action.penalty;
+
             if cost >= self.limit {
                 continue;
             }
+
             let key = usize::from(action.item);
             let mut next = State { cost, ..s };
             next.next[key] = if usize::from(s.next[key]) == t {
@@ -137,12 +144,15 @@ impl Search<'_> {
         // period. This partial sum can be negative until all choices
         // are known. An impossible skip must still be excluded.
         let mut cost = old.cost;
+
         if t == 0 {
             cost -= self.prices.head;
         }
+
         let mut next = old.next;
         let mut load = 0;
         let mut top = 0;
+
         for (j, date) in next.iter_mut().enumerate().take(self.m) {
             let a = self
                 .prices
@@ -150,20 +160,25 @@ impl Search<'_> {
             cost += i64::from(a.credit);
             let weight = a.load as i32;
             let open = a.difference < 0;
+
             if open {
                 load += weight;
                 *date = t as u8;
             }
+
             let penalty = a.difference.abs();
+
             if penalty != HIGH && cost + penalty < self.limit {
                 self.actions[top] = Toggle {
                     penalty,
                     change: if open { -weight } else { weight },
                     item: j as u8,
                 };
+
                 top += 1;
             }
         }
+
         // Start from the cheaper choices. Only a switch whose
         // extra cost fits the gap can be reversed.
         self.extend(
@@ -207,12 +222,14 @@ pub(super) fn run(
     } else {
         (upper - 1) * SCALE + 1 - prices.base
     };
+
     let batch = width + width / 2 + 1;
     let mut links = if trace {
         vec![Link::default(); width * n]
     } else {
         Vec::new()
     };
+
     // The input to a layer contains only the survivors of the last
     // trim. Reserve extra room for proposals in just one buffer.
     let mut layer = Vec::with_capacity(width);
@@ -239,9 +256,11 @@ pub(super) fn run(
         if stop() {
             return None;
         }
+
         search.period = t;
         search.limit = limit;
         search.table.clear();
+
         for (index, old) in layer.iter().enumerate() {
             if old.cost >= search.limit {
                 continue;
@@ -251,6 +270,7 @@ pub(super) fn run(
         search.trim();
         layer.clear();
         layer.extend_from_slice(&search.table);
+
         if layer.is_empty() {
             break;
         }
@@ -258,11 +278,13 @@ pub(super) fn run(
         if trace {
             for (s, link) in layer.iter().zip(&mut links[t * width..]) {
                 let mut mask = 0;
+
                 for (j, &next) in s.next[..m].iter().enumerate() {
                     if usize::from(next) == t {
                         mask |= 1 << j;
                     }
                 }
+
                 *link = Link {
                     mask,
                     parent: s.parent,
@@ -270,11 +292,14 @@ pub(super) fn run(
             }
         }
     }
+
     let best = layer.iter().enumerate().min_by_key(|(_, s)| s.cost);
     let delta = best.map_or(search.discarded, |(_, s)| s.cost.min(search.discarded));
+
     if delta == HIGH {
         return None;
     }
+
     // With switches fixed, the remaining network has an integral
     // optimum. Round up the bound only after adding back the base.
     let rounded = |cost: i64| (prices.base + cost + SCALE - 1).max(0) / SCALE;
@@ -283,6 +308,7 @@ pub(super) fn run(
     let plan = if trace {
         best.map(|(mut i, _)| {
             let mut masks = [0; PERIODS];
+
             for t in 0..n {
                 let link = links[t * width + i];
                 masks[t] = link.mask;
@@ -293,6 +319,7 @@ pub(super) fn run(
     } else {
         None
     };
+
     Some(Pass {
         lower,
         plan,
