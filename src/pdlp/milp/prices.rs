@@ -58,7 +58,7 @@ pub(super) fn bound_with(
 // reduced[j]/v. At ties use the endpoint maximizing row activity.
 // The first breakpoint with nonpositive right slope maximizes the
 // piecewise linear dual along this direction.
-fn line_search(
+pub(super) fn line_search(
     vars: &Bounds,
     reduced: &[f64],
     row: impl Iterator<Item = (usize, f64)>,

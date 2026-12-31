@@ -70,6 +70,7 @@ mod patterns;
 mod peak;
 mod peak_partition;
 mod periodic;
+mod placement;
 mod planning;
 mod pool;
 mod precedence;
@@ -1469,6 +1470,7 @@ fn search(
     if original_search
         && indicators.is_none()
         && let Some(point) = distance::solve(problem, integer_columns, expired)
+            .or_else(|| placement::solve(problem, integer_columns, expired))
             .or_else(|| allocation::solve(problem, integer_columns, expired))
             .or_else(|| {
                 backlog::solve(problem, integer_columns, settings.tolerance, || {

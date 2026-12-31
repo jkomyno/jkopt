@@ -1,0 +1,148 @@
+use super::*;
+use crate::{Bounds, Csr};
+
+#[test]
+fn signed_rounding_prices_bound_every_subset_within_the_slack() {
+    for s in 0..=9 {
+        for d in s + 1..=16 {
+            for a in 1..=20 {
+                for b in 1..=20 {
+                    let demand = charge(a, d, s) + charge(b, d, s);
+                    for c in 1..=20 {
+                        for e in 1..=20 {
+                            if u32::from(a) + u32::from(b) <= u32::from(c) + u32::from(e) + s {
+                                assert!(demand <= credit(c, d, s) + credit(e, d, s));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn model(mut state: u32) -> (Problem, Vec<usize>) {
+    let maximize = state & 1 == 0;
+    let mut draw = |n: u32| {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 8) % n
+    };
+    let m = 2 + draw(5) as usize;
+    let n = 4 + draw(6) as usize;
+    let mut rhs = vec![0.; m];
+    let mut entries = Vec::new();
+    let mut costs = Vec::new();
+    for j in 0..n {
+        let i = draw(m as u32) as usize;
+        let k = (i + 1 + draw(m as u32 - 1) as usize) % m;
+        let a = f64::from(1 + draw(12));
+        let b = f64::from(1 + draw(12));
+        if draw(2) == 1 {
+            rhs[i] -= a;
+            rhs[k] += b;
+        }
+        costs.push(f64::from(draw(25)) - 12.);
+        entries.extend([(i, j, -a), (k, j, b)]);
+    }
+    let mut lo = vec![f64::NEG_INFINITY; m];
+    for (i, b) in rhs.iter_mut().enumerate() {
+        *b += f64::from(draw(4));
+        if draw(2) == 1 {
+            lo[i] = -*b;
+            *b = f64::INFINITY;
+            for (r, _, a) in &mut entries {
+                if *r == i {
+                    *a = -*a;
+                }
+            }
+        }
+    }
+    let build = if maximize {
+        Problem::maximize
+    } else {
+        Problem::minimize
+    };
+    let p = build(
+        costs,
+        Csr::from_triplets(m, n, entries).unwrap(),
+        Bounds::new(lo, rhs).unwrap(),
+        Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+    )
+    .unwrap();
+    (p, (0..n).rev().collect())
+}
+
+#[test]
+fn prices_never_prove_an_inferior_assignment() {
+    let mut found = 0;
+    let mut rejected = 0;
+    let mut checked = 0;
+    for seed in 0..192 {
+        let (p, ids) = model(seed);
+        let sign = p.sense().sign();
+        let mut feasible = Vec::new();
+        let mut optimum = f64::INFINITY;
+        for mask in 0..1 << ids.len() {
+            let x = (0..ids.len())
+                .map(|j| f64::from(mask >> j & 1))
+                .collect::<Vec<_>>();
+            let b = p.row_bounds();
+            if (0..p.num_rows()).any(|i| {
+                let v = p.constraints().row_dot(i, &x);
+                v < b.lower()[i] || v > b.upper()[i]
+            }) {
+                continue;
+            }
+            let cost = sign
+                * p.objective()
+                    .iter()
+                    .zip(&x)
+                    .map(|(a, v)| a * v)
+                    .sum::<f64>();
+            optimum = optimum.min(cost);
+            feasible.push((cost, mask));
+        }
+        assert!(optimum.is_finite());
+        if let Some(point) = solve(&p, &ids, || false) {
+            assert_eq!(point.violation, 0.);
+            assert_eq!(sign * point.objective, optimum);
+            found += 1;
+        }
+        let mut slack = vec![0; p.num_rows()];
+        let jobs = read(&p, &mut slack).unwrap();
+        for (cost, mask) in feasible {
+            let mut s = slack.clone();
+            let mut changes = jobs.clone();
+            for (j, mv) in changes.iter_mut().enumerate() {
+                if mask >> j & 1 == 1 {
+                    mv.flip(&mut s);
+                }
+            }
+            assert!(s.iter().all(|&v| v >= 0));
+            if proves(&p, &changes, &s, &|| false).is_some() {
+                assert_eq!(cost, optimum);
+                checked += 1;
+            } else if cost > optimum {
+                rejected += 1;
+            }
+        }
+    }
+    assert!(found > 20 && checked > 20 && rejected > 100);
+}
+
+#[test]
+fn every_decision_needs_one_end_of_each_sign_and_exact_data() {
+    let (p, ids) = model(9);
+    assert!(solve(&p, &ids, || true).is_none());
+    assert!(solve(&p, &ids[1..], || false).is_none());
+    for (a, b) in [(1., 2.), (1., -0.5), (1., -256.), (-1., -1.)] {
+        let p = Problem::minimize(
+            vec![1., -1.],
+            Csr::from_triplets(2, 2, [(0, 0, a), (1, 0, b), (0, 1, -1.), (1, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![0., 0.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        assert!(solve(&p, &[0, 1], || false).is_none());
+    }
+}
