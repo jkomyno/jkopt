@@ -185,3 +185,24 @@ fn every_decision_needs_one_end_of_each_sign_and_exact_data() {
         assert!(solve(&p, &[0, 1], || false).is_none());
     }
 }
+
+#[test]
+fn fractional_room_rounds_down_after_orienting_the_inequality() {
+    for sign in [1., -1.] {
+        let p = Problem::minimize(
+            vec![-5., 6.],
+            Csr::from_triplets(2, 2, [(0, 0, sign), (0, 1, -sign), (1, 0, -1.), (1, 1, 1.)])
+                .unwrap(),
+            if sign > 0. {
+                Bounds::at_most(vec![-0.5, 1.5]).unwrap()
+            } else {
+                Bounds::new(vec![0.5, f64::NEG_INFINITY], vec![f64::INFINITY, 1.5]).unwrap()
+            },
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        let point = solve(&p, &[0, 1], || false).unwrap();
+        assert_eq!(point.x, [0., 1.]);
+        assert_eq!(point.objective, 6.);
+    }
+}

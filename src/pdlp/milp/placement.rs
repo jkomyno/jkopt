@@ -56,10 +56,12 @@ fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<()> {
         } else {
             return None;
         };
-        if rhs.fract() != 0. || rhs.abs() > (JOBS * 255) as f64 {
+        if rhs.abs() > (JOBS * 255) as f64 || !rhs.is_finite() {
             return None;
         }
-        *room = rhs as i32;
+        // Each load is integral, even when changing row units puts
+        // the capacity between two attainable values.
+        *room = rhs.floor() as i32;
         let (cols, values) = a.row(i);
         for (&j, &v) in cols.iter().zip(values) {
             let job = &mut jobs[j as usize];
