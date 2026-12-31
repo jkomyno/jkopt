@@ -37,6 +37,7 @@ mod dispatch;
 mod distance;
 mod dive;
 mod domains;
+mod eliminate;
 mod flow;
 mod graceful;
 mod grid;
@@ -2012,6 +2013,24 @@ fn search(
         }
 
         result.incumbent = Some(point);
+    }
+
+    if !nested
+        && indicators.is_none()
+        && result.incumbent.is_none()
+        && let Some(proof) = eliminate::solve(problem, integer_columns, expired)
+    {
+        match proof {
+            eliminate::Proof::Empty => {
+                result.status = Infeasible;
+                result.solve_time = start.elapsed();
+                return Ok(result);
+            }
+            eliminate::Proof::Optimal(point) if sign * point.objective >= bound.max(pooled) => {
+                return Ok(result.presolved(point, start.elapsed()));
+            }
+            _ => {}
+        }
     }
 
     if original_search

@@ -674,8 +674,7 @@ mod tests {
 
     fn triangles(upper: f64) -> Problem {
         // Three disjoint triangles must cover each edge. The LP optimum sets
-        // every x_i = 0.5 for 4.5, while each triangle needs two ones. Use
-        // an upper bound of two to exercise branching on general integers.
+        // every x_i = 0.5 for 4.5, while each triangle needs two ones.
         Problem::minimize(
             vec![1.; 9],
             Csr::from_triplets(
@@ -853,8 +852,20 @@ mod tests {
     }
 
     #[test]
-    fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
+    fn bounded_triangles_close_before_the_first_probe() {
         let p = triangles(2.);
+        let ids = (0..9).collect::<Vec<_>>();
+        let solution = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+        assert_eq!(solution.status, MilpStatus::Optimal);
+        assert_eq!((solution.nodes, solution.iterations), (0, 0));
+        assert_eq!(solution.best_bound, Some(6.));
+        assert_eq!(solution.incumbent.unwrap().objective, 6.);
+    }
+
+    #[test]
+    fn probe_batches_respect_both_limits_and_match_the_integer_minimum() {
+        // With no upper bounds, the same cover needs branching.
+        let p = triangles(f64::INFINITY);
         let ids = (0..9).collect::<Vec<_>>();
         let solve = |threads, limit, nodes| {
             solve_milp(
