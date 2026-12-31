@@ -3,6 +3,10 @@
 use super::super::super::links::gated_columns;
 use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, effort};
 
+const MAX_FEES: usize = u16::BITS as usize;
+const MAX_MASKS: usize = 1 << 22;
+const MAX_WORK: u64 = 1 << 24;
+
 pub(super) fn scaled(v: f64, scale: f64, bits: u32) -> Option<i128> {
     let n = v * scale;
     (n.fract() == 0. && n.abs() <= (1_u128 << bits) as f64).then_some(n as i128)
@@ -196,7 +200,85 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
     (rates.iter().all(|&r| r >= 0) && bills.len() == outputs).then_some((rates, bills))
 }
 
+fn triggers(links: &[(u16, u16)], order: usize) -> impl Iterator<Item = usize> {
+    let start = links.partition_point(|&(j, _)| usize::from(j) < order);
+    links[start..]
+        .iter()
+        .take_while(move |&&(j, _)| usize::from(j) == order)
+        .map(|&(_, g)| usize::from(g))
+}
+
 impl Inventory {
+    // When the relaxed plan uses two mutually exclusive switches,
+    // assign each switch a distinct code. An order can be positive
+    // only if all its switches match the selected code. An unused
+    // switch imposes no condition, so every feasible plan keeps an extension.
+    pub(super) fn restrict(&mut self, p: &Problem, x: &[f64], row: usize) -> bool {
+        let (cols, a) = p.constraints().row(row);
+
+        if cols.len() < 2 {
+            return false;
+        }
+
+        let sign = a[0].signum();
+        let limit = if sign > 0. {
+            p.row_bounds().upper()[row]
+        } else {
+            -p.row_bounds().lower()[row]
+        };
+
+        // Even the two smallest triggers at one exceed the limit.
+        if limit < 0.
+            || !limit.is_finite()
+            || cols
+                .iter()
+                .zip(a)
+                .any(|(&j, &v)| p.var_bounds().lower()[j as usize] < 0. || 2. * sign * v <= limit)
+        {
+            return false;
+        }
+
+        let mut active = self
+            .switches
+            .iter()
+            .map(|&(_, j)| j)
+            .filter(|&j| x[usize::from(j)] > 0. && cols.binary_search(&u32::from(j)).is_ok());
+        let Some(first) = active.next() else {
+            return false;
+        };
+
+        if !active.any(|j| j != first) {
+            return false;
+        }
+
+        let start = self.fees.len();
+        let extra = cols.len().next_power_of_two().ilog2() as usize;
+        let width = start + extra;
+
+        if width > MAX_FEES
+            || self.cycles.len() << width > MAX_MASKS
+            || self.work << extra > MAX_WORK
+        {
+            return false;
+        }
+
+        self.work <<= extra;
+        self.fees.resize(width, 0);
+
+        let bits = (((1usize << extra) - 1) << start) as u16;
+
+        for stage in self.cycles.iter_mut().flatten() {
+            for gate in triggers(&self.switches, stage.order) {
+                if let Ok(k) = cols.binary_search(&(gate as u32)) {
+                    let code = (k << start) as u16;
+                    stage.required |= code;
+                    stage.excluded |= bits & !code;
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
         let n = p.num_vars();
         let m = n.checked_sub(ids.len())?;
@@ -227,11 +309,11 @@ impl Inventory {
 
         let mut fees = Vec::new();
 
-        let mut bits = vec![0; n];
+        let mut bits = vec![0u16; n];
 
         for &j in ids {
             if uses[j] > 1 && rates[j] > 0 {
-                if fees.len() == 16 {
+                if fees.len() == MAX_FEES {
                     return None;
                 }
                 bits[j] = 1 << fees.len();
@@ -248,7 +330,7 @@ impl Inventory {
             }
 
             let mut cycle = vec![];
-            let mut used = 0_usize;
+            let mut used = 0_u16;
             let mut j = first;
 
             loop {
@@ -258,15 +340,7 @@ impl Inventory {
                     return None;
                 }
 
-                let start = switches.partition_point(|&(j, _)| usize::from(j) < stage.order);
-
-                for &(column, gate) in &switches[start..] {
-                    if usize::from(column) != stage.order {
-                        break;
-                    }
-
-                    let gate = usize::from(gate);
-
+                for gate in triggers(&switches, stage.order) {
                     if uses[gate] == 1 {
                         stage.setup += rates[gate] * QUANTITY as i128;
                     }
@@ -282,14 +356,14 @@ impl Inventory {
             }
 
             if cycle.len() > super::MAX_PERIODS
-                || (cycles.len() + 1) << fees.len() > 1 << 22
+                || (cycles.len() + 1) << fees.len() > MAX_MASKS
                 || stop()
             {
                 return None;
             }
             work += effort(&cycle) * ((1 << used.count_ones()) + 1);
 
-            if work > 1 << 24 {
+            if work > MAX_WORK {
                 return None;
             }
 
@@ -302,6 +376,7 @@ impl Inventory {
             rates,
             switches,
             bills,
+            work,
         })
     }
 }

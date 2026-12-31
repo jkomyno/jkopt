@@ -22,7 +22,8 @@ struct Period {
     order: usize,
     demand: u32,
     capacity: u32,
-    required: usize,
+    required: u16,
+    excluded: u16,
     setup: i128,
 }
 
@@ -35,6 +36,7 @@ struct Inventory {
     rates: Vec<i128>,
     switches: Vec<(u16, u16)>,
     bills: Vec<Bill>,
+    work: u64,
 }
 
 // With switches fixed, each edge constrains a stock difference. At a
@@ -146,7 +148,11 @@ fn combine(
     spans: &mut [Span],
 ) -> Option<(usize, i128)> {
     let n = cycle.len();
-    let first = cycle.iter().position(|p| mask & p.required == p.required)?;
+    let open = |p: &Period| {
+        let mask = mask as u16;
+        mask & p.required == p.required && mask & p.excluded == 0
+    };
+    let first = cycle.iter().position(open)?;
     let mut i = first;
     let mut used = 0;
     let mut fixed = 0;
@@ -168,7 +174,7 @@ fn combine(
             demand += p.demand;
             limit = limit.min(p.capacity.checked_sub(demand)?);
 
-            if mask & p.required == p.required {
+            if open(p) {
                 break;
             }
         }
@@ -364,6 +370,7 @@ impl Inventory {
                 p.demand,
                 p.capacity,
                 p.required,
+                p.excluded,
                 p.setup,
                 self.rates[p.order],
                 self.rates[p.stock],
@@ -410,7 +417,10 @@ impl Inventory {
                 }
             }
 
-            let used = cycle.iter().fold(0, |mask, p| mask | p.required);
+            let used = cycle
+                .iter()
+                .fold(0, |mask, p| mask | usize::from(p.required | p.excluded));
+
             let free = all ^ used;
 
             for local in subsets(used) {
@@ -442,46 +452,52 @@ pub(in crate::pdlp::milp) fn solve(
     tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let model = Inventory::read(p, ids, &stop)?;
+    let mut model = Inventory::read(p, ids, &stop)?;
     let mut flat = Vec::new();
-    let (mask, cost) = model.minimum(&stop, &mut flat)?;
+    let (cost, x) = loop {
+        let (mask, cost) = model.minimum(&stop, &mut flat)?;
 
-    if cost >= INF || stop() {
-        return None;
-    }
-
-    let mut x = vec![0.; p.num_vars()];
-
-    for cycle in &model.cycles {
-        price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x), &mut flat)?;
-    }
-
-    for &(order, gate) in &model.switches {
-        if x[usize::from(order)] > 0. {
-            x[usize::from(gate)] = 1.;
-        }
-    }
-
-    for &(i, j, sign) in &model.bills {
-        let (cols, values) = p.constraints().row(i);
-        x[j] = rounded_dot(
-            cols.iter()
-                .zip(values)
-                .map(|(&k, &a)| [-sign * a, x[k as usize]]),
-        );
-    }
-
-    // Only the rounded accounting outputs can need tolerance. Each occurs
-    // in just its own equality. All shared limits must hold exactly.
-    let rows = p.row_bounds();
-
-    for i in 0..p.num_rows() {
-        if model.bills.binary_search_by_key(&i, |b| b.0).is_err()
-            && row_distance(p, &x, i, rows.lower()[i], rows.upper()[i]) != 0.
-        {
+        if cost >= INF || stop() {
             return None;
         }
-    }
+
+        let mut x = vec![0.; p.num_vars()];
+
+        for cycle in &model.cycles {
+            price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x), &mut flat)?;
+        }
+
+        for &(order, gate) in &model.switches {
+            if x[usize::from(order)] > 0. {
+                x[usize::from(gate)] = 1.;
+            }
+        }
+
+        for &(i, j, sign) in &model.bills {
+            let (cols, values) = p.constraints().row(i);
+            x[j] = rounded_dot(
+                cols.iter()
+                    .zip(values)
+                    .map(|(&k, &a)| [-sign * a, x[k as usize]]),
+            );
+        }
+
+        // Only the rounded accounting outputs can need tolerance. Each occurs
+        // in just its own equality. All shared limits must hold exactly.
+        let rows = p.row_bounds();
+        let violated = (0..p.num_rows()).find(|&i| {
+            model.bills.binary_search_by_key(&i, |b| b.0).is_err()
+                && row_distance(p, &x, i, rows.lower()[i], rows.upper()[i]) != 0.
+        });
+        let Some(i) = violated else {
+            break (cost, x);
+        };
+
+        if !model.restrict(p, &x, i) {
+            return None;
+        }
+    };
+
     let vars = p.var_bounds();
 
     if x.iter()

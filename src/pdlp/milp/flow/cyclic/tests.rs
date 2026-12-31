@@ -116,7 +116,9 @@ fn dense(cycle: &[Period], rates: &[i128], mask: usize) -> i128 {
                     }
                     let order = volume - s;
 
-                    if order > 0 && p.required & mask != p.required {
+                    if order > 0
+                        && (p.required & mask as u16 != p.required || p.excluded & mask as u16 != 0)
+                    {
                         continue;
                     }
                     let charge = if order > 0 { p.setup } else { 0 };
@@ -153,7 +155,7 @@ fn a_smaller_future_tank_can_be_full_without_an_order() {
 fn sparse_levels_match_all_stock_transitions() {
     let mut draw = crate::pdlp::milp::random_index(801373);
 
-    for seed in 0..1024 {
+    for seed in 0..2048 {
         let n = 2 + draw(5);
         let cycle: Vec<_> = (0..n)
             .map(|i| {
@@ -164,7 +166,8 @@ fn sparse_levels_match_all_stock_transitions() {
                     capacity: capacity as u32,
                     demand: (1 + draw(capacity)) as u32,
                     setup: draw(11) as i128,
-                    required: draw(4),
+                    required: draw(4) as u16,
+                    excluded: if seed < 1024 { 0 } else { draw(4) as u16 },
                 }
             })
             .collect();
@@ -194,7 +197,8 @@ fn sparse_levels_match_all_stock_transitions() {
                 assert_eq!(order + stock, end + f64::from(p.demand));
 
                 if order > 0. {
-                    assert_eq!(p.required & mask, p.required);
+                    assert_eq!(p.required & mask as u16, p.required);
+                    assert_eq!(p.excluded & mask as u16, 0);
                     cost += p.setup;
                 }
                 cost += rates[p.order] * (order as i128) + rates[p.stock] * (stock as i128);
@@ -237,6 +241,7 @@ fn shared_fees_partition_the_table_across_overlapping_cycles() {
         rates: vec![0],
         switches: vec![],
         bills: vec![],
+        work: 0,
     };
 
     // The shared supplier can serve both cycles. Supplier 8 is unused.
@@ -259,18 +264,21 @@ fn rotations_preserve_all_charges_and_count_infeasible_choices_once() {
                 capacity: 1,
                 setup: k as i128,
                 required: 1,
+                excluded: 0,
             })
             .collect();
 
         periods.rotate_left(shift);
         periods
     };
+
     let mut model = Inventory {
         cycles: (0..20).map(|k| cycle(k % 4)).collect(),
         fees: vec![7],
         rates: vec![1, 2, 3, 4, 0, 0, 0, 0, 7],
         switches: vec![],
         bills: vec![],
+        work: 0,
     };
 
     // With no storage every purchase pays its price and setup. The
@@ -286,4 +294,61 @@ fn rotations_preserve_all_charges_and_count_infeasible_choices_once() {
     model.fees.push(3);
     assert!(!model.identical(&model.cycles[0], &model.cycles[3]));
     assert_eq!(price(&model), Some((3, 330)));
+}
+
+// Without a shared limit, replenishing every period avoids all storage.
+// If just one of the three switches can be active, a single purchase
+// leaves two units, then one, to cover the next two demands.
+fn rotating_limit(sign: f64, limit: f64) -> Problem {
+    let mut entries = Vec::new();
+    let mut lo = vec![f64::NEG_INFINITY; 10];
+    let mut hi = vec![0.; 10];
+
+    for i in 0..3 {
+        entries.extend([
+            (i, i, 1.),
+            (i, 3 + i, 1.),
+            (i, 3 + (i + 1) % 3, -1.),
+            (3 + i, i, 1.),
+            (3 + i, 3 + i, 1.),
+            (6 + i, i, 1.),
+            (6 + i, 6 + i, -3.),
+            (9, 6 + i, sign * [2., 3., 2.][i]),
+        ]);
+        lo[i] = 1.;
+        hi[i] = 1.;
+        hi[3 + i] = 3.;
+    }
+    if sign > 0. {
+        hi[9] = limit;
+    } else {
+        lo[9] = -limit;
+        hi[9] = f64::INFINITY;
+    }
+
+    let mut caps = vec![f64::INFINITY; 9];
+    caps[6..].fill(1.);
+
+    Problem::minimize(
+        vec![0., 0., 0., 4., 4., 4., 1., 1., 1.],
+        Csr::from_triplets(10, 9, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(vec![0.; 9], caps).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn separate_a_violated_choice_without_discarding_an_allowed_pair() {
+    for sign in [-1., 1.] {
+        let solve_one = |rhs| solve(&rotating_limit(sign, rhs), &[7, 8, 6], 1e-8, || false);
+        assert_eq!(solve_one(7.).unwrap().objective, 3.);
+        let point = solve_one(3.).unwrap();
+        assert_eq!(point.objective, 13.);
+        assert_eq!(point.x[6..].iter().sum::<f64>(), 1.);
+
+        // At four, a pair with charges two each still fits. Restricting
+        // this to one switch could certify a suboptimal solution.
+        assert!(solve_one(4.).is_none());
+    }
 }
