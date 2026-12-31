@@ -12,6 +12,8 @@ struct State {
     next: [u8; ITEMS],
     pending: u32,
     cost: i64,
+    // During a depth-first proof there are no links to recover.
+    // Reuse the parent index for the number of dates still open.
     parent: u16,
 }
 
@@ -34,6 +36,7 @@ struct Search<'a> {
     table: Vec<State>,
     width: usize,
     batch: usize,
+    probing: bool,
     limit: i64,
     discarded: i64,
     period: usize,
@@ -111,6 +114,9 @@ impl Search<'_> {
                     });
 
                     if self.table.len() == self.batch {
+                        if self.probing {
+                            return None;
+                        }
                         self.trim();
                     }
                 }
@@ -135,6 +141,27 @@ impl Search<'_> {
             self.extend(old, next, load + action.change, i)?;
         }
         Some(())
+    }
+
+    // Every retained child costs strictly less than the cutoff. Emptying the
+    // stack excludes all cheaper paths. A complete one rules out using
+    // this relaxation to certify the plan. Hitting a limit proves neither.
+    fn excludes(&mut self, root: State) -> Option<bool> {
+        self.table.push(State {
+            parent: self.period as u16,
+            ..root
+        });
+        while let Some(state) = self.table.pop() {
+            if state.parent == 0 {
+                return Some(false);
+            }
+            if WORK - self.fuel >= WORK / 64 {
+                return None;
+            }
+            self.period = usize::from(state.parent) - 1;
+            self.start(&state, self.period)?;
+        }
+        Some(true)
     }
 
     fn start(&mut self, old: &State, index: usize) -> Option<()> {
@@ -223,34 +250,59 @@ pub(super) fn run(
         (upper - 1) * SCALE + 1 - prices.base
     };
 
+    // On short horizons there are fewer chances for different paths to
+    // share a suffix. Try the proof with a small stack before reserving
+    // two full layers. Keep the same total transition budget on fallback.
+    let probing = !trace && upper != HIGH && n <= m && width >= 8;
     let batch = width + width / 2 + 1;
-    let mut links = if trace {
-        vec![Link::default(); width * n]
-    } else {
-        Vec::new()
-    };
-
-    // The input to a layer contains only the survivors of the last
-    // trim. Reserve extra room for proposals in just one buffer.
-    let mut layer = Vec::with_capacity(width);
-    layer.push(State {
+    let initial = if probing { width / 4 } else { batch };
+    let root = State {
         next: [n as u8; ITEMS],
         ..State::default()
-    });
+    };
     let mut search = Search {
         model,
         prices,
         width,
-        batch,
+        batch: initial,
+        probing,
         limit,
         discarded: limit,
-        table: Vec::with_capacity(batch),
+        table: Vec::with_capacity(initial),
         period: n,
         m,
         actions: [Toggle::default(); ITEMS],
         stop,
         fuel: WORK,
     };
+    if probing {
+        if stop() {
+            return None;
+        }
+        if let Some(excluded) = search.excludes(root) {
+            return excluded.then_some(Pass {
+                lower: upper,
+                plan: None,
+                relaxed_upper: HIGH,
+            });
+        }
+        if stop() {
+            return None;
+        }
+        search.probing = false;
+        search.batch = batch;
+        search.table.clear();
+        search.table.reserve_exact(batch);
+    }
+
+    let mut links = if trace {
+        vec![Link::default(); width * n]
+    } else {
+        Vec::new()
+    };
+
+    let mut layer = Vec::with_capacity(width);
+    layer.push(root);
 
     for t in (0..n).rev() {
         if stop() {

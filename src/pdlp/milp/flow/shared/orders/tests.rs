@@ -77,6 +77,14 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
         let wider = path::run(&m, &rows, 1024, HIGH, false, &|| false).unwrap();
         assert!(wider.lower <= cost);
 
+        for width in [8, 256] {
+            for upper in [cost, cost + 1] {
+                if let Some(proof) = path::run(&m, &rows, width, upper, false, &|| false) {
+                    assert!(proof.lower <= cost);
+                }
+            }
+        }
+
         for width in [1, 3, 32] {
             for upper in [HIGH, cost + 1] {
                 let proof = path::run(&m, &rows, width, upper, true, &|| false).unwrap();
@@ -149,4 +157,17 @@ fn large_prices_and_long_holding_intervals_do_not_overflow() {
     let value = i64::from(k) * i64::from(k + 1) * ITEMS as i64;
     let result = path::run(&m, &prices, 1, value + 1, false, &|| false).unwrap();
     assert_eq!(result.lower, value);
+}
+
+#[test]
+fn the_stack_distinguishes_exhaustion_from_a_cheaper_path_or_an_interruption() {
+    // Sixty-four subsets can make the second order early at the same
+    // cost. A tiny stack must fall back to merging the shared suffixes.
+    let m = line(vec![12, 12], 6, |_, t| ([1, 2, 0, 1, 0, 1 - t as u32], 0));
+    let prices = Prices::new(&m, &[0; 2]).unwrap();
+    let run = |width, upper, stop| path::run(&m, &prices, width, upper, false, &|| stop);
+    assert_eq!(run(512, 12, false).unwrap().lower, 12);
+    assert!(run(512, 13, false).is_none());
+    assert_eq!(run(8, 13, false).unwrap().lower, 12);
+    assert!(run(512, 12, true).is_none());
 }
