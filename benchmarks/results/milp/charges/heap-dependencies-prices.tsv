@@ -1,0 +1,33 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	prices	723187	1	jkopt	dependencies-sums-294840	Optimal	132	132	0	0	0	86	13359	3528
+1	prices	723187	1	baseline	dependencies-sums-294840	NodeLimit	132	89.99999999999997	0	1	2006	256	32745	11192
+1	prices	723187	1	baseline	dependencies-bundles-294840	NodeLimit	1254	494.99999999999983	0	1	2006	222	31844	10842
+1	prices	723187	1	jkopt	dependencies-bundles-294840	Optimal	957	957	0	0	0	92	15030	3992
+1	prices	723187	1	jkopt	dependencies-sums-294841	Optimal	164	164	0	0	0	68	10079	3456
+1	prices	723187	1	baseline	dependencies-sums-294841	NodeLimit	164	119.99999999999997	0	1	2008	204	26249	8640
+1	prices	723187	1	baseline	dependencies-bundles-294841	Optimal	442.9999999999997	442.9999999999997	0.000000000000003552713678800501	1	2003	205	25131	11135
+1	prices	723187	1	jkopt	dependencies-bundles-294841	Optimal	443	443	0	0	0	69	13267	4916
+1	prices	723187	1	jkopt	dependencies-sums-294842	Optimal	126	126	0	0	0	89	13618	3316
+1	prices	723187	1	baseline	dependencies-sums-294842	NodeLimit	158	49.999999999999986	0	1	2006	220	28018	8848
+1	prices	723187	1	baseline	dependencies-bundles-294842	NodeLimit		363.9999999999999		1	2007	182	21674	8979
+1	prices	723187	1	jkopt	dependencies-bundles-294842	Optimal	467	467	0	0	0	83	12714	4060
+1	prices	723187	1	jkopt	dependencies-sums-294843	Optimal	1102	1102	0	0	0	75	14231	4196
+1	prices	723187	1	baseline	dependencies-sums-294843	NodeLimit	1274	573.9999999999999	0	1	2008	205	31407	10494
+1	prices	723187	1	baseline	dependencies-bundles-294843	NodeLimit	631	377.9999999999999	0	1	2008	208	34862	15288
+1	prices	723187	1	jkopt	dependencies-bundles-294843	Optimal	433	433	0	0	0	75	15338	5536
+1	prices	723187	1	jkopt	dependencies-sums-294844	Optimal	222	222	0	0	0	75	14341	4272
+1	prices	723187	1	baseline	dependencies-sums-294844	NodeLimit	286	111.99999999999997	0	1	2010	207	32360	11061
+1	prices	723187	1	baseline	dependencies-bundles-294844	NodeLimit	2177	685.9999999999998	0	1	2010	204	38848	14987
+1	prices	723187	1	jkopt	dependencies-bundles-294844	Optimal	2177	2177	0	0	0	65	14906	6296
+1	prices	723187	1	jkopt	dependencies-sums-294845	Optimal	828	828	0	0	0	77	9719	2920
+1	prices	723187	1	baseline	dependencies-sums-294845	NodeLimit		517.9999999999999		1	2006	220	20681	8174
+1	prices	723187	1	baseline	dependencies-bundles-294845	NodeLimit	295	52.999999999999986	0	1	2006	209	27288	9731
+1	prices	723187	1	jkopt	dependencies-bundles-294845	Optimal	295	295	0	0	0	74	10651	4076
+1	prices	723187	1	jkopt	dependencies-sums-294846	Optimal	657	657	0	0	0	81	17312	4836
+1	prices	723187	1	baseline	dependencies-sums-294846	NodeLimit	657	384.9999999999999	0	1	2010	209	36492	12330
+1	prices	723187	1	baseline	dependencies-bundles-294846	NodeLimit	451	370.9999999999999	0	1	3408	2990	1354423	105402
+1	prices	723187	1	jkopt	dependencies-bundles-294846	Optimal	451	451	0	0	0	69	16718	6292
+1	prices	723187	1	jkopt	dependencies-sums-294847	Optimal	661	661	0	0	0	75	13422	3972
+1	prices	723187	1	baseline	dependencies-sums-294847	NodeLimit	661	307.99999999999994	0	1	2008	205	30192	10029
+1	prices	723187	1	baseline	dependencies-bundles-294847	NodeLimit	619	356.9999999999999	0	1	2008	211	36308	12838
+1	prices	723187	1	jkopt	dependencies-bundles-294847	Optimal	619	619	0	0	0	75	15350	5548

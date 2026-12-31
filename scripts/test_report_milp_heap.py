@@ -285,6 +285,36 @@ class HeapRecord(unittest.TestCase):
                 }
                 self.assertEqual(delta, expected.get(case["name"]), tag)
 
+    def test_saved_charges_heap(self):
+        from collections import deque
+
+        middle = {}
+        for run, case, a, b in self.saved_pairs(
+            "charges", 53, (1912, 342, 338, 12)
+        ):
+            name = run["table"]
+            tag = (name, case["name"])
+            control = name.startswith("heap-guard-") or name in middle
+            if name.startswith("heap-guard-"):
+                current = name.replace("heap-guard-", "heap-")
+                middle.setdefault(current, deque()).append((run["options"], b))
+            elif name in middle:
+                self.assertEqual(middle[name].popleft(), (run["options"], a), tag)
+            if control:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (tag, key))
+                for key in FIELDS[7:]:
+                    self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if a["status"] in ("Optimal", "Infeasible"):
+                self.assertEqual(b["status"], a["status"], tag)
+            if case["manifest"] == "generated" and b["status"] == "Optimal":
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                reference = float(case["objective"])
+                for key in ("objective", "bound"):
+                    self.assertAlmostEqual(float(b[key]), reference,
+                                           delta=1e-8 * max(1.0, abs(reference)), msg=tag)
+        self.assertFalse(any(middle.values()))
+
     def test_saved_throughput_heap(self):
         self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
 

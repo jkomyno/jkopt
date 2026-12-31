@@ -1,0 +1,81 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	prices	723187	1	jkopt	separations-delays-294929	Optimal	15365	15365	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-delays-294929	NodeLimit	15365	8500	0	1	2012	266	33585	10268
+1	prices	723187	1	baseline	separations-lanes-294929	NodeLimit	752	690	0	1	2012	737	101525	18977
+1	prices	723187	1	jkopt	separations-lanes-294929	Optimal	740	740	0	0	0	75	22057	6756
+1	prices	723187	1	jkopt	separations-coupled-294929	Optimal	740	740	0	0	0	63	21238	8292
+1	prices	723187	1	baseline	separations-coupled-294929	NodeLimit	752	690	0	1	2012	754	106323	22041
+1	prices	723187	1	baseline	separations-fractional-294929	NodeLimit	2208.5	899.9999999999997	0	1	2012	262	32561	10268
+1	prices	723187	1	jkopt	separations-fractional-294929	Optimal	1757.5	1757.5	0	0	0	80	12602	3924
+1	prices	723187	1	jkopt	separations-priority-294929	Optimal	119	119	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-priority-294929	NodeLimit	121	30	0	1	2012	290	39434	10268
+1	prices	723187	1	baseline	separations-delays-294930	NodeLimit	3463	2219.9999999999995	0	1	20	233	45144	15677
+1	prices	723187	1	jkopt	separations-delays-294930	Optimal	3447	3447	0	0	0	81	21928	6160
+1	prices	723187	1	jkopt	separations-lanes-294930	Optimal	790	790	0	0	0	92	17489	3700
+1	prices	723187	1	baseline	separations-lanes-294930	NodeLimit	814	774	0	1	2006	661	67124	12080
+1	prices	723187	1	baseline	separations-coupled-294930	NodeLimit	814	774	0	1	2006	660	70310	14084
+1	prices	723187	1	jkopt	separations-coupled-294930	Optimal	790	790	0	0	0	89	17969	4468
+1	prices	723187	1	jkopt	separations-fractional-294930	Optimal	3447.5	3447.5	0	0	0	81	21928	6160
+1	prices	723187	1	baseline	separations-fractional-294930	NodeLimit	4006.5	2219.9999999999995	0	1	20	231	44760	15677
+1	prices	723187	1	baseline	separations-priority-294930	NodeLimit	124	5.999999999999998	0	1	20	259	52702	15677
+1	prices	723187	1	jkopt	separations-priority-294930	Optimal	121	121	0	0	0	81	21928	6160
+1	prices	723187	1	jkopt	separations-delays-294931	Optimal	10514	10514	0	0	0	82	7702	2212
+1	prices	723187	1	baseline	separations-delays-294931	NodeLimit		7500		1	2006	187	14924	5330
+1	prices	723187	1	baseline	separations-lanes-294931	NodeLimit	343	330	0	1	2006	661	67124	12080
+1	prices	723187	1	jkopt	separations-lanes-294931	Optimal	335	335	0	0	0	92	17489	3700
+1	prices	723187	1	jkopt	separations-coupled-294931	Optimal	335	335	0	0	0	89	17969	4468
+1	prices	723187	1	baseline	separations-coupled-294931	NodeLimit	348	330	0	1	2006	662	70694	14276
+1	prices	723187	1	baseline	separations-fractional-294931	NodeLimit		95.99999999999997		1	2006	185	14422	5330
+1	prices	723187	1	jkopt	separations-fractional-294931	Optimal	125	125	0	0	0	82	7702	2212
+1	prices	723187	1	jkopt	separations-priority-294931	Optimal	63	63	0	0	0	82	7702	2212
+1	prices	723187	1	baseline	separations-priority-294931	NodeLimit		35		1	2006	188	14934	5330
+1	prices	723187	1	baseline	separations-delays-294932	NodeLimit		750		1	2006	188	14934	5330
+1	prices	723187	1	jkopt	separations-delays-294932	Optimal	1230	1230	0	0	0	82	7702	2212
+1	prices	723187	1	jkopt	separations-lanes-294932	Optimal	1767	1767	0	0	0	92	17489	3700
+1	prices	723187	1	baseline	separations-lanes-294932	NodeLimit	1771	1750	0	1	2006	660	65231	11617
+1	prices	723187	1	baseline	separations-coupled-294932	NodeLimit	1784	1750	0	1	2006	661	68429	13597
+1	prices	723187	1	jkopt	separations-coupled-294932	Optimal	1774	1774	0	0	0	89	17969	4468
+1	prices	723187	1	jkopt	separations-fractional-294932	Optimal	941.75	941.75	0	0	0	82	7702	2212
+1	prices	723187	1	baseline	separations-fractional-294932	NodeLimit		649.9999999999998		1	2006	182	14038	5330
+1	prices	723187	1	baseline	separations-priority-294932	NodeLimit		35		1	2006	188	14934	5330
+1	prices	723187	1	jkopt	separations-priority-294932	Optimal	86	86	0	0	0	82	7702	2212
+1	prices	723187	1	jkopt	separations-delays-294933	Optimal	2738	2738	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-delays-294933	NodeLimit	3244	1560	0	1	2012	266	33585	10268
+1	prices	723187	1	baseline	separations-lanes-294933	NodeLimit	411	336	0	1	2012	741	107785	21272
+1	prices	723187	1	jkopt	separations-lanes-294933	Optimal	383	383	0	0	0	75	22057	6756
+1	prices	723187	1	jkopt	separations-coupled-294933	Optimal	385	385	0	0	0	63	21238	8292
+1	prices	723187	1	baseline	separations-coupled-294933	NodeLimit	413	336	0	1	2012	734	112713	25294
+1	prices	723187	1	baseline	separations-fractional-294933	NodeLimit	2314	1619.9999999999995	0	1	2012	259	31953	10268
+1	prices	723187	1	jkopt	separations-fractional-294933	Optimal	2243.25	2243.25	0	0	0	80	12602	3924
+1	prices	723187	1	jkopt	separations-priority-294933	Optimal	80	80	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-priority-294933	NodeLimit	80	6	0	1	2012	289	39298	10268
+1	prices	723187	1	baseline	separations-delays-294934	NodeLimit		5600		1	2006	187	14924	5330
+1	prices	723187	1	jkopt	separations-delays-294934	Optimal	7013	7013	0	0	0	82	7702	2212
+1	prices	723187	1	jkopt	separations-lanes-294934	Optimal	1707	1707	0	0	0	92	17489	3700
+1	prices	723187	1	baseline	separations-lanes-294934	NodeLimit	1737	1680	0	1	2006	657	62486	10898
+1	prices	723187	1	baseline	separations-coupled-294934	NodeLimit	1743	1680	0	1	2006	660	64670	12340
+1	prices	723187	1	jkopt	separations-coupled-294934	Optimal	1707	1707	0	0	0	89	17969	4468
+1	prices	723187	1	jkopt	separations-fractional-294934	Optimal	513.5	513.5	0	0	0	82	7702	2212
+1	prices	723187	1	baseline	separations-fractional-294934	NodeLimit		239.99999999999994		1	2006	185	14422	5330
+1	prices	723187	1	baseline	separations-priority-294934	NodeLimit		36		1	2006	188	14934	5330
+1	prices	723187	1	jkopt	separations-priority-294934	Optimal	58	58	0	0	0	82	7702	2212
+1	prices	723187	1	jkopt	separations-delays-294935	Optimal	181	181	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-delays-294935	NodeLimit	200	72	0	1	2012	266	33585	10268
+1	prices	723187	1	baseline	separations-lanes-294935	NodeLimit	286	132	0	1	2012	736	97625	18051
+1	prices	723187	1	jkopt	separations-lanes-294935	Optimal	275	275	0	0	0	75	22057	6756
+1	prices	723187	1	jkopt	separations-coupled-294935	Optimal	284	284	0	0	0	63	21238	8292
+1	prices	723187	1	baseline	separations-coupled-294935	NodeLimit	296	132	0	1	2012	805	105517	21065
+1	prices	723187	1	baseline	separations-fractional-294935	NodeLimit	193.75	95.99999999999997	0	1	2012	262	32421	10268
+1	prices	723187	1	jkopt	separations-fractional-294935	Optimal	173	173	0	0	0	80	12602	3924
+1	prices	723187	1	jkopt	separations-priority-294935	Optimal	20	20	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-priority-294935	NodeLimit	29	4	0	1	2012	290	39434	10268
+1	prices	723187	1	baseline	separations-delays-294936	NodeLimit	1626	1320	0	1	2012	266	33585	10268
+1	prices	723187	1	jkopt	separations-delays-294936	Optimal	1626	1626	0	0	0	80	12602	3924
+1	prices	723187	1	jkopt	separations-lanes-294936	Optimal	872	872	0	0	0	75	22057	6756
+1	prices	723187	1	baseline	separations-lanes-294936	NodeLimit	901	846	0	1	2012	739	105151	20553
+1	prices	723187	1	baseline	separations-coupled-294936	NodeLimit	901	846	0	1	2012	737	111855	24551
+1	prices	723187	1	jkopt	separations-coupled-294936	Optimal	872	872	0	0	0	63	21238	8292
+1	prices	723187	1	jkopt	separations-fractional-294936	Optimal	1805	1805	0	0	0	80	12602	3924
+1	prices	723187	1	baseline	separations-fractional-294936	NodeLimit	2144	1319.9999999999995	0	1	2012	262	32561	10268
+1	prices	723187	1	baseline	separations-priority-294936	NodeLimit	142	48	0	1	2012	266	33585	10268
+1	prices	723187	1	jkopt	separations-priority-294936	Optimal	142	142	0	0	0	80	12602	3924

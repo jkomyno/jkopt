@@ -1,0 +1,65 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295463	Optimal	27	27	0.0000000000000017763568394002505	0	0	255	36254	10088
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295463	NodeLimit	27	17.199999999999992	0.0000000000000017763568394002505	1	13	261	43428	17600
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295463	NodeLimit	27	17.199999999999992	0.000000000000007105427357601002	1	15	264	48660	19766
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295463	Optimal	27	27	0.000000000000007105427357601002	0	0	250	38762	10950
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295463	Optimal	27	27	0.000000000000007105427357601002	0	0	246	38414	10926
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295463	NodeLimit		17.199999999999992		1	15	267	44276	21096
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295463	NodeLimit	23	18.599999999999994	0	1	14	263	48516	19528
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295463	Optimal	23	23	0	0	0	250	38762	10950
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295464	Optimal	96	96	0	0	0	279	54298	14352
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295464	NodeLimit	96	53.79999999999998	0	1	23	273	62526	25090
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295464	NodeLimit	96	53.79999999999998	0.0000000000000004440892098500626	1	21	273	65835	26522
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295464	Optimal	96	96	0.0000000000000004440892098500626	0	0	279	57563	15262
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295464	Optimal	89	89	0.0000000000000004440892098500626	0	0	274	56879	15238
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295464	NodeLimit	89	52.399999999999984	0.0000000000000004440892098500626	1	20	313	71579	29970
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295464	NodeLimit	111	94.59999999999998	0	1	27	365	84831	40768
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295464	Optimal	111	111	0	0	0	282	60059	17550
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295465	Optimal	84	84	0.000000000000003552713678800501	0	0	265	48162	13074
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295465	NodeLimit	84	47.79999999999996	0.000000000000003552713678800501	1	23	274	58498	23524
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295465	NodeLimit	84	50.649999999999984	0	1	27	357	82252	40404
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295465	Optimal	84	84	0	0	0	262	50845	14264
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295465	Optimal	65	65	0	0	0	258	50389	14240
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295465	NodeLimit	65	34.599999999999994	0	1	24	386	86302	42656
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295465	NodeLimit	87	58.79999999999998	0	1	27	346	77988	38060
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295465	Optimal	87	87	0	0	0	265	53149	16376
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295466	Optimal	74	74	0.00000000000000011102230246251565	0	0	259	40988	11154
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295466	NodeLimit	74	31.79999999999997	0.00000000000000011102230246251565	1	18	273	52266	20906
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295466	NodeLimit	74	36.19999999999999	0	1	18	278	56066	22089
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295466	Optimal	74	74	0	0	0	269	45380	11984
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295466	Optimal	63	63	0	0	0	264	44804	11960
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295466	NodeLimit	63	25.19999999999999	0	1	17	312	59722	24651
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295466	NodeLimit	109	60.39999999999995	0	1	22	280	59138	23665
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295466	Optimal	100	100	0	0	0	272	47300	13744
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295467	Optimal	51	51	0.0000000000000002220446049250313	0	0	241	31188	9114
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295467	NodeLimit		30.99999999999999		1	12	226	32528	15449
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295467	NodeLimit	51	30.99999999999999	0	1	12	257	42948	17673
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295467	Optimal	51	51	0	0	0	246	34912	10072
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295467	Optimal	45	45	0	0	0	246	35080	9904
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295467	NodeLimit		30.999999999999993		1	11	262	37682	17821
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295467	NodeLimit	37	23.199999999999992	0.000000000000003552713678800501	1	14	259	44484	18185
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295467	Optimal	37	37	0.000000000000003552713678800501	0	0	246	34912	10072
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295468	Optimal	40	40	0	0	0	231	22731	6418
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295468	NodeLimit		32.8		1	8	217	22848	10760
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295468	NodeLimit		32.8		1	9	218	26190	12205
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295468	Optimal	40	40	0	0	0	232	25547	7192
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295468	Optimal	34	34	0	0	0	232	25663	7056
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295468	NodeLimit		32.8		1	8	250	27249	12906
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295468	NodeLimit	41	34.199999999999996	0	1	13	222	27310	12589
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295468	Optimal	41	41	0	0	0	232	25547	7192
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295469	Optimal	83	83	0.00000000000000005551115123125783	0	0	259	46882	11360
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295469	NodeLimit	83	47.8	0.00000000000000005551115123125783	1	16	268	52976	20186
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295469	NodeLimit	83	65.39999999999999	0	1	17	268	54208	22137
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295469	Optimal	83	83	0	0	0	256	43042	12008
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295469	Optimal	61	61	0	0	0	252	42658	11984
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295469	NodeLimit	61	43.4	0	1	15	301	56328	23931
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295469	NodeLimit	83	66.99999999999999	0	1	20	267	54144	22137
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295469	Optimal	83	83	0	0	0	256	43042	12008
+1	mixed-prices	723187	1	jkopt	branch_flows-nested-295470	Optimal	63	63	0.0000000000000026645352591003757	0	0	262	44734	12108
+1	mixed-prices	723187	1	baseline	branch_flows-nested-295470	NodeLimit	63	30.799999999999986	0.0000000000000026645352591003757	1	23	273	55626	22196
+1	mixed-prices	723187	1	baseline	branch_flows-ties-295470	NodeLimit	63	30.799999999999994	0	1	25	355	75995	36244
+1	mixed-prices	723187	1	jkopt	branch_flows-ties-295470	Optimal	63	63	0	0	0	265	48336	12950
+1	mixed-prices	723187	1	jkopt	branch_flows-shared-295470	Optimal	61	61	0	0	0	261	47916	12926
+1	mixed-prices	723187	1	baseline	branch_flows-shared-295470	NodeLimit	61	30.79999999999999	0	1	25	384	75451	36174
+1	mixed-prices	723187	1	baseline	branch_flows-pinched-295470	NodeLimit	83	59.99999999999999	0	1	21	276	59168	23417
+1	mixed-prices	723187	1	jkopt	branch_flows-pinched-295470	Optimal	83	83	0	0	0	268	50448	14886

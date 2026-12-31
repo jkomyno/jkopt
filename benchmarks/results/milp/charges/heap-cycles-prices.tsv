@@ -1,0 +1,65 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	prices	723187	1	jkopt	networks-sparse-294662	Optimal	142	142	0	0	0	423	115948	35304
+1	prices	723187	1	baseline	networks-sparse-294662	NodeLimit		27.120654308089993		1	3497	8845	33222521	763558
+1	prices	723187	1	baseline	networks-islands-294662	NodeLimit	119	16.148395236382107	0	1	224	1219	705933	314988
+1	prices	723187	1	jkopt	networks-islands-294662	Optimal	72	72	0	0	0	423	115948	35304
+1	prices	723187	1	jkopt	networks-idle-294662	Optimal	29	29	0	0	0	423	115948	35304
+1	prices	723187	1	baseline	networks-idle-294662	NodeLimit	30	5.799999999186704	0	1	159	1096	643361	304332
+1	prices	723187	1	baseline	networks-residual-294662	NodeLimit		27.120654308089993		1	3497	8835	33924241	764958
+1	prices	723187	1	jkopt	networks-residual-294662	Optimal	142	142	0	0	0	371	114508	35304
+1	prices	723187	1	jkopt	networks-sparse-294663	Optimal	167	167	0	0	0	642	209223	56408
+1	prices	723187	1	baseline	networks-sparse-294663	NodeLimit		22.402310319883902		1	3931	10212	54405371	1266778
+1	prices	723187	1	baseline	networks-islands-294663	NodeLimit		17.794789555350356		1	3614	9560	53565851	1218210
+1	prices	723187	1	jkopt	networks-islands-294663	Optimal	108	108	0	0	0	573	181352	56408
+1	prices	723187	1	jkopt	networks-idle-294663	Optimal	7	7	0	0	0	576	181768	56408
+1	prices	723187	1	baseline	networks-idle-294663	NodeLimit	7	1.1666666666666559	0	1	489	2055	1301559	584528
+1	prices	723187	1	baseline	networks-residual-294663	NodeLimit		22.402310319883902		1	3931	10131	54334147	1266090
+1	prices	723187	1	jkopt	networks-residual-294663	Optimal	167	167	0	0	0	573	181352	56408
+1	prices	723187	1	jkopt	networks-sparse-294664	Optimal	232	232	0	0	0	924	309099	84632
+1	prices	723187	1	baseline	networks-sparse-294664	NodeLimit		22.222157388937188		1	4078	11317	82482275	1829706
+1	prices	723187	1	baseline	networks-islands-294664	NodeLimit		9.833333333333128		1	4414	11663	81776958	2040388
+1	prices	723187	1	jkopt	networks-islands-294664	Optimal	64	64	0	0	0	924	309099	84632
+1	prices	723187	1	jkopt	networks-idle-294664	Optimal	54	54	0	0	0	928	309835	84632
+1	prices	723187	1	baseline	networks-idle-294664	NodeLimit	54	7.71428571428471	0	1	1023	3662	2187623	871440
+1	prices	723187	1	baseline	networks-residual-294664	NodeLimit		22.222157388937188		1	4078	11186	81745659	1828946
+1	prices	723187	1	jkopt	networks-residual-294664	Optimal	232	232	0	0	0	833	268264	84632
+1	prices	723187	1	jkopt	networks-sparse-294665	Optimal	131	131	0	0	0	142	31542	10264
+1	prices	723187	1	baseline	networks-sparse-294665	NodeLimit	131	43.666666664235876	0	1	56	437	155039	73812
+1	prices	723187	1	baseline	networks-islands-294665	NodeLimit	44	15.949999999999633	0	1	67	427	167839	88116
+1	prices	723187	1	jkopt	networks-islands-294665	Optimal	44	44	0	0	0	135	31934	10264
+1	prices	723187	1	jkopt	networks-idle-294665	Optimal	73	73	0	0	0	137	32574	10264
+1	prices	723187	1	baseline	networks-idle-294665	NodeLimit	73	24.33333333333324	0	1	1897	4432	5090603	232180
+1	prices	723187	1	baseline	networks-residual-294665	NodeLimit	131	43.666666664235876	0	1	56	423	153551	73716
+1	prices	723187	1	jkopt	networks-residual-294665	Optimal	131	131	0	0	0	133	31614	10264
+1	prices	723187	1	jkopt	networks-sparse-294666	Optimal	185	185	0	0	0	255	66524	20288
+1	prices	723187	1	baseline	networks-sparse-294666	NodeLimit		34.41691842262212		1	3380	8196	19264332	433180
+1	prices	723187	1	baseline	networks-islands-294666	NodeLimit	44	12.964962665133866	0	1	150	775	366065	175164
+1	prices	723187	1	jkopt	networks-islands-294666	Optimal	44	44	0	0	0	255	66524	20288
+1	prices	723187	1	jkopt	networks-idle-294666	Optimal	10	10	0	0	0	257	66844	20288
+1	prices	723187	1	baseline	networks-idle-294666	NodeLimit	10	2.499999999999983	0	1	52	515	252265	125220
+1	prices	723187	1	baseline	networks-residual-294666	NodeLimit		34.41691842262212		1	3435	8256	19425669	503964
+1	prices	723187	1	jkopt	networks-residual-294666	Optimal	185	185	0	0	0	230	65944	20288
+1	prices	723187	1	jkopt	networks-sparse-294667	Optimal	198	198	0	0	0	423	115948	35304
+1	prices	723187	1	baseline	networks-sparse-294667	NodeLimit		25.44444444444369		1	3471	8823	33308897	745254
+1	prices	723187	1	baseline	networks-islands-294667	NodeLimit		36.74943011715299		1	3515	8825	33848777	766710
+1	prices	723187	1	jkopt	networks-islands-294667	Optimal	183	183	0	0	0	371	114508	35304
+1	prices	723187	1	jkopt	networks-idle-294667	Optimal	57	57	0	0	0	374	114924	35304
+1	prices	723187	1	baseline	networks-idle-294667	NodeLimit	57	11.39999999795415	0	1	198	1137	695193	311644
+1	prices	723187	1	baseline	networks-residual-294667	NodeLimit		25.44444444444369		1	3471	8752	33165881	744638
+1	prices	723187	1	jkopt	networks-residual-294667	Optimal	198	198	0	0	0	371	114508	35304
+1	prices	723187	1	jkopt	networks-sparse-294668	Optimal	151	151	0	0	0	642	209223	56408
+1	prices	723187	1	baseline	networks-sparse-294668	NodeLimit		21.171676175859805		1	3957	10267	54748311	1267546
+1	prices	723187	1	baseline	networks-islands-294668	NodeLimit		25.486125104708055		1	3730	9697	54338783	1211538
+1	prices	723187	1	jkopt	networks-islands-294668	Optimal	157	157	0	0	0	642	209223	56408
+1	prices	723187	1	jkopt	networks-idle-294668	Optimal	30	30	0	0	0	642	209223	56408
+1	prices	723187	1	baseline	networks-idle-294668	NodeLimit	30	4.999999998539666	0	1	216	1619	1133647	535512
+1	prices	723187	1	baseline	networks-residual-294668	NodeLimit		21.171676175859805		1	3957	10196	54623903	1266858
+1	prices	723187	1	jkopt	networks-residual-294668	Optimal	151	151	0	0	0	573	181352	56408
+1	prices	723187	1	jkopt	networks-sparse-294669	Optimal	214	214	0	0	0	924	309099	84632
+1	prices	723187	1	baseline	networks-sparse-294669	NodeLimit		22.84518828451668		1	4443	11499	81522227	1849426
+1	prices	723187	1	baseline	networks-islands-294669	NodeLimit		14.614881289922154		1	4729	11600	81532363	1878602
+1	prices	723187	1	jkopt	networks-islands-294669	Optimal	127	127	0	0	0	833	268264	84632
+1	prices	723187	1	jkopt	networks-idle-294669	Optimal	127	127	0	0	0	835	268584	84632
+1	prices	723187	1	baseline	networks-idle-294669	NodeLimit		13.75572519083939		1	4001	10762	81056307	1796890
+1	prices	723187	1	baseline	networks-residual-294669	NodeLimit		22.84518828451668		1	4443	11415	82976163	1848666
+1	prices	723187	1	jkopt	networks-residual-294669	Optimal	214	214	0	0	0	833	268264	84632

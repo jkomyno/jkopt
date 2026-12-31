@@ -1,0 +1,97 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	prices	723187	1	jkopt	shift_windows-balances-295552	Optimal	49	49	0	0	0	110	82564	37640
+1	prices	723187	1	baseline	shift_windows-balances-295552	NodeLimit		35.316666664627355		1	3585	8663	50963868	752997
+1	prices	723187	1	baseline	shift_windows-direct-295552	NodeLimit	67	35.31666666666663	0	1	316	1074	570205	242142
+1	prices	723187	1	jkopt	shift_windows-direct-295552	Optimal	49	49	0	0	0	311	129779	49316
+1	prices	723187	1	jkopt	shift_windows-peak-295552	Optimal	5	5	0	0	0	112	81725	37516
+1	prices	723187	1	baseline	shift_windows-peak-295552	NodeLimit		4.33333333098503		1	3658	8610	46004542	729925
+1	prices	723187	1	baseline	shift_windows-direct-peak-295552	NodeLimit	23	4.333333333333332	0	1	269	976	466427	234465
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295552	Optimal	5	5	0	0	0	313	128816	49856
+1	prices	723187	1	jkopt	shift_windows-paired-295552	Optimal	90	90	0	0	0	110	84643	38628
+1	prices	723187	1	baseline	shift_windows-paired-295552	NodeLimit		54.966666663974465		1	3685	8699	52908477	784303
+1	prices	723187	1	baseline	shift_windows-paired-peak-295552	NodeLimit	9	4.999999996730528	0	1	244	943	502079	221272
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295552	Optimal	7	7	0	0	0	317	130521	50136
+1	prices	723187	1	jkopt	shift_windows-balances-295553	Optimal	65	65	0	0	0	140	135389	61244
+1	prices	723187	1	baseline	shift_windows-balances-295553	NodeLimit		28.012925170066865		1	3873	9004	77326888	1130852
+1	prices	723187	1	baseline	shift_windows-direct-295553	NodeLimit	395.265306122449	28.01292517006795	0	1	462	1583	828023	394181
+1	prices	723187	1	jkopt	shift_windows-direct-295553	Optimal	65	65	0	0	0	428	222853	88888
+1	prices	723187	1	jkopt	shift_windows-peak-295553	Optimal	8	8	0	0	0	141	132160	61008
+1	prices	723187	1	baseline	shift_windows-peak-295553	NodeLimit		3.499999999999808		1	3847	9308	69989664	1188460
+1	prices	723187	1	baseline	shift_windows-direct-peak-295553	NodeLimit	36	3.4999999999998326	0	1	384	1505	792252	392560
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295553	Optimal	8	8	0	0	0	429	219444	87628
+1	prices	723187	1	jkopt	shift_windows-paired-295553	Optimal	88	88	0	0	0	137	113074	50728
+1	prices	723187	1	baseline	shift_windows-paired-295553	NodeLimit		51.66602564102534		1	3706	8455	64083084	1020145
+1	prices	723187	1	baseline	shift_windows-paired-peak-295553	NodeLimit	9.000000000000002	5.999999999999963	0	1	1963	5116	32036888	1077152
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295553	Optimal	8	8	0	0	0	382	166868	69800
+1	prices	723187	1	jkopt	shift_windows-balances-295554	Optimal	65	65	0	0	0	125	117774	54196
+1	prices	723187	1	baseline	shift_windows-balances-295554	NodeLimit		30.390692640692112		1	3751	9092	64474591	1016964
+1	prices	723187	1	baseline	shift_windows-direct-295554	NodeLimit		30.390692640692365		1	3747	9538	65283869	1055792
+1	prices	723187	1	jkopt	shift_windows-direct-295554	Optimal	65	65	0	0	0	382	175541	72864
+1	prices	723187	1	jkopt	shift_windows-peak-295554	Optimal	9	9	0	0	0	127	116752	53956
+1	prices	723187	1	baseline	shift_windows-peak-295554	NodeLimit		4.499999999999995		1	3606	8645	58210814	856645
+1	prices	723187	1	baseline	shift_windows-direct-peak-295554	NodeLimit	46.99999999999999	4.499999987685734	0	1	1907	5192	28422757	1008404
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295554	Optimal	9	9	0	0	0	384	174367	73584
+1	prices	723187	1	jkopt	shift_windows-paired-295554	Optimal	57	57	0	0	0	125	119801	54300
+1	prices	723187	1	baseline	shift_windows-paired-295554	NodeLimit		32.83776611669221		1	3633	8680	64322239	892514
+1	prices	723187	1	baseline	shift_windows-paired-peak-295554	NodeLimit	23	5.433333333333329	0	1	2183	5873	35145728	887286
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295554	Optimal	9	9	0	0	0	390	174725	69556
+1	prices	723187	1	jkopt	shift_windows-balances-295555	Optimal	104	104	0	0	0	128	120287	54368
+1	prices	723187	1	baseline	shift_windows-balances-295555	NodeLimit		68.66800595238053		1	3817	9064	56238514	1046868
+1	prices	723187	1	baseline	shift_windows-direct-295555	NodeLimit	445.151295438667	68.66800595238082	0	1	1289	3663	16028535	1044980
+1	prices	723187	1	jkopt	shift_windows-direct-295555	Optimal	104	104	0	0	0	391	173408	70136
+1	prices	723187	1	jkopt	shift_windows-peak-295555	Optimal	9	9	0	0	0	132	119095	56280
+1	prices	723187	1	baseline	shift_windows-peak-295555	NodeLimit		4.749999994727267		1	3925	8835	58188893	946597
+1	prices	723187	1	baseline	shift_windows-direct-peak-295555	NodeLimit	13.03080464990065	4.749999999999971	0	1	1484	4180	22335166	891717
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295555	Optimal	9	9	0	0	0	393	171944	70744
+1	prices	723187	1	jkopt	shift_windows-paired-295555	Optimal	95	95	0	0	0	126	100941	45972
+1	prices	723187	1	baseline	shift_windows-paired-295555	NodeLimit		74.91666666666612		1	3701	8764	65903697	913540
+1	prices	723187	1	baseline	shift_windows-paired-peak-295555	NodeLimit	8	4.99999999474361	0	1	1042	3090	12143761	1009844
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295555	Optimal	6	6	0	0	0	375	154627	62804
+1	prices	723187	1	jkopt	shift_windows-balances-295556	Optimal	51	51	0	0	0	108	79830	36256
+1	prices	723187	1	baseline	shift_windows-balances-295556	NodeLimit		42.74999999999971		1	3652	9082	48843379	798480
+1	prices	723187	1	baseline	shift_windows-direct-295556	NodeLimit	73	42.749999997447595	0	1	284	1069	531471	230116
+1	prices	723187	1	jkopt	shift_windows-direct-295556	Optimal	51	51	0	0	0	325	126989	48252
+1	prices	723187	1	jkopt	shift_windows-peak-295556	Optimal	8	8	0	0	0	110	78815	36068
+1	prices	723187	1	baseline	shift_windows-peak-295556	NodeLimit		3.999999999999901		1	3629	8985	44383409	759420
+1	prices	723187	1	baseline	shift_windows-direct-peak-295556	NodeLimit	10	3.999999997244501	0	1	270	1082	538192	234268
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295556	Optimal	8	8	0	0	0	327	125850	47600
+1	prices	723187	1	jkopt	shift_windows-paired-295556	Optimal	45	45	0	0	0	110	79441	36064
+1	prices	723187	1	baseline	shift_windows-paired-295556	NodeLimit		27.869047616581465		1	3614	9023	48641517	785820
+1	prices	723187	1	baseline	shift_windows-paired-peak-295556	NodeLimit	5	3.090909090909028	0	1	266	1052	507132	219322
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295556	Optimal	5	5	0	0	0	315	126202	48892
+1	prices	723187	1	jkopt	shift_windows-balances-295557	Optimal	75	75	0	0	0	102	80654	36896
+1	prices	723187	1	baseline	shift_windows-balances-295557	NodeLimit		51.44999999999989		1	3688	9011	49470464	799468
+1	prices	723187	1	baseline	shift_windows-direct-295557	NodeLimit	83	51.449999999999974	0	1	328	1160	569890	239266
+1	prices	723187	1	jkopt	shift_windows-direct-295557	Optimal	75	75	0	0	0	312	129780	50036
+1	prices	723187	1	jkopt	shift_windows-peak-295557	Optimal	8	8	0	0	0	104	79986	36688
+1	prices	723187	1	baseline	shift_windows-peak-295557	NodeLimit		6		1	3736	8936	45180196	780432
+1	prices	723187	1	baseline	shift_windows-direct-peak-295557	NodeLimit	27	5.999999997943064	0	1	278	1109	539500	263072
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295557	Optimal	8	8	0	0	0	316	129064	50564
+1	prices	723187	1	jkopt	shift_windows-paired-295557	Optimal	53	53	0	0	0	102	78845	36128
+1	prices	723187	1	baseline	shift_windows-paired-295557	NodeLimit		29.979166666666472		1	3604	8543	48643924	721050
+1	prices	723187	1	baseline	shift_windows-paired-peak-295557	NodeLimit	32	3.249999996799891	0	1	252	968	476180	234135
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295557	Optimal	7	7	0	0	0	302	124317	47636
+1	prices	723187	1	jkopt	shift_windows-balances-295558	Optimal	73	73	0	0	0	130	126775	57184
+1	prices	723187	1	baseline	shift_windows-balances-295558	NodeLimit		48.24920634920606		1	3840	9282	70149884	1110716
+1	prices	723187	1	baseline	shift_windows-direct-295558	NodeLimit		48.249206345070974		1	3732	9516	70797187	1125272
+1	prices	723187	1	jkopt	shift_windows-direct-295558	Optimal	73	73	0	0	0	423	184859	76280
+1	prices	723187	1	jkopt	shift_windows-peak-295558	Optimal	6	6	0	0	0	134	125638	59060
+1	prices	723187	1	baseline	shift_windows-peak-295558	NodeLimit		3.3333333262440386		1	3780	9282	64404756	1111156
+1	prices	723187	1	baseline	shift_windows-direct-peak-295558	NodeLimit	33	3.333333327554157	0	1	404	1492	751684	360550
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295558	Optimal	6	6	0	0	0	425	183454	76812
+1	prices	723187	1	jkopt	shift_windows-paired-295558	Optimal	64	64	0	0	0	129	101514	45416
+1	prices	723187	1	baseline	shift_windows-paired-295558	NodeLimit		51.35757575757542		1	3680	8839	64883676	952325
+1	prices	723187	1	baseline	shift_windows-paired-peak-295558	NodeLimit	8	3.219512190988354	0	1	284	1265	672432	297306
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295558	Optimal	5	5	0	0	0	370	156556	65880
+1	prices	723187	1	jkopt	shift_windows-balances-295559	Optimal	58	58	0	0	0	100	78415	35844
+1	prices	723187	1	baseline	shift_windows-balances-295559	NodeLimit		34.74156746031732		1	3624	8895	47877723	775692
+1	prices	723187	1	baseline	shift_windows-direct-295559	NodeLimit	74	34.74156746031744	0	1	303	1091	527215	222896
+1	prices	723187	1	jkopt	shift_windows-direct-295559	Optimal	58	58	0	0	0	309	126696	48824
+1	prices	723187	1	jkopt	shift_windows-peak-295559	Optimal	9	9	0	0	0	102	77748	35624
+1	prices	723187	1	baseline	shift_windows-peak-295559	NodeLimit		6.285714281406701		1	3486	8571	44420866	666609
+1	prices	723187	1	baseline	shift_windows-direct-peak-295559	NodeLimit	9	6.285714282189117	0	1	246	1028	506919	216992
+1	prices	723187	1	jkopt	shift_windows-direct-peak-295559	Optimal	9	9	0	0	0	311	125921	48768
+1	prices	723187	1	jkopt	shift_windows-paired-295559	Optimal	55	55	0	0	0	100	78490	35996
+1	prices	723187	1	baseline	shift_windows-paired-295559	NodeLimit		33.28333333333317		1	3594	8401	41135572	734112
+1	prices	723187	1	baseline	shift_windows-paired-peak-295559	NodeLimit	8	5.249999996275396	0	1	261	996	499587	216176
+1	prices	723187	1	jkopt	shift_windows-paired-peak-295559	Optimal	8	8	0	0	0	301	126019	49436

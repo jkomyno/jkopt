@@ -181,6 +181,25 @@ class SavedComparisons(unittest.TestCase):
     def test_saved_placements(self):
         self.check_saved_suite("placements", 112, (6480, 6565, 2337, 2422))
 
+    def test_saved_charges(self):
+        import csv
+        from saved_milp import TABLES
+
+        self.check_saved_suite("charges", 84, (4793, 4940, 2875, 3022))
+        # The pass count alone cannot detect a missing global bound.
+        with (TABLES / "charges/bfpost-align64.tsv").open() as stream:
+            rows = list(csv.DictReader(stream, delimiter="\t"))
+        missing = [row for row in rows if not row["bound"]]
+        self.assertEqual(len(missing), 3)
+        for row in missing:
+            self.assertEqual(row["build"], "baseline")
+            self.assertFalse(row["objective"])
+        for row in rows:
+            self.assertEqual(row["status"], "NodeLimit")
+            self.assertEqual(row["nodes"], "64")
+            if row["build"] == "jkopt":
+                self.assertTrue(0 < float(row["bound"]) <= float(row["reference"]))
+
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"
         row = "panel\t1\t2\t0\t1\n"
