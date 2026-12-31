@@ -20,7 +20,7 @@ fn small(v: f64) -> bool {
     v.abs() <= LIMIT && v.fract() == 0.
 }
 
-fn complete(p: &Problem, totals: &[usize], x: &mut [f64]) -> bool {
+fn complete(p: &Problem, totals: &[usize], x: &mut [f64]) -> Result<(), usize> {
     for (i, &j) in totals.iter().enumerate() {
         let (cols, a) = p.constraints().row(i);
         let mut rhs = p.row_bounds().lower()[i] as i64;
@@ -34,15 +34,15 @@ fn complete(p: &Problem, totals: &[usize], x: &mut [f64]) -> bool {
             }
         }
         if rhs % divisor != 0 {
-            return false;
+            return Err(i);
         }
         let total = (rhs / divisor) as f64;
         if total < p.var_bounds().lower()[j] || total > p.var_bounds().upper()[j] {
-            return false;
+            return Err(i);
         }
         x[j] = total;
     }
-    true
+    Ok(())
 }
 
 pub(in crate::pdlp::milp) fn solve(
@@ -110,13 +110,17 @@ pub(in crate::pdlp::milp) fn solve(
     }
 
     let mut x = vars.lower().to_vec();
-    let mut hi = vars.upper().to_vec();
-    if n - m > BITS {
-        Cuts::derive(p, ids, &mut x, &mut hi, &stop)?;
+    let mut tightened;
+    let hi = if n - m > BITS {
+        tightened = vars.upper().to_vec();
+        Cuts::derive(p, ids, &mut x, &mut tightened, &stop)?;
         if stop() {
             return None;
         }
-    }
+        tightened.as_slice()
+    } else {
+        vars.upper()
+    };
 
     // At most WIDTH products of two 16-bit integers contribute to
     // a price or a residual. Both are exact in i64 and binary64.
@@ -152,41 +156,72 @@ pub(in crate::pdlp::milp) fn solve(
     let mut answer = None;
     let mut work = 8_000_000usize;
 
-    for mask in 0..(1usize << size) {
+    // Reuse the now idle degree table to locate the first changing
+    // switch in each failed equality. A fixed column never changes.
+    let mut rank = degree;
+    rank[..n].fill(size as u16);
+    for (k, s) in switches.iter().enumerate() {
+        rank[s.column] = k as u16;
+        x[s.column] = s.first;
+    }
+
+    let mut mask = 0usize;
+    let mut cost = 0;
+    loop {
         if mask % 128 == 0 && stop() {
             return None;
         }
-        let mut cost = 0;
+        // Every switch adds a nonnegative amount to the box minimum.
+        // No cheaper subset is possible until a set bit clears.
+        let mut skip = mask.trailing_zeros();
+        if cost < best {
+            work = work.checked_sub(a.nnz())?;
+            match complete(p, totals, &mut x) {
+                Ok(()) => {
+                    best = cost;
+                    answer = Some(mask);
+                    if cost == 0 {
+                        break;
+                    }
+                }
+                Err(i) => {
+                    // Reject the whole run until some bit of this row
+                    // changes. The private count cannot change by itself.
+                    skip = u32::from(a.row(i).0.iter().map(|&j| rank[j as usize]).min()?);
+                }
+            }
+        }
+        let next = (mask | ((1 << skip) - 1)) + 1;
+        if next >= 1 << size {
+            break;
+        }
+        let mut changed = mask ^ next;
+        while changed != 0 {
+            let k = changed.trailing_zeros() as usize;
+            changed &= changed - 1;
+            let s = switches[k];
+            if next & (1 << k) == 0 {
+                x[s.column] = s.first;
+                cost -= s.price;
+            } else {
+                x[s.column] = s.other;
+                cost += s.price;
+            }
+        }
+        mask = next;
+    }
+    let winner = answer?;
+    if winner != mask {
         for (k, s) in switches.iter().enumerate() {
-            x[s.column] = if mask & (1 << k) == 0 {
+            x[s.column] = if winner & (1 << k) == 0 {
                 s.first
             } else {
-                cost += s.price;
                 s.other
             };
         }
-        if cost >= best {
-            continue;
-        }
-        work = work.checked_sub(a.nnz())?;
-        if complete(p, totals, &mut x) {
-            best = cost;
-            answer = Some(mask);
-            if cost == 0 {
-                break;
-            }
-        }
+        complete(p, totals, &mut x).ok()?;
     }
-
-    let mask = answer?;
-    for (k, s) in switches.iter().enumerate() {
-        x[s.column] = if mask & (1 << k) == 0 {
-            s.first
-        } else {
-            s.other
-        };
-    }
-    if stop() || !complete(p, totals, &mut x) {
+    if stop() {
         return None;
     }
     let point = candidate(p, x, ids, 0.)?;
@@ -228,6 +263,57 @@ mod tests {
         assert!(solve(&p, &[0, 1, 2], || false).is_none());
         let p = single(2.5, 0., 1.);
         assert!(solve(&p, &[0, 1, 2], || false).is_none());
+    }
+
+    #[test]
+    fn skipping_switches_matches_all_masks_even_with_shared_or_free_choices() {
+        let ids = (0..12).collect::<Vec<_>>();
+        let mut draw = crate::pdlp::milp::random_index(48139);
+        for case in 0..128 {
+            let mut rows = Vec::new();
+            let mut rhs = Vec::new();
+            let mut cost = vec![0.; 12];
+            let mut hi = vec![1.; 12];
+            for v in &mut cost[..8] {
+                *v = draw(9) as f64 - 4.;
+            }
+            for i in 0..4 {
+                for j in 0..8 {
+                    if i == j % 4 || draw(3) == 0 {
+                        let amount = if i == j % 4 { 1. } else { draw(7) as f64 - 3. };
+                        if amount != 0. {
+                            rows.push((i, j, amount));
+                        }
+                    }
+                }
+                rows.push((i, i + 8, -(2. + draw(3) as f64)));
+                rhs.push(-(draw(4) as f64));
+                hi[i + 8] = 2. + draw(3) as f64;
+            }
+            let p = Problem::minimize(
+                cost,
+                Csr::from_triplets(4, 12, rows).unwrap(),
+                Bounds::new(rhs.clone(), rhs).unwrap(),
+                Bounds::new(vec![0.; 12], hi).unwrap(),
+            )
+            .unwrap();
+            let mut x = [0.; 12];
+            let mut best = None;
+            for mask in 0..256 {
+                for (j, v) in x[..8].iter_mut().enumerate() {
+                    *v = f64::from(mask & (1 << j) != 0);
+                }
+                if complete(&p, &[8, 9, 10, 11], &mut x).is_ok() {
+                    let value = p.objective_value(&x);
+                    best = Some(best.map_or(value, |v: f64| v.min(value)));
+                }
+            }
+            assert_eq!(
+                solve(&p, &ids, || false).map(|p| p.objective),
+                best,
+                "case {case}"
+            );
+        }
     }
 
     #[test]
