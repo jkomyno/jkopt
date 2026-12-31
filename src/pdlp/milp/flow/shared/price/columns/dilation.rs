@@ -24,6 +24,7 @@ fn start(t: usize) -> usize {
 impl Metric {
     fn new(n: usize, radius: f64) -> Self {
         let mut lower = [0.; PERIODS * (PERIODS + 1) / 2];
+
         for t in 0..n {
             lower[start(t) + t] = radius * radius;
         }
@@ -36,9 +37,11 @@ impl Metric {
 
     fn advance(&mut self, g: &[f64], initial: bool) -> f64 {
         let mut next = [0.; PERIODS];
+
         for (t, &weight) in g.iter().enumerate() {
             let row = &self.lower[start(t)..][..=t];
             let mut value = next[t];
+
             for j in 0..t {
                 value += row[j] * g[j];
                 next[j] += row[j] * weight;
@@ -47,6 +50,7 @@ impl Metric {
         }
 
         let n = g.len();
+
         if !initial {
             // Let d be the change in slope and v = P d. With
             // P = B Bᵀ, halving the scale along Bᵀd subtracts
@@ -54,6 +58,7 @@ impl Metric {
             // directly to P g before moving the prices.
             let mut v = [0.; PERIODS];
             let mut width = 0.;
+
             for t in 0..n {
                 v[t] = next[t] - self.direction[t];
                 width += v[t] * (g[t] - self.last[t]);
@@ -61,10 +66,12 @@ impl Metric {
             if width > 1e-12 {
                 let scale = 0.75 / width;
                 let shift = dot(&v[..n], g);
+
                 for t in 0..n {
                     let u = scale * v[t];
                     next[t] -= u * shift;
                     let row = &mut self.lower[start(t)..][..=t];
+
                     for j in 0..=t {
                         row[j] -= u * v[j];
                     }
@@ -73,6 +80,7 @@ impl Metric {
         }
         self.last[..n].copy_from_slice(g);
         self.direction[..n].copy_from_slice(&next[..n]);
+
         dot(g, &next[..n])
     }
 }
@@ -83,6 +91,7 @@ impl Metric {
 fn evaluate(model: &Model, tolls: &[i64], amounts: &mut [u32], slope: &mut [f64]) -> i64 {
     let n = tolls.len();
     let mut value = 0;
+
     for (t, &capacity) in model.capacity.iter().enumerate() {
         value -= tolls[t] * i64::from(capacity);
         slope[t] = -f64::from(capacity);
@@ -92,6 +101,7 @@ fn evaluate(model: &Model, tolls: &[i64], amounts: &mut [u32], slope: &mut [f64]
         value += cost;
         let order = &mut amounts[index * n..][..n];
         Column { index, mask }.quantities(model, order);
+
         for (t, &q) in order.iter().enumerate() {
             if q > 0 {
                 slope[t] += f64::from(q + path[t].time);
@@ -125,6 +135,7 @@ pub(in super::super::super) fn support(
         .max()
         .unwrap_or(0)
         .max(1);
+
     let radius = seed
         .iter()
         .copied()
@@ -141,6 +152,7 @@ pub(in super::super::super) fn support(
     // ceiling and size the step by the remaining dates. Limit
     // damping on long schedules where few dates move together.
     let mut active = 0usize;
+
     for t in 0..n {
         center[t] = if model.capacity[t] == 0 {
             MAX_TOLL as f64
@@ -154,10 +166,12 @@ pub(in super::super::super) fn support(
     let mut high = i64::MIN;
     let mut saved = [0; PERIODS];
     let rounds = if n <= 24 { 96 } else { 160 };
+
     for round in 0..rounds {
         if stop() {
             return false;
         }
+
         for t in 0..n {
             tolls[t] = (center[t].round() as i64).clamp(0, MAX_TOLL);
         }
@@ -166,16 +180,19 @@ pub(in super::super::super) fn support(
         // attain the strongest integer bound already known.
         *best = (*best).max(value);
         let target = rounded(*best);
+
         if slope.iter().all(|&d| d <= 0.) && model.accept(amounts, target..=target, x).is_some() {
             return true;
         }
 
         let improved = value > high;
+
         if improved {
             high = value;
             saved[..n].copy_from_slice(&tolls[..n]);
         }
         let gap = target * SCALE - high;
+
         // Exact ties can settle a full line immediately. Otherwise
         // try the best prices partway through and once at the end.
         if improved && gap == 0 || round == 47 && gap > 0 {
@@ -197,6 +214,7 @@ pub(in super::super::super) fn support(
         if let Some(old) = previous {
             if value > old {
                 streak += 1;
+
                 if streak == 2 {
                     step = (step * 1.125).min(16.);
                     streak = 0;
@@ -206,6 +224,7 @@ pub(in super::super::super) fn support(
                 streak = 0;
             }
         }
+
         for t in 0..n {
             if model.capacity[t] == 0 {
                 slope[t] = 0.;
@@ -214,15 +233,19 @@ pub(in super::super::super) fn support(
             }
         }
         let norm = metric.advance(slope, previous.is_none());
+
         if norm <= 1e-16 || !norm.is_finite() {
             break;
         }
         let stride = step / damping / norm.sqrt();
+
         for t in 0..n {
             center[t] = (center[t] + stride * metric.direction[t]).max(0.);
         }
+
         previous = Some(value);
     }
+
     let target = rounded(*best);
     let gap = target * SCALE - high;
     gap > 0

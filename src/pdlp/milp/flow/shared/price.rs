@@ -98,6 +98,7 @@ fn drops(hull: &[Line], mut record: impl FnMut((u32, u32))) {
         if whole > 0 {
             record((whole.min(MAX_TOLL) as u32, (w - rest) as u32));
         }
+
         if rest > 0 {
             record(((whole + 1).min(MAX_TOLL) as u32, rest as u32));
         }
@@ -235,10 +236,12 @@ impl Sweep<'_> {
             let at = j * (n + 1);
             let right = &mut rights[at..=at + n];
             lefts[at] = 0;
+
             if n > 24 {
                 columns::suffixes(path, tolls, SCALE, |t, c| right[t] = c);
                 continue;
             }
+
             for t in (1..n).rev() {
                 let mut best = i64::MAX;
                 orders(path, t, |u, line| {
@@ -258,6 +261,7 @@ impl Sweep<'_> {
 
         for (t, toll) in tolls.iter_mut().enumerate() {
             self.changes.clear();
+
             let mut count = 0;
 
             let mut room = i64::from(model.capacity[t]);
@@ -301,6 +305,7 @@ impl Sweep<'_> {
             } else {
                 &mut self.changes
             };
+
             let next = choose(changes, room, center);
             *toll = (next + quarters * (next - *toll).max(0) / 4).min(MAX_TOLL);
             total -= *toll * i64::from(model.capacity[t]);
@@ -404,6 +409,7 @@ pub(super) fn lower(
             // and forth. Try changing all prices before restarting.
             if !tried && extra > 0 && (round + 1 == count.min(6) || value <= previous) {
                 tried = true;
+
                 if columns::support(model, peak, &mut best, x, stop) {
                     return (rounded(best), true);
                 }
@@ -440,10 +446,12 @@ mod tests {
                 let unit = if t == 0 { 0 } else { (n - t) as u32 };
                 ([1, n as u32, 0, unit, 0, n as u32], 0)
             });
+
             let mut pass = Sweep {
                 rows: &mut vec![0; 4 * (n + 1)],
                 changes: Vec::new(),
             };
+
             for _ in 0..2 {
                 let mut tolls = vec![0; n];
                 let price = pass.update(&model, &mut tolls, true, 0);

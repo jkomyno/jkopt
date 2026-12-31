@@ -33,12 +33,15 @@ fn scaled(terminal: bool, mixed: bool, quantity: f64, extra: f64) -> (Problem, V
     }
 
     let mut hi = vec![0., 0., 0., 0., 0., 1., 4., 1., 4., 6.];
+
     for fee in &mut cost[..4] {
         *fee *= quantity;
     }
+
     for cap in &mut upper[4..] {
         *cap *= quantity;
     }
+
     for side in &mut hi {
         *side *= quantity;
     }
@@ -101,6 +104,7 @@ fn shared_capacity_uses_reduced_limits_and_restores_original_costs() {
         for mixed in [false, true] {
             let (mut p, ids) = scaled(true, mixed, k, 0.);
             p.set_offset(-11.).unwrap();
+
             let mut work =
                 MilpSolution::presolve(crate::MilpStatus::Infeasible, std::time::Duration::ZERO);
             let (lower, point) = solve(&p, &ids, &mut work, 100, || false).unwrap();
@@ -117,6 +121,7 @@ fn shared_capacity_uses_reduced_limits_and_restores_original_costs() {
 #[test]
 fn excessive_quantities_need_exactly_compatible_units() {
     let k = 100_000_f64;
+
     for extra in [1., -1., (4. * k).next_down() - 4. * k] {
         let (p, ids) = scaled(true, false, k, extra);
         assert!(Model::read(&p, &ids, &|| false).is_none());
@@ -390,6 +395,7 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
             count == budget
         });
         assert!(scaled <= cost as i64 * price::SCALE);
+
         if accepted {
             assert_eq!(price::rounded(scaled), cost as i64);
         }

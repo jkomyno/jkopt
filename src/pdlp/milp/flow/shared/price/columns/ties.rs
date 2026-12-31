@@ -45,17 +45,20 @@ fn blocks(path: &[Lot], t: usize, mut visit: impl FnMut(usize, Line, u32, bool))
 impl Search<'_> {
     fn prepare(&mut self, budget: i64) -> bool {
         let n = self.tolls.len();
+
         for (j, p) in self.model.lots.chunks_exact(n).enumerate() {
             if (self.stop)() {
                 return false;
             }
             let tail = &mut self.suffix[j];
             tail[n] = 0;
+
             for t in (0..n).rev() {
                 let mut arcs = [(i64::MAX, 0u16); PERIODS];
                 blocks(p, t, |end, line, _, valid| {
                     let cost = line.at(self.tolls[t]) + tail[end];
                     tail[t] = tail[t].min(cost);
+
                     if valid && line.load <= i64::from(self.model.capacity[t]) {
                         arcs[end - 1] = (cost, line.load as u16);
                     }
@@ -63,6 +66,7 @@ impl Search<'_> {
                 // Loads increase with the end of the block. The
                 // range need only include affordable choices.
                 let (lo, hi) = &mut self.loads[j * n + t];
+
                 for &(cost, load) in &arcs[t..n] {
                     if cost <= tail[t] + budget {
                         *lo = (*lo).min(load);
@@ -88,12 +92,15 @@ impl Search<'_> {
         let model = self.model;
         let n = self.tolls.len();
         let m = model.lots.len() / n;
+
         for i in start..model.lots.len() {
             let j = i % m;
             let t = i / m;
+
             if j == 0 {
                 if t > 0 {
                     budget -= self.tolls[t - 1] * i64::from(room);
+
                     if budget < 0 {
                         return Outcome::Miss;
                     }
@@ -101,9 +108,11 @@ impl Search<'_> {
                 room = model.capacity[t];
             }
             self.amounts[j * n + t] = 0;
+
             if t < usize::from(ready[j]) {
                 continue;
             }
+
             if self.remaining == 0 || depth > 128 {
                 return Outcome::Miss;
             }
@@ -115,6 +124,7 @@ impl Search<'_> {
             // charge for slack even their largest orders cannot fill.
             let mut low = 0;
             let mut high = 0;
+
             for (h, &date) in ready[..m].iter().enumerate().skip(j + 1) {
                 if usize::from(date) <= t {
                     let (min, max) = self.loads[h * n + t];
@@ -125,16 +135,20 @@ impl Search<'_> {
             if room < low {
                 return Outcome::Miss;
             }
+
             let mut next = None;
             let mut outcome = Outcome::Miss;
             blocks(&model.lots[j * n..][..n], t, |end, line, q, valid| {
                 let load = line.load as u32;
+
                 if outcome != Outcome::Miss || !valid || load + low > room {
                     return;
                 }
+
                 let tail = &self.suffix[j];
                 let extra = line.at(self.tolls[t]) + tail[end] - tail[t];
                 let unused = room.saturating_sub(load + high);
+
                 if extra + self.tolls[t] * i64::from(unused) > budget {
                     return;
                 }
@@ -147,9 +161,11 @@ impl Search<'_> {
                 }
                 next = Some((end as u8, q, room - load, budget - extra));
             });
+
             if outcome != Outcome::Miss {
                 return outcome;
             }
+
             let Some((date, qty, left, allowance)) = next else {
                 return Outcome::Miss;
             };
@@ -158,6 +174,7 @@ impl Search<'_> {
             room = left;
             budget = allowance;
         }
+
         if self
             .model
             .accept(self.amounts, self.target..=self.target, self.x)
@@ -190,6 +207,7 @@ pub(super) fn balance(
         loads: [(u16::MAX, 0); PERIODS * PRODUCTS],
         remaining,
     };
+
     if !search.prepare(budget) {
         return Outcome::Interrupted;
     }

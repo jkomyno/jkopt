@@ -98,6 +98,7 @@ impl Model {
         let raw = (1u32 << 28) / n as u32;
         let quantity =
             |v: f64| (v.fract() == 0. && (0.0..=f64::from(raw)).contains(&v)).then_some(v as u32);
+
         let mut largest = 0;
 
         let mut cols = vec![Column::default(); p.num_vars()];
@@ -161,6 +162,7 @@ impl Model {
             let k = js
                 .iter()
                 .position(|&j| cols[j as usize].lot.get().is_some())?;
+
             let x = js[k] as usize;
             let index = cols[x].lot.get()?;
             let stage = &mut lots[usize::from(index)].stage;
@@ -284,6 +286,7 @@ impl Model {
             }
 
             largest = largest.max(demand);
+
             if next.is_some() || demand > raw || stop() {
                 return None;
             }
@@ -468,6 +471,7 @@ pub(in crate::pdlp::milp) fn solve(
         let mut lower = bound * price::SCALE;
         let found = price::columns::support(&model, &tolls[..n], &mut lower, &mut x, &stop);
         bound = price::rounded(lower);
+
         if found {
             best = Some(cost(&mut x));
         }

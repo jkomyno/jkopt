@@ -39,15 +39,18 @@ pub(super) fn crossing(
 ) -> Option<(usize, u64)> {
     while n != 0 {
         let (q, b, from) = offer(n - 1);
+
         if cost > b {
             if demand == q {
                 return None;
             }
             let cross = (cost - b).div_ceil(u64::from(demand - q));
+
             if cross > from {
                 return Some((n, cross));
             }
         }
+
         n -= 1;
     }
     Some((0, 0))

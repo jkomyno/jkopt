@@ -75,15 +75,18 @@ fn interrupted_and_complete_prices_bound_every_joint_stock_optimum() {
         let exact = exact as i64;
 
         let mut priced_bound = 0;
+
         x.fill(-1.);
         let witness = support(&model, &vec![0; n], &mut priced_bound, &mut x, &|| false);
         assert!(super::super::rounded(priced_bound) <= exact);
+
         if witness {
             assert_eq!(super::super::rounded(priced_bound), exact);
             assert_eq!(value(&model, &x), exact);
         } else {
             assert!(x.iter().all(|&v| v == -1.));
         }
+
         for mut budget in [0, 1, 3, 200] {
             let mut lower = 0;
 
@@ -196,6 +199,7 @@ fn separate_price_changes_miss_a_shared_order() {
                 )
             });
             model.tighten().unwrap();
+
             let cost = 40 * i64::from(units * rate);
             let mut x = [-1.; 18];
             let mut lower = 0;
@@ -211,6 +215,7 @@ fn separate_price_changes_miss_a_shared_order() {
             assert!(support(&model, &[0; 3], &mut lower, &mut x, &|| false));
             assert_eq!(super::super::rounded(lower), cost);
             assert_eq!(value(&model, &x), cost);
+
             if units > 4096 {
                 assert!(super::super::super::repair::clipped(&model));
                 assert_eq!(
@@ -256,9 +261,11 @@ fn matching_a_scarce_date_can_require_backtracking_over_an_earlier_skip() {
                 let now = t as u32;
                 ([now * demands[j], 70, 1 + now * time, now, 0, 70], time)
             });
+
             let cost = i64::from(83 + 2 * time);
             let mut x = [-1.; 18];
             let mut amounts = [0; 6];
+
             for price in [SCALE, SCALE - 1] {
                 let gap = (SCALE - price) * i64::from(80 + 2 * time);
                 let mut run = |budget, visits, interrupt, x: &mut [f64]| {
@@ -275,12 +282,14 @@ fn matching_a_scarce_date_can_require_backtracking_over_an_earlier_skip() {
                 x.fill(-1.);
                 assert_eq!(run(gap, 128, true, &mut x), ties::Outcome::Interrupted);
                 assert_eq!(run(gap, 1, false, &mut x), ties::Outcome::Miss);
+
                 if gap > 0 {
                     assert_eq!(run(gap - 1, 128, false, &mut x), ties::Outcome::Miss);
                 }
                 assert_eq!(x, [-1.; 18]);
                 assert_eq!(run(gap, 128, false, &mut x), ties::Outcome::Found);
                 assert_eq!(value(&model, &x), cost);
+
                 for (j, &d) in demands.iter().enumerate() {
                     assert_eq!(x[6 * j], if d == 70 { 70. } else { 0. });
                 }
@@ -296,7 +305,9 @@ fn interrupt_matching_after_the_first_complete_date() {
     let model = line(vec![PRODUCTS as u32; PERIODS], PRODUCTS, |_, _| {
         ([1, PERIODS as u32, 0, 0, 0, PERIODS as u32], 0)
     });
+
     let calls = std::cell::Cell::new(0);
+
     let mut x = vec![-1.; 3 * model.lots.len()];
     let status = ties::balance(
         &model,
@@ -349,6 +360,7 @@ fn suffix_prices_match_every_order_arc_including_tied_setups() {
                     }
                     _ => draw(65535 / n as u32 + 1),
                 };
+
                 let rate = |x| {
                     if k < 2 {
                         65535
@@ -370,9 +382,12 @@ fn suffix_prices_match_every_order_arc_including_tied_setups() {
                     rate(draw(65536)),
                 )
             });
+
             let path = &model.lots;
+
             for scale in [SCALE, FINE] {
                 let mut tolls = [0; PERIODS];
+
                 for v in &mut tolls[..n] {
                     *v = match k {
                         0 | 1 => 65535 * scale,
@@ -381,11 +396,14 @@ fn suffix_prices_match_every_order_arc_including_tied_setups() {
                         _ => i64::from(draw(65535)) * scale + i64::from(draw(scale as u32)),
                     };
                 }
+
                 let expected = cheapest(path, |t, line| {
                     line.cost * (scale / SCALE) + tolls[t] * line.load
                 });
+
                 let mut tail = [i64::MAX; PERIODS + 1];
                 tail[n] = 0;
+
                 for t in (0..n).rev() {
                     orders(path, t, |u, line| {
                         let cost = line.cost * (scale / SCALE) + tolls[t] * line.load;

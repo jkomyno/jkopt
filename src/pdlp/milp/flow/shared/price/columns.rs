@@ -16,6 +16,7 @@ use crate::pdlp::milp::flow::intervals::crossing;
 
 mod dilation;
 mod ties;
+
 pub(in super::super) use dilation::support;
 
 const ROWS: usize = PERIODS + PRODUCTS;
@@ -79,6 +80,7 @@ pub(super) fn suffixes(
     let mut holding = 0;
     let mut offset = 0;
     let scale = scale as u64;
+
     for t in (0..path.len()).rev() {
         let [d, _, fee, unit, hold, _] = path[t].stage.data;
         let toll = p[t] as u64;
@@ -92,14 +94,17 @@ pub(super) fn suffixes(
             + price * u64::from(qty)
             + u64::from(fee) * scale
             + toll * u64::from(path[t].time);
+
         if d > 0 || cost < tail.cost {
             tail.cost = cost;
             tail.mask = best.mask | (1u64 << t);
         }
         visit(t, (tail.cost - offset) as i64);
+
         if t == 0 {
             break;
         }
+
         if let Some((pos, from)) = crossing(len, tail.demand, tail.cost, |i| {
             let slot = hull[i];
             (slot.demand, slot.cost, slot.from)
@@ -109,6 +114,7 @@ pub(super) fn suffixes(
             len = pos + 1;
         }
     }
+
     ((tail.cost - offset) as i64, tail.mask)
 }
 
