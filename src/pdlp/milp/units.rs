@@ -282,25 +282,40 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     p.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
+pub(super) struct Retry<'a> {
+    pub settings: &'a Settings,
+    pub node_limit: u64,
+    pub start: Instant,
+    pub allow_tree: bool,
+}
+
 pub(super) fn trial(
     problem: &Problem,
     ids: &[usize],
-    limits: (&Settings, u64),
-    start: Instant,
+    retry: Retry<'_>,
     prior: &mut MilpSolution,
     bound: &mut f64,
     report: &dyn Fn(Progress),
 ) -> Result<bool, MilpError> {
-    let (settings, node_limit) = limits;
+    let Retry {
+        settings,
+        node_limit,
+        start,
+        allow_tree,
+    } = retry;
     let expired = || settings.expired(start);
     let normal = restore(problem, expired);
     let target = normal.as_ref().unwrap_or(problem);
 
     let mut visit = |sparse: Option<&Problem>,
                      reduced: Option<reduce::Reduced>,
-                     change: Option<&polarity::Change>|
+                     change: Option<&polarity::Change>,
+                     tree: bool|
      -> Result<bool, MilpError> {
         let target = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
+        if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
+            return Ok(false);
+        }
         if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
             return Ok(false);
         }
@@ -323,7 +338,15 @@ pub(super) fn trial(
                 progress.iterations += prior.iterations;
                 report(progress);
             },
-            Origin::Recognition,
+            if tree {
+                Origin::Reduced {
+                    priced: false,
+                    hint: None,
+                    learning: None,
+                }
+            } else {
+                Origin::Recognition
+            },
         )
         .map_err(|error| match &reduced {
             Some(r) => r.expand_error(error),
@@ -355,7 +378,7 @@ pub(super) fn trial(
         |sparse: Option<&Problem>, change: Option<&polarity::Change>| -> Result<bool, MilpError> {
             // Some structures require an explicit price equation. Try them first.
             if (sparse.is_some() || normal.is_some() || change.is_some())
-                && visit(sparse, None, change)?
+                && visit(sparse, None, change, false)?
             {
                 return Ok(true);
             }
@@ -368,7 +391,7 @@ pub(super) fn trial(
                 && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
                 && let Some(reduced) = reduce::project(model, ids, expired)
             {
-                return visit(sparse, Some(reduced), change);
+                return visit(sparse, Some(reduced), change, false);
             }
             Ok(false)
         };
@@ -387,8 +410,28 @@ pub(super) fn trial(
     if inspect(None)? {
         return Ok(true);
     }
-    if let Some(sparse) = charges::restore(target, ids, expired) {
-        return inspect(Some(&sparse));
+    let Some(sparse) = charges::restore(target, ids, expired) else {
+        return Ok(false);
+    };
+    if inspect(Some(&sparse))? {
+        return Ok(true);
+    }
+
+    // If balance prices account for every integer cost, they can
+    // obscure the natural direction of the choices in a flow model.
+    // Branch in the recovered directions with the original objective.
+    // Use this as the first tree only, preserving hints, work limits
+    // and the usual original-row and objective checks on return.
+    if allow_tree
+        && normal.is_some()
+        && ids.len() < problem.num_vars()
+        && ids.iter().any(|&j| problem.objective()[j] != 0.)
+        && ids.iter().all(|&j| sparse.objective()[j] == 0.)
+        && sparse.objective().iter().any(|&price| price != 0.)
+        && !expired()
+        && let Some(change) = polarity::restore(target, ids, &expired)
+    {
+        return visit(None, None, Some(&change), true);
     }
     Ok(false)
 }
@@ -444,6 +487,78 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn repriced_choices_can_start_one_tree_in_normalized_coordinates() {
+        // x+y=z, so at least one of the first two bits is zero.
+        // Either lower envelope then forces 2w+v >= 2. Setting
+        // y=z=1, w=0, v=2 attains this bound.
+        let p = Problem::minimize(
+            vec![0.5, 0.5, -0.5, 2., 1.],
+            Csr::from_triplets(
+                4,
+                5,
+                [
+                    (0, 0, 2.),
+                    (0, 1, 2.),
+                    (0, 2, -2.),
+                    (1, 0, 1.),
+                    (1, 3, 1.),
+                    (1, 4, 0.5),
+                    (2, 1, 1.),
+                    (2, 3, 1.),
+                    (2, 4, 0.25),
+                    (3, 3, -0.25),
+                    (3, 4, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0., 1., 1., 0.],
+                vec![0., f64::INFINITY, f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 5], vec![1., 1., 1., 2., 2.]).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings::default();
+        for (allow_tree, limit) in [(false, 64), (true, 1), (true, 64)] {
+            let mut answer =
+                MilpSolution::presolve(MilpStatus::NodeLimit, std::time::Duration::ZERO);
+            let mut floor = f64::NEG_INFINITY;
+            let solved = trial(
+                &p,
+                &[0, 1, 2],
+                Retry {
+                    settings: &settings,
+                    node_limit: limit,
+                    start: Instant::now(),
+                    allow_tree,
+                },
+                &mut answer,
+                &mut floor,
+                &|_| {},
+            )
+            .unwrap();
+            assert!(answer.nodes <= limit);
+            assert!(floor <= 2.);
+            if !allow_tree {
+                assert!(!solved, "{answer:?}");
+                assert_eq!(answer.nodes, 0);
+            } else if limit == 64 {
+                assert!(solved, "{answer:?}");
+                assert!(answer.nodes > 0);
+                assert_eq!(answer.status, MilpStatus::Optimal);
+                assert_eq!(answer.best_bound, Some(2.));
+                let point = answer.incumbent.unwrap();
+                assert_eq!(point.objective, 2.);
+                // A tight pair can meet at a non-dyadic endpoint.
+                assert!(point.violation <= f64::EPSILON);
+                assert_eq!(point.x[0] + point.x[1], point.x[2]);
+                assert_eq!(p.objective_value(&point.x), 2.);
+            }
+        }
+    }
 
     #[test]
     fn exact_parallel_rows_intersect_and_nearby_coefficients_stay_separate() {

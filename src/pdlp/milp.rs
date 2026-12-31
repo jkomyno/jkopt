@@ -2201,8 +2201,12 @@ fn search(
         if units::trial(
             problem,
             integer_columns,
-            (&settings, node_limit),
-            start,
+            units::Retry {
+                settings: &settings,
+                node_limit,
+                start,
+                allow_tree: projection.is_none() && hint.is_none() && learning.is_none(),
+            },
             &mut result,
             &mut bound,
             report,

@@ -882,8 +882,12 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
         let ok = units::trial(
             &q,
             &ids,
-            (&Settings::default(), 1),
-            Instant::now(),
+            units::Retry {
+                settings: &Settings::default(),
+                node_limit: 1,
+                start: Instant::now(),
+                allow_tree: false,
+            },
             &mut result,
             &mut floor,
             &|_| {},
