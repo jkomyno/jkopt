@@ -579,6 +579,60 @@ pub(super) fn solve(
     (answer.objective == (base + sign * f64::from(orders.best)) * tick).then_some(answer)
 }
 
+// A heuristic for the starting basis and cut order only. Demand
+// is carried by zero-cost bits and paid quantities cover its load.
+// Coupled designs also constrain purchases across resources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Network {
+    Independent,
+    Coupled,
+}
+
+pub(super) fn network(p: &Problem) -> Option<Network> {
+    let c = p.objective();
+    let mut users = 0;
+    for (j, &v) in c.iter().enumerate() {
+        if v * p.sense().sign() < 0. || p.var_bounds().lower()[j] != 0. {
+            return None;
+        }
+        if v == 0. {
+            if p.var_bounds().upper()[j] != 1. {
+                return None;
+            }
+            users += 1;
+        }
+    }
+    if users == 0 || users == c.len() {
+        return None;
+    }
+
+    let b = p.row_bounds();
+    let mut covered = 0;
+    let mut balance = false;
+    let mut network = Network::Independent;
+    let mut caps = 0;
+    for i in 0..p.num_rows() {
+        let (cols, vs) = p.constraints().row(i);
+        let l = b.lower()[i];
+        let h = b.upper()[i];
+        let bits = cols.iter().filter(|&&j| c[j as usize] == 0.).count();
+        if bits == cols.len() {
+            balance |= l == h && !cols.is_empty() && vs.iter().all(|v| v.abs() == 1.);
+        } else if bits == 0 {
+            network = Network::Coupled;
+        } else if (l == 0. && h == f64::INFINITY || h == 0. && l == f64::NEG_INFINITY)
+            && cols
+                .iter()
+                .zip(vs)
+                .all(|(&j, &v)| (c[j as usize] == 0.) == ((v > 0.) == (h == 0.)))
+        {
+            caps += 1;
+            covered += bits;
+        }
+    }
+    (covered >= users && balance && caps > 1).then_some(network)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

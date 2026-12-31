@@ -2896,6 +2896,7 @@ fn search(
         result.set_incumbent(point, start);
     }
 
+    let mut priced_capacity = false;
     let mut root_start = hint.filter(|point| {
         result
             .incumbent
@@ -3106,13 +3107,30 @@ fn search(
                 .replace_var_bounds(vars)
                 .expect("same number of variables");
 
+            if reoptimize
+                && result.nodes == 0
+                && root_start.is_none()
+                && purchases::network(&solver.problem).is_some()
+                && let super::Backend::Simplex(simplex) = &mut solver.backend
+            {
+                let left = settings.iteration_limit - result.iterations;
+                let pivots = simplex.start_capacity(&solver.problem, left.saturating_sub(1));
+                result.iterations += pivots;
+                priced_capacity = pivots != 0;
+            }
+
             if let Some(seed) = root_start.take()
                 && let super::Backend::Simplex(simplex) = &mut solver.backend
             {
                 simplex.warm_start(&solver.problem, &seed.x);
             }
 
-            if reoptimize && let super::Backend::Simplex(simplex) = &mut solver.backend {
+            // Allow the standard dual degeneracy handling at this
+            // root. Preserve the edge weights across later branches.
+            if reoptimize
+                && (!priced_capacity || !at_root)
+                && let super::Backend::Simplex(simplex) = &mut solver.backend
+            {
                 simplex.retain_pricing();
             }
 
