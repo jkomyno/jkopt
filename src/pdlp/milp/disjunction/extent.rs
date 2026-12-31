@@ -19,6 +19,7 @@ mod tests;
 
 const AXES: usize = 32;
 const GROUPS: usize = 128;
+const VISITS: usize = 32_768;
 const WIDTH: usize = 4;
 const LIMIT: f64 = (1_u64 << 40) as f64;
 
@@ -513,8 +514,8 @@ pub(in super::super) fn solve(
     }
 
     // Both proof searches charge one visit per branch, including
-    // leaves. Reserve most of the budget for interval subdivision.
-    let mut remaining = 32_768;
+    // leaves. The second search inherits all unused visits.
+    let mut remaining = VISITS;
     let mut exhausted = || {
         if remaining == 0 {
             return true;

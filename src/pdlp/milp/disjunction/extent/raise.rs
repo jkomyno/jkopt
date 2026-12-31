@@ -241,12 +241,21 @@ pub(super) fn find(
     for (j, v) in m.axes.iter().enumerate() {
         x[j] = v.lo;
     }
+    // When the peak dominates the total individual prices, fixing its
+    // value can sharply restrict many coordinates at once. Switch to
+    // that search earlier. Otherwise let propagation spend up to three
+    // quarters of the common budget on difference choices.
+    let differences = m.faces.iter().all(|f| f.difference.is_some());
     let mut search = Search {
         touch: m.incident(),
         cost: f64::INFINITY,
         best: x,
-        budget: 8192,
-        differences: m.faces.iter().all(|f| f.difference.is_some()),
+        budget: if differences && m.peak.cost < m.axes.iter().map(|a| a.cost).sum::<f64>() {
+            3 * super::VISITS / 4
+        } else {
+            super::VISITS / 4
+        },
+        differences,
         selected: [0; GROUPS],
     };
     search.visit(m, &mut x, 0, 0, &mut stop);
