@@ -419,7 +419,9 @@ pub(super) fn trial(
             let model = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
 
             if ids.len() < model.num_vars()
-                && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
+                && (sparse.is_some() && ids.len() <= u128::BITS as usize
+                    || model.num_rows() < problem.num_rows()
+                    || reduce::total_column(model).is_some())
                 && let Some(reduced) = reduce::project(model, ids, expired)
             {
                 return visit(sparse, Some(reduced), change, false);

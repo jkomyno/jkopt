@@ -12,6 +12,38 @@ pub(super) struct Singleton {
 }
 
 impl Singleton {
+    // From a*x + v*z = b infer z >= 0 only if the least possible
+    // value of -sign(v)*a*x is at least -sign(v)*b. Round each
+    // intermediate lower bound down, even for integral columns.
+    fn redundant_charge(&self, p: &Problem) -> bool {
+        let j = self.column;
+        let vars = p.var_bounds();
+        let (cols, vs) = p.constraints().row(self.row);
+        if vars.lower()[j] != 0.
+            || vars.upper()[j] != f64::INFINITY
+            || cols.iter().all(|&k| p.objective()[k as usize] == 0.)
+        {
+            return false;
+        }
+        let sign = -self.coefficient.signum();
+        let mut min = 0.;
+        for (&k, &v) in cols.iter().zip(vs) {
+            let k = k as usize;
+            if k != j {
+                let x = if sign * v > 0. {
+                    vars.lower()[k]
+                } else {
+                    vars.upper()[k]
+                };
+                if !x.is_finite() {
+                    return false;
+                }
+                min = sum(min, product(v * sign, x).0).0;
+            }
+        }
+        min.is_finite() && min >= sign * p.row_bounds().lower()[self.row]
+    }
+
     pub(super) fn restore(self, p: &Problem, x: &mut [f64], cost: Option<&mut f64>) {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
@@ -200,7 +232,22 @@ pub(in crate::pdlp::milp) fn project(
             && !unpriced(j)
     };
 
-    let selection = continuous <= m && total.is_none() && super::super::cardinality::capped(p, ids);
+    // Multiple nonnegative private charges can hide an otherwise
+    // discrete model. Check their actual incidence in the shared
+    // column pass below before eliminating any priced variable.
+    let charges = ids.len() <= u128::BITS as usize
+        && continuous <= m
+        && continuous > 1
+        && cost.is_none()
+        && p.objective().iter().filter(|&&c| c != 0.).count()
+            > ids.iter().filter(|&&j| p.objective()[j] != 0.).count()
+        && (0..n)
+            .filter(|&j| vars.lower()[j] == 0. && vars.upper()[j] == f64::INFINITY)
+            .take(continuous)
+            .count()
+            == continuous;
+    let selection =
+        charges || continuous <= m && total.is_none() && super::super::cardinality::capped(p, ids);
     let bounded = selection
         || continuous <= m
             && (0..n).filter(bounded_slack).count()
@@ -264,7 +311,6 @@ pub(in crate::pdlp::milp) fn project(
 
     let total = if all { cost } else { total };
     let mut singletons = Vec::new();
-    let mut definition = None;
 
     for i in 0..m {
         if rows.lower()[i] != rows.upper()[i] {
@@ -282,7 +328,6 @@ pub(in crate::pdlp::milp) fn project(
             }
 
             if total == Some(j) {
-                definition = Some(i);
                 slack = Some((j, v));
                 break;
             }
@@ -324,7 +369,7 @@ pub(in crate::pdlp::milp) fn project(
     let mut offset = p.offset();
     let mut nnz = a.nnz() - singletons.len();
 
-    let remove = definition.filter(|_| total.is_some_and(|j| free(vars, j)));
+    let mut row_count = m;
 
     for pivot in &singletons {
         let price = p.objective()[pivot.column];
@@ -333,10 +378,6 @@ pub(in crate::pdlp::milp) fn project(
             let (ratio, constant) = substitute(price, pivot.coefficient, lower[pivot.row], offset)?;
             offset = constant;
             let (cols, values) = a.row(pivot.row);
-
-            if remove.is_some() {
-                nnz -= cols.len() - 1;
-            }
 
             for (&j, &value) in cols.iter().zip(values) {
                 let k = index[j as usize];
@@ -349,19 +390,21 @@ pub(in crate::pdlp::milp) fn project(
         }
 
         let (i, j) = (pivot.row, pivot.column);
-        (lower[i], upper[i]) = range(
-            lower[i],
-            pivot.coefficient,
-            vars.lower()[j],
-            vars.upper()[j],
-        )?;
+        if free(vars, j) || charges && all && pivot.redundant_charge(p) {
+            lower[i] = f64::NEG_INFINITY;
+            upper[i] = f64::INFINITY;
+            nnz -= a.row(i).0.len() - 1;
+            row_count -= 1;
+        } else {
+            (lower[i], upper[i]) = range(
+                lower[i],
+                pivot.coefficient,
+                vars.lower()[j],
+                vars.upper()[j],
+            )?;
+        }
     }
 
-    if let Some(i) = remove {
-        lower.remove(i);
-        upper.remove(i);
-    }
-    let row_count = lower.len();
     let mut ptr = Vec::with_capacity(row_count + 1);
     let mut cols = Vec::with_capacity(nnz);
     let mut values = Vec::with_capacity(nnz);
@@ -372,9 +415,17 @@ pub(in crate::pdlp::milp) fn project(
         if i % 128 == 0 && stop() {
             return None;
         }
-        if remove == Some(i) {
+        // Only a projected equality can have become free. Compact
+        // both bound arrays while copying the retained rows.
+        if rows.lower()[i] == rows.upper()[i]
+            && lower[i] == f64::NEG_INFINITY
+            && upper[i] == f64::INFINITY
+        {
             continue;
         }
+        let k = ptr.len() - 1;
+        lower[k] = lower[i];
+        upper[k] = upper[i];
         let (js, vs) = a.row(i);
 
         for (&j, &v) in js.iter().zip(vs) {
@@ -388,6 +439,8 @@ pub(in crate::pdlp::milp) fn project(
         ptr.push(cols.len() as u32);
     }
 
+    lower.truncate(row_count);
+    upper.truncate(row_count);
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
@@ -825,6 +878,63 @@ mod tests {
                 let point = result.incumbent.unwrap();
                 assert_eq!(point.violation, 0.);
                 assert_eq!(point.objective, if sign > 0. { 4. } else { -6. });
+            }
+        }
+    }
+
+    #[test]
+    fn private_charges_disappear_only_when_the_full_box_allows_it() {
+        let ids = [2, 1];
+        for rhs in [-8., (-8f64).next_up()] {
+            // a = 3x - 2y - rhs, b = x/4. At x=0, y=4, even a
+            // single ulp above -8 makes the first charge negative.
+            let p = Problem::minimize(
+                vec![0.5, 0., 0., 2.],
+                Csr::from_triplets(
+                    4,
+                    4,
+                    [
+                        (0, 0, -1.),
+                        (0, 1, 3.),
+                        (0, 2, -2.),
+                        (1, 1, 1.),
+                        (1, 2, 1.),
+                        (2, 1, -0.5),
+                        (2, 3, 2.),
+                        (3, 1, 1.),
+                        (3, 2, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(
+                    vec![rhs, f64::NEG_INFINITY, 0., -4.],
+                    vec![rhs, 6., 0., f64::INFINITY],
+                )
+                .unwrap(),
+                Bounds::new(vec![0.; 4], vec![f64::INFINITY, 3., 4., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+
+            let r = project(&p, &ids, || false).unwrap();
+            let b = r.problem.row_bounds();
+            let extra = usize::from(rhs > -8.);
+            assert_eq!(r.integers, [1, 0]);
+            assert_eq!(r.problem.num_rows(), 2 + extra);
+            assert_eq!(r.problem.objective(), [2., -1.]);
+            assert_eq!(&b.lower()[extra..], [f64::NEG_INFINITY, -4.]);
+            assert_eq!(&b.upper()[extra..], [6., f64::INFINITY]);
+            assert_eq!(r.problem.constraints().row(extra).1, [1., 1.]);
+            assert_eq!(r.problem.constraints().row(extra + 1).1, [1., -1.]);
+            if extra > 0 {
+                assert_eq!(b.lower()[0], rhs);
+                assert_eq!(b.upper()[0], f64::INFINITY);
+                assert_eq!(r.problem.constraints().row(0).1, [3., -2.]);
+            } else {
+                let free = vec![1., 4.];
+                let cost = r.problem.objective_value(&free);
+                let full = r.expand(&p, free);
+                assert_eq!(full, [3., 1., 4., 0.25]);
+                assert_eq!(p.objective_value(&full), cost);
             }
         }
     }

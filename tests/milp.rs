@@ -2987,3 +2987,60 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
         }
     }
 }
+
+#[test]
+fn capacity_purchases_recover_quantities_and_separate_bills_before_the_first_lp() {
+    // Select one item from each pair. The first resource has one
+    // free unit, and either size of lot may cover excess demand.
+    // The four minimum costs before the offset are 5, 5.5, 3.75, 4.25.
+    for scale in [-0.5, 1., 4.] {
+        let p = Problem::minimize(
+            vec![0., -0.25, 0., 0.5, 0., 0., 0., 1., 1.],
+            Csr::from_triplets(
+                6,
+                9,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (1, 2, 1.),
+                    (1, 3, 1.),
+                    (2, 0, 3.),
+                    (2, 2, 2.),
+                    (2, 3, 1.),
+                    (2, 4, -2.),
+                    (2, 5, -5.),
+                    (3, 1, -3.),
+                    (3, 3, -2.),
+                    (3, 0, -1.),
+                    (3, 6, 4.),
+                    (4, 4, 2. * scale),
+                    (4, 5, 3. * scale),
+                    (4, 7, -scale),
+                    (5, 6, -2.),
+                    (5, 8, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![1., 1., f64::NEG_INFINITY, 0., 0., 0.],
+                vec![1., 1., 1., f64::INFINITY, 0., 0.],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0.; 9],
+                vec![1., 1., 1., 1., 3., 1., 2., f64::INFINITY, f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.125)
+        .unwrap();
+        let result = solve_milp(&p, &[6, 1, 5, 2, 3, 0, 4], Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!((result.nodes, result.iterations), (0, 0));
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 3.875);
+        assert_eq!(point.x, [0., 1., 1., 0., 1., 0., 1., 2., 2.]);
+    }
+}
