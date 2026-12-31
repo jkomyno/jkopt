@@ -118,6 +118,46 @@ fn absolute_deviations_match_all_feasible_assignments() {
 }
 
 #[test]
+fn shared_fees_and_signed_transfers_keep_the_exhaustive_optimum() {
+    for seed in 0..24 {
+        let (p, ids, expected) = fixture(seed, 0.);
+        for rate in [0.125, 2., 7.] {
+            let mut scaled = p.clone();
+            scaled
+                .set_objective(p.objective().iter().map(|&v| rate * v).collect())
+                .unwrap();
+            scaled.set_offset(-7.5).unwrap();
+            let q = crate::pdlp::milp::units::reprice(&scaled, |i| [3., -4., 0.5, -1.][i % 4]);
+            let (point, bound) = trial(&q, &ids, 1e-8, || false, || {}).unwrap();
+            let value = expected * rate - 7.5;
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, value);
+            assert_eq!(scaled.objective_value(&point.x), value);
+            let lower = bound.unwrap();
+            assert!(lower <= value && value - lower < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn different_fees_or_placement_charges_cannot_be_removed() {
+    let (p, ids, _) = fixture(7, 0.);
+    for column in [3, 18, 23] {
+        let mut q = crate::pdlp::milp::units::reprice(&p, |i| i as f64 - 3.);
+        let mut costs = q.objective().to_vec();
+        costs[column] += 0.125;
+        q.set_objective(costs).unwrap();
+        assert!(Model::read(&q, &ids).is_none());
+    }
+    for fee in [0., -1.] {
+        let mut q = p.clone();
+        q.set_objective(p.objective().iter().map(|&c| fee * c).collect())
+            .unwrap();
+        assert!(Model::read(&q, &ids).is_none());
+    }
+}
+
+#[test]
 fn each_deviation_equation_can_be_reversed_independently() {
     for seed in 0..12 {
         let (p, ids, expected) = fixture(seed, 0.);

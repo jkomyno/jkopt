@@ -1,4 +1,8 @@
-use super::super::units::quotient;
+use super::super::{
+    reduce::exact,
+    rounding::{product, sum},
+    units::quotient,
+};
 use super::{Bin, Model, Problem};
 use crate::Sense;
 
@@ -50,6 +54,74 @@ fn denominator(values: &[f64]) -> Option<usize> {
     })
 }
 
+// The relaxation requires a unit assignment per job and a
+// homogeneous deviation balance per destination. Test the row
+// dimensions before allocating per-variable state. Each job
+// must offer exactly one column for every destination.
+fn has_balances(p: &Problem, mut jobs: usize, mut bins: usize) -> bool {
+    let b = p.row_bounds();
+    let width = bins;
+    for (i, (&l, &r)) in b.lower().iter().zip(b.upper()).enumerate() {
+        if l == r {
+            if l == 1. && p.constraints().row(i).0.len() == width {
+                jobs = jobs.saturating_sub(1);
+            }
+            if l == 0. {
+                bins = bins.saturating_sub(1);
+            }
+            if jobs == 0 && bins == 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn charges(
+    p: &Problem,
+    ids: &[usize],
+    losses: &[(usize, [usize; 2], f64)],
+    columns: &[f64],
+    job: &[Option<usize>],
+) -> Option<(f64, f64)> {
+    let m = losses.len();
+    // Opposite slacks have prices f+r and f-r. Removing r
+    // times the normalized equality gives a common fee f on
+    // the absolute deviation. The remaining price of a placement
+    // must depend only on its job, which is chosen exactly once.
+    let mut fees = None;
+    let mut transfer = [0.; 16];
+    for (rate, &(_, [over, under], _)) in transfer.iter_mut().zip(losses) {
+        let a = p.objective()[over];
+        let b = p.objective()[under];
+        let fee = exact(product(exact(sum(a, b))?, 0.5))?;
+        if fee <= 0. || fees.replace(fee).is_some_and(|v| v != fee) {
+            return None;
+        }
+        *rate = exact(sum(a, -fee))?;
+    }
+    let fee = fees?;
+    let mut base = p.offset();
+    let mut common = [None; super::JOBS];
+    for &j in ids {
+        let mut c = p.objective()[j];
+        for (&w, &a) in transfer.iter().zip(&columns[j * m..][..m]) {
+            if w != 0. && a != 0. {
+                c = exact(sum(c, -exact(product(w, a))?))?;
+            }
+        }
+        if let Some(v) = common[job[j]?].replace(c) {
+            if v != c {
+                return None;
+            }
+        } else {
+            base = exact(sum(base, c))?;
+        }
+    }
+
+    Some((fee, base))
+}
+
 impl Model {
     pub(super) fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
@@ -60,17 +132,22 @@ impl Model {
             || ids.len() > 320
             || p.num_rows() > 640
             || p.sense() != Sense::Minimize
-            || p.offset() != 0.
             || p.var_bounds().lower().iter().any(|&v| v != 0.)
         {
             return None;
         }
         let m = extra / 2;
+        if !ids.len().is_multiple_of(m)
+            || !(2..=super::JOBS).contains(&(ids.len() / m))
+            || !has_balances(p, ids.len() / m, m)
+        {
+            return None;
+        }
 
         let mut bits = vec![false; n];
 
         for &j in ids {
-            if bits[j] || p.objective()[j] != 0. || p.var_bounds().upper()[j] != 1. {
+            if bits[j] || p.var_bounds().upper()[j] != 1. {
                 return None;
             }
             bits[j] = true;
@@ -123,7 +200,6 @@ impl Model {
                     if slacks[j]
                         || a == 0.
                         || unit.replace(a.abs()).is_some_and(|s| s != a.abs())
-                        || p.objective()[j] != 1.
                         || pair[usize::from(a < 0.)].replace(j).is_some()
                     {
                         return None;
@@ -149,6 +225,8 @@ impl Model {
                 }
             }
         }
+
+        let (fee, base) = charges(p, ids, &losses, &columns, &job)?;
 
         // A nonzero placement contributes its entire weight minus
         // one share to its own bin. Its magnitude is the sum of all
@@ -283,6 +361,8 @@ impl Model {
             scale,
             error,
             denominator: d,
+            fee,
+            base,
         })
     }
 }

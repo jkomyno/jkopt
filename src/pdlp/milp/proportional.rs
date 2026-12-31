@@ -23,6 +23,8 @@ struct Model {
     denominator: usize,
     scale: f64,
     error: f64,
+    fee: f64,
+    base: f64,
 }
 
 impl Model {
@@ -543,7 +545,9 @@ pub(super) fn trial(
     };
     let units = search.solve(&stop);
     let lower = (((units as f64 - model.error).next_down() / model.scale).next_down()).max(0.);
-    Some((best?, Some(lower)))
+    let variable = super::rounding::product(lower, model.fee).0;
+    let bound = super::rounding::sum(variable, model.base).0;
+    bound.is_finite().then_some((best?, Some(bound)))
 }
 
 #[cfg(test)]
