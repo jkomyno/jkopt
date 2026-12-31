@@ -1477,6 +1477,15 @@ fn search(
         return Ok(result);
     }
 
+    if device == Device::Cpu
+        && (main_tree || recognition)
+        && indicators.is_none()
+        && let Some(point) = paths::branch::solve(problem, integer_columns, || fraction_expired(5))
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     let flow = flow::Flow::recognize(problem, integer_columns, device, expired);
 
     if expired() {
@@ -1654,10 +1663,6 @@ fn search(
             let full = projection.expand(problem, integer_columns, x)?;
             candidate(problem, full, integer_columns, 0.).filter(|p| p.objective == cost)
         };
-
-        if let Some(point) = projection.small_solution(expired).and_then(lift) {
-            return Ok(result.presolved(point, start.elapsed()));
-        }
 
         let ids = (0..integer_columns.len()).collect::<Vec<_>>();
         let mut trial = settings.clone();

@@ -24,6 +24,8 @@ pub(super) struct Projection {
     paths: Vec<Arc>,
 }
 
+pub(super) mod branch;
+
 const MAX_SWITCHES: usize = 256;
 
 // A candidate needs only the endpoints and its demand until the
@@ -367,42 +369,6 @@ impl Projection {
         })
     }
 
-    // Removing a switch consumes capacity in each covering row. Visit
-    // subsets in index order and prune when even removing every remaining
-    // switch cannot improve the best count.
-    pub fn small_solution(&self, expired: impl Fn() -> bool) -> Option<Vec<f64>> {
-        let n = self.problem.num_vars();
-
-        if n > 20 {
-            return None;
-        }
-        let mut uses = vec![Vec::new(); n];
-        let mut slack = Vec::new();
-
-        for (i, &demand) in self.problem.row_bounds().lower().iter().enumerate() {
-            let (cols, values) = self.problem.constraints().row(i);
-            slack.push((values.iter().sum::<f64>() - demand) as usize);
-
-            for (&j, &weight) in cols.iter().zip(values) {
-                uses[j as usize].push((i, weight as usize));
-            }
-        }
-
-        let mut search = Subsets {
-            uses,
-            slack,
-            best: 0,
-            work: 0,
-        };
-        search.visit(0, 0, &expired)?;
-
-        Some(
-            (0..n)
-                .map(|k| f64::from(search.best & (1 << k) == 0))
-                .collect(),
-        )
-    }
-
     // Propagate the smallest admissible potentials backwards. The caller
     // must check the expanded point on the original rows and bounds.
     pub fn expand(&self, p: &Problem, ids: &[usize], x: Vec<f64>) -> Option<Vec<f64>> {
@@ -432,45 +398,6 @@ impl Projection {
         }
 
         Some(values)
-    }
-}
-
-struct Subsets {
-    uses: Vec<Vec<(usize, usize)>>,
-    slack: Vec<usize>,
-    best: u32,
-    work: usize,
-}
-
-impl Subsets {
-    fn visit(&mut self, mask: u32, start: usize, expired: &impl Fn() -> bool) -> Option<()> {
-        if self.work >= 2_000_000 || expired() {
-            return None;
-        }
-        if mask.count_ones() > self.best.count_ones() {
-            self.best = mask;
-        }
-        let n = self.uses.len();
-
-        for k in start..n {
-            if mask.count_ones() as usize + n - k <= self.best.count_ones() as usize {
-                break;
-            }
-            self.work += self.uses[k].len();
-
-            if self.uses[k].iter().all(|&(i, w)| self.slack[i] >= w) {
-                for &(i, w) in &self.uses[k] {
-                    self.slack[i] -= w;
-                }
-
-                self.visit(mask | (1 << k), k + 1, expired)?;
-
-                for &(i, w) in &self.uses[k] {
-                    self.slack[i] += w;
-                }
-            }
-        }
-        Some(())
     }
 }
 
@@ -543,7 +470,10 @@ mod tests {
             let direct = super::super::reduce::project(&p, &IDS, || false).unwrap();
             let plain = Projection::build(&direct.problem, &IDS, || false).unwrap();
 
-            let solution = reduced.small_solution(|| false).unwrap();
+            let solution =
+                super::super::cardinality::cover::solve(&reduced.problem, &[0, 1, 2, 3], || false)
+                    .unwrap()
+                    .x;
             assert!(feasible(&reduced.problem, &solution));
 
             for mask in 0..16 {
