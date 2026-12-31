@@ -7,6 +7,7 @@ from mps_order import binary_mps
 
 SUITES = ("signed", "mixed", "counts")
 FEES = ("allowances", "deficits", "credits")
+RETURNS = ("returns", "transfers", "offsets")
 
 
 def component(rng, signed):
@@ -70,8 +71,30 @@ def priced(rng, suite):
     return [(rules, list(zip(*loads)), [0] * n, fees)], resources
 
 
+def returns(rng, suite):
+    # Replacing a resource can save stock at the old location while
+    # consuming it at the new one. The limit of the first offer still
+    # covers the largest possible load after any of these sign changes.
+    kind = {"returns": "allowances", "transfers": "deficits", "offsets": "credits"}[suite]
+    groups, resources = priced(rng, kind)
+    rules, loads, flip, fees = groups[0]
+    changes = []
+    for row in loads:
+        values = list(row)
+        active = [i for i, v in enumerate(values) if v]
+        if len(active) >= 2:
+            rng.shuffle(active)
+            count = 1 if suite == "returns" else rng.randrange(1, len(active))
+            for i in active[:count]:
+                values[i] *= -1
+        changes.append(tuple(values))
+    return [(rules, changes, flip, fees)], resources
+
+
 def generate(seed, suite):
     rng = Random(seed)
+    if suite in RETURNS:
+        return returns(rng, suite)
     if suite in FEES:
         return priced(rng, suite)
     if suite not in SUITES:

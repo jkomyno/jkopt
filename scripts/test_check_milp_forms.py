@@ -125,6 +125,7 @@ class FormsTest(unittest.TestCase):
             ("networks", 6),
             ("signed-orders", 3),
             ("allowances", 3),
+            ("returns", 3),
         ):
             cases = list(generated(571811, 1, panel))
             self.assertEqual(len(cases), count)

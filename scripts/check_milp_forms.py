@@ -49,6 +49,7 @@ GENERATED = (
     "networks",
     "signed-orders",
     "allowances",
+    "returns",
     "line-units",
     "setup-prices",
     "line-prices",
@@ -299,14 +300,14 @@ def generated(seed, count, panel="generated"):
             check_purchases.NETWORKS if panel == "networks" else check_purchases.SUITES
         )
         families = [(check_purchases, suite) for suite in suites]
-    elif panel in ("signed-orders", "allowances"):
+    elif panel in ("signed-orders", "allowances", "returns"):
         import check_signed_orders
 
-        suites = (
-            check_signed_orders.FEES
-            if panel == "allowances"
-            else check_signed_orders.SUITES
-        )
+        suites = {
+            "signed-orders": check_signed_orders.SUITES,
+            "allowances": check_signed_orders.FEES,
+            "returns": check_signed_orders.RETURNS,
+        }[panel]
         families = [(check_signed_orders, suite) for suite in suites]
     elif panel == "line-units":
         import check_line_units
