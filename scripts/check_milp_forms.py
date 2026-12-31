@@ -15,6 +15,7 @@ from contextlib import redirect_stdout
 from functools import lru_cache
 from pathlib import Path
 
+import check_slack_steps
 from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
 from mps_prices import restore_prices, transfer_prices
@@ -86,6 +87,7 @@ GENERATED = (
     "start-windows",
     "selections",
     "selection-limits",
+    *check_slack_steps.PANELS,
     "products",
     "weighted-products",
     "overloads",
@@ -209,6 +211,8 @@ def generated(seed, count, panel="generated"):
         import check_product_bounds as products
 
         families = [(products, suite) for suite in products.SUITES]
+    elif panel in check_slack_steps.PANELS:
+        families = [(check_slack_steps, suite) for suite in check_slack_steps.suites(panel)]
     elif panel in ("selections", "selection-limits"):
         import check_selections as choices
 
@@ -441,7 +445,10 @@ def _reference_batch(seed, panel):
 def generated_references(seed, count, panel):
     for k in range(seed, seed + count):
         for name, status, objective in _reference_batch(k, panel):
-            ref = dict(manifest="generated", name=name, status=status, objective=objective)
+            ref = {
+                "manifest": "generated", "name": name,
+                "status": status, "objective": objective,
+            }
             yield ref, ref
 
 
