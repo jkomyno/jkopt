@@ -31,6 +31,7 @@ fn proposal(mut votes: impl Iterator<Item = (f64, bool)> + Clone) -> Option<f64>
     let mut choice = a;
     let mut support = if a == b { 2 } else { 0 };
     let mut n = 2;
+
     for (price, _) in votes {
         n += 1;
 
@@ -47,6 +48,7 @@ fn proposal(mut votes: impl Iterator<Item = (f64, bool)> + Clone) -> Option<f64>
     if n == 2 && (fixed || other) {
         return Some(a * 0.5 + b * 0.5);
     }
+
     if support != 0
         && choice != 0.
         && (support > n / 2 || check.filter(|&(v, _)| v == choice).count() > n / 2)
@@ -153,6 +155,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
 
                 let votes = js.iter().zip(coeff).filter_map(|(&j, &value)| {
                     let j = j as usize;
+
                     if col[j].degree != 1
                         || (integers && !col[j].integer)
                         || (vars.lower()[j].is_infinite() && vars.upper()[j].is_infinite())
@@ -171,6 +174,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                 let Some(choice) = proposal(votes) else {
                     if !integers {
                         let pairs = js.iter().filter(|&&j| col[j as usize].degree == 2).count();
+
                         if pairs > anchor.0 {
                             anchor = (pairs, first);
                         }
@@ -537,6 +541,7 @@ mod tests {
     #[test]
     fn cancellation_finds_only_strict_majorities() {
         assert_eq!(proposal(std::iter::empty()), None);
+
         for n in 1..=8 {
             for mut code in 0..3_usize.pow(n) {
                 let votes: Vec<_> = (0..n)
@@ -546,6 +551,7 @@ mod tests {
                         v
                     })
                     .collect();
+
                 let expected = votes
                     .iter()
                     .copied()
