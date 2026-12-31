@@ -1,0 +1,13 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-64	6	0	0	0
+heap-512	12	0	0	0
+heap-10000	2	0	0	0
+heap-limits	12	0	0	0
+heap-renewal	12	0	0	0
+heap-shift	12	0	0	0
+heap-periods	6	0	0	0
+heap-fleet	1	0	0	0
+heap-grid	12	0	0	0
+repeat-heap-64	6	0	0	0
+repeat-heap-512	12	0	0	0
+repeat-heap-10000	2	0	0	0

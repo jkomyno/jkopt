@@ -1,0 +1,13 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-original	72	0	0	0
+heap-copies	24	3	3	3
+heap-mixed	24	1	1	1
+heap-generated	128	0	0	0
+heap-renewal	96	0	0	0
+heap-transport	128	0	0	0
+heap-late-original	72	0	0	0
+heap-late-copies	24	0	0	0
+heap-late-mixed	24	0	0	0
+heap-late-generated	128	0	0	0
+heap-late-renewal	96	0	0	0
+heap-late-transport	128	0	0	0

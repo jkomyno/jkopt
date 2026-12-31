@@ -8,8 +8,7 @@ from unittest.mock import patch
 
 from check_timetables import DEFAULT_SEED, models, public
 from report_miplib import TOL, audit
-from test_report_milp_forms import check_saved
-from test_report_milp_heap import paired_results
+from saved_milp import check_saved, paired_results
 
 RESULTS = Path(__file__).resolve().parents[1] / "benchmarks/results/milp/windings"
 

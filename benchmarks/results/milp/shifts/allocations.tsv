@@ -1,0 +1,14 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-original	72	0	0	0
+heap-mixed	24	0	0	0
+heap-copies	24	0	0	0
+heap-schedule-ordered	18	0	0	0
+heap-schedule-mixed-shifted	12	0	0	0
+heap-schedule-copies	12	0	0	0
+heap-schedule-mixed-copies	12	0	0	0
+heap-small-ordered	168	0	0	0
+heap-small-mixed-copies	168	0	0	0
+heap-large-ordered	24	0	0	0
+heap-large-mixed-copies	24	0	0	0
+heap-irregular-ordered	24	0	0	0
+heap-irregular-mixed-copies	24	0	0	0

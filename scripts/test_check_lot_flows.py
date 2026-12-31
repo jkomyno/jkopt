@@ -9,9 +9,8 @@ from pathlib import Path
 from check_lot_flows import PRICE_SUITES, Plan, generate, mps, optimum
 from generate_lots import STORAGE, Period, periods
 from generate_lots import optimum as lot_cost
+from saved_milp import check_saved, paired_results
 from test_compare_known_milp import KnownOptimum
-from test_report_milp_forms import check_saved
-from test_report_milp_heap import paired_results
 
 
 class LotTest(KnownOptimum):

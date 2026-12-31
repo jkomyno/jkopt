@@ -7,8 +7,8 @@ import unittest
 import check_shared_vehicles as whole
 import check_vehicle_volumes as volume
 from check_fleet_horizons import LONG, SCALED, SUITES, generate, mps, optimum, scaled
+from saved_milp import check_saved
 from test_compare_known_milp import KnownOptimum
-from test_report_milp_forms import check_saved
 
 
 class FleetHorizons(KnownOptimum):
