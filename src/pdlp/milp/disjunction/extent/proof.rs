@@ -165,9 +165,9 @@ impl Domain {
     }
 
     fn open(&mut self, m: &Extent, target: f64, step: Option<f64>, pending: &mut u32) -> bool {
-        // Further contraction is optional. Branch after two sweeps
+        // Further contraction is optional. Branch after three sweeps
         // even if the remaining widths are still decreasing.
-        for _ in 0..2 {
+        for _ in 0..3 {
             let mut changed = *pending;
             let mut cost = 0.;
             let mut first = m.peak.lo;
@@ -190,30 +190,43 @@ impl Domain {
             if first > last {
                 return false;
             }
+            let spare = sum(target, -lower).1;
             for (j, v) in m.axes.iter().enumerate() {
+                let lo = self.lo[j];
+                let mut h = self.hi[j];
                 if v.tail.is_finite() {
-                    let h = sum(last, -v.tail).1;
-
-                    if h < self.lo[j] {
+                    let end = sum(last, -v.tail).1;
+                    if end < lo {
                         return false;
                     }
-                    if h < self.hi[j] {
-                        self.hi[j] = h;
-                        changed |= 1 << j;
+                    if end <= h {
+                        h = end;
+                        if v.cost > 0. && end > lo {
+                            // The cap from T ignores the extra cost of x.
+                            // For prices p of T and c of x, improvement
+                            // requires p*x + c*(x-lo) <= p*end. The bound
+                            // increases with end. Subtract a lower bound
+                            // on the correction at the rounded upper end.
+                            let charge = product(v.cost, sum(end, -lo).0).0;
+                            let cut = quotient(charge, sum(v.cost, m.peak.cost).1).0;
+                            h = sum(end, -cut).1;
+                        }
                     }
                 }
-            }
-
-            if let Some(unit) = step {
-                for j in 0..m.axes.len() {
-                    let h = (self.hi[j] / unit).floor() * unit;
-                    if h < self.lo[j] {
-                        return false;
-                    }
-                    if h < self.hi[j] {
-                        self.hi[j] = h;
-                        changed |= 1 << j;
-                    }
+                // Independent of the peak, each coordinate can use
+                // at most the entire remaining budget on its own.
+                if v.cost > 0. && v.cost * (h - lo) > spare {
+                    h = h.min(sum(lo, quotient(spare, v.cost).1).1);
+                }
+                if let Some(unit) = step {
+                    h = (h / unit).floor() * unit;
+                }
+                if h < lo {
+                    return false;
+                }
+                if h < self.hi[j] {
+                    self.hi[j] = h;
+                    changed |= 1 << j;
                 }
             }
 
@@ -514,15 +527,45 @@ mod tests {
     }
 
     #[test]
+    fn charge_a_later_finish_and_the_individual_start_only_once() {
+        // With x >= 1, y >= 0 and T >= x+3, the budget
+        // 2x+5y+3T <= 44 implies x <= 7 and y <= 6.
+        for c in [2_f64.next_down(), 2., 2_f64.next_up()] {
+            let mut m = chain(0);
+            m.axes[0].lo = 1.;
+            m.axes[0].tail = 3.;
+            m.axes[0].cost = c;
+            m.axes[1].cost = 5.;
+            m.peak.cost = 3.;
+            let mut pending = u32::MAX;
+            let mut d = Domain::root(&m);
+            let x = Incumbent {
+                x: vec![10., 7., 0.],
+                objective: 44.,
+                violation: 0.,
+            };
+            let y = Incumbent {
+                x: vec![4., 1., 6.],
+                objective: 44.,
+                violation: 0.,
+            };
+            let target = m.upper(&x).max(m.upper(&y));
+            assert!(d.open(&m, target, None, &mut pending));
+            assert!((7.0..7. + 1e-12).contains(&d.hi[0]));
+            assert!((6.0..6. + 1e-12).contains(&d.hi[1]));
+        }
+    }
+
+    #[test]
     fn a_final_change_can_leave_a_single_point_without_a_split() {
-        let mut m = chain(2);
+        let mut m = chain(3);
         for (j, a) in m.axes.iter_mut().enumerate() {
             a.hi = j as f64;
         }
-        m.axes[3].hi = 0.;
+        m.axes[4].hi = 0.;
         let point = Incumbent {
-            x: vec![0., 0., 1., 2., 0.],
-            objective: 3.,
+            x: vec![0., 0., 1., 2., 3., 0.],
+            objective: 6.,
             violation: 0.,
         };
         let mut checks = 0;
@@ -535,18 +578,18 @@ mod tests {
 
     #[test]
     fn unfinished_propagation_survives_a_split_on_an_unrelated_coordinate() {
-        // Process x3 >= x2 + 1, x2 >= x1 + 1, x1 >= x0 + 1
-        // in that order. Two passes leave the last implication pending.
-        let m = chain(3);
+        // Four edges in reverse order. Three sweeps leave the last
+        // implication pending, even after splitting the sixth axis.
+        let m = chain(4);
         let mut d = Domain::root(&m);
         let mut pending = u32::MAX;
         assert!(d.open(&m, 100., path_step(&m), &mut pending));
-        assert_eq!(d.lo[3], 2.);
-        assert_ne!(pending & (1 << 2), 0);
-        d.hi[4] = 10.;
-        pending |= 1 << 4;
+        assert_eq!(d.lo[4], 3.);
+        assert_ne!(pending & (1 << 3), 0);
+        d.hi[5] = 10.;
+        pending |= 1 << 5;
         assert!(d.open(&m, 100., path_step(&m), &mut pending));
-        assert_eq!(d.lo[3], 3.);
+        assert_eq!(d.lo[4], 4.);
         assert_eq!(pending, 0);
     }
 }
