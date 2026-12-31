@@ -34,6 +34,45 @@ pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize]) -> bool {
         })
 }
 
+// A negative literal contributes -(1-z). Round out before
+// restricting the signed sum to integers, then add the shift.
+fn limits(p: &Problem, i: usize, values: &[f64]) -> Option<(usize, usize)> {
+    let n = values.len();
+    let unit = values.first()?.abs();
+
+    if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
+        return None;
+    }
+
+    let lower = p.row_bounds().lower()[i];
+    let upper = p.row_bounds().upper()[i];
+    let l = if lower.is_finite() {
+        rounding::quotient(lower, unit).0.ceil()
+    } else {
+        lower
+    };
+
+    let h = if upper.is_finite() {
+        rounding::quotient(upper, unit).1.floor()
+    } else {
+        upper
+    };
+
+    if l.is_nan() || h.is_nan() {
+        return None;
+    }
+
+    let shift = values.iter().filter(|&&v| v < 0.).count() as f64;
+    let low = (l + shift).max(0.);
+    let high = (h + shift).min(n as f64);
+
+    if high < low {
+        return None;
+    }
+
+    Some((low as usize, high as usize))
+}
+
 // Turn negative coefficients into complemented literals. Prefer a fixed
 // count (the smaller of the selected and omitted sets). Otherwise keep
 // a range whose cost cannot fall when adding an item.
@@ -49,42 +88,13 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
             continue;
         }
 
-        let unit = values[0].abs();
-
-        if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
+        let Some((low, high)) = limits(p, i, values) else {
             continue;
-        }
-
-        let lower = p.row_bounds().lower()[i];
-        let upper = p.row_bounds().upper()[i];
-        let l = if lower.is_finite() {
-            rounding::quotient(lower, unit).0.ceil()
-        } else {
-            lower
         };
-
-        let h = if upper.is_finite() {
-            rounding::quotient(upper, unit).1.floor()
-        } else {
-            upper
-        };
-
-        if l.is_nan() || h.is_nan() {
-            continue;
-        }
-
         let negative = cols
             .iter()
             .zip(values)
             .fold(0u64, |b, (&j, &v)| b | (u64::from(v < 0.) << j));
-        let shift = f64::from(negative.count_ones());
-        let low = (l + shift).max(0.);
-        let high = (h + shift).min(n as f64);
-
-        if high < low {
-            continue;
-        }
-        let (low, high) = (low as usize, high as usize);
 
         if low == high && low > 0 && low < n {
             return Some(if low > n - low {

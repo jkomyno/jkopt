@@ -411,6 +411,23 @@ fn take_candidate(
     integers: &[usize],
     tolerance: f64,
 ) -> Option<Incumbent> {
+    let (objective, violation) = assess_point(problem, rows, x, integers, tolerance)?;
+    Some(Incumbent {
+        x: std::mem::take(x),
+        objective,
+        violation,
+    })
+}
+
+// Return cost and violation on borrowed storage. Small searches can
+// discard a failed point without allocating an incumbent first.
+fn assess_point(
+    problem: &Problem,
+    rows: &Bounds,
+    x: &mut [f64],
+    integers: &[usize],
+    tolerance: f64,
+) -> Option<(f64, f64)> {
     for &j in integers {
         x[j] = x[j].round();
     }
@@ -436,7 +453,7 @@ fn take_candidate(
             .collect()
     });
 
-    for point in std::iter::once(x.as_slice()).chain(projected.as_deref()) {
+    for point in std::iter::once(&*x).chain(projected.as_deref()) {
         for i in 0..problem.num_rows() {
             let distance = row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]);
 
@@ -463,11 +480,7 @@ fn take_candidate(
 
     let objective = point_objective(problem, x);
 
-    objective.is_finite().then(|| Incumbent {
-        x: std::mem::take(x),
-        objective,
-        violation,
-    })
+    objective.is_finite().then_some((objective, violation))
 }
 
 // In uniform set packing, the first primal step can hit many identical
