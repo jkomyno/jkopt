@@ -201,13 +201,12 @@ impl Factor {
             // Each transpose writes only its pivot. Initially only row
             // can be read. A new nonzero enables only earlier updates.
             // Process the highest bit first to retain the dense sum order.
-            // Dense updates have direct row access. Keep the much shorter
-            // list of possible inputs sorted to preserve summation order.
-            let has_dense = self.update_nnz > self.updates.rows.len();
+            // A dense column has direct row access. On tall systems a
+            // sparse column can also be much longer than the list of
+            // possible inputs. Visit each input once and in row order.
+            let sorted = indexed || self.update_nnz > self.updates.rows.len();
 
-            // For an indexed solve, the unit row is already present.
-            // A dense update must read each contributor exactly once.
-            if has_dense && !indexed {
+            if sorted && !indexed {
                 touched.push(row);
             }
 
@@ -216,8 +215,31 @@ impl Factor {
             while pending != 0 {
                 let k = u128::BITS - 1 - pending.leading_zeros();
                 let e = &updates[k as usize];
+                let levels = usize::BITS - e.range.len().leading_zeros();
 
-                if e.indices.is_none() {
+                // Charge two comparisons per level for indirect reads
+                // during binary search.
+                if let Some(first) = e.indices
+                    && sorted
+                    && e.range.len() > touched.len() * 2 * levels as usize
+                {
+                    // A reader bit already tells us whether an entry
+                    // exists. Only search for coefficients we need.
+                    // The pivot has its own bit and no stored entry.
+                    let indices = &self.updates.rows[first..first + e.range.len()];
+                    let values = &self.updates.values[e.range.clone()];
+                    let mut t = x[e.row];
+
+                    for &i in touched.iter() {
+                        if i != e.row && self.readers[i] & (1u128 << k) != 0 {
+                            let at = indices
+                                .binary_search(&(i as u32))
+                                .expect("row marked as an update input");
+                            t -= x[i] * values[at];
+                        }
+                    }
+                    x[e.row] = t / e.diagonal;
+                } else if e.indices.is_none() {
                     let values = &self.updates.values[e.range.clone()];
                     let mut t = x[e.row];
 
@@ -230,17 +252,13 @@ impl Factor {
                 }
 
                 if x[e.row] != 0. {
-                    if has_dense && let Err(k) = touched.binary_search(&e.row) {
+                    if sorted && let Err(k) = touched.binary_search(&e.row) {
                         touched.insert(k, e.row);
                     }
                     pending |= self.readers[e.row];
 
                     if !self.first.is_empty() {
                         start = start.min(self.first[e.row]);
-                    }
-
-                    if indexed && !has_dense {
-                        touched.push(e.row);
                     }
                 }
                 pending &= (1u128 << k) - 1;
@@ -296,6 +314,7 @@ impl Factor {
         };
 
         debug_assert!(u32::try_from(direction.len()).is_ok());
+        debug_assert!(touched.windows(2).all(|pair| pair[0] < pair[1]));
         let start = self.updates.values.len();
         let k = self.updates.pivots.len();
         let diagonal = direction[row];
