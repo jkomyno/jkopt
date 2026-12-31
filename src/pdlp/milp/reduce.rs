@@ -66,16 +66,29 @@ impl Reduced {
         if self.values.is_empty() {
             self.values = vec![0.; parent.num_vars()];
         }
-        for (j, x) in self.columns.into_iter().zip(free) {
+        for (&j, x) in self.columns.iter().zip(free) {
             self.values[j] = x;
         }
         for copy in self.copies {
             let value = self.values[copy.source as usize];
             self.values[copy.column as usize] = if copy.negative { -value } else { value };
         }
-        for pivot in self.singletons {
-            pivot.restore(parent, &mut self.values, cost.as_deref_mut());
+
+        let mut rounded = false;
+
+        for pivot in &self.singletons {
+            rounded |= pivot.restore(parent, &mut self.values, cost.as_deref_mut());
         }
+
+        if rounded && self.columns.len() > self.integers.len() {
+            singletons::align(
+                parent,
+                self.integers.iter().map(|&k| self.columns[k]),
+                &self.singletons,
+                &mut self.values,
+            );
+        }
+
         self.values
     }
 }

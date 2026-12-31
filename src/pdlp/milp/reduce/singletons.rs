@@ -5,6 +5,10 @@
 use super::{Bounds, Csr, Problem, Reduced, Sense, exact, product, quotient, sum};
 use crate::scalar::Dot;
 
+mod grid;
+
+pub(super) use grid::align;
+
 pub(super) struct Singleton {
     row: usize,
     column: usize,
@@ -49,7 +53,8 @@ impl Singleton {
         min.is_finite() && min >= sign * p.row_bounds().lower()[self.row]
     }
 
-    pub(super) fn restore(self, p: &Problem, x: &mut [f64], cost: Option<&mut f64>) {
+    // Report a rounded unpriced slack so the parent can try a joint repair.
+    pub(super) fn restore(&self, p: &Problem, x: &mut [f64], cost: Option<&mut f64>) -> bool {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
         let (cols, values) = p.constraints().row(self.row);
@@ -116,6 +121,10 @@ impl Singleton {
         } else {
             value
         };
+
+        price == 0.
+            && value.is_finite()
+            && (-x[self.column]).mul_add(self.coefficient, residual.sum) + residual.error != 0.
     }
 }
 
