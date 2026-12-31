@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [201 trials per model](benchmarks/milp-horizons.md#full-sample),
+Across [217 trials per model](benchmarks/milp-slacks.md#full-sample),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -158,12 +158,21 @@ differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [201 trials each](benchmarks/milp-horizons.md#full-sample) | 4,623/4,824 | 4,824/4,824 |
+| 24 models, [217 trials each](benchmarks/milp-slacks.md#full-sample) | 4,991/5,208 | 5,208/5,208 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
 | 72 with shifts and other changes | 56/72 | 60/72 |
 | 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-horizons.md#wider-controls) | 51/72 | 54/72 |
+| 72 with [transferred costs](benchmarks/milp-slacks.md#wider-controls) | 51/72 | 54/72 |
 | 72 with transfers and other changes | 48/72 | 51/72 |
+
+With one LP available per solve, passes on [10,152 trials with
+large slacks](benchmarks/milp-slacks.md) rose from 314 to 10,152.
+The solver matched every optimum without an LP, including 2,376
+trials on 297 models held back until the solver was frozen.
+Total solve time fell from 307.55 to 1.56 seconds. Allocation
+requests fell 98.05%. Across the public sample, 35 residuals
+improved and all other residuals, objectives and bounds held.
+Sample time rose 0.16%.
 
 On [10,702 shared production trials](benchmarks/milp-horizons.md#one-lp-per-solve)
 passes rose from 6,807 to 10,702 and total solve time fell from

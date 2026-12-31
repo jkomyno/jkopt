@@ -320,17 +320,23 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   LPs, including all 680 trials on 170 fresh holdout models.
   No allocation metric increased across 28,798 pairs. All 201
   trials per sample model held 24/24 audited and 23/24 supplied.
+- [x] **Recover large private slacks at a proven objective bound.**
+  With a one-LP limit, [10,152 generated trials](benchmarks/milp-slacks.md)
+  rose from 314 passes to 10,152 without an LP. That includes all
+  2,376 trials on 297 holdout models. Allocation requests fell
+  98.05%. The 217 trials per sample model held 24/24 audited and
+  23/24 supplied checks. The `glass4` rewrites remain separate.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-horizons.md#wider-controls)
+  [latest five rounds](benchmarks/milp-slacks.md#wider-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed
-  out. Of the 60 unfinished searches, 15 bounds strengthened and
-  10 weakened beyond `1e-8`. With fixed limits of 64 LPs on the
-  original inputs and 32 in reverse order, both builds passed
-  56 and 55 audited checks respectively. No bound weakened.
-  Mixed copies reached 59 audited with 13 timeouts. Transferred
-  costs reached 54/72 audited or 51/72 with additional changes.
-  Reduce the 169,133 pivots on `timtab1` and close more searches
-  on [fresh networks and fares](benchmarks/milp-pivots.md).
+  out. Of the 60 unfinished searches, three bounds strengthened
+  and 24 weakened beyond `1e-8`. At matching LP limits, all
+  bounds and incumbents agreed. The newer build took 1.94%
+  longer across those 60 pairs. Recover that time. Mixed copies
+  reached 59 audited with 13 timeouts. Transferred costs reached
+  54/72 audited or 51/72 with other changes. Reduce the 169,133
+  pivots on `timtab1` and close more searches on
+  [fresh networks and fares](benchmarks/milp-pivots.md).
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.
