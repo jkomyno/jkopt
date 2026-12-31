@@ -88,7 +88,7 @@ fn insert(hull: &mut [Line], mut len: usize, line: Line) -> usize {
 // Each load difference fits the sum of one product demand and
 // one setup time. A crossing beyond the maximum toll can move
 // to that endpoint without changing any step inside the grid.
-fn drops(hull: &[Line], changes: &mut Vec<(u32, u32)>) {
+fn drops(hull: &[Line], mut record: impl FnMut((u32, u32))) {
     for pair in hull.windows(2) {
         let v = pair[0].cost - pair[1].cost;
         let w = pair[1].load - pair[0].load;
@@ -96,10 +96,10 @@ fn drops(hull: &[Line], changes: &mut Vec<(u32, u32)>) {
         let rest = v % w;
 
         if whole > 0 {
-            changes.push((whole.min(MAX_TOLL) as u32, (w - rest) as u32));
+            record((whole.min(MAX_TOLL) as u32, (w - rest) as u32));
         }
         if rest > 0 {
-            changes.push(((whole + 1).min(MAX_TOLL) as u32, rest as u32));
+            record(((whole + 1).min(MAX_TOLL) as u32, rest as u32));
         }
     }
 }
@@ -248,9 +248,14 @@ impl Sweep<'_> {
         let mut total = 0;
         // Only the active prefix participates in each minimum.
         let mut hull = [Line::default(); PERIODS + 1];
+        // Most coordinates have few changes. Keep the initial eight
+        // per product locally and reuse the spill across coordinates.
+        let mut storage = [(0, 0); 8 * super::PRODUCTS];
+        let local = &mut storage[..8 * (model.lots.len() / n)];
 
         for (t, toll) in tolls.iter_mut().enumerate() {
             self.changes.clear();
+            let mut count = 0;
 
             let mut room = i64::from(model.capacity[t]);
 
@@ -271,14 +276,29 @@ impl Sweep<'_> {
                     len = insert(&mut hull, len, line);
                 });
                 room -= hull[0].load;
-                drops(&hull[..len], &mut self.changes);
+                drops(&hull[..len], |change| {
+                    if count < local.len() {
+                        local[count] = change;
+                        count += 1;
+                    } else {
+                        if self.changes.is_empty() {
+                            self.changes.extend_from_slice(local);
+                        }
+                        self.changes.push(change);
+                    }
+                });
             }
 
             // Raising one toll can merely displace an order to the
             // next date. Try crossing the current tie before pricing
             // the next date. The new toll remains nonnegative and
             // all path prices below use the actual value selected.
-            let next = choose(&mut self.changes, room, center);
+            let changes = if self.changes.is_empty() {
+                &mut local[..count]
+            } else {
+                &mut self.changes
+            };
+            let next = choose(changes, room, center);
             *toll = (next + quarters * (next - *toll).max(0) / 4).min(MAX_TOLL);
             total -= *toll * i64::from(model.capacity[t]);
 
@@ -316,7 +336,7 @@ pub(super) fn lower(
 
     let mut pass = Sweep {
         rows,
-        changes: Vec::with_capacity(m * 8),
+        changes: Vec::new(),
     };
 
     let mut best = 0;
@@ -406,6 +426,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn many_distinct_changes_spill_without_losing_a_crossing() {
+        // Each later date has a cheaper unit price than the one before.
+        // Price the free first date so exactly four units per product
+        // use it. Every possible block end gives a separate crossing.
+        for n in [16, 32, PERIODS] {
+            let mut limits = vec![2; n];
+            limits[0] = 8;
+            let model = super::super::tests::line(limits, 2, |_, t| {
+                let unit = if t == 0 { 0 } else { (n - t) as u32 };
+                ([1, n as u32, 0, unit, 0, n as u32], 0)
+            });
+            let mut pass = Sweep {
+                rows: &mut vec![0; 4 * (n + 1)],
+                changes: Vec::new(),
+            };
+            for _ in 0..2 {
+                let mut tolls = vec![0; n];
+                let price = pass.update(&model, &mut tolls, true, 0);
+                assert_eq!(tolls[0], (n as i64 - 4) * SCALE + SCALE / 2);
+                assert_eq!(price, ((n - 4) * (n - 3)) as i64 * SCALE);
+                let mut x = vec![-1.; 6 * n];
+                assert!(pass.recover(&model, &tolls, price / SCALE, 0, &mut x));
+                assert_eq!(super::super::tests::value(&model, &x), price / SCALE);
+            }
+        }
+    }
+
+    #[test]
     fn bounded_crossings_match_every_integer_price_in_the_active_range() {
         let mut draw = crate::pdlp::milp::random_index(481533);
 
@@ -421,7 +469,7 @@ mod tests {
             }
 
             let mut changes = Vec::new();
-            drops(&hull[..len], &mut changes);
+            drops(&hull[..len], |x| changes.push(x));
 
             for room in 0..=6 {
                 // All intercepts are below 100 and distinct slopes
@@ -446,7 +494,7 @@ mod tests {
                 },
                 Line { cost: 0, load: 1 },
             ],
-            &mut changes,
+            |x| changes.push(x),
         );
         assert_eq!(choose(&mut changes, 0, true), MAX_TOLL);
         assert_eq!(choose(&mut changes, 0, false), MAX_TOLL);
