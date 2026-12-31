@@ -34,6 +34,32 @@ fn a_shared_float_can_recover_an_unrepresentable_private_quotient() {
 }
 
 #[test]
+fn shared_move_preserves_two_interior_slacks() {
+    let rhs = RHS + 22_400. * 600.;
+    let p = Problem::minimize(
+        vec![0.; 3],
+        Csr::from_triplets(
+            2,
+            3,
+            [(0, 0, 22_400.), (0, 1, 3.), (1, 0, -22_400.), (1, 2, -3.)],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![rhs, -rhs]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![700., RHS, RHS]).unwrap(),
+    )
+    .unwrap();
+    let x = vec![600., RHS / 3., RHS / 3.];
+    let lift = Lift::new(&p, &[], TOL).unwrap();
+    assert!(lift.free_slack(0, &x) && lift.free_slack(1, &x));
+    assert!(!lift.free_slack(0, &[600., 0., 1.]));
+    assert!(!lift.free_slack(1, &[600., 1., RHS]));
+    assert!(candidate(&p, x.clone(), &[], TOL).is_none());
+    let fixed = repair(&p, &[], x, TOL, || false).unwrap();
+    assert_ne!(fixed.x[0], 600.);
+    assert!(candidate(&p, fixed.x, &[], TOL).is_some());
+}
+
+#[test]
 fn respect_prices_integrality_and_interruption() {
     let (priced, x) = adjacent(1.);
     assert!(repair(&priced, &[], x.clone(), TOL, || false).is_none());

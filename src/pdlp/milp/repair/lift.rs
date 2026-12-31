@@ -120,6 +120,11 @@ impl<'a> Lift<'a> {
         row_distance(self.p, x, i, rows.lower()[i], rows.upper()[i])
     }
 
+    fn free_slack(&self, i: usize, x: &[f64]) -> bool {
+        let b = self.p.var_bounds();
+        self.pivot[i].is_some_and(|(j, _)| b.lower()[j] < x[j] && x[j] < b.upper()[j])
+    }
+
     fn tight(&self, i: usize, x: &[f64], tol: f64) -> bool {
         if self
             .p
@@ -131,9 +136,8 @@ impl<'a> Lift<'a> {
         {
             return false;
         }
-        if let Some((j, _)) = self.pivot[i] {
-            let b = self.p.var_bounds();
-            return x[j] == b.lower()[j] || x[j] == b.upper()[j];
+        if self.pivot[i].is_some() {
+            return !self.free_slack(i, x);
         }
         let rows = self.p.row_bounds();
         [rows.lower()[i], rows.upper()[i]]
@@ -311,15 +315,18 @@ pub(in super::super) fn repair(
         return (point.objective == price).then_some(point);
     }
 
-    // Prefer a choice with room on all active inequalities. If that
-    // fails, score only coarse slacks and use the full row tolerance.
-    let base = x.clone();
-
-    if let Some(point) = moves::probe(&lift, x, ids, price, &stop) {
-        return Some(point);
+    // Both probes are identical when no switches can be exchanged
+    // and no row reserves headroom. Avoid a copy and a repeat search.
+    if lift.switches.contains(&true) || (0..p.num_rows()).any(|i| !lift.free_slack(i, &x)) {
+        // Prefer a choice with room on all active inequalities.
+        if let Some(point) = moves::probe(&lift, x.clone(), ids, price, &stop) {
+            return Some(point);
+        }
     }
+
+    // Score only coarse slacks and use the full row tolerance.
     lift.interior = false;
-    moves::probe(&lift, base, ids, price, &stop)
+    moves::probe(&lift, x, ids, price, &stop)
 }
 
 mod moves;

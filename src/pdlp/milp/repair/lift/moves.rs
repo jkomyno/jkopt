@@ -68,10 +68,7 @@ impl Lift<'_> {
             // inequalities converted to equalities with zero slack.
             let mut tol = self.tolerance(i);
 
-            if self.interior
-                && self.pivot[i]
-                    .is_none_or(|(j, _)| x[j] == vars.lower()[j] || x[j] == vars.upper()[j])
-            {
+            if self.interior && !self.free_slack(i, x) {
                 tol *= 0.75;
             }
 
