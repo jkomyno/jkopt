@@ -103,7 +103,26 @@ fn shared_fees_match_every_binary_choice_in_both_senses() {
         let point = solve(&p, &IDS, || false).unwrap();
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, sign * best);
+
+        for scale in [0.125, -0.5, 16.] {
+            let q = crate::pdlp::milp::units::reprice(&p, |i| {
+                scale * [147., -156., -183., 128.][i % 4]
+            });
+            let point = solve(&q, &IDS, || false).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, sign * best);
+            assert_eq!(p.objective_value(&point.x), sign * best);
+        }
     }
+}
+
+#[test]
+fn a_negative_opening_charge_cannot_be_ignored() {
+    let mut p = instance(0, NONE, false);
+    let mut costs = p.objective().to_vec();
+    costs[14] = -1.;
+    p.set_objective(costs).unwrap();
+    assert!(solve(&p, &IDS, || false).is_none());
 }
 
 #[test]

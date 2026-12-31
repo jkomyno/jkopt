@@ -9,6 +9,7 @@
 
 use super::{Incumbent, Problem, binary, candidate, rounding};
 
+mod prices;
 mod read;
 
 const NONE: usize = usize::MAX;
@@ -285,18 +286,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         return None;
     }
 
-    let sign = p.sense().sign();
-    // Even the sum of all 4096 prices fits exactly in a binary64.
-    let price = |x: f64| sign * x;
-
-    if p.objective()
-        .iter()
-        .any(|&v| price(v) < 0. || price(v) > u32::MAX as f64 || v.fract() != 0.)
-    {
-        return None;
-    }
-    let g = Fleet::read(p, &stop)?;
-    let cost: Vec<_> = p.objective().iter().map(|&v| price(v) as u64).collect();
+    let (g, prices::Charges { cost, tick, change }) = prices::read(p, &stop)?;
     let mut budget = Budget {
         remaining: 4_000_000,
         stop: &stop,
@@ -375,7 +365,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         return None;
     }
 
-    candidate(p, x, ids, 0.)
+    let point = candidate(p, x, ids, 0.)?;
+    let value = (actual as i64 + change) as f64;
+    let expected = p.sense().sign() * value * tick + p.offset();
+    (expected == point.objective).then_some(point)
 }
 
 #[cfg(test)]
