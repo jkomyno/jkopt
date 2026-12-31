@@ -258,6 +258,33 @@ class HeapRecord(unittest.TestCase):
                 # Restoring the eliminated columns can round a row activity.
                 self.assertLessEqual(abs(float(b["violation"])), 1e-12, name)
 
+    def test_saved_placements_heap(self):
+        for run, case, a, b in self.saved_pairs(
+            "placements", 61, (4602, 11, 11, 0)
+        ):
+            tag = (run["table"], case["name"])
+            if case["manifest"] == "generated" or case["name"] == "glass4":
+                self.assertEqual((b["status"], b["nodes"], b["iterations"]),
+                                 ("Optimal", "0", "0"), tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                reference = float(case["objective"])
+                for key in ("objective", "bound"):
+                    self.assertAlmostEqual(float(b[key]), reference,
+                                           delta=1e-8 * max(1.0, abs(reference)), msg=tag)
+            else:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (tag, key))
+            delta = tuple(int(b[k]) - int(a[k]) for k in FIELDS[7:])
+            if max(delta) > 0:
+                # The first placement recognizer reserved column state
+                # before finding an unsupported choice equation.
+                expected = {
+                    "pk1": (8, 12608, 0),
+                    "neos-3135526-osun": (1, 4608, 0),
+                    "markshare2": (1, 1776, 0),
+                }
+                self.assertEqual(delta, expected.get(case["name"]), tag)
+
     def test_saved_throughput_heap(self):
         self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
 

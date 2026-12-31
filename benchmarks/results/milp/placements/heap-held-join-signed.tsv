@@ -1,0 +1,81 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	signed	387191	1	jkopt	dependencies-sums-571931	Optimal	1218	1218	0	0	0	33	4910	1696
+1	signed	387191	1	baseline	dependencies-sums-571931	NodeLimit		1005.9999999999993		1	4	189	23154	7894
+1	signed	387191	1	baseline	dependencies-bundles-571931	NodeLimit		195.99999999999994		1	6	158	25567	8955
+1	signed	387191	1	jkopt	dependencies-bundles-571931	Optimal	378	378	0	0	0	38	6751	2336
+1	signed	387191	1	jkopt	dependencies-sums-571932	Optimal	678	678	0	0	0	38	7488	1872
+1	signed	387191	1	baseline	dependencies-sums-571932	NodeLimit	678	552.9999999999999	0	1	8	175	27510	8079
+1	signed	387191	1	baseline	dependencies-bundles-571932	NodeLimit	267.99999999999994	251.99999999999994	0.000000000000007105427357601002	1	474	1424	428869	68822
+1	signed	387191	1	jkopt	dependencies-bundles-571932	Optimal	268	268	0	0	0	32	6640	2864
+1	signed	387191	1	jkopt	dependencies-sums-571933	Optimal	541	541	0	0	0	35	5924	1744
+1	signed	387191	1	baseline	dependencies-sums-571933	NodeLimit		479.99999999999983		1	6	192	26094	8476
+1	signed	387191	1	baseline	dependencies-bundles-571933	NodeLimit		167.99999999999994		1	6	155	25104	8825
+1	signed	387191	1	jkopt	dependencies-bundles-571933	Optimal	506	506	0	0	0	35	6428	2248
+1	signed	387191	1	jkopt	dependencies-sums-571934	Optimal	621	621	0	0	0	29	4200	1568
+1	signed	387191	1	baseline	dependencies-sums-571934	NodeLimit		215.99999999999994		1	6	135	17056	6182
+1	signed	387191	1	baseline	dependencies-bundles-571934	NodeLimit		203.99999999999994		1	6	138	20030	8073
+1	signed	387191	1	jkopt	dependencies-bundles-571934	Optimal	505	505	0	0	0	30	4864	2072
+1	signed	387191	1	jkopt	dependencies-sums-571935	Optimal	563	563	0	0	0	37	10592	3296
+1	signed	387191	1	baseline	dependencies-sums-571935	NodeLimit	695	426.9999999999999	0	1	12	191	45222	15873
+1	signed	387191	1	baseline	dependencies-bundles-571935	NodeLimit	645	398.9999999999986	0	1	834	2083	873490	109388
+1	signed	387191	1	jkopt	dependencies-bundles-571935	Optimal	645	645	0	0	0	34	10697	4240
+1	signed	387191	1	jkopt	dependencies-sums-571936	Optimal	398	398	0	0	0	39	7176	1968
+1	signed	387191	1	baseline	dependencies-sums-571936	NodeLimit	397.99999999999994	328.99999999999994	0.000000000000007105427357601002	1	414	1255	302010	48092
+1	signed	387191	1	baseline	dependencies-bundles-571936	NodeLimit		41.999999999999986		1	6	157	24034	8896
+1	signed	387191	1	jkopt	dependencies-bundles-571936	Optimal	94	94	0	0	0	34	5502	2128
+1	signed	387191	1	jkopt	dependencies-sums-571937	Optimal	561	561	0	0	0	30	5984	2272
+1	signed	387191	1	baseline	dependencies-sums-571937	NodeLimit		445.9999999999994		1	5	178	24948	8508
+1	signed	387191	1	baseline	dependencies-bundles-571937	NodeLimit	1505	454.9999999999999	0	1	10	165	32332	12741
+1	signed	387191	1	jkopt	dependencies-bundles-571937	Optimal	1505	1505	0	0	0	29	6616	3064
+1	signed	387191	1	jkopt	dependencies-sums-571938	Optimal	413	413	0	0	0	29	7430	2856
+1	signed	387191	1	baseline	dependencies-sums-571938	NodeLimit	413	169.99999999999994	0	1	10	161	33350	12011
+1	signed	387191	1	baseline	dependencies-bundles-571938	NodeLimit	192	83.99999999999997	0	1	10	228	44749	16061
+1	signed	387191	1	jkopt	dependencies-bundles-571938	Optimal	192	192	0	0	0	34	8340	3240
+1	signed	387191	1	jkopt	dependencies-sums-571939	Optimal	895	895	0	0	0	29	7876	3072
+1	signed	387191	1	baseline	dependencies-sums-571939	NodeLimit	895	531.9999999999999	0	1	12	163	35302	12779
+1	signed	387191	1	baseline	dependencies-bundles-571939	NodeLimit	466	69.99999999999999	0	1	12	160	41920	16774
+1	signed	387191	1	jkopt	dependencies-bundles-571939	Optimal	466	466	0	0	0	26	8462	4152
+1	signed	387191	1	jkopt	dependencies-sums-571940	Optimal	396	396	0	0	0	37	6000	1792
+1	signed	387191	1	baseline	dependencies-sums-571940	NodeLimit	800	383.9999999999999	0	1	6	173	24458	7944
+1	signed	387191	1	baseline	dependencies-bundles-571940	NodeLimit	280	137.99999999999997	0	1	6	176	28272	9994
+1	signed	387191	1	jkopt	dependencies-bundles-571940	Optimal	188	188	0	0	0	37	6576	2368
+1	signed	713261	1	baseline	dependencies-sums-571931	NodeLimit		1005.9999999999993		1	4	192	23634	7894
+1	signed	713261	1	jkopt	dependencies-sums-571931	Optimal	1218	1218	0	0	0	34	5070	1696
+1	signed	713261	1	jkopt	dependencies-bundles-571931	Optimal	378	378	0	0	0	38	6751	2336
+1	signed	713261	1	baseline	dependencies-bundles-571931	NodeLimit		195.99999999999994		1	6	158	25567	8955
+1	signed	713261	1	baseline	dependencies-sums-571932	NodeLimit	678	552.9999999999999	0	1	8	178	25366	8079
+1	signed	713261	1	jkopt	dependencies-sums-571932	Optimal	678	678	0	0	0	38	6240	1872
+1	signed	713261	1	jkopt	dependencies-bundles-571932	Optimal	268	268	0	0	0	32	6640	2864
+1	signed	713261	1	baseline	dependencies-bundles-571932	NodeLimit	267.99999999999994	251.99999999999994	0.0000000000000017763568394002505	1	333	1205	337539	62486
+1	signed	713261	1	baseline	dependencies-sums-571933	NodeLimit		479.99999999999983		1	6	196	26862	8476
+1	signed	713261	1	jkopt	dependencies-sums-571933	Optimal	541	541	0	0	0	36	6084	1744
+1	signed	713261	1	jkopt	dependencies-bundles-571933	Optimal	506	506	0	0	0	35	6428	2248
+1	signed	713261	1	baseline	dependencies-bundles-571933	NodeLimit		167.99999999999994		1	6	155	25104	8825
+1	signed	713261	1	baseline	dependencies-sums-571934	NodeLimit		215.99999999999994		1	6	134	16896	6182
+1	signed	713261	1	jkopt	dependencies-sums-571934	Optimal	621	621	0	0	0	29	4200	1568
+1	signed	713261	1	jkopt	dependencies-bundles-571934	Optimal	505	505	0	0	0	29	4704	2072
+1	signed	713261	1	baseline	dependencies-bundles-571934	NodeLimit		203.99999999999994		1	6	136	19710	8073
+1	signed	713261	1	baseline	dependencies-sums-571935	NodeLimit	562.9999999999999	426.9999999999999	0.000000000000014210854715202004	1	1115	2437	848232	82995
+1	signed	713261	1	jkopt	dependencies-sums-571935	Optimal	563	563	0	0	0	37	10592	3296
+1	signed	713261	1	jkopt	dependencies-bundles-571935	Optimal	645	645	0	0	0	34	10697	4240
+1	signed	713261	1	baseline	dependencies-bundles-571935	NodeLimit	645	398.9999999999986	0	1	754	1866	793900	108880
+1	signed	713261	1	baseline	dependencies-sums-571936	NodeLimit	398	328.99999999999994	0	1	737	1620	386936	53786
+1	signed	713261	1	jkopt	dependencies-sums-571936	Optimal	398	398	0	0	0	38	7016	1968
+1	signed	713261	1	jkopt	dependencies-bundles-571936	Optimal	94	94	0	0	0	33	5342	2128
+1	signed	713261	1	baseline	dependencies-bundles-571936	NodeLimit		41.999999999999986		1	6	155	23714	8896
+1	signed	713261	1	baseline	dependencies-sums-571937	NodeLimit		445.9999999999994		1	4	174	24084	8316
+1	signed	713261	1	jkopt	dependencies-sums-571937	Optimal	561	561	0	0	0	29	5824	2272
+1	signed	713261	1	jkopt	dependencies-bundles-571937	Optimal	1505	1505	0	0	0	30	8024	3064
+1	signed	713261	1	baseline	dependencies-bundles-571937	NodeLimit	1505	454.9999999999999	0	1	12	168	35788	13125
+1	signed	713261	1	baseline	dependencies-sums-571938	NodeLimit	481	169.99999999999994	0	1	10	163	36166	12011
+1	signed	713261	1	jkopt	dependencies-sums-571938	Optimal	413	413	0	0	0	30	8838	2856
+1	signed	713261	1	jkopt	dependencies-bundles-571938	Optimal	192	192	0	0	0	34	8340	3240
+1	signed	713261	1	baseline	dependencies-bundles-571938	NodeLimit	192	83.99999999999997	0	1	11	233	46381	16445
+1	signed	713261	1	baseline	dependencies-sums-571939	NodeLimit	895	531.9999999999999	0	1	12	164	35878	12779
+1	signed	713261	1	jkopt	dependencies-sums-571939	Optimal	895	895	0	0	0	29	7876	3072
+1	signed	713261	1	jkopt	dependencies-bundles-571939	Optimal	466	466	0	0	0	26	8462	4152
+1	signed	713261	1	baseline	dependencies-bundles-571939	NodeLimit	466	69.99999999999999	0	1	12	160	41920	16774
+1	signed	713261	1	baseline	dependencies-sums-571940	NodeLimit	460	383.9999999999999	0	1	6	175	24778	7944
+1	signed	713261	1	jkopt	dependencies-sums-571940	Optimal	396	396	0	0	0	38	6160	1792
+1	signed	713261	1	jkopt	dependencies-bundles-571940	Optimal	188	188	0	0	0	37	6576	2368
+1	signed	713261	1	baseline	dependencies-bundles-571940	NodeLimit	280	137.99999999999997	0	1	6	176	28272	9994

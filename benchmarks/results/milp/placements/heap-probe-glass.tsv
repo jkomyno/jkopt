@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	256	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	29	237144	162360
+1	ordered	original	256	baseline	glass4	NodeLimit	2000017200	800003566.9780562	0	256	3226	27425	28291945	1800553
+1	ordered	reverse	256	baseline	glass4	NodeLimit	2000018600	800003534.7915729	0	256	2825	26920	22207095	1282475
+1	ordered	reverse	256	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	26	236024	162360
+1	ordered	43121	256	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	26	236024	162360
+1	ordered	43121	256	baseline	glass4	NodeLimit	2050017600	800003625.8710426	0	256	4799	29979	24646795	1412431

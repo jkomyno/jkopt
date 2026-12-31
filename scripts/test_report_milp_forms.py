@@ -178,6 +178,9 @@ class SavedComparisons(unittest.TestCase):
     def test_saved_relaxations(self):
         self.check_saved_suite("relaxations", 40, (1551, 1628, 1551, 1628))
 
+    def test_saved_placements(self):
+        self.check_saved_suite("placements", 112, (6480, 6565, 2337, 2422))
+
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"
         row = "panel\t1\t2\t0\t1\n"

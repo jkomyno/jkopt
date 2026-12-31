@@ -1,0 +1,3 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	mixed-complement	689062	miplib	glass4	jkopt	1	Optimal	opt	1200012599.972384	1200012599.972384	min	1.2000126000000000e9	1.2000126000000000e9	0.0	9.9873886938439682e-09	0	0	1	1	1e-08	559960253	159005182	5.75	0.004690458	0.033948542	0.039342	1	1				153
+1	mixed-complement	689062	miplib	glass4	baseline	2	NodeLimit	opt	1200012599.972384	1200012599.972384	min		8.0000240000000000e8			1	3410	1	1	1e-08	1652583517	268784853	8.38		0.059792250	0.064928	0	0				153

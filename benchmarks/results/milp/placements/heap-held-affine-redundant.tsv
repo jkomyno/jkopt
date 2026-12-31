@@ -1,0 +1,121 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	redundant	548637	1	jkopt	affine_separations-slopes-360593	Optimal	270	270	0	0	0	59	12408	3124
+1	redundant	548637	1	baseline	affine_separations-slopes-360593	NodeLimit	306	185.38144329896906	0	1	8	199	30427	11492
+1	redundant	548637	1	baseline	affine_separations-corners-360593	NodeLimit		107.99999999999997		1	5	157	23170	7640
+1	redundant	548637	1	jkopt	affine_separations-corners-360593	Optimal	108	108	0	0	0	25	4915	2304
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360593	Optimal	61.00000000000001	60.999999999999986	0	0	0	59	12408	3124
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360593	NodeLimit	73.5	44.099999999999994	0	1	7	199	29499	11028
+1	redundant	548637	1	baseline	affine_separations-slopes-360594	Optimal	351.99999999999994	351.99999999999994	0.0000000000000008881784197001252	1	3	146	16261	5232
+1	redundant	548637	1	jkopt	affine_separations-slopes-360594	Optimal	352	352	0	0	0	57	7967	2336
+1	redundant	548637	1	jkopt	affine_separations-corners-360594	Optimal	352	352	0	0	0	25	4731	2168
+1	redundant	548637	1	baseline	affine_separations-corners-360594	Optimal	351.99999999999994	351.99999999999994	0.0000000000000008881784197001252	1	4	122	16706	6675
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360594	Optimal	31.999999999999993	31.999999999999993	0.0000000000000008881784197001252	1	3	146	16261	5232
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360594	Optimal	32	32	0	0	0	57	7967	2336
+1	redundant	548637	1	jkopt	affine_separations-slopes-360595	Optimal	484	484	0	0	0	56	12810	3800
+1	redundant	548637	1	baseline	affine_separations-slopes-360595	Optimal	483.9999999999999	483.9999999999999	0.0000000000000008881784197001252	1	5	311	107159	48020
+1	redundant	548637	1	baseline	affine_separations-corners-360595	NodeLimit	794	607.4418604651163	0	1	9	152	25716	10639
+1	redundant	548637	1	jkopt	affine_separations-corners-360595	Optimal	684.8000000000001	684.7999999999998	0	0	0	25	6412	2928
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360595	Optimal	13.333333333333334	13.333333333333332	0	0	0	58	19047	5008
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360595	NodeLimit	13.333333333333329	9.965065502183402	0.000000000000014210854715202004	1	740	1817	618312	73490
+1	redundant	548637	1	baseline	affine_separations-slopes-360596	NodeLimit		44.93999999999998		1	6	127	13792	5873
+1	redundant	548637	1	jkopt	affine_separations-slopes-360596	Optimal	52.5	52.5	0	0	0	25	3816	1640
+1	redundant	548637	1	jkopt	affine_separations-corners-360596	Optimal	36	36	0	0	0	25	4731	2168
+1	redundant	548637	1	baseline	affine_separations-corners-360596	Optimal	35.99999999999999	35.99999999999999	0.000000000000003552713678800501	1	6	153	22005	7018
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360596	NodeLimit		6.699999999999994		1	6	127	13792	5873
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360596	Optimal	8.5	8.5	0	0	0	25	3816	1640
+1	redundant	548637	1	jkopt	affine_separations-slopes-360597	Optimal	813.4000000000001	813.3999999999997	0	0	0	57	9326	2816
+1	redundant	548637	1	baseline	affine_separations-slopes-360597	NodeLimit		444.1924975320828		1	8	128	18356	7771
+1	redundant	548637	1	baseline	affine_separations-corners-360597	NodeLimit		418.4254742547425		1	8	128	19742	8880
+1	redundant	548637	1	jkopt	affine_separations-corners-360597	Optimal	522.6666666666667	522.6666666666665	0	0	0	25	5334	2456
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360597	Optimal	79	79	0	0	0	57	9326	2816
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360597	NodeLimit		36.55380059230009		1	8	128	18356	7771
+1	redundant	548637	1	baseline	affine_separations-slopes-360598	NodeLimit		43.99999999999999		1	4	124	15876	6476
+1	redundant	548637	1	jkopt	affine_separations-slopes-360598	Optimal	80	80	0	0	0	57	9134	2680
+1	redundant	548637	1	jkopt	affine_separations-corners-360598	Optimal	60	60	0	0	0	25	5833	2664
+1	redundant	548637	1	baseline	affine_separations-corners-360598	NodeLimit	69.33333333333334	43.99999999999999	0	1	7	155	25104	11239
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360598	NodeLimit		3.999999999999999		1	4	124	15876	6476
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360598	Optimal	17.5	17.5	0	0	0	57	9134	2680
+1	redundant	548637	1	jkopt	affine_separations-slopes-360599	Optimal	36	36	0	0	0	58	13626	4136
+1	redundant	548637	1	baseline	affine_separations-slopes-360599	Optimal	35.99999999999999	35.99999999999999	0.0000000000000017763568394002505	1	238	784	247904	59160
+1	redundant	548637	1	baseline	affine_separations-corners-360599	Optimal	35.99999999999999	35.99999999999999	0.0000000000000017763568394002505	1	7	172	31472	10692
+1	redundant	548637	1	jkopt	affine_separations-corners-360599	Optimal	36	36	0	0	0	58	13475	4360
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360599	Optimal	2	2	0	0	0	58	13626	4136
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360599	Optimal	2	1.9999999999999996	0	1	231	795	252832	59280
+1	redundant	548637	1	baseline	affine_separations-slopes-360600	NodeLimit	700.5	503.9999999999999	0	1	5	152	20803	7773
+1	redundant	548637	1	jkopt	affine_separations-slopes-360600	Optimal	602.25	602.25	0	0	0	58	9953	2804
+1	redundant	548637	1	jkopt	affine_separations-corners-360600	Optimal	504	504	0	0	0	58	13781	3608
+1	redundant	548637	1	baseline	affine_separations-corners-360600	NodeLimit		503.9999999999999		1	68	482	139919	49358
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360600	NodeLimit	57	35.99999999999999	0	1	5	152	20803	7773
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360600	Optimal	46.5	46.5	0	0	0	58	9953	2804
+1	redundant	548637	1	jkopt	affine_separations-slopes-360601	Optimal	268	268	0	0	0	58	13350	3676
+1	redundant	548637	1	baseline	affine_separations-slopes-360601	NodeLimit	297	190.9331142152834	0	1	11	161	30252	11368
+1	redundant	548637	1	baseline	affine_separations-corners-360601	NodeLimit	654	185.33991119881594	0	1	11	158	29681	12189
+1	redundant	548637	1	jkopt	affine_separations-corners-360601	Optimal	443	443	0	0	0	58	13139	4284
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360601	Optimal	40	40	0	0	0	58	13350	3676
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360601	NodeLimit	40.5	19.933114215283457	0	1	12	159	30028	11368
+1	redundant	548637	1	baseline	affine_separations-slopes-360602	NodeLimit		191.99999999999994		1	4	127	13982	5465
+1	redundant	548637	1	jkopt	affine_separations-slopes-360602	Optimal	265.5	265.5	0	0	0	25	4003	1608
+1	redundant	548637	1	jkopt	affine_separations-corners-360602	Optimal	192	192	0	0	0	56	9806	3224
+1	redundant	548637	1	baseline	affine_separations-corners-360602	NodeLimit		191.99999999999994		1	4	128	18254	7952
+1	redundant	548637	1	baseline	affine_separations-tradeoffs-360602	NodeLimit		11.999999999999996		1	4	127	13982	5465
+1	redundant	548637	1	jkopt	affine_separations-tradeoffs-360602	Optimal	18	18	0	0	0	25	4003	1608
+1	redundant	874115	1	baseline	affine_separations-slopes-360593	NodeLimit	306	185.38144329896906	0	1	11	205	32579	13162
+1	redundant	874115	1	jkopt	affine_separations-slopes-360593	Optimal	270	270	0	0	0	57	11088	3124
+1	redundant	874115	1	jkopt	affine_separations-corners-360593	Optimal	108	108	0	0	0	57	9211	2956
+1	redundant	874115	1	baseline	affine_separations-corners-360593	Optimal	107.99999999999997	107.99999999999997	0.000000000000003552713678800501	1	3	148	19563	7304
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360593	NodeLimit	75	44.099999999999994	0	1	10	205	31619	12650
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360593	Optimal	61.00000000000001	60.999999999999986	0	0	0	57	11088	3124
+1	redundant	874115	1	jkopt	affine_separations-slopes-360594	Optimal	352	352	0	0	0	57	9407	2417
+1	redundant	874115	1	baseline	affine_separations-slopes-360594	Optimal	351.99999999999994	351.99999999999994	0.000000000000003552713678800501	1	2	145	19421	5574
+1	redundant	874115	1	baseline	affine_separations-corners-360594	Optimal	351.99999999999994	351.99999999999994	0.000000000000003552713678800501	1	3	119	15457	7008
+1	redundant	874115	1	jkopt	affine_separations-corners-360594	Optimal	352	352	0	0	0	25	4939	2328
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360594	Optimal	32	32	0	0	0	57	9407	2417
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360594	Optimal	31.999999999999993	31.999999999999993	0.000000000000003552713678800501	1	2	145	19421	5574
+1	redundant	874115	1	baseline	affine_separations-slopes-360595	Optimal	483.9999999999999	483.9999999999999	0.000000000000003552713678800501	1	5	313	114254	51680
+1	redundant	874115	1	jkopt	affine_separations-slopes-360595	Optimal	484	484	0	0	0	58	13098	3800
+1	redundant	874115	1	jkopt	affine_separations-corners-360595	Optimal	684.8000000000001	684.7999999999998	0	0	0	25	6828	3248
+1	redundant	874115	1	baseline	affine_separations-corners-360595	NodeLimit	697.625	607.4418604651163	0	1	10	202	34706	14893
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360595	NodeLimit	13.33333333333333	9.965065502183394	0.000000000000008881784197001252	1	879	2094	760401	77064
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360595	Optimal	13.333333333333334	13.333333333333332	0	0	0	54	15946	5008
+1	redundant	874115	1	jkopt	affine_separations-slopes-360596	Optimal	52.5	52.5	0	0	0	26	4042	1800
+1	redundant	874115	1	baseline	affine_separations-slopes-360596	NodeLimit		44.93999999999999		1	7	129	15842	6471
+1	redundant	874115	1	baseline	affine_separations-corners-360596	Optimal	35.99999999999999	35.99999999999999	0.0000000000000017763568394002505	1	2	146	18693	6888
+1	redundant	874115	1	jkopt	affine_separations-corners-360596	Optimal	36	36	0	0	0	25	4939	2328
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360596	Optimal	8.5	8.5	0	0	0	26	4042	1800
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360596	NodeLimit		6.699999999999999		1	7	132	16142	6471
+1	redundant	874115	1	baseline	affine_separations-slopes-360597	NodeLimit		444.1924975320828		1	8	128	19436	8584
+1	redundant	874115	1	jkopt	affine_separations-slopes-360597	Optimal	813.4000000000001	813.3999999999997	0	0	0	57	9422	2816
+1	redundant	874115	1	jkopt	affine_separations-corners-360597	Optimal	522.6666666666667	522.6666666666665	0	0	0	25	5646	2696
+1	redundant	874115	1	baseline	affine_separations-corners-360597	NodeLimit		418.4254742547425		1	8	128	20358	9501
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360597	NodeLimit		36.55380059230009		1	10	131	20412	9032
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360597	Optimal	79	79	0	0	0	57	9422	2816
+1	redundant	874115	1	jkopt	affine_separations-slopes-360598	Optimal	80	80	0	0	0	25	5022	2216
+1	redundant	874115	1	baseline	affine_separations-slopes-360598	NodeLimit		43.99999999999999		1	6	127	17388	7481
+1	redundant	874115	1	baseline	affine_separations-corners-360598	NodeLimit	59.99999999999996	43.99999999999999	0.000000000000002220446049250313	1	606	1668	469558	58818
+1	redundant	874115	1	jkopt	affine_separations-corners-360598	Optimal	60	60	0	0	0	25	6145	2904
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360598	Optimal	17.5	17.5	0	0	0	25	5022	2216
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360598	NodeLimit		3.999999999999999		1	6	127	17388	7481
+1	redundant	874115	1	baseline	affine_separations-slopes-360599	Optimal	36	35.99999999999999	0	1	137	576	214969	66746
+1	redundant	874115	1	jkopt	affine_separations-slopes-360599	Optimal	36	36	0	0	0	57	13746	4136
+1	redundant	874115	1	jkopt	affine_separations-corners-360599	Optimal	36	36	0	0	0	55	13262	4360
+1	redundant	874115	1	baseline	affine_separations-corners-360599	Optimal	35.99999999999999	35.99999999999999	0.0000000000000008881784197001252	1	7	347	135770	60328
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360599	Optimal	1.9999999999999996	1.9999999999999996	0.0000000000000008881784197001252	1	141	575	210259	63674
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360599	Optimal	2	2	0	0	0	57	13746	4136
+1	redundant	874115	1	jkopt	affine_separations-slopes-360600	Optimal	602.25	602.25	0	0	0	57	10017	2804
+1	redundant	874115	1	baseline	affine_separations-slopes-360600	NodeLimit	602.25	503.9999999999999	0	1	4	149	21365	8188
+1	redundant	874115	1	baseline	affine_separations-corners-360600	Optimal	503.9999999999999	503.9999999999999	0.000000000000003552713678800501	1	3	165	26496	9398
+1	redundant	874115	1	jkopt	affine_separations-corners-360600	Optimal	504	504	0	0	0	56	11061	3608
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360600	Optimal	46.5	46.5	0	0	0	57	10017	2804
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360600	NodeLimit	46.5	35.99999999999999	0	1	4	149	21365	8188
+1	redundant	874115	1	baseline	affine_separations-slopes-360601	NodeLimit	297	190.93311421528344	0	1	9	160	31398	11895
+1	redundant	874115	1	jkopt	affine_separations-slopes-360601	Optimal	268	268	0	0	0	59	13550	3676
+1	redundant	874115	1	jkopt	affine_separations-corners-360601	Optimal	443	443	0	0	0	58	13299	4284
+1	redundant	874115	1	baseline	affine_separations-corners-360601	NodeLimit	786.6666666666666	185.33991119881594	0	1	9	157	32995	14098
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360601	NodeLimit	40.5	19.933114215283474	0	1	10	158	31174	11895
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360601	Optimal	40	40	0	0	0	59	13550	3676
+1	redundant	874115	1	jkopt	affine_separations-slopes-360602	Optimal	265.5	265.5	0	0	0	25	4211	1768
+1	redundant	874115	1	baseline	affine_separations-slopes-360602	NodeLimit		191.99999999999994		1	3	125	14030	5759
+1	redundant	874115	1	baseline	affine_separations-corners-360602	NodeLimit		191.99999999999994		1	4	127	18810	8417
+1	redundant	874115	1	jkopt	affine_separations-corners-360602	Optimal	192	192	0	0	0	57	10062	3224
+1	redundant	874115	1	jkopt	affine_separations-tradeoffs-360602	Optimal	18	18	0	0	0	25	4211	1768
+1	redundant	874115	1	baseline	affine_separations-tradeoffs-360602	NodeLimit		11.999999999999996		1	3	125	14030	5759

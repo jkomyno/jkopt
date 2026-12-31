@@ -1,0 +1,145 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	reverse	32	jkopt	pb-market-split8-70-4	Optimal	0	0	0	0	0	21	524679	232544
+1	ordered	reverse	32	baseline	pb-market-split8-70-4	Optimal	0	0	0	0	0	21	524679	232544
+1	ordered	reverse	32	baseline	prod1	Optimal	-56	-56	0	0	0	20	114608	113738
+1	ordered	reverse	32	jkopt	prod1	Optimal	-56	-56	0	0	0	20	114608	113738
+1	ordered	reverse	32	jkopt	stein9inf	Infeasible				0	0	3	1517	1508
+1	ordered	reverse	32	baseline	stein9inf	Infeasible				0	0	3	1517	1508
+1	ordered	reverse	32	baseline	noswot	Optimal	-41	-41	0	0	0	30	17048	12008
+1	ordered	reverse	32	jkopt	noswot	Optimal	-41	-41	0	0	0	30	17048	12008
+1	ordered	reverse	32	jkopt	aligninq	NodeLimit	2713	2682	0	32	3185	14751	26338986	3300801
+1	ordered	reverse	32	baseline	aligninq	NodeLimit	2713	2682	0	32	3185	14766	26486283	3300801
+1	ordered	reverse	32	baseline	bienst2	Optimal	54.59999999999991	54.59999999523271	0.00000000000028310687127941517	2	1247	1480	1259939	315604
+1	ordered	reverse	32	jkopt	bienst2	Optimal	54.59999999999991	54.59999999523271	0.00000000000028310687127941517	2	1247	1480	1259939	315604
+1	ordered	reverse	32	jkopt	misc07	Optimal	2810	2810	0	0	0	67	205088	158928
+1	ordered	reverse	32	baseline	misc07	Optimal	2810	2810	0	0	0	67	205088	158928
+1	ordered	reverse	32	baseline	csched010	Optimal	408	408	0	0	0	14	127734	82112
+1	ordered	reverse	32	jkopt	csched010	Optimal	408	408	0	0	0	14	127734	82112
+1	ordered	reverse	32	jkopt	berlin_5_8_0	NodeLimit	96	52	0	32	3252	31516	20431992	2368097
+1	ordered	reverse	32	baseline	berlin_5_8_0	NodeLimit	96	52	0	32	3252	31516	20431992	2368097
+1	ordered	reverse	32	baseline	pigeon-08	Optimal	-7000	-7000	0	0	0	638	290548	103476
+1	ordered	reverse	32	jkopt	pigeon-08	Optimal	-7000	-7000	0	0	0	638	290548	103476
+1	ordered	reverse	32	jkopt	f2gap801600	Optimal	86679	86679	0	0	0	8	121928	83528
+1	ordered	reverse	32	baseline	f2gap801600	Optimal	86679	86679	0	0	0	8	121928	83528
+1	ordered	reverse	32	baseline	neos-480878	Optimal	492.51444928794587	492.51444682537334	0.0000000000000001207801220148852	1	142	1634	4164050	1855712
+1	ordered	reverse	32	jkopt	neos-480878	Optimal	492.51444928794587	492.51444682537334	0.0000000000000001207801220148852	1	142	1634	4164050	1855712
+1	ordered	reverse	32	jkopt	22433	NodeLimit	21509	21377	0	32	1578	12555	8949637	1228265
+1	ordered	reverse	32	baseline	22433	NodeLimit	21509	21377	0	32	1578	12567	8973775	1228265
+1	ordered	reverse	32	baseline	flugplinf	Infeasible				0	0	9	826	394
+1	ordered	reverse	32	jkopt	flugplinf	Infeasible				0	0	9	826	394
+1	ordered	reverse	32	jkopt	neos-2626858-aoos	Infeasible				0	0	490	930142	136240
+1	ordered	reverse	32	baseline	neos-2626858-aoos	Infeasible				0	0	490	930142	136240
+1	ordered	reverse	32	baseline	neos-1396125	NodeLimit	3000.0523287389315	2000	0.000000000000001887379141862766	32	20386	76875	52898871	3176968
+1	ordered	reverse	32	jkopt	neos-1396125	NodeLimit	3000.0523287389315	2000	0.000000000000001887379141862766	32	20386	76875	52898871	3176968
+1	ordered	reverse	32	jkopt	assign1-5-8	Optimal	212	212	0	0	0	40	35784	12792
+1	ordered	reverse	32	baseline	assign1-5-8	Optimal	212	212	0	0	0	40	35784	12792
+1	ordered	reverse	32	baseline	bppc4-08	Optimal	53	53	0	0	0	950	1890825	882017
+1	ordered	reverse	32	jkopt	bppc4-08	Optimal	53	53	0	0	0	950	1890825	882017
+1	ordered	reverse	32	jkopt	cod105	Optimal	-12	-12	0	0	0	14	1209588	1159300
+1	ordered	reverse	32	baseline	cod105	Optimal	-12	-12	0	0	0	14	1209588	1159300
+1	ordered	reverse	32	baseline	csched007	Optimal	351	351	0	0	0	14	127734	82112
+1	ordered	reverse	32	jkopt	csched007	Optimal	351	351	0	0	0	14	127734	82112
+1	ordered	reverse	32	jkopt	csched008	Optimal	173	173	0	0	0	15	119552	75296
+1	ordered	reverse	32	baseline	csched008	Optimal	173	173	0	0	0	15	119552	75296
+1	ordered	reverse	32	baseline	enlight_hard	Optimal	37	37	0	0	0	12	23344	18824
+1	ordered	reverse	32	jkopt	enlight_hard	Optimal	37	37	0	0	0	12	23344	18824
+1	ordered	reverse	32	jkopt	exp-1-500-5-5	Optimal	65887	65887	0	6	24	893	441995	232838
+1	ordered	reverse	32	baseline	exp-1-500-5-5	Optimal	65887	65887	0	6	24	893	441995	232838
+1	ordered	reverse	32	baseline	fhnw-binpack4-4	Infeasible				0	0	1170	979004	125312
+1	ordered	reverse	32	jkopt	fhnw-binpack4-4	Infeasible				0	0	1170	979004	125312
+1	ordered	reverse	32	jkopt	gen-ip002	NodeLimit	-4640.8421368	-4839.018970886812	0	32	176	2471	680357	153519
+1	ordered	reverse	32	baseline	gen-ip002	NodeLimit	-4640.8421368	-4839.018970886812	0	32	176	2471	680357	153519
+1	ordered	reverse	32	baseline	gen-ip054	NodeLimit	8438.31151233	6767.519674767426	0	32	153	1876	566044	139618
+1	ordered	reverse	32	jkopt	gen-ip054	NodeLimit	8438.31151233	6767.519674767426	0	32	153	1876	566044	139618
+1	ordered	reverse	32	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	26	236024	162360
+1	ordered	reverse	32	baseline	glass4	NodeLimit	2000018600	800003534.5374042	0	32	1020	11057	8267249	1131571
+1	ordered	reverse	32	baseline	gmu-35-40	NodeLimit	-1737993.1842	-2406924.0052153883	0	32	5109	10032	20646447	1335744
+1	ordered	reverse	32	jkopt	gmu-35-40	NodeLimit	-1737993.1842	-2406924.0052153883	0	32	5109	10032	20646447	1335744
+1	ordered	reverse	32	jkopt	gmu-35-50	NodeLimit	-1816413.4611	-2608070.3051533415	0	32	6640	17762	64163796	2263525
+1	ordered	reverse	32	baseline	gmu-35-50	NodeLimit	-1816413.4611	-2608070.3051533415	0	32	6640	17762	64163796	2263525
+1	ordered	reverse	32	baseline	graphdraw-domain	Optimal	19686	19686	0	0	0	28	63238	45440
+1	ordered	reverse	32	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	28	63238	45440
+1	ordered	reverse	32	jkopt	ic97_potential	Optimal	3942	3942	0	0	0	30	472256	326560
+1	ordered	reverse	32	baseline	ic97_potential	Optimal	3942	3942	0	0	0	30	472256	326560
+1	ordered	reverse	32	baseline	mad	Optimal	0.026800000000000157	0.02679999999998976	0.0000000000000000002168404344971009	0	0	109	932196	817232
+1	ordered	reverse	32	jkopt	mad	Optimal	0.026800000000000157	0.02679999999998976	0.0000000000000000002168404344971009	0	0	109	932196	817232
+1	ordered	reverse	32	jkopt	markshare2	Optimal	1	1	0	0	0	26	520912	199400
+1	ordered	reverse	32	baseline	markshare2	Optimal	1	1	0	0	0	26	520912	199400
+1	ordered	reverse	32	baseline	markshare_4_0	Optimal	1	1	0	0	0	24	239160	98592
+1	ordered	reverse	32	jkopt	markshare_4_0	Optimal	1	1	0	0	0	24	239160	98592
+1	ordered	reverse	32	jkopt	mas74	NodeLimit	86145.8261141	10523.639373424172	0.0000000000009094947017729282	32	1069	1931	1281640	360598
+1	ordered	reverse	32	baseline	mas74	NodeLimit	86145.8261141	10523.639373424172	0.0000000000009094947017729282	32	1069	1931	1281640	360598
+1	ordered	reverse	32	baseline	mas76	NodeLimit	127742.61035999988	38912.30119600821	0.00000000011641532182693481	32	735	1444	1063330	347386
+1	ordered	reverse	32	jkopt	mas76	NodeLimit	127742.61035999988	38912.30119600821	0.00000000011641532182693481	32	735	1444	1063330	347386
+1	ordered	reverse	32	jkopt	mik-250-20-75-4	Optimal	-52301	-52301	0	0	0	894	531764	280126
+1	ordered	reverse	32	baseline	mik-250-20-75-4	Optimal	-52301	-52301	0	0	0	894	531764	280126
+1	ordered	reverse	32	baseline	neos-2657525-crna	Optimal	1.810748	1.8107479999999998	0	0	0	1853	4226756	769096
+1	ordered	reverse	32	jkopt	neos-2657525-crna	Optimal	1.810748	1.8107479999999998	0	0	0	1853	4226756	769096
+1	ordered	reverse	32	jkopt	neos-3046615-murg	Optimal	1600	1600	0	0	0	15	11538	6272
+1	ordered	reverse	32	baseline	neos-3046615-murg	Optimal	1600	1600	0	0	0	15	11538	6272
+1	ordered	reverse	32	baseline	neos-3627168-kasai	Optimal	988585.62	988585.62	0.000000000010685230478202357	0	0	3552	3278922	702272
+1	ordered	reverse	32	jkopt	neos-3627168-kasai	Optimal	988585.62	988585.62	0.000000000010685230478202357	0	0	3552	3278922	702272
+1	ordered	reverse	32	jkopt	neos-3754480-nidda	Optimal	12941.738385617775	12941.73838561697	0	0	0	144	254887	15616
+1	ordered	reverse	32	baseline	neos-3754480-nidda	Optimal	12941.738385617775	12941.73838561697	0	0	0	144	254887	15616
+1	ordered	reverse	32	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	11	88528	70384
+1	ordered	reverse	32	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	11	88528	70384
+1	ordered	reverse	32	jkopt	neos-4954672-berkel	NodeLimit	2665774	2325968	0	32	4269	38516	39503786	4080842
+1	ordered	reverse	32	baseline	neos-4954672-berkel	NodeLimit	2665774	2325968	0	32	4269	38521	39585962	4080842
+1	ordered	reverse	32	baseline	neos-860300	Optimal	3201	3201	0	0	0	24	484886	287601
+1	ordered	reverse	32	jkopt	neos-860300	Optimal	3201	3201	0	0	0	24	484886	287601
+1	ordered	reverse	32	jkopt	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	389	640598	189567
+1	ordered	reverse	32	baseline	neos-911970	Optimal	54.76000000000012	54.75999999999979	0	0	0	389	640598	189567
+1	ordered	reverse	32	baseline	neos17	NodeLimit	0.18479577422577423	0.06730183334670817	0.00000000000000016219664500383146	32	1980	30354	23691380	2194138
+1	ordered	reverse	32	jkopt	neos17	NodeLimit	0.18479577422577423	0.06730183334670817	0.00000000000000016219664500383146	32	1980	30354	23691380	2194138
+1	ordered	reverse	32	jkopt	neos5	Optimal	15	15	0	0	0	102	48827	27856
+1	ordered	reverse	32	baseline	neos5	Optimal	15	15	0	0	0	102	48827	27856
+1	ordered	reverse	32	baseline	neos859080	Infeasible				0	0	400	121384	86440
+1	ordered	reverse	32	jkopt	neos859080	Infeasible				0	0	400	121384	86440
+1	ordered	reverse	32	jkopt	pk1	NodeLimit	62	0	0	32	650	3658	1432236	203200
+1	ordered	reverse	32	baseline	pk1	NodeLimit	62	0	0	32	650	3650	1419628	203200
+1	ordered	reverse	32	baseline	ran14x18-disj-8	Optimal	3712	3712	0.000000002500000401139957	0	0	25	457504	320944
+1	ordered	reverse	32	jkopt	ran14x18-disj-8	Optimal	3712	3712	0.000000002500000401139957	0	0	25	457504	320944
+1	ordered	reverse	32	jkopt	sp150x300d	Optimal	69	69	0	0	0	20	120008	54008
+1	ordered	reverse	32	baseline	sp150x300d	Optimal	69	69	0	0	0	20	120008	54008
+1	ordered	reverse	32	baseline	supportcase26	Optimal	1745.1241823460332	1745.1241823460323	0	0	0	101	109600	44704
+1	ordered	reverse	32	jkopt	supportcase26	Optimal	1745.1241823460332	1745.1241823460323	0	0	0	101	109600	44704
+1	ordered	reverse	32	jkopt	timtab1	NodeLimit	764771.99999978	677015.6666652653	0.000000000000000000009430404007103933	32	6560	71	3871007	2294168
+1	ordered	reverse	32	baseline	timtab1	NodeLimit	764771.99999978	677015.6666652653	0.000000000000000000009430404007103933	32	6560	71	3871007	2294168
+1	ordered	reverse	32	baseline	tr12-30	Optimal	130596	130596	0	0	0	15	837588	766392
+1	ordered	reverse	32	jkopt	tr12-30	Optimal	130596	130596	0	0	0	15	837588	766392
+1	ordered	reverse	32	jkopt	gen-ip021	NodeLimit	2715.169881612	2327.842584486429	0	32	161	1887	578698	141969
+1	ordered	reverse	32	baseline	gen-ip021	NodeLimit	2715.169881612	2327.842584486429	0	32	161	1887	578698	141969
+1	ordered	reverse	32	baseline	neos-2652786-brda	Optimal	4.7924996	4.792499599999999	0	0	0	1263	1535190	225680
+1	ordered	reverse	32	jkopt	neos-2652786-brda	Optimal	4.7924996	4.792499599999999	0	0	0	1263	1535190	225680
+1	ordered	reverse	32	jkopt	dell	Infeasible				1	278	1304	1566789	671182
+1	ordered	reverse	32	baseline	dell	Infeasible				1	278	1309	1597752	671182
+1	ordered	reverse	32	baseline	neos-3610040-iskar	Optimal	37	37	0	2	122	2409	1997931	975544
+1	ordered	reverse	32	jkopt	neos-3610040-iskar	Optimal	37	37	0	2	122	2409	1997931	975544
+1	ordered	reverse	32	jkopt	qnet1	NodeLimit	16029.692680999999	15963.382842554174	0.00000000001432454155292362	32	7514	29673	51729158	3010799
+1	ordered	reverse	32	baseline	qnet1	NodeLimit	16029.692680999999	15963.382842554174	0.00000000001432454155292362	32	7514	29673	51729158	3010799
+1	ordered	reverse	32	baseline	opt1217	Optimal	-16	-16	0	0	0	9	17644	10036
+1	ordered	reverse	32	jkopt	opt1217	Optimal	-16	-16	0	0	0	9	17644	10036
+1	ordered	reverse	32	jkopt	f2gap401600	Optimal	82307	82307	0	0	0	8	106272	67872
+1	ordered	reverse	32	baseline	f2gap401600	Optimal	82307	82307	0	0	0	8	106272	67872
+1	ordered	reverse	32	baseline	supportcase20	Optimal	45592	45592	0	0	0	10	37039	24088
+1	ordered	reverse	32	jkopt	supportcase20	Optimal	45592	45592	0	0	0	10	37039	24088
+1	ordered	reverse	32	jkopt	nsa	Optimal	120	120	0	0	0	104	82156	31808
+1	ordered	reverse	32	baseline	nsa	Optimal	120	120	0	0	0	104	82156	31808
+1	ordered	reverse	32	baseline	bppc8-02	NodeLimit	526	507	0	32	1038	9207	3716314	672018
+1	ordered	reverse	32	jkopt	bppc8-02	NodeLimit	526	507	0	32	1038	9207	3716314	672018
+1	ordered	reverse	32	jkopt	neos-2656603-coxs	Infeasible				0	0	1331	5488284	922784
+1	ordered	reverse	32	baseline	neos-2656603-coxs	Infeasible				0	0	1331	5488284	922784
+1	ordered	reverse	32	baseline	neos-3135526-osun	Infeasible				0	0	56	8768	6784
+1	ordered	reverse	32	jkopt	neos-3135526-osun	Infeasible				0	0	57	13376	6784
+1	ordered	reverse	32	jkopt	mik-250-20-75-5	Optimal	-51532	-51532	0	0	0	894	531516	279998
+1	ordered	reverse	32	baseline	mik-250-20-75-5	Optimal	-51532	-51532	0	0	0	894	531516	279998
+1	ordered	reverse	32	baseline	neos-5140963-mincio	Optimal	14393	14393	0	0	0	38	876706	857332
+1	ordered	reverse	32	jkopt	neos-5140963-mincio	Optimal	14393	14393	0	0	0	38	876706	857332
+1	ordered	reverse	32	jkopt	timtab1CUTS	NodeLimit	764771.99999978	677015.6666652653	0.0000000000006252776074688882	32	6560	71	3871007	2294168
+1	ordered	reverse	32	baseline	timtab1CUTS	NodeLimit	764771.99999978	677015.6666652653	0.0000000000006252776074688882	32	6560	71	3871007	2294168
+1	ordered	reverse	32	baseline	sp98ir	NodeLimit	266098096.8	216807460.5230353	0	32	2921	33295	62865322	7722470
+1	ordered	reverse	32	jkopt	sp98ir	NodeLimit	266098096.8	216807460.5230353	0	32	2921	33295	62865322	7722470
+1	ordered	reverse	32	jkopt	enlight8	Optimal	27	27	0	0	0	11	12256	10112
+1	ordered	reverse	32	baseline	enlight8	Optimal	27	27	0	0	0	11	12256	10112
+1	ordered	reverse	32	baseline	neos-1430701	Optimal	-77	-77	0	0	0	240	230464	112020
+1	ordered	reverse	32	jkopt	neos-1430701	Optimal	-77	-77	0	0	0	240	230464	112020

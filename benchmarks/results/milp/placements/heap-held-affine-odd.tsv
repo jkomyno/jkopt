@@ -1,0 +1,121 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	odd	548637	1	jkopt	affine_separations-slopes-360593	Optimal	270	270	0	0	0	54	10288	3124
+1	odd	548637	1	baseline	affine_separations-slopes-360593	NodeLimit	303.1494845360825	185.38144329896903	0	1	8	199	30079	13210
+1	odd	548637	1	baseline	affine_separations-corners-360593	NodeLimit		107.99999999999997		1	5	154	20924	8334
+1	odd	548637	1	jkopt	affine_separations-corners-360593	Optimal	108	108	0	0	0	55	8811	2956
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360593	Optimal	61.00000000000001	60.999999999999986	0	0	0	54	10288	3124
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360593	NodeLimit	61	44.099999999999994	0.00000000000007105427357601002	1	417	1198	270345	48385
+1	odd	548637	1	baseline	affine_separations-slopes-360594	Optimal	351.99999999999994	351.99999999999994	0.000000000000012434497875801753	1	3	146	16981	5829
+1	odd	548637	1	jkopt	affine_separations-slopes-360594	Optimal	352	352	0	0	0	55	7783	2336
+1	odd	548637	1	jkopt	affine_separations-corners-360594	Optimal	352	352	0	0	0	55	8551	2880
+1	odd	548637	1	baseline	affine_separations-corners-360594	Optimal	351.99999999999994	351.99999999999994	0.000000000000012434497875801753	1	4	121	15370	6834
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360594	Optimal	31.999999999999993	31.999999999999993	0.000000000000012434497875801753	1	3	146	16981	5829
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360594	Optimal	32	32	0	0	0	55	7783	2336
+1	odd	548637	1	jkopt	affine_separations-slopes-360595	Optimal	484	484	0	0	0	54	12274	3800
+1	odd	548637	1	baseline	affine_separations-slopes-360595	Optimal	483.9999999999999	483.9999999999999	0.000000000000012434497875801753	1	5	311	116995	53556
+1	odd	548637	1	baseline	affine_separations-corners-360595	NodeLimit	794	607.4418604649928	0	1	10	153	28332	12054
+1	odd	548637	1	jkopt	affine_separations-corners-360595	Optimal	684.8000000000001	684.7999999999998	0	0	0	55	11556	3928
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360595	Optimal	13.333333333333334	13.333333333333332	0	0	0	51	15158	5008
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360595	NodeLimit	13.333333333333329	9.965065502183396	0.000000000000012434497875801753	1	691	1736	665921	84616
+1	odd	548637	1	baseline	affine_separations-slopes-360596	NodeLimit		44.93999999999106		1	6	130	14980	6678
+1	odd	548637	1	jkopt	affine_separations-slopes-360596	Optimal	52.5	52.5	0	0	0	57	7212	2252
+1	odd	548637	1	jkopt	affine_separations-corners-360596	Optimal	36	36	0	0	0	55	8551	2880
+1	odd	548637	1	baseline	affine_separations-corners-360596	Optimal	35.99999999999999	35.99999999999999	0.00000000000004973799150320701	1	5	151	19429	7185
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360596	NodeLimit		6.699999999999995		1	6	129	14836	6678
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360596	Optimal	8.5	8.5	0	0	0	57	7212	2252
+1	odd	548637	1	jkopt	affine_separations-slopes-360597	Optimal	813.4000000000001	813.3999999999997	0	0	0	55	8942	2816
+1	odd	548637	1	baseline	affine_separations-slopes-360597	NodeLimit		444.19249753208277		1	7	127	18676	8249
+1	odd	548637	1	baseline	affine_separations-corners-360597	NodeLimit		418.42547425474254		1	8	127	19454	8880
+1	odd	548637	1	jkopt	affine_separations-corners-360597	Optimal	522.6666666666667	522.6666666666665	0	0	0	54	9358	3224
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360597	Optimal	79	79	0	0	0	55	8942	2816
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360597	NodeLimit		36.553800592275536		1	7	128	18844	8249
+1	odd	548637	1	baseline	affine_separations-slopes-360598	NodeLimit		43.99999999999999		1	4	123	16084	6890
+1	odd	548637	1	jkopt	affine_separations-slopes-360598	Optimal	80	80	0	0	0	55	8750	2680
+1	odd	548637	1	jkopt	affine_separations-corners-360598	Optimal	60	60	0	0	0	55	10505	3556
+1	odd	548637	1	baseline	affine_separations-corners-360598	NodeLimit	60	43.99999999999999	0	1	328	1187	323114	55734
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360598	NodeLimit		3.999999999999999		1	4	123	16084	6890
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360598	Optimal	17.5	17.5	0	0	0	55	8750	2680
+1	odd	548637	1	jkopt	affine_separations-slopes-360599	Optimal	36	36	0	0	0	56	15658	4136
+1	odd	548637	1	baseline	affine_separations-slopes-360599	Optimal	35.99999999999999	35.99999999999999	0.000000000000024868995751603507	1	205	681	249442	65208
+1	odd	548637	1	baseline	affine_separations-corners-360599	Optimal	35.99999999999999	35.99999999999999	0.000000000000024868995751603507	1	7	163	32825	12287
+1	odd	548637	1	jkopt	affine_separations-corners-360599	Optimal	36	36	0	0	0	51	12398	4360
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360599	Optimal	2	2	0	0	0	56	15658	4136
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360599	Optimal	2	1.9999999999999996	0	1	292	924	331152	67544
+1	odd	548637	1	baseline	affine_separations-slopes-360600	NodeLimit	700.5	503.9999999999999	0	1	5	150	24901	8842
+1	odd	548637	1	jkopt	affine_separations-slopes-360600	Optimal	602.25	602.25	0	0	0	56	12193	2804
+1	odd	548637	1	jkopt	affine_separations-corners-360600	Optimal	504	504	0	0	0	56	12117	3608
+1	odd	548637	1	baseline	affine_separations-corners-360600	NodeLimit		503.9999999999999		1	74	481	147215	54254
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360600	NodeLimit	57	35.99999999999999	0	1	5	150	24901	8842
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360600	Optimal	46.5	46.5	0	0	0	56	12193	2804
+1	odd	548637	1	jkopt	affine_separations-slopes-360601	Optimal	268	268	0	0	0	56	12726	3676
+1	odd	548637	1	baseline	affine_separations-slopes-360601	NodeLimit	297	190.93311421528344	0	1	11	158	31326	11991
+1	odd	548637	1	baseline	affine_separations-corners-360601	NodeLimit	443.0000000000001	185.3399111988159	0.0000000000000013322676295501878	1	1075	2375	763505	86388
+1	odd	548637	1	jkopt	affine_separations-corners-360601	Optimal	443	443	0	0	0	54	13666	4284
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360601	Optimal	40	40	0	0	0	56	12726	3676
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360601	NodeLimit	40.5	19.933114215283478	0	1	12	156	31102	11991
+1	odd	548637	1	baseline	affine_separations-slopes-360602	NodeLimit		191.99999999999994		1	4	128	17266	6062
+1	odd	548637	1	jkopt	affine_separations-slopes-360602	Optimal	265.5	265.5	0	0	0	56	10247	2361
+1	odd	548637	1	jkopt	affine_separations-corners-360602	Optimal	192	192	0	0	0	54	9358	3224
+1	odd	548637	1	baseline	affine_separations-corners-360602	NodeLimit		191.99999999999994		1	4	125	17582	7760
+1	odd	548637	1	baseline	affine_separations-tradeoffs-360602	NodeLimit		11.999999999999996		1	4	128	17266	6062
+1	odd	548637	1	jkopt	affine_separations-tradeoffs-360602	Optimal	18	18	0	0	0	56	10247	2361
+1	odd	874115	1	baseline	affine_separations-slopes-360593	NodeLimit	306	185.38144329896903	0	1	11	197	29162	11763
+1	odd	874115	1	jkopt	affine_separations-slopes-360593	Optimal	270	270	0	0	0	54	10224	3124
+1	odd	874115	1	jkopt	affine_separations-corners-360593	Optimal	108	108	0	0	0	55	8683	2956
+1	odd	874115	1	baseline	affine_separations-corners-360593	Optimal	107.99999999999997	107.99999999999997	0.0000000000000026645352591003757	1	3	147	18777	6888
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360593	NodeLimit	75	44.1	0	1	10	197	28202	11251
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360593	Optimal	61.00000000000001	60.999999999999986	0	0	0	54	10224	3124
+1	odd	874115	1	jkopt	affine_separations-slopes-360594	Optimal	352	352	0	0	0	54	7687	2336
+1	odd	874115	1	baseline	affine_separations-slopes-360594	Optimal	351.99999999999994	351.99999999999994	0.0000000000000026645352591003757	1	2	144	17205	6291
+1	odd	874115	1	baseline	affine_separations-corners-360594	Optimal	351.99999999999994	351.99999999999994	0.0000000000000026645352591003757	1	3	118	15177	6801
+1	odd	874115	1	jkopt	affine_separations-corners-360594	Optimal	352	352	0	0	0	54	8391	2880
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360594	Optimal	32	32	0	0	0	54	7687	2336
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360594	Optimal	31.999999999999993	31.999999999999993	0.0000000000000026645352591003757	1	2	144	17205	6291
+1	odd	874115	1	baseline	affine_separations-slopes-360595	Optimal	483.9999999999999	483.9999999999999	0.0000000000000026645352591003757	1	5	315	128378	59456
+1	odd	874115	1	jkopt	affine_separations-slopes-360595	Optimal	484	484	0	0	0	54	12370	3800
+1	odd	874115	1	jkopt	affine_separations-corners-360595	Optimal	684.8000000000001	684.7999999999998	0	0	0	57	14468	3928
+1	odd	874115	1	baseline	affine_separations-corners-360595	NodeLimit	794	607.4418604649928	0	1	13	158	33912	13755
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360595	NodeLimit	13.333333333333332	9.965065502183402	0.000000000000006217248937900877	1	448	1242	519656	84818
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360595	Optimal	13.333333333333334	13.333333333333332	0	0	0	51	15318	5008
+1	odd	874115	1	jkopt	affine_separations-slopes-360596	Optimal	52.5	52.5	0	0	0	57	9824	2356
+1	odd	874115	1	baseline	affine_separations-slopes-360596	NodeLimit		44.93999999999105		1	7	130	17416	6519
+1	odd	874115	1	baseline	affine_separations-corners-360596	Optimal	35.99999999999999	35.99999999999999	0.000000000000012434497875801753	1	2	144	18173	6729
+1	odd	874115	1	jkopt	affine_separations-corners-360596	Optimal	36	36	0	0	0	54	8391	2880
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360596	Optimal	8.5	8.5	0	0	0	57	9824	2356
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360596	NodeLimit		6.699999999999997		1	7	132	17580	6519
+1	odd	874115	1	baseline	affine_separations-slopes-360597	NodeLimit		444.1924975319747		1	7	128	19526	8928
+1	odd	874115	1	jkopt	affine_separations-slopes-360597	Optimal	813.4000000000001	813.3999999999997	0	0	0	54	8878	2816
+1	odd	874115	1	jkopt	affine_separations-corners-360597	Optimal	522.6666666666667	522.6666666666665	0	0	0	54	9358	3224
+1	odd	874115	1	baseline	affine_separations-corners-360597	NodeLimit		418.4254742546601		1	8	128	19694	8928
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360597	NodeLimit		36.55380059227554		1	7	128	19526	8928
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360597	Optimal	79	79	0	0	0	54	8878	2816
+1	odd	874115	1	jkopt	affine_separations-slopes-360598	Optimal	80	80	0	0	0	54	8686	2680
+1	odd	874115	1	baseline	affine_separations-slopes-360598	NodeLimit		43.99999999999999		1	6	125	17494	7953
+1	odd	874115	1	baseline	affine_separations-corners-360598	NodeLimit	60.00000000000001	43.99999999999999	0	1	5	145	22717	9568
+1	odd	874115	1	jkopt	affine_separations-corners-360598	Optimal	60	60	0	0	0	54	10313	3556
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360598	Optimal	17.5	17.5	0	0	0	54	8686	2680
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360598	NodeLimit		3.999999999999999		1	6	125	17494	7953
+1	odd	874115	1	baseline	affine_separations-slopes-360599	Optimal	36	35.99999999999999	0	1	148	562	197018	64784
+1	odd	874115	1	jkopt	affine_separations-slopes-360599	Optimal	36	36	0	0	0	55	12810	4136
+1	odd	874115	1	jkopt	affine_separations-corners-360599	Optimal	36	36	0	0	0	53	13966	4360
+1	odd	874115	1	baseline	affine_separations-corners-360599	Optimal	35.99999999999999	35.99999999999999	0.000000000000006217248937900877	1	7	346	143700	63408
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360599	Optimal	2.0000000000000013	1.9999999999999996	0	1	146	567	195578	60564
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360599	Optimal	2	2	0	0	0	55	12810	4136
+1	odd	874115	1	jkopt	affine_separations-slopes-360600	Optimal	602.25	602.25	0	0	0	56	12193	2804
+1	odd	874115	1	baseline	affine_separations-slopes-360600	NodeLimit	700.5	503.9999999999999	0	1	4	149	24613	8698
+1	odd	874115	1	baseline	affine_separations-corners-360600	Optimal	503.9999999999999	503.9999999999999	0.000000000000012434497875801753	1	3	164	26404	9518
+1	odd	874115	1	jkopt	affine_separations-corners-360600	Optimal	504	504	0	0	0	54	10517	3608
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360600	Optimal	46.5	46.5	0	0	0	56	12193	2804
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360600	NodeLimit	57	35.99999999999999	0	1	4	149	24613	8698
+1	odd	874115	1	baseline	affine_separations-slopes-360601	NodeLimit	540	190.9331142152834	0	1	9	154	30502	12453
+1	odd	874115	1	jkopt	affine_separations-slopes-360601	Optimal	268	268	0	0	0	56	12790	3676
+1	odd	874115	1	jkopt	affine_separations-corners-360601	Optimal	443	443	0	0	0	56	12675	4284
+1	odd	874115	1	baseline	affine_separations-corners-360601	NodeLimit	470	185.3399111988159	0	1	9	163	35892	16867
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360601	NodeLimit	48	19.933114215283474	0	1	10	152	30278	12453
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360601	Optimal	40	40	0	0	0	56	12790	3676
+1	odd	874115	1	jkopt	affine_separations-slopes-360602	Optimal	265.5	265.5	0	0	0	54	7399	2200
+1	odd	874115	1	baseline	affine_separations-slopes-360602	NodeLimit		191.99999999999994		1	3	124	14046	5807
+1	odd	874115	1	baseline	affine_separations-corners-360602	NodeLimit		191.99999999999994		1	4	127	18794	8657
+1	odd	874115	1	jkopt	affine_separations-corners-360602	Optimal	192	192	0	0	0	54	9454	3224
+1	odd	874115	1	jkopt	affine_separations-tradeoffs-360602	Optimal	18	18	0	0	0	54	7399	2200
+1	odd	874115	1	baseline	affine_separations-tradeoffs-360602	NodeLimit		11.999999999999996		1	3	124	14046	5807

@@ -1,0 +1,81 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	split	387191	1	jkopt	dependencies-sums-571931	Optimal	1218	1218	0	0	0	70	10778	2728
+1	split	387191	1	baseline	dependencies-sums-571931	NodeLimit		1005.9999999999993		1	4	188	25502	10037
+1	split	387191	1	baseline	dependencies-bundles-571931	NodeLimit		195.99999999999994		1	6	152	26974	10772
+1	split	387191	1	jkopt	dependencies-bundles-571931	Optimal	378	378	0	0	0	80	14661	3912
+1	split	387191	1	jkopt	dependencies-sums-571932	Optimal	678	678	0	0	0	82	15974	3008
+1	split	387191	1	baseline	dependencies-sums-571932	NodeLimit	678	552.9999999999999	0	1	8	178	30696	10081
+1	split	387191	1	baseline	dependencies-bundles-571932	NodeLimit	308	251.99999999999994	0	1	9	221	42652	17258
+1	split	387191	1	jkopt	dependencies-bundles-571932	Optimal	268	268	0	0	0	66	14112	4712
+1	split	387191	1	jkopt	dependencies-sums-571933	Optimal	541	541	0	0	0	71	12404	2860
+1	split	387191	1	baseline	dependencies-sums-571933	NodeLimit		479.99999999999983		1	6	191	29858	11422
+1	split	387191	1	baseline	dependencies-bundles-571933	NodeLimit		167.99999999999994		1	6	146	26442	10942
+1	split	387191	1	jkopt	dependencies-bundles-571933	Optimal	506	506	0	0	0	71	13620	3852
+1	split	387191	1	jkopt	dependencies-sums-571934	Optimal	621	621	0	0	0	64	9316	2536
+1	split	387191	1	baseline	dependencies-sums-571934	NodeLimit		215.99999999999994		1	6	134	18714	7800
+1	split	387191	1	baseline	dependencies-bundles-571934	NodeLimit		203.99999999999994		1	6	135	21432	9755
+1	split	387191	1	jkopt	dependencies-bundles-571934	Optimal	505	505	0	0	0	63	10256	3412
+1	split	387191	1	jkopt	dependencies-sums-571935	Optimal	563	563	0	0	0	79	21992	5236
+1	split	387191	1	baseline	dependencies-sums-571935	NodeLimit	562.9999999999999	426.9999999999999	0.000000000000007105427357601002	1	819	1904	795944	102150
+1	split	387191	1	baseline	dependencies-bundles-571935	NodeLimit	645	398.9999999999986	0	1	609	1740	919380	143836
+1	split	387191	1	jkopt	dependencies-bundles-571935	Optimal	645	645	0	0	0	74	23549	7204
+1	split	387191	1	jkopt	dependencies-sums-571936	Optimal	398	398	0	0	0	79	17428	3172
+1	split	387191	1	baseline	dependencies-sums-571936	NodeLimit	397.99999999999994	328.99999999999994	0.000000000000007105427357601002	1	509	1318	389960	68444
+1	split	387191	1	baseline	dependencies-bundles-571936	NodeLimit		41.999999999999986		1	6	147	26022	10977
+1	split	387191	1	jkopt	dependencies-bundles-571936	Optimal	94	94	0	0	0	71	12950	3300
+1	split	387191	1	jkopt	dependencies-sums-571937	Optimal	561	561	0	0	0	64	13888	3600
+1	split	387191	1	baseline	dependencies-sums-571937	NodeLimit		445.9999999999994		1	5	179	27882	10040
+1	split	387191	1	baseline	dependencies-bundles-571937	NodeLimit	1505	454.9999999999999	0	1	10	162	37748	16522
+1	split	387191	1	jkopt	dependencies-bundles-571937	Optimal	1505	1505	0	0	0	62	14320	5260
+1	split	387191	1	jkopt	dependencies-sums-571938	Optimal	413	413	0	0	0	65	18765	4548
+1	split	387191	1	baseline	dependencies-sums-571938	NodeLimit	481	169.99999999999994	0	1	10	163	40226	14748
+1	split	387191	1	baseline	dependencies-bundles-571938	NodeLimit	192	83.99999999999997	0	1	10	231	54724	22126
+1	split	387191	1	jkopt	dependencies-bundles-571938	Optimal	192	192	0	0	0	70	17816	5464
+1	split	387191	1	jkopt	dependencies-sums-571939	Optimal	895	895	0	0	0	60	16452	4852
+1	split	387191	1	baseline	dependencies-sums-571939	NodeLimit	895	531.9999999999999	0	1	12	161	40638	16510
+1	split	387191	1	baseline	dependencies-bundles-571939	NodeLimit	506	69.99999999999999	0	1	12	159	49318	21543
+1	split	387191	1	jkopt	dependencies-bundles-571939	Optimal	466	466	0	0	0	57	18802	7024
+1	split	387191	1	jkopt	dependencies-sums-571940	Optimal	396	396	0	0	0	79	12834	2908
+1	split	387191	1	baseline	dependencies-sums-571940	NodeLimit	396	383.9999999999999	0	1	637	1543	439792	62761
+1	split	387191	1	baseline	dependencies-bundles-571940	NodeLimit	187.99999999999997	137.99999999999997	0.000000000000007105427357601002	1	622	1547	516218	78509
+1	split	387191	1	jkopt	dependencies-bundles-571940	Optimal	188	188	0	0	0	80	14262	3888
+1	split	713261	1	baseline	dependencies-sums-571931	NodeLimit		1005.9999999999993		1	4	188	25678	10172
+1	split	713261	1	jkopt	dependencies-sums-571931	Optimal	1218	1218	0	0	0	70	10810	2728
+1	split	713261	1	jkopt	dependencies-bundles-571931	Optimal	378	378	0	0	0	78	14702	3912
+1	split	713261	1	baseline	dependencies-bundles-571931	NodeLimit		195.99999999999994		1	6	150	28337	12040
+1	split	713261	1	baseline	dependencies-sums-571932	NodeLimit	678	552.9999999999999	0	1	8	178	30038	10521
+1	split	713261	1	jkopt	dependencies-sums-571932	Optimal	678	678	0	0	0	82	14694	3008
+1	split	713261	1	jkopt	dependencies-bundles-571932	Optimal	268	268	0	0	0	67	15552	4712
+1	split	713261	1	baseline	dependencies-bundles-571932	NodeLimit	267.99999999999994	251.99999999999994	0.000000000000007105427357601002	1	312	1230	419857	77030
+1	split	713261	1	baseline	dependencies-sums-571933	NodeLimit		479.99999999999983		1	6	189	29385	11182
+1	split	713261	1	jkopt	dependencies-sums-571933	Optimal	541	541	0	0	0	71	12372	2860
+1	split	713261	1	jkopt	dependencies-bundles-571933	Optimal	506	506	0	0	0	71	13716	3852
+1	split	713261	1	baseline	dependencies-bundles-571933	NodeLimit		167.99999999999994		1	6	146	27104	11481
+1	split	713261	1	baseline	dependencies-sums-571934	NodeLimit		215.99999999999994		1	6	137	22202	8358
+1	split	713261	1	jkopt	dependencies-sums-571934	Optimal	621	621	0	0	0	65	12036	2636
+1	split	713261	1	jkopt	dependencies-bundles-571934	Optimal	505	505	0	0	0	63	10384	3412
+1	split	713261	1	baseline	dependencies-bundles-571934	NodeLimit		203.99999999999994		1	6	135	22424	10583
+1	split	713261	1	baseline	dependencies-sums-571935	NodeLimit	562.9999999999999	426.9999999999999	0.000000000000014210854715202004	1	1247	2604	1151404	110332
+1	split	713261	1	jkopt	dependencies-sums-571935	Optimal	563	563	0	0	0	82	23620	5236
+1	split	713261	1	jkopt	dependencies-bundles-571935	Optimal	645	645	0	0	0	74	23645	7204
+1	split	713261	1	baseline	dependencies-bundles-571935	NodeLimit	645.0000000000001	398.9999999999986	0	1	753	1907	1052132	149232
+1	split	713261	1	baseline	dependencies-sums-571936	NodeLimit	816	328.99999999999994	0	1	6	173	33500	11151
+1	split	713261	1	jkopt	dependencies-sums-571936	Optimal	398	398	0	0	0	79	17460	3172
+1	split	713261	1	jkopt	dependencies-bundles-571936	Optimal	94	94	0	0	0	70	11702	3300
+1	split	713261	1	baseline	dependencies-bundles-571936	NodeLimit		41.999999999999986		1	6	146	26072	12230
+1	split	713261	1	baseline	dependencies-sums-571937	NodeLimit		445.9999999999994		1	4	178	28427	11468
+1	split	713261	1	jkopt	dependencies-sums-571937	Optimal	561	561	0	0	0	63	12640	3600
+1	split	713261	1	jkopt	dependencies-bundles-571937	Optimal	1505	1505	0	0	0	64	14444	5260
+1	split	713261	1	baseline	dependencies-bundles-571937	NodeLimit	1505	454.9999999999999	0	1	12	164	38830	17201
+1	split	713261	1	baseline	dependencies-sums-571938	NodeLimit	413	169.99999999999994	0	1	10	159	38997	15162
+1	split	713261	1	jkopt	dependencies-sums-571938	Optimal	413	413	0	0	0	61	16952	4548
+1	split	713261	1	jkopt	dependencies-bundles-571938	Optimal	192	192	0	0	0	70	17848	5464
+1	split	713261	1	baseline	dependencies-bundles-571938	NodeLimit	192	83.99999999999997	0	1	11	231	55257	22494
+1	split	713261	1	baseline	dependencies-sums-571939	NodeLimit	962	531.9999999999999	0	1	12	160	41528	17165
+1	split	713261	1	jkopt	dependencies-sums-571939	Optimal	895	895	0	0	0	60	16548	4852
+1	split	713261	1	jkopt	dependencies-bundles-571939	Optimal	466	466	0	0	0	57	18930	7024
+1	split	713261	1	baseline	dependencies-bundles-571939	NodeLimit	548	69.99999999999999	0	1	12	158	50252	22301
+1	split	713261	1	baseline	dependencies-sums-571940	NodeLimit	460	383.9999999999999	0	1	6	181	31902	11532
+1	split	713261	1	jkopt	dependencies-sums-571940	Optimal	396	396	0	0	0	81	15682	2908
+1	split	713261	1	jkopt	dependencies-bundles-571940	Optimal	188	188	0	0	0	76	13960	3888
+1	split	713261	1	baseline	dependencies-bundles-571940	NodeLimit	257	137.99999999999997	0	1	6	173	32330	12881

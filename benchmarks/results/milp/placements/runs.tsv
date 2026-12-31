@@ -1,0 +1,174 @@
+table	tool	baseline	candidate	options
+sample	jkopt	b89c6541	406e743a	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	b89c6541	406e743a	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	b89c6541	406e743a	--panel compact --orders original --rounds 5
+fixed	jkopt	b89c6541	406e743a	--panel compact --orders original --nodes 64
+copies	jkopt	b89c6541	406e743a	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	b89c6541	406e743a	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	b89c6541	406e743a	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	b89c6541	406e743a	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	b89c6541	406e743a	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	b89c6541	406e743a	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	b89c6541	406e743a	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	b89c6541	406e743a	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	b89c6541	406e743a	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	b89c6541	406e743a	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	b89c6541	406e743a	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	b89c6541	406e743a	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	b89c6541	406e743a	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	b89c6541	406e743a	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	b89c6541	406e743a	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	b89c6541	406e743a	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	b89c6541	406e743a	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	b89c6541	406e743a	--panel sample --form mixed-copies --orders 874231 852471
+new-shift	jkopt	b89c6541	406e743a	--panel sample --form mixed-shifted --orders 971287 387715
+new-copy	jkopt	b89c6541	406e743a	--panel sample --form mixed-copies --orders 971287 387715
+large-shift	jkopt	b89c6541	406e743a	--panel compact --form mixed-shifted --orders 629413
+large-copy	jkopt	b89c6541	406e743a	--panel compact --form mixed-copies --orders 794439
+probe-glass	jkopt	b89c6541	406e743a	--panel compact --orders original reverse 43121 --nodes 256 --only glass4
+probe-mixed	jkopt	b89c6541	406e743a	--panel compact --orders 629413 794439 169071 351867 --form mixed-shifted --nodes 1 --only glass4
+generated-distances	jkopt	b89c6541	406e743a	--panel separations --count 30 --seed 658177 --orders original --nodes 1
+generated-tilted	jkopt	b89c6541	406e743a	--panel affine-separations --count 90 --seed 658177 --orders original --nodes 64
+generated-mixed-faces	jkopt	b89c6541	406e743a	--panel affine-separations --count 30 --seed 873591 --form mixed-copies --orders 781953 --nodes 64
+generated-joined	jkopt	b89c6541	406e743a	--panel dependencies --orders original --seed 477510 --count 120 --nodes 1
+generated-joined-mixed	jkopt	b89c6541	406e743a	--panel dependencies --form mixed-shifted --orders 751953 --seed 358972 --count 80 --nodes 1
+public-ordered	jkopt	b89c6541	406e743a	--panel compact --form ordered --orders original reverse 629413 794439 169071 351867 --nodes 1 --only glass4
+public-signed	jkopt	b89c6541	406e743a	--panel compact --form signed --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-redundant	jkopt	b89c6541	406e743a	--panel compact --form redundant --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-split	jkopt	b89c6541	406e743a	--panel compact --form split --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-odd	jkopt	b89c6541	406e743a	--panel compact --form odd --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-slack	jkopt	b89c6541	406e743a	--panel compact --form slack --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-expanded	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-mixed	jkopt	b89c6541	406e743a	--panel compact --form mixed --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-objective	jkopt	b89c6541	406e743a	--panel compact --form objective --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-mixed-objective	jkopt	b89c6541	406e743a	--panel compact --form mixed-objective --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-complement	jkopt	b89c6541	406e743a	--panel compact --form complement --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-mixed-complement	jkopt	b89c6541	406e743a	--panel compact --form mixed-complement --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-shifted	jkopt	b89c6541	406e743a	--panel compact --form shifted --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-mixed-shifted	jkopt	b89c6541	406e743a	--panel compact --form mixed-shifted --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-copies	jkopt	b89c6541	406e743a	--panel compact --form copies --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+public-mixed-copies	jkopt	b89c6541	406e743a	--panel compact --form mixed-copies --orders 629413 794439 169071 351867 --nodes 1 --only glass4
+stress-known-heavy	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 123876 123877 123878 123879 123880 123881 123882 123883 123884 123885 123886 123887 123888 123889 123890 123891 123892 123893 123894 123895 123896 123897 123898 123899 --nodes 1 --only glass4
+stress-923510	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 923510 923511 923512 923513 923514 923515 923516 923517 923518 923519 923520 923521 923522 923523 923524 923525 923526 923527 923528 923529 923530 923531 923532 923533 923534 923535 923536 923537 923538 923539 923540 923541 923542 923543 923544 923545 923546 923547 923548 923549 923550 923551 923552 923553 923554 923555 923556 923557 923558 923559 923560 923561 923562 923563 923564 923565 923566 923567 923568 923569 923570 923571 923572 923573 --nodes 1 --only glass4
+stress-438201	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 438201 438202 438203 438204 438205 438206 438207 438208 438209 438210 438211 438212 438213 438214 438215 438216 438217 438218 438219 438220 438221 438222 438223 438224 438225 438226 438227 438228 438229 438230 438231 438232 438233 438234 438235 438236 438237 438238 438239 438240 438241 438242 438243 438244 438245 438246 438247 438248 438249 438250 438251 438252 438253 438254 438255 438256 438257 438258 438259 438260 438261 438262 438263 438264 438265 438266 438267 438268 438269 438270 438271 438272 438273 438274 438275 438276 438277 438278 438279 438280 438281 438282 438283 438284 438285 438286 438287 438288 438289 438290 438291 438292 438293 438294 438295 438296 --nodes 1 --only glass4
+stress-weak-mixed	jkopt	b89c6541	406e743a	--panel compact --form mixed --orders 533219 --nodes 1 --only glass4
+stress-weak-comp	jkopt	b89c6541	406e743a	--panel compact --form mixed-complement --orders 689062 --nodes 1 --only glass4
+stress-461771	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 461771 461772 461773 461774 461775 461776 461777 461778 461779 461780 461781 461782 461783 461784 461785 461786 461787 461788 461789 461790 461791 461792 461793 461794 461795 461796 461797 461798 461799 461800 461801 461802 461803 461804 461805 461806 461807 461808 461809 461810 461811 461812 461813 461814 461815 461816 461817 461818 461819 461820 461821 461822 461823 461824 461825 461826 461827 461828 461829 461830 461831 461832 461833 461834 461835 461836 461837 461838 461839 461840 --nodes 1 --only glass4
+stress-193370	jkopt	b89c6541	406e743a	--panel compact --form mixed-shifted --orders 193370 193371 193372 193373 193374 193375 193376 193377 193378 193379 193380 193381 193382 193383 193384 193385 193386 193387 193388 193389 193390 193391 193392 193393 --nodes 1 --only glass4
+stress-221841	jkopt	b89c6541	406e743a	--panel compact --form mixed-copies --orders 221841 221842 221843 221844 221845 221846 221847 221848 221849 221850 221851 221852 221853 221854 221855 221856 221857 221858 221859 221860 221861 221862 221863 221864 --nodes 1 --only glass4
+stress-250312	jkopt	b89c6541	406e743a	--panel compact --form mixed-objective --orders 250312 250313 250314 250315 250316 250317 250318 250319 250320 250321 250322 250323 250324 250325 250326 250327 250328 250329 250330 250331 250332 250333 250334 250335 --nodes 1 --only glass4
+stress-278783	jkopt	b89c6541	406e743a	--panel compact --form mixed-complement --orders 278783 278784 278785 278786 278787 278788 278789 278790 278791 278792 278793 278794 278795 278796 278797 278798 278799 278800 278801 278802 278803 278804 278805 278806 --nodes 1 --only glass4
+stress-307254	jkopt	b89c6541	406e743a	--panel compact --form mixed --orders 307254 307255 307256 307257 307258 307259 307260 307261 307262 307263 307264 307265 307266 307267 307268 307269 307270 307271 307272 307273 307274 307275 307276 307277 --nodes 1 --only glass4
+stress-687591	jkopt	b89c6541	406e743a	--panel compact --form expanded --orders 687591 687592 687593 687594 687595 687596 687597 687598 687599 687600 687601 687602 687603 687604 687605 687606 687607 687608 687609 687610 687611 687612 687613 687614 687615 687616 687617 687618 687619 687620 687621 687622 687623 687624 687625 687626 687627 687628 687629 687630 687631 687632 687633 687634 687635 687636 687637 687638 687639 687640 687641 687642 687643 687644 687645 687646 687647 687648 687649 687650 687651 687652 687653 687654 687655 687656 687657 687658 687659 687660 687661 687662 687663 687664 687665 687666 687667 687668 687669 687670 687671 687672 687673 687674 687675 687676 687677 687678 687679 687680 687681 687682 687683 687684 687685 687686 687687 687688 687689 687690 687691 687692 687693 687694 687695 687696 687697 687698 687699 687700 687701 687702 687703 687704 687705 687706 687707 687708 687709 687710 687711 687712 687713 687714 687715 687716 687717 687718 687719 687720 687721 687722 687723 687724 687725 687726 687727 687728 687729 687730 687731 687732 687733 687734 687735 687736 687737 687738 687739 687740 687741 687742 687743 687744 687745 687746 687747 687748 687749 687750 687751 687752 687753 687754 687755 687756 687757 687758 687759 687760 687761 687762 687763 687764 687765 687766 687767 687768 687769 687770 687771 687772 687773 687774 687775 687776 687777 687778 687779 687780 687781 687782 687783 687784 687785 687786 --nodes 1 --only glass4
+held-join-ordered	jkopt	b89c6541	406e743a	--panel dependencies --form ordered --orders original reverse 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-signed	jkopt	b89c6541	406e743a	--panel dependencies --form signed --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-redundant	jkopt	b89c6541	406e743a	--panel dependencies --form redundant --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-split	jkopt	b89c6541	406e743a	--panel dependencies --form split --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-odd	jkopt	b89c6541	406e743a	--panel dependencies --form odd --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-slack	jkopt	b89c6541	406e743a	--panel dependencies --form slack --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-expanded	jkopt	b89c6541	406e743a	--panel dependencies --form expanded --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-mixed	jkopt	b89c6541	406e743a	--panel dependencies --form mixed --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-objective	jkopt	b89c6541	406e743a	--panel dependencies --form objective --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-mixed-objective	jkopt	b89c6541	406e743a	--panel dependencies --form mixed-objective --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-complement	jkopt	b89c6541	406e743a	--panel dependencies --form complement --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-mixed-complement	jkopt	b89c6541	406e743a	--panel dependencies --form mixed-complement --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-shifted	jkopt	b89c6541	406e743a	--panel dependencies --form shifted --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-mixed-shifted	jkopt	b89c6541	406e743a	--panel dependencies --form mixed-shifted --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-copies	jkopt	b89c6541	406e743a	--panel dependencies --form copies --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-join-mixed-copies	jkopt	b89c6541	406e743a	--panel dependencies --form mixed-copies --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+held-affine-ordered	jkopt	b89c6541	406e743a	--panel affine-separations --form ordered --orders original reverse 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-signed	jkopt	b89c6541	406e743a	--panel affine-separations --form signed --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-redundant	jkopt	b89c6541	406e743a	--panel affine-separations --form redundant --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-split	jkopt	b89c6541	406e743a	--panel affine-separations --form split --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-odd	jkopt	b89c6541	406e743a	--panel affine-separations --form odd --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-slack	jkopt	b89c6541	406e743a	--panel affine-separations --form slack --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-expanded	jkopt	b89c6541	406e743a	--panel affine-separations --form expanded --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-mixed	jkopt	b89c6541	406e743a	--panel affine-separations --form mixed --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-objective	jkopt	b89c6541	406e743a	--panel affine-separations --form objective --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-mixed-objective	jkopt	b89c6541	406e743a	--panel affine-separations --form mixed-objective --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-complement	jkopt	b89c6541	406e743a	--panel affine-separations --form complement --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-mixed-complement	jkopt	b89c6541	406e743a	--panel affine-separations --form mixed-complement --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-shifted	jkopt	b89c6541	406e743a	--panel affine-separations --form shifted --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-mixed-shifted	jkopt	b89c6541	406e743a	--panel affine-separations --form mixed-shifted --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-copies	jkopt	b89c6541	406e743a	--panel affine-separations --form copies --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-affine-mixed-copies	jkopt	b89c6541	406e743a	--panel affine-separations --form mixed-copies --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+held-distance-ordered	jkopt	b89c6541	406e743a	--panel separations --form ordered --orders original reverse 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-signed	jkopt	b89c6541	406e743a	--panel separations --form signed --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-redundant	jkopt	b89c6541	406e743a	--panel separations --form redundant --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-split	jkopt	b89c6541	406e743a	--panel separations --form split --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-odd	jkopt	b89c6541	406e743a	--panel separations --form odd --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-slack	jkopt	b89c6541	406e743a	--panel separations --form slack --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-expanded	jkopt	b89c6541	406e743a	--panel separations --form expanded --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-mixed	jkopt	b89c6541	406e743a	--panel separations --form mixed --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-objective	jkopt	b89c6541	406e743a	--panel separations --form objective --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-mixed-objective	jkopt	b89c6541	406e743a	--panel separations --form mixed-objective --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-complement	jkopt	b89c6541	406e743a	--panel separations --form complement --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-mixed-complement	jkopt	b89c6541	406e743a	--panel separations --form mixed-complement --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-shifted	jkopt	b89c6541	406e743a	--panel separations --form shifted --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-mixed-shifted	jkopt	b89c6541	406e743a	--panel separations --form mixed-shifted --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-copies	jkopt	b89c6541	406e743a	--panel separations --form copies --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+held-distance-mixed-copies	jkopt	b89c6541	406e743a	--panel separations --form mixed-copies --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+repeat-32	jkopt	b89c6541	406e743a	--panel compact --form ordered --orders original --rounds 4 --nodes 32 --only neos-1396125
+repeat-64	jkopt	b89c6541	406e743a	--panel compact --form ordered --orders original --rounds 8 --nodes 64 --only neos-1396125
+repeat-128	jkopt	b89c6541	406e743a	--panel compact --form ordered --orders original --rounds 8 --nodes 128 --only neos-1396125
+heap-probe-glass	jkopt-heap	b89c6541	406e743a	--panel compact --orders original reverse 43121 --nodes 256 --only glass4
+heap-probe-mixed	jkopt-heap	b89c6541	406e743a	--panel compact --orders 629413 794439 169071 351867 --form mixed-shifted --nodes 1 --only glass4
+heap-generated-distances	jkopt-heap	b89c6541	406e743a	--panel separations --count 30 --seed 658177 --orders original --nodes 1
+heap-generated-tilted	jkopt-heap	b89c6541	406e743a	--panel affine-separations --count 90 --seed 658177 --orders original --nodes 64
+heap-generated-mixed-faces	jkopt-heap	b89c6541	406e743a	--panel affine-separations --count 30 --seed 873591 --form mixed-copies --orders 781953 --nodes 64
+heap-generated-joined	jkopt-heap	b89c6541	406e743a	--panel dependencies --orders original --seed 477510 --count 120 --nodes 1
+heap-generated-joined-mixed	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed-shifted --orders 751953 --seed 358972 --count 80 --nodes 1
+heap-held-join-ordered	jkopt-heap	b89c6541	406e743a	--panel dependencies --form ordered --orders original reverse 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-signed	jkopt-heap	b89c6541	406e743a	--panel dependencies --form signed --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-redundant	jkopt-heap	b89c6541	406e743a	--panel dependencies --form redundant --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-split	jkopt-heap	b89c6541	406e743a	--panel dependencies --form split --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-odd	jkopt-heap	b89c6541	406e743a	--panel dependencies --form odd --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-slack	jkopt-heap	b89c6541	406e743a	--panel dependencies --form slack --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-expanded	jkopt-heap	b89c6541	406e743a	--panel dependencies --form expanded --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-mixed	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-objective	jkopt-heap	b89c6541	406e743a	--panel dependencies --form objective --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-mixed-objective	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed-objective --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-complement	jkopt-heap	b89c6541	406e743a	--panel dependencies --form complement --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-mixed-complement	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed-complement --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-shifted	jkopt-heap	b89c6541	406e743a	--panel dependencies --form shifted --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-mixed-shifted	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed-shifted --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-copies	jkopt-heap	b89c6541	406e743a	--panel dependencies --form copies --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-join-mixed-copies	jkopt-heap	b89c6541	406e743a	--panel dependencies --form mixed-copies --orders 387191 713261 --nodes 1 --count 10 --seed 571931
+heap-held-affine-ordered	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form ordered --orders original reverse 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-signed	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form signed --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-redundant	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form redundant --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-split	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form split --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-odd	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form odd --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-slack	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form slack --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-expanded	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form expanded --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-mixed	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form mixed --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-objective	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form objective --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-mixed-objective	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form mixed-objective --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-complement	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form complement --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-mixed-complement	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form mixed-complement --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-shifted	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form shifted --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-mixed-shifted	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form mixed-shifted --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-copies	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form copies --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-affine-mixed-copies	jkopt-heap	b89c6541	406e743a	--panel affine-separations --form mixed-copies --orders 548637 874115 --nodes 1 --count 10 --seed 360593
+heap-held-distance-ordered	jkopt-heap	b89c6541	406e743a	--panel separations --form ordered --orders original reverse 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-signed	jkopt-heap	b89c6541	406e743a	--panel separations --form signed --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-redundant	jkopt-heap	b89c6541	406e743a	--panel separations --form redundant --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-split	jkopt-heap	b89c6541	406e743a	--panel separations --form split --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-odd	jkopt-heap	b89c6541	406e743a	--panel separations --form odd --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-slack	jkopt-heap	b89c6541	406e743a	--panel separations --form slack --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-expanded	jkopt-heap	b89c6541	406e743a	--panel separations --form expanded --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-mixed	jkopt-heap	b89c6541	406e743a	--panel separations --form mixed --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-objective	jkopt-heap	b89c6541	406e743a	--panel separations --form objective --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-mixed-objective	jkopt-heap	b89c6541	406e743a	--panel separations --form mixed-objective --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-complement	jkopt-heap	b89c6541	406e743a	--panel separations --form complement --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-mixed-complement	jkopt-heap	b89c6541	406e743a	--panel separations --form mixed-complement --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-shifted	jkopt-heap	b89c6541	406e743a	--panel separations --form shifted --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-mixed-shifted	jkopt-heap	b89c6541	406e743a	--panel separations --form mixed-shifted --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-copies	jkopt-heap	b89c6541	406e743a	--panel separations --form copies --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-held-distance-mixed-copies	jkopt-heap	b89c6541	406e743a	--panel separations --form mixed-copies --orders 187263 294871 --nodes 1 --count 10 --seed 472759
+heap-fixed	jkopt-heap	b89c6541	406e743a	--panel compact --orders original --nodes 64
+heap-reverse	jkopt-heap	b89c6541	406e743a	--panel compact --orders reverse --nodes 32
+heap-sample	jkopt-heap	b89c6541	406e743a	--panel sample --orders original reverse 174387 --nodes 10000
+heap-mixed	jkopt-heap	b89c6541	406e743a	--panel sample --orders 629413 --form mixed-shifted --nodes 10000
+heap-copies	jkopt-heap	b89c6541	406e743a	--panel sample --orders 794439 --form mixed-copies --nodes 10000
+heap-stress-shifted	jkopt-heap	b89c6541	406e743a	--panel compact --form mixed-shifted --orders 193370 193371 193372 193373 193374 193375 193376 193377 193379 193380 193381 193382 193383 193384 193385 193386 193387 193389 193390 193392 193393 --nodes 1 --only glass4
