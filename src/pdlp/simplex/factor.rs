@@ -1018,6 +1018,7 @@ mod tests {
     fn an_isolated_dense_column_does_not_grow_the_value_buffer() {
         let n = 2048;
         let mut factor = Factor::default();
+
         let mut d = vec![0.; n];
         d[..3 * n / 4].fill(1.);
         factor.updates.values.reserve_exact(3 * n / 4);
@@ -1039,6 +1040,7 @@ mod tests {
             for k in 0..36 {
                 // A repeated pivot can be reached through several later updates.
                 let pivot = [19, 0, n - 1, n / 2, 19, n / 3][k % 6];
+
                 for (i, v) in d.iter_mut().enumerate() {
                     let step = [2, 101, 9, 3, 5, 1][k % 6];
                     *v = if (i + 3 * k) % step == 0 {
@@ -1052,6 +1054,7 @@ mod tests {
             }
             assert!(factor.updates.pivots.iter().any(|e| e.indices.is_none()));
             assert!(factor.updates.pivots.iter().any(|e| e.indices.is_some()));
+
             for j in [0, 1, 7, 19, 63, n / 3, n / 2, n - 2, n - 1] {
                 let mut expected = vec![0.; n];
                 expected[j] = 1.;
@@ -1059,6 +1062,7 @@ mod tests {
                 let mut actual = vec![0.; n];
                 factor.unit_transpose(j, &mut actual, &mut touched);
                 assert_eq!(actual, expected, "row {j} of {n}");
+
                 if Factor::index_limit(n) == 0 {
                     assert!(touched.is_empty());
                 } else {
