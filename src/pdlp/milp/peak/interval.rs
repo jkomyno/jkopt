@@ -9,6 +9,12 @@ struct Job {
     choices: Vec<(usize, Range<usize>)>,
 }
 
+impl Job {
+    fn duration(&self) -> usize {
+        self.choices.iter().map(|(_, r)| r.len()).max().unwrap()
+    }
+}
+
 fn read(group: &[usize], loads: &[(Vec<u16>, usize)]) -> Option<Job> {
     let mut weight = None;
     let mut choices = Vec::with_capacity(group.len());
@@ -44,7 +50,7 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let mut edges = Vec::with_capacity(jobs.iter().map(|j| j.choices.len()).sum());
     let mut lengths = [0; 64];
     for (job, d) in jobs.iter().zip(&mut lengths) {
-        *d = job.choices.iter().map(|(_, r)| r.len()).max().unwrap();
+        *d = job.duration();
         for (_, r) in &job.choices {
             edges.push((r.end as u16, *d as u16, head[r.start]));
             head[r.start] = edges.len() as u16;
@@ -98,19 +104,34 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
         best = best.max(load[need]);
     }
 
-    best + fixed.iter().min().unwrap()
+    // Uneven fixed loads also contribute to the same weighted
+    // average. Use the actual demand alongside the rounded scores.
+    let area: i64 = jobs
+        .iter()
+        .zip(&lengths)
+        .map(|(j, &d)| j.weight * d as i64)
+        .sum();
+    let used: i64 = fixed
+        .iter()
+        .zip(prefix.windows(2))
+        .map(|(&w, p)| w * (p[1] - p[0]) as i64)
+        .sum();
+    let sum = prefix[n] as i64;
+    let average = (area + used + sum - 1) / sum;
+    (best + fixed.iter().min().unwrap())
+        .max(average)
+        .max(*fixed.iter().max().unwrap())
 }
 
 // For any nonnegative prices, the cheapest placement of each job
 // bounds the total priced load from below. Integer prices keep the
 // numerator exact, including when a period has a fixed contribution.
-fn price(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
+fn price(jobs: &[Job], fixed: &[i64], mut best: i64, stop: &impl Fn() -> bool) -> i64 {
     let n = fixed.len();
     let mut prices = vec![1.; n];
 
     let mut prefix = vec![0_i64; n + 1];
     let mut load = fixed.to_vec();
-    let mut best = overlap(jobs, fixed, stop);
     let mut average = 0.0_f64;
 
     for step in 1..=1024 {
@@ -165,29 +186,48 @@ fn price(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     best
 }
 
+// Give priority to placements that consume more total capacity.
+// Frequent resets limit how far repairs move jobs from this order.
+fn priority(jobs: &[Job]) -> [usize; 64] {
+    let mut area = [0; 64];
+    for (size, job) in area.iter_mut().zip(jobs) {
+        *size = job.weight * job.duration() as i64;
+    }
+    let mut order = std::array::from_fn(|i| i);
+    order[..jobs.len()].sort_unstable_by_key(|&i| std::cmp::Reverse(area[i]));
+    order
+}
+
 // Alternate earliest and latest starts. Promote the job that could not
 // fit, then restart in a fresh order after a bounded number of repairs.
 fn schedule(
     jobs: &[Job],
     fixed: &[i64],
     lower: i64,
+    guide: Option<&[usize]>,
     x: &mut [f64],
     stop: impl Fn() -> bool,
 ) -> i64 {
     let mut next = super::super::random_index(42);
 
     let mut best = i64::MAX;
-    let mut load = fixed.to_vec();
-    let mut order: Vec<_> = (0..jobs.len()).collect();
+    let mut period = [0; 256];
+    let load = &mut period[..fixed.len()];
+    let mut indices = std::array::from_fn::<_, 64, _>(|i| i);
+    let order = &mut indices[..jobs.len()];
+    let mut selected = [0; 64];
+    let attempts = if guide.is_some() {
+        super::TRIES / 8
+    } else {
+        super::TRIES
+    };
 
-    let mut selected = vec![0; jobs.len()];
-
-    for step in 0..super::TRIES as i64 {
+    for step in 0..attempts as i64 {
         if stop() {
             break;
         }
 
-        let target = if best <= lower + 1 {
+        let target = if guide.is_some() || best <= lower + 1 {
             lower
         } else {
             (lower + 1 + (step / 64) % 6).min(best - 1)
@@ -195,7 +235,11 @@ fn schedule(
 
         load.copy_from_slice(fixed);
 
-        if step % 64 == 0 {
+        if let Some(base) = guide {
+            if step % 8 == 0 {
+                order.copy_from_slice(base);
+            }
+        } else if step % 64 == 0 {
             for i in 1..jobs.len() {
                 order.swap(i, next(i + 1));
             }
@@ -203,7 +247,7 @@ fn schedule(
 
         let mut count = 0;
 
-        for &i in &order {
+        for &i in order.iter() {
             let job = &jobs[i];
             let rev = next(2) == 0;
             let idx = |k| if rev { job.choices.len() - 1 - k } else { k };
@@ -311,10 +355,23 @@ pub(super) fn trial(
     })?;
     jobs.sort_by_key(|job| (std::cmp::Reverse(job.weight), job.choices.len()));
     let fixed: Vec<_> = loads.iter().map(|&(_, v)| v as i64).collect();
-    let lower = price(&jobs, &fixed, &stop);
-
+    // Meeting the overlap bound also settles every weighted
+    // average. Price further only after the guided search misses.
+    let mut lower = overlap(&jobs, &fixed, &stop);
     let mut x = vec![0.; p.num_vars()];
-    let peak = schedule(&jobs, &fixed, lower, &mut x, stop);
+    let order = priority(&jobs);
+    let mut peak = schedule(
+        &jobs,
+        &fixed,
+        lower,
+        Some(&order[..jobs.len()]),
+        &mut x,
+        &stop,
+    );
+    if peak > lower && !stop() {
+        lower = price(&jobs, &fixed, lower, &stop);
+        peak = schedule(&jobs, &fixed, lower, None, &mut x, &stop);
+    }
     let point = if peak == i64::MAX {
         None
     } else {
@@ -356,7 +413,7 @@ mod tests {
 
         for i in 0..12 {
             let fixed = [i % 3, i / 3, 1, 2];
-            let bound = price(&jobs, &fixed, &|| false);
+            let bound = price(&jobs, &fixed, overlap(&jobs, &fixed, &|| false), &|| false);
 
             for (_, a) in &jobs[0].choices {
                 for (_, b) in &jobs[1].choices {
@@ -381,8 +438,11 @@ mod tests {
 
         // Fractional placements balance the two disjoint slots at 6.5.
         // Every integral plan places at least two jobs on the same slot.
-        assert_eq!(price(&jobs, &[0; 3], &|| false), 8);
-        assert_eq!(price(&jobs, &[8; 3], &|| false), 16);
+        for base in [0, 8] {
+            let fixed = [base; 3];
+            let lower = overlap(&jobs, &fixed, &|| false);
+            assert_eq!(price(&jobs, &fixed, lower, &|| false), base + 8);
+        }
     }
 
     #[test]
@@ -481,6 +541,48 @@ mod tests {
         let (bound, point) = super::super::evaluate(&problem, &[0, 1, 2, 3], || false).unwrap();
         assert_eq!(bound, 4.);
         assert_eq!(point.unwrap().x, [0., 1., 0., 1., 4.]);
+    }
+
+    #[test]
+    fn fixed_loads_contribute_at_their_actual_period_prices() {
+        let jobs = [Job {
+            weight: 5,
+            choices: vec![(0, 0..2), (1, 2..4)],
+        }];
+        let fixed = [0, 5, 0, 5];
+        // Each two-period span must pay two price units. The last
+        // period of each span carries both, so 30/4 rounds up to 8.
+        assert_eq!(overlap(&jobs, &fixed, &|| false), 8);
+        let fixed = [3, 3, 7, 7];
+        assert_eq!(overlap(&jobs, &fixed, &|| false), 8);
+        let fixed = [11, 0, 0, 0];
+        assert_eq!(overlap(&jobs, &fixed, &|| false), 11);
+    }
+
+    #[test]
+    fn guided_placements_keep_heavy_long_jobs_first_and_respect_stops() {
+        let jobs = [
+            Job {
+                weight: 6,
+                choices: vec![(0, 0..1), (1, 1..2)],
+            },
+            Job {
+                weight: 4,
+                choices: vec![(2, 0..2), (3, 2..4)],
+            },
+        ];
+        let order = priority(&jobs);
+        let guide = Some(&order[..2]);
+        assert_eq!(&order[..2], &[1, 0]);
+        let mut x = [0.; 4];
+        assert_eq!(
+            schedule(&jobs, &[0; 4], 6, guide, &mut x, || true),
+            i64::MAX
+        );
+        assert_eq!(x, [0.; 4]);
+        assert_eq!(schedule(&jobs, &[0; 4], 6, guide, &mut x, || false), 6);
+        assert_eq!(x[0] + x[1], 1.);
+        assert_eq!(&x[2..], &[0., 1.]);
     }
 
     #[test]
