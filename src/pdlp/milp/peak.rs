@@ -2,6 +2,7 @@
 //! Each job that cannot avoid both loads must contribute to at least one.
 //! Charge the larger load of each placement, then minimize over placements.
 
+mod assignment;
 mod interval;
 
 use super::{Incumbent, Problem, candidate};
@@ -72,138 +73,6 @@ fn pair(groups: &[Vec<usize>], a: &[u16], b: &[u16], mut left: usize, mut right:
     }
 
     split(left, right, &shared[..used])
-}
-
-#[derive(Clone)]
-struct Job {
-    weight: usize,
-    choices: Vec<(usize, u64)>,
-}
-
-// This bounded search supplies a witness only. A failed or interrupted
-// attempt leaves the independent pair bound available to the main tree.
-fn place(
-    mut jobs: Vec<Job>,
-    mut room: Vec<usize>,
-    x: &mut [f64],
-    budget: &mut usize,
-    stop: &impl Fn() -> bool,
-) -> bool {
-    if *budget == 0 || stop() {
-        return false;
-    }
-
-    *budget -= 1;
-
-    loop {
-        let mut changed = false;
-
-        for job in &mut jobs {
-            let w = job.weight;
-            let mut blocked = 0u64;
-
-            for (i, &space) in room.iter().enumerate() {
-                if space < w {
-                    blocked |= 1 << i;
-                }
-            }
-
-            job.choices.retain(|&(_, mask)| mask & blocked == 0);
-
-            if job.choices.is_empty() {
-                return false;
-            }
-
-            // Reserve every period still used by all remaining choices.
-            let common = job.choices.iter().fold(u64::MAX, |m, &(_, v)| m & v);
-
-            if common != 0 {
-                changed = true;
-
-                for (i, v) in room.iter_mut().enumerate() {
-                    if common & (1 << i) != 0 {
-                        *v -= w;
-                    }
-                }
-
-                for (_, v) in &mut job.choices {
-                    *v ^= common;
-                }
-            }
-        }
-
-        if !changed {
-            break;
-        }
-    }
-
-    let branch = jobs
-        .iter()
-        .enumerate()
-        .filter(|(_, job)| job.choices.len() > 1)
-        .min_by_key(|(_, job)| job.choices.len() * 65536 / job.weight);
-
-    if let Some((i, _)) = branch {
-        for &choice in &jobs[i].choices {
-            let mut next = jobs.clone();
-            next[i].choices = vec![choice];
-
-            if place(next, room.clone(), x, budget, stop) {
-                return true;
-            }
-            if *budget == 0 || stop() {
-                break;
-            }
-        }
-        return false;
-    }
-
-    for job in jobs {
-        x[job.choices[0].0] = 1.;
-    }
-    true
-}
-
-fn witness(
-    groups: &[Vec<usize>],
-    loads: &[(Vec<u16>, usize)],
-    peak: usize,
-    x: &mut [f64],
-    stop: impl Fn() -> bool,
-) -> Option<()> {
-    let room = loads
-        .iter()
-        .map(|(_, fixed)| peak.checked_sub(*fixed))
-        .collect::<Option<_>>()?;
-
-    let mut jobs = Vec::new();
-
-    for group in groups {
-        let mut weight = 0;
-        let mut choices = Vec::new();
-
-        for &j in group {
-            let mut mask = 0;
-
-            for (i, (load, _)) in loads.iter().enumerate() {
-                if load[j] != 0 {
-                    if weight != 0 && weight != load[j] {
-                        return None;
-                    }
-                    weight = load[j];
-                    mask |= 1 << i;
-                }
-            }
-            choices.push((j, mask));
-        }
-        jobs.push(Job {
-            weight: usize::from(weight.max(1)),
-            choices,
-        });
-    }
-
-    let mut budget = 256;
-    place(jobs, room, x, &mut budget, &stop).then_some(())
 }
 
 const TRIES: usize = 16_384;
@@ -418,17 +287,19 @@ pub(super) fn evaluate(
             best = best.max(pair(&groups, &a.0, &b.0, a.1, b.1));
         }
     }
-    if best == 0 {
-        return None;
-    }
-
+    let Some((value, plan)) = assignment::minimum(&mut groups, &loads, best, stop) else {
+        return (best != 0).then_some((best as f64, None));
+    };
     let mut x = vec![0.; n];
-    x[h] = best as f64;
-    let point = witness(&groups, &loads, best, &mut x, stop)
-        .and_then(|()| candidate(p, x, ids, 0.))
-        .filter(|v| v.violation == 0. && v.objective == best as f64);
 
-    Some((best as f64, point))
+    for &j in &plan[..groups.len()] {
+        x[j] = 1.;
+    }
+    x[h] = value as f64;
+    let point =
+        candidate(p, x, ids, 0.).filter(|v| v.violation == 0. && v.objective == value as f64);
+
+    Some((value as f64, point))
 }
 
 #[cfg(test)]
