@@ -147,6 +147,26 @@ impl Extent {
             return None;
         }
 
+        // Every switch occurs in exactly one choice equation, and
+        // every term of a choice equation must be a switch. Check
+        // the total before reserving any per-column storage.
+        let rows = p.row_bounds();
+        let mut count = 0;
+        let mut terms = 0;
+        for r in 0..p.num_rows() {
+            if rows.lower()[r] == rows.upper()[r] {
+                count += 1;
+                let size = p.constraints().row(r).0.len();
+                terms += size;
+                if !(2..=32).contains(&size) || count > GROUPS || terms > ids.len() {
+                    return None;
+                }
+            }
+        }
+        if terms != ids.len() {
+            return None;
+        }
+
         let axis = |j| Axis {
             column: j,
             cost: sign * cost[j],
@@ -172,7 +192,6 @@ impl Extent {
         // Locate the common output by a difference between two
         // continuous columns. Its coefficient is positive after orienting
         // the lower bound. Check every link in inequalities().
-        let rows = p.row_bounds();
         let peak = (0..p.num_rows()).find_map(|r| {
             let (cols, values) = p.constraints().row(r);
             let &[j, k] = cols else {
@@ -228,16 +247,6 @@ impl Extent {
             return None;
         }
 
-        let count = rows
-            .lower()
-            .iter()
-            .zip(rows.upper())
-            .filter(|(l, h)| l == h)
-            .count();
-
-        if count == 0 || count > GROUPS {
-            return None;
-        }
         let model = Self {
             peak: axis(peak),
             axes,
@@ -257,9 +266,7 @@ impl Extent {
                 model.group(p, r, &mut roles)?;
             }
         }
-        if model.arms.len() != ids.len() {
-            return None;
-        }
+        debug_assert_eq!(model.arms.len(), ids.len());
 
         let mut assigned = model.inequalities(p, &roles)?;
 
@@ -399,10 +406,6 @@ impl Extent {
 
     fn group(&mut self, p: &Problem, r: usize, roles: &mut [Role]) -> Option<()> {
         let (cols, values) = p.constraints().row(r);
-
-        if self.groups.len() >= GROUPS || !(2..=32).contains(&cols.len()) {
-            return None;
-        }
 
         // Normalize to unit increments. Endpoint sums fit in 46 bits
         // and the equality side must divide exactly.

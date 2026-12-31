@@ -143,6 +143,25 @@ fn a_grid_point_must_satisfy_even_the_inactive_inequalities() {
 }
 
 #[test]
+fn column_storage_requires_as_many_equality_terms_as_switches() {
+    let p = two([[1., 1., 2.], [0., 1., 3.]], [1., 1., 10.], false, 32.);
+    assert!(Extent::columns(&p, &IDS).is_some());
+    let rows = p.row_bounds();
+
+    // Turn the second finish inequality into a second equation.
+    // The first finish link is still available to identify the peak.
+    let mut lo = rows.lower().to_vec();
+    lo[2] = rows.upper()[2];
+    let wrong = p
+        .with_linear_rows(
+            p.constraints().clone(),
+            Bounds::new(lo, rows.upper().to_vec()).unwrap(),
+        )
+        .unwrap();
+    assert!(Extent::columns(&wrong, &IDS).is_none());
+}
+
+#[test]
 fn no_certificate_on_interruption_or_a_nonintegral_pick_total() {
     let p = two([[1., 1., 2.], [0., 1., 3.]], [1., 1., 10.], true, 32.);
     let seen = Cell::new(false);
