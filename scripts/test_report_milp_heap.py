@@ -5,6 +5,7 @@ from pathlib import Path
 
 from check_milp_forms import selection, trials
 from compare_milp_heap import FIELDS, record, validate
+from report_miplib import audit
 
 
 class HeapRecord(unittest.TestCase):
@@ -397,6 +398,56 @@ class HeapRecord(unittest.TestCase):
                 self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), instance)
                 self.assertAlmostEqual(float(b["objective"]), float(case["objective"]))
                 self.assertAlmostEqual(float(b["bound"]), float(case["objective"]))
+                self.assertLessEqual(float(b["violation"]), 1e-8, instance)
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (run["table"], instance, key))
+
+    def test_saved_restored_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 0, 0, 0),
+            "heap-check-heap-hard": (42, 0, 0, 0),
+            "heap-public-ordered": (24, 0, 0, 0),
+            "heap-public-odd": (12, 0, 0, 0),
+            "heap-public-mixed": (12, 0, 0, 0),
+            "heap-public-mixed-objective": (12, 0, 0, 0),
+            "heap-public-shifted": (12, 0, 0, 0),
+            "heap-public-mixed-shifted": (12, 0, 0, 0),
+            "heap-public-copies": (12, 0, 0, 0),
+            "heap-public-mixed-copies": (12, 0, 0, 0),
+            "heap-peak-loads-ordered": (45, 0, 0, 0),
+            "heap-peak-loads-complement": (15, 0, 0, 0),
+            "heap-peak-loads-mixed-shifted": (15, 0, 0, 0),
+            "heap-peak-loads-mixed-copies": (15, 0, 0, 0),
+            "heap-spacing-ordered": (54, 0, 0, 0),
+            "heap-spacing-complement": (18, 0, 0, 0),
+            "heap-spacing-mixed-shifted": (18, 0, 0, 0),
+            "heap-spacing-mixed-copies": (18, 0, 0, 0),
+            "heap-full-cases-ordered": (54, 0, 0, 0),
+            "heap-full-cases-complement": (18, 0, 0, 0),
+            "heap-full-cases-mixed-shifted": (18, 0, 0, 0),
+            "heap-full-cases-mixed-copies": (18, 0, 0, 0),
+            "heap-load-moves-ordered": (144, 0, 0, 0),
+            "heap-load-moves-complement": (48, 0, 0, 0),
+            "heap-load-moves-mixed-shifted": (48, 0, 0, 0),
+            "heap-load-moves-mixed-copies": (48, 0, 0, 0),
+            "heap-check-units": (4, 0, 0, 0),
+        }
+        for run, case, a, b in self.saved_pairs("restored", expected):
+            instance = case["name"]
+            if case["manifest"] == "generated" or instance in (
+                "bppc4-08", "pigeon-08", "enlight8", "enlight_hard", "f2gap401600", "f2gap801600",
+            ):
+                self.assertEqual(b["status"], "Optimal", instance)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), instance)
+                self.assertEqual(b["objective"], b["bound"], instance)
+                if case["manifest"] == "generated":
+                    self.assertEqual(float(b["objective"]), float(case["objective"]))
+                else:
+                    self.assertEqual(audit(case, b), "", instance)
                 self.assertLessEqual(float(b["violation"]), 1e-8, instance)
             else:
                 for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
