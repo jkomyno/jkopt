@@ -54,6 +54,7 @@ GENERATED = (
     "tree-choices",
     "peak-loads",
     "spacing",
+    "separations",
     "load-moves",
     "full-cases",
     "transport",
@@ -232,6 +233,10 @@ def generated(seed, count, panel="generated"):
         import check_spacing
 
         families = [(check_spacing, suite) for suite in check_spacing.SUITES]
+    elif panel == "separations":
+        import check_separations
+
+        families = [(check_separations, suite) for suite in check_separations.SUITES]
     elif panel == "peak-loads":
         import check_peak_loads
 
