@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	13	44078	26184
+1	ordered	original	1	baseline	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	14	117838	93256
+1	ordered	reverse	1	baseline	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	14	117838	93256
+1	ordered	reverse	1	jkopt	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	13	44078	26184
+1	ordered	329409	1	jkopt	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	13	44078	26184
+1	ordered	329409	1	baseline	setup_prices-crowded-721694	Optimal	150376	150376	0	0	0	14	117838	93256

@@ -1,0 +1,7 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	generated	line_profiles-crowded-4231941	jkopt	1	Optimal	opt	1268	1268	min	1.2680000000000000e3	1.2680000000000000e3	0.0	0	0	0	1	1	1e-08	36332812	9995435	3.86	0.000484333	0.000485708	0.005331	1	1				0
+1	ordered	original	generated	line_profiles-crowded-4231941	baseline	2	NodeLimit	opt	1268	1268	min		1.2640000000000000e3			1	136	1	1	1e-08	52997869	12224968	4.38		0.001049709	0.00561	0	0				0
+1	ordered	reverse	generated	line_profiles-crowded-4231941	baseline	1	NodeLimit	opt	1268	1268	min		1.2640000000000000e3			1	136	1	1	1e-08	52815969	12029502	4.39		0.001082750	0.005582	0	0				0
+1	ordered	reverse	generated	line_profiles-crowded-4231941	jkopt	2	Optimal	opt	1268	1268	min	1.2680000000000000e3	1.2680000000000000e3	0.0	0	0	0	1	1	1e-08	36340820	9680157	3.83	0.000457166	0.000458625	0.004778	1	1				0
+1	ordered	518939	generated	line_profiles-crowded-4231941	jkopt	1	Optimal	opt	1268	1268	min	1.2680000000000000e3	1.2680000000000000e3	0.0	0	0	0	1	1	1e-08	36187494	9802678	3.78	0.000466917	0.000467959	0.005117	1	1				0
+1	ordered	518939	generated	line_profiles-crowded-4231941	baseline	2	NodeLimit	opt	1268	1268	min		1.2640000000000000e3			1	136	1	1	1e-08	52945234	11863078	4.38		0.001071417	0.005736	0	0				0

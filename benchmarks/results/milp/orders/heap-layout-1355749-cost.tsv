@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-objective	823217	1	jkopt	line_units-rebates-1355749	Optimal	936013	936013	0.0000000000018189894035458565	0	0	116	73429	22824
+1	mixed-objective	823217	1	baseline	line_units-rebates-1355749	NodeLimit	986013	919363	0.000000000007275957614183426	1	31	179	137644	46341
+1	mixed-objective	619849	1	baseline	line_units-rebates-1355749	NodeLimit	986013	919363	0.00000000000017053025658242404	1	31	186	149645	46055
+1	mixed-objective	619849	1	jkopt	line_units-rebates-1355749	Optimal	936013	936013	0.00000000000017053025658242404	0	0	123	85640	22684
+1	mixed-objective	984215	1	jkopt	line_units-rebates-1355749	Optimal	936013	936013	0.000000000003637978807091713	0	0	116	73749	22988
+1	mixed-objective	984215	1	baseline	line_units-rebates-1355749	NodeLimit	986013	919363	0.0000000000009094947017729282	1	31	179	138222	46699

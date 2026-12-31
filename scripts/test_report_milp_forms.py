@@ -147,6 +147,9 @@ class SavedComparisons(unittest.TestCase):
     def test_saved_lines(self):
         self.check_saved_suite("lines", 158, (9527, 9604, 6277, 6354))
 
+    def test_saved_orders(self):
+        self.check_saved_suite("orders", 236, (12470, 12547, 12242, 12319))
+
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"
         row = "panel\t1\t2\t0\t1\n"

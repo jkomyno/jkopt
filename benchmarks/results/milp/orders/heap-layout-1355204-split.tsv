@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	split	823217	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0	0	0	68	34450	6932
+1	split	823217	1	baseline	line_units-rebates-1355204	NodeLimit	84480	82176	0	1	52	136	90118	25307
+1	split	619849	1	baseline	line_units-rebates-1355204	NodeLimit	84480	82176	0	1	52	139	91376	26219
+1	split	619849	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0	0	0	71	34796	7188
+1	split	984215	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0	0	0	65	34020	7092
+1	split	984215	1	baseline	line_units-rebates-1355204	NodeLimit	84480	81920	0	1	52	133	90249	25868

@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-shifted	823217	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0.00000000000022737367544323206	0	0	212	75847	26422
+1	mixed-shifted	823217	1	baseline	line_units-rebates-1355204	NodeLimit	84480	81920	0.00000000000022737367544323206	1	52	287	133626	39568
+1	mixed-shifted	619849	1	baseline	line_units-rebates-1355204	NodeLimit	84480	81920	0.00000000000011368683772161603	1	52	295	134700	39683
+1	mixed-shifted	619849	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0.00000000000011368683772161603	0	0	220	76918	26534
+1	mixed-shifted	984215	1	jkopt	line_units-rebates-1355204	Optimal	84480	84480	0.0000000000009094947017729282	0	0	220	76674	26606
+1	mixed-shifted	984215	1	baseline	line_units-rebates-1355204	NodeLimit	84480	81920	0.0000000000009094947017729282	1	52	295	134780	40079

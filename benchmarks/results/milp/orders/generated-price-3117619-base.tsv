@@ -1,0 +1,3 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	generated	line_units-rebates-3117619	jkopt	1	Optimal	opt	971722	971722	min	9.7172200000000000e5	9.7172200000000000e5	0.0	0	0	0	1	1	1e-08	150588399	27210236	3.2	0.004662126	0.004663750	0.009371	1	1				0
+1	ordered	original	generated	line_units-rebates-3117619	baseline	2	NodeLimit	opt	971722	971722	min	9.7978600000000000e5	9.1605100000000000e5	0.06504991906395886	0	1	62	1	1	1e-08	203627512	35414301	3.92	0.006514875	0.006517375	0.011123	0	0				0

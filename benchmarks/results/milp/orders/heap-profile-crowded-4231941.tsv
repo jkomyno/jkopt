@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	line_profiles-crowded-4231941	Optimal	1268	1268	0	0	0	11	30095	20669
+1	ordered	original	1	baseline	line_profiles-crowded-4231941	NodeLimit		1264		1	136	25	64243	20669
+1	ordered	reverse	1	baseline	line_profiles-crowded-4231941	NodeLimit		1264		1	136	25	64243	20669
+1	ordered	reverse	1	jkopt	line_profiles-crowded-4231941	Optimal	1268	1268	0	0	0	11	30095	20669
+1	ordered	518939	1	jkopt	line_profiles-crowded-4231941	Optimal	1268	1268	0	0	0	11	30095	20669
+1	ordered	518939	1	baseline	line_profiles-crowded-4231941	NodeLimit		1264		1	136	25	64243	20669

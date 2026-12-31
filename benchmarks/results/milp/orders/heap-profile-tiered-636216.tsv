@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	line_profiles-tiered-636216	Optimal	5163	5163	0	0	0	11	28418	19954
+1	ordered	original	1	baseline	line_profiles-tiered-636216	NodeLimit		5098		1	111	32	72879	20966
+1	ordered	reverse	1	baseline	line_profiles-tiered-636216	NodeLimit		5098		1	111	32	72879	20966
+1	ordered	reverse	1	jkopt	line_profiles-tiered-636216	Optimal	5163	5163	0	0	0	11	28418	19954
+1	ordered	518939	1	jkopt	line_profiles-tiered-636216	Optimal	5163	5163	0	0	0	11	28418	19954
+1	ordered	518939	1	baseline	line_profiles-tiered-636216	NodeLimit		5098		1	111	32	72879	20966

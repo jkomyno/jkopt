@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	line_units-large-1355922	Optimal	550144	550144	0	0	0	11	5948	3162
+1	ordered	original	1	baseline	line_units-large-1355922	Optimal	550144	550144	0	0	0	12	12692	9906
+1	ordered	reverse	1	baseline	line_units-large-1355922	Optimal	550144	550144	0	0	0	12	12692	9906
+1	ordered	reverse	1	jkopt	line_units-large-1355922	Optimal	550144	550144	0	0	0	11	5948	3162
+1	ordered	518939	1	jkopt	line_units-large-1355922	Optimal	550144	550144	0	0	0	11	5948	3162
+1	ordered	518939	1	baseline	line_units-large-1355922	Optimal	550144	550144	0	0	0	12	12692	9906

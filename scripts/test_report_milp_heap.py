@@ -212,11 +212,15 @@ class HeapRecord(unittest.TestCase):
                     self.assertEqual(a[key], b[key], (run["table"], instance, key))
 
     def test_saved_lines_heap(self):
-        for run, case, a, b in self.saved_pairs(
-            "lines", 39, (5931, 0, 5, 6)
-        ):
+        self.check_production("lines", 39, (5931, 0, 5, 6))
+
+    def test_saved_orders_heap(self):
+        self.check_production("orders", 92, (6368, 0, 0, 0))
+
+    def check_production(self, suite, size, totals):
+        for run, case, a, b in self.saved_pairs(suite, size, totals):
             instance = case["name"]
-            if instance == "line_units-long-626189":
+            if suite == "lines" and instance == "line_units-long-626189":
                 self.assertEqual(b["status"], "NodeLimit")
                 self.assertEqual(float(b["objective"]), float(case["objective"]))
                 self.assertEqual(float(b["bound"]), 1724929)
