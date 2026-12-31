@@ -336,7 +336,7 @@ impl Pool {
             }
 
             let load = &mut tariff.load;
-            load.build(p, tariff.row, &mut self.prices, |j, units| {
+            load.build(p, tariff.row, &mut self.prices, |j, units, _| {
                 let col = &mut self.columns[j];
 
                 if col.fee != 0 {

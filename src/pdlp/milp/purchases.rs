@@ -107,7 +107,7 @@ impl Load {
         p: &Problem,
         i: usize,
         table: &mut Vec<u32>,
-        mut fee: impl FnMut(usize, u16) -> Option<u32>,
+        mut fee: impl FnMut(usize, u16, bool) -> Option<u32>,
     ) {
         let (cols, vs) = p.constraints().row(i);
         let width = self.width as usize;
@@ -116,7 +116,7 @@ impl Load {
         for (&j, &v) in cols.iter().zip(vs) {
             let j = j as usize;
             let size = v.abs() as u16;
-            let Some(price) = fee(j, size) else {
+            let Some(price) = fee(j, size, v < 0.) else {
                 continue;
             };
 
@@ -199,6 +199,7 @@ struct Orders {
     fees: [u32; N],
     supply: u128,
     reversed: u128,
+    mixed: u128,
     discount: u128,
     involved: [u128; N],
     loads: [Load; N],
@@ -238,6 +239,7 @@ impl Orders {
             fees,
             supply: 0,
             reversed: 0,
+            mixed: 0,
             discount: 0,
             involved: [0; N],
             loads: [Load::default(); N],
@@ -261,14 +263,13 @@ impl Orders {
             any |= bit;
         }
 
-        let mut seen = 0u128;
+        let mut forward = 0u128;
         let mut cells = 0;
         let mut terms = 0;
 
         for i in 0..p.num_rows() {
-            // Orient a purchase from its cheapest endpoint. A shared
-            // column must increase demand in a consistent direction.
-            // A free private offer can be oriented either way.
+            // Orient a purchase from its cheapest endpoint. A free
+            // private offer can be oriented either way.
             let purchase = |j: u32, v: f64| {
                 shared >> j & 1 == 0
                     && (self.fees[j as usize] == 0 || (v < 0.) != (negative >> j & 1 != 0))
@@ -314,14 +315,11 @@ impl Orders {
                 let bit = 1u128 << j;
                 let reverse = (sign * v < 0.) != sell;
 
-                if seen & bit != 0 && (self.reversed & bit != 0) != reverse {
-                    return None;
-                }
-                seen |= bit;
-
                 if reverse {
                     self.reversed |= bit;
                     rhs -= sign * v * p.var_bounds().upper()[j as usize];
+                } else {
+                    forward |= bit;
                 }
                 if sell {
                     self.supply |= bit;
@@ -345,11 +343,37 @@ impl Orders {
             self.loads[i] = Load::new(-(rhs as i32), width);
         }
 
-        if terms == 0 || self.count == 0 {
+        // A decision that both consumes and releases capacity has two
+        // positive loads, one for each possible value. Give the negative
+        // occurrences a separate bit and require exactly one of the two.
+        self.mixed = self.reversed & forward;
+        self.reversed &= !self.mixed;
+        let extra = self.mixed.count_ones() as usize;
+        if terms == 0
+            || self.count + extra == 0
+            || p.num_vars() + extra > N
+            || self.count + extra > N
+        {
             return None;
         }
+
         for rule in &mut self.rules[..self.count] {
             rule.reverse(self.reversed);
+        }
+        let mut mixed = self.mixed;
+        for k in p.num_vars()..p.num_vars() + extra {
+            let j = mixed.trailing_zeros() as usize;
+            mixed &= mixed - 1;
+            self.rules[self.count] = Rule {
+                positive: 1u128 << j | 1u128 << k,
+                negative: 0,
+                lower: 1,
+                upper: 1,
+            };
+            let row = 1u128 << self.count;
+            self.involved[j] |= row;
+            self.involved[k] = row;
+            self.count += 1;
         }
         self.reversed |= negative & !any;
         self.discount = (negative ^ self.reversed) & !self.supply;
@@ -387,10 +411,18 @@ impl Orders {
                 return None;
             }
 
-            load.build(p, i, &mut self.prices, |j, units| {
+            let opposite = p.row_bounds().lower()[i].is_finite();
+            load.build(p, i, &mut self.prices, |j, units, negative| {
                 if self.supply >> j & 1 != 0 {
                     return Some(self.fees[j]);
                 }
+                // Extra bits follow the original columns in increasing
+                // order of the column they complement.
+                let j = if (self.mixed >> j) & 1 != 0 && negative != opposite {
+                    p.num_vars() + (self.mixed & ((1u128 << j) - 1)).count_ones() as usize
+                } else {
+                    j
+                };
                 self.uses.push(Use {
                     resource: i as u8,
                     units,
@@ -521,11 +553,14 @@ impl Orders {
     fn point(&mut self, p: &Problem) -> Option<Vec<f64>> {
         let mut x = vec![0.; p.num_vars()];
 
-        for (j, v) in x.iter_mut().enumerate() {
-            if self.choice >> j & 1 != 0 {
+        let mut chosen = self.choice;
+        while chosen != 0 {
+            let j = chosen.trailing_zeros() as usize;
+            chosen &= chosen - 1;
+            if let Some(v) = x.get_mut(j) {
                 *v = 1.;
-                self.apply(j, true);
             }
+            self.apply(j, true);
         }
 
         for (i, load) in self.loads[..p.num_rows()].iter().enumerate() {
@@ -727,7 +762,7 @@ mod tests {
             (state >> 8) % n
         };
 
-        for seed in 0..256 {
+        for seed in 0..512 {
             let count = 1 + draw(5);
             let mut rows = [[0.; 11]; 5];
             let mut lo = [0.; 5];
@@ -744,6 +779,11 @@ mod tests {
 
                 for r in &mut rows[3..] {
                     r[j] = 1. + f64::from(draw(5));
+                    // Repeat with signed loads. One decision can release
+                    // capacity at one resource and consume it at another.
+                    if seed >= 256 && draw(2) != 0 {
+                        r[j] = -r[j];
+                    }
                 }
             }
 
@@ -953,29 +993,44 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_must_have_one_orientation_across_all_resources() {
-        let p = Problem::minimize(
-            vec![0., 1., 2.],
-            Csr::from_triplets(
-                3,
-                3,
-                [
-                    (0, 0, 1.),
-                    (1, 0, 2.),
-                    (1, 1, -1.),
-                    (2, 0, -2.),
-                    (2, 2, -1.),
-                ],
-            )
-            .unwrap(),
-            Bounds::new(
-                vec![1., f64::NEG_INFINITY, f64::NEG_INFINITY],
-                vec![1., 0., -2.],
-            )
-            .unwrap(),
-            Bounds::new(vec![0.; 3], vec![1., 2., 2.]).unwrap(),
-        )
-        .unwrap();
-        assert!(solve(&p, &[0, 1, 2], VISITS, || false).is_none());
+    fn a_choice_can_use_one_resource_and_release_another() {
+        // With x=1 buy two units from the first seller. With x=0
+        // buy two from the second. Test the final spare bit and the
+        // fallback when a complementary bit would exceed the mask.
+        for n in [3, N - 1, N] {
+            for (force, price) in [(None, 1.), (None, 3.), (Some(0.), 1.), (Some(1.), 3.)] {
+                let mut terms = vec![(0, 0, 2.), (0, 1, -1.), (1, 0, 2.), (1, 2, 1.)];
+                let mut lo = vec![f64::NEG_INFINITY, 2.];
+                let mut hi = vec![0., f64::INFINITY];
+                if let Some(value) = force {
+                    terms.push((2, 0, 1.));
+                    lo.push(value);
+                    hi.push(value);
+                }
+                let mut prices = vec![0.; n];
+                prices[1] = price;
+                prices[2] = 2.;
+                let mut upper = vec![1.; n];
+                upper[1..3].fill(2.);
+                let p = Problem::minimize(
+                    prices,
+                    Csr::from_triplets(lo.len(), n, terms).unwrap(),
+                    Bounds::new(lo, hi).unwrap(),
+                    Bounds::new(vec![0.; n], upper).unwrap(),
+                )
+                .unwrap();
+                let ids = (0..n).collect::<Vec<_>>();
+                let point = solve(&p, &ids, VISITS, || false);
+                if n == N {
+                    assert!(point.is_none());
+                    continue;
+                }
+                let point = point.unwrap();
+                let x = force.unwrap_or(if price < 2. { 1. } else { 0. });
+                assert_eq!(&point.x[..3], &[x, 2. * x, 2. * (1. - x)]);
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, price * 2. * x + 4. * (1. - x));
+            }
+        }
     }
 }
