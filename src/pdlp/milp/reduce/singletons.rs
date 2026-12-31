@@ -54,7 +54,13 @@ impl Singleton {
     }
 
     // Report a rounded unpriced slack so the parent can try a joint repair.
-    pub(super) fn restore(&self, p: &Problem, x: &mut [f64], cost: Option<&mut f64>) -> bool {
+    pub(super) fn restore(
+        &self,
+        p: &Problem,
+        x: &mut [f64],
+        prices: &[f64],
+        cost: Option<&mut f64>,
+    ) -> bool {
         let mut residual = Dot::default();
         residual.accumulate(p.row_bounds().lower()[self.row], 1.);
         let (cols, values) = p.constraints().row(self.row);
@@ -72,7 +78,7 @@ impl Singleton {
         // the rounded cost. Prefer the exact target. If consecutive
         // coordinates straddle it, only the conservative endpoint can
         // stand in for the primal cost. The dual bound stays unchanged.
-        let price = p.objective()[self.column];
+        let price = prices[self.column];
 
         if price == 0. && residual.error != 0. && value.is_finite() {
             // Recover the low part of b - a*x before division.
@@ -134,7 +140,12 @@ pub(in crate::pdlp::milp) const COMPLETION_LIMIT: usize = 256;
 // repeated copies of one support can also supply a trial pivot.
 // Keep its defining equality and prefer the widest activity range.
 // The caller checks every row, including all of the copies.
-pub(in crate::pdlp::milp) fn complete(p: &Problem, ids: &[usize], x: &mut [f64]) -> bool {
+pub(in crate::pdlp::milp) fn complete(
+    p: &Problem,
+    ids: &[usize],
+    prices: &[f64],
+    x: &mut [f64],
+) -> bool {
     if p.num_vars() > COMPLETION_LIMIT {
         return false;
     }
@@ -190,7 +201,7 @@ pub(in crate::pdlp::milp) fn complete(p: &Problem, ids: &[usize], x: &mut [f64])
         for (&j, &a) in cols.iter().zip(vs) {
             let j = j as usize;
 
-            if owner[j] != i || p.objective()[j] != 0. {
+            if owner[j] != i || prices[j] != 0. {
                 continue;
             }
             let width = (vars.upper()[j] - vars.lower()[j]) * a.abs();
@@ -205,12 +216,12 @@ pub(in crate::pdlp::milp) fn complete(p: &Problem, ids: &[usize], x: &mut [f64])
             }
         }
         if widest > 0. {
-            misses |= pivots[n].restore(p, x, None);
+            misses |= pivots[n].restore(p, x, prices, None);
             n += 1;
         }
     }
     if misses {
-        grid::align(p, ids.iter().copied(), &pivots[..n], x);
+        grid::align(p, ids.iter().copied(), &pivots[..n], prices, x);
     }
 
     n > 0

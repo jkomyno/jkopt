@@ -79,7 +79,12 @@ impl Reduced {
         let mut rounded = false;
 
         for pivot in &self.singletons {
-            rounded |= pivot.restore(parent, &mut self.values, cost.as_deref_mut());
+            rounded |= pivot.restore(
+                parent,
+                &mut self.values,
+                parent.objective(),
+                cost.as_deref_mut(),
+            );
         }
 
         if rounded && self.columns.len() > self.integers.len() {
@@ -87,6 +92,7 @@ impl Reduced {
                 parent,
                 self.integers.iter().map(|&k| self.columns[k]),
                 &self.singletons,
+                parent.objective(),
                 &mut self.values,
             );
         }

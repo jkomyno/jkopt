@@ -117,6 +117,7 @@ struct Grid<'a> {
     n: usize,
     p: &'a Problem,
     pivots: &'a [Singleton],
+    prices: &'a [f64],
 }
 
 impl<'a> Grid<'a> {
@@ -124,6 +125,7 @@ impl<'a> Grid<'a> {
         p: &'a Problem,
         ids: impl Iterator<Item = usize>,
         pivots: &'a [Singleton],
+        prices: &'a [f64],
         x: &[f64],
     ) -> Option<Self> {
         let mut g = Self {
@@ -133,6 +135,7 @@ impl<'a> Grid<'a> {
             n: 0,
             p,
             pivots,
+            prices,
         };
 
         for j in ids {
@@ -145,7 +148,7 @@ impl<'a> Grid<'a> {
         let vars = p.var_bounds();
 
         for (j, &value) in x.iter().enumerate() {
-            if g.slots[j] == 0 || p.objective()[j] != 0. || vars.lower()[j] == vars.upper()[j] {
+            if g.slots[j] == 0 || prices[j] != 0. || vars.lower()[j] == vars.upper()[j] {
                 g.slots[j] = u8::MAX;
                 continue;
             }
@@ -166,7 +169,7 @@ impl<'a> Grid<'a> {
         let mut tags = [0u8; CAP];
 
         for pivot in self.pivots {
-            if self.p.objective()[pivot.column] != 0. {
+            if self.prices[pivot.column] != 0. {
                 continue;
             }
 
@@ -313,8 +316,8 @@ impl<'a> Grid<'a> {
             std::mem::swap(&mut x[j as usize], v);
         }
         for pivot in self.pivots {
-            if self.p.objective()[pivot.column] == 0. {
-                pivot.restore(self.p, x, None);
+            if self.prices[pivot.column] == 0. {
+                pivot.restore(self.p, x, self.prices, None);
             }
         }
     }
@@ -346,12 +349,13 @@ pub(in crate::pdlp::milp::reduce) fn align(
     p: &Problem,
     ids: impl Iterator<Item = usize>,
     pivots: &[Singleton],
+    prices: &[f64],
     x: &mut [f64],
 ) {
     if p.num_vars() > CAP || p.num_rows() > CAP || p.constraints().nnz() > 32_768 {
         return;
     }
-    let Some(mut grid) = Grid::new(p, ids, pivots, x) else {
+    let Some(mut grid) = Grid::new(p, ids, pivots, prices, x) else {
         return;
     };
     let Some(mut proposed) = grid.propose(x) else {

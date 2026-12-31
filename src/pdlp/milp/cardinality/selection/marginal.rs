@@ -59,6 +59,7 @@ fn choose(order: &mut [Choice], low: usize, high: usize, alt: bool, x: &mut [f64
 
 fn cheapest(
     p: &Problem,
+    prices: &[f64],
     ids: &[usize],
     alt: bool,
     x: &mut [f64],
@@ -75,7 +76,7 @@ fn cheapest(
         if std::mem::replace(&mut unused[j], true) {
             return None;
         }
-        let c = sign * p.objective()[j];
+        let c = sign * prices[j];
         x[j] = f64::from(c < 0. || alt && c == 0.);
     }
 
@@ -111,7 +112,7 @@ fn cheapest(
             let j = j as usize;
             unused[j] = false;
             *dst = Choice {
-                price: sign * p.objective()[j] * v.signum(),
+                price: sign * prices[j] * v.signum(),
                 column: j,
                 negative: v < 0.,
             };
@@ -119,7 +120,66 @@ fn cheapest(
         retry |= choose(order, low, high, alt, x);
     }
 
-    Some(retry || ids.iter().any(|&j| unused[j] && p.objective()[j] == 0.))
+    Some(retry || ids.iter().any(|&j| unused[j] && prices[j] == 0.))
+}
+
+// Eliminate prices carried by continuous leaves of equalities.
+// Every accepted substitution is exact. The omitted constants
+// affect neither the ranking nor the feasibility checks. We price
+// the returned point with the original objective and offset.
+fn ranking<'a>(p: &'a Problem, ids: &[usize], scratch: &'a mut [f64]) -> Option<&'a [f64]> {
+    use crate::pdlp::milp::{
+        reduce::exact,
+        rounding::{product, quotient, sum},
+    };
+    let priced = |c: &[f64]| c.iter().filter(|&&v| v != 0.).count();
+    let on_bits = |c: &[f64]| ids.iter().filter(|&&j| c[j] != 0.).count();
+    let cost = p.objective();
+    let total = priced(cost);
+
+    if total == 0 {
+        return None;
+    }
+    if total == on_bits(cost) {
+        return Some(cost);
+    }
+
+    let mut degree = [0u16; CAP];
+
+    for &j in ids {
+        degree[j] = 2;
+    }
+
+    let b = p.row_bounds();
+    let equations = (0..p.num_rows()).filter(|&i| b.lower()[i] == b.upper()[i]);
+
+    for i in equations.clone() {
+        for &j in p.constraints().row(i).0 {
+            degree[j as usize] += 1;
+        }
+    }
+
+    let prices = &mut scratch[..cost.len()];
+    prices.copy_from_slice(cost);
+
+    for i in equations {
+        let (js, a) = p.constraints().row(i);
+        let Some(k) = js
+            .iter()
+            .position(|&j| degree[j as usize] == 1 && prices[j as usize] != 0.)
+        else {
+            continue;
+        };
+        let q = exact(quotient(prices[js[k] as usize], a[k]))?;
+
+        for (&j, &v) in js.iter().zip(a) {
+            let c = &mut prices[j as usize];
+            *c = exact(sum(*c, exact(product(-q, v))?))?;
+        }
+    }
+
+    let left = priced(prices);
+    (left > 0 && left == on_bits(prices)).then_some(prices)
 }
 
 pub(super) fn solve(
@@ -132,24 +192,21 @@ pub(super) fn solve(
         return None;
     }
 
-    let priced = ids.iter().filter(|&&j| p.objective()[j] != 0.).count();
-
-    if priced == 0 || p.objective().iter().filter(|&&v| v != 0.).count() != priced {
-        return None;
-    }
+    let mut scratch = [0.; CAP];
+    let prices = ranking(p, ids, &mut scratch)?;
 
     let mut x = [0.; CAP];
     let x = &mut x[..p.num_vars()];
 
     for alt in [false, true] {
-        let retry = cheapest(p, ids, alt, x, stop)?;
+        let retry = cheapest(p, prices, ids, alt, x, stop)?;
 
         if stop() {
             return None;
         }
 
         let checked = assess_point(p, p.row_bounds(), x, ids, 0.).or_else(|| {
-            if stop() || !reduce::complete(p, ids, x) {
+            if stop() || !reduce::complete(p, ids, prices, x) {
                 return None;
             }
             assess_point(p, p.row_bounds(), x, ids, 0.)
@@ -269,7 +326,58 @@ mod tests {
         assert_eq!(answer.status, MilpStatus::Optimal);
         assert_eq!(answer.incumbent.unwrap().x, [0., 1., 0.]);
         assert!(solve(&tied(1., 1f64.next_up(), 0.), &ids, 2, &|| false).is_none());
-        assert!(solve(&tied(1., 1., -1.), &ids, 2, &|| false).is_none());
+        let shifted = solve(&tied(1., 1., -1.), &ids, 2, &|| false).unwrap();
+        assert_eq!(shifted.x, [0., 1., 0.]);
+        assert_eq!(shifted.objective, 1.);
+    }
+
+    #[test]
+    fn ranking_uses_only_exact_transfers_and_returns_the_original_price() {
+        for build in [Problem::minimize, Problem::maximize] {
+            for scale in [-0.5, 1., 4.] {
+                let model = |charge| {
+                    build(
+                        vec![2., 10., charge],
+                        Csr::from_triplets(
+                            2,
+                            3,
+                            [
+                                (0, 0, 1.),
+                                (0, 1, 1.),
+                                (1, 0, 2. * scale),
+                                (1, 1, 7. * scale),
+                                (1, 2, 5. * scale),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::equal_to(vec![1., 17. * scale]).unwrap(),
+                        Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+                    )
+                    .unwrap()
+                    .with_offset(-3.)
+                    .unwrap()
+                };
+
+                // The two prices including the original offset are
+                // 44 and 37. Ordering the bits alone reverses them.
+                let p = model(15.);
+                let ids = [1, 0];
+                let answer = solve(&p, &ids, 2, &|| false).unwrap();
+                assert_eq!(answer.violation, 0.);
+                assert_eq!(answer.objective, p.objective_value(&answer.x));
+
+                if p.sense().sign() > 0. {
+                    assert_eq!(answer.x, [0., 1., 2.]);
+                    assert_eq!(answer.objective, 37.);
+                } else {
+                    assert_eq!(answer.x, [1., 0., 3.]);
+                    assert_eq!(answer.objective, 44.);
+                }
+
+                assert!(solve(&model(1.), &ids, 2, &|| false).is_none());
+                assert!(solve(&model(15f64.next_up()), &ids, 2, &|| false).is_none());
+            }
+        }
     }
 
     #[test]
