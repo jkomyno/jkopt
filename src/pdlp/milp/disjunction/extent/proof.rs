@@ -126,10 +126,11 @@ impl Domain {
         true
     }
 
-    fn open(&mut self, m: &Extent, target: f64, mut changed: u32) -> bool {
+    fn open(&mut self, m: &Extent, target: f64, pending: &mut u32) -> bool {
         // Further contraction is optional. Branch after two sweeps
         // even if the remaining widths are still decreasing.
         for _ in 0..2 {
+            let mut changed = *pending;
             let mut cost = 0.;
             let mut first = m.peak.lo;
 
@@ -172,10 +173,14 @@ impl Domain {
                     return false;
                 }
             }
+
+            // The final sweep can tighten a coordinate after one of
+            // its neighbors already ran. Both children still need it.
+            *pending = next;
+
             if next == 0 {
                 break;
             }
-            changed = next;
         }
         true
     }
@@ -345,7 +350,7 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> 
             return false;
         }
 
-        if d.open(m, target, dirty)
+        if d.open(m, target, &mut dirty)
             && !((depth >= n as u32 || d.live[..groups].iter().all(|v| v.is_power_of_two()))
                 && d.supported(m, point))
         {
@@ -358,7 +363,7 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> 
             };
 
             depth += 1;
-            dirty = 1 << j;
+            dirty |= 1 << j;
 
             if bounds.capacity() == 0 {
                 let levels = (2 * n).min(32);
@@ -392,4 +397,54 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> 
         stack.truncate(tail);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Arm, Axis, Group};
+    use super::*;
+
+    #[test]
+    fn unfinished_propagation_survives_a_split_on_an_unrelated_coordinate() {
+        // Process x3 >= x2 + 1, x2 >= x1 + 1, x1 >= x0 + 1
+        // in that order. Two passes leave the last implication pending.
+        let axis = Axis {
+            column: 0,
+            cost: 1.,
+            lo: 0.,
+            hi: 20.,
+            tail: f64::NEG_INFINITY,
+        };
+        let m = Extent {
+            peak: axis,
+            axes: vec![axis; 5],
+            groups: (0..3)
+                .rev()
+                .map(|j| Group {
+                    axes: [j, j + 1, 0, 0],
+                    support: 3 << j,
+                    arms: 0..2,
+                })
+                .collect(),
+            arms: (0..2)
+                .map(|switch| Arm {
+                    switch,
+                    on: 1.,
+                    off: 0.,
+                    faces: 0..1,
+                })
+                .collect(),
+            faces: vec![Face::new([-1., 1., 0., 0.], 1.)],
+        };
+        let mut d = Domain::root(&m);
+        let mut pending = u32::MAX;
+        assert!(d.open(&m, 100., &mut pending));
+        assert_eq!(d.lo[3], 2.);
+        assert_ne!(pending & (1 << 2), 0);
+        d.hi[4] = 10.;
+        pending |= 1 << 4;
+        assert!(d.open(&m, 100., &mut pending));
+        assert_eq!(d.lo[3], 3.);
+        assert_eq!(pending, 0);
+    }
 }
