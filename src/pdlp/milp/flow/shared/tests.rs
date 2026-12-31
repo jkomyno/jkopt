@@ -177,10 +177,14 @@ fn shuffling_gates_preserves_the_order_of_each_product() {
 
         let model = Model::read(&q, &ids, &|| false).unwrap().0;
 
-        for path in model.lots.chunks_exact(2) {
-            let j = path[0].stage.switch;
+        let (paths, rest) = model.lots.as_chunks::<2>();
+        assert!(rest.is_empty());
+        assert_eq!(paths.len(), 2);
+
+        for [first, second] in paths {
+            let j = first.stage.switch;
             assert!(j < 2);
-            assert_eq!(path[1].stage.switch, j + 2);
+            assert_eq!(second.stage.switch, j + 2);
         }
 
         let mut x = vec![0.; p.num_vars()];
