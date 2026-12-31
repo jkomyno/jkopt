@@ -107,6 +107,8 @@ impl Pool {
         budget.begin()?;
 
         let mut scan = true;
+        let mut work = super::basis::Direction::new();
+        let a = &mut work.0;
 
         for pivot in 0..4096 {
             if basis.at_cutoff(target) {
@@ -130,9 +132,9 @@ impl Pool {
             budget.pivot()?;
 
             let r = &self.rows[j];
-            let a = basis.direction(r);
+            basis.direction(r, a);
             let Some(k) = basis.leaving(&a[..model.edges.len()]) else {
-                return basis.contradicts(model, &self.rows, &a, r).then_some(true);
+                return basis.contradicts(model, &self.rows, a, r).then_some(true);
             };
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);

@@ -32,6 +32,17 @@ struct History {
     count: usize,
 }
 
+// Keep the dense update vector aligned and reuse it across pivots.
+// Only the padded row width participates in a direction or ratio.
+#[repr(align(128))]
+pub(super) struct Direction(pub(super) Point);
+
+impl Direction {
+    pub(super) fn new() -> Self {
+        Self([0.; MAX])
+    }
+}
+
 pub(super) struct Basis {
     history: History,
     pub(super) z: f64,
@@ -210,7 +221,8 @@ impl Basis {
     // y*a from the old prices preserves their column combination.
     // The ratio only proposes y. Check every coefficient as usual.
     pub(super) fn alternative(&self, model: &Model, rows: &[Row], r: &Row, target: i64) -> i64 {
-        let a = self.direction(r);
+        let mut a = [0.; MAX];
+        self.direction(r, &mut a);
         let Some(k) = self.leaving(&a[..self.n]) else {
             return if self.contradicts(model, rows, &a, r) {
                 target
@@ -255,8 +267,9 @@ impl Basis {
         }
     }
 
-    pub(super) fn direction(&self, r: &Row) -> Point {
-        let mut a = [0.; MAX];
+    pub(super) fn direction(&self, r: &Row, a: &mut Point) {
+        let a = &mut a[..self.pitch];
+        a.fill(0.);
 
         for t in r.entries() {
             let i = t.col as usize * self.pitch;
@@ -266,8 +279,6 @@ impl Basis {
                 *v += b * f64::from(t.coeff);
             }
         }
-
-        a
     }
 
     // Two-pass ratio test. Prefer a larger pivot among the steps
@@ -313,7 +324,7 @@ impl Basis {
 
     pub(super) fn replace(
         &mut self,
-        mut a: Point,
+        a: &mut Point,
         delta: f64,
         row: usize,
         stride: u8,
@@ -382,6 +393,9 @@ impl Basis {
 
         let n = model.edges.len();
 
+        let mut work = Direction::new();
+        let a = &mut work.0;
+
         for _ in 0..4096 {
             let (mut most, mut next) = model.violated_bound(&self.x);
 
@@ -400,7 +414,7 @@ impl Basis {
 
             budget.pivot()?;
 
-            let a = self.direction(&rows[j]);
+            self.direction(&rows[j], a);
             let k = self.leaving(&a[..n])?;
             self.replace(a, most / rows[j].norm, j, rows[j].stride, k, None);
         }
@@ -479,12 +493,20 @@ mod tests {
         for n in 1..=MAX {
             let mut basis = basis_with_size(n);
             let before = basis.inverse.clone();
+            let mut a = [f64::NAN; MAX];
+
             basis.save();
 
             for k in 0..n {
                 let mut row = Row::new(1);
                 row.push(k, 2).unwrap();
-                basis.replace(basis.direction(&row), 1., 9000 + k, 1, k, None);
+                basis.direction(&row, &mut a);
+
+                for (j, &v) in a[..basis.pitch].iter().enumerate() {
+                    assert_eq!(v, if j == k { 2. } else { 0. });
+                }
+                assert!(a[basis.pitch..].iter().all(|v| v.is_nan()));
+                basis.replace(&mut a, 1., 9000 + k, 1, k, None);
                 assert_eq!(basis.tight(k), 9000 + k);
             }
             assert_eq!(basis.history.blocks[0].len(), n * n);
@@ -503,7 +525,10 @@ mod tests {
         let pivot = |b: &mut Basis, k: usize| {
             let mut r = Row::new(1);
             r.push(k, 2).unwrap();
-            b.replace(b.direction(&r), 1., 2 * MAX + k, 2, k, None);
+
+            let mut a = [0.; MAX];
+            b.direction(&r, &mut a);
+            b.replace(&mut a, 1., 2 * MAX + k, 2, k, None);
         };
 
         let state = |b: &Basis| (b.z, b.x, b.price, b.stride, b.tight, b.inverse.clone());
