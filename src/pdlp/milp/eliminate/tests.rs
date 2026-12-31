@@ -215,7 +215,8 @@ fn rounding_a_signed_row_only_relaxes_it_and_the_witness_must_still_pass() {
         .unwrap();
 
         let ids = [0, 1, 2];
-        let plan = Plan::new(&p, &ids).unwrap();
+        let mut plan = Plan::new(&p);
+        plan.prepare(&ids).unwrap();
         let pivot = plan.order[0];
         let mut best = None;
         let mut values = [0; MAX + 1];
@@ -245,4 +246,29 @@ fn rounding_a_signed_row_only_relaxes_it_and_the_witness_must_still_pass() {
         }
     }
     assert!(solved > 250 && solved < 512);
+}
+
+#[test]
+fn shared_root_evaluates_each_leaf_without_storing_a_table() {
+    let n = 24;
+    let mut cost = vec![1.; n + 1];
+    cost[n] = -2.;
+    let rows = (0..n).flat_map(|i| [(i, i, 1.), (i, n, -1.)]);
+    let p = Problem::minimize(
+        cost,
+        Csr::from_triplets(n, n + 1, rows).unwrap(),
+        Bounds::new(vec![0.; n], vec![f64::INFINITY; n]).unwrap(),
+        Bounds::new(vec![-5.; n + 1], vec![122.; n + 1]).unwrap(),
+    )
+    .unwrap();
+
+    let ids = (0..=n).collect::<Vec<_>>();
+    let mut plan = Plan::new(&p);
+    plan.prepare(&ids).unwrap();
+    assert_eq!(plan.size, 0);
+    let Some(Proof::Optimal(point)) = plan.solve(&ids, &|| false) else {
+        panic!("expected a finite star")
+    };
+    assert_eq!(point.x, vec![-5.; n + 1]);
+    assert_eq!(point.objective, -110.);
 }
