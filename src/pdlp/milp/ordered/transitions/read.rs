@@ -1,6 +1,8 @@
+use super::super::super::units::price_tick;
 use super::{Arc, Problem, Tour, degrees};
 
 pub(super) struct Lift {
+    pub(super) tick: f64,
     scalar: Option<(usize, usize, f64)>,
 }
 
@@ -22,15 +24,19 @@ impl Lift {
 }
 
 // Eliminate one optional price or completion time defined by a unit
-// equality. At most 16 terms, each a product of two 23-bit integers.
+// equality. Express objective coefficients in exact binary ticks.
+// Each selected link contributes at most 2^46 + 2^23 ticks. With
+// at most 16 links, the total including both constants fits in 51 bits.
 fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
     let small = |a: f64| a.fract() == 0. && a.abs() <= (1 << 23) as f64;
     let sign = p.sense().sign();
 
-    if !small(p.offset()) {
+    let tick = price_tick(p)?;
+    if !small(p.offset() / tick) {
         return None;
     }
     for (arc, &c) in arcs.iter_mut().zip(p.objective()) {
+        let c = c / tick;
         if !small(c) {
             return None;
         }
@@ -38,7 +44,7 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
     }
 
     let Some(j) = binary.iter().position(|&b| !b) else {
-        return Some(Lift { scalar: None });
+        return Some(Lift { scalar: None, tick });
     };
 
     let b = p.row_bounds();
@@ -56,7 +62,7 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
         if unit.abs() != 1. || !values.iter().copied().all(small) {
             continue;
         }
-        let multiplier = (unit * p.objective()[j] * sign) as i64;
+        let multiplier = arcs[j].cost * unit as i64;
 
         for (&k, &v) in cols.iter().zip(values) {
             arcs[k as usize].cost -= multiplier * v as i64;
@@ -64,6 +70,7 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
 
         return Some(Lift {
             scalar: Some((j, i, unit)),
+            tick,
         });
     }
     None

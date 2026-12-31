@@ -262,7 +262,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     };
     let (price, mut x) = search.minimum(ids)?;
     let constant = lift.expand(p, &mut x);
-    let optimum = p.offset() + constant + p.sense().sign() * price as f64;
+    let optimum = p.offset() + constant + p.sense().sign() * price as f64 * lift.tick;
 
     candidate(p, x, ids, 0.).filter(|point| point.objective == optimum)
 }

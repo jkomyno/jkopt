@@ -133,3 +133,48 @@ fn a_cycle_away_from_the_depot_or_an_invalid_lift_rejects_the_bound() {
     bad.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
     assert!(solve(&bad, &ids, || false).is_none());
 }
+
+#[test]
+fn fractional_link_and_clock_costs_match_enumeration() {
+    for n in 4..=6 {
+        for seed in 0..4 {
+            let horizon = n + seed % 3;
+            let (mut p, ids) = schedule(n, horizon, seed);
+            let best = enumerate(n, horizon, seed, 0, (1 << n) - 2, 0);
+            let price = (p.offset() + p.sense().sign() * best as f64) / 8.;
+            let mut c: Vec<_> = p.objective().iter().map(|&v| v / 8.).collect();
+            let mut offset = p.offset() / 8.;
+            for (i, q) in [(0, 0.5), (p.num_rows() - 1, -0.25)] {
+                if p.row_bounds().lower()[i] != p.row_bounds().upper()[i] {
+                    continue;
+                }
+                let (js, a) = p.constraints().row(i);
+                for (&j, &v) in js.iter().zip(a) {
+                    c[j as usize] += q * v;
+                }
+                offset -= q * p.row_bounds().lower()[i];
+            }
+            p.set_objective(c).unwrap();
+            let p = p.with_offset(offset).unwrap();
+            let point = solve(&p, &ids, || false).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, price);
+        }
+    }
+}
+
+#[test]
+fn unsupported_price_grids_decline_without_rounding() {
+    let (mut p, ids) = schedule(4, 5, 3);
+    for v in [
+        f64::from_bits(1),
+        1_f64.next_up(),
+        1. / (1 << 24) as f64,
+        1e100,
+    ] {
+        let mut c = p.objective().to_vec();
+        c[0] = v;
+        p.set_objective(c).unwrap();
+        assert!(solve(&p, &ids, || false).is_none());
+    }
+}

@@ -53,6 +53,23 @@ pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
     (e == f + r && i128::from(a) == i128::from(b) * i128::from(q)).then_some(ratio)
 }
 
+// Largest power of two no greater than one dividing all costs and
+// the offset. Shifting every nonzero input by the reciprocal is
+// exact provided the caller bounds the scaled result.
+pub(super) fn price_tick(p: &Problem) -> Option<f64> {
+    let mut exponent = 0;
+    for v in p.objective().iter().copied().chain([p.offset()]) {
+        if v == 0. {
+            continue;
+        }
+        if !v.is_normal() {
+            return None;
+        }
+        exponent = exponent.min(parts(v).1);
+    }
+    (exponent >= f64::MIN_EXP - 1).then(|| 2f64.powi(exponent))
+}
+
 pub(super) fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
     let mut odd = 0;
     let mut common = i32::MAX;
