@@ -78,6 +78,15 @@ def cases(group, tier, names, method):
         yield row, path
 
 
+def process_counters(stderr):
+    """Read the hardware counters reported by macOS /usr/bin/time -l."""
+    result = {}
+    for name, label in (("instructions", "instructions retired"), ("cycles", "cycles elapsed")):
+        if match := re.search(r"(\d+)\s+" + label, stderr):
+            result[name] = int(match[1])
+    return result
+
+
 def measure(command, timeout, *, counters=False):
     mac = sys.platform == "darwin"
     start = perf_counter()
@@ -105,9 +114,7 @@ def measure(command, timeout, *, counters=False):
     if rss:
         run["peak_mib"] = round(int(rss[1]) / (1048576 if mac else 1024), 2)
     if mac and counters:
-        for name, label in (("instructions", "instructions retired"), ("cycles", "cycles elapsed")):
-            if match := re.search(r"(\d+)\s+" + label, err):
-                run[name] = int(match[1])
+        run.update(process_counters(err))
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 2:

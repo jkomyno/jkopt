@@ -157,6 +157,34 @@ class ComparisonTest(unittest.TestCase):
         rows = csv.DictReader(output.getvalue().splitlines(), delimiter="\t")
         self.assertEqual([r["solver"] for r in rows], ["before", "simplex", "simplex", "before"])
 
+    def test_per_model_counters_require_two_process_measurements(self):
+        argv = ["compare", "old", "new", "--counters", "--only", "maros", "ganges"]
+        with (
+            patch("sys.argv", argv),
+            patch("sys.platform", "darwin"),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("check_netlib_regressions.subprocess.run") as run,
+            patch("compare_netlib.load", return_value=(None, None)),
+            patch("compare_netlib.read_point", return_value=()),
+            patch("compare_netlib.score", return_value=self.check_point(2, -1)),
+        ):
+            run.return_value.stdout = (
+                "name\tstatus\titerations\nmaros\tOptimal\t12\nganges\tOptimal\t18\n"
+            )
+            run.return_value.stderr = "456 instructions retired\n123 cycles elapsed\n"
+            regression.main()
+            rows = list(csv.DictReader(output.getvalue().splitlines(), delimiter="\t"))
+            self.assertEqual(len(rows), 8)
+            self.assertEqual(len(run.call_args_list), len(rows))
+            for record, call in zip(rows, run.call_args_list, strict=True):
+                command = call.args[0]
+                self.assertEqual(command[:2], ["/usr/bin/time", "-l"])
+                self.assertEqual(command[-2:], ["--only", record["name"]])
+                self.assertEqual((record["instructions"], record["cycles"]), ("456", "123"))
+            run.return_value.stderr = "123 cycles elapsed\n"
+            with self.assertRaisesRegex(ValueError, "counters"):
+                regression.main()
+
     def test_regression_gate_rejects_lost_case_despite_offsetting_gain(self):
         good = self.check_point(2, -1)
         miss = good._replace(objective_error=1e-6)
