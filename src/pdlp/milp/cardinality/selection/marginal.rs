@@ -290,10 +290,61 @@ fn ranking<'a>(p: &'a Problem, ids: &[usize], scratch: &'a mut [f64]) -> Option<
     (left > 0 && left == on_bits(prices)).then_some(prices)
 }
 
+// A rounded private coordinate may represent a nearby real solution.
+// For each nonzero residual require an independent, continuous,
+// unpriced half-line variable that can cover it exactly. Test its
+// finite endpoint in the original row. Only the returned floats may
+// need the caller's tolerance.
+fn private_slacks(p: &Problem, ids: &[usize], x: &mut [f64]) -> bool {
+    use crate::pdlp::milp::row_distance;
+    let vars = p.var_bounds();
+    let mut degree = [0u16; CAP];
+    for &j in ids {
+        degree[j] = 2;
+    }
+    for &j in p.constraints().col_idx() {
+        degree[j as usize] += 1;
+    }
+    if x.iter()
+        .enumerate()
+        .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
+    {
+        return false;
+    }
+    let b = p.row_bounds();
+    (0..p.num_rows()).all(|i| {
+        let (lo, hi) = (b.lower()[i], b.upper()[i]);
+        if row_distance(p, x, i, lo, hi) == 0. {
+            return true;
+        }
+        let (cols, a) = p.constraints().row(i);
+        cols.iter().zip(a).any(|(&j, &v)| {
+            let j = j as usize;
+            if degree[j] != 1
+                || p.objective()[j] != 0.
+                || v == 0.
+                || !vars.lower()[j].is_finite()
+                || !vars.upper()[j].is_infinite()
+            {
+                return false;
+            }
+            let prev = std::mem::replace(&mut x[j], vars.lower()[j]);
+            let error = if v > 0. {
+                row_distance(p, x, i, f64::NEG_INFINITY, hi)
+            } else {
+                row_distance(p, x, i, lo, f64::INFINITY)
+            };
+            x[j] = prev;
+            error == 0.
+        })
+    })
+}
+
 pub(super) fn solve(
     p: &Problem,
     ids: &[usize],
     limit: u64,
+    tolerance: f64,
     stop: &impl Fn() -> bool,
 ) -> Option<Incumbent> {
     if ids.len() as u64 > limit || !small_mixed(p, ids) || stop() {
@@ -318,7 +369,8 @@ pub(super) fn solve(
             if stop() || !reduce::complete(p, ids, prices, x) {
                 return None;
             }
-            assess_point(p, p.row_bounds(), x, ids, 0.)
+            let (cost, violation) = assess_point(p, p.row_bounds(), x, ids, tolerance)?;
+            (violation == 0. || private_slacks(p, ids, x)).then_some((cost, violation))
         });
 
         if let Some((objective, violation)) = checked
@@ -400,12 +452,12 @@ mod tests {
                     }
                 }
 
-                let point = solve(&p, &ids, 6, &|| false).unwrap();
+                let point = solve(&p, &ids, 6, 0., &|| false).unwrap();
                 assert_eq!(point.violation, 0.);
                 assert_eq!(sign * point.objective, best);
                 assert_eq!(point.x[6], 2. + point.x[1] + 2. * point.x[5]);
-                assert!(solve(&p, &ids, 5, &|| false).is_none());
-                assert!(solve(&p, &ids, 6, &|| true).is_none());
+                assert!(solve(&p, &ids, 5, 0., &|| false).is_none());
+                assert!(solve(&p, &ids, 6, 0., &|| true).is_none());
             }
         }
     }
@@ -424,18 +476,18 @@ mod tests {
     fn the_other_cheapest_literal_can_complete_a_tie() {
         let ids = [1, 0];
         let p = tied(1., 1., 0.);
-        let point = solve(&p, &ids, 2, &|| false).unwrap();
+        let point = solve(&p, &ids, 2, 0., &|| false).unwrap();
         assert_eq!(point.x, [0., 1., 0.]);
 
         // Changing the price by one ulp breaks the tie. A failed
         // cheapest completion must defer to the rest of the solver.
         let other = tied(1f64.next_up(), 1., 0.);
-        assert!(solve(&other, &ids, 2, &|| false).is_none());
+        assert!(solve(&other, &ids, 2, 0., &|| false).is_none());
         let answer = solve_milp(&other, &ids, Settings::default(), 64).unwrap();
         assert_eq!(answer.status, MilpStatus::Optimal);
         assert_eq!(answer.incumbent.unwrap().x, [0., 1., 0.]);
-        assert!(solve(&tied(1., 1f64.next_up(), 0.), &ids, 2, &|| false).is_none());
-        let shifted = solve(&tied(1., 1., -1.), &ids, 2, &|| false).unwrap();
+        assert!(solve(&tied(1., 1f64.next_up(), 0.), &ids, 2, 0., &|| false).is_none());
+        let shifted = solve(&tied(1., 1., -1.), &ids, 2, 0., &|| false).unwrap();
         assert_eq!(shifted.x, [0., 1., 0.]);
         assert_eq!(shifted.objective, 1.);
     }
@@ -471,7 +523,7 @@ mod tests {
                 // 44 and 37. Ordering the bits alone reverses them.
                 let p = model(15.);
                 let ids = [1, 0];
-                let answer = solve(&p, &ids, 2, &|| false).unwrap();
+                let answer = solve(&p, &ids, 2, 0., &|| false).unwrap();
                 assert_eq!(answer.violation, 0.);
                 assert_eq!(answer.objective, p.objective_value(&answer.x));
 
@@ -483,8 +535,8 @@ mod tests {
                     assert_eq!(answer.objective, 44.);
                 }
 
-                assert!(solve(&model(1.), &ids, 2, &|| false).is_none());
-                assert!(solve(&model(15f64.next_up()), &ids, 2, &|| false).is_none());
+                assert!(solve(&model(1.), &ids, 2, 0., &|| false).is_none());
+                assert!(solve(&model(15f64.next_up()), &ids, 2, 0., &|| false).is_none());
             }
         }
     }
@@ -503,8 +555,8 @@ mod tests {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
-        assert!(solve(&p, &[0, 1], 2, &|| false).is_none());
-        assert!(solve(&p, &[1, 1], 2, &|| false).is_none());
+        assert!(solve(&p, &[0, 1], 2, 0., &|| false).is_none());
+        assert!(solve(&p, &[1, 1], 2, 0., &|| false).is_none());
         let best = solve_milp(&p, &[0, 1], Settings::default(), 64).unwrap();
         assert_eq!(best.status, MilpStatus::Optimal);
         assert_eq!(best.incumbent.unwrap().x, [1., 0., 0.]);
@@ -576,7 +628,7 @@ mod tests {
                 let counts = Counts::new(&p, &ids, &|| false).unwrap();
                 assert_eq!(counts.n, 1);
                 assert_eq!((counts.groups[0].low, counts.groups[0].high), (1, 1));
-                let answer = solve(&p, &ids, 2, &|| false).unwrap();
+                let answer = solve(&p, &ids, 2, 0., &|| false).unwrap();
                 assert_eq!(
                     answer.x,
                     if sign > 0. {
@@ -598,7 +650,7 @@ mod tests {
         .unwrap();
         let counts = Counts::new(&p, &[0, 1], &|| false).unwrap();
         assert_eq!(counts.n, 1);
-        let point = solve(&p, &[0, 1], 2, &|| false).unwrap();
+        let point = solve(&p, &[0, 1], 2, 0., &|| false).unwrap();
         assert_eq!(point.x, [1., 0., -1.]);
     }
 
@@ -620,8 +672,41 @@ mod tests {
         )
         .unwrap();
         let ids = (0..64).rev().collect::<Vec<_>>();
-        let point = solve(&p, &ids, 64, &|| false).unwrap();
+        let point = solve(&p, &ids, 64, 0., &|| false).unwrap();
         assert_eq!(point.objective, -33.);
         assert_eq!(point.x[32..64], [1.; 32]);
+    }
+
+    #[test]
+    fn rounded_points_require_a_same_cost_real_completion() {
+        let model = |rhs: f64, price: f64, degree: usize| {
+            Problem::minimize(
+                vec![-1., price],
+                Csr::from_triplets(
+                    degree,
+                    2,
+                    (0..degree).flat_map(|i| [(i, 0, 1.), (i, 1, 3.)]),
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![rhs; degree]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1., f64::INFINITY]).unwrap(),
+            )
+            .unwrap()
+        };
+
+        // z = 1, s = 1/3. Only the reported slack needs rounding.
+        let p = model(2., 0., 1);
+        let point = solve(&p, &[0], 1, 1e-14, &|| false).unwrap();
+        assert_eq!(point.x, [1., 1. / 3.]);
+        assert_eq!(point.objective, -1.);
+        assert_eq!(point.violation, 2f64.powi(-54));
+        assert!(solve(&p, &[0], 1, point.violation.next_down(), &|| false).is_none());
+        let q = model(1f64.next_down(), 0., 1);
+        assert!(!private_slacks(&q, &[0], &mut [1., 0.]));
+        let feasible = solve(&q, &[0], 1, 1e-8, &|| false).unwrap();
+        assert_eq!(feasible.x[0], 0.);
+        for q in [model(2., 3., 1), model(2., 0., 2)] {
+            assert!(solve(&q, &[0], 1, 1e-8, &|| false).is_none());
+        }
     }
 }

@@ -277,17 +277,23 @@ pub(in crate::pdlp::milp) enum Outcome {
     Infeasible,
 }
 
-pub(in crate::pdlp::milp) fn solve(
+pub(in crate::pdlp::milp) fn select(
     p: &Problem,
     ids: &[usize],
     limit: u64,
+    tolerance: f64,
     stop: &impl Fn() -> bool,
 ) -> Option<Outcome> {
     let n = p.num_vars();
 
     if ids.len() != n {
-        return marginal::solve(p, ids, limit, stop).map(Outcome::Optimal);
+        return marginal::solve(p, ids, limit, tolerance, stop).map(Outcome::Optimal);
     }
+    solve(p, ids, limit, stop)
+}
+
+fn solve(p: &Problem, ids: &[usize], limit: u64, stop: &impl Fn() -> bool) -> Option<Outcome> {
+    let n = p.num_vars();
 
     let m = p.num_rows().checked_sub(1)?;
 

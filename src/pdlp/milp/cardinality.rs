@@ -6,7 +6,7 @@ mod packed;
 mod selection;
 
 pub(super) use packed::solve;
-pub(super) use selection::{Outcome, capped, solve as select};
+pub(super) use selection::{Outcome, capped, select};
 
 struct Row {
     index: usize,

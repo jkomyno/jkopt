@@ -1522,10 +1522,13 @@ fn search(
     };
 
     if indicators.is_none()
-        && let Some(outcome) =
-            cardinality::select(problem, integer_columns, settings.iteration_limit, &|| {
-                fraction_expired(5)
-            })
+        && let Some(outcome) = cardinality::select(
+            problem,
+            integer_columns,
+            settings.iteration_limit,
+            settings.tolerance.min(1e-8),
+            &|| fraction_expired(5),
+        )
     {
         match outcome {
             cardinality::Outcome::Optimal(point) => {
