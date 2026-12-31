@@ -444,6 +444,28 @@ class HeapRecord(unittest.TestCase):
             [("heap-post-ties-long-mixed-prices", "horizons-long-units-1249057")],
         )
 
+    def test_saved_slacks_heap(self):
+        generated = holdout = public = single = 0
+        for run, case, a, b in self.saved_pairs(
+            "slacks", 75, (10416, 0, 0, 0)
+        ):
+            tag = (run["table"], case["name"])
+            if case["manifest"] != "generated":
+                public += 1
+                self.assertEqual(a, b, tag)
+                continue
+
+            generated += 1
+            holdout += run["table"].startswith("heap-holdout-")
+            single += b["allocations"] == "1"
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                self.assertLess(int(b[key]), int(a[key]), (tag, key))
+        self.assertEqual(
+            (generated, holdout, public, single), (10152, 2376, 264, 6804)
+        )
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

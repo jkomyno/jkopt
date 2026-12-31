@@ -1,0 +1,433 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	objective	67405	1	jkopt	slack_steps-grid-0-332110	Optimal	-3	-3	0	0	0	1	176	176
+1	objective	67405	1	baseline	slack_steps-grid-0-332110	Optimal	-3	-3	0.000000007916241884231567	1	2001	301	30887	8840
+1	objective	67405	1	baseline	slack_steps-grid-1-332110	NumericalError		-18		1	2	327	99226	27978
+1	objective	67405	1	jkopt	slack_steps-grid-1-332110	Optimal	-18	-18	0	0	0	1	336	336
+1	objective	67405	1	jkopt	slack_steps-grid-2-332110	Optimal	-4	-4	0	0	0	1	408	408
+1	objective	67405	1	baseline	slack_steps-grid-2-332110	NumericalError		-4		1	2004	335	161735	52491
+1	objective	67405	1	baseline	slack_steps-grid-3-332110	NumericalError		-10		1	1	286	291142	99364
+1	objective	67405	1	jkopt	slack_steps-grid-3-332110	Optimal	-10	-10	0	0	0	1	640	640
+1	objective	67405	1	jkopt	slack_steps-grid-4-332110	Optimal	17	17	0	0	0	1	992	992
+1	objective	67405	1	baseline	slack_steps-grid-4-332110	NumericalError		17		0	2000	364	543361	185228
+1	objective	67405	1	baseline	slack_steps-grid-5-332110	NumericalError		-29		1	2	317	328301	109057
+1	objective	67405	1	jkopt	slack_steps-grid-5-332110	Optimal	-29	-29	0	0	0	1	920	920
+1	objective	67405	1	jkopt	slack_steps-grid-6-332110	Optimal	89	89	0	0	0	1	1272	1272
+1	objective	67405	1	baseline	slack_steps-grid-6-332110	NumericalError		89		1	2006	385	606931	201823
+1	objective	67405	1	baseline	slack_steps-grid-7-332110	NumericalError		-6		0	2000	349	352585	116026
+1	objective	67405	1	jkopt	slack_steps-grid-7-332110	Optimal	-6	-6	0	0	0	1	1200	1200
+1	objective	67405	1	jkopt	slack_steps-grid-8-332110	Optimal	-35	-35	0	0	0	1	1472	1472
+1	objective	67405	1	baseline	slack_steps-grid-8-332110	NumericalError		-35		1	2000	360	619638	209420
+1	objective	67405	1	baseline	slack_steps-grid-0-332111	Optimal	2	2	0.000000009778887033462524	0	2000	290	32106	8886
+1	objective	67405	1	jkopt	slack_steps-grid-0-332111	Optimal	2	2	0	0	0	1	192	192
+1	objective	67405	1	jkopt	slack_steps-grid-1-332111	Optimal	-41	-41	0	0	0	1	344	344
+1	objective	67405	1	baseline	slack_steps-grid-1-332111	NumericalError		-41		1	1	310	147854	46779
+1	objective	67405	1	baseline	slack_steps-grid-2-332111	NumericalError		-49		0	2000	340	166303	52811
+1	objective	67405	1	jkopt	slack_steps-grid-2-332111	Optimal	-49	-49	0	0	0	1	440	440
+1	objective	67405	1	jkopt	slack_steps-grid-3-332111	Optimal	87	87	0	0	0	1	672	672
+1	objective	67405	1	baseline	slack_steps-grid-3-332111	NumericalError		87		1	10	313	298863	99820
+1	objective	67405	1	baseline	slack_steps-grid-4-332111	NumericalError		71		1	6	341	348888	111744
+1	objective	67405	1	jkopt	slack_steps-grid-4-332111	Optimal	71	71	0	0	0	1	992	992
+1	objective	67405	1	jkopt	slack_steps-grid-5-332111	Optimal	-7	-7	0	0	0	1	928	928
+1	objective	67405	1	baseline	slack_steps-grid-5-332111	NumericalError		-7		1	2	317	329147	109126
+1	objective	67405	1	baseline	slack_steps-grid-6-332111	NumericalError		-14		1	2005	359	592367	201593
+1	objective	67405	1	jkopt	slack_steps-grid-6-332111	Optimal	-14	-14	0	0	0	1	1288	1288
+1	objective	67405	1	jkopt	slack_steps-grid-7-332111	Optimal	-38	-38	0	0	0	1	1192	1192
+1	objective	67405	1	baseline	slack_steps-grid-7-332111	NumericalError		-38		1	2000	349	548723	189857
+1	objective	67405	1	baseline	slack_steps-grid-8-332111	NumericalError		-31		1	2001	361	621973	210695
+1	objective	67405	1	jkopt	slack_steps-grid-8-332111	Optimal	-31	-31	0	0	0	1	1464	1464
+1	objective	67405	1	jkopt	slack_steps-grid-0-332112	Optimal	50	50	0	0	0	1	184	184
+1	objective	67405	1	baseline	slack_steps-grid-0-332112	Optimal	50	50	0	1	2008	273	26493	6569
+1	objective	67405	1	baseline	slack_steps-grid-1-332112	NumericalError		8		1	1	318	146285	46534
+1	objective	67405	1	jkopt	slack_steps-grid-1-332112	Optimal	8	8	0	0	0	1	336	336
+1	objective	67405	1	jkopt	slack_steps-grid-2-332112	Optimal	-6	-6	0	0	0	1	408	408
+1	objective	67405	1	baseline	slack_steps-grid-2-332112	NumericalError		-6		1	2002	336	161751	52467
+1	objective	67405	1	baseline	slack_steps-grid-3-332112	NumericalError		70		1	8	287	292885	99637
+1	objective	67405	1	jkopt	slack_steps-grid-3-332112	Optimal	70	70	0	0	0	1	648	648
+1	objective	67405	1	jkopt	slack_steps-grid-4-332112	Optimal	-40	-40	0	0	0	1	984	984
+1	objective	67405	1	baseline	slack_steps-grid-4-332112	NumericalError		-40		1	2002	349	333955	111667
+1	objective	67405	1	baseline	slack_steps-grid-5-332112	NumericalError		163		1	6	339	338795	108778
+1	objective	67405	1	jkopt	slack_steps-grid-5-332112	Optimal	163	163	0	0	0	1	928	928
+1	objective	67405	1	jkopt	slack_steps-grid-6-332112	Optimal	105	105	0	0	0	1	1288	1288
+1	objective	67405	1	baseline	slack_steps-grid-6-332112	NumericalError		105		0	2000	359	592283	201625
+1	objective	67405	1	baseline	slack_steps-grid-7-332112	NumericalError		148		1	7	336	365345	115842
+1	objective	67405	1	jkopt	slack_steps-grid-7-332112	Optimal	148	148	0	0	0	1	1200	1200
+1	objective	67405	1	jkopt	slack_steps-grid-8-332112	Optimal	-9	-9	0	0	0	1	1448	1448
+1	objective	67405	1	baseline	slack_steps-grid-8-332112	NumericalError		-9		1	2001	363	618091	209533
+1	objective	67405	1	baseline	slack_steps-grid-0-332113	Optimal	-21	-21	0.000000009313225746154785	0	2000	330	38529	8975
+1	objective	67405	1	jkopt	slack_steps-grid-0-332113	Optimal	-21	-21	0	0	0	1	200	200
+1	objective	67405	1	jkopt	slack_steps-grid-1-332113	Optimal	-1	-1	0	0	0	1	304	304
+1	objective	67405	1	baseline	slack_steps-grid-1-332113	NumericalError		-1		1	1	279	138228	46174
+1	objective	67405	1	baseline	slack_steps-grid-2-332113	NumericalError		37		1	2004	338	163193	52841
+1	objective	67405	1	jkopt	slack_steps-grid-2-332113	Optimal	37	37	0	0	0	1	424	424
+1	objective	67405	1	jkopt	slack_steps-grid-3-332113	Optimal	16	16	0	0	0	1	632	632
+1	objective	67405	1	baseline	slack_steps-grid-3-332113	NumericalError		16		1	1	298	291385	99347
+1	objective	67405	1	baseline	slack_steps-grid-4-332113	NumericalError		-26		1	2002	345	328298	110962
+1	objective	67405	1	jkopt	slack_steps-grid-4-332113	Optimal	-26	-26	0	0	0	1	944	944
+1	objective	67405	1	jkopt	slack_steps-grid-5-332113	Optimal	2	2	0	0	0	1	912	912
+1	objective	67405	1	baseline	slack_steps-grid-5-332113	NumericalError		2		1	2	293	323598	108768
+1	objective	67405	1	baseline	slack_steps-grid-6-332113	NumericalError		-1		1	2002	357	588982	201246
+1	objective	67405	1	jkopt	slack_steps-grid-6-332113	Optimal	-1	-1	0	0	0	1	1264	1264
+1	objective	67405	1	jkopt	slack_steps-grid-7-332113	Optimal	14	14	0	0	0	1	1184	1184
+1	objective	67405	1	baseline	slack_steps-grid-7-332113	NumericalError		14		1	3	310	352245	116288
+1	objective	67405	1	baseline	slack_steps-grid-8-332113	NumericalError		6		1	2005	363	620813	210119
+1	objective	67405	1	jkopt	slack_steps-grid-8-332113	Optimal	6	6	0	0	0	1	1464	1464
+1	objective	67405	1	jkopt	slack_steps-grid-0-332114	Optimal	34	34	0	0	0	1	192	192
+1	objective	67405	1	baseline	slack_steps-grid-0-332114	NumericalError		34		1	2009	310	28892	6730
+1	objective	67405	1	baseline	slack_steps-grid-1-332114	NumericalError		7		1	2	327	98132	28176
+1	objective	67405	1	jkopt	slack_steps-grid-1-332114	Optimal	7	7	0	0	0	1	320	320
+1	objective	67405	1	jkopt	slack_steps-grid-2-332114	Optimal	2	2	0	0	0	1	400	400
+1	objective	67405	1	baseline	slack_steps-grid-2-332114	NumericalError		2		1	3	301	160015	52302
+1	objective	67405	1	baseline	slack_steps-grid-3-332114	NumericalError		36		1	5	307	299271	99459
+1	objective	67405	1	jkopt	slack_steps-grid-3-332114	Optimal	36	36	0	0	0	1	632	632
+1	objective	67405	1	jkopt	slack_steps-grid-4-332114	Optimal	-10	-10	0	0	0	1	960	960
+1	objective	67405	1	baseline	slack_steps-grid-4-332114	NumericalError		-10		1	2002	351	527372	185052
+1	objective	67405	1	baseline	slack_steps-grid-5-332114	NumericalError		93		1	5	317	329789	109123
+1	objective	67405	1	jkopt	slack_steps-grid-5-332114	Optimal	93	93	0	0	0	1	936	936
+1	objective	67405	1	jkopt	slack_steps-grid-6-332114	Optimal	95	95	0	0	0	1	1288	1288
+1	objective	67405	1	baseline	slack_steps-grid-6-332114	NumericalError		95		1	2004	381	607891	201857
+1	objective	67405	1	baseline	slack_steps-grid-7-332114	NumericalError		-38		1	2000	342	349970	115940
+1	objective	67405	1	jkopt	slack_steps-grid-7-332114	Optimal	-38	-38	0	0	0	1	1184	1184
+1	objective	67405	1	jkopt	slack_steps-grid-8-332114	Optimal	-9	-9	0	0	0	1	1472	1472
+1	objective	67405	1	baseline	slack_steps-grid-8-332114	NumericalError		-9		1	2003	385	638118	209624
+1	objective	67405	1	baseline	slack_steps-grid-0-332115	Optimal	-49	-49	0.000000009313225746154785	1	2000	290	29983	8780
+1	objective	67405	1	jkopt	slack_steps-grid-0-332115	Optimal	-49	-49	0	0	0	1	176	176
+1	objective	67405	1	jkopt	slack_steps-grid-1-332115	Optimal	276	276	0	0	0	1	320	320
+1	objective	67405	1	baseline	slack_steps-grid-1-332115	Optimal	276	276	0.000000008381903171539307	1	7	312	59017	19104
+1	objective	67405	1	baseline	slack_steps-grid-2-332115	NumericalError		-18		0	2000	346	167934	52760
+1	objective	67405	1	jkopt	slack_steps-grid-2-332115	Optimal	-18	-18	0	0	0	1	448	448
+1	objective	67405	1	jkopt	slack_steps-grid-3-332115	Optimal	-21	-21	0	0	0	1	656	656
+1	objective	67405	1	baseline	slack_steps-grid-3-332115	NumericalError		-21		1	1	285	293208	99762
+1	objective	67405	1	baseline	slack_steps-grid-4-332115	NumericalError		38		1	2002	371	342172	111396
+1	objective	67405	1	jkopt	slack_steps-grid-4-332115	Optimal	38	38	0	0	0	1	960	960
+1	objective	67405	1	jkopt	slack_steps-grid-5-332115	Optimal	2	2	0	0	0	1	888	888
+1	objective	67405	1	baseline	slack_steps-grid-5-332115	NumericalError		2		1	1	301	322569	108525
+1	objective	67405	1	baseline	slack_steps-grid-6-332115	NumericalError		-42		1	2003	359	589651	201195
+1	objective	67405	1	jkopt	slack_steps-grid-6-332115	Optimal	-42	-42	0	0	0	1	1272	1272
+1	objective	67405	1	jkopt	slack_steps-grid-7-332115	Optimal	11	11	0	0	0	1	1192	1192
+1	objective	67405	1	baseline	slack_steps-grid-7-332115	NumericalError		11		1	2003	349	351707	116077
+1	objective	67405	1	baseline	slack_steps-grid-8-332115	NumericalError		-48		0	2000	375	642687	210223
+1	objective	67405	1	jkopt	slack_steps-grid-8-332115	Optimal	-48	-48	0	0	0	1	1496	1496
+1	objective	67405	1	jkopt	slack_steps-grid-0-332116	Optimal	53	53	0	0	0	1	168	168
+1	objective	67405	1	baseline	slack_steps-grid-0-332116	Optimal	53	53	0.000000009313225746154785	1	2005	299	30133	8763
+1	objective	67405	1	baseline	slack_steps-grid-1-332116	NumericalError		27		1	3	333	149129	46781
+1	objective	67405	1	jkopt	slack_steps-grid-1-332116	Optimal	27	27	0	0	0	1	328	328
+1	objective	67405	1	jkopt	slack_steps-grid-2-332116	Optimal	75	75	0	0	0	1	432	432
+1	objective	67405	1	baseline	slack_steps-grid-2-332116	NumericalError		75		0	2000	368	171677	52538
+1	objective	67405	1	baseline	slack_steps-grid-3-332116	NumericalError		-21		1	0	310	302611	99698
+1	objective	67405	1	jkopt	slack_steps-grid-3-332116	Optimal	-21	-21	0	0	0	1	656	656
+1	objective	67405	1	jkopt	slack_steps-grid-4-332116	Optimal	-15	-15	0	0	0	1	960	960
+1	objective	67405	1	baseline	slack_steps-grid-4-332116	NumericalError		-15		1	2000	346	330668	111384
+1	objective	67405	1	baseline	slack_steps-grid-5-332116	NumericalError		-6		1	2	289	321441	108537
+1	objective	67405	1	jkopt	slack_steps-grid-5-332116	Optimal	-6	-6	0	0	0	1	888	888
+1	objective	67405	1	jkopt	slack_steps-grid-6-332116	Optimal	-14	-14	0	0	0	1	1280	1280
+1	objective	67405	1	baseline	slack_steps-grid-6-332116	NumericalError		-14		0	2000	370	607346	201112
+1	objective	67405	1	baseline	slack_steps-grid-7-332116	NumericalError		56		0	2000	355	356371	116481
+1	objective	67405	1	jkopt	slack_steps-grid-7-332116	Optimal	56	56	0	0	0	1	1224	1224
+1	objective	67405	1	jkopt	slack_steps-grid-8-332116	Optimal	-10	-10	0	0	0	1	1456	1456
+1	objective	67405	1	baseline	slack_steps-grid-8-332116	NumericalError		-10		1	2000	357	618762	209910
+1	objective	67405	1	baseline	slack_steps-grid-0-332117	NumericalError		-44		0	2000	325	32382	5491
+1	objective	67405	1	jkopt	slack_steps-grid-0-332117	Optimal	-44	-44	0	0	0	1	208	208
+1	objective	67405	1	jkopt	slack_steps-grid-1-332117	Optimal	34	34	0	0	0	1	320	320
+1	objective	67405	1	baseline	slack_steps-grid-1-332117	NumericalError		34		1	10	331	148688	46704
+1	objective	67405	1	baseline	slack_steps-grid-2-332117	NumericalError		108		1	2007	365	169601	52465
+1	objective	67405	1	jkopt	slack_steps-grid-2-332117	Optimal	108	108	0	0	0	1	424	424
+1	objective	67405	1	jkopt	slack_steps-grid-3-332117	Optimal	-7	-7	0	0	0	1	640	640
+1	objective	67405	1	baseline	slack_steps-grid-3-332117	NumericalError		-7		1	5	287	291550	99388
+1	objective	67405	1	baseline	slack_steps-grid-4-332117	NumericalError		-11		1	2001	351	529781	185745
+1	objective	67405	1	jkopt	slack_steps-grid-4-332117	Optimal	-11	-11	0	0	0	1	968	968
+1	objective	67405	1	jkopt	slack_steps-grid-5-332117	Optimal	23	23	0	0	0	1	928	928
+1	objective	67405	1	baseline	slack_steps-grid-5-332117	NumericalError		23		1	9	319	330515	109222
+1	objective	67405	1	baseline	slack_steps-grid-6-332117	NumericalError		21		1	2007	361	590008	200744
+1	objective	67405	1	jkopt	slack_steps-grid-6-332117	Optimal	21	21	0	0	0	1	1280	1280
+1	objective	67405	1	jkopt	slack_steps-grid-7-332117	Optimal	76	76	0	0	0	1	1208	1208
+1	objective	67405	1	baseline	slack_steps-grid-7-332117	NumericalError		76		0	2000	357	551275	189987
+1	objective	67405	1	baseline	slack_steps-grid-8-332117	NumericalError		202		1	8	349	637409	209324
+1	objective	67405	1	jkopt	slack_steps-grid-8-332117	Optimal	202	202	0	0	0	1	1472	1472
+1	objective	67405	1	jkopt	slack_steps-grid-0-332118	Optimal	-25	-25	0	0	0	1	208	208
+1	objective	67405	1	baseline	slack_steps-grid-0-332118	Optimal	-25	-25	0.000000009778887033462524	0	2000	307	36430	9028
+1	objective	67405	1	baseline	slack_steps-grid-1-332118	NumericalError		-10		1	3	276	139302	46423
+1	objective	67405	1	jkopt	slack_steps-grid-1-332118	Optimal	-10	-10	0	0	0	1	312	312
+1	objective	67405	1	jkopt	slack_steps-grid-2-332118	Optimal	121	121	0	0	0	1	424	424
+1	objective	67405	1	baseline	slack_steps-grid-2-332118	NumericalError		121		1	2009	344	165141	52401
+1	objective	67405	1	baseline	slack_steps-grid-3-332118	NumericalError		53		1	9	289	295023	99663
+1	objective	67405	1	jkopt	slack_steps-grid-3-332118	Optimal	53	53	0	0	0	1	664	664
+1	objective	67405	1	jkopt	slack_steps-grid-4-332118	Optimal	-46	-46	0	0	0	1	984	984
+1	objective	67405	1	baseline	slack_steps-grid-4-332118	NumericalError		-46		0	2000	363	542587	185195
+1	objective	67405	1	baseline	slack_steps-grid-5-332118	NumericalError		-8		1	1	291	323231	108835
+1	objective	67405	1	jkopt	slack_steps-grid-5-332118	Optimal	-8	-8	0	0	0	1	904	904
+1	objective	67405	1	jkopt	slack_steps-grid-6-332118	Optimal	-26	-26	0	0	0	1	1264	1264
+1	objective	67405	1	baseline	slack_steps-grid-6-332118	NumericalError		-26		1	2000	353	391778	127362
+1	objective	67405	1	baseline	slack_steps-grid-7-332118	NumericalError		-19		0	2000	356	354179	116067
+1	objective	67405	1	jkopt	slack_steps-grid-7-332118	Optimal	-19	-19	0	0	0	1	1208	1208
+1	objective	67405	1	jkopt	slack_steps-grid-8-332118	Optimal	37	37	0	0	0	1	1488	1488
+1	objective	67405	1	baseline	slack_steps-grid-8-332118	NumericalError		37		1	5	341	626552	210098
+1	objective	67405	1	baseline	slack_steps-grid-0-332119	Optimal	-23	-23	0.000000009313225746154785	1	2001	267	27028	8936
+1	objective	67405	1	jkopt	slack_steps-grid-0-332119	Optimal	-23	-23	0	0	0	1	176	176
+1	objective	67405	1	jkopt	slack_steps-grid-1-332119	Optimal	2	2	0	0	0	1	328	328
+1	objective	67405	1	baseline	slack_steps-grid-1-332119	NumericalError		2		1	7	278	140830	46385
+1	objective	67405	1	baseline	slack_steps-grid-2-332119	NumericalError		35		1	2007	343	165514	52530
+1	objective	67405	1	jkopt	slack_steps-grid-2-332119	Optimal	35	35	0	0	0	1	432	432
+1	objective	67405	1	jkopt	slack_steps-grid-3-332119	Optimal	-18	-18	0	0	0	1	672	672
+1	objective	67405	1	baseline	slack_steps-grid-3-332119	NumericalError		-18		1	1	310	297487	99760
+1	objective	67405	1	baseline	slack_steps-grid-4-332119	NumericalError		85		1	2003	373	541166	185350
+1	objective	67405	1	jkopt	slack_steps-grid-4-332119	Optimal	85	85	0	0	0	1	976	976
+1	objective	67405	1	jkopt	slack_steps-grid-5-332119	Optimal	-16	-16	0	0	0	1	896	896
+1	objective	67405	1	baseline	slack_steps-grid-5-332119	NumericalError		-16		1	2	289	321952	108522
+1	objective	67405	1	baseline	slack_steps-grid-6-332119	NumericalError		18		1	5	355	611471	201501
+1	objective	67405	1	jkopt	slack_steps-grid-6-332119	Optimal	18	18	0	0	0	1	1288	1288
+1	objective	67405	1	jkopt	slack_steps-grid-7-332119	Optimal	-2	-2	0	0	0	1	1208	1208
+1	objective	67405	1	baseline	slack_steps-grid-7-332119	NumericalError		-2		0	2000	355	353095	115659
+1	objective	67405	1	baseline	slack_steps-grid-8-332119	NumericalError		241		0	2000	398	659553	209958
+1	objective	67405	1	jkopt	slack_steps-grid-8-332119	Optimal	241	241	0	0	0	1	1488	1488
+1	objective	67405	1	jkopt	slack_steps-grid-0-332120	Optimal	135	135	0	0	0	1	200	200
+1	objective	67405	1	baseline	slack_steps-grid-0-332120	Optimal	135	135	0.000000009778887033462524	0	2000	297	34251	8903
+1	objective	67405	1	baseline	slack_steps-grid-1-332120	NumericalError		-2		1	4	287	92122	28142
+1	objective	67405	1	jkopt	slack_steps-grid-1-332120	Optimal	-2	-2	0	0	0	1	304	304
+1	objective	67405	1	jkopt	slack_steps-grid-2-332120	Optimal	-17	-17	0	0	0	1	408	408
+1	objective	67405	1	baseline	slack_steps-grid-2-332120	NumericalError		-17		1	2000	341	161719	52331
+1	objective	67405	1	baseline	slack_steps-grid-3-332120	NumericalError		-20		1	2	311	297687	99784
+1	objective	67405	1	jkopt	slack_steps-grid-3-332120	Optimal	-20	-20	0	0	0	1	672	672
+1	objective	67405	1	jkopt	slack_steps-grid-4-332120	Optimal	-33	-33	0	0	0	1	960	960
+1	objective	67405	1	baseline	slack_steps-grid-4-332120	NumericalError		-33		1	2001	348	330260	111080
+1	objective	67405	1	baseline	slack_steps-grid-5-332120	NumericalError		26		1	4	321	336395	108536
+1	objective	67405	1	jkopt	slack_steps-grid-5-332120	Optimal	26	26	0	0	0	1	912	912
+1	objective	67405	1	jkopt	slack_steps-grid-6-332120	Optimal	57	57	0	0	0	1	1256	1256
+1	objective	67405	1	baseline	slack_steps-grid-6-332120	NumericalError		57		1	5	340	603521	201461
+1	objective	67405	1	baseline	slack_steps-grid-7-332120	NumericalError		21		1	2002	374	561759	189837
+1	objective	67405	1	jkopt	slack_steps-grid-7-332120	Optimal	21	21	0	0	0	1	1192	1192
+1	objective	67405	1	jkopt	slack_steps-grid-8-332120	Optimal	-29	-29	0	0	0	1	1480	1480
+1	objective	67405	1	baseline	slack_steps-grid-8-332120	NumericalError		-29		0	2000	392	655319	209257
+1	objective	67405	1	baseline	slack_steps-grid-0-332121	Optimal	-33	-33	0.000000009313225746154785	0	2000	289	32046	8898
+1	objective	67405	1	jkopt	slack_steps-grid-0-332121	Optimal	-33	-33	0	0	0	1	192	192
+1	objective	67405	1	jkopt	slack_steps-grid-1-332121	Optimal	47	47	0	0	0	1	304	304
+1	objective	67405	1	baseline	slack_steps-grid-1-332121	NumericalError		47		1	4	302	142073	46114
+1	objective	67405	1	baseline	slack_steps-grid-2-332121	NumericalError		12		1	2001	340	162576	52276
+1	objective	67405	1	jkopt	slack_steps-grid-2-332121	Optimal	12	12	0	0	0	1	416	416
+1	objective	67405	1	jkopt	slack_steps-grid-3-332121	Optimal	-41	-41	0	0	0	1	648	648
+1	objective	67405	1	baseline	slack_steps-grid-3-332121	NumericalError		-41		1	1	285	292689	99801
+1	objective	67405	1	baseline	slack_steps-grid-4-332121	NumericalError		-55		0	2000	366	543685	185367
+1	objective	67405	1	jkopt	slack_steps-grid-4-332121	Optimal	-55	-55	0	0	0	1	984	984
+1	objective	67405	1	jkopt	slack_steps-grid-5-332121	Optimal	-22	-22	0	0	0	1	896	896
+1	objective	67405	1	baseline	slack_steps-grid-5-332121	NumericalError		-22		1	2	292	321200	108262
+1	objective	67405	1	baseline	slack_steps-grid-6-332121	NumericalError		-19		1	2001	358	591356	201672
+1	objective	67405	1	jkopt	slack_steps-grid-6-332121	Optimal	-19	-19	0	0	0	1	1280	1280
+1	objective	67405	1	jkopt	slack_steps-grid-7-332121	Optimal	-22	-22	0	0	0	1	1208	1208
+1	objective	67405	1	baseline	slack_steps-grid-7-332121	NumericalError		-22		1	2001	350	353801	116219
+1	objective	67405	1	baseline	slack_steps-grid-8-332121	NumericalError		-6		0	2000	375	643575	210547
+1	objective	67405	1	jkopt	slack_steps-grid-8-332121	Optimal	-6	-6	0	0	0	1	1496	1496
+1	objective	67405	1	jkopt	slack_steps-grid-0-332122	Optimal	-4	-4	0	0	0	1	184	184
+1	objective	67405	1	baseline	slack_steps-grid-0-332122	Optimal	-4	-4	0.000000007450580596923828	1	2002	295	30763	8905
+1	objective	67405	1	baseline	slack_steps-grid-1-332122	NumericalError		-8		1	1	277	140166	46613
+1	objective	67405	1	jkopt	slack_steps-grid-1-332122	Optimal	-8	-8	0	0	0	1	328	328
+1	objective	67405	1	jkopt	slack_steps-grid-2-332122	Optimal	-4	-4	0	0	0	1	424	424
+1	objective	67405	1	baseline	slack_steps-grid-2-332122	NumericalError		-4		1	2006	342	164629	52545
+1	objective	67405	1	baseline	slack_steps-grid-3-332122	NumericalError		146		1	5	322	299959	99268
+1	objective	67405	1	jkopt	slack_steps-grid-3-332122	Optimal	146	146	0	0	0	1	640	640
+1	objective	67405	1	jkopt	slack_steps-grid-4-332122	Optimal	-33	-33	0	0	0	1	968	968
+1	objective	67405	1	baseline	slack_steps-grid-4-332122	NumericalError		-33		1	2000	348	528709	185257
+1	objective	67405	1	baseline	slack_steps-grid-5-332122	NumericalError		-39		1	0	289	323506	108876
+1	objective	67405	1	jkopt	slack_steps-grid-5-332122	Optimal	-39	-39	0	0	0	1	912	912
+1	objective	67405	1	jkopt	slack_steps-grid-6-332122	Optimal	-3	-3	0	0	0	1	1256	1256
+1	objective	67405	1	baseline	slack_steps-grid-6-332122	NumericalError		-3		1	2002	358	588805	201457
+1	objective	67405	1	baseline	slack_steps-grid-7-332122	NumericalError		-42		1	2000	347	351034	116040
+1	objective	67405	1	jkopt	slack_steps-grid-7-332122	Optimal	-42	-42	0	0	0	1	1184	1184
+1	objective	67405	1	jkopt	slack_steps-grid-8-332122	Optimal	-13	-13	0	0	0	1	1496	1496
+1	objective	67405	1	baseline	slack_steps-grid-8-332122	NumericalError		-13		0	2000	380	646077	210703
+1	objective	67405	1	baseline	slack_steps-grid-0-332123	Optimal	-65	-65	0.000000009778887033462524	1	2001	290	31023	8821
+1	objective	67405	1	jkopt	slack_steps-grid-0-332123	Optimal	-65	-65	0	0	0	1	184	184
+1	objective	67405	1	jkopt	slack_steps-grid-1-332123	Optimal	-21	-21	0	0	0	1	320	320
+1	objective	67405	1	baseline	slack_steps-grid-1-332123	NumericalError		-21		1	1	277	139912	46404
+1	objective	67405	1	baseline	slack_steps-grid-2-332123	NumericalError		-30		1	2001	363	166375	52127
+1	objective	67405	1	jkopt	slack_steps-grid-2-332123	Optimal	-30	-30	0	0	0	1	408	408
+1	objective	67405	1	jkopt	slack_steps-grid-3-332123	Optimal	-16	-16	0	0	0	1	632	632
+1	objective	67405	1	baseline	slack_steps-grid-3-332123	NumericalError		-16		1	1	286	290647	99407
+1	objective	67405	1	baseline	slack_steps-grid-4-332123	NumericalError		122		1	2010	354	532623	185707
+1	objective	67405	1	jkopt	slack_steps-grid-4-332123	Optimal	122	122	0	0	0	1	984	984
+1	objective	67405	1	jkopt	slack_steps-grid-5-332123	Optimal	9	9	0	0	0	1	912	912
+1	objective	67405	1	baseline	slack_steps-grid-5-332123	NumericalError		9		1	2	293	323682	108780
+1	objective	67405	1	baseline	slack_steps-grid-6-332123	NumericalError		19		0	2000	388	624221	201658
+1	objective	67405	1	jkopt	slack_steps-grid-6-332123	Optimal	19	19	0	0	0	1	1296	1296
+1	objective	67405	1	jkopt	slack_steps-grid-7-332123	Optimal	108	108	0	0	0	1	1192	1192
+1	objective	67405	1	baseline	slack_steps-grid-7-332123	NumericalError		108		1	2008	373	364975	115817
+1	objective	67405	1	baseline	slack_steps-grid-8-332123	NumericalError		-21		0	2000	376	643135	210379
+1	objective	67405	1	jkopt	slack_steps-grid-8-332123	Optimal	-21	-21	0	0	0	1	1496	1496
+1	objective	67405	1	jkopt	slack_steps-grid-0-332124	Optimal	-36	-36	0	0	0	1	200	200
+1	objective	67405	1	baseline	slack_steps-grid-0-332124	Optimal	-36	-36	0.000000009778887033462524	0	2000	296	34075	8927
+1	objective	67405	1	baseline	slack_steps-grid-1-332124	Optimal	-53	-53	0.000000009313225746154785	1	0	248	59423	28012
+1	objective	67405	1	jkopt	slack_steps-grid-1-332124	Optimal	-53	-53	0	0	0	1	288	288
+1	objective	67405	1	jkopt	slack_steps-grid-2-332124	Optimal	20	20	0	0	0	1	424	424
+1	objective	67405	1	baseline	slack_steps-grid-2-332124	NumericalError		20		1	2002	341	164301	52657
+1	objective	67405	1	baseline	slack_steps-grid-3-332124	NumericalError		-15		1	3	311	297963	99892
+1	objective	67405	1	jkopt	slack_steps-grid-3-332124	Optimal	-15	-15	0	0	0	1	672	672
+1	objective	67405	1	jkopt	slack_steps-grid-4-332124	Optimal	-10	-10	0	0	0	1	1000	1000
+1	objective	67405	1	baseline	slack_steps-grid-4-332124	NumericalError		-10		0	2000	364	546215	185969
+1	objective	67405	1	baseline	slack_steps-grid-5-332124	NumericalError		-18		1	1	321	329622	108790
+1	objective	67405	1	jkopt	slack_steps-grid-5-332124	Optimal	-18	-18	0	0	0	1	928	928
+1	objective	67405	1	jkopt	slack_steps-grid-6-332124	Optimal	13	13	0	0	0	1	1288	1288
+1	objective	67405	1	baseline	slack_steps-grid-6-332124	NumericalError		13		0	2000	365	607859	201589
+1	objective	67405	1	baseline	slack_steps-grid-7-332124	NumericalError		-2		1	2001	350	352936	116202
+1	objective	67405	1	jkopt	slack_steps-grid-7-332124	Optimal	-2	-2	0	0	0	1	1200	1200
+1	objective	67405	1	jkopt	slack_steps-grid-8-332124	Optimal	73	73	0	0	0	1	1480	1480
+1	objective	67405	1	baseline	slack_steps-grid-8-332124	NumericalError		73		1	2003	384	637917	209505
+1	objective	67405	1	baseline	slack_steps-grid-0-332125	Optimal	103	103	0.000000009546056389808655	1	6	249	29343	8893
+1	objective	67405	1	jkopt	slack_steps-grid-0-332125	Optimal	103	103	0	0	0	1	184	184
+1	objective	67405	1	jkopt	slack_steps-grid-1-332125	Optimal	-10	-10	0	0	0	1	320	320
+1	objective	67405	1	baseline	slack_steps-grid-1-332125	NumericalError		-10		1	2	278	91364	27872
+1	objective	67405	1	baseline	slack_steps-grid-2-332125	NumericalError		139		0	2000	371	172723	52315
+1	objective	67405	1	jkopt	slack_steps-grid-2-332125	Optimal	139	139	0	0	0	1	440	440
+1	objective	67405	1	jkopt	slack_steps-grid-3-332125	Optimal	14	14	0	0	0	1	656	656
+1	objective	67405	1	baseline	slack_steps-grid-3-332125	NumericalError		14		1	2	287	293808	99906
+1	objective	67405	1	baseline	slack_steps-grid-4-332125	NumericalError		37		1	2003	368	538596	185212
+1	objective	67405	1	jkopt	slack_steps-grid-4-332125	Optimal	37	37	0	0	0	1	960	960
+1	objective	67405	1	jkopt	slack_steps-grid-5-332125	Optimal	0	0	0	0	0	1	888	888
+1	objective	67405	1	baseline	slack_steps-grid-5-332125	NumericalError		0		1	1	310	332349	108873
+1	objective	67405	1	baseline	slack_steps-grid-6-332125	NumericalError		70		1	2003	359	591028	201528
+1	objective	67405	1	jkopt	slack_steps-grid-6-332125	Optimal	70	70	0	0	0	1	1280	1280
+1	objective	67405	1	jkopt	slack_steps-grid-7-332125	Optimal	68	68	0	0	0	1	1200	1200
+1	objective	67405	1	baseline	slack_steps-grid-7-332125	NumericalError		68		0	2000	351	549121	189754
+1	objective	67405	1	baseline	slack_steps-grid-8-332125	NumericalError		-20		1	2002	366	621062	209660
+1	objective	67405	1	jkopt	slack_steps-grid-8-332125	Optimal	-20	-20	0	0	0	1	1472	1472
+1	objective	67405	1	jkopt	slack_steps-grid-0-332126	Optimal	-20	-20	0	0	0	1	216	216
+1	objective	67405	1	baseline	slack_steps-grid-0-332126	Optimal	-20	-20	0.000000009313225746154785	0	2000	305	38101	9237
+1	objective	67405	1	baseline	slack_steps-grid-1-332126	NumericalError		18		1	6	278	91476	27824
+1	objective	67405	1	jkopt	slack_steps-grid-1-332126	Optimal	18	18	0	0	0	1	320	320
+1	objective	67405	1	jkopt	slack_steps-grid-2-332126	Optimal	-11	-11	0	0	0	1	408	408
+1	objective	67405	1	baseline	slack_steps-grid-2-332126	NumericalError		-11		1	2002	336	161883	52515
+1	objective	67405	1	baseline	slack_steps-grid-3-332126	NumericalError		54		1	2	315	304001	99779
+1	objective	67405	1	jkopt	slack_steps-grid-3-332126	Optimal	54	54	0	0	0	1	664	664
+1	objective	67405	1	jkopt	slack_steps-grid-4-332126	Optimal	-27	-27	0	0	0	1	992	992
+1	objective	67405	1	baseline	slack_steps-grid-4-332126	NumericalError		-27		0	2000	357	545053	186096
+1	objective	67405	1	baseline	slack_steps-grid-5-332126	NumericalError		42		1	3	305	324669	108847
+1	objective	67405	1	jkopt	slack_steps-grid-5-332126	Optimal	42	42	0	0	0	1	904	904
+1	objective	67405	1	jkopt	slack_steps-grid-6-332126	Optimal	17	17	0	0	0	1	1256	1256
+1	objective	67405	1	baseline	slack_steps-grid-6-332126	NumericalError		17		1	2002	380	603861	201445
+1	objective	67405	1	baseline	slack_steps-grid-7-332126	NumericalError		31		1	2008	351	350506	115608
+1	objective	67405	1	jkopt	slack_steps-grid-7-332126	Optimal	31	31	0	0	0	1	1184	1184
+1	objective	67405	1	jkopt	slack_steps-grid-8-332126	Optimal	9	9	0	0	0	1	1456	1456
+1	objective	67405	1	baseline	slack_steps-grid-8-332126	NumericalError		9		1	3	322	620643	210174
+1	objective	67405	1	baseline	slack_steps-grid-0-332127	Optimal	51	51	0.000000009313225746154785	1	6	249	29091	8809
+1	objective	67405	1	jkopt	slack_steps-grid-0-332127	Optimal	51	51	0	0	0	1	184	184
+1	objective	67405	1	jkopt	slack_steps-grid-1-332127	Optimal	15	15	0	0	0	1	296	296
+1	objective	67405	1	baseline	slack_steps-grid-1-332127	NumericalError		15		1	5	274	137654	46133
+1	objective	67405	1	baseline	slack_steps-grid-2-332127	NumericalError		121		0	2000	341	167697	53048
+1	objective	67405	1	jkopt	slack_steps-grid-2-332127	Optimal	121	121	0	0	0	1	448	448
+1	objective	67405	1	jkopt	slack_steps-grid-3-332127	Optimal	14	14	0	0	0	1	640	640
+1	objective	67405	1	baseline	slack_steps-grid-3-332127	NumericalError		14		1	5	307	299930	99540
+1	objective	67405	1	baseline	slack_steps-grid-4-332127	NumericalError		-16		0	2000	362	345625	111152
+1	objective	67405	1	jkopt	slack_steps-grid-4-332127	Optimal	-16	-16	0	0	0	1	992	992
+1	objective	67405	1	jkopt	slack_steps-grid-5-332127	Optimal	-25	-25	0	0	0	1	920	920
+1	objective	67405	1	baseline	slack_steps-grid-5-332127	NumericalError		-25		1	2	293	325029	109101
+1	objective	67405	1	baseline	slack_steps-grid-6-332127	NumericalError		-8		0	2000	371	611788	201946
+1	objective	67405	1	jkopt	slack_steps-grid-6-332127	Optimal	-8	-8	0	0	0	1	1296	1296
+1	objective	67405	1	jkopt	slack_steps-grid-7-332127	Optimal	15	15	0	0	0	1	1200	1200
+1	objective	67405	1	baseline	slack_steps-grid-7-332127	NumericalError		15		1	2002	372	366724	116382
+1	objective	67405	1	baseline	slack_steps-grid-8-332127	NumericalError		17		1	2003	385	635868	209442
+1	objective	67405	1	jkopt	slack_steps-grid-8-332127	Optimal	17	17	0	0	0	1	1456	1456
+1	objective	67405	1	jkopt	slack_steps-grid-0-332128	Optimal	118	118	0	0	0	1	176	176
+1	objective	67405	1	baseline	slack_steps-grid-0-332128	Optimal	118	118	0.000000009546056389808655	1	2009	331	35155	8744
+1	objective	67405	1	baseline	slack_steps-grid-1-332128	NumericalError		15		1	1	296	143158	46405
+1	objective	67405	1	jkopt	slack_steps-grid-1-332128	Optimal	15	15	0	0	0	1	328	328
+1	objective	67405	1	jkopt	slack_steps-grid-2-332128	Optimal	0	0	0	0	0	1	424	424
+1	objective	67405	1	baseline	slack_steps-grid-2-332128	NumericalError		0		1	2	299	162149	52377
+1	objective	67405	1	baseline	slack_steps-grid-3-332128	NumericalError		-40		1	1	285	292182	99752
+1	objective	67405	1	jkopt	slack_steps-grid-3-332128	Optimal	-40	-40	0	0	0	1	640	640
+1	objective	67405	1	jkopt	slack_steps-grid-4-332128	Optimal	-26	-26	0	0	0	1	952	952
+1	objective	67405	1	baseline	slack_steps-grid-4-332128	NumericalError		-26		1	2002	350	329727	111087
+1	objective	67405	1	baseline	slack_steps-grid-5-332128	NumericalError		-8		1	0	312	329469	109183
+1	objective	67405	1	jkopt	slack_steps-grid-5-332128	Optimal	-8	-8	0	0	0	1	936	936
+1	objective	67405	1	jkopt	slack_steps-grid-6-332128	Optimal	9	9	0	0	0	1	1264	1264
+1	objective	67405	1	baseline	slack_steps-grid-6-332128	NumericalError		9		1	5	340	603655	201278
+1	objective	67405	1	baseline	slack_steps-grid-7-332128	NumericalError		31		1	2003	368	560186	189848
+1	objective	67405	1	jkopt	slack_steps-grid-7-332128	Optimal	31	31	0	0	0	1	1184	1184
+1	objective	67405	1	jkopt	slack_steps-grid-8-332128	Optimal	75	75	0	0	0	1	1448	1448
+1	objective	67405	1	baseline	slack_steps-grid-8-332128	NumericalError		75		1	5	327	617891	209197
+1	objective	67405	1	baseline	slack_steps-grid-0-332129	Optimal	68	68	0	1	2006	293	27051	6600
+1	objective	67405	1	jkopt	slack_steps-grid-0-332129	Optimal	68	68	0	0	0	1	176	176
+1	objective	67405	1	jkopt	slack_steps-grid-1-332129	Optimal	-40	-40	0	0	0	1	320	320
+1	objective	67405	1	baseline	slack_steps-grid-1-332129	NumericalError		-40		1	1	325	98324	28308
+1	objective	67405	1	baseline	slack_steps-grid-2-332129	NumericalError		42		1	4	301	159499	52110
+1	objective	67405	1	jkopt	slack_steps-grid-2-332129	Optimal	42	42	0	0	0	1	400	400
+1	objective	67405	1	jkopt	slack_steps-grid-3-332129	Optimal	100	100	0	0	0	1	640	640
+1	objective	67405	1	baseline	slack_steps-grid-3-332129	NumericalError		100		1	3	318	300415	99504
+1	objective	67405	1	baseline	slack_steps-grid-4-332129	NumericalError		-7		1	2005	345	329575	111103
+1	objective	67405	1	jkopt	slack_steps-grid-4-332129	Optimal	-7	-7	0	0	0	1	952	952
+1	objective	67405	1	jkopt	slack_steps-grid-5-332129	Optimal	-17	-17	0	0	0	1	888	888
+1	objective	67405	1	baseline	slack_steps-grid-5-332129	NumericalError		-17		1	1	289	321705	108669
+1	objective	67405	1	baseline	slack_steps-grid-6-332129	NumericalError		-50		1	2001	357	590679	201739
+1	objective	67405	1	jkopt	slack_steps-grid-6-332129	Optimal	-50	-50	0	0	0	1	1272	1272
+1	objective	67405	1	jkopt	slack_steps-grid-7-332129	Optimal	-45	-45	0	0	0	1	1216	1216
+1	objective	67405	1	baseline	slack_steps-grid-7-332129	NumericalError		-45		0	2000	348	355345	116680
+1	objective	67405	1	baseline	slack_steps-grid-8-332129	NumericalError		115		0	2000	391	659515	210326
+1	objective	67405	1	jkopt	slack_steps-grid-8-332129	Optimal	115	115	0	0	0	1	1488	1488
+1	objective	67405	1	jkopt	slack_steps-grid-0-332130	Optimal	43	43	0	0	0	1	200	200
+1	objective	67405	1	baseline	slack_steps-grid-0-332130	Optimal	43	43	0.000000007916241884231567	0	2000	294	34037	9011
+1	objective	67405	1	baseline	slack_steps-grid-1-332130	NumericalError		61		1	4	314	144924	46423
+1	objective	67405	1	jkopt	slack_steps-grid-1-332130	Optimal	61	61	0	0	0	1	312	312
+1	objective	67405	1	jkopt	slack_steps-grid-2-332130	Optimal	42	42	0	0	0	1	432	432
+1	objective	67405	1	baseline	slack_steps-grid-2-332130	NumericalError		42		1	2003	341	165194	52678
+1	objective	67405	1	baseline	slack_steps-grid-3-332130	NumericalError		1		1	5	287	292981	99697
+1	objective	67405	1	jkopt	slack_steps-grid-3-332130	Optimal	1	1	0	0	0	1	648	648
+1	objective	67405	1	jkopt	slack_steps-grid-4-332130	Optimal	-3	-3	0	0	0	1	960	960
+1	objective	67405	1	baseline	slack_steps-grid-4-332130	NumericalError		-3		1	2005	369	538500	185116
+1	objective	67405	1	baseline	slack_steps-grid-5-332130	NumericalError		65		1	3	314	331816	108406
+1	objective	67405	1	jkopt	slack_steps-grid-5-332130	Optimal	65	65	0	0	0	1	896	896
+1	objective	67405	1	jkopt	slack_steps-grid-6-332130	Optimal	-9	-9	0	0	0	1	1280	1280
+1	objective	67405	1	baseline	slack_steps-grid-6-332130	NumericalError		-9		1	2006	359	593168	202236
+1	objective	67405	1	baseline	slack_steps-grid-7-332130	NumericalError		-16		1	2002	351	353817	116219
+1	objective	67405	1	jkopt	slack_steps-grid-7-332130	Optimal	-16	-16	0	0	0	1	1208	1208
+1	objective	67405	1	jkopt	slack_steps-grid-8-332130	Optimal	-34	-34	0	0	0	1	1488	1488
+1	objective	67405	1	baseline	slack_steps-grid-8-332130	NumericalError		-34		0	2000	368	639935	209870
+1	objective	67405	1	baseline	slack_steps-grid-0-332131	Optimal	-18	-18	0.000000009546056389808655	0	2000	306	36481	9196
+1	objective	67405	1	jkopt	slack_steps-grid-0-332131	Optimal	-18	-18	0	0	0	1	208	208
+1	objective	67405	1	jkopt	slack_steps-grid-1-332131	Optimal	-22	-22	0	0	0	1	312	312
+1	objective	67405	1	baseline	slack_steps-grid-1-332131	NumericalError		-22		1	1	283	92493	28207
+1	objective	67405	1	baseline	slack_steps-grid-2-332131	NumericalError		-23		1	2003	343	165814	52858
+1	objective	67405	1	jkopt	slack_steps-grid-2-332131	Optimal	-23	-23	0	0	0	1	432	432
+1	objective	67405	1	jkopt	slack_steps-grid-3-332131	Optimal	-51	-51	0	0	0	1	672	672
+1	objective	67405	1	baseline	slack_steps-grid-3-332131	NumericalError		-51		1	1	314	298596	99772
+1	objective	67405	1	baseline	slack_steps-grid-4-332131	NumericalError		13		1	2001	350	529093	185529
+1	objective	67405	1	jkopt	slack_steps-grid-4-332131	Optimal	13	13	0	0	0	1	968	968
+1	objective	67405	1	jkopt	slack_steps-grid-5-332131	Optimal	25	25	0	0	0	1	896	896
+1	objective	67405	1	baseline	slack_steps-grid-5-332131	NumericalError		25		1	3	314	331072	108190
+1	objective	67405	1	baseline	slack_steps-grid-6-332131	NumericalError		-59		1	2001	359	591356	201540
+1	objective	67405	1	jkopt	slack_steps-grid-6-332131	Optimal	-59	-59	0	0	0	1	1280	1280
+1	objective	67405	1	jkopt	slack_steps-grid-7-332131	Optimal	-6	-6	0	0	0	1	1208	1208
+1	objective	67405	1	baseline	slack_steps-grid-7-332131	NumericalError		-6		1	2002	352	550133	189863
+1	objective	67405	1	baseline	slack_steps-grid-8-332131	NumericalError		9		0	2000	397	659691	210007
+1	objective	67405	1	jkopt	slack_steps-grid-8-332131	Optimal	9	9	0	0	0	1	1496	1496
+1	objective	67405	1	jkopt	slack_steps-grid-0-332132	Optimal	-1	-1	0	0	0	1	208	208
+1	objective	67405	1	baseline	slack_steps-grid-0-332132	Optimal	-1	-1	0.000000007450580596923828	0	2000	294	35160	9160
+1	objective	67405	1	baseline	slack_steps-grid-1-332132	NumericalError		14		1	2	276	139038	46275
+1	objective	67405	1	jkopt	slack_steps-grid-1-332132	Optimal	14	14	0	0	0	1	312	312
+1	objective	67405	1	jkopt	slack_steps-grid-2-332132	Optimal	137	137	0	0	0	1	408	408
+1	objective	67405	1	baseline	slack_steps-grid-2-332132	NumericalError		137		1	6	328	166073	52307
+1	objective	67405	1	baseline	slack_steps-grid-3-332132	NumericalError		-18		1	2	286	291754	99604
+1	objective	67405	1	jkopt	slack_steps-grid-3-332132	Optimal	-18	-18	0	0	0	1	640	640
+1	objective	67405	1	jkopt	slack_steps-grid-4-332132	Optimal	23	23	0	0	0	1	968	968
+1	objective	67405	1	baseline	slack_steps-grid-4-332132	NumericalError		23		1	2003	351	528821	185373
+1	objective	67405	1	baseline	slack_steps-grid-5-332132	NumericalError		19		1	2	292	324821	109053
+1	objective	67405	1	jkopt	slack_steps-grid-5-332132	Optimal	19	19	0	0	0	1	920	920
+1	objective	67405	1	jkopt	slack_steps-grid-6-332132	Optimal	9	9	0	0	0	1	1288	1288
+1	objective	67405	1	baseline	slack_steps-grid-6-332132	NumericalError		9		0	2000	359	591239	201205
+1	objective	67405	1	baseline	slack_steps-grid-7-332132	NumericalError		-24		0	2000	351	548929	189670
+1	objective	67405	1	jkopt	slack_steps-grid-7-332132	Optimal	-24	-24	0	0	0	1	1200	1200
+1	objective	67405	1	jkopt	slack_steps-grid-8-332132	Optimal	-31	-31	0	0	0	1	1464	1464
+1	objective	67405	1	baseline	slack_steps-grid-8-332132	NumericalError		-31		1	2002	364	619325	209339
+1	objective	67405	1	baseline	slack_steps-grid-0-332133	Optimal	-52	-52	0.000000009313225746154785	1	2000	269	28249	9025
+1	objective	67405	1	jkopt	slack_steps-grid-0-332133	Optimal	-52	-52	0	0	0	1	184	184
+1	objective	67405	1	jkopt	slack_steps-grid-1-332133	Optimal	-29	-29	0	0	0	1	336	336
+1	objective	67405	1	baseline	slack_steps-grid-1-332133	NumericalError		-29		1	2	324	148210	46458
+1	objective	67405	1	baseline	slack_steps-grid-2-332133	NumericalError		110		1	5	305	163225	52625
+1	objective	67405	1	jkopt	slack_steps-grid-2-332133	Optimal	110	110	0	0	0	1	424	424
+1	objective	67405	1	jkopt	slack_steps-grid-3-332133	Optimal	-50	-50	0	0	0	1	672	672
+1	objective	67405	1	baseline	slack_steps-grid-3-332133	NumericalError		-50		1	1	314	298812	99844
+1	objective	67405	1	baseline	slack_steps-grid-4-332133	NumericalError		-29		1	2000	343	525931	185023
+1	objective	67405	1	jkopt	slack_steps-grid-4-332133	Optimal	-29	-29	0	0	0	1	952	952
+1	objective	67405	1	jkopt	slack_steps-grid-5-332133	Optimal	13	13	0	0	0	1	896	896
+1	objective	67405	1	baseline	slack_steps-grid-5-332133	NumericalError		13		1	5	293	322196	108490
+1	objective	67405	1	baseline	slack_steps-grid-6-332133	NumericalError		35		0	2000	375	610741	201762
+1	objective	67405	1	jkopt	slack_steps-grid-6-332133	Optimal	35	35	0	0	0	1	1296	1296
+1	objective	67405	1	jkopt	slack_steps-grid-7-332133	Optimal	-16	-16	0	0	0	1	1176	1176
+1	objective	67405	1	baseline	slack_steps-grid-7-332133	NumericalError		-16		1	2002	353	546613	189559
+1	objective	67405	1	baseline	slack_steps-grid-8-332133	NumericalError		-28		1	2001	362	617692	209118
+1	objective	67405	1	jkopt	slack_steps-grid-8-332133	Optimal	-28	-28	0	0	0	1	1456	1456

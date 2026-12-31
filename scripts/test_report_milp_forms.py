@@ -243,11 +243,19 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("horizons", 344, (33750, 33993, 29855, 30098))
         self.check_sample_layouts("horizons", 201, 196)
 
-    def check_sample_layouts(self, suite, repeats, distinct, faster=()):
+    def test_saved_slacks(self):
+        self.check_saved_suite("slacks", 152, (15736, 15995, 5898, 6157))
+        self.check_sample_layouts(
+            "slacks", 217, 212, improved={"neos-3610040-iskar": 20, "prod1": 15}
+        )
+
+    def check_sample_layouts(self, suite, repeats, distinct, faster=(), improved=None):
         import csv
+        from collections import Counter
         from saved_milp import TABLES
 
         trials = supplied = 0
+        reductions = Counter()
         forms = set()
         with (TABLES / suite / "runs.tsv").open() as manifest:
             for run in csv.DictReader(manifest, delimiter="\t"):
@@ -264,8 +272,11 @@ class SavedComparisons(unittest.TestCase):
                             for key in ("nodes", "iterations"):
                                 self.assertLess(int(b[key]), int(a[key]), (tag, key))
                         else:
-                            for key in ("status", "objective", "bound", "residual", "nodes", "iterations"):
+                            for key in ("status", "objective", "bound", "nodes", "iterations"):
                                 self.assertEqual(a[key], b[key], (tag, key))
+                            if a["residual"] != b["residual"]:
+                                self.assertLess(float(b["residual"]), float(a["residual"]), tag)
+                                reductions[b["name"]] += 1
                         self.assertEqual(b["audited"], "1", tag)
                         self.assertEqual(b["accepted"] == "0", b["name"] == "ic97_potential", tag)
                         forms.add((b["form"], b["order"]))
@@ -273,6 +284,7 @@ class SavedComparisons(unittest.TestCase):
                         supplied += int(b["accepted"])
         self.assertEqual((trials, supplied), (repeats * 24, repeats * 23))
         self.assertEqual(len(forms), distinct)
+        self.assertEqual(reductions, improved or {})
 
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"

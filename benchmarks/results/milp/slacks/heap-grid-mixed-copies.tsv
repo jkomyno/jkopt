@@ -1,0 +1,433 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332110	Optimal	-3	-3	0	0	0	24	5436	4884
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332110	NumericalError		-3		1	15	360	63324	30320
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332110	NumericalError		-18		1	48	514	181569	82767
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332110	Optimal	-18	-18	0	0	0	24	12716	11516
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332110	Optimal	-4	-4	0	0	0	24	18416	16776
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332110	NumericalError		-4		1	46	371	185324	110578
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332110	NumericalError		-10		1	67	491	285995	164360
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332110	Optimal	-10	-10	0	0	0	24	29920	27336
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332110	Optimal	17	17	0	0	0	24	47984	43928
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332110	NumericalError		17		1	129	1107	804786	335672
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332110	NumericalError		-29		1	108	800	584596	281894
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332110	Optimal	-29	-29	0	0	0	24	43764	40036
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332110	Optimal	89	89	0	0	0	24	64172	58852
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332110	NodeLimit		89		1	145	769	706689	398074
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332110	NumericalError		-6		1	144	1040	890016	399460
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332110	Optimal	-6	-6	0	0	0	24	54692	49876
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332110	Optimal	-35	-35	0	0	0	24	72228	66140
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332110	NumericalError		-35		1	172	1061	938559	472623
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332111	NumericalError		2		1	18	590	103389	33855
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332111	Optimal	2	2	0	0	0	24	6052	5444
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332111	Optimal	-41	-41	0	0	0	24	13084	11868
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332111	NumericalError		-41		1	42	480	175550	83552
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332111	NumericalError		-49		1	51	569	264084	121962
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332111	Optimal	-49	-49	0	0	0	24	19024	17312
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332111	Optimal	87	87	0	0	0	24	31156	28452
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332111	NumericalError		87		1	75	634	415410	198738
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332111	NumericalError		71		1	126	1008	785221	338368
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332111	Optimal	71	71	0	0	0	24	48168	44112
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332111	Optimal	-7	-7	0	0	0	24	43572	39820
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332111	NumericalError		-7		1	115	836	641425	296364
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332111	NumericalError		-14		1	158	1040	870816	425628
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332111	Optimal	-14	-14	0	0	0	24	63632	58272
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332111	Optimal	-38	-38	0	0	0	24	54320	49536
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332111	NumericalError		-38		1	133	876	720979	352676
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332111	NumericalError		-31		1	175	1442	1274452	500524
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332111	Optimal	-31	-31	0	0	0	24	73416	67344
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332112	Optimal	50	50	0	0	0	24	5992	5400
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332112	NodeLimit		50		1	16	298	53629	23556
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332112	NumericalError		8		1	38	464	159328	73215
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332112	Optimal	8	8	0	0	0	24	12708	11508
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332112	Optimal	-6	-6	0	0	0	24	18440	16800
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332112	NumericalError		-6		1	47	393	178402	97254
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332112	NumericalError		70		1	79	635	377936	201800
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332112	Optimal	70	70	0	0	0	24	30096	27496
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332112	Optimal	-40	-40	0	0	0	24	48116	44076
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332112	NumericalError		-40		1	128	841	631914	325346
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332112	NumericalError		163		1	105	811	605817	277160
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332112	Optimal	163	163	0	0	0	24	43176	39424
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332112	Optimal	105	105	0	0	0	24	64312	58952
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332112	NumericalError		105		1	151	1020	905490	436612
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332112	NumericalError		148		1	132	1023	802941	359207
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332112	Optimal	148	148	0	0	0	24	53860	49044
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332112	Optimal	-9	-9	0	0	0	24	73508	67444
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332112	NumericalError		-9		1	166	1139	1035318	487868
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332113	NumericalError		-21		1	19	362	71506	26645
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332113	Optimal	-21	-21	0	0	0	24	6284	5660
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332113	Optimal	-1	-1	0	0	0	24	12144	11016
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332113	NumericalError		-1		1	39	440	151056	79504
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332113	NumericalError		37		1	53	535	230528	120908
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332113	Optimal	37	37	0	0	0	24	18744	17064
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332113	Optimal	16	16	0	0	0	24	29744	27184
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332113	NumericalError		16		1	68	612	357142	193328
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332113	NumericalError		-26		1	125	950	709434	343913
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332113	Optimal	-26	-26	0	0	0	24	47360	43416
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332113	Optimal	2	2	0	0	0	24	43032	39320
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332113	NumericalError		2		1	108	783	526061	273799
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332113	NumericalError		-1		1	148	1050	896684	427719
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332113	Optimal	-1	-1	0	0	0	24	63704	58400
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332113	Optimal	14	14	0	0	0	24	54492	49700
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332113	NumericalError		14		1	139	929	757300	366697
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332113	NumericalError		6		1	167	1196	1071612	483420
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332113	Optimal	6	6	0	0	0	24	72216	66144
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332114	Optimal	34	34	0	0	0	24	6120	5512
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332114	NumericalError		34		1	18	301	58394	25587
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332114	NumericalError		7		1	44	465	161890	79049
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332114	Optimal	7	7	0	0	0	24	12552	11376
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332114	Optimal	2	2	0	0	0	24	18432	16808
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332114	NumericalError		2		1	54	561	234778	116529
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332114	NumericalError		36		1	68	597	343452	188930
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332114	Optimal	36	36	0	0	0	24	29880	27320
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332114	Optimal	-10	-10	0	0	0	24	47544	43560
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332114	NumericalError		-10		1	108	717	553928	307776
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332114	NumericalError		93		1	107	829	593574	268772
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332114	Optimal	93	93	0	0	0	24	43388	39620
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332114	Optimal	95	95	0	0	0	24	63860	58500
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332114	NumericalError		95		1	160	1159	935316	424432
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332114	NumericalError		-38		1	140	943	773078	375469
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332114	Optimal	-38	-38	0	0	0	24	53632	48856
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332114	Optimal	-9	-9	0	0	0	24	73208	67104
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332114	NumericalError		-9		1	169	1149	1037424	493837
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332115	NodeLimit		-49		1	21	238	47966	24602
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332115	Optimal	-49	-49	0	0	0	24	5788	5220
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332115	Optimal	276	276	0	0	0	24	12640	11480
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332115	NumericalError		276		1	40	529	183589	83591
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332115	NumericalError		-18		1	53	584	256375	118103
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332115	Optimal	-18	-18	0	0	0	24	18572	16852
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332115	Optimal	-21	-21	0	0	0	24	30196	27580
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332115	NumericalError		-21		1	74	587	347894	187411
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332115	NumericalError		38		1	124	874	663177	336369
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332115	Optimal	38	38	0	0	0	24	47712	43728
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332115	Optimal	2	2	0	0	0	24	42572	38916
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332115	NumericalError		2		1	103	716	499915	273318
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332115	NumericalError		-42		1	146	975	851526	430206
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332115	Optimal	-42	-42	0	0	0	24	63472	58152
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332115	Optimal	11	11	0	0	0	24	54012	49212
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332115	NumericalError		11		1	134	859	718151	376864
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332115	NumericalError		-48		1	171	1216	1195570	497208
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332115	Optimal	-48	-48	0	0	0	24	73340	67196
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332116	Optimal	53	53	0	0	0	24	5844	5292
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332116	NumericalError		53		1	22	366	69989	35072
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332116	NumericalError		27		1	38	512	173532	76998
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332116	Optimal	27	27	0	0	0	24	12708	11524
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332116	Optimal	75	75	0	0	0	24	18776	17080
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332116	NumericalError		75		1	53	477	236217	109801
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332116	NumericalError		-21		1	72	672	420096	197965
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332116	Optimal	-21	-21	0	0	0	24	30788	28156
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332116	Optimal	-15	-15	0	0	0	24	47296	43328
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332116	NumericalError		-15		1	117	837	601732	301159
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332116	NumericalError		-6		1	107	786	539269	278942
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332116	Optimal	-6	-6	0	0	0	24	42596	38940
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332116	Optimal	-14	-14	0	0	0	24	63784	58448
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332116	NumericalError		-14		1	156	1135	1022521	444876
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332116	NumericalError		56		1	160	1115	914246	392528
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332116	Optimal	56	56	0	0	0	24	55024	50136
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332116	Optimal	-10	-10	0	0	0	24	72524	66468
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332116	NumericalError		-10		1	160	1147	1059757	480601
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332117	NumericalError		-44		1	20	424	84961	35091
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332117	Optimal	-44	-44	0	0	0	24	6228	5580
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332117	Optimal	34	34	0	0	0	24	12484	11324
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332117	NumericalError		34		1	38	517	175383	77031
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332117	NumericalError		108		1	47	486	214254	113570
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332117	Optimal	108	108	0	0	0	24	18192	16528
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332117	Optimal	-7	-7	0	0	0	24	29908	27324
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332117	NumericalError		-7		1	72	619	348442	187828
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332117	NumericalError		-11		1	115	855	622517	318186
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332117	Optimal	-11	-11	0	0	0	24	47868	43884
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332117	Optimal	23	23	0	0	0	24	43764	40012
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332117	NumericalError		23		1	110	925	658369	285796
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332117	NumericalError		21		1	166	1083	881206	431153
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332117	Optimal	21	21	0	0	0	24	63044	57708
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332117	Optimal	76	76	0	0	0	24	55020	50188
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332117	NumericalError		76		1	146	1192	990530	394124
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332117	NumericalError		202		1	171	1195	1129592	469319
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332117	Optimal	202	202	0	0	0	24	72252	66164
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332118	Optimal	-25	-25	0	0	0	24	6200	5552
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332118	NumericalError		-25		1	21	439	86674	35215
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332118	NumericalError		-10		1	40	453	146699	74552
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332118	Optimal	-10	-10	0	0	0	24	12320	11176
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332118	Optimal	121	121	0	0	0	24	18676	16996
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332118	NumericalError		121		1	54	569	246120	120212
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332118	NumericalError		53		1	82	669	383432	197718
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332118	Optimal	53	53	0	0	0	24	30064	27424
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332118	Optimal	-46	-46	0	0	0	24	48132	44092
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332118	NumericalError		-46		1	125	978	772846	333444
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332118	NumericalError		-8		1	107	852	581916	281324
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332118	Optimal	-8	-8	0	0	0	24	43292	39596
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332118	Optimal	-26	-26	0	0	0	24	63500	58196
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332118	NumericalError		-26		1	161	1058	858180	437779
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332118	NumericalError		-19		1	143	1048	898764	386276
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332118	Optimal	-19	-19	0	0	0	24	55060	50196
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332118	Optimal	37	37	0	0	0	24	73392	67248
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332118	NumericalError		37		1	175	1369	1254960	505532
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332119	NumericalError		-23		1	18	496	81920	32732
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332119	Optimal	-23	-23	0	0	0	24	5712	5144
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332119	Optimal	2	2	0	0	0	24	12308	11124
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332119	NumericalError		2		1	34	442	144735	72414
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332119	NumericalError		35		1	53	519	218709	115580
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332119	Optimal	35	35	0	0	0	24	18696	17000
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332119	Optimal	-18	-18	0	0	0	24	30412	27756
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332119	NumericalError		-18		1	79	676	423159	202175
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332119	NumericalError		85		1	114	753	595733	313359
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332119	Optimal	85	85	0	0	0	24	47832	43808
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332119	Optimal	-16	-16	0	0	0	24	42304	38632
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332119	NumericalError		-16		1	110	812	558331	281305
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332119	NumericalError		18		1	156	1082	983680	439392
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332119	Optimal	18	18	0	0	0	24	64212	58852
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332119	Optimal	-2	-2	0	0	0	24	54380	49532
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332119	NumericalError		-2		1	148	1127	891630	368580
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332119	NumericalError		241		1	174	1263	1217992	492088
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332119	Optimal	241	241	0	0	0	24	73868	67724
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332120	Optimal	135	135	0	0	0	24	6128	5504
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332120	NumericalError		135		1	22	409	80935	34806
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332120	NumericalError		-2		1	36	458	150618	76376
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332120	Optimal	-2	-2	0	0	0	24	12320	11192
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332120	Optimal	-17	-17	0	0	0	24	18508	16868
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332120	NumericalError		-17		1	51	422	191220	113486
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332120	NumericalError		-20		1	75	688	425784	198460
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332120	Optimal	-20	-20	0	0	0	24	30652	27996
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332120	Optimal	-33	-33	0	0	0	24	47288	43304
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332120	NumericalError		-33		1	119	925	672955	335103
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332120	NumericalError		26		1	100	688	533041	254413
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332120	Optimal	26	26	0	0	0	24	42860	39148
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332120	Optimal	57	57	0	0	0	24	63724	58444
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332120	NumericalError		57		1	142	1012	925212	442946
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332120	NumericalError		21		1	140	1009	811035	379216
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332120	Optimal	21	21	0	0	0	24	54356	49556
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332120	Optimal	-29	-29	0	0	0	24	72440	66328
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332120	NumericalError		-29		1	170	1184	1148748	484708
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332121	NodeLimit		-33		1	2911	11123	3983119	147752
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332121	Optimal	-33	-33	0	0	0	24	6088	5480
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332121	Optimal	47	47	0	0	0	24	12024	10896
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332121	NumericalError		47		1	41	448	152062	80272
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332121	NumericalError		12		1	47	492	213951	112681
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332121	Optimal	12	12	0	0	0	24	18464	16808
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332121	Optimal	-41	-41	0	0	0	24	30500	27900
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332121	NodeLimit		-41		1	78	475	323644	196220
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332121	NumericalError		-55		1	128	872	696638	335760
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332121	Optimal	-55	-55	0	0	0	24	48136	44096
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332121	Optimal	-22	-22	0	0	0	24	42500	38828
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332121	NumericalError		-22		1	101	747	518610	270269
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332121	NumericalError		-19		1	153	1153	931473	440641
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332121	Optimal	-19	-19	0	0	0	24	63804	58468
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332121	Optimal	-22	-22	0	0	0	24	54476	49644
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332121	NumericalError		-22		1	147	1234	942575	385598
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332121	NumericalError		-6		1	176	1294	1236730	502756
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332121	Optimal	-6	-6	0	0	0	24	73592	67448
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332122	Optimal	-4	-4	0	0	0	24	6108	5516
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332122	NumericalError		-4		1	20	301	55445	24681
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332122	NumericalError		-8		1	42	452	159999	83266
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332122	Optimal	-8	-8	0	0	0	24	12776	11592
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332122	Optimal	-4	-4	0	0	0	24	18904	17224
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332122	NumericalError		-4		1	53	490	218260	117024
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332122	NumericalError		146		1	68	584	338829	183621
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332122	Optimal	146	146	0	0	0	24	29740	27156
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332122	Optimal	-33	-33	0	0	0	24	48012	44012
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332122	NumericalError		-33		1	123	861	633396	333970
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332122	NumericalError		-39		1	103	783	547010	278207
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332122	Optimal	-39	-39	0	0	0	24	43320	39608
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332122	Optimal	-3	-3	0	0	0	24	64176	58896
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332122	NumericalError		-3		1	160	1402	1159416	445568
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332122	NumericalError		-42		1	150	1001	814415	385529
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332122	Optimal	-42	-42	0	0	0	24	54524	49748
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332122	Optimal	-13	-13	0	0	0	24	74208	68032
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332122	NumericalError		-13		1	189	1333	1276744	536100
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332123	NumericalError		-65		1	21	298	56339	24817
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332123	Optimal	-65	-65	0	0	0	24	5892	5300
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332123	Optimal	-21	-21	0	0	0	24	12360	11200
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332123	NumericalError		-21		1	33	390	127615	68828
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332123	NumericalError		-30		1	48	603	266928	122200
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332123	Optimal	-30	-30	0	0	0	24	18088	16448
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332123	Optimal	-16	-16	0	0	0	24	29696	27136
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332123	NumericalError		-16		1	74	618	355358	186330
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332123	NumericalError		122		1	122	881	625066	315686
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332123	Optimal	122	122	0	0	0	24	48608	44568
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332123	Optimal	9	9	0	0	0	24	43104	39392
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332123	NumericalError		9		1	101	772	546942	278687
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332123	NumericalError		19		1	148	1009	946689	421684
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332123	Optimal	19	19	0	0	0	24	63912	58536
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332123	Optimal	108	108	0	0	0	24	54620	49788
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332123	NumericalError		108		1	147	967	785185	376256
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332123	NumericalError		-21		1	170	1186	1165812	486964
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332123	Optimal	-21	-21	0	0	0	24	73720	67560
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332124	Optimal	-36	-36	0	0	0	24	6152	5528
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332124	NumericalError		-36		1	21	507	95071	33902
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332124	NumericalError		-53		1	40	455	156028	81648
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332124	Optimal	-53	-53	0	0	0	24	11984	10896
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332124	Optimal	20	20	0	0	0	24	19164	17452
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332124	NumericalError		20		1	50	645	269422	122280
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332124	NumericalError		-15		1	74	588	380974	189160
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332124	Optimal	-15	-15	0	0	0	24	30640	27984
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332124	Optimal	-10	-10	0	0	0	24	48968	44888
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332124	NumericalError		-10		1	117	869	709142	311608
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332124	NumericalError		-18		1	108	781	602832	278156
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332124	Optimal	-18	-18	0	0	0	24	42964	39228
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332124	Optimal	13	13	0	0	0	24	64144	58784
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332124	NumericalError		13		1	159	1146	1009482	437644
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332124	NumericalError		-2		1	134	941	771233	376723
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332124	Optimal	-2	-2	0	0	0	24	54352	49536
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332124	Optimal	73	73	0	0	0	24	72132	66020
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332124	NumericalError		73		1	158	1036	980638	465104
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332125	NumericalError		103		1	23	383	70644	33696
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332125	Optimal	103	103	0	0	0	24	6072	5480
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332125	Optimal	-10	-10	0	0	0	24	12108	10964
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332125	NumericalError		-10		1	42	415	131750	69856
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332125	NumericalError		139		1	51	757	333258	121010
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332125	Optimal	139	139	0	0	0	24	18600	16888
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332125	Optimal	14	14	0	0	0	24	30412	27796
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332125	NumericalError		14		1	71	591	338042	182339
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332125	NumericalError		37		1	115	855	638941	326797
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332125	Optimal	37	37	0	0	0	24	47620	43636
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332125	Optimal	0	0	0	0	0	24	42788	39132
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332125	NumericalError		0		1	105	876	600925	271750
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332125	NumericalError		70		1	143	910	788828	427785
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332125	Optimal	70	70	0	0	0	24	63420	58084
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332125	Optimal	68	68	0	0	0	24	55160	50296
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332125	NumericalError		68		1	138	1000	882628	382120
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332125	NumericalError		-20		1	190	1435	1179100	486017
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332125	Optimal	-20	-20	0	0	0	24	72732	66644
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332126	Optimal	-20	-20	0	0	0	24	6212	5564
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332126	NumericalError		-20		1	26	440	88048	35756
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332126	NodeLimit		18		1	39	398	127725	67633
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332126	Optimal	18	18	0	0	0	24	12260	11100
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332126	Optimal	-11	-11	0	0	0	24	18512	16872
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332126	NumericalError		-11		1	49	432	220782	119682
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332126	NumericalError		54		1	73	643	396738	188448
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332126	Optimal	54	54	0	0	0	24	30016	27392
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332126	Optimal	-27	-27	0	0	0	24	49188	45132
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332126	NumericalError		-27		1	116	955	745894	336964
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332126	NumericalError		42		1	107	762	516397	270000
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332126	Optimal	42	42	0	0	0	24	43256	39560
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332126	Optimal	17	17	0	0	0	24	64200	58920
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332126	NumericalError		17		1	151	1083	929876	443254
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332126	NumericalError		31		1	166	1034	821818	383185
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332126	Optimal	31	31	0	0	0	24	54036	49228
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332126	Optimal	9	9	0	0	0	24	72716	66660
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332126	NumericalError		9		1	175	1249	1129781	497945
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332127	NumericalError		51		1	19	533	90223	34008
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332127	Optimal	51	51	0	0	0	24	5988	5396
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332127	Optimal	15	15	0	0	0	24	12016	10912
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332127	NumericalError		15		1	34	523	173037	79668
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332127	NumericalError		121		1	53	594	271001	124755
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332127	Optimal	121	121	0	0	0	24	19216	17480
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332127	Optimal	14	14	0	0	0	24	29508	26924
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332127	NumericalError		14		1	66	582	348385	190116
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332127	NumericalError		-16		1	125	1010	736330	306092
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332127	Optimal	-16	-16	0	0	0	24	47148	43108
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332127	Optimal	-25	-25	0	0	0	24	43044	39332
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332127	NumericalError		-25		1	103	823	547813	269386
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332127	NumericalError		-8		1	157	1163	1103893	487732
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332127	Optimal	-8	-8	0	0	0	24	64632	59256
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332127	Optimal	15	15	0	0	0	24	55004	50156
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332127	NumericalError		15		1	151	1065	832438	391775
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332127	NumericalError		17		1	170	1166	1047533	477309
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332127	Optimal	17	17	0	0	0	24	72528	66472
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332128	Optimal	118	118	0	0	0	24	5716	5148
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332128	NumericalError		118		1	16	303	51986	22239
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332128	NumericalError		15		1	38	497	171808	76298
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332128	Optimal	15	15	0	0	0	24	12604	11420
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332128	Optimal	0	0	0	0	0	24	18700	17020
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332128	NumericalError		0		1	51	539	223112	111972
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332128	NodeLimit		-40		1	73	437	280743	176997
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332128	Optimal	-40	-40	0	0	0	24	30116	27532
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332128	Optimal	-26	-26	0	0	0	24	47824	43856
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332128	NumericalError		-26		1	112	935	671421	305898
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332128	NumericalError		-8		1	107	873	630546	275512
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332128	Optimal	-8	-8	0	0	0	24	43676	39908
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332128	Optimal	9	9	0	0	0	24	62800	57496
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332128	NumericalError		9		1	142	980	867137	430549
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332128	NumericalError		31		1	136	885	690698	352261
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332128	Optimal	31	31	0	0	0	24	53968	49192
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332128	Optimal	75	75	0	0	0	24	72684	66636
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332128	NumericalError		75		1	174	1176	1071131	497252
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332129	NumericalError		68		1	18	497	82856	32436
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332129	Optimal	68	68	0	0	0	24	5736	5168
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332129	Optimal	-40	-40	0	0	0	24	12628	11468
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332129	NumericalError		-40		1	46	562	193111	87019
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332129	NumericalError		42		1	48	516	222158	114361
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332129	Optimal	42	42	0	0	0	24	18096	16472
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332129	Optimal	100	100	0	0	0	24	29520	26936
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332129	NumericalError		100		1	64	652	394177	189545
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332129	NumericalError		-7		1	124	1047	759512	330608
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332129	Optimal	-7	-7	0	0	0	24	47432	43464
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332129	Optimal	-17	-17	0	0	0	24	42452	38796
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332129	NumericalError		-17		1	108	869	586206	279564
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332129	NumericalError		-50		1	150	970	811330	423794
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332129	Optimal	-50	-50	0	0	0	24	64148	58828
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332129	Optimal	-45	-45	0	0	0	24	55496	50608
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332129	NumericalError		-45		1	151	1042	867056	389992
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332129	NumericalError		115		1	180	1336	1238848	492808
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332129	Optimal	115	115	0	0	0	24	73324	67196
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332130	Optimal	43	43	0	0	0	24	6132	5508
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332130	NumericalError		43		1	23	441	85921	35106
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332130	NumericalError		61		1	37	443	142437	74724
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332130	Optimal	61	61	0	0	0	24	12392	11248
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332130	Optimal	42	42	0	0	0	24	18744	17032
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332130	NumericalError		42		1	50	527	223680	116708
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332130	NumericalError		1		1	76	635	388550	203312
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332130	Optimal	1	1	0	0	0	24	30744	28096
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332130	Optimal	-3	-3	0	0	0	24	47536	43552
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332130	NumericalError		-3		1	119	915	654490	311281
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332130	NumericalError		65		1	101	737	520876	274856
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332130	Optimal	65	65	0	0	0	24	42704	39032
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332130	Optimal	-9	-9	0	0	0	24	64428	59092
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332130	NumericalError		-9		1	144	994	846200	425513
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332130	NumericalError		-16		1	145	1011	784206	375314
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332130	Optimal	-16	-16	0	0	0	24	54472	49624
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332130	Optimal	-34	-34	0	0	0	24	72960	66816
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332130	NumericalError		-34		1	178	1238	1196118	487428
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332131	NumericalError		-18		1	27	572	107947	36715
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332131	Optimal	-18	-18	0	0	0	24	6408	5760
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332131	Optimal	-22	-22	0	0	0	24	12396	11252
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332131	NumericalError		-22		1	38	409	140147	74612
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332131	NumericalError		-23		1	52	469	211056	114348
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332131	Optimal	-23	-23	0	0	0	24	18832	17136
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332131	Optimal	-51	-51	0	0	0	24	30448	27792
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332131	NumericalError		-51		1	74	624	393942	194360
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332131	NumericalError		13		1	116	820	587069	314400
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332131	Optimal	13	13	0	0	0	24	48008	44008
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332131	Optimal	25	25	0	0	0	24	42380	38708
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332131	NumericalError		25		1	99	694	500557	269421
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332131	NumericalError		-59		1	165	1084	882925	440657
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332131	Optimal	-59	-59	0	0	0	24	63924	58588
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332131	Optimal	-6	-6	0	0	0	24	54704	49824
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332131	NumericalError		-6		1	138	896	727380	373090
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332131	NumericalError		9		1	166	1142	1128696	489356
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332131	Optimal	9	9	0	0	0	24	72968	66824
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332132	Optimal	-1	-1	0	0	0	24	6312	5664
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332132	NumericalError		-1		1	26	437	87952	36607
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332132	NumericalError		14		1	44	465	156291	81316
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332132	Optimal	14	14	0	0	0	24	12412	11268
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332132	Optimal	137	137	0	0	0	24	18340	16700
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332132	NumericalError		137		1	50	512	236562	122956
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332132	NumericalError		-18		1	73	637	386730	201300
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332132	Optimal	-18	-18	0	0	0	24	30196	27612
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332132	Optimal	23	23	0	0	0	24	47900	43900
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332132	NumericalError		23		1	124	957	701669	327588
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332132	NumericalError		19		1	110	798	516752	265690
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332132	Optimal	19	19	0	0	0	24	43424	39696
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332132	Optimal	9	9	0	0	0	24	63640	58280
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332132	NumericalError		9		1	162	1141	976510	435796
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332132	NumericalError		-24		1	135	989	818768	371444
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332132	Optimal	-24	-24	0	0	0	24	54604	49772
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332132	Optimal	-31	-31	0	0	0	24	72604	66532
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332132	NumericalError		-31		1	177	1085	913759	458984
+1	mixed-copies	67405	1	baseline	slack_steps-grid-0-332133	NumericalError		-52		1	23	357	66313	32380
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-0-332133	Optimal	-52	-52	0	0	0	24	5688	5112
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-1-332133	Optimal	-29	-29	0	0	0	24	12800	11600
+1	mixed-copies	67405	1	baseline	slack_steps-grid-1-332133	NodeLimit		-29		1	3064	9124	8492631	343684
+1	mixed-copies	67405	1	baseline	slack_steps-grid-2-332133	NumericalError		110		1	50	532	228204	114056
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-2-332133	Optimal	110	110	0	0	0	24	18468	16788
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-3-332133	Optimal	-50	-50	0	0	0	24	30556	27900
+1	mixed-copies	67405	1	baseline	slack_steps-grid-3-332133	NumericalError		-50		1	76	678	413166	191508
+1	mixed-copies	67405	1	baseline	slack_steps-grid-4-332133	NumericalError		-29		1	104	631	479278	269644
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-4-332133	Optimal	-29	-29	0	0	0	24	47420	43452
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-5-332133	Optimal	13	13	0	0	0	24	42728	39056
+1	mixed-copies	67405	1	baseline	slack_steps-grid-5-332133	NumericalError		13		1	107	828	603913	275993
+1	mixed-copies	67405	1	baseline	slack_steps-grid-6-332133	NumericalError		35		1	171	1215	1073361	449660
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-6-332133	Optimal	35	35	0	0	0	24	64928	59552
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-7-332133	Optimal	-16	-16	0	0	0	24	54160	49400
+1	mixed-copies	67405	1	baseline	slack_steps-grid-7-332133	NumericalError		-16		1	132	963	803675	376246
+1	mixed-copies	67405	1	baseline	slack_steps-grid-8-332133	NumericalError		-28		1	168	1101	968890	453167
+1	mixed-copies	67405	1	jkopt	slack_steps-grid-8-332133	Optimal	-28	-28	0	0	0	24	72440	66368

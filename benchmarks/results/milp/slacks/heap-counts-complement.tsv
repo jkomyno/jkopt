@@ -1,0 +1,217 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	complement	971007	1	jkopt	slack_steps-counts-0-205987	Optimal	-206	-206	0	0	0	1	192	192
+1	complement	971007	1	baseline	slack_steps-counts-0-205987	Optimal	-206	-206	0.000000008905772119760513	1	2	331	43075	8790
+1	complement	971007	1	baseline	slack_steps-counts-1-205987	NumericalError		-118		1	1	272	94147	27593
+1	complement	971007	1	jkopt	slack_steps-counts-1-205987	Optimal	-118	-118	0	0	0	1	296	296
+1	complement	971007	1	jkopt	slack_steps-counts-2-205987	Optimal	-165	-165	0	0	0	1	432	432
+1	complement	971007	1	baseline	slack_steps-counts-2-205987	NumericalError		-165		1	3	196	95033	51917
+1	complement	971007	1	baseline	slack_steps-counts-3-205987	NumericalError		8		1	1	455	380309	99773
+1	complement	971007	1	jkopt	slack_steps-counts-3-205987	Optimal	8	8	0	0	0	1	656	656
+1	complement	971007	1	jkopt	slack_steps-counts-4-205987	Optimal	-121	-121	0	0	0	1	968	968
+1	complement	971007	1	baseline	slack_steps-counts-4-205987	NumericalError		-121		1	0	294	532693	185368
+1	complement	971007	1	baseline	slack_steps-counts-5-205987	NumericalError		-257		1	3	204	196623	107197
+1	complement	971007	1	jkopt	slack_steps-counts-5-205987	Optimal	-257	-257	0	0	0	1	904	904
+1	complement	971007	1	jkopt	slack_steps-counts-6-205987	Optimal	-109	-109	0	0	0	1	1296	1296
+1	complement	971007	1	baseline	slack_steps-counts-6-205987	NumericalError		-109		1	2	320	618091	200836
+1	complement	971007	1	baseline	slack_steps-counts-7-205987	NumericalError		-56		1	3	333	399127	115653
+1	complement	971007	1	jkopt	slack_steps-counts-7-205987	Optimal	-56	-56	0	0	0	1	1192	1192
+1	complement	971007	1	jkopt	slack_steps-counts-8-205987	Optimal	-8	-8	0	0	0	1	1440	1440
+1	complement	971007	1	baseline	slack_steps-counts-8-205987	NumericalError		-8		1	2	216	360391	206937
+1	complement	971007	1	baseline	slack_steps-counts-0-205988	Optimal	-132	-132	0.0000000078580342233181	1	4	405	53970	8814
+1	complement	971007	1	jkopt	slack_steps-counts-0-205988	Optimal	-132	-132	0	0	0	1	192	192
+1	complement	971007	1	jkopt	slack_steps-counts-1-205988	Optimal	-110	-110	0	0	0	1	288	288
+1	complement	971007	1	baseline	slack_steps-counts-1-205988	NumericalError		-110		1	0	257	89529	27851
+1	complement	971007	1	baseline	slack_steps-counts-2-205988	NumericalError		-247		1	4	196	95874	52318
+1	complement	971007	1	jkopt	slack_steps-counts-2-205988	Optimal	-247	-247	0	0	0	1	432	432
+1	complement	971007	1	jkopt	slack_steps-counts-3-205988	Optimal	-127	-127	0	0	0	1	632	632
+1	complement	971007	1	baseline	slack_steps-counts-3-205988	NumericalError		-127		1	0	342	327959	99646
+1	complement	971007	1	baseline	slack_steps-counts-4-205988	NumericalError		-161		1	1	355	383088	110650
+1	complement	971007	1	jkopt	slack_steps-counts-4-205988	Optimal	-161	-161	0	0	0	1	960	960
+1	complement	971007	1	jkopt	slack_steps-counts-5-205988	Optimal	-204	-204	0	0	0	1	912	912
+1	complement	971007	1	baseline	slack_steps-counts-5-205988	NumericalError		-204		1	4	198	192500	107156
+1	complement	971007	1	baseline	slack_steps-counts-6-205988	NumericalError		-187		1	2002	429	664158	200150
+1	complement	971007	1	jkopt	slack_steps-counts-6-205988	Optimal	-187	-187	0	0	0	1	1240	1240
+1	complement	971007	1	jkopt	slack_steps-counts-7-205988	Optimal	-112	-112	0	0	0	1	1208	1208
+1	complement	971007	1	baseline	slack_steps-counts-7-205988	NumericalError		-112		1	2	370	404401	115795
+1	complement	971007	1	baseline	slack_steps-counts-8-205988	NumericalError		-262		1	4	218	369454	207464
+1	complement	971007	1	jkopt	slack_steps-counts-8-205988	Optimal	-262	-262	0	0	0	1	1464	1464
+1	complement	971007	1	jkopt	slack_steps-counts-0-205989	Optimal	153	153	0	0	0	1	152	152
+1	complement	971007	1	baseline	slack_steps-counts-0-205989	Optimal	153	153	0.000000009778887033462524	1	0	320	34306	5928
+1	complement	971007	1	baseline	slack_steps-counts-1-205989	NumericalError		-210		1	3	300	95660	27776
+1	complement	971007	1	jkopt	slack_steps-counts-1-205989	Optimal	-210	-210	0	0	0	1	320	320
+1	complement	971007	1	jkopt	slack_steps-counts-2-205989	Optimal	-181	-181	0	0	0	1	432	432
+1	complement	971007	1	baseline	slack_steps-counts-2-205989	NumericalError		-181		1	4	196	95598	52210
+1	complement	971007	1	baseline	slack_steps-counts-3-205989	NumericalError		-84		1	1	340	326013	99121
+1	complement	971007	1	jkopt	slack_steps-counts-3-205989	Optimal	-84	-84	0	0	0	1	632	632
+1	complement	971007	1	jkopt	slack_steps-counts-4-205989	Optimal	-110	-110	0	0	0	1	944	944
+1	complement	971007	1	baseline	slack_steps-counts-4-205989	NumericalError		-110		1	1	293	332794	111022
+1	complement	971007	1	baseline	slack_steps-counts-5-205989	NumericalError		-100		1	2	181	181524	106863
+1	complement	971007	1	jkopt	slack_steps-counts-5-205989	Optimal	-100	-100	0	0	0	1	872	872
+1	complement	971007	1	jkopt	slack_steps-counts-6-205989	Optimal	9	9	0	0	0	1	1272	1272
+1	complement	971007	1	baseline	slack_steps-counts-6-205989	NumericalError		9		1	2	282	582850	199758
+1	complement	971007	1	baseline	slack_steps-counts-7-205989	NumericalError		-106		1	2	257	342157	116075
+1	complement	971007	1	jkopt	slack_steps-counts-7-205989	Optimal	-106	-106	0	0	0	1	1176	1176
+1	complement	971007	1	jkopt	slack_steps-counts-8-205989	Optimal	-79	-79	0	0	0	1	1464	1464
+1	complement	971007	1	baseline	slack_steps-counts-8-205989	NumericalError		-79		1	4	217	363762	207701
+1	complement	971007	1	baseline	slack_steps-counts-0-205990	Optimal	62	62	0.00000000966247171163559	1	0	277	33652	8722
+1	complement	971007	1	jkopt	slack_steps-counts-0-205990	Optimal	62	62	0	0	0	1	160	160
+1	complement	971007	1	jkopt	slack_steps-counts-1-205990	Optimal	-265	-265	0	0	0	1	296	296
+1	complement	971007	1	baseline	slack_steps-counts-1-205990	NumericalError		-265		1	2	283	92819	27868
+1	complement	971007	1	baseline	slack_steps-counts-2-205990	NumericalError		-125		1	5	240	101791	51403
+1	complement	971007	1	jkopt	slack_steps-counts-2-205990	Optimal	-125	-125	0	0	0	1	424	424
+1	complement	971007	1	jkopt	slack_steps-counts-3-205990	Optimal	-143	-143	0	0	0	1	648	648
+1	complement	971007	1	baseline	slack_steps-counts-3-205990	NumericalError		-143		1	0	264	290545	99793
+1	complement	971007	1	baseline	slack_steps-counts-4-205990	NumericalError		-73		1	3	255	321467	110993
+1	complement	971007	1	jkopt	slack_steps-counts-4-205990	Optimal	-73	-73	0	0	0	1	936	936
+1	complement	971007	1	jkopt	slack_steps-counts-5-205990	Optimal	-196	-196	0	0	0	1	888	888
+1	complement	971007	1	baseline	slack_steps-counts-5-205990	NumericalError		-196		1	2	182	183273	107454
+1	complement	971007	1	baseline	slack_steps-counts-6-205990	NumericalError		101		1	0	270	583017	200727
+1	complement	971007	1	jkopt	slack_steps-counts-6-205990	Optimal	101	101	0	0	0	1	1256	1256
+1	complement	971007	1	jkopt	slack_steps-counts-7-205990	Optimal	-125	-125	0	0	0	1	1200	1200
+1	complement	971007	1	baseline	slack_steps-counts-7-205990	NumericalError		-125		1	0	313	360954	115918
+1	complement	971007	1	baseline	slack_steps-counts-8-205990	NumericalError		-213		1	3	219	371149	207505
+1	complement	971007	1	jkopt	slack_steps-counts-8-205990	Optimal	-213	-213	0	0	0	1	1480	1480
+1	complement	971007	1	jkopt	slack_steps-counts-0-205991	Optimal	-158	-158	0	0	0	1	184	184
+1	complement	971007	1	baseline	slack_steps-counts-0-205991	Optimal	-158	-158	0.000000009778887033462524	1	1	246	27040	6433
+1	complement	971007	1	baseline	slack_steps-counts-1-205991	NumericalError		-92		1	4	249	89991	27663
+1	complement	971007	1	jkopt	slack_steps-counts-1-205991	Optimal	-92	-92	0	0	0	1	320	320
+1	complement	971007	1	jkopt	slack_steps-counts-2-205991	Optimal	-48	-48	0	0	0	1	416	416
+1	complement	971007	1	baseline	slack_steps-counts-2-205991	NumericalError		-48		1	5	221	99532	52092
+1	complement	971007	1	baseline	slack_steps-counts-3-205991	NumericalError		-267		1	1	403	357222	96343
+1	complement	971007	1	jkopt	slack_steps-counts-3-205991	Optimal	-267	-267	0	0	0	1	656	656
+1	complement	971007	1	jkopt	slack_steps-counts-4-205991	Optimal	-277	-277	0	0	0	1	968	968
+1	complement	971007	1	baseline	slack_steps-counts-4-205991	NumericalError		-277		1	0	302	338841	111005
+1	complement	971007	1	baseline	slack_steps-counts-5-205991	NumericalError		-97		1	4	204	290901	181034
+1	complement	971007	1	jkopt	slack_steps-counts-5-205991	Optimal	-97	-97	0	0	0	1	888	888
+1	complement	971007	1	jkopt	slack_steps-counts-6-205991	Optimal	-88	-88	0	0	0	1	1280	1280
+1	complement	971007	1	baseline	slack_steps-counts-6-205991	NumericalError		-88		1	3	312	592690	200982
+1	complement	971007	1	baseline	slack_steps-counts-7-205991	NumericalError		-125		1	0	367	404607	116129
+1	complement	971007	1	jkopt	slack_steps-counts-7-205991	Optimal	-125	-125	0	0	0	1	1192	1192
+1	complement	971007	1	jkopt	slack_steps-counts-8-205991	Optimal	-210	-210	0	0	0	1	1456	1456
+1	complement	971007	1	baseline	slack_steps-counts-8-205991	NumericalError		-210		1	4	196	347540	207748
+1	complement	971007	1	baseline	slack_steps-counts-0-205992	Optimal	-112	-112	0.000000009778887033462524	1	0	413	56984	8953
+1	complement	971007	1	jkopt	slack_steps-counts-0-205992	Optimal	-112	-112	0	0	0	1	192	192
+1	complement	971007	1	jkopt	slack_steps-counts-1-205992	Optimal	-72	-72	0	0	0	1	288	288
+1	complement	971007	1	baseline	slack_steps-counts-1-205992	NumericalError		-72		1	0	271	89524	27672
+1	complement	971007	1	baseline	slack_steps-counts-2-205992	NumericalError		-152		1	2	195	92767	51671
+1	complement	971007	1	jkopt	slack_steps-counts-2-205992	Optimal	-152	-152	0	0	0	1	408	408
+1	complement	971007	1	jkopt	slack_steps-counts-3-205992	Optimal	-128	-128	0	0	0	1	664	664
+1	complement	971007	1	baseline	slack_steps-counts-3-205992	NumericalError		-128		1	1	381	340043	99538
+1	complement	971007	1	baseline	slack_steps-counts-4-205992	NumericalError		-177		1	5	283	537056	185201
+1	complement	971007	1	jkopt	slack_steps-counts-4-205992	Optimal	-177	-177	0	0	0	1	984	984
+1	complement	971007	1	jkopt	slack_steps-counts-5-205992	Optimal	-227	-227	0	0	0	1	904	904
+1	complement	971007	1	baseline	slack_steps-counts-5-205992	NumericalError		-227		1	3	183	282831	181574
+1	complement	971007	1	baseline	slack_steps-counts-6-205992	NumericalError		-261		1	2	344	624085	200982
+1	complement	971007	1	jkopt	slack_steps-counts-6-205992	Optimal	-261	-261	0	0	0	1	1288	1288
+1	complement	971007	1	jkopt	slack_steps-counts-7-205992	Optimal	45	45	0	0	0	1	1208	1208
+1	complement	971007	1	baseline	slack_steps-counts-7-205992	NumericalError		45		1	2	256	342197	115847
+1	complement	971007	1	baseline	slack_steps-counts-8-205992	NumericalError		-170		1	2	211	361160	207446
+1	complement	971007	1	jkopt	slack_steps-counts-8-205992	Optimal	-170	-170	0	0	0	1	1440	1440
+1	complement	971007	1	jkopt	slack_steps-counts-0-205993	Optimal	26	26	0	0	0	1	176	176
+1	complement	971007	1	baseline	slack_steps-counts-0-205993	Optimal	26	26	0.00000000966247171163559	1	2	360	49036	8756
+1	complement	971007	1	baseline	slack_steps-counts-1-205993	NumericalError		-73		1	2	340	105943	27935
+1	complement	971007	1	jkopt	slack_steps-counts-1-205993	Optimal	-73	-73	0	0	0	1	280	280
+1	complement	971007	1	jkopt	slack_steps-counts-2-205993	Optimal	-164	-164	0	0	0	1	448	448
+1	complement	971007	1	baseline	slack_steps-counts-2-205993	NumericalError		-164		1	5	211	98496	52163
+1	complement	971007	1	baseline	slack_steps-counts-3-205993	NumericalError		-242		1	1	284	298204	99473
+1	complement	971007	1	jkopt	slack_steps-counts-3-205993	Optimal	-242	-242	0	0	0	1	656	656
+1	complement	971007	1	jkopt	slack_steps-counts-4-205993	Optimal	-282	-282	0	0	0	1	976	976
+1	complement	971007	1	baseline	slack_steps-counts-4-205993	NumericalError		-282		1	0	277	521598	184871
+1	complement	971007	1	baseline	slack_steps-counts-5-205993	NumericalError		-116		1	3	182	184206	107621
+1	complement	971007	1	jkopt	slack_steps-counts-5-205993	Optimal	-116	-116	0	0	0	1	904	904
+1	complement	971007	1	jkopt	slack_steps-counts-6-205993	Optimal	-7	-7	0	0	0	1	1256	1256
+1	complement	971007	1	baseline	slack_steps-counts-6-205993	NumericalError		-7		1	0	359	638299	200250
+1	complement	971007	1	baseline	slack_steps-counts-7-205993	NumericalError		-184		1	2	285	364155	115572
+1	complement	971007	1	jkopt	slack_steps-counts-7-205993	Optimal	-184	-184	0	0	0	1	1184	1184
+1	complement	971007	1	jkopt	slack_steps-counts-8-205993	Optimal	-52	-52	0	0	0	1	1472	1472
+1	complement	971007	1	baseline	slack_steps-counts-8-205993	NumericalError		-52		1	5	240	386233	207751
+1	complement	971007	1	baseline	slack_steps-counts-0-205994	Optimal	3	3	0.000000009313225746154785	1	1	346	41520	8710
+1	complement	971007	1	jkopt	slack_steps-counts-0-205994	Optimal	3	3	0	0	0	1	160	160
+1	complement	971007	1	jkopt	slack_steps-counts-1-205994	Optimal	-236	-236	0	0	0	1	328	328
+1	complement	971007	1	baseline	slack_steps-counts-1-205994	NumericalError		-236		1	4	251	91587	27977
+1	complement	971007	1	baseline	slack_steps-counts-2-205994	NumericalError		-207		1	3	210	98140	52243
+1	complement	971007	1	jkopt	slack_steps-counts-2-205994	Optimal	-207	-207	0	0	0	1	440	440
+1	complement	971007	1	jkopt	slack_steps-counts-3-205994	Optimal	-109	-109	0	0	0	1	640	640
+1	complement	971007	1	baseline	slack_steps-counts-3-205994	NumericalError		-109		1	1	281	294601	99263
+1	complement	971007	1	baseline	slack_steps-counts-4-205994	NumericalError		-206		1	5	259	521533	185152
+1	complement	971007	1	jkopt	slack_steps-counts-4-205994	Optimal	-206	-206	0	0	0	1	976	976
+1	complement	971007	1	jkopt	slack_steps-counts-5-205994	Optimal	-204	-204	0	0	0	1	912	912
+1	complement	971007	1	baseline	slack_steps-counts-5-205994	NumericalError		-204		1	2	222	207677	107157
+1	complement	971007	1	baseline	slack_steps-counts-6-205994	NumericalError		-132		1	0	320	616472	200556
+1	complement	971007	1	jkopt	slack_steps-counts-6-205994	Optimal	-132	-132	0	0	0	1	1288	1288
+1	complement	971007	1	jkopt	slack_steps-counts-7-205994	Optimal	-167	-167	0	0	0	1	1208	1208
+1	complement	971007	1	baseline	slack_steps-counts-7-205994	NumericalError		-167		1	2	315	361000	116267
+1	complement	971007	1	baseline	slack_steps-counts-8-205994	NumericalError		-207		1	4	218	368867	207301
+1	complement	971007	1	jkopt	slack_steps-counts-8-205994	Optimal	-207	-207	0	0	0	1	1464	1464
+1	complement	971007	1	jkopt	slack_steps-counts-0-205995	Optimal	-95	-95	0	0	0	1	184	184
+1	complement	971007	1	baseline	slack_steps-counts-0-205995	Optimal	-95	-95	0.000000009313225746154785	1	1	245	36970	13489
+1	complement	971007	1	baseline	slack_steps-counts-1-205995	NumericalError		-164		1	0	276	90780	27928
+1	complement	971007	1	jkopt	slack_steps-counts-1-205995	Optimal	-164	-164	0	0	0	1	288	288
+1	complement	971007	1	jkopt	slack_steps-counts-2-205995	Optimal	-160	-160	0	0	0	1	432	432
+1	complement	971007	1	baseline	slack_steps-counts-2-205995	NumericalError		-160		1	3	196	95598	52210
+1	complement	971007	1	baseline	slack_steps-counts-3-205995	NumericalError		57		1	1	341	329701	99665
+1	complement	971007	1	jkopt	slack_steps-counts-3-205995	Optimal	57	57	0	0	0	1	648	648
+1	complement	971007	1	jkopt	slack_steps-counts-4-205995	Optimal	-135	-135	0	0	0	1	984	984
+1	complement	971007	1	baseline	slack_steps-counts-4-205995	NumericalError		-135		1	0	305	536741	184788
+1	complement	971007	1	baseline	slack_steps-counts-5-205995	NumericalError		-249		1	4	182	183223	107230
+1	complement	971007	1	jkopt	slack_steps-counts-5-205995	Optimal	-249	-249	0	0	0	1	904	904
+1	complement	971007	1	jkopt	slack_steps-counts-6-205995	Optimal	89	89	0	0	0	1	1288	1288
+1	complement	971007	1	baseline	slack_steps-counts-6-205995	NumericalError		89		1	0	288	591447	201407
+1	complement	971007	1	baseline	slack_steps-counts-7-205995	NumericalError		31		1	4	334	401039	115795
+1	complement	971007	1	jkopt	slack_steps-counts-7-205995	Optimal	31	31	0	0	0	1	1208	1208
+1	complement	971007	1	jkopt	slack_steps-counts-8-205995	Optimal	-132	-132	0	0	0	1	1432	1432
+1	complement	971007	1	baseline	slack_steps-counts-8-205995	NumericalError		-132		1	3	195	344037	206696
+1	complement	971007	1	baseline	slack_steps-counts-0-205996	Optimal	8	8	0.000000009778887033462524	1	0	236	32032	8739
+1	complement	971007	1	jkopt	slack_steps-counts-0-205996	Optimal	8	8	0	0	0	1	168	168
+1	complement	971007	1	jkopt	slack_steps-counts-1-205996	Optimal	-210	-210	0	0	0	1	328	328
+1	complement	971007	1	baseline	slack_steps-counts-1-205996	NumericalError		-210		1	1	255	92378	27917
+1	complement	971007	1	baseline	slack_steps-counts-2-205996	NumericalError		-216		1	4	212	98811	52067
+1	complement	971007	1	jkopt	slack_steps-counts-2-205996	Optimal	-216	-216	0	0	0	1	448	448
+1	complement	971007	1	jkopt	slack_steps-counts-3-205996	Optimal	-49	-49	0	0	0	1	632	632
+1	complement	971007	1	baseline	slack_steps-counts-3-205996	NumericalError		-49		1	1	345	328229	99132
+1	complement	971007	1	baseline	slack_steps-counts-4-205996	NumericalError		-210		1	3	297	361151	111092
+1	complement	971007	1	jkopt	slack_steps-counts-4-205996	Optimal	-210	-210	0	0	0	1	968	968
+1	complement	971007	1	jkopt	slack_steps-counts-5-205996	Optimal	-26	-26	0	0	0	1	928	928
+1	complement	971007	1	baseline	slack_steps-counts-5-205996	NumericalError		-26		1	6	220	296877	181505
+1	complement	971007	1	baseline	slack_steps-counts-6-205996	NumericalError		-42		1	0	315	633334	200924
+1	complement	971007	1	jkopt	slack_steps-counts-6-205996	Optimal	-42	-42	0	0	0	1	1264	1264
+1	complement	971007	1	jkopt	slack_steps-counts-7-205996	Optimal	-90	-90	0	0	0	1	1192	1192
+1	complement	971007	1	baseline	slack_steps-counts-7-205996	NumericalError		-90		1	1	347	399896	116137
+1	complement	971007	1	baseline	slack_steps-counts-8-205996	NumericalError		-60		1	4	210	359058	207047
+1	complement	971007	1	jkopt	slack_steps-counts-8-205996	Optimal	-60	-60	0	0	0	1	1432	1432
+1	complement	971007	1	jkopt	slack_steps-counts-0-205997	Optimal	-100	-100	0	0	0	1	168	168
+1	complement	971007	1	baseline	slack_steps-counts-0-205997	Optimal	-100	-100	0.000000008381903171539307	1	1	225	27856	8787
+1	complement	971007	1	baseline	slack_steps-counts-1-205997	NumericalError		-137		1	1	272	94459	27689
+1	complement	971007	1	jkopt	slack_steps-counts-1-205997	Optimal	-137	-137	0	0	0	1	296	296
+1	complement	971007	1	jkopt	slack_steps-counts-2-205997	Optimal	0	0	0	0	0	1	400	400
+1	complement	971007	1	baseline	slack_steps-counts-2-205997	NumericalError		0		1	3	220	97329	51781
+1	complement	971007	1	baseline	slack_steps-counts-3-205997	NumericalError		-18		1	0	299	320256	99221
+1	complement	971007	1	jkopt	slack_steps-counts-3-205997	Optimal	-18	-18	0	0	0	1	632	632
+1	complement	971007	1	jkopt	slack_steps-counts-4-205997	Optimal	-89	-89	0	0	0	1	976	976
+1	complement	971007	1	baseline	slack_steps-counts-4-205997	NumericalError		-89		1	3	255	323695	111261
+1	complement	971007	1	baseline	slack_steps-counts-5-205997	NumericalError		-111		1	4	204	196312	107166
+1	complement	971007	1	jkopt	slack_steps-counts-5-205997	Optimal	-111	-111	0	0	0	1	904	904
+1	complement	971007	1	jkopt	slack_steps-counts-6-205997	Optimal	-66	-66	0	0	0	1	1264	1264
+1	complement	971007	1	baseline	slack_steps-counts-6-205997	NumericalError		-66		1	0	341	635933	200665
+1	complement	971007	1	baseline	slack_steps-counts-7-205997	NumericalError		-201		0	0	277	343254	116078
+1	complement	971007	1	jkopt	slack_steps-counts-7-205997	Optimal	-201	-201	0	0	0	1	1200	1200
+1	complement	971007	1	jkopt	slack_steps-counts-8-205997	Optimal	0	0	0	0	0	1	1472	1472
+1	complement	971007	1	baseline	slack_steps-counts-8-205997	NumericalError		0		1	7	241	387581	208243
+1	complement	971007	1	baseline	slack_steps-counts-0-205998	Optimal	-210	-210	0.000000008381903171539307	1	1	258	33076	8859
+1	complement	971007	1	jkopt	slack_steps-counts-0-205998	Optimal	-210	-210	0	0	0	1	168	168
+1	complement	971007	1	jkopt	slack_steps-counts-1-205998	Optimal	-172	-172	0	0	0	1	320	320
+1	complement	971007	1	baseline	slack_steps-counts-1-205998	NumericalError		-172		1	0	254	91420	27936
+1	complement	971007	1	baseline	slack_steps-counts-2-205998	NumericalError		0		1	3	283	164060	52270
+1	complement	971007	1	jkopt	slack_steps-counts-2-205998	Optimal	0	0	0	0	0	1	408	408
+1	complement	971007	1	jkopt	slack_steps-counts-3-205998	Optimal	-139	-139	0	0	0	1	656	656
+1	complement	971007	1	baseline	slack_steps-counts-3-205998	NumericalError		-139		1	1	462	386027	99558
+1	complement	971007	1	baseline	slack_steps-counts-4-205998	NumericalError		-27		1	0	344	386082	111077
+1	complement	971007	1	jkopt	slack_steps-counts-4-205998	Optimal	-27	-27	0	0	0	1	936	936
+1	complement	971007	1	jkopt	slack_steps-counts-5-205998	Optimal	-176	-176	0	0	0	1	880	880
+1	complement	971007	1	baseline	slack_steps-counts-5-205998	NumericalError		-176		1	1	197	190923	107275
+1	complement	971007	1	baseline	slack_steps-counts-6-205998	NumericalError		-26		1	1	294	583721	200301
+1	complement	971007	1	jkopt	slack_steps-counts-6-205998	Optimal	-26	-26	0	0	0	1	1248	1248
+1	complement	971007	1	jkopt	slack_steps-counts-7-205998	Optimal	-227	-227	0	0	0	1	1208	1208
+1	complement	971007	1	baseline	slack_steps-counts-7-205998	NumericalError		-227		1	1	273	353532	115939
+1	complement	971007	1	baseline	slack_steps-counts-8-205998	NumericalError		-140		1	0	222	365678	207732
+1	complement	971007	1	jkopt	slack_steps-counts-8-205998	Optimal	-140	-140	0	0	0	1	1440	1440

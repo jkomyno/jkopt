@@ -1,0 +1,217 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664792	Optimal	-212	-212	0	0	0	24	6540	5860
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664792	NumericalError		-212		1	15	350	69847	34955
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664792	NumericalError		-212		1	37	357	130783	71130
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664792	Optimal	-212	-212	0	0	0	24	12824	11608
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664792	Optimal	-222	-222	0	0	0	24	17440	15928
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664792	NumericalError		-222		1	42	295	138570	69518
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664792	NumericalError		-7		1	78	751	447375	222825
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664792	Optimal	-7	-7	0	0	0	24	29160	26768
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664792	Optimal	0	0	0	0	0	24	46228	42460
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664792	NumericalError		0		1	104	676	531464	308373
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664792	NumericalError		-223		1	116	744	552727	266934
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664792	Optimal	-223	-223	0	0	0	24	40904	37448
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664792	Optimal	-42	-42	0	0	0	24	62928	57792
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664792	NumericalError		-42		1	147	1029	958526	444244
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664792	NumericalError		-13		1	134	1079	911584	389595
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664792	Optimal	-13	-13	0	0	0	24	52928	48312
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664792	Optimal	-210	-210	0	0	0	24	70600	64736
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664792	NumericalError		-210		1	164	927	877082	471285
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664793	NumericalError		-154		1	13	397	73308	30876
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664793	Optimal	-154	-154	0	0	0	24	5936	5336
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664793	Optimal	-355	-355	0	0	0	24	12672	11440
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664793	NumericalError		-355		1	40	397	145770	69992
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664793	NumericalError		-196		1	51	460	218085	114276
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664793	Optimal	-196	-196	0	0	0	24	18192	16552
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664793	Optimal	-255	-255	0	0	0	24	29416	26952
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664793	NumericalError		-255		1	80	795	477931	200768
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664793	NumericalError		-131		1	111	660	519837	292700
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664793	Optimal	-131	-131	0	0	0	24	47360	43512
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664793	Optimal	-114	-114	0	0	0	24	40964	37548
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664793	NumericalError		-114		1	101	713	499583	269253
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664793	NumericalError		120		1	148	1017	851965	438069
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664793	Optimal	120	120	0	0	0	24	62064	56968
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664793	Optimal	-96	-96	0	0	0	24	52520	47896
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664793	NumericalError		-96		1	128	864	705432	332486
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664793	NumericalError		-161		1	163	983	893028	454156
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664793	Optimal	-161	-161	0	0	0	24	70408	64544
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664794	Optimal	-54	-54	0	0	0	24	6524	5852
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664794	NumericalError		-54		1	15	662	110448	34069
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664794	NumericalError		-238		1	39	366	126899	72668
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664794	Optimal	-238	-238	0	0	0	24	12100	10940
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664794	Optimal	-412	-412	0	0	0	24	17772	16188
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664794	NumericalError		-412		1	50	528	242301	108666
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664794	NumericalError		-131		1	86	510	334432	187283
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664794	Optimal	-131	-131	0	0	0	24	29616	27224
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664794	Optimal	-241	-241	0	0	0	24	45728	42000
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664794	NumericalError		-241		1	110	758	559485	299133
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664794	NumericalError		-277		1	104	728	551278	261290
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664794	Optimal	-277	-277	0	0	0	24	40796	37292
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664794	Optimal	-229	-229	0	0	0	24	62640	57504
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664794	NumericalError		-229		1	139	798	801291	393822
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664794	NumericalError		-179		1	134	866	723114	336878
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664794	Optimal	-179	-179	0	0	0	24	52432	47840
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664794	Optimal	-262	-262	0	0	0	24	70220	64356
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664794	NumericalError		-262		1	181	1148	971464	490104
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664795	NumericalError		9		1	17	343	66588	34396
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664795	Optimal	9	9	0	0	0	24	6136	5496
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664795	Optimal	-407	-407	0	0	0	24	12660	11460
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664795	NumericalError		-407		1	37	413	148316	71906
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664795	NumericalError		-87		1	54	496	225287	114246
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664795	Optimal	-87	-87	0	0	0	24	17928	16328
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664795	Optimal	92	92	0	0	0	24	28740	26364
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664795	NumericalError		92		1	89	590	376972	183623
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664795	NumericalError		-378		1	107	740	559703	292578
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664795	Optimal	-378	-378	0	0	0	24	45700	41972
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664795	Optimal	-89	-89	0	0	0	24	40708	37204
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664795	NumericalError		-89		1	105	765	535603	266248
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664795	NumericalError		128		1	148	1078	922117	458018
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664795	Optimal	128	128	0	0	0	24	62732	57620
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664795	Optimal	-16	-16	0	0	0	24	53328	48728
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664795	NumericalError		-16		1	125	845	698331	348876
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664795	NumericalError		-446		1	169	1115	1115973	482786
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664795	Optimal	-446	-446	0	0	0	24	71296	65408
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664796	Optimal	-152	-152	0	0	0	24	6288	5648
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664796	NumericalError		-152		1	15	539	92841	31882
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664796	NumericalError		-122		1	26	368	120151	69675
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664796	Optimal	-122	-122	0	0	0	24	12016	10912
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664796	Optimal	-116	-116	0	0	0	24	17536	16024
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664796	NumericalError		-116		1	42	482	204747	107065
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664796	NumericalError		-185		1	72	607	367635	199397
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664796	Optimal	-185	-185	0	0	0	24	28220	25860
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664796	Optimal	-79	-79	0	0	0	24	46180	42404
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664796	NumericalError		-79		1	103	693	551557	311186
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664796	NumericalError		-157		1	114	770	593103	289958
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664796	Optimal	-157	-157	0	0	0	24	41016	37528
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664796	Optimal	-155	-155	0	0	0	24	62700	57564
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664796	NumericalError		-155		1	149	1226	1019614	438722
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664796	NumericalError		84		1	124	815	596450	314398
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664796	Optimal	84	84	0	0	0	24	52492	47900
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664796	Optimal	-195	-195	0	0	0	24	70240	64352
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664796	NumericalError		-195		1	163	670	853143	449281
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-0-1664797	NumericalError		-63		1	12	462	70228	23263
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-0-1664797	Optimal	-63	-63	0	0	0	24	5932	5332
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-1-1664797	Optimal	72	72	0	0	0	24	12768	11592
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-1-1664797	NumericalError		72		1	35	509	167594	78237
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-2-1664797	NumericalError		-39		1	52	544	244781	111342
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-2-1664797	Optimal	-39	-39	0	0	0	24	17780	16180
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-3-1664797	Optimal	-268	-268	0	0	0	24	29172	26732
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-3-1664797	NumericalError		-268		1	88	735	400736	203454
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-4-1664797	NumericalError		67		1	111	922	676245	305873
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-4-1664797	Optimal	67	67	0	0	0	24	45612	41812
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-5-1664797	Optimal	-94	-94	0	0	0	24	40556	37116
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-5-1664797	NumericalError		-94		1	104	528	443752	245978
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-6-1664797	NumericalError		-47		1	147	1134	943747	448115
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-6-1664797	Optimal	-47	-47	0	0	0	24	62732	57636
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-7-1664797	Optimal	-168	-168	0	0	0	24	53784	49072
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-7-1664797	NumericalError		-168		1	139	948	738474	345016
+1	mixed-copies	2361715	1	baseline	slack_steps-counts-8-1664797	NumericalError		-233		1	165	1064	1058669	480046
+1	mixed-copies	2361715	1	jkopt	slack_steps-counts-8-1664797	Optimal	-233	-233	0	0	0	24	71540	65620
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664792	NumericalError		-212		1	16	337	65838	33267
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664792	Optimal	-212	-212	0	0	0	24	6700	5988
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664792	Optimal	-212	-212	0	0	0	24	13084	11804
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664792	NumericalError		-212		1	37	388	146853	76162
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664792	NumericalError		-222		1	52	500	218545	115055
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664792	Optimal	-222	-222	0	0	0	24	18380	16788
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664792	Optimal	-7	-7	0	0	0	24	30756	28220
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664792	NumericalError		-7		1	74	593	394150	225375
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664792	NumericalError		0		1	103	699	557020	320421
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664792	Optimal	0	0	0	0	0	24	48808	44848
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664792	Optimal	-223	-223	0	0	0	24	43112	39512
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664792	NumericalError		-223		1	112	764	578876	284472
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664792	NumericalError		-42		1	153	1090	975687	448872
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664792	Optimal	-42	-42	0	0	0	24	64908	59532
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664792	Optimal	-13	-13	0	0	0	24	55136	50328
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664792	NumericalError		-13		1	130	986	860965	394303
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664792	NumericalError		-210		1	175	1031	1047912	521877
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664792	Optimal	-210	-210	0	0	0	24	72408	66384
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664793	Optimal	-154	-154	0	0	0	24	5804	5204
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664793	NumericalError		-154		1	14	321	57579	21080
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664793	NumericalError		-355		1	38	404	142204	68024
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664793	Optimal	-355	-355	0	0	0	24	13160	11864
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664793	Optimal	-196	-196	0	0	0	24	19108	17388
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664793	NumericalError		-196		1	51	446	214900	114640
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664793	NumericalError		-255		1	77	765	498912	217256
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664793	Optimal	-255	-255	0	0	0	24	31676	29036
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664793	Optimal	-131	-131	0	0	0	24	48808	44848
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664793	NumericalError		-131		1	118	819	622355	312710
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664793	NumericalError		-114		1	106	673	477206	275791
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664793	Optimal	-114	-114	0	0	0	24	41988	38492
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664793	Optimal	120	120	0.000000000000000027755575615628914	0	0	24	64308	58972
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664793	NumericalError		120		1	145	995	891797	471435
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664793	NumericalError		-96		1	126	824	758560	358238
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664793	Optimal	-96	-96	0	0	0	24	54996	50148
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664793	Optimal	-161	-161	0	0	0	24	72820	66764
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664793	NumericalError		-161		1	165	1031	982163	486898
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664794	NumericalError		-54		1	17	478	88246	37009
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664794	Optimal	-54	-54	0	0	0	24	7084	6348
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664794	Optimal	-238	-238	0	0	0	24	12600	11376
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664794	NumericalError		-238		1	40	365	129621	74240
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664794	NumericalError		-412		1	49	538	245726	111897
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664794	Optimal	-412	-412	0	0	0	24	18700	17036
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664794	Optimal	-131	-131	0	0	0	24	31020	28484
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664794	NumericalError		-131		1	81	509	342332	192457
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664794	NumericalError		-241		1	107	721	558155	306153
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664794	Optimal	-241	-241	0	0	0	24	48648	44696
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664794	Optimal	-277	-277	0	0	0	24	42636	39004
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664794	NumericalError		-277		1	114	785	561274	271446
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664794	NumericalError		-229		1	147	974	860827	431736
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664794	Optimal	-229	-229	0.00000000000000005551115123125783	0	0	24	65360	59968
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664794	Optimal	-179	-179	0	0	0	24	55632	50784
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664794	NumericalError		-179		1	135	865	736966	351938
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664794	NumericalError		-262		1	170	987	916166	470738
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664794	Optimal	-262	-262	0	0	0	24	71988	65948
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664795	Optimal	9	9	0	0	0	24	6580	5892
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664795	NumericalError		9		1	17	411	78042	35796
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664795	NumericalError		-407		1	38	406	145323	70272
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664795	Optimal	-407	-407	0	0	0	24	12684	11436
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664795	Optimal	-87	-87	0	0	0	24	18568	16888
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664795	NumericalError		-87		1	55	443	217570	118124
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664795	NumericalError		92		1	87	572	357255	189897
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664795	Optimal	92	92	0	0	0	24	30708	28188
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664795	Optimal	-378	-378	0	0	0	24	48940	44972
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664795	NumericalError		-378		1	106	708	541163	295456
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664795	NumericalError		-89		1	109	769	547932	279514
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664795	Optimal	-89	-89	0	0	0	24	43688	40008
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664795	Optimal	128	128	0	0	0	24	64976	59624
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664795	NumericalError		128		1	145	959	837324	442648
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664795	NumericalError		-16		1	116	628	577531	324502
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664795	Optimal	-16	-16	0	0	0	24	54456	49712
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664795	Optimal	-446	-446	0	0	0	24	74252	68140
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664795	NumericalError		-446		1	173	1195	1181163	506408
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664796	NumericalError		-152		1	19	565	101355	35718
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664796	Optimal	-152	-152	0	0	0	24	6788	6084
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664796	Optimal	-122	-122	0	0	0	24	12396	11228
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664796	NumericalError		-122		1	26	442	137965	70939
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664796	NumericalError		-116		1	45	402	192441	105598
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664796	Optimal	-116	-116	0	0	0	24	18380	16788
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664796	Optimal	-185	-185	0	0	0	24	30544	28024
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664796	NumericalError		-185		1	72	565	356755	206631
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664796	NumericalError		-79		1	103	706	557575	322438
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664796	Optimal	-79	-79	0	0	0	24	49044	45060
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664796	Optimal	-157	-157	0	0	0	24	43140	39508
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664796	NumericalError		-157		1	108	786	582648	287662
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664796	NumericalError		-155		1	145	1061	929648	446044
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664796	Optimal	-155	-155	0	0	0	24	65596	60188
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664796	Optimal	84	84	0	0	0	24	54764	49948
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664796	NumericalError		84		1	123	833	693760	350512
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664796	NumericalError		-195		1	170	963	934154	458460
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664796	Optimal	-195	-195	0	0	0	24	72816	66720
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-0-1664797	Optimal	-63	-63	0.0000000000000004440892098500626	0	0	24	6692	6012
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-0-1664797	NumericalError		-63		1	15	453	79366	35105
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-1-1664797	NumericalError		72		1	35	513	172139	80465
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-1-1664797	Optimal	72	72	0	0	0	24	13444	12188
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-2-1664797	Optimal	-39	-39	0	0	0	24	19472	17776
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-2-1664797	NumericalError		-39		1	51	473	225349	113766
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-3-1664797	NumericalError		-268		1	89	752	433946	215874
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-3-1664797	Optimal	-268	-268	0	0	0	24	30392	27840
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-4-1664797	Optimal	67	67	0	0	0	24	48316	44340
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-4-1664797	NumericalError		67		1	109	948	709771	321045
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-5-1664797	NumericalError		-94		1	108	651	466630	270431
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-5-1664797	Optimal	-94	-94	0	0	0	24	42280	38728
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-6-1664797	Optimal	-47	-47	0	0	0	24	64216	58912
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-6-1664797	NumericalError		-47		1	148	1129	947381	453191
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-7-1664797	NumericalError		-168		1	135	952	809079	377486
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-7-1664797	Optimal	-168	-168	0	0	0	24	55852	50964
+1	mixed-copies	2038443	1	jkopt	slack_steps-counts-8-1664797	Optimal	-233	-233	0	0	0	24	72848	66784
+1	mixed-copies	2038443	1	baseline	slack_steps-counts-8-1664797	NumericalError		-233		1	167	1040	1057612	488452
