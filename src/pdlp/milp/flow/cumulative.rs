@@ -2,7 +2,7 @@
 //! Each prefix has one new production variable and one distinct inventory.
 //! Row order and the order of the columns within a prefix are immaterial.
 
-use super::{Flow, Gates, INF, Problem, Role, Stage, gates, small};
+use super::{Currency, Flow, Gates, Problem, Role, Stage, gates, small};
 
 // Each prefix has one inventory with the opposite sign. Once rows
 // are in length order, it must also have exactly one new product.
@@ -69,7 +69,8 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     } = gates(p, integers, &expired)?;
 
     let mut prefixes = vec![None; n];
-    let mut bills = Vec::with_capacity(m - 3 * n);
+    let mut bills = [0; 16];
+    let mut size = 0;
 
     for i in 0..p.num_rows() {
         if i.is_multiple_of(32) && expired() {
@@ -81,11 +82,12 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
 
         let row = a.row(i);
 
-        if rows.lower()[i] == 0. && bills.len() < m - 3 * n && prefix(row, &role, None).is_none() {
-            bills.push(i);
+        if rows.lower()[i] == 0. && size < m - 3 * n && prefix(row, &role, None).is_none() {
+            bills[size] = i;
+            size += 1;
         } else if prefixes
             .get_mut(row.0.len().checked_sub(2)?)?
-            .replace(i)
+            .replace(i as u16)
             .is_some()
         {
             return None;
@@ -101,7 +103,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
             return None;
         }
 
-        let i = index?;
+        let i = usize::from(index?);
         let (s, x, sign) = prefix(a.row(i), &role, Some(&known))?;
         let total = small(sign * rows.lower()[i])?;
 
@@ -134,28 +136,24 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         });
     }
 
-    if width * n > 4_194_304 || bills.len() != m - 3 * n {
+    if width * n > 4_194_304 || size != m - 3 * n {
         return None;
     }
-    let (prices, totals) = costs(p, bills, known)?;
-    let mut maximum = 0_u64;
-
-    for stage in &mut stages {
-        let fixed = u32::from(prices[usize::from(stage.switch)]);
-        let unit = u32::from(prices[usize::from(stage.produce)]);
-        let hold = u32::from(prices[usize::from(stage.stock?)]);
-        stage.data[2..5].copy_from_slice(&[fixed, unit, hold]);
-        maximum += u64::from(fixed)
-            + u64::from(unit) * u64::from(stage.data[1])
-            + u64::from(hold) * u64::from(stage.data[5]);
-
-        if maximum >= u64::from(INF) {
-            return None;
-        }
+    let mut prices = Currency::new(p)?;
+    let totals = if size == 0 {
+        prices.costs(&mut stages, p)?;
+        Vec::new()
+    } else {
+        let (rates, totals) = costs(p, &mut bills[..size], known, prices.tick)?;
+        prices.path(&mut stages, |j| i64::from(rates[j]))?;
+        totals
+    };
+    if !Flow::fits(&stages) {
+        return None;
     }
 
     Some(Flow {
-        prices: super::Currency::direct(p.offset()),
+        prices,
         stages,
         starts: vec![0, n],
         width,
@@ -165,16 +163,18 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
 
 type Totals = Vec<(usize, usize)>;
 
-// Expand nonnegative accounting equalities in reverse dependency order.
-// A positive effective price on each total bounds every intermediate
-// value by the same integer cost limit as the final objective.
-fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Vec<u16>, Totals)> {
-    let mut prices = Vec::with_capacity(p.num_vars());
-
-    for &value in p.objective() {
-        prices.push(small(value)? as u16);
-    }
-
+// Select the totals in evaluation order. The original columns all
+// lie in [0, 65535] in the recovered plan. For each bill, bound its
+// largest value and the absolute cost contributed by its direct price.
+// Reuse the column-to-bill lookup to expand signed prices afterwards.
+fn costs(
+    p: &Problem,
+    mut bills: &mut [usize],
+    mut known: Vec<bool>,
+    tick: f64,
+) -> Option<(Vec<i32>, Totals)> {
+    let mut prices = vec![0i32; p.num_vars()];
+    let mut limits = [u64::from(u16::MAX); 17];
     let mut totals = Vec::with_capacity(bills.len());
 
     while !bills.is_empty() {
@@ -191,36 +191,58 @@ fn costs(p: &Problem, mut bills: Vec<usize>, mut known: Vec<bool>) -> Option<(Ve
             let (pos, _) = unknown.next()?;
             unknown.next().is_none().then_some((k, pos))
         })?;
-        let i = bills.swap_remove(k);
+        let i = bills[k];
+        let (last, rest) = bills.split_last_mut()?;
+        if k < rest.len() {
+            rest[k] = *last;
+        }
+        bills = rest;
         let (cols, values) = p.constraints().row(i);
         let s = cols[pos] as usize;
 
         if values[pos].abs() != 1. || p.var_bounds().upper()[s] != f64::INFINITY {
             return None;
         }
+        let mut upper = 0u64;
+        for (&j, &v) in cols.iter().zip(values) {
+            if j as usize != s {
+                let units = small(-values[pos] * v)?;
+                upper = upper.checked_add(
+                    u64::from(units).checked_mul(limits[prices[j as usize] as usize])?,
+                )?;
+            }
+        }
+        if upper >= 1 << 52 {
+            return None;
+        }
         known[s] = true;
         totals.push((i, pos));
+        prices[s] = totals.len() as i32;
+        limits[totals.len()] = upper;
     }
 
     if known.contains(&false) {
         return None;
     }
 
+    let mut budget = 1u64 << 52;
+    for (column, &rate) in prices.iter_mut().zip(p.objective()) {
+        let value = (rate / tick) as i32;
+        budget = budget
+            .checked_sub(u64::from(value.unsigned_abs()).checked_mul(limits[*column as usize])?)?;
+        *column = value;
+    }
     for &(i, pos) in totals.iter().rev() {
         let (col, val) = p.constraints().row(i);
         let s = col[pos] as usize;
         let sign = -val[pos];
         let rate = prices[s];
 
-        if rate == 0 {
-            return None;
-        }
-
         for (&j, &v) in col.iter().zip(val) {
             let j = j as usize;
 
             if j != s {
-                let units = small(sign * v)? as u16;
+                let units = (sign * v) as i32;
                 prices[j] = prices[j].checked_add(units.checked_mul(rate)?)?;
             }
         }
@@ -342,6 +364,41 @@ mod tests {
         ] {
             let p = signed_plan(change, u32::MAX);
             assert!(read(&p, &[3, 4, 5], || false).is_none(), "{change}");
+        }
+    }
+
+    #[test]
+    fn signed_prefixes_and_repriced_totals_preserve_the_plan() {
+        for mask in 0..512 {
+            let p = signed_plan("base", mask);
+            // Shift both accounting rows and all three production
+            // prefixes. One sign leaves the final bill unpriced.
+            let shifted =
+                crate::pdlp::milp::units::reprice(&p, |i| [-2.5, 0., 1., 0.125, 0., 3.25, -0.5][i]);
+            let ids = [3, 4, 5];
+            let flow = read(&shifted, &ids, || false).unwrap_or_else(|| panic!("mask {mask}"));
+            let table = flow.cpu(|| false).unwrap();
+            let mut x = vec![0.; 11];
+            let amount = flow.point(&shifted, &table, &mut x, || false).unwrap();
+            assert_eq!(flow.prices.value(i64::from(amount)), 11.);
+            assert_eq!(shifted.objective_value(&x), 11.);
+            assert_eq!(p.objective_value(&x), 11.);
+            assert_eq!(x, [0., 0., 4., 0., 0., 1., 0., 1., 2., 8., 11.]);
+            assert!(super::super::candidate(&shifted, x, &ids, 0.).is_some());
+        }
+    }
+
+    #[test]
+    fn reject_discounted_terminal_overproduction_and_unsafe_bills() {
+        let p = plan("base");
+        let mut shifted = crate::pdlp::milp::units::reprice(&p, |i| -(i as f64) * 0.125);
+        let mut c = shifted.objective().to_vec();
+        c[6] -= 2.;
+        shifted.set_objective(c).unwrap();
+        assert!(read(&shifted, &[3, 4, 5], || false).is_none());
+        for case in ["credit", "half", "bill", "negative", "broken"] {
+            let shifted = crate::pdlp::milp::units::reprice(&plan(case), |i| i as f64 - 2.5);
+            assert!(read(&shifted, &[3, 4, 5], || false).is_none(), "{case}");
         }
     }
 
