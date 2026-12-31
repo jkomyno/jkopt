@@ -172,18 +172,19 @@ impl Paths {
         }
 
         for k in 0..n {
-            for i in 0..n {
-                let a = d[i * n + k];
-
-                if i == k || !a.length.is_finite() {
+            // The pivot row stays fixed. Traverse only the other rows in
+            // their original order so equal-length walks keep their first step.
+            let (before, tail) = d.split_at_mut(k * n);
+            let (center, after) = tail.split_at_mut(n);
+            for row in before.chunks_exact_mut(n).chain(after.chunks_exact_mut(n)) {
+                let a = row[k];
+                if !a.length.is_finite() {
                     continue;
                 }
-                for j in 0..n {
-                    let b = d[k * n + j];
+                for (dst, b) in row.iter_mut().zip(center.iter()) {
                     let length = a.length + b.length;
-
-                    if length < d[i * n + j].length - 1e-8 {
-                        d[i * n + j] = Label {
+                    if length < dst.length - 1e-8 {
+                        *dst = Label {
                             length,
                             pos: a.pos + b.pos,
                             neg: a.neg + b.neg,
@@ -345,6 +346,45 @@ pub(super) fn generate(
 mod tests {
     use super::super::Edge;
     use super::*;
+
+    #[test]
+    fn paths_keep_ties_and_rebuild_the_first_step_and_signed_label() {
+        let model = Model {
+            n: 5,
+            period: 10,
+            edges: [(2, 1), (0, 1), (0, 3), (2, 3)]
+                .into_iter()
+                .enumerate()
+                .map(|(column, (a, b))| Edge {
+                    column,
+                    a,
+                    b,
+                    origin: column as i32 + 1,
+                    width: 8,
+                    price: 1,
+                })
+                .collect(),
+        };
+        let mut paths = Paths::new(&model);
+        let mut x = [0.; MAX];
+        x[..4].copy_from_slice(&[0.5, 0.25, 0.25, 1.]);
+        for direct in [1., 3., 1.] {
+            x[3] = direct;
+            paths.shortest(&model, &x, 5);
+            let d = paths.labels[2 * model.n + 3];
+            assert_eq!(d.length, 5.);
+            assert_eq!(paths.labels[2 * model.n + 4].length, f64::INFINITY);
+            assert_eq!(paths.labels[2 * model.n + 2].length, 0.);
+            let first = paths.edges[d.first];
+            if direct == 1. {
+                assert_eq!((first.to, d.shift, d.pos, d.neg), (3, 4, 1., 0.));
+            } else {
+                assert_eq!((first.to, d.shift, d.pos, d.neg), (1, 2, 0.75, 0.25));
+                let rev = paths.labels[3 * model.n + 2];
+                assert_eq!((rev.shift, rev.pos, rev.neg), (-2, 0.25, 0.75));
+            }
+        }
+    }
 
     #[test]
     fn parallel_links_preserve_walk_order_at_the_event_and_link_limits() {
