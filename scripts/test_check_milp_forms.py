@@ -461,7 +461,7 @@ class FormsTest(unittest.TestCase):
             ("scaled-transport", 8),
             ("peak-loads", 3),
             ("spacing", 3),
-            ("load-moves", 6),
+            ("load-moves", 8),
             ("full-cases", 3),
         ):
             _, cases, _ = selection(

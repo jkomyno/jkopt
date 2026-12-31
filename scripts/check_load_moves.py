@@ -11,7 +11,9 @@ from typing import NamedTuple
 
 from mps_order import ordered_names
 
-SUITES = ("pairs", "coupled", "priced", "wide", "transfers", "balanced")
+SUITES = (
+    "pairs", "coupled", "priced", "wide", "transfers", "balanced", "compound", "overlap"
+)
 
 
 class Moves(NamedTuple):
@@ -30,9 +32,14 @@ def generate(seed, suite):
     if suite not in SUITES:
         raise ValueError(f"unknown load family {suite}")
     rng = Random(seed)
-    priced = suite not in ("pairs", "coupled")
+    priced = suite not in ("pairs", "coupled", "compound")
     transfer = suite in ("transfers", "balanced")
-    if suite == "wide":
+    multiple = suite in ("compound", "overlap")
+    if suite == "compound":
+        m, n = rng.randint(4, 9), rng.randint(8, 12)
+    elif suite == "overlap":
+        m, n = rng.randint(7, 37), rng.randint(90, 640)
+    elif suite == "wide":
         m, n = rng.randint(12, 64), rng.randint(550, 1700)
     elif transfer:
         m, n = rng.randint(8, 40), rng.randint(130, 800)
@@ -41,6 +48,8 @@ def generate(seed, suite):
     else:
         m, n = rng.randint(3, 7), rng.randint(8, 12)
     largest = rng.randint(15, 180) if transfer else 21
+    if multiple:
+        largest = rng.randint(8, 110)
     rows = [[0] * n for _ in range(m)]
     for j in range(n):
         i = j % m
@@ -49,6 +58,12 @@ def generate(seed, suite):
         rows[other][j] = rng.randint(1, largest)
         if suite in ("coupled", "priced", "wide") and rng.randrange(3) == 0:
             rows[extra][j] = rng.randint(1, 9)
+        if multiple:
+            # Each option can affect several sites. A job may use
+            # two resources, release two, or do both at once.
+            rest = [k for k in range(m) if k not in (i, other)]
+            for k in rng.sample(rest, rng.randint(1, 2)):
+                rows[k][j] = rng.choice((-1, 1)) * rng.randint(1, largest)
     loads = tuple(map(tuple, rows))
     x = tuple(rng.randrange(2) for _ in range(n))
     if priced:
@@ -72,7 +87,8 @@ def generate(seed, suite):
             costs.append(change - dot(col, prices))
         return Moves(loads, limits, tuple(costs), prices, x)
     limits = tuple(dot(row, x) + rng.randint(0, 5) for row in loads)
-    costs = tuple(rng.randint(-23, 23) for _ in x)
+    spread = 4 if suite == "compound" else 23
+    costs = tuple(rng.randint(-spread, spread) for _ in x)
     return Moves(loads, limits, costs)
 
 

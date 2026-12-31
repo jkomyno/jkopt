@@ -7,7 +7,7 @@ from test_compare_known_milp import KnownOptimum
 
 class MovesTest(KnownOptimum):
     def test_price_fixing_agrees_with_full_enumeration(self):
-        for suite in ("pairs", "coupled"):
+        for suite in ("pairs", "coupled", "compound"):
             for seed in range(681461, 681465):
                 model = generate(seed, suite)
                 x = next(
@@ -24,6 +24,17 @@ class MovesTest(KnownOptimum):
         for prices, point in (((-1, 0), (1, 1)), ((0, 2), (0, 0)), ((2, 0), (2, 0))):
             with self.assertRaises(ValueError):
                 optimum(model._replace(prices=prices, point=point))
+
+    def test_weights_on_both_alternatives_and_multiple_rows(self):
+        for suite in ("compound", "overlap"):
+            rows = generate(687487, suite).loads
+            counts = {
+                (sum(v < 0 for v in column), sum(v > 0 for v in column))
+                for column in zip(*rows)
+            }
+            self.assertIn((2, 2), counts)
+            self.assertIn((2, 1), counts)
+            self.assertIn((1, 2), counts)
 
     def test_signed_changes_match_an_independent_solver(self):
         for suite in SUITES:
