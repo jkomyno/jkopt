@@ -67,7 +67,12 @@ struct Suffix {
 // end of the demand block, matching the explicit path scan.
 // The adjustment adds at most 64*65535² to the unscaled bound
 // above. The total is still below 2^40 and fits at scale FINE.
-fn path_price(path: &[Lot], p: &[i64], scale: i64) -> (i64, u64) {
+pub(super) fn suffixes(
+    path: &[Lot],
+    p: &[i64],
+    scale: i64,
+    mut visit: impl FnMut(usize, i64),
+) -> (i64, u64) {
     let mut hull = [Suffix::default(); PERIODS];
     let mut len = 1;
     let mut tail = Suffix::default();
@@ -91,6 +96,7 @@ fn path_price(path: &[Lot], p: &[i64], scale: i64) -> (i64, u64) {
             tail.cost = cost;
             tail.mask = best.mask | (1u64 << t);
         }
+        visit(t, (tail.cost - offset) as i64);
         if t == 0 {
             break;
         }
@@ -113,7 +119,7 @@ fn priced(path: &[Lot], tolls: &[i64], scale: i64) -> (i64, u64) {
             line.cost * (scale / SCALE) + tolls[t] * line.load
         })
     } else {
-        path_price(path, tolls, scale)
+        suffixes(path, tolls, scale, |_, _| {})
     }
 }
 

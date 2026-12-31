@@ -235,8 +235,11 @@ impl Sweep<'_> {
             let at = j * (n + 1);
             let right = &mut rights[at..=at + n];
             lefts[at] = 0;
-
-            for t in (0..n).rev() {
+            if n > 24 {
+                columns::suffixes(path, tolls, SCALE, |t, c| right[t] = c);
+                continue;
+            }
+            for t in (1..n).rev() {
                 let mut best = i64::MAX;
                 orders(path, t, |u, line| {
                     best = best.min(line.at(tolls[t]) + right[u]);

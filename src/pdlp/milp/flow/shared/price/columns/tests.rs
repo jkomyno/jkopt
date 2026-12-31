@@ -384,8 +384,16 @@ fn suffix_prices_match_every_order_arc_including_tied_setups() {
                 let expected = cheapest(path, |t, line| {
                     line.cost * (scale / SCALE) + tolls[t] * line.load
                 });
+                let mut tail = [i64::MAX; PERIODS + 1];
+                tail[n] = 0;
+                for t in (0..n).rev() {
+                    orders(path, t, |u, line| {
+                        let cost = line.cost * (scale / SCALE) + tolls[t] * line.load;
+                        tail[t] = tail[t].min(cost + tail[u]);
+                    });
+                }
                 assert_eq!(
-                    path_price(path, &tolls, scale),
+                    suffixes(path, &tolls, scale, |t, v| assert_eq!(v, tail[t])),
                     expected,
                     "n={n} k={k} scale={scale}"
                 );
