@@ -1,5 +1,9 @@
 //! Root cuts and disjunctions valid on integer columns.
 
+mod totals;
+
+pub(super) use totals::solve;
+
 use super::{Bounds, Problem};
 use crate::Csr;
 use std::collections::{BTreeMap, BTreeSet};
