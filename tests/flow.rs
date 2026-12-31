@@ -37,13 +37,47 @@ fn paths(count: usize, limit: f64, demand: f64) -> Problem {
 }
 
 fn check(device: Device, count: usize, limit: u32, demand: u32) {
-    let p = paths(count, limit.into(), demand.into());
+    let original = paths(count, limit.into(), demand.into());
+    let mut repriced = original.clone();
+    let mut prices = original.objective().to_vec();
+    let mut base = original.offset();
+
+    // Add signed multiples of production and delivery balances.
+    // The switches keep their prices. Some paths now have a
+    // negative production cost or a negative holding cost.
+    for (i, path) in prices.chunks_exact_mut(5).enumerate() {
+        let (first, last) = if i % 2 == 0 {
+            (-3.5, 0.125)
+        } else {
+            (2., -10.25)
+        };
+        path[2] += last - first;
+        path[3] += first;
+        path[4] += last;
+        base -= first + last * f64::from(demand);
+    }
+    repriced.set_objective(prices).unwrap();
+    repriced.set_offset(base).unwrap();
+
+    for model in [&original, &repriced] {
+        check_prices(device, model, &original, count, limit, demand);
+    }
+}
+
+fn check_prices(
+    device: Device,
+    p: &Problem,
+    original: &Problem,
+    count: usize,
+    limit: u32,
+    demand: u32,
+) {
     let cols = (0..count)
         .flat_map(|i| [i * 5, i * 5 + 1])
         .collect::<Vec<_>>();
 
     let result = solve_milp(
-        &p,
+        p,
         &cols,
         Settings {
             device,
@@ -64,6 +98,7 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
         assert_eq!(result.status, MilpStatus::Optimal);
         let point = result.incumbent.unwrap();
         assert_eq!(point.objective, value as f64 * count as f64 - 2.);
+        assert_eq!(original.objective_value(&point.x), point.objective);
         assert_eq!(point.violation, 0.);
         assert_eq!(result.best_bound, Some(point.objective));
     } else {
