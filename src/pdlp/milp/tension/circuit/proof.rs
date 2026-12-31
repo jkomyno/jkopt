@@ -105,10 +105,22 @@ impl Row {
 
     #[inline]
     fn activity(&self, x: &Point) -> f64 {
-        self.entries()
-            .iter()
-            .map(|t| x[t.col as usize] * f64::from(t.coeff))
-            .sum()
+        // Group four loads at a time. Preserve the left-to-right sum
+        // because even a different tie can change the next pivot.
+        let add = |t: &Term| x[t.col as usize] * f64::from(t.coeff);
+        let mut value = -0.;
+        let mut terms = self.entries();
+        while let [a, b, c, d, tail @ ..] = terms {
+            value += add(a);
+            value += add(b);
+            value += add(c);
+            value += add(d);
+            terms = tail;
+        }
+        for t in terms {
+            value += add(t);
+        }
+        value
     }
 
     #[inline]
