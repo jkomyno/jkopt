@@ -206,6 +206,10 @@ impl Basis {
             }
         }
         let increasing = d[m..].iter().all(|&x| x >= 0.);
+        // All reduced costs are affine in the step. A product feasible
+        // both at zero and at a trial step stays feasible when another
+        // product shortens that step. Reprice only the violations.
+        let mut cleared = [false; PRODUCTS];
         let mut a = [0.; ROWS];
         let mut trial = [0.; PERIODS];
         while step > 1e-13 && step.is_finite() {
@@ -217,12 +221,13 @@ impl Basis {
             }
             let current = step;
             for (j, path) in model.lots.chunks_exact(r - m).enumerate() {
-                if increasing && d[j] >= 0. {
+                if cleared[j] || (increasing && d[j] >= 0.) {
                     continue;
                 }
                 let (value, col) = Column::price(path, j, &trial[..r - m]);
                 let gap = self.dual[j] - current * d[j] - value;
                 if gap <= 1e-7 {
+                    cleared[j] = true;
                     continue;
                 }
                 col.fill(model, &mut a[..r]);

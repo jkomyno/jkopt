@@ -110,3 +110,38 @@ fn fine_tolls_support_maximum_demand_and_holding_intervals() {
     p.fill(-1.);
     assert_eq!(verify(&m, &p), cost);
 }
+
+#[test]
+fn successive_price_limits_keep_the_two_most_valuable_early_orders() {
+    // All four products compete for two early slots. A product cleared
+    // on one direction can become the bottleneck after the next pivot.
+    for units in [[4, 6, 9, 10], [10, 9, 6, 4], [9, 4, 10, 6]] {
+        let model = line(vec![6008, 6002], 4, |j, t| {
+            let unit = if t == 0 { 0 } else { units[j] };
+            (
+                [
+                    if t == 0 { 1 } else { 3000 },
+                    3001,
+                    1,
+                    unit,
+                    1,
+                    if t == 0 { 3000 } else { 0 },
+                ],
+                1,
+            )
+        });
+        let mut lower = 0;
+        let mut x = [0.; 24];
+        let mut fuel = 64;
+        let cost = improve(&model, &mut lower, None, &mut x, || {
+            fuel -= 1;
+            fuel > 0
+        });
+        assert_eq!(cost, Some(36006));
+        assert_eq!(lower, 36006);
+        assert_eq!(value(&model, &x), lower);
+        for (j, unit) in units.iter().enumerate() {
+            assert_eq!(x[6 * j + 2], if *unit > 6 { 3000. } else { 0. });
+        }
+    }
+}
