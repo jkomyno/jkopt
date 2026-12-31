@@ -123,6 +123,29 @@ struct Shift {
 }
 
 impl Int {
+    fn new(col: usize, coef: Real, p: &Problem) -> Option<Self> {
+        // Complementing preserves integrality only at an integer endpoint.
+        let bounds = p.var_bounds();
+        let lower = bounds.lower()[col];
+        let upper = bounds.upper()[col];
+        let lower = if lower.fract() == 0. {
+            lower
+        } else {
+            f64::NEG_INFINITY
+        };
+        let upper = if upper.fract() == 0. {
+            upper
+        } else {
+            f64::INFINITY
+        };
+        (lower.is_finite() || upper.is_finite()).then_some(Self {
+            col,
+            coef,
+            lower,
+            upper,
+        })
+    }
+
     fn shift(&self, x: f64, upper: bool) -> Shift {
         let a = self.coef.mid();
         let bound = if upper { self.upper } else { self.lower };
@@ -152,6 +175,35 @@ struct Base {
 }
 
 impl Base {
+    // All columns are integral. CSR already orders the coefficients,
+    // and there is no continuous variable to eliminate in another row.
+    fn single(&mut self, p: &Problem, i: usize, weight: f64) -> Option<()> {
+        let (cols, vs) = p.constraints().row(i);
+        let b = p.row_bounds();
+        let side = if weight > 0. {
+            b.upper()[i]
+        } else {
+            b.lower()[i]
+        };
+        // Only divisor one can be proposed here. Every integral shift
+        // leaves the fractional part of an integral side at zero.
+        if side.fract() == 0. && vs.iter().all(|v| v.abs() == 1.) {
+            return None;
+        }
+
+        self.rhs = Real::exact(side * weight);
+        self.ints.clear();
+        self.ints.reserve(cols.len());
+        self.conts.clear();
+        for (&j, &value) in cols.iter().zip(vs) {
+            if value != 0. {
+                self.ints
+                    .push(Int::new(j as usize, Real::exact(value * weight), p)?);
+            }
+        }
+        Some(())
+    }
+
     // Estimated efficacy of the cut for a divisor, in transformed space.
     fn estimate(&self, shifts: &[Shift], delta: f64) -> Option<f64> {
         let mut beta = self.rhs.mid();
@@ -335,33 +387,8 @@ impl Separator<'_> {
         for &(col, coef) in ints.iter() {
             match merged.last_mut() {
                 Some(t) if t.col == col => t.coef = t.coef.plus(coef),
-                _ => {
-                    // Complementing keeps integrality only at an integral endpoint.
-                    let integral = |v: f64| v.is_finite() && v.fract() == 0.;
-                    let (lower, upper) = (self.lower(col), self.upper(col));
-                    merged.push(Int {
-                        col,
-                        coef,
-                        lower: if integral(lower) {
-                            lower
-                        } else {
-                            f64::NEG_INFINITY
-                        },
-                        upper: if integral(upper) {
-                            upper
-                        } else {
-                            f64::INFINITY
-                        },
-                    });
-                }
+                _ => merged.push(Int::new(col, coef, self.p)?),
             }
-        }
-
-        if merged
-            .iter()
-            .any(|t| !t.lower.is_finite() && !t.upper.is_finite())
-        {
-            return None;
         }
 
         base.rhs = rhs;
@@ -377,7 +404,6 @@ impl Separator<'_> {
             inner,
             deltas,
         } = scratch;
-        self.base(base, terms)?;
 
         shifts.clear();
         shifts.extend(base.ints.iter().map(|t| {
@@ -692,40 +718,51 @@ pub(super) fn candidates(
     let bounds = p.row_bounds();
     let vars = p.var_bounds();
 
-    let mut links = vec![Vec::new(); n];
+    let pure = integer.iter().all(|&b| b);
+    let mixed_width = if pure { 0 } else { n };
+    let mut links = vec![Vec::new(); mixed_width];
+    if !pure {
+        for i in 0..rows {
+            let (&[j, k], &[u, v]) = a.row(i) else {
+                continue;
+            };
+            let (j, k) = (j as usize, k as usize);
+            let (c, ax, y, ay) = match (integer[j], integer[k]) {
+                (false, true) => (j, u, k, v),
+                (true, false) => (k, v, j, u),
+                _ => continue,
+            };
 
-    for i in 0..rows {
-        let (&[j, k], &[u, v]) = a.row(i) else {
-            continue;
-        };
-        let (j, k) = (j as usize, k as usize);
-        let (c, ax, y, ay) = match (integer[j], integer[k]) {
-            (false, true) => (j, u, k, v),
-            (true, false) => (k, v, j, u),
-            _ => continue,
-        };
+            if ax == 0. || ay == 0. || !vars.lower()[y].is_finite() || !vars.upper()[y].is_finite()
+            {
+                continue;
+            }
 
-        if ax == 0. || ay == 0. || !vars.lower()[y].is_finite() || !vars.upper()[y].is_finite() {
-            continue;
-        }
-
-        for (side, rhs) in [(1., bounds.upper()[i]), (-1., bounds.lower()[i])] {
-            if rhs.is_finite() {
-                links[c].push(Link {
-                    side,
-                    rhs,
-                    ax,
-                    y,
-                    ay,
-                });
+            for (side, rhs) in [(1., bounds.upper()[i]), (-1., bounds.lower()[i])] {
+                if rhs.is_finite() {
+                    links[c].push(Link {
+                        side,
+                        rhs,
+                        ax,
+                        y,
+                        ay,
+                    });
+                }
             }
         }
     }
-
-    let activity: Vec<f64> = (0..rows).map(|i| a.row_dot(i, x)).collect();
+    let mut activity = if pure {
+        Vec::new()
+    } else {
+        Vec::with_capacity(rows)
+    };
     let mut starts = Vec::new();
 
-    for (i, &level) in activity.iter().enumerate() {
+    for i in 0..rows {
+        let level = a.row_dot(i, x);
+        if !pure {
+            activity.push(level);
+        }
         let (js, vs) = a.row(i);
         let scale = vs.iter().fold(0_f64, |m, v| m.max(v.abs()));
 
@@ -757,8 +794,8 @@ pub(super) fn candidates(
         columns: None,
         activity,
         links,
-        coef: vec![Real::ZERO; n],
-        member: vec![false; n],
+        coef: vec![Real::ZERO; mixed_width],
+        member: vec![false; mixed_width],
         support: Vec::new(),
         rhs: Real::ZERO,
         used: Vec::new(),
@@ -772,11 +809,23 @@ pub(super) fn candidates(
             break;
         }
 
+        if pure {
+            if scratch.base.single(p, i, weight).is_some()
+                && let Some(cut) = separator.cut(&mut scratch)
+            {
+                cuts.push(cut);
+            }
+            continue;
+        }
         separator.clear();
         separator.add(i, weight);
 
         for k in 0..=AGGREGATIONS {
-            if let Some(cut) = separator.cut(&mut scratch) {
+            if separator
+                .base(&mut scratch.base, &mut scratch.terms)
+                .is_some()
+                && let Some(cut) = separator.cut(&mut scratch)
+            {
                 cuts.push(cut);
                 break;
             }
@@ -793,6 +842,34 @@ pub(super) fn candidates(
 mod tests {
     use super::*;
     use crate::{Bounds, Settings, Solver, Status};
+
+    #[test]
+    fn pure_rows_match_the_aggregator_with_an_unused_continuous_column() {
+        let mut draw = crate::pdlp::milp::random_index(185773);
+        let mut count = 0;
+        for _ in 0..256 {
+            let entries = (0..4)
+                .flat_map(|i| (0..5).map(move |j| (i, j)))
+                .map(|(i, j)| (i, j, (draw(29) as f64 - 14.) / 2.));
+            let p = Problem::maximize(
+                vec![1.; 6],
+                Csr::from_triplets(4, 6, entries).unwrap(),
+                Bounds::new(vec![-5.25, -2., -3., -4.], vec![2.75, 4., 7.5, 8.]).unwrap(),
+                Bounds::new(
+                    vec![-1., -0.5, -1., 0., 0., 0.],
+                    vec![1., 2., 2.5, 1., 2., 1.],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let x: Vec<_> = (0..6).map(|_| draw(19) as f64 / 19.).collect();
+            let fast = candidates(&p, &[true; 6], &x, 4, &|| false);
+            let mixed = candidates(&p, &[true, true, true, true, true, false], &x, 4, &|| false);
+            assert_eq!(fast, mixed);
+            count += fast.len();
+        }
+        assert!(count > 100);
+    }
 
     #[test]
     fn estimated_violation_tracks_the_complemented_endpoint() {
