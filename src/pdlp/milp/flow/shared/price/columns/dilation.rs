@@ -135,9 +135,20 @@ pub(in super::super::super) fn support(
     let mut previous = None;
     let mut streak = 0;
 
+    // A closed date pays no capacity charge, so increasing its
+    // price can only strengthen the lower bound. Keep it at the
+    // ceiling and size the step by the remaining dates. Limit
+    // damping on long schedules where few dates move together.
+    let mut active = 0usize;
     for t in 0..n {
-        center[t] = seed[t] as f64;
+        center[t] = if model.capacity[t] == 0 {
+            MAX_TOLL as f64
+        } else {
+            active += 1;
+            seed[t] as f64
+        };
     }
+    let damping = (1 + active.min(16)) as f64;
 
     for _ in 0..96 {
         if stop() {
@@ -168,7 +179,9 @@ pub(in super::super::super) fn support(
             }
         }
         for t in 0..n {
-            if tolls[t] == 0 {
+            if model.capacity[t] == 0 {
+                slope[t] = 0.;
+            } else if tolls[t] == 0 {
                 slope[t] = slope[t].max(0.);
             }
         }
@@ -176,7 +189,7 @@ pub(in super::super::super) fn support(
         if norm <= 1e-16 || !norm.is_finite() {
             break;
         }
-        let stride = step / ((n + 1) as f64) / norm.sqrt();
+        let stride = step / damping / norm.sqrt();
         for t in 0..n {
             center[t] = (center[t] + stride * metric.direction[t]).max(0.);
         }

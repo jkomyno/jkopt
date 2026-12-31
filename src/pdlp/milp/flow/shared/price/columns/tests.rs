@@ -214,6 +214,28 @@ fn separate_price_changes_miss_a_shared_order() {
 }
 
 #[test]
+fn closed_dates_avoid_a_sequence_of_prices_at_idle_setups() {
+    for n in [2, 17, PERIODS] {
+        let mut capacity = vec![0; n];
+        capacity[n - 1] = 6;
+        let mut model = line(capacity, 2, |_, t| {
+            let d = if t + 1 == n { 2 } else { 0 };
+            ([d, 2, 1, 7 * d, 0, 2], 1)
+        });
+        model.tighten().unwrap();
+        let mut x = vec![-1.; 6 * n];
+        let mut lower = 0;
+        let seen = std::cell::Cell::new(false);
+        // Only one joint price vector. All earlier dates would
+        // supply the final demand more cheaply if they were open.
+        assert!(support(&model, &vec![0; n], &mut lower, &mut x, &|| seen
+            .replace(true)));
+        assert_eq!(lower, 58 * SCALE);
+        assert_eq!(value(&model, &x), 58);
+    }
+}
+
+#[test]
 fn projected_prices_cannot_override_a_private_production_limit() {
     // With no private limits, supplying both dates at the first
     // setup is free. The first order is limited to one unit here.
