@@ -38,16 +38,7 @@ pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize]) -> bool {
 
 // A negative literal contributes -(1-z). Round out before
 // restricting the signed sum to integers, then add the shift.
-fn limits(p: &Problem, i: usize, values: &[f64]) -> Option<(usize, usize)> {
-    let n = values.len();
-    let unit = values.first()?.abs();
-
-    if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
-        return None;
-    }
-
-    let lower = p.row_bounds().lower()[i];
-    let upper = p.row_bounds().upper()[i];
+fn limits(unit: f64, lower: f64, upper: f64, negatives: u32, n: usize) -> Option<(usize, usize)> {
     let l = if lower.is_finite() {
         rounding::quotient(lower, unit).0.ceil()
     } else {
@@ -64,7 +55,7 @@ fn limits(p: &Problem, i: usize, values: &[f64]) -> Option<(usize, usize)> {
         return None;
     }
 
-    let shift = values.iter().filter(|&&v| v < 0.).count() as f64;
+    let shift = f64::from(negatives);
     let low = (l + shift).max(0.);
     let high = (h + shift).min(n as f64);
 
@@ -90,14 +81,19 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
             continue;
         }
 
-        let Some((low, high)) = limits(p, i, values) else {
+        let unit = values[0].abs();
+        if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
             continue;
-        };
-
+        }
         let negative = cols
             .iter()
             .zip(values)
             .fold(0u64, |b, (&j, &v)| b | (u64::from(v < 0.) << j));
+        let b = p.row_bounds();
+        let Some((low, high)) = limits(unit, b.lower()[i], b.upper()[i], negative.count_ones(), n)
+        else {
+            continue;
+        };
 
         if low == high && low > 0 && low < n {
             return Some(if low > n - low {

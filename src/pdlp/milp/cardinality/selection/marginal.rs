@@ -9,7 +9,7 @@ use crate::pdlp::milp::{assess_point, reduce};
 
 const CAP: usize = reduce::COMPLETION_LIMIT;
 
-pub(in crate::pdlp::milp) fn small_mixed(p: &Problem, ids: &[usize]) -> bool {
+fn small_mixed(p: &Problem, ids: &[usize]) -> bool {
     let v = p.var_bounds();
     (1..=WIDTH).contains(&ids.len())
         && ids.len() < p.num_vars()
@@ -57,70 +57,178 @@ fn choose(order: &mut [Choice], low: usize, high: usize, alt: bool, x: &mut [f64
     retry
 }
 
-fn cheapest(
-    p: &Problem,
-    prices: &[f64],
-    ids: &[usize],
-    alt: bool,
-    x: &mut [f64],
-    stop: &impl Fn() -> bool,
-) -> Option<bool> {
-    let vars = p.var_bounds();
-    let sign = p.sense().sign();
-    let mut unused = [false; CAP];
+// Store each signed count by its mask on the integer columns.
+// Repeated lower and upper sides can use different orientations.
+#[derive(Clone, Copy, Default)]
+struct Group {
+    mask: u64,
+    negative: u64,
+    low: usize,
+    high: usize,
+}
 
-    for (j, t) in x.iter_mut().enumerate() {
-        *t = 0f64.clamp(vars.lower()[j], vars.upper()[j]);
-    }
-    for &j in ids {
-        if std::mem::replace(&mut unused[j], true) {
-            return None;
-        }
-        let c = sign * prices[j];
-        x[j] = f64::from(c < 0. || alt && c == 0.);
-    }
-
-    let mut retry = false;
-    let mut order = [const {
-        Choice {
-            price: 0.,
-            column: 0,
-            negative: false,
-        }
-    }; WIDTH];
-
-    for i in 0..p.num_rows() {
-        if i % 64 == 0 && stop() {
-            return None;
-        }
+impl Group {
+    fn read(p: &Problem, i: usize, index: &[u8]) -> Option<Self> {
         let (cols, a) = p.constraints().row(i);
-
-        if cols.len() > ids.len() || !cols.iter().all(|&j| unused[j as usize]) {
-            continue;
-        }
-
-        let Some((low, high)) = limits(p, i, a) else {
-            continue;
-        };
-
-        if low == 0 && high == cols.len() {
-            continue;
-        }
-        let order = &mut order[..cols.len()];
-
-        for (dst, (&j, &v)) in order.iter_mut().zip(cols.iter().zip(a)) {
+        let b = p.row_bounds();
+        let vars = p.var_bounds();
+        let mut lower = b.lower()[i];
+        let mut upper = b.upper()[i];
+        let mut unit = 0.;
+        let mut mask = 0u64;
+        let mut negative = 0u64;
+        for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
-            unused[j] = false;
-            *dst = Choice {
-                price: sign * prices[j] * v.signum(),
-                column: j,
-                negative: v < 0.,
-            };
+            if v == 0. {
+                continue;
+            }
+            if index[j] == u8::MAX {
+                // Dropping a nonnegative contribution relaxes an upper
+                // bound. Only retain a lower bound if the contribution
+                // is nonpositive throughout the variable box.
+                let (lo, hi) = (vars.lower()[j], vars.upper()[j]);
+                if (v > 0. && hi > 0.) || (v < 0. && lo < 0.) {
+                    lower = f64::NEG_INFINITY;
+                }
+                if (v > 0. && lo < 0.) || (v < 0. && hi > 0.) {
+                    upper = f64::INFINITY;
+                }
+                if lower.is_infinite() && upper.is_infinite() {
+                    return None;
+                }
+                continue;
+            }
+            if unit != 0. && unit != v.abs() {
+                return None;
+            }
+            unit = v.abs();
+            let bit = 1 << index[j];
+            mask |= bit;
+            if v < 0. {
+                negative |= bit;
+            }
         }
-        retry |= choose(order, low, high, alt, x);
+
+        let n = mask.count_ones() as usize;
+        if n == 0 {
+            return None;
+        }
+        let (low, high) = limits(unit, lower, upper, negative.count_ones(), n)?;
+        (low != 0 || high != n).then_some(Self {
+            mask,
+            negative,
+            low,
+            high,
+        })
+    }
+}
+
+struct Counts {
+    groups: [Group; WIDTH],
+    used: u64,
+    n: usize,
+}
+
+impl Counts {
+    fn new(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
+        let mut index = [u8::MAX; CAP];
+        for (k, &j) in ids.iter().enumerate() {
+            if std::mem::replace(&mut index[j], k as u8) != u8::MAX {
+                return None;
+            }
+        }
+        let mut counts = Self {
+            groups: [Group::default(); WIDTH],
+            used: 0,
+            n: 0,
+        };
+        for i in 0..p.num_rows() {
+            if i % 64 == 0 && stop() {
+                return None;
+            }
+            let Some(row) = Group::read(p, i, &index) else {
+                continue;
+            };
+            if row.mask & counts.used == 0 {
+                counts.groups[counts.n] = row;
+                counts.n += 1;
+                counts.used |= row.mask;
+                continue;
+            }
+            // Partial overlaps stay in the final feasibility check.
+            // A complete sign reversal turns k into n - k.
+            let Some(group) = counts.groups[..counts.n]
+                .iter_mut()
+                .find(|g| g.mask == row.mask)
+            else {
+                continue;
+            };
+            let (lo, hi) = if group.negative == row.negative {
+                (row.low, row.high)
+            } else if group.negative ^ row.negative == row.mask {
+                let n = row.mask.count_ones() as usize;
+                (n - row.high, n - row.low)
+            } else {
+                continue;
+            };
+            group.low = group.low.max(lo);
+            group.high = group.high.min(hi);
+            if group.low > group.high {
+                return None;
+            }
+        }
+        Some(counts)
     }
 
-    Some(retry || ids.iter().any(|&j| unused[j] && prices[j] == 0.))
+    fn cheapest(
+        &self,
+        p: &Problem,
+        prices: &[f64],
+        ids: &[usize],
+        alt: bool,
+        x: &mut [f64],
+    ) -> bool {
+        let vars = p.var_bounds();
+        let sign = p.sense().sign();
+        let mut retry = false;
+        for (j, t) in x.iter_mut().enumerate() {
+            *t = 0f64.clamp(vars.lower()[j], vars.upper()[j]);
+        }
+        for (k, &j) in ids.iter().enumerate() {
+            if self.used & (1 << k) == 0 {
+                let c = sign * prices[j];
+                retry |= c == 0.;
+                x[j] = f64::from(c < 0. || alt && c == 0.);
+            }
+        }
+
+        let mut order = [const {
+            Choice {
+                price: 0.,
+                column: 0,
+                negative: false,
+            }
+        }; WIDTH];
+        for g in &self.groups[..self.n] {
+            let mut mask = g.mask;
+            let mut n = 0;
+            while mask != 0 {
+                let k = mask.trailing_zeros() as usize;
+                let j = ids[k];
+                let negative = g.negative & (1 << k) != 0;
+                let cost = sign * prices[j];
+                order[n] = Choice {
+                    price: if negative { -cost } else { cost },
+                    column: j,
+                    negative,
+                };
+                n += 1;
+                mask &= mask - 1;
+            }
+            retry |= choose(&mut order[..n], g.low, g.high, alt, x);
+        }
+        retry
+    }
 }
 
 // Eliminate prices carried by continuous leaves of equalities.
@@ -194,12 +302,13 @@ pub(super) fn solve(
 
     let mut scratch = [0.; CAP];
     let prices = ranking(p, ids, &mut scratch)?;
+    let counts = Counts::new(p, ids, stop)?;
 
     let mut x = [0.; CAP];
     let x = &mut x[..p.num_vars()];
 
     for alt in [false, true] {
-        let retry = cheapest(p, prices, ids, alt, x, stop)?;
+        let retry = counts.cheapest(p, prices, ids, alt, x);
 
         if stop() {
             return None;
@@ -429,5 +538,90 @@ mod tests {
         let answer = best.incumbent.unwrap();
         assert_eq!(answer.objective, -1.);
         assert_eq!(answer.violation, 0.);
+    }
+
+    #[test]
+    fn intersect_opposing_and_projected_sides_before_ranking() {
+        // x0 - x1 <= 0, -x0 + x1 + s = 0, s >= 0.
+        // Dropping s supplies the opposite side of the same count.
+        for sign in [1., -1.] {
+            for reverse in [false, true] {
+                let mut row = [0, 1];
+                if reverse {
+                    row.reverse();
+                }
+                let mut lo = [f64::NEG_INFINITY, 0.];
+                if reverse {
+                    lo.reverse();
+                }
+                let p = Problem::minimize(
+                    vec![3. * sign, -sign, 0.],
+                    Csr::from_triplets(
+                        2,
+                        3,
+                        [
+                            (row[0], 0, 3.),
+                            (row[0], 1, -3.),
+                            (row[1], 0, -7.),
+                            (row[1], 1, 7.),
+                            (row[1], 2, 5.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(lo.to_vec(), vec![0., 0.]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+                )
+                .unwrap();
+                let ids = [1, 0];
+                let counts = Counts::new(&p, &ids, &|| false).unwrap();
+                assert_eq!(counts.n, 1);
+                assert_eq!((counts.groups[0].low, counts.groups[0].high), (1, 1));
+                let answer = solve(&p, &ids, 2, &|| false).unwrap();
+                assert_eq!(
+                    answer.x,
+                    if sign > 0. {
+                        [0., 0., 0.]
+                    } else {
+                        [1., 1., 0.]
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_free_coordinate_cannot_impose_a_selection_limit() {
+        let mut p = tied(2., 1., 0.);
+        p.set_var_bounds(
+            Bounds::new(vec![0., 0., f64::NEG_INFINITY], vec![1., 1., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let counts = Counts::new(&p, &[0, 1], &|| false).unwrap();
+        assert_eq!(counts.n, 1);
+        let point = solve(&p, &[0, 1], 2, &|| false).unwrap();
+        assert_eq!(point.x, [1., 0., -1.]);
+    }
+
+    #[test]
+    fn all_sixty_four_bits_keep_their_signs_and_id_order() {
+        let mut terms = Vec::new();
+        for j in 0..64 {
+            let sign = if j < 32 { 1. } else { -1. };
+            terms.push((0, j, -sign));
+            terms.push((1, j, sign));
+        }
+        let mut c = vec![-1.; 65];
+        c[64] = 0.;
+        let p = Problem::minimize(
+            c,
+            Csr::from_triplets(2, 65, terms).unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY; 2], vec![31., -31.]).unwrap(),
+            Bounds::new(vec![0.; 65], vec![1.; 65]).unwrap(),
+        )
+        .unwrap();
+        let ids = (0..64).rev().collect::<Vec<_>>();
+        let point = solve(&p, &ids, 64, &|| false).unwrap();
+        assert_eq!(point.objective, -33.);
+        assert_eq!(point.x[32..64], [1.; 32]);
     }
 }
