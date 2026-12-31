@@ -781,6 +781,7 @@ impl Cuts {
             }
 
             let uneven = values.len() >= 2 && values.iter().any(|a| a.abs() > unit as f64);
+
             if uneven
                 && let Some((k, l, h)) =
                     tighten_remainder(cols, values, lo, hi, &mut lower[i], &mut upper[i])
@@ -1206,6 +1207,7 @@ mod tests {
                 Bounds::new(vec![0.; 3], vec![8.; 3]).unwrap(),
             )
             .unwrap();
+
             let (mut lo, mut hi) = ([0.; 3], [8.; 3]);
             Cuts::derive(&p, &[0, 1, 2], &mut lo, &mut hi, || false).unwrap();
             assert_eq!((lo[0], hi[0]), expected);

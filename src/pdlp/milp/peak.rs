@@ -520,6 +520,7 @@ mod tests {
             terms.push((6, 2 * i, -5. * w));
             terms.push((7, 2 * i + 1, 7. * w));
         }
+
         let mut lo = vec![f64::NEG_INFINITY; 8];
         lo[6] = 0.;
         let p = Problem::minimize(
@@ -529,6 +530,7 @@ mod tests {
             Bounds::new(vec![0.; 7], vec![1., 1., 1., 1., 1., 1., f64::INFINITY]).unwrap(),
         )
         .unwrap();
+
         let ids = [0, 1, 2, 3, 4, 5];
         assert!(evaluate(&p, &ids, || false).is_none());
         let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();

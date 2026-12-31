@@ -38,6 +38,7 @@ impl Order {
         let changed = l > w[self.to].lo || h < w[self.from].hi;
         w[self.to].lo = w[self.to].lo.max(l);
         w[self.from].hi = w[self.from].hi.min(h);
+
         changed
     }
 }
@@ -74,22 +75,27 @@ impl Search<'_> {
     fn place(&mut self, lost: u16, fixed: [u64; 2], w: &mut [Window; N]) -> Option<bool> {
         loop {
             self.work = self.work.checked_sub(self.choices.len())?;
+
             if (self.stop)() {
                 return None;
             }
+
             let mut split = None;
             let mut slack = i64::MAX;
             let mut changed = false;
+
             for (i, pair) in self.choices.iter().enumerate() {
                 if pair.needs & lost != 0 {
                     continue;
                 }
+
                 let bit = 1u64 << i;
                 let [a, b] = pair.orders;
                 let left = a.room(w);
                 let right = b.room(w);
                 let first = left >= 0 && bit & fixed[1] == 0;
                 let second = right >= 0 && bit & fixed[0] == 0;
+
                 match (first, second) {
                     (false, false) => return Some(false),
                     (true, false) => changed |= a.enforce(w),
@@ -104,12 +110,15 @@ impl Search<'_> {
             if changed {
                 continue;
             }
+
             let Some((bit, side)) = split else {
                 return Some(true);
             };
+
             let mut child = fixed;
             child[side] |= bit;
             let mut probe = *w;
+
             if self.place(lost, child, &mut probe)? {
                 *w = probe;
                 return Some(true);
@@ -129,28 +138,36 @@ impl Search<'_> {
         let mut neighbors = [0u16; N];
         let mut least = [INF; N];
         let mut active = 0u16;
+
         for pair in self.choices {
             let [a, b] = pair.orders;
+
             if pair.needs & lost != 0 || a.from != b.to || a.to != b.from {
                 continue;
             }
+
             let gap = a.gap.min(b.gap);
+
             for edge in [a, b] {
                 neighbors[edge.from] |= 1 << edge.to;
                 least[edge.from] = least[edge.from].min(gap);
                 active |= 1 << edge.from;
             }
         }
+
         let mut span = 0;
         let mut root = INF;
         let (mut lo, mut hi) = (INF, -INF);
+
         for (i, &minimum) in least.iter().enumerate() {
             if minimum == INF {
                 continue;
             }
+
             if neighbors[i] | (1 << i) != active {
                 return false;
             }
+
             span += minimum;
             root = root.min(minimum);
             lo = lo.min(self.initial[i].lo);
@@ -164,6 +181,7 @@ impl Search<'_> {
     fn visit(&mut self, first: usize, lost: u16, cost: i64) -> Option<()> {
         let mut w = self.initial;
         self.work = self.work.checked_sub(self.choices.len())?;
+
         if (self.stop)() {
             return None;
         }
@@ -175,6 +193,7 @@ impl Search<'_> {
         }
         for j in first..self.prices.len() {
             let price = cost + self.prices[j];
+
             if price >= self.best {
                 break;
             }
@@ -193,6 +212,7 @@ fn small(v: f64) -> bool {
 fn side(p: &Problem, i: usize) -> Option<(i64, i64)> {
     let b = p.row_bounds();
     let (lo, hi) = (b.lower()[i], b.upper()[i]);
+
     if small(hi) {
         Some((1, hi as i64))
     } else if small(lo) {
@@ -204,13 +224,17 @@ fn side(p: &Problem, i: usize) -> Option<(i64, i64)> {
 
 fn order(p: &Problem, cols: &[Column], i: usize) -> Option<Order> {
     let (js, a) = p.constraints().row(i);
+
     if js.len() != 3 {
         return None;
     }
+
     let (s, rhs) = side(p, i)?;
     let (mut from, mut to, mut gate) = (None, None, None);
+
     for (&j, &v) in js.iter().zip(a) {
         let v = s as f64 * v;
+
         match cols[j as usize] {
             Column::Time(k) if v == 1. => from = Some(k),
             Column::Time(k) if v == -1. => to = Some(k),
@@ -220,9 +244,11 @@ fn order(p: &Problem, cols: &[Column], i: usize) -> Option<Order> {
     }
     let (control, weight) = gate?;
     let gap = weight.max(0) - rhs;
+
     if gap <= 0 {
         return None;
     }
+
     Some(Order {
         from: from?,
         to: to?,
@@ -237,18 +263,22 @@ fn order(p: &Problem, cols: &[Column], i: usize) -> Option<Order> {
 // the two gates must switch on while all these prices stay fixed.
 fn choice(p: &Problem, cols: &[Column], i: usize) -> Option<Choice> {
     let (js, a) = p.constraints().row(i);
+
     if js.len() < 2 || js.len() > N + 2 {
         return None;
     }
+
     let (s, rhs) = side(p, i)?;
     let mut needs = 0;
     let mut gates = [None; 2];
     let mut next = gates.iter_mut();
     let mut value = 0;
+
     for (&j, &v) in js.iter().zip(a) {
         if !small(v) {
             return None;
         }
+
         let j = j as usize;
         let set = match cols[j] {
             Column::Paid(k) => {
@@ -261,6 +291,7 @@ fn choice(p: &Problem, cols: &[Column], i: usize) -> Option<Choice> {
             }
             _ => return None,
         };
+
         if set {
             value += s * v as i64;
         }
@@ -269,6 +300,7 @@ fn choice(p: &Problem, cols: &[Column], i: usize) -> Option<Choice> {
     if value <= rhs {
         return None;
     }
+
     Some(Choice {
         needs,
         orders: [gates[0]?, gates[1]?],
@@ -282,6 +314,7 @@ pub(in crate::pdlp::milp) fn solve(
 ) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows();
+
     if !(2..=N).contains(&n.checked_sub(ids.len())?)
         || n > 512
         || m > 1024
@@ -295,17 +328,21 @@ pub(in crate::pdlp::milp) fn solve(
     let mut jobs = [0usize; N];
     let mut count = 0;
     let mut base = (sign * p.offset()) as i64;
+
     for &j in ids {
         let c = sign * p.objective()[j];
+
         if vars.lower()[j] != 0. || vars.upper()[j] != 1. || !small(c) {
             return None;
         }
+
         if c != 0. {
             *jobs.get_mut(count)? = j;
             count += 1;
             base += (c as i64).min(0);
         }
     }
+
     if count == 0
         || p.objective().iter().filter(|&&c| c != 0.).count() != count
         || !(0..m).any(|i| p.constraints().row(i).0.len() == 3)
@@ -315,19 +352,24 @@ pub(in crate::pdlp::milp) fn solve(
     let jobs = &mut jobs[..count];
     jobs.sort_unstable_by_key(|&j| p.objective()[j].abs() as i64);
     let mut prices = [0; N];
+
     let mut cols = vec![Column::Time(0); n];
+
     for &j in ids {
         if !matches!(cols[j], Column::Time(_)) {
             return None;
         }
         cols[j] = Column::Gate(None);
     }
+
     for (k, &j) in jobs.iter().enumerate() {
         cols[j] = Column::Paid(k);
         prices[k] = p.objective()[j].abs() as i64;
     }
+
     let mut initial = [Window::default(); N];
     let mut used = 0;
+
     for (j, t) in cols.iter_mut().enumerate() {
         if matches!(t, Column::Time(_)) {
             let w = initial.get_mut(used)?;
@@ -338,9 +380,12 @@ pub(in crate::pdlp::milp) fn solve(
             used += 1;
         }
     }
+
     let mut gates = 0;
+
     for i in 0..m {
         let (js, a) = p.constraints().row(i);
+
         if let ([j], [v]) = (js, a)
             && let Column::Time(k) = cols[*j as usize]
             && v.abs() == 1.
@@ -351,9 +396,11 @@ pub(in crate::pdlp::milp) fn solve(
             } else {
                 (-b.upper()[i], -b.lower()[i])
             };
+
             if small(l) {
                 initial[k].lo = initial[k].lo.max(l as i64);
             }
+
             if small(h) {
                 initial[k].hi = initial[k].hi.min(h as i64);
             }
@@ -362,6 +409,7 @@ pub(in crate::pdlp::milp) fn solve(
             gates += 1;
         }
     }
+
     if gates < 2
         || initial[..used]
             .iter()
@@ -370,6 +418,7 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
     let mut choices = Vec::with_capacity((gates / 2).min(64));
+
     for i in 0..m {
         if let Some(pair) = choice(p, &cols, i) {
             if choices.len() == 64 {
@@ -393,9 +442,11 @@ pub(in crate::pdlp::milp) fn solve(
         stop: &stop,
     };
     search.visit(0, 0, 0)?;
+
     if search.best == i64::MAX || stop() {
         return None;
     }
+
     let mut x = vec![0.; n];
 
     for (j, col) in cols.iter().enumerate() {
@@ -407,6 +458,7 @@ pub(in crate::pdlp::milp) fn solve(
             Column::Gate(g) => f64::from(g.is_some_and(|o| !o.on)),
         };
     }
+
     for pair in &choices {
         if pair.needs & search.lost == 0 {
             let arc = pair.orders.iter().find(|a| a.holds(&search.dates))?;
@@ -430,21 +482,26 @@ mod tests {
         // directly enumerating every integral assignment. Positive integer
         // gaps admit integral earliest dates in every feasible order.
         let mut draw = crate::pdlp::milp::random_index(245_189);
+
         for _ in 0..256 {
             let mut initial = [Window::default(); N];
             let mut choices = Vec::new();
             let mut weights = [0; 4];
+
             for i in 0..4 {
                 let lo = draw(4) as i64;
                 initial[i] = Window {
                     lo,
                     hi: lo + draw(4) as i64,
                 };
+
                 weights[i] = 1 + draw(6) as i64;
+
                 for j in 0..i {
                     if draw(5) == 0 {
                         continue;
                     }
+
                     let mut arc = |from, to| Order {
                         from,
                         to,
@@ -458,15 +515,20 @@ mod tests {
                     });
                 }
             }
+
             weights.sort_unstable();
+
             let mut best = i64::MAX;
+
             for mut code in 0..5usize.pow(4) {
                 let mut lost = 0;
                 let mut cost = 0;
                 let mut dates = initial;
+
                 for i in 0..4 {
                     let digit = code % 5;
                     code /= 5;
+
                     if digit == 4 {
                         lost |= 1 << i;
                         cost += weights[i];
@@ -474,6 +536,7 @@ mod tests {
                         dates[i].lo += digit as i64;
                     }
                 }
+
                 if cost < best
                     && dates.iter().all(|w| w.lo <= w.hi)
                     && choices
@@ -483,6 +546,7 @@ mod tests {
                     best = cost;
                 }
             }
+
             let mut t = Search {
                 choices: &choices,
                 initial,

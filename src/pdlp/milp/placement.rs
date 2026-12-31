@@ -93,25 +93,30 @@ fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<Vec<Extra
         } else {
             return None;
         };
+
         if rhs.abs() > (JOBS * 255) as f64 || !rhs.is_finite() {
             return None;
         }
+
         // Each load is integral, even when changing row units puts
         // the capacity between two attainable values.
         *room = rhs.floor() as i32;
         let (cols, values) = a.row(i);
+
         for (&j, &v) in cols.iter().zip(values) {
             let job = &mut jobs[j as usize];
             let load = Load {
                 row: i as u8,
                 weight: v.abs() as u8,
             };
+
             let take = sign * v > 0.;
             let end = if take {
                 &mut job.take
             } else {
                 &mut job.release
             };
+
             if end.weight == 0 {
                 *end = load;
             } else {
@@ -136,6 +141,7 @@ fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<Vec<Extra
         }
         job.saving = (-p.sense().sign() * c) as i32;
     }
+
     Some(extra)
 }
 
@@ -155,6 +161,7 @@ fn assign(
         costs = p.objective().iter().map(|v| -*v).collect::<Vec<_>>();
         &costs
     };
+
     let price = super::prices::line_search(
         p.var_bounds(),
         c,
@@ -167,6 +174,7 @@ fn assign(
     for job in &mut *jobs {
         let relief = job.relief();
         let delta = f64::from(job.saving) + price * relief;
+
         if delta > 0. || (delta == 0. && relief > 0.) {
             job.flip(slack, &[]);
         }
@@ -176,19 +184,25 @@ fn assign(
         if stop() {
             return None;
         }
+
         if slack.iter().all(|&s| s >= 0) {
             return Some(());
         }
+
         let mut best = None;
+
         for (j, mv) in jobs.iter().enumerate() {
             let from = slack[usize::from(mv.release.row)];
+
             if from >= 0 {
                 continue;
             }
+
             let to = slack[usize::from(mv.take.row)];
             let freed = i32::from(mv.release.weight).min(-from);
             let extra = (i32::from(mv.take.weight) - to.max(0)).max(0);
             let key = (freed - extra, mv.saving, mv.release.weight);
+
             if key.0 > 0 && best.is_none_or(|(old, _)| key > old) {
                 best = Some((key, j));
             }
@@ -243,16 +257,20 @@ fn prepare(
     let mut items = Vec::with_capacity(2 * jobs.len());
     let mut rows = Vec::with_capacity(slack.len());
     let mut count = 0;
+
     for (i, &s) in slack.iter().enumerate() {
         if stop() {
             return None;
         }
+
         let s = s as u32;
         let cols = p.constraints().row(i).0;
         let start = items.len();
         let mut largest = 0;
+
         for &j in cols {
             let end = jobs[j as usize].take;
+
             if usize::from(end.row) == i {
                 items.push(Item {
                     job: j as u16,
@@ -262,8 +280,10 @@ fn prepare(
             }
         }
         let split = items.len();
+
         for &j in cols {
             let end = jobs[j as usize].release;
+
             if usize::from(end.row) == i {
                 items.push(Item {
                     job: j as u16,
@@ -295,10 +315,12 @@ fn prepare(
     // released load has more influence on that estimate. The sum
     // of at most JOBS products of bytes fits in 29 bits.
     let mut weights = Vec::with_capacity(count);
+
     for row in &rows {
         if stop() {
             return None;
         }
+
         for k in 0..row.last - row.first {
             let d = row.slack + 1 + k as u32;
             let weight = items[row.split..row.end]
@@ -308,6 +330,7 @@ fn prepare(
             weights.push(weight);
         }
     }
+
     Some((items, rows, weights))
 }
 
@@ -330,11 +353,13 @@ fn price(
     let mut choice = None;
     let mut critical = 0;
     let incoming = &items[row.start..row.split];
+
     'trial: for (k, &weight) in weights[row.first..row.last].iter().enumerate() {
         let d = row.slack + 1 + k as u32;
         let weight = i64::from(weight);
         let mut rate = 0;
         let first = critical;
+
         for k in 0..incoming.len() {
             let t = if k == 0 {
                 first
@@ -343,35 +368,44 @@ fn price(
             } else {
                 k
             };
+
             let v = incoming[t];
             let cost = need[usize::from(v.job)];
+
             if cost <= 0 {
                 continue;
             }
+
             let a = charge(v.weight, d, row.slack);
+
             if cost > rate * a {
                 if a == 0 {
                     return None;
                 }
                 rate = (cost + a - 1) / a;
                 critical = t;
+
                 if rate * weight >= best {
                     continue 'trial;
                 }
             }
         }
         let score = rate * weight;
+
         if score < best {
             best = score;
             choice = Some((rate, d));
+
             if rate == 0 {
                 break;
             }
         }
     }
     let (rate, d) = choice?;
+
     for v in &items[row.split..row.end] {
         let amount = rate * credit(v.weight, d, row.slack);
+
         if amount > LIMIT {
             return None;
         }
@@ -382,9 +416,12 @@ fn price(
 
 fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool) -> Option<()> {
     let (items, rows, weights) = prepare(p, jobs, slack, stop)?;
+
     let mut need = vec![0_i64; jobs.len()];
+
     let mut next = vec![0_i64; jobs.len()];
     let mut room = 16_000_000usize;
+
     for _ in 0..80 {
         for (v, job) in need.iter_mut().zip(jobs) {
             *v += i64::from(job.saving) * SCALE;
@@ -393,16 +430,20 @@ fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool)
             if stop() {
                 return None;
             }
+
             room = room.checked_sub((r.last - r.first) * (1 + r.split - r.start))?;
             price(r, &items, &weights, &need, &mut next)?;
         }
+
         // Summing the priced inequalities cancels the previous
         // credits up to their increases. A feasible improvement
         // would have to save at least one full unit of cost. The
         // offset cancels between any two binary points.
         let mut excess = 0;
+
         for ((&new, &target), job) in next.iter().zip(&need).zip(jobs) {
             excess += (new - target + i64::from(job.saving) * SCALE).max(0);
+
             if excess >= SCALE {
                 break;
             }
@@ -410,6 +451,7 @@ fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool)
         if excess < SCALE {
             return Some(());
         }
+
         std::mem::swap(&mut need, &mut next);
     }
     None
@@ -418,6 +460,7 @@ fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool)
 pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
     let n = p.num_vars();
     let m = p.num_rows();
+
     if ids.len() != n
         || !(2..=JOBS).contains(&n)
         || !(2..=RESOURCES).contains(&m)
@@ -432,6 +475,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     {
         return None;
     }
+
     let mut room = [0; RESOURCES];
     let slack = &mut room[..m];
     let mut small = [Change::default(); choices::SIZE];
@@ -442,7 +486,9 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         large = vec![Change::default(); n];
         &mut large[..]
     };
+
     let extra = read(p, slack, jobs)?;
+
     if !extra.is_empty()
         || n <= choices::SIZE
         || assign(p, jobs, slack, &stop)
@@ -451,6 +497,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     {
         choices::solve(jobs, slack, &extra, &stop)?;
     }
+
     candidate(
         p,
         jobs.iter().map(|v| f64::from(v.selected)).collect(),

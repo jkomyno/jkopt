@@ -74,6 +74,7 @@ fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool
     // mixed models have a price only on the continuous columns.
     for &j in ids {
         let c = sign * p.objective()[j];
+
         if vars.lower()[j] != 0. || vars.upper()[j] != 1. || c.fract() != 0. || c.abs() > MAX as f64
         {
             return None;
@@ -118,6 +119,7 @@ fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool
             if (l == h) != equality || u.abs() > MAX as f64 || u.fract() != 0. {
                 continue;
             }
+
             let (cols, v) = p.constraints().row(i);
 
             if cols.len() > 64 || v.iter().any(|a| a.fract() != 0. || a.abs() > MAX as f64) {
@@ -134,6 +136,7 @@ fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool
                 let j = j as usize;
                 let coefficient = side * v as i64;
                 let c = sign * p.objective()[j];
+
                 if c < 0. {
                     rhs -= coefficient;
                 } else if c == 0. && coefficient != 0 {
@@ -166,9 +169,11 @@ fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool
                 // Starting at the largest activity, the row needs
                 // some positive bit off or some negative bit on.
                 let high: i64 = row.terms.values().map(|&v| v.max(0)).sum();
+
                 if high > row.rhs {
                     choices.push(row.terms);
                 }
+
                 continue;
             };
 
@@ -184,6 +189,7 @@ fn price(p: &Problem, ids: &[usize], cost: Option<f64>, stop: &impl Fn() -> bool
                         .iter()
                         .filter_map(|(&j, &v)| binary[j].then_some(v.min(0)))
                         .sum::<i64>();
+
                 if rhs > MAX {
                     continue;
                 }
@@ -302,6 +308,7 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let lower = price(p, ids, None, &stop)?;
     let vars = p.var_bounds();
     let point = jump::trial(p, ids, vars.lower(), vars.upper(), 0., &stop, || {})?;
+
     (point.violation == 0. && p.sense().sign() * point.objective == lower && !stop())
         .then_some(point)
 }
@@ -379,21 +386,26 @@ mod tests {
 
         for i in 0..m {
             let (cols, vs) = a.row_mut(i);
+
             for (&j, v) in cols.iter().zip(vs.iter_mut()) {
                 let j = j as usize;
+
                 if j >= n - ids.len() && mask & (1 << (j - (n - ids.len()))) != 0 {
                     lo[i] -= *v;
                     hi[i] -= *v;
                     *v = -*v;
                 }
             }
+
             if !(i + mask).is_multiple_of(3) {
                 (lo[i], hi[i]) = (-hi[i], -lo[i]);
+
                 for v in vs {
                     *v = -*v;
                 }
             }
         }
+
         Problem::minimize(
             cost,
             a,
@@ -409,6 +421,7 @@ mod tests {
     fn assignment_and_separation_switches_can_each_run_backwards() {
         let (short, ids) = line(3, 5, false);
         let (long, _) = line(3, 6, false);
+
         for mask in 0..(1 << ids.len()) {
             let p = reflect(&short, &ids, mask);
             assert!(proves(&p, &ids, -6., || false), "mask {mask}");

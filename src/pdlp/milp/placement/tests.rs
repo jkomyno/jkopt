@@ -8,6 +8,7 @@ fn signed_rounding_prices_bound_every_subset_within_the_slack() {
             for a in 1..=20 {
                 for b in 1..=20 {
                     let demand = charge(a, d, s) + charge(b, d, s);
+
                     for c in 1..=20 {
                         for e in 1..=20 {
                             if u32::from(a) + u32::from(b) <= u32::from(c) + u32::from(e) + s {
@@ -29,40 +30,51 @@ fn model(mut state: u32, shared: bool) -> (Problem, Vec<usize>) {
     };
     let m = 2 + 2 * usize::from(shared) + draw(5) as usize;
     let n = 4 + draw(6) as usize;
+
     let mut rhs = vec![0.; m];
     let mut entries = Vec::new();
     let mut costs = Vec::new();
+
     for j in 0..n {
         let i = draw(m as u32) as usize;
         let k = (i + 1 + draw(m as u32 - 1) as usize) % m;
         let a = f64::from(1 + draw(12));
         let b = f64::from(1 + draw(12));
         let chosen = draw(2) == 1;
+
         if chosen {
             rhs[i] -= a;
             rhs[k] += b;
         }
+
         costs.push(f64::from(draw(25)) - 12.);
         entries.extend([(i, j, -a), (k, j, b)]);
+
         if shared {
             for q in (0..m)
                 .filter(|&r| r != i && r != k)
                 .take(1 + draw(2) as usize)
             {
                 let w = f64::from(1 + draw(14)) * if draw(2) == 0 { -1. } else { 1. };
+
                 if chosen {
                     rhs[q] += w;
                 }
+
                 entries.push((q, j, w));
             }
         }
     }
+
     let mut lo = vec![f64::NEG_INFINITY; m];
+
     for (i, b) in rhs.iter_mut().enumerate() {
         *b += f64::from(draw(4));
+
         if draw(2) == 1 {
             lo[i] = -*b;
             *b = f64::INFINITY;
+
             for (r, _, a) in &mut entries {
                 if *r == i {
                     *a = -*a;
@@ -70,11 +82,13 @@ fn model(mut state: u32, shared: bool) -> (Problem, Vec<usize>) {
             }
         }
     }
+
     let build = if maximize {
         Problem::maximize
     } else {
         Problem::minimize
     };
+
     let p = build(
         costs,
         Csr::from_triplets(m, n, entries).unwrap(),
@@ -82,6 +96,7 @@ fn model(mut state: u32, shared: bool) -> (Problem, Vec<usize>) {
         Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
     )
     .unwrap();
+
     (p, (0..n).rev().collect())
 }
 
@@ -90,22 +105,27 @@ fn prices_never_prove_an_inferior_assignment() {
     let mut found = 0;
     let mut rejected = 0;
     let mut checked = 0;
+
     for seed in 0..384 {
         let (p, ids) = model(seed, seed >= 192);
         let sign = p.sense().sign();
         let mut feasible = Vec::new();
         let mut optimum = f64::INFINITY;
+
         for mask in 0..1 << ids.len() {
             let x = (0..ids.len())
                 .map(|j| f64::from(mask >> j & 1))
                 .collect::<Vec<_>>();
+
             let b = p.row_bounds();
+
             if (0..p.num_rows()).any(|i| {
                 let v = p.constraints().row_dot(i, &x);
                 v < b.lower()[i] || v > b.upper()[i]
             }) {
                 continue;
             }
+
             let cost = sign
                 * p.objective()
                     .iter()
@@ -116,14 +136,17 @@ fn prices_never_prove_an_inferior_assignment() {
             feasible.push((cost, mask));
         }
         assert!(optimum.is_finite());
+
         if let Some(point) = solve(&p, &ids, || false) {
             assert_eq!(point.violation, 0.);
             assert_eq!(sign * point.objective, optimum);
             found += 1;
         }
         let mut slack = vec![0; p.num_rows()];
+
         let mut jobs = vec![Change::default(); ids.len()];
         let extra = read(&p, &mut slack, &mut jobs).unwrap();
+
         // Use the entire price range, including prices that push
         // the search away from the least expensive assignment. Each
         // successful restricted solve must still be globally optimal.
@@ -131,11 +154,14 @@ fn prices_never_prove_an_inferior_assignment() {
             let prices: Vec<_> = (0..p.num_rows())
                 .map(|i| if i % 3 == 0 { price / 2 } else { price })
                 .collect();
+
             let mut rows = slack.clone();
             let mut trial = jobs.clone();
+
             for size in 0..=ids.len() {
                 let proof =
                     choices::restricted(size, &mut trial, &mut rows, &extra, &prices, &|| false);
+
                 if proof.is_some() {
                     let x = trial.iter().map(|j| f64::from(j.selected)).collect();
                     let point = candidate(&p, x, &ids, 0.).unwrap();
@@ -145,11 +171,14 @@ fn prices_never_prove_an_inferior_assignment() {
                 }
             }
         }
+
         if !extra.is_empty() {
             continue;
         }
+
         let mut proposal = jobs.clone();
         let mut room = slack.clone();
+
         if assign(&p, &mut proposal, &mut room, &|| false).is_some()
             && proves(&p, &proposal, &room, &|| false).is_some()
         {
@@ -161,15 +190,18 @@ fn prices_never_prove_an_inferior_assignment() {
                 .sum::<f64>();
             assert_eq!(sign * value, optimum);
         }
+
         for (cost, mask) in feasible {
             let mut s = slack.clone();
             let mut changes = jobs.clone();
+
             for (j, mv) in changes.iter_mut().enumerate() {
                 if mask >> j & 1 == 1 {
                     mv.flip(&mut s, &[]);
                 }
             }
             assert!(s.iter().all(|&v| v >= 0));
+
             if proves(&p, &changes, &s, &|| false).is_some() {
                 assert_eq!(cost, optimum);
                 checked += 1;
@@ -187,6 +219,7 @@ fn every_decision_needs_one_end_of_each_sign_and_exact_data() {
     let (p, ids) = model(9, false);
     assert!(solve(&p, &ids, || true).is_none());
     assert!(solve(&p, &ids[1..], || false).is_none());
+
     for (a, b) in [(1., 2.), (1., -0.5), (1., -256.), (-1., -1.)] {
         let p = Problem::minimize(
             vec![1., -1.],
@@ -235,10 +268,12 @@ fn first_excluded_loss_survives_multiple_batches_and_ties() {
                         ..Default::default()
                     })
                     .collect();
+
                 let mut room = [-1, 1];
                 let proof =
                     choices::restricted(size, &mut jobs, &mut room, &[], &[0, 0], &|| false);
                 assert_eq!(proof.is_some(), size > 0);
+
                 if proof.is_some() {
                     let chosen: Vec<_> = jobs.iter().filter(|j| j.selected).collect();
                     assert_eq!(chosen.len(), 1);
@@ -259,6 +294,7 @@ fn full_mask_cancels_without_certifying_an_unfinished_search() {
         saving: -1,
         ..Default::default()
     }; 32];
+
     let mut room = [-17, 16];
     let stopped = std::cell::Cell::new(false);
     assert!(
@@ -284,6 +320,7 @@ fn moves_cannot_spend_more_than_the_available_room() {
         saving: 1,
         ..Default::default()
     }; 2];
+
     let mut slack = [0, 10, 10];
     let prices = [0, SCALE, SCALE];
     assert!(choices::restricted(0, &mut jobs, &mut slack, &[], &prices, &|| false).is_some());

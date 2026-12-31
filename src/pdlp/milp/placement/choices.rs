@@ -20,6 +20,7 @@ struct Choice {
 fn difference(job: Change, extra: &[Extra], prices: &[i64]) -> i64 {
     let rent = |load: super::Load| prices[usize::from(load.row)] * i64::from(load.weight);
     let mut cost = rent(job.take) - rent(job.release) - SCALE * i64::from(job.saving);
+
     for (load, take) in job.others(extra) {
         cost += if take { rent(load) } else { -rent(load) };
     }
@@ -33,13 +34,16 @@ fn difference(job: Change, extra: &[Extra], prices: &[i64]) -> i64 {
 // A strict improvement needs at least SCALE unmatched savings.
 fn covers(jobs: &[Change], slack: &[i32], extra: &[Extra], prices: &[i64]) -> bool {
     let mut unmatched = 0;
+
     for job in jobs {
         let mut cost = difference(*job, extra, prices);
+
         for load in job.loads(true, extra) {
             let i = usize::from(load.row);
             cost -= prices[i] * i64::from(slack[i].min(i32::from(load.weight)));
         }
         unmatched += (-cost).max(0);
+
         if unmatched >= SCALE {
             return false;
         }
@@ -64,6 +68,7 @@ impl Search<'_> {
         if delta >= self.best || self.mask.is_some() && self.best < SCALE {
             return Some(());
         }
+
         let Some(&choice) = self.choices.get(pos) else {
             // Gap above the common box minimum in units of 1/SCALE.
             // There are at most 256 capacities, each below 2^22
@@ -73,6 +78,7 @@ impl Search<'_> {
                 .iter()
                 .zip(&self.spare)
                 .fold(delta, |sum, (&p, &v)| sum + p * i64::from(v));
+
             if gap < self.best {
                 self.best = gap;
                 self.mask = Some(mask);
@@ -81,6 +87,7 @@ impl Search<'_> {
         };
         let job = self.jobs[choice.job];
         self.left = self.left.checked_sub(1)?;
+
         if self.left.is_multiple_of(256) && (self.stop)() {
             return None;
         }
@@ -94,6 +101,7 @@ impl Search<'_> {
                     self.spare[usize::from(load.row)] -= i32::from(load.weight);
                 }
                 self.visit(pos + 1, delta + cost, mask | bit)?;
+
                 for load in job.loads(take, self.extra) {
                     self.spare[usize::from(load.row)] += i32::from(load.weight);
                 }
@@ -122,34 +130,42 @@ pub(super) fn restricted(
     let n = jobs.len();
     let mut count = 0;
     let mut cutoff = i64::MAX;
+
     for (j, job) in jobs.iter_mut().enumerate() {
         let cost = difference(*job, extra, prices);
+
         if cost < 0 {
             job.flip(slack, extra);
         }
         let penalty = cost.abs();
+
         if penalty < cutoff {
             order[count] = Choice { job: j, penalty };
             count += 1;
         }
+
         if count == order.len() || (j + 1 == n && count > size) {
             let (_, next, _) = order[..count].select_nth_unstable_by_key(size, |v| v.penalty);
             cutoff = next.penalty;
             count = size;
         }
     }
+
     let best = cutoff.saturating_add(SCALE);
     let active = &order[..count];
+
     if slack.iter().all(|&s| s >= 0) {
         let gap: i64 = prices
             .iter()
             .zip(&*slack)
             .map(|(&p, &s)| p * i64::from(s))
             .sum();
+
         if gap < SCALE || (gap >= best && covers(jobs, slack, extra, prices)) {
             return Some(());
         }
     }
+
     let mut search = Search {
         extra,
         jobs,
@@ -162,16 +178,19 @@ pub(super) fn restricted(
         stop,
     };
     search.spare[..slack.len()].copy_from_slice(slack);
+
     for pick in active.iter() {
         for end in jobs[pick.job].loads(false, extra) {
             search.spare[usize::from(end.row)] += i32::from(end.weight);
         }
     }
+
     if search.spare[..slack.len()].iter().any(|&v| v < 0) {
         return None;
     }
     search.visit(0, 0, 0)?;
     let mask = search.mask?;
+
     for (j, choice) in active.iter().enumerate() {
         if mask >> j & 1 != 0 {
             jobs[choice.job].flip(slack, extra);
@@ -198,6 +217,7 @@ pub(super) fn solve(
 ) -> Option<()> {
     let mut prices = [0_i64; RESOURCES];
     let prices = &mut prices[..slack.len()];
+
     if jobs.len() <= SIZE {
         return restricted(SIZE, jobs, slack, extra, prices, stop);
     }
@@ -208,16 +228,21 @@ pub(super) fn solve(
     // prices have been proposed is independent of these estimates.
     let mut width = jobs.iter().map(|j| f64::from(j.saving.abs())).sum::<f64>() / jobs.len() as f64;
     width = width.max(1.);
+
     for pass in 0..32 {
         if stop() {
             return None;
         }
+
         let mut excess = [0.; RESOURCES];
         let mut slope = [0.; RESOURCES];
+
         for (v, &room) in excess.iter_mut().zip(&*slack) {
             *v = -f64::from(room);
         }
+
         let inv = 1. / (width * SCALE as f64);
+
         for job in &*jobs {
             let cost = difference(*job, extra, prices);
             let share = share(cost as f64 * inv);
@@ -232,22 +257,27 @@ pub(super) fn solve(
             };
             add(job.release, false);
             add(job.take, true);
+
             for (load, take) in job.others(extra) {
                 add(load, take);
             }
         }
+
         for (i, p) in prices.iter_mut().enumerate() {
             let step = 0.9 * excess[i] / slope[i].max(1.) / inv;
             *p = (*p as f64 + step).round().clamp(0., LIMIT as f64) as i64;
         }
+
         if pass % 2 == 1 {
             // Once the prices have settled, several nearly tied
             // moves can still block a proof. Use the rest of the
             // mask for these, keeping the same search budget.
             let size = if pass < 16 { SIZE } else { WIDTH };
+
             if restricted(size, jobs, slack, extra, prices, stop).is_some() {
                 return Some(());
             }
+
             width = (0.6 * width).max(0.01);
         }
     }
@@ -257,10 +287,12 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn smoothed_shares_reverse_and_decrease() {
         assert_eq!(share(0.), 0.5);
         let mut last = 1.;
+
         for k in -400..=400 {
             let z = f64::from(k) / 16.;
             let s = share(z);

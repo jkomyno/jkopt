@@ -37,6 +37,7 @@ fn complete(p: &Problem, totals: &[usize], x: &mut [f64]) -> Result<(), usize> {
             return Err(i);
         }
         let total = (rhs / divisor) as f64;
+
         if total < p.var_bounds().lower()[j] || total > p.var_bounds().upper()[j] {
             return Err(i);
         }
@@ -54,6 +55,7 @@ pub(in crate::pdlp::milp) fn solve(
     let m = p.num_rows();
     let rows = p.row_bounds();
     let vars = p.var_bounds();
+
     if n != ids.len()
         || n > WIDTH
         || m == 0
@@ -79,6 +81,7 @@ pub(in crate::pdlp::milp) fn solve(
         if !small(v) {
             return None;
         }
+
         degree[j as usize] += 1;
     }
 
@@ -90,6 +93,7 @@ pub(in crate::pdlp::milp) fn solve(
     // integer interval over a zero-price switch when both are private.
     let mut totals = [0; WIDTH];
     let totals = &mut totals[..m];
+
     for (i, j) in totals.iter_mut().enumerate() {
         let (cols, vs) = a.row(i);
         let total = cols
@@ -114,9 +118,11 @@ pub(in crate::pdlp::milp) fn solve(
     let hi = if n - m > BITS {
         tightened = vars.upper().to_vec();
         Cuts::derive(p, ids, &mut x, &mut tightened, &stop)?;
+
         if stop() {
             return None;
         }
+
         tightened.as_slice()
     } else {
         vars.upper()
@@ -128,17 +134,20 @@ pub(in crate::pdlp::milp) fn solve(
     let mut base = (sign * p.offset()) as i64;
     let mut switches = [Toggle::default(); BITS];
     let mut size = 0;
+
     for j in 0..n {
         if degree[j] == 0 {
             continue;
         }
         let c = (sign * p.objective()[j]) as i64;
         let (lo, h) = (x[j], hi[j]);
+
         if !small(lo) || !small(h) || h - lo > 1. || h < lo {
             return None;
         }
         let (first, other) = if c < 0 { (h, lo) } else { (lo, h) };
         base += c * first as i64;
+
         if lo != h {
             *switches.get_mut(size)? = Toggle {
                 column: j,
@@ -146,6 +155,7 @@ pub(in crate::pdlp::milp) fn solve(
                 first,
                 other,
             };
+
             size += 1;
         }
     }
@@ -160,6 +170,7 @@ pub(in crate::pdlp::milp) fn solve(
     // switch in each failed equality. A fixed column never changes.
     let mut rank = degree;
     rank[..n].fill(size as u16);
+
     for (k, s) in switches.iter().enumerate() {
         rank[s.column] = k as u16;
         x[s.column] = s.first;
@@ -167,6 +178,7 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut mask = 0usize;
     let mut cost = 0;
+
     loop {
         if mask.is_multiple_of(128) && stop() {
             return None;
@@ -174,12 +186,15 @@ pub(in crate::pdlp::milp) fn solve(
         // Every switch adds a nonnegative amount to the box minimum.
         // No cheaper subset is possible until a set bit clears.
         let mut skip = mask.trailing_zeros();
+
         if cost < best {
             work = work.checked_sub(a.nnz())?;
+
             match complete(p, totals, &mut x) {
                 Ok(()) => {
                     best = cost;
                     answer = Some(mask);
+
                     if cost == 0 {
                         break;
                     }
@@ -191,15 +206,19 @@ pub(in crate::pdlp::milp) fn solve(
                 }
             }
         }
+
         let next = (mask | ((1 << skip) - 1)) + 1;
+
         if next >= 1 << size {
             break;
         }
         let mut changed = mask ^ next;
+
         while changed != 0 {
             let k = changed.trailing_zeros() as usize;
             changed &= changed - 1;
             let s = switches[k];
+
             if next & (1 << k) == 0 {
                 x[s.column] = s.first;
                 cost -= s.price;
@@ -208,9 +227,12 @@ pub(in crate::pdlp::milp) fn solve(
                 cost += s.price;
             }
         }
+
         mask = next;
     }
+
     let winner = answer?;
+
     if winner != mask {
         for (k, s) in switches.iter().enumerate() {
             x[s.column] = if winner & (1 << k) == 0 {
@@ -221,9 +243,11 @@ pub(in crate::pdlp::milp) fn solve(
         }
         complete(p, totals, &mut x).ok()?;
     }
+
     if stop() {
         return None;
     }
+
     let point = candidate(p, x, ids, 0.)?;
     (point.violation == 0. && sign * point.objective == (base + best) as f64).then_some(point)
 }
@@ -259,6 +283,7 @@ mod tests {
             assert!(solve(&p, &[0, 1], || false).is_none());
             assert!(solve(&p, &[0, 1, 2], || true).is_none());
         }
+
         let p = single(3., 1., 0.);
         assert!(solve(&p, &[0, 1, 2], || false).is_none());
         let p = single(2.5, 0., 1.);
@@ -269,18 +294,22 @@ mod tests {
     fn skipping_switches_matches_all_masks_even_with_shared_or_free_choices() {
         let ids = (0..12).collect::<Vec<_>>();
         let mut draw = crate::pdlp::milp::random_index(48139);
+
         for case in 0..128 {
             let mut rows = Vec::new();
             let mut rhs = Vec::new();
             let mut cost = vec![0.; 12];
             let mut hi = vec![1.; 12];
+
             for v in &mut cost[..8] {
                 *v = draw(9) as f64 - 4.;
             }
+
             for i in 0..4 {
                 for j in 0..8 {
                     if i == j % 4 || draw(3) == 0 {
                         let amount = if i == j % 4 { 1. } else { draw(7) as f64 - 3. };
+
                         if amount != 0. {
                             rows.push((i, j, amount));
                         }
@@ -290,6 +319,7 @@ mod tests {
                 rhs.push(-(draw(4) as f64));
                 hi[i + 8] = 2. + draw(3) as f64;
             }
+
             let p = Problem::minimize(
                 cost,
                 Csr::from_triplets(4, 12, rows).unwrap(),
@@ -297,12 +327,15 @@ mod tests {
                 Bounds::new(vec![0.; 12], hi).unwrap(),
             )
             .unwrap();
+
             let mut x = [0.; 12];
             let mut best = None;
+
             for mask in 0..256 {
                 for (j, v) in x[..8].iter_mut().enumerate() {
                     *v = f64::from(mask & (1 << j) != 0);
                 }
+
                 if complete(&p, &[8, 9, 10, 11], &mut x).is_ok() {
                     let value = p.objective_value(&x);
                     best = Some(best.map_or(value, |v: f64| v.min(value)));
@@ -321,8 +354,10 @@ mod tests {
         let n = 94;
         let mut a = Vec::new();
         let mut rhs = Vec::new();
+
         for j in 0..n {
             a.push((j, j, 1.));
+
             if j > 0 {
                 a.push((j, j - 1, 1.));
             }
@@ -340,6 +375,7 @@ mod tests {
             Bounds::new(vec![0.; 2 * n], hi).unwrap(),
         )
         .unwrap();
+
         let ids = (0..2 * n).collect::<Vec<_>>();
         let point = solve(&p, &ids, || false).unwrap();
         assert_eq!(point.objective, 141.);
