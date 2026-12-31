@@ -543,6 +543,48 @@ mod tests {
     }
 
     #[test]
+    fn leave_a_private_slack_attached_to_one_row() {
+        for sign in [1., -1.] {
+            for x in 0..=1 {
+                let slack = 1 - x;
+                for i in 0..=1 {
+                    // A free copy of x participates in a balance and
+                    // defines a nonnegative slack. Keep the two uses
+                    // of x together so the slack can be projected.
+                    let mut upper = vec![f64::INFINITY; 4];
+                    upper[x] = 2.;
+                    upper[2] = 1.;
+                    let p = Problem::minimize(
+                        vec![0., 0., 1., 0.],
+                        Csr::from_triplets(
+                            4,
+                            4,
+                            [
+                                (i, x, 1.),
+                                (i, 3, -sign),
+                                (1 - i, slack, -3.),
+                                (1 - i, 3, 3. * sign),
+                                (2, x, 1.),
+                                (3, 3, sign),
+                                (3, 2, 1.),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::new(vec![0., 0., 0., 1.], vec![0., 0., 1., 1.]).unwrap(),
+                        Bounds::new(vec![0., 0., 0., f64::NEG_INFINITY], upper).unwrap(),
+                    )
+                    .unwrap();
+                    let r = aliases(&p, &[2], || false).unwrap();
+                    assert_eq!(r.problem.num_rows(), 3);
+                    assert_eq!(r.problem.constraints().row(2).0, [x as u32, 2]);
+                    assert_eq!(r.problem.constraints().row(2).1, [1., 1.]);
+                    assert_eq!(r.expand(&p, vec![1., 1., 0.]), [1., 1., 0., sign]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pure_join_uses_the_most_connected_survivor_in_either_order() {
         for center in 0..3 {
             for reverse in [false, true] {

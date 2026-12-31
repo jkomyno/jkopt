@@ -259,8 +259,19 @@ fn choose(
                 _ => degree,
             };
 
+            // A nonnegative leaf with no cost is a private slack.
+            // Moving uses onto it would make its defining row survive
+            // singleton projection and split the other column in two.
+            let j = edge.owner as usize;
+            let slack = degree == 1
+                && size == 0
+                && !anchors[j].integer
+                && p.objective()[j] == 0.
+                && p.var_bounds().lower()[j] == 0.
+                && p.var_bounds().upper()[j] == f64::INFINITY;
             let score = (
                 Reverse(merges),
+                !slack,
                 wide - old,
                 all - prior,
                 // Expose an implied integral column in prices and choice
