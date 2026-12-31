@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from check_timetables import DEFAULT_SEED, models, public
 from report_miplib import TOL, audit
-from saved_milp import check_saved, paired_results
+from saved_milp import TABLES, check_saved, paired_results, saved_runs
 
 RESULTS = Path(__file__).resolve().parents[1] / "benchmarks/results/milp/windings"
 
@@ -107,6 +107,68 @@ class TimetableTrials(unittest.TestCase):
                         self.check_schedules(table, opts.split(), schedules.pop(name))
         self.assertFalse(scores or heaps or schedules)
 
+    def test_pivot_work_and_recovery(self):
+        schedules = {
+            "time-tiny": (96, 96, 96, 0),
+            "time-grid": (96, 96, 96, 0),
+            "time-fares": (24, 20, 20, 0),
+            "time-generated": (60, 50, 50, 0),
+            "time-networks": (30, 15, 15, 0),
+            "time-pricing": (12, 1, 1, 0),
+        }
+        suite = "steps"
+        point_checks = partial = repeats = 0
+        with (TABLES / suite / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                name = run["table"]
+                old = "099fb01d" if name.startswith("repeat-") else "73335373"
+                self.assertEqual((run["baseline"], run["candidate"]), (old, "ee42a6a1"))
+                table = TABLES / suite / f"{name}.tsv"
+                if run["tool"] == "check_timetables":
+                    self.check_schedules(
+                        table,
+                        run["options"].split(),
+                        schedules.pop(name),
+                        better_points=2 if name == "time-fares" else 0,
+                        same_work=True,
+                    )
+        self.assertFalse(schedules)
+
+        for run, counts in saved_runs(self, suite, "jkopt", 36, (2280, 2377, 2280, 2377)):
+            name = run["table"]
+            check_saved(self, f"{suite}/{name}", run["options"], counts)
+            with (TABLES / suite / f"{name}.tsv").open() as stream:
+                rows = csv.DictReader(stream, delimiter="\t")
+                for pair in zip(rows, rows, strict=True):
+                    a, b = sorted(pair, key=lambda row: row["build"])
+                    if name == "repeat-load" and b["name"] == "sp98ir":
+                        partial += 1
+                        self.assertEqual(a["status"], "NumericalError")
+                        self.assertEqual(b["status"], "TimeLimit")
+                        self.assertLessEqual(float(b["residual"]), TOL)
+                        self.assertLessEqual(float(b["bound"]), float(b["reference"]))
+                        self.assertLessEqual(float(b["reference"]), float(b["objective"]))
+                        continue
+                    if name == "repeat-load" and b["name"] == "bppc8-02":
+                        repeats += 1
+                        self.assertEqual(b["status"], "Optimal")
+                        self.assertEqual(float(b["objective"]), 507)
+                        self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+                        continue
+                    point_checks += 1
+                    for key in (
+                        "status", "objective", "residual", "bound", "nodes", "iterations"
+                    ):
+                        self.assertEqual(a[key], b[key], (name, b["name"], key))
+                    if b["name"] == "timtab1":
+                        self.assertLess(int(b["instructions"]), int(a["instructions"]))
+        self.assertEqual((point_checks, partial, repeats), (2372, 5, 5))
+
+        for run, counts in saved_runs(self, suite, "jkopt-heap", 6, (34, 0, 0, 0)):
+            table = TABLES / suite / (run["table"] + ".tsv")
+            for _, _, a, b in paired_results(self, table, run["options"], counts[0]):
+                self.assertEqual(a, b)
+
     def test_matched_caps_and_public_search_costs(self):
         completed = 0
         for table in sorted(RESULTS.glob("*.tsv")):
@@ -135,7 +197,7 @@ class TimetableTrials(unittest.TestCase):
                             completed += 1
         self.assertEqual(completed, 60)
 
-    def check_schedules(self, table, opts, counts):
+    def check_schedules(self, table, opts, counts, *, better_points=0, same_work=False):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED
         rounds = int(opts[opts.index("--rounds") + 1])
@@ -153,7 +215,7 @@ class TimetableTrials(unittest.TestCase):
             )
         self.assertEqual(len(cases) * rounds, counts[0])
         wins = {"baseline": 0, "jkopt": 0}
-        raised = 0
+        raised = improved = 0
         with table.open() as stream:
             rows = csv.DictReader(stream, delimiter="\t")
             for repeat in range(rounds):
@@ -194,12 +256,24 @@ class TimetableTrials(unittest.TestCase):
                         pair[label] = row
                     a, b = pair["baseline"], pair["jkopt"]
                     self.assertGreaterEqual(b["accepted"], a["accepted"])
-                    self.assertEqual(a["objective"], b["objective"])
+                    if a["objective"] != b["objective"]:
+                        self.assertEqual(
+                            (a["status"], b["status"]), ("TimeLimit", "TimeLimit")
+                        )
+                        self.assertLess(float(b["objective"]), float(a["objective"]))
+                        improved += 1
                     self.assertGreaterEqual(float(b["bound"]), float(a["bound"]) - 1e-8)
+                    if same_work:
+                        self.assertEqual(a["status"], b["status"])
+                        self.assertEqual(a["bound"], b["bound"])
+                        if a["status"] != "TimeLimit":
+                            for key in ("nodes", "iterations"):
+                                self.assertEqual(a[key], b[key])
                     if cap < 1_000_000_000:
                         self.assertLessEqual(int(b["iterations"]), int(a["iterations"]))
                         raised += float(b["bound"]) > float(a["bound"]) + 1e-8
             self.assertIsNone(next(rows, None))
+        self.assertEqual(improved, better_points)
         self.assertEqual((wins["baseline"], wins["jkopt"], raised), counts[1:])
 
 

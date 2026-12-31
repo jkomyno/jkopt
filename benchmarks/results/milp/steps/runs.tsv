@@ -1,0 +1,49 @@
+table	tool	baseline	candidate	options
+repeat-load	jkopt	099fb01d	ee42a6a1	--panel compact --orders 794439 --form mixed-copies --only bppc8-02 timtab1 sp98ir --rounds 5
+repeat-timetable	jkopt	099fb01d	ee42a6a1	--panel sample --orders original reverse 174387 --only timtab1 --rounds 3
+repeat-shifted	jkopt	099fb01d	ee42a6a1	--panel sample --form mixed-shifted --orders 629413 391857 497159 874231 852471 --only timtab1 --rounds 3
+repeat-mixed-prices	jkopt	099fb01d	ee42a6a1	--panel sample --form mixed-prices --orders 406399 971257 698581 426077 492551 --only timtab1 --rounds 3
+sample	jkopt	73335373	ee42a6a1	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	73335373	ee42a6a1	--panel sample --form mixed-shifted --orders 629413 391857 497159
+copies	jkopt	73335373	ee42a6a1	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	73335373	ee42a6a1	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	73335373	ee42a6a1	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	73335373	ee42a6a1	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	73335373	ee42a6a1	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	73335373	ee42a6a1	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	73335373	ee42a6a1	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	73335373	ee42a6a1	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	73335373	ee42a6a1	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	73335373	ee42a6a1	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	73335373	ee42a6a1	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	73335373	ee42a6a1	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	73335373	ee42a6a1	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	73335373	ee42a6a1	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	73335373	ee42a6a1	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	73335373	ee42a6a1	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	73335373	ee42a6a1	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	73335373	ee42a6a1	--panel sample --form mixed-copies --orders 874231 852471
+new-shift	jkopt	73335373	ee42a6a1	--panel sample --form mixed-shifted --orders 971287 387715
+new-copy	jkopt	73335373	ee42a6a1	--panel sample --form mixed-copies --orders 971287 387715
+pilot-prices	jkopt	73335373	ee42a6a1	--panel sample --form prices --orders 406399 971257 698581 426077 492551 645210 713989
+pilot-mixed-prices	jkopt	73335373	ee42a6a1	--panel sample --form mixed-prices --orders 406399 971257 698581 426077 492551 645210 713989
+fresh1-prices	jkopt	73335373	ee42a6a1	--panel sample --form prices --orders 821369 352879 928273 509863
+fresh1-mixed-prices	jkopt	73335373	ee42a6a1	--panel sample --form mixed-prices --orders 821369 352879 928273 509863
+fresh2-prices	jkopt	73335373	ee42a6a1	--panel sample --form prices --orders 725487 106331 279052 91865
+fresh2-mixed-prices	jkopt	73335373	ee42a6a1	--panel sample --form mixed-prices --orders 725487 106331 279052 91865
+fresh3-prices	jkopt	73335373	ee42a6a1	--panel sample --form prices --orders 570871 923201 674110 467525
+fresh3-mixed-prices	jkopt	73335373	ee42a6a1	--panel sample --form mixed-prices --orders 570871 923201 674110 467525
+holdout-prices	jkopt	73335373	ee42a6a1	--panel sample --form prices --orders 470033 870941 199139
+holdout-mixed-prices	jkopt	73335373	ee42a6a1	--panel sample --form mixed-prices --orders 470033 870941 199139
+time-tiny	check_timetables	73335373	ee42a6a1	--suite tiny --rounds 1 --nodes 1000000000 --counters
+time-grid	check_timetables	73335373	ee42a6a1	--suite grid --seed 870623 --rounds 1 --nodes 1000000000 --counters
+time-fares	check_timetables	73335373	ee42a6a1	--suite prices --seed 973197 --rounds 2 --nodes 1000000000 --counters
+time-generated	check_timetables	73335373	ee42a6a1	--suite generated --seed 284141 --rounds 2 --nodes 1000000000 --counters
+time-networks	check_timetables	73335373	ee42a6a1	--suite generated --seed 983441 --rounds 1 --nodes 4096 --counters
+time-pricing	check_timetables	73335373	ee42a6a1	--suite prices --seed 613231 --rounds 1 --nodes 5600 --counters
+heap-duration	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 10000
+heap-shift	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --form mixed-shifted --orders 589243 175361 --nodes 10000
+heap-limited	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 6400
+heap-observe	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 1
+heap-mixed-copies	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --form mixed-copies --orders 794439 823709 971287 --nodes 10000
+heap-mixed-prices	jkopt-heap	73335373	ee42a6a1	--panel compact --only timtab1 timtab1CUTS --form mixed-prices --orders 794439 823709 971287 --nodes 10000
