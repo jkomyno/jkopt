@@ -15,17 +15,20 @@ fn amount(v: f64) -> Option<u32> {
 // A production order can imply one or more binary switches. For an
 // inequality sum(a_j x_j) <= M z we need only that the terms are
 // nonnegative and M > 0. The lift will check the actual capacity.
-fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<Vec<usize>> {
-    let mut switches = vec![vec![]; p.num_vars()];
+fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<(u16, u16)> {
+    // At most 1,024 switches and 2,064 continuous variables.
+    let mut switches = Vec::new();
 
     for i in 0..p.num_rows() {
         if let Some((gate, columns)) = gated_columns(p, binary, i) {
             for j in columns.filter(|&j| order[j]) {
-                switches[j].push(gate);
+                switches.push((j as u16, gate as u16));
             }
         }
     }
 
+    switches.sort_unstable();
+    switches.dedup();
     switches
 }
 
@@ -213,17 +216,13 @@ impl Inventory {
         let mut next = balances(p, &binary, m, &mut order)?;
         let outputs = m - 2 * order.iter().filter(|&&b| b).count();
         let (rates, bills) = charges(p, &binary, outputs)?;
-        let mut switches = links(p, &binary, &order);
+        let switches = links(p, &binary, &order);
 
-        let mut uses = vec![0; n];
+        // After deduplication a gate can serve at most 1,024 orders.
+        let mut uses = vec![0u16; n];
 
-        for gates in &mut switches {
-            gates.sort_unstable();
-            gates.dedup();
-
-            for &j in gates.iter() {
-                uses[j] += 1;
-            }
+        for &(_, gate) in &switches {
+            uses[usize::from(gate)] += 1;
         }
 
         let mut fees = Vec::new();
@@ -259,7 +258,15 @@ impl Inventory {
                     return None;
                 }
 
-                for &gate in &switches[stage.order] {
+                let start = switches.partition_point(|&(j, _)| usize::from(j) < stage.order);
+
+                for &(column, gate) in &switches[start..] {
+                    if usize::from(column) != stage.order {
+                        break;
+                    }
+
+                    let gate = usize::from(gate);
+
                     if uses[gate] == 1 {
                         stage.setup += rates[gate] * QUANTITY as i128;
                     }
@@ -273,6 +280,7 @@ impl Inventory {
                     break;
                 }
             }
+
             if cycle.len() > 128 || (cycles.len() + 1) << fees.len() > 1 << 22 || stop() {
                 return None;
             }

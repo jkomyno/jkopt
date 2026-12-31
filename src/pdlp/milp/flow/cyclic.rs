@@ -31,7 +31,7 @@ struct Inventory {
     cycles: Vec<Vec<Period>>,
     fees: Vec<i128>,
     rates: Vec<i128>,
-    switches: Vec<Vec<usize>>,
+    switches: Vec<(u16, u16)>,
     bills: Vec<Bill>,
 }
 
@@ -169,6 +169,11 @@ fn price_cycle(
     Some(best)
 }
 
+// Include the empty set even when no supplier is shared.
+fn subsets(mask: usize) -> impl Iterator<Item = usize> {
+    std::iter::successors(Some(mask), move |&m| m.checked_sub(1).map(|k| k & mask))
+}
+
 impl Inventory {
     fn minimum(&self, stop: &impl Fn() -> bool) -> Option<(usize, i128)> {
         let mut costs = vec![0; 1 << self.fees.len()];
@@ -177,25 +182,28 @@ impl Inventory {
             costs[mask] = costs[mask & (mask - 1)] + self.fees[mask.trailing_zeros() as usize];
         }
 
-        // A cycle depends only on the suppliers that can serve it.
-        let mut memo = vec![-1; costs.len()];
+        // For each choice of suppliers used by a cycle, visit all extensions
+        // by suppliers outside the cycle. This partitions the table in place.
+        let all = costs.len() - 1;
 
         for cycle in &self.cycles {
             let used = cycle.iter().fold(0, |mask, p| mask | p.required);
-            memo.fill(-1);
+            let free = all ^ used;
 
-            for (mask, total) in costs.iter_mut().enumerate() {
-                if *total >= INF {
+            for local in subsets(used) {
+                if subsets(free).all(|extra| costs[local | extra] >= INF) {
                     continue;
                 }
 
-                let local = mask & used;
+                let price = price_cycle(cycle, &self.rates, local, stop, None)?;
 
-                if memo[local] < 0 {
-                    memo[local] = price_cycle(cycle, &self.rates, local, stop, None)?;
+                for extra in subsets(free) {
+                    let total = &mut costs[local | extra];
+
+                    if *total < INF {
+                        *total += price;
+                    }
                 }
-
-                *total += memo[local];
             }
         }
 
@@ -220,13 +228,11 @@ pub(in crate::pdlp::milp) fn solve(
 
     for cycle in &model.cycles {
         price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x))?;
+    }
 
-        for stage in cycle {
-            if x[stage.order] > 0. {
-                for &j in &model.switches[stage.order] {
-                    x[j] = 1.;
-                }
-            }
+    for &(order, gate) in &model.switches {
+        if x[usize::from(order)] > 0. {
+            x[usize::from(gate)] = 1.;
         }
     }
 

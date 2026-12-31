@@ -194,3 +194,35 @@ fn demand_and_price_must_scale_without_rounding() {
     assert_eq!(read::scaled(1e-30, PRICE, 80), None);
     assert_eq!(read::scaled(f64::MAX, PRICE, 80), None);
 }
+
+#[test]
+fn shared_fees_partition_the_table_across_overlapping_cycles() {
+    let cycle = |a, b| {
+        let mut periods = [a, b].map(|required| Period {
+            demand: 1,
+            capacity: 2,
+            required,
+            ..Period::default()
+        });
+
+        for k in 0..2 {
+            periods[k].levels = levels(&periods, k);
+        }
+        Vec::from(periods)
+    };
+    let mut model = Inventory {
+        cycles: vec![cycle(1, 4), cycle(4, 2)],
+        fees: vec![2, 3, 4, 1],
+        rates: vec![0],
+        switches: vec![],
+        bills: vec![],
+    };
+
+    // The shared supplier can serve both cycles. Supplier 8 is unused.
+    assert_eq!(model.minimum(&|| false), Some((4, 4)));
+    model.fees[2] = 6;
+    assert_eq!(model.minimum(&|| false), Some((3, 5)));
+    model.cycles.push(cycle(8, 8));
+    assert_eq!(model.minimum(&|| false), Some((11, 6)));
+    assert_eq!(model.minimum(&|| true), None);
+}
