@@ -46,6 +46,7 @@ struct Pool {
     uses: Vec<Use>,
     prices: Vec<u32>,
     tariffs: Vec<Tariff>,
+    base: f64,
 }
 
 struct Group {
@@ -78,6 +79,11 @@ impl Pool {
     ) -> Option<Self> {
         let sign = p.sense().sign();
         let mut users = 0;
+        let mut base = p.offset() / tick;
+        let bound = (1_u64 << 50) as f64;
+        if base.abs() > bound {
+            return None;
+        }
         for (j, &c) in p.objective().iter().enumerate() {
             let h = p.var_bounds().upper()[j];
             let v = sign * c / tick;
@@ -85,10 +91,18 @@ impl Pool {
                 || h.fract() != 0.
                 || h > 65535.
                 || v.fract() != 0.
-                || v < 0.
-                || v >= f64::from(INF)
+                || v.abs() >= f64::from(INF)
             {
                 return None;
+            }
+            // Measure purchases from the least expensive endpoint.
+            // A reversed seller's entire starting credit is exact
+            // because the scaled price times its bound is below 2^48.
+            if v < 0. {
+                base += sign * v * h;
+                if base.abs() > bound {
+                    return None;
+                }
             }
             if v == 0. {
                 if h != 1. {
@@ -122,10 +136,9 @@ impl Pool {
             } else {
                 let lower = b.lower()[i].is_finite();
                 if lower == b.upper()[i].is_finite()
-                    || cols
-                        .iter()
-                        .zip(vs)
-                        .any(|(&j, &v)| !user(j) && (v > 0.) != lower)
+                    || cols.iter().zip(vs).any(|(&j, &v)| {
+                        !user(j) && ((v > 0.) != (sign * p.objective()[j as usize] < 0.)) != lower
+                    })
                 {
                     return None;
                 }
@@ -142,7 +155,8 @@ impl Pool {
             .enumerate()
             .map(|(j, &c)| Column {
                 parent: j as u16,
-                fee: (sign * c / tick) as u32,
+                fee: (c.abs() / tick) as u32,
+                reversed: sign * c < 0.,
                 ..Column::default()
             })
             .collect();
@@ -208,8 +222,11 @@ impl Pool {
                 let col = &mut columns[j as usize];
                 let negative = sign * v < 0.;
                 if col.fee > 0 {
-                    if !negative || col.head != 0 {
+                    if negative == col.reversed || col.head != 0 {
                         return None;
+                    }
+                    if col.reversed {
+                        rhs -= v * sign * p.var_bounds().upper()[j as usize];
                     }
                     rate = rate.min(SCALE * i64::from(col.fee) / (v.abs() as i64));
                 } else {
@@ -263,6 +280,7 @@ impl Pool {
         rules.sort_unstable();
 
         Some(Self {
+            base,
             columns,
             uses: Vec::with_capacity(uses),
             prices: Vec::with_capacity(cells),
@@ -481,7 +499,7 @@ impl Search<'_> {
         }
         for (j, q) in c.iter().enumerate() {
             if q.reversed {
-                x[j] = 1. - x[j];
+                x[j] = p.var_bounds().upper()[j] - x[j];
             }
         }
         Some(x)
@@ -499,10 +517,6 @@ pub(super) fn solve(
         return None;
     }
     let tick = units::price_tick(p)?;
-    let base = p.offset() / tick;
-    if base.abs() > (1_u64 << 50) as f64 {
-        return None;
-    }
     let mut rules = Vec::new();
     let mut members = Vec::new();
     let mut pool = Pool::read(p, tick, &mut rules, &mut members, stop)?;
@@ -527,7 +541,7 @@ pub(super) fn solve(
     // Reject a cheaper relaxed point that violates a purchase limit.
     let x = search.point(p)?;
     let answer = candidate(p, x, ids, 0.)?;
-    (answer.objective == (base + p.sense().sign() * f64::from(search.best)) * tick)
+    (answer.objective == (search.pool.base + p.sense().sign() * f64::from(search.best)) * tick)
         .then_some(answer)
 }
 
@@ -583,6 +597,44 @@ mod tests {
         assert_eq!(result.status, MilpStatus::Optimal);
         assert_eq!((result.nodes, result.iterations), (0, 0));
         assert_eq!(result.incumbent.unwrap().objective, 99.75);
+    }
+
+    #[test]
+    fn complemented_orders_start_from_the_full_seller_credit() {
+        for sign in [1., -1.] {
+            let make = if sign > 0. {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+            // Paying to reduce z from four to three buys two units
+            // for three. Buying both units from w would cost four.
+            let p = make(
+                vec![0., 0., -3. * sign, 2. * sign],
+                Csr::from_triplets(
+                    2,
+                    4,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, 1.),
+                        (1, 0, 3.),
+                        (1, 1, 2.),
+                        (1, 2, 2.),
+                        (1, 3, -1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![1., f64::NEG_INFINITY], vec![1., 8.]).unwrap(),
+                Bounds::new(vec![0.; 4], vec![1., 1., 4., 8.]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(0.125)
+            .unwrap();
+            let point = solve(&p, &[0, 1, 2, 3], VISITS, &|| false).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, 0.125 - 9. * sign);
+            assert_eq!(point.x, [0., 1., 3., 0.]);
+        }
     }
 
     #[test]
