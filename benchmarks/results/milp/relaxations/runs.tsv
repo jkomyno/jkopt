@@ -1,0 +1,56 @@
+table	tool	baseline	candidate	options
+cap-integers	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 4 --nodes 8400 --only gen-ip002 gen-ip054 gen-ip021
+cap-dense	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 4 --nodes 3840 --only mas74 mas76 pk1
+cap-sparse	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 4 --nodes 1200 --only gmu-35-40 gmu-35-50
+cap-mixed	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 4 --nodes 368 --only berlin_5_8_0 neos17 glass4 qnet1
+cap-large	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 4 --nodes 32 --only neos-1396125 sp98ir
+sample	jkopt	99393f81	b89c6541	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	99393f81	b89c6541	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	99393f81	b89c6541	--panel compact --orders original --rounds 5
+fixed	jkopt	99393f81	b89c6541	--panel compact --orders original --nodes 64
+copies	jkopt	99393f81	b89c6541	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	99393f81	b89c6541	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	99393f81	b89c6541	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	99393f81	b89c6541	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	99393f81	b89c6541	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	99393f81	b89c6541	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	99393f81	b89c6541	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	99393f81	b89c6541	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	99393f81	b89c6541	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	99393f81	b89c6541	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	99393f81	b89c6541	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	99393f81	b89c6541	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	99393f81	b89c6541	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	99393f81	b89c6541	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	99393f81	b89c6541	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	99393f81	b89c6541	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	99393f81	b89c6541	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	99393f81	b89c6541	--panel sample --form mixed-copies --orders 874231 852471
+other-integers	jkopt	99393f81	b89c6541	--panel compact --form signed --orders 730315 918317 --rounds 1 --nodes 4200 --only gen-ip002 gen-ip054 gen-ip021
+other-dense	jkopt	99393f81	b89c6541	--panel compact --form signed --orders 730315 918317 --rounds 1 --nodes 1920 --only mas74 mas76 pk1
+other-sparse	jkopt	99393f81	b89c6541	--panel compact --form signed --orders 730315 918317 --rounds 1 --nodes 600 --only gmu-35-40 gmu-35-50
+other-mixed	jkopt	99393f81	b89c6541	--panel compact --form signed --orders 730315 918317 --rounds 1 --nodes 184 --only berlin_5_8_0 neos17 glass4 qnet1
+other-large	jkopt	99393f81	b89c6541	--panel compact --form signed --orders 730315 918317 --rounds 1 --nodes 16 --only neos-1396125 sp98ir
+reverse-integers	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders reverse --rounds 1 --nodes 4200 --only gen-ip002 gen-ip054 gen-ip021
+reverse-dense	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders reverse --rounds 1 --nodes 1920 --only mas74 mas76 pk1
+reverse-sparse	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders reverse --rounds 1 --nodes 600 --only gmu-35-40 gmu-35-50
+reverse-mixed	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders reverse --rounds 1 --nodes 184 --only berlin_5_8_0 neos17 glass4 qnet1
+reverse-large	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders reverse --rounds 1 --nodes 16 --only neos-1396125 sp98ir
+new-shift	jkopt	99393f81	b89c6541	--panel sample --form mixed-shifted --orders 718435 654813
+new-copy	jkopt	99393f81	b89c6541	--panel sample --form mixed-copies --orders 718435 654813
+repeat-large	jkopt	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 8 --nodes 128 --only neos-1396125
+heap-cap-integers	jkopt-heap	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 1 --nodes 8400 --only gen-ip002 gen-ip054 gen-ip021
+heap-cap-dense	jkopt-heap	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 1 --nodes 3840 --only mas74 mas76 pk1
+heap-cap-sparse	jkopt-heap	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 1 --nodes 1200 --only gmu-35-40 gmu-35-50
+heap-cap-mixed	jkopt-heap	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 1 --nodes 368 --only berlin_5_8_0 neos17 glass4 qnet1
+heap-cap-large	jkopt-heap	99393f81	b89c6541	--panel compact --form ordered --orders original --rounds 1 --nodes 32 --only neos-1396125 sp98ir
+heap-fixed	jkopt-heap	99393f81	b89c6541	--panel compact --orders original --nodes 64
+heap-reverse	jkopt-heap	99393f81	b89c6541	--panel compact --orders reverse --nodes 32
+heap-sample	jkopt-heap	99393f81	b89c6541	--panel sample --orders original reverse 174387 --nodes 10000
+heap-mixed	jkopt-heap	99393f81	b89c6541	--panel sample --orders 629413 --form mixed-shifted --nodes 10000
+heap-copies	jkopt-heap	99393f81	b89c6541	--panel sample --orders 794439 --form mixed-copies --nodes 10000
+heap-new-mixed	jkopt-heap	99393f81	b89c6541	--panel sample --form mixed-shifted --orders 718435 654813 --nodes 10000
+heap-new-copy	jkopt-heap	99393f81	b89c6541	--panel sample --form mixed-copies --orders 718435 654813 --nodes 10000
+heap-late-128	jkopt-heap	99393f81	b89c6541	--panel compact --orders original --nodes 128 --only neos-1396125
+heap-late-192	jkopt-heap	99393f81	b89c6541	--panel compact --orders original --nodes 192 --only neos-1396125
+heap-late-256	jkopt-heap	99393f81	b89c6541	--panel compact --orders original --nodes 256 --only neos-1396125

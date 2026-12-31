@@ -1,0 +1,16 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-cap-integers	3	0	0	0
+heap-cap-dense	3	0	0	0
+heap-cap-sparse	2	0	0	0
+heap-cap-mixed	4	0	0	0
+heap-cap-large	2	0	0	0
+heap-fixed	72	0	0	0
+heap-reverse	72	0	0	0
+heap-sample	72	0	0	0
+heap-mixed	24	0	0	0
+heap-copies	24	0	0	0
+heap-new-mixed	48	0	0	0
+heap-new-copy	48	0	0	0
+heap-late-128	1	0	0	0
+heap-late-192	1	0	0	0
+heap-late-256	1	0	0	0

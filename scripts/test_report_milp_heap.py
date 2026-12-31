@@ -259,9 +259,13 @@ class HeapRecord(unittest.TestCase):
                 self.assertLessEqual(abs(float(b["violation"])), 1e-12, name)
 
     def test_saved_throughput_heap(self):
-        for run, case, a, b in self.saved_pairs(
-            "throughput", 12, (374, 0, 0, 0)
-        ):
+        self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
+
+    def test_saved_relaxations_heap(self):
+        self.check_simplex_heap("relaxations", 15, (377, 0, 0, 0))
+
+    def check_simplex_heap(self, suite, size, totals):
+        for run, case, a, b in self.saved_pairs(suite, size, totals):
             name = case["name"]
             if name == "flugplinf":
                 self.assertEqual((b["status"], b["nodes"], b["iterations"]),

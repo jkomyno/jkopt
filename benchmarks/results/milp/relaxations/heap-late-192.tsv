@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	192	jkopt	neos-1396125	NodeLimit	3000.059072742279	2000	0.000000000000021760371282653068	192	57696	152613	95456959	4087375
+1	ordered	original	192	baseline	neos-1396125	NodeLimit	3000.059072742279	2000	0.000000000000021760371282653068	192	57696	153200	101242303	4163719
