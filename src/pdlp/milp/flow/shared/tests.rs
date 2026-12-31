@@ -112,6 +112,31 @@ fn capacities_keep_their_price_when_each_product_uses_its_own_balances() {
 }
 
 #[test]
+fn repricing_keeps_large_one_time_fees() {
+    for mixed in [true, false] {
+        let (mut p, ids) = instance(true, mixed);
+        // The second product must open on the first date. Moving
+        // eighths of a tick changes the scale of its one-time fee.
+        let mut cost = p.objective().to_vec();
+        cost[1] = f64::from(1 << 20);
+        p.set_objective(cost).unwrap();
+        let q = crate::pdlp::milp::units::reprice(&p, |_| -0.125);
+        let mut result =
+            MilpSolution::presolve(crate::MilpStatus::Infeasible, std::time::Duration::ZERO);
+        let (lower, plan) = solve(&q, &ids, &mut result, 100, || false).unwrap();
+        let point = plan.unwrap();
+        assert_eq!(lower, f64::from((1 << 20) + 15));
+        assert_eq!(p.objective_value(&point.x), lower);
+        assert_eq!(
+            (result.nodes, point.objective, point.violation),
+            (0, lower, 0.)
+        );
+        let finer = crate::pdlp::milp::units::reprice(&p, |_| 0.0625);
+        assert!(Model::read(&finer, &ids, &|| false).is_none());
+    }
+}
+
+#[test]
 fn do_not_discard_profitable_surplus_on_one_product() {
     let (p, ids) = instance(true, true);
     let mut repriced = crate::pdlp::milp::units::reprice(&p, |i| (i as f64) * 0.25);
@@ -252,7 +277,7 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
 fn long_paths_keep_charges_exact_at_the_supported_limits() {
     let (p, ids) = instance(false, false);
     let mut lot = Model::read(&p, &ids, &|| false).unwrap().0.lots[0];
-    lot.stage.data = [0, LIMIT, LIMIT, LIMIT, LIMIT, LIMIT];
+    lot.stage.data = [0, LIMIT, 1 << 23, LIMIT, LIMIT, LIMIT];
     lot.time = LIMIT;
     let mut model = Model {
         lots: vec![lot; PRODUCTS * PERIODS],

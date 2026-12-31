@@ -142,6 +142,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
 
     // The gate map is dead before allocating the expanded bill prices.
     drop(role);
+
     let mut prices = Currency::new(p)?;
     let totals = if size == 0 {
         prices.costs(&mut stages, p)?;
@@ -335,18 +336,39 @@ mod tests {
     fn bill_rates_check_both_product_and_sum_at_the_price_limit() {
         let mut p = plan("base");
 
-        for (rate, fee) in [(8191., 7.), (8191., 8.), (8192., 0.)] {
+        // Bill 9 charges only setups. Bill 10 also charges a unit
+        // holding price, which must still fit in sixteen bits.
+        for (bill, rate, fee) in [
+            (10, 8191., 7.),
+            (10, 8191., 8.),
+            (10, 8192., 0.),
+            (10, 65535., 0.),
+            (10, 65536., 0.),
+            (9, 1_048_575., 8.),
+            (9, 1_048_575., 9.),
+            (9, 1_048_576., 0.),
+            (9, 1_048_577., 0.),
+        ] {
             let mut prices = vec![0.; 11];
-            prices[10] = rate;
+            prices[bill] = rate;
             prices[3] = fee;
             p.set_objective(prices).unwrap();
             let flow = read(&p, &[3, 4, 5], || false);
+            let fixed = rate * 8. + fee;
 
-            if rate * 8. + fee == 65535. {
-                assert_eq!(flow.unwrap().stages[2].data[2], 65535);
-            } else {
+            if fixed > 8_388_608. || bill == 10 && rate > 65535. {
                 assert!(flow.is_none());
+                continue;
             }
+
+            let flow = flow.unwrap();
+            assert_eq!(f64::from(flow.stages[2].data[2]), fixed);
+            let table = flow.cpu(|| false).unwrap();
+            let mut x = [0.; 11];
+            let cost = flow.point(&p, &table, &mut x, || false).unwrap();
+            let expected = if bill == 10 { 11. } else { 8. } * rate;
+            assert_eq!(f64::from(cost), expected);
+            assert_eq!(p.objective_value(&x), expected);
         }
     }
 

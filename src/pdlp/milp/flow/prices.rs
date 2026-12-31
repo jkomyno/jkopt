@@ -82,10 +82,14 @@ impl Currency {
     ) -> Option<()> {
         let get = |j| cost(usize::from(j));
         let small_price = |v| u16::try_from(v).ok().map(u32::from);
+        // A setup is paid at most once per stage. Unlike a marginal
+        // price it is never multiplied by a quantity, so it can use
+        // the full input price range even on a finer currency grid.
+        let fixed = |v| u32::try_from(v).ok().filter(|&x| x <= 1 << 23);
 
         if self.plain {
             for stage in stages {
-                stage.data[2] = small_price(get(stage.switch))?;
+                stage.data[2] = fixed(get(stage.switch))?;
                 stage.data[3] = small_price(get(stage.produce))?;
                 stage.data[4] = small_price(stage.stock.map_or(0, get))?;
             }
@@ -109,7 +113,7 @@ impl Currency {
                 unit
             };
 
-            stage.data[2] = small_price(get(stage.switch))?;
+            stage.data[2] = fixed(get(stage.switch))?;
             stage.data[3] = small_price(unit - d)?;
             let shift = d.checked_mul(i64::from(stage.data[0]))?;
 

@@ -17,8 +17,8 @@ fn decode(model: &Model, t: usize, mut state: usize, stock: &mut [u32]) {
 }
 
 // One product can ship at most 65535 units over the horizon, with
-// unit, setup and holding charges at most 65535. Across 64 periods
-// and 32 products every attainable cost fits in 44 bits.
+// unit and holding charges at most 65535 and setup fees at most 2^23.
+// Across 64 periods and 32 products every attainable cost fits in 44 bits.
 struct Moves<'a> {
     model: &'a Model,
     t: usize,

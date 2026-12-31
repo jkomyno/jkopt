@@ -19,8 +19,10 @@ const ROWS: usize = PERIODS + PRODUCTS;
 // close to an intersection, a coarser rounding error multiplied by
 // the line capacity can exceed a whole cost unit. Per product there
 // are at most 65535 units and 64 setups of at most 65535 time each.
-// Holding and tolls each cost below 2^62 at this scale. Sum products
-// and subtract capacity charges in i128.
+// Shipping and holding together cost at most 64*65535^2. Tolls
+// cost at most 65*65535^2. Including 64 fees of up to 2^23, their
+// sum is below 2^40 before scaling, so a scaled path fits in i64.
+// Sum products and subtract capacity charges in i128.
 const FINE: i64 = 1 << 23;
 
 fn cheapest<T>(path: &[Lot], price: impl Fn(usize, Line) -> T) -> (T, u64)
