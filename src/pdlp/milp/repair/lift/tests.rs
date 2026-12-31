@@ -48,6 +48,7 @@ fn shared_move_preserves_two_interior_slacks() {
         Bounds::new(vec![0.; 3], vec![700., RHS, RHS]).unwrap(),
     )
     .unwrap();
+
     let x = vec![600., RHS / 3., RHS / 3.];
     let lift = Lift::new(&p, &[], TOL).unwrap();
     assert!(lift.free_slack(0, &x) && lift.free_slack(1, &x));
@@ -180,6 +181,7 @@ fn coupled_coarse_slacks_need_a_joint_move() {
         [-3, 8, -9, -5, 7, 6],
         [-8, 10, -2, -5, 11, 7],
     ];
+
     let mut x = vec![384., 768., 768., 384.];
     let mut coeffs = Vec::new();
     let mut rhs = Vec::new();
@@ -200,6 +202,7 @@ fn coupled_coarse_slacks_need_a_joint_move() {
         x.push(slack / a);
         rhs.push(side);
     }
+
     let p = Problem::minimize(
         vec![0.; x.len()],
         Csr::from_triplets(rows.len(), x.len(), coeffs).unwrap(),
@@ -215,5 +218,38 @@ fn coupled_coarse_slacks_need_a_joint_move() {
             .zip(&x)
             .all(|(&v, &w)| (v - w).abs() <= TOL)
     );
+    assert!(candidate(&p, fixed.x, &[], TOL).is_some());
+}
+
+// A nonnegative slack at zero exposes the original one-sided row.
+// A positive interior slack can absorb the row displacement.
+#[test]
+fn polishing_reserves_room_only_on_exposed_sides() {
+    let p = Problem::minimize(
+        vec![0.; 3],
+        Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 1, 1.), (1, 0, 1.), (1, 2, 1.)]).unwrap(),
+        Bounds::equal_to(vec![4096., RHS]).unwrap(),
+        Bounds::nonnegative(3),
+    )
+    .unwrap();
+    let mut lift = Lift::new(&p, &[], TOL).unwrap();
+    lift.goal = Goal::Polish;
+    assert!((0.5 * TOL..0.51 * TOL).contains(&lift.margin(0, TOL)));
+    assert_eq!(lift.margin(1, TOL), TOL);
+    let mut x = vec![4096. + 0.875 * TOL, 0., RHS - 4096.];
+    assert!(candidate(&p, x.clone(), &[], TOL).is_some());
+    assert!(!lift.has_margin(&x));
+    x[0] = 4096. - TOL;
+    lift.set_slack(0, &mut x);
+    assert!(lift.has_margin(&x));
+    let fixed = moves::probe(
+        &lift,
+        vec![4096. + 0.875 * TOL, 0., RHS - 4096.],
+        &[],
+        0.,
+        &|| false,
+    )
+    .unwrap();
+    assert!(lift.has_margin(&fixed.x));
     assert!(candidate(&p, fixed.x, &[], TOL).is_some());
 }

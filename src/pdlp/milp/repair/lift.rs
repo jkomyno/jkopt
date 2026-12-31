@@ -7,6 +7,13 @@
 use super::super::{Incumbent, Problem, certificate::activity_minus, row_distance, take_candidate};
 use crate::Csr;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    Interior,
+    Full,
+    Polish,
+}
+
 struct Lift<'a> {
     p: &'a Problem,
     pivot: Vec<Option<(usize, f64)>>,
@@ -15,7 +22,7 @@ struct Lift<'a> {
     columns: Csr<f64>,
     switches: Vec<bool>,
     tol: f64,
-    interior: bool,
+    goal: Goal,
 }
 
 fn spacing(value: f64) -> f64 {
@@ -39,7 +46,7 @@ impl<'a> Lift<'a> {
             slot: vec![usize::MAX; p.num_vars()],
             shared: Vec::new(),
             tol,
-            interior: true,
+            goal: Goal::Interior,
         };
 
         for (j, switch) in lift.switches.iter_mut().enumerate() {
@@ -125,6 +132,22 @@ impl<'a> Lift<'a> {
         self.pivot[i].is_some_and(|(j, _)| b.lower()[j] < x[j] && x[j] < b.upper()[j])
     }
 
+    // A row still within tolerance in one choice of units can fail
+    // after undoing scaling. Prefer using at most half the tolerance
+    // on active sides, allowing two spacings for a large right hand
+    // side. This preference can only tighten the input tolerance.
+    fn margin(&self, i: usize, tol: f64) -> f64 {
+        let b = self.p.row_bounds();
+        let size = b.lower()[i].abs().min(b.upper()[i].abs());
+        tol.min(0.5 * tol + 2. * spacing(size))
+    }
+
+    fn has_margin(&self, x: &[f64]) -> bool {
+        (0..self.p.num_rows()).all(|i| {
+            self.free_slack(i, x) || self.distance(i, x) <= self.margin(i, self.tolerance(i))
+        })
+    }
+
     fn tight(&self, i: usize, x: &[f64], tol: f64) -> bool {
         if self
             .p
@@ -157,7 +180,7 @@ impl<'a> Lift<'a> {
         }
         // A tight row using shared variables can prevent an otherwise
         // small displacement. Favor a strictly slack option at equal price.
-        let term = if self.interior && self.tight(i, x, tol) {
+        let term = if self.goal != Goal::Full && self.tight(i, x, tol) {
             16. * tol
         } else {
             0.
@@ -325,8 +348,20 @@ pub(in super::super) fn repair(
     }
 
     // Score only coarse slacks and use the full row tolerance.
-    lift.interior = false;
-    moves::probe(&lift, x, ids, price, &stop)
+    lift.goal = Goal::Full;
+    let point = moves::probe(&lift, x, ids, price, &stop)?;
+
+    // Recenter only after using the full tolerance. Keep the verified
+    // point if the shorter search fails or is interrupted.
+    if !stop() && !lift.has_margin(&point.x) {
+        lift.goal = Goal::Polish;
+
+        if let Some(better) = moves::probe(&lift, point.x.clone(), ids, price, &stop) {
+            return Some(better);
+        }
+    }
+
+    Some(point)
 }
 
 mod moves;

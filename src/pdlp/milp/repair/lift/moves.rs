@@ -6,7 +6,7 @@ use super::super::super::{
     propagator::{Domain, Propagator},
     random_index,
 };
-use super::{Incumbent, Lift, Problem, activity_minus, spacing, take_candidate};
+use super::{Goal, Incumbent, Lift, Problem, activity_minus, spacing, take_candidate};
 use crate::{Bounds, Csr};
 
 impl Lift<'_> {
@@ -68,8 +68,12 @@ impl Lift<'_> {
             // inequalities converted to equalities with zero slack.
             let mut tol = self.tolerance(i);
 
-            if self.interior && !self.free_slack(i, x) {
-                tol *= 0.75;
+            if !self.free_slack(i, x) {
+                tol = match self.goal {
+                    Goal::Interior => 0.75 * tol,
+                    Goal::Full => tol,
+                    Goal::Polish => self.margin(i, tol),
+                };
             }
 
             if tol <= 0. || !spread.is_finite() {
@@ -272,7 +276,11 @@ pub(super) fn probe(
         return None;
     }
 
-    if let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol) {
+    let polish = lift.goal == Goal::Polish;
+
+    if (!polish || lift.has_margin(&x))
+        && let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol)
+    {
         return (point.objective == price).then_some(point);
     }
 
@@ -311,6 +319,10 @@ pub(super) fn probe(
     let widths = &[64., 256., 1024., 4096., 16384., 32768.];
 
     for (narrow, radii, budget) in [(true, &widths[2..5], 2 * WORK), (false, &widths[..], WORK)] {
+        if polish && !narrow {
+            break;
+        }
+
         let mut rng = random_index(73);
 
         for &width in radii {
@@ -358,6 +370,7 @@ pub(super) fn probe(
                 if !stop()
                     && trial.iter().all(|v| v.is_finite())
                     && point_objective(p, &trial) == price
+                    && (!polish || lift.has_margin(&trial))
                     && let Some(point) = take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
                 {
                     return Some(point);
