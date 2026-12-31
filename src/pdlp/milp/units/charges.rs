@@ -184,10 +184,134 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     Some(q)
 }
 
+// An exact substitution changes the price of an approximate point by the
+// weighted equality residuals. If that would put the point below its lower
+// bound, try one tiny step in a continuous variable retained in both costs.
+// Never change the bound. Postsolve checks every original row, the actual
+// price, and its distances to the previous price and bound.
+pub(super) fn reconcile(
+    p: &Problem,
+    sparse: &Problem,
+    x: &mut [f64],
+    cost: &mut f64,
+    tolerance: f64,
+) {
+    use super::super::point_objective;
+
+    let original = point_objective(p, x);
+    let delta = *cost - original;
+    let tol = tolerance.min(1e-8);
+    let limit = tol * cost.abs().max(1.);
+    if delta == 0. || !delta.is_finite() || delta.abs() > limit {
+        return;
+    }
+    let sign = p.sense().sign();
+    if sign * delta < 0. {
+        *cost = original;
+        return;
+    }
+
+    // Integer coordinates have already been rounded. Prefer a large
+    // price so the correction moves the quantity as little as possible.
+    let vars = p.var_bounds();
+    let c = p.objective();
+    let best = (0..x.len())
+        .filter(|&j| {
+            if x[j].fract() == 0.
+                || c[j] == 0.
+                || sparse.objective()[j] == 0.
+                || c[j].is_sign_positive() != sparse.objective()[j].is_sign_positive()
+            {
+                return false;
+            }
+            let next = x[j] + delta / c[j];
+            (next - x[j]).abs() <= tol * x[j].abs().max(1.)
+                && next >= vars.lower()[j]
+                && next <= vars.upper()[j]
+        })
+        .max_by(|&j, &k| c[j].abs().total_cmp(&c[k].abs()));
+
+    let Some(j) = best else {
+        return;
+    };
+    let prior = x[j];
+    let mut next = prior + delta / c[j];
+    for _ in 0..2 {
+        if next < vars.lower()[j]
+            || next > vars.upper()[j]
+            || (next - prior).abs() > tol * prior.abs().max(1.)
+        {
+            break;
+        }
+        x[j] = next;
+        let actual = point_objective(p, x);
+        let gap = sign * (actual - *cost);
+        if (0. ..=limit).contains(&gap) {
+            *cost = actual;
+            return;
+        }
+        next = if sign * c[j] > 0. {
+            next.next_up()
+        } else {
+            next.next_down()
+        };
+    }
+    x[j] = prior;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn signed_roundoff_is_reconciled_without_touching_discrete_quantities() {
+        for minimize in [true, false] {
+            for sign in [1., -1.] {
+                let sense = if minimize {
+                    Problem::minimize
+                } else {
+                    Problem::maximize
+                };
+                let p = sense(
+                    vec![1., 1., sign],
+                    Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+                    Bounds::equal_to(vec![1.]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+                )
+                .unwrap()
+                .with_offset(-1.)
+                .unwrap();
+                let q = restore(&p, &[0], || false).unwrap();
+                for drift in [-1e-13, 1e-13] {
+                    let mut x = vec![0., 1. + drift, 0.5];
+                    let mut price = sign * 0.5;
+                    reconcile(&p, &q, &mut x, &mut price, 1e-8);
+                    let point = super::super::super::candidate(&p, x, &[0], 1e-8).unwrap();
+                    assert_eq!(point.x[0], 0.);
+                    assert_eq!(point.x[1], 1. + drift);
+                    assert_eq!(price, point.objective);
+                    assert!((0. ..=2e-13).contains(&(p.sense().sign() * (price - sign * 0.5))));
+                }
+                let mut x = [0., 0.9, 0.5];
+                let mut price = sign * 0.5;
+                reconcile(&p, &q, &mut x, &mut price, 1e-8);
+                assert_eq!(x, [0., 0.9, 0.5]);
+                assert_eq!(price, sign * 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn no_step_can_leave_the_box_or_move_an_integer() {
+        let p = chain(-1.5);
+        let q = restore(&p, &[0, 1], || false).unwrap();
+        let mut x = [1., 0., 0., 0.5 - 1e-13, 1.];
+        let mut price = 5.;
+        reconcile(&p, &q, &mut x, &mut price, 1e-8);
+        assert_eq!(x, [1., 0., 0., 0.5 - 1e-13, 1.]);
+        assert_eq!(price, 5.);
+    }
 
     fn chain(offset: f64) -> Problem {
         Problem::minimize(

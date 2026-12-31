@@ -278,10 +278,11 @@ pub(super) fn trial(
     let normal = restore(problem, expired);
     let target = normal.as_ref().unwrap_or(problem);
 
-    let mut visit = |target: &Problem,
+    let mut visit = |sparse: Option<&Problem>,
                      reduced: Option<reduce::Reduced>,
                      change: Option<&polarity::Change>|
      -> Result<bool, MilpError> {
+        let target = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
         if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
             return Ok(false);
         }
@@ -322,6 +323,9 @@ pub(super) fn trial(
                 if let Some(c) = change {
                     c.expand(&mut x);
                 }
+                if let Some(q) = sparse {
+                    charges::reconcile(problem, q, &mut x, cost, settings.tolerance);
+                }
 
                 x
             });
@@ -329,43 +333,44 @@ pub(super) fn trial(
         Ok(merge(prior, checked, problem.sense().sign(), bound))
     };
 
-    let mut attempt = |model: &Problem,
-                       changed: bool,
-                       change: Option<&polarity::Change>|
-     -> Result<bool, MilpError> {
-        // Some structures require an explicit price equation. Try them first.
-        if changed && visit(model, None, change)? {
-            return Ok(true);
-        }
+    let mut attempt =
+        |sparse: Option<&Problem>, change: Option<&polarity::Change>| -> Result<bool, MilpError> {
+            // Some structures require an explicit price equation. Try them first.
+            if (sparse.is_some() || normal.is_some() || change.is_some())
+                && visit(sparse, None, change)?
+            {
+                return Ok(true);
+            }
 
-        // Intersecting one-sided rows can expose both an objective
-        // definition and now-singleton slacks in duplicate balances.
-        // Substitute once, keeping the remaining budget.
-        if ids.len() < model.num_vars()
-            && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
-            && let Some(reduced) = reduce::project(model, ids, expired)
-        {
-            return visit(model, Some(reduced), change);
-        }
-        Ok(false)
-    };
+            // Intersecting one-sided rows can expose both an objective
+            // definition and now-singleton slacks in duplicate balances.
+            // Substitute once, keeping the remaining budget.
+            let model = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
+            if ids.len() < model.num_vars()
+                && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
+                && let Some(reduced) = reduce::project(model, ids, expired)
+            {
+                return visit(sparse, Some(reduced), change);
+            }
+            Ok(false)
+        };
 
-    let mut inspect = |model: &Problem, changed: bool| -> Result<bool, MilpError> {
-        if attempt(model, changed, None)? {
+    let mut inspect = |sparse: Option<&Problem>| -> Result<bool, MilpError> {
+        if attempt(sparse, None)? {
             return Ok(true);
         }
         if !expired()
-            && let Some(change) = polarity::restore(model, ids, &expired)
+            && let Some(change) = polarity::restore(sparse.unwrap_or(target), ids, &expired)
         {
-            return attempt(&change.problem, true, Some(&change));
+            return attempt(sparse, Some(&change));
         }
         Ok(false)
     };
-    if inspect(target, normal.is_some())? {
+    if inspect(None)? {
         return Ok(true);
     }
     if let Some(sparse) = charges::restore(target, ids, expired) {
-        return inspect(&sparse, true);
+        return inspect(Some(&sparse));
     }
     Ok(false)
 }
