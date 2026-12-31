@@ -39,6 +39,7 @@ GENERATED = (
     "inventory",
     "stock-prices",
     "shared-lots",
+    "line-balance",
     "line-prices",
     "costed-covers",
     "adjacent-covers",
@@ -239,6 +240,10 @@ def generated(seed, count, panel="generated"):
         import check_costed_covers
 
         families = [(check_costed_covers, suite) for suite in check_costed_covers.SUITES]
+    elif panel == "line-balance":
+        import check_line_balance
+
+        families = [(check_line_balance, suite) for suite in check_line_balance.SUITES]
     elif panel == "line-prices":
         import check_line_prices
 
