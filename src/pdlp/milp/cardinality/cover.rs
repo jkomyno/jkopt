@@ -7,6 +7,8 @@
 
 use super::super::{Incumbent, Problem, binary, candidate, units};
 
+mod propose;
+
 #[cfg(test)]
 mod tests;
 
@@ -191,6 +193,8 @@ fn improve(
     }
 
     let width = n + rows.iter().map(|r| 1 + r.terms.len()).sum::<usize>();
+    let goal = remaining;
+    let mut tried = false;
     let mut fixed = [false; WIDTH];
     let mut ones = [false; WIDTH];
 
@@ -284,6 +288,17 @@ fn improve(
             return Some(false);
         }
 
+        // When the surplus still covers a switch, try to
+        // lower the incumbent before spending more on prices. The
+        // exchange works from the complete cover, outside the fixes.
+        if len > 16 && !tried && (maximum == 0 || pass == 127 || (pass >= 24 && gap > last)) {
+            if propose::exchange(rows, n, best, work, stop)? {
+                return (best[..n].iter().filter(|&&b| b).count() == goal).then_some(true);
+            }
+
+            tried = true;
+        }
+
         // With no positive scores this step cannot move any prices.
         if maximum == 0 && len > 16 {
             return None;
@@ -314,7 +329,12 @@ fn improve(
 }
 
 fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
-    let (mut best, mut size) = greedy(rows, n, stop)?;
+    let (mut best, mut size) = if n > 16 {
+        propose::project(rows, n, stop).or_else(|| greedy(rows, n, stop))?
+    } else {
+        greedy(rows, n, stop)?
+    };
+
     // Bound all pricing and enumeration work across successive covers.
     let mut work = 1 << 22;
 

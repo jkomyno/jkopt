@@ -185,3 +185,122 @@ fn checks_opposite_sides_and_abstains_on_incomplete_proofs() {
     assert!(finish(&rows, &[0], 0, &mut x, &mut 0, &|| false).is_none());
     assert!(finish(&rows, &[0], 0, &mut x, &mut 16, &|| true).is_none());
 }
+
+#[test]
+fn batched_loss_matches_separate_add_then_drop() {
+    let mut draw = random_index(3564913);
+
+    for _ in 0..96 {
+        let n = 24;
+        let mut x = [false; WIDTH];
+        let mut offers = Vec::new();
+
+        for (j, b) in x[..n].iter_mut().enumerate() {
+            *b = draw(2) == 0;
+
+            if !*b && offers.len() < 8 {
+                offers.push(j);
+            }
+        }
+
+        let mut storage = Vec::new();
+
+        for _ in 0..19 {
+            let terms = (0..n)
+                .filter_map(|j| {
+                    if draw(3) == 0 {
+                        None
+                    } else {
+                        Some((j as u8, 1 + draw(5) as u16))
+                    }
+                })
+                .collect::<Vec<_>>();
+            storage.push((terms, 1 + draw(n * 2) as i64, 1 + draw(256) as u16));
+        }
+
+        let rows = storage
+            .iter()
+            .map(|(terms, demand, _)| Row {
+                terms,
+                demand: *demand,
+                ..Row::default()
+            })
+            .collect::<Vec<_>>();
+
+        let prices = storage
+            .iter()
+            .map(|&(_, _, price)| price)
+            .collect::<Vec<_>>();
+
+        let penalty = |bits: &Set| {
+            rows.iter()
+                .zip(&prices)
+                .map(|(r, &p)| r.missing(bits).max(0) * i64::from(p))
+                .sum::<i64>()
+        };
+
+        for add in [&offers[..], &[][..]] {
+            let batch = propose::losses(&rows, &x, &prices, add);
+
+            for i in 0..n {
+                if !x[i] {
+                    continue;
+                }
+
+                for (slot, &value) in batch[i][..add.len().max(1)].iter().enumerate() {
+                    let mut trial = x;
+
+                    if let Some(&j) = add.get(slot) {
+                        trial[j] = true;
+                    }
+                    let before = penalty(&trial);
+                    trial[i] = false;
+                    assert_eq!(value, (penalty(&trial) - before) as f32);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn swaps_can_replace_two_essential_columns_and_stop_without_a_bound() {
+    // Neither incumbent column can be removed alone.
+    let rows = [
+        Row {
+            terms: &[(0, 1), (2, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1), (2, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+    ];
+
+    let mut best = [false; WIDTH];
+    best[..2].fill(true);
+    let old = best;
+    let mut work = 1000;
+    assert_eq!(
+        propose::exchange(&rows, 3, &mut best, &mut 0, &|| false),
+        None
+    );
+    assert_eq!(
+        propose::exchange(&rows, 3, &mut best, &mut work, &|| true),
+        None
+    );
+    assert_eq!(best, old);
+    assert_eq!(
+        propose::exchange(&rows, 3, &mut best, &mut work, &|| false),
+        Some(true)
+    );
+    assert_eq!(&best[..3], &[false, false, true]);
+    let winner = best;
+    assert_eq!(
+        propose::exchange(&rows, 3, &mut best, &mut work, &|| false),
+        Some(false)
+    );
+    assert_eq!(best, winner);
+    assert!(propose::project(&rows, 3, &|| true).is_none());
+}
