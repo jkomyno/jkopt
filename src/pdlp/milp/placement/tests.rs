@@ -127,7 +127,6 @@ fn prices_never_prove_an_inferior_assignment() {
         // Use the entire price range, including prices that push
         // the search away from the least expensive assignment. Each
         // successful restricted solve must still be globally optimal.
-        let mut order = vec![choices::Choice::default(); ids.len()];
         for price in [0, SCALE / 3, SCALE, LIMIT] {
             let prices: Vec<_> = (0..p.num_rows())
                 .map(|i| if i % 3 == 0 { price / 2 } else { price })
@@ -135,15 +134,8 @@ fn prices_never_prove_an_inferior_assignment() {
             let mut rows = slack.clone();
             let mut trial = jobs.clone();
             for size in 0..=ids.len() {
-                let proof = choices::restricted(
-                    size,
-                    &mut trial,
-                    &mut rows,
-                    &extra,
-                    &prices,
-                    &mut order,
-                    &|| false,
-                );
+                let proof =
+                    choices::restricted(size, &mut trial, &mut rows, &extra, &prices, &|| false);
                 if proof.is_some() {
                     let x = trial.iter().map(|j| f64::from(j.selected)).collect();
                     let point = candidate(&p, x, &ids, 0.).unwrap();
@@ -225,5 +217,35 @@ fn fractional_room_rounds_down_after_orienting_the_inequality() {
         let point = solve(&p, &[0, 1], || false).unwrap();
         assert_eq!(point.x, [0., 1.]);
         assert_eq!(point.objective, 6.);
+    }
+}
+
+#[test]
+fn first_excluded_loss_survives_multiple_batches_and_ties() {
+    // All jobs start on the left. To fit, exactly one of them
+    // must move to the right, with uniform weight on each side.
+    for n in [64, 65, 123, 136, 531] {
+        for size in [0, 1, 7, choices::SIZE, 32] {
+            for tie in [false, true] {
+                let mut jobs: Vec<_> = (0..n)
+                    .map(|j| Change {
+                        release: Load { row: 0, weight: 1 },
+                        take: Load { row: 1, weight: 1 },
+                        saving: if tie { -3 } else { j - n },
+                        ..Default::default()
+                    })
+                    .collect();
+                let mut room = [-1, 1];
+                let proof =
+                    choices::restricted(size, &mut jobs, &mut room, &[], &[0, 0], &|| false);
+                assert_eq!(proof.is_some(), size > 0);
+                if proof.is_some() {
+                    let chosen: Vec<_> = jobs.iter().filter(|j| j.selected).collect();
+                    assert_eq!(chosen.len(), 1);
+                    assert_eq!(chosen[0].saving, if tie { 3 } else { 1 });
+                    assert_eq!(room, [0, 0]);
+                }
+            }
+        }
     }
 }

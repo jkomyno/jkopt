@@ -7,8 +7,8 @@ use super::{Change, Extra, LIMIT, RESOURCES, SCALE};
 
 pub(super) const SIZE: usize = 20;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Choice {
+#[derive(Clone, Copy)]
+struct Choice {
     job: usize,
     penalty: i64,
 }
@@ -92,27 +92,32 @@ pub(super) fn restricted(
     slack: &mut [i32],
     extra: &[Extra],
     prices: &[i64],
-    order: &mut [Choice],
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
+    // Select in batches so every job sees the cutoff from the last
+    // batch, without allocating space proportional to all jobs.
+    let mut order = [Choice { job: 0, penalty: 0 }; 2 * u32::BITS as usize];
+    let n = jobs.len();
+    let mut count = 0;
+    let mut cutoff = i64::MAX;
     for (j, job) in jobs.iter_mut().enumerate() {
         let cost = difference(*job, extra, prices);
         if cost < 0 {
             job.flip(slack, extra);
         }
-        order[j] = Choice {
-            job: j,
-            penalty: cost.abs(),
-        };
+        let penalty = cost.abs();
+        if penalty < cutoff {
+            order[count] = Choice { job: j, penalty };
+            count += 1;
+        }
+        if count == order.len() || (j + 1 == n && count > size) {
+            let (_, next, _) = order[..count].select_nth_unstable_by_key(size, |v| v.penalty);
+            cutoff = next.penalty;
+            count = size;
+        }
     }
-    let mut best = i64::MAX;
-    let active = if order.len() > size {
-        let (left, next, _) = order.select_nth_unstable_by_key(size, |v| v.penalty);
-        best = next.penalty + SCALE;
-        left
-    } else {
-        order
-    };
+    let best = cutoff.saturating_add(SCALE);
+    let active = &order[..count];
     let mut search = Search {
         extra,
         jobs,
@@ -152,23 +157,13 @@ pub(super) fn solve(
     let mut prices = [0_i64; RESOURCES];
     let prices = &mut prices[..slack.len()];
     if jobs.len() <= SIZE {
-        let mut order = [Choice::default(); SIZE];
-        return restricted(
-            SIZE,
-            jobs,
-            slack,
-            extra,
-            prices,
-            &mut order[..jobs.len()],
-            stop,
-        );
+        return restricted(SIZE, jobs, slack, extra, prices, stop);
     }
 
     // Smooth the choice between two endpoints to estimate how much
     // extra load each site would take at the current prices. Reduce
     // the smoothing as the prices settle. All arithmetic after the
     // prices have been proposed is independent of these estimates.
-    let mut order = vec![Choice::default(); jobs.len()];
     let mut width = jobs.iter().map(|j| f64::from(j.saving.abs())).sum::<f64>() / jobs.len() as f64;
     width = width.max(1.);
     for pass in 0..24 {
@@ -202,7 +197,7 @@ pub(super) fn solve(
             *p = (*p as f64 + step).round().clamp(0., LIMIT as f64) as i64;
         }
         if pass % 2 == 1 {
-            if restricted(SIZE, jobs, slack, extra, prices, &mut order, stop).is_some() {
+            if restricted(SIZE, jobs, slack, extra, prices, stop).is_some() {
                 return Some(());
             }
             width = (0.6 * width).max(0.01);
