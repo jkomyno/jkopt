@@ -69,6 +69,17 @@ impl Singleton {
         // stand in for the primal cost. The dual bound stays unchanged.
         let price = p.objective()[self.column];
 
+        if price == 0. && residual.error != 0. && value.is_finite() {
+            // Recover the low part of b - a*x before division.
+            // Rounding it away can move a large slack by one ulp.
+            let error = (-value).mul_add(self.coefficient, residual.sum) + residual.error;
+            let corrected = value + error / self.coefficient;
+
+            if corrected.is_finite() {
+                value = corrected;
+            }
+        }
+
         if price != 0.
             && value.is_finite()
             && let Some(target) = cost
@@ -650,6 +661,29 @@ mod tests {
                 assert_eq!(best.objective, -2.75);
                 assert_eq!(best.x, [2., -3. * sign, 1., 0., 0.]);
             }
+        }
+    }
+
+    #[test]
+    fn divide_the_unrounded_remainder_of_a_private_row() {
+        // At y = 3 * 2^26, the floats around 3y are four
+        // y steps apart. The numerator rounds six steps to eight,
+        // losing an exactly representable solution on division.
+        let base = 3. * 2f64.powi(26);
+        let step = base.next_up() - base;
+        let y = base + 2. * step;
+        assert_ne!((3. * base + 6. * step) / 3., y);
+
+        for a in [-3., 3.] {
+            let p = Problem::minimize(
+                vec![-1., 0.],
+                Csr::from_triplets(1, 2, [(0, 0, -2. * a * step), (0, 1, a)]).unwrap(),
+                Bounds::equal_to(vec![a * base]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+            let reduced = project(&p, &[0], || false).unwrap();
+            assert_eq!(reduced.expand(&p, vec![1.]), [1., y]);
         }
     }
 
