@@ -112,7 +112,7 @@ impl Search {
         x: &mut [f64; AXES],
         assigned: u128,
         pending: u128,
-        stop: &impl Fn() -> bool,
+        stop: &mut impl FnMut() -> bool,
     ) {
         if assigned.count_ones() > 64 || self.budget == 0 || stop() {
             self.budget = 0;
@@ -137,10 +137,10 @@ impl Search {
             return;
         }
 
-        // Resolve forced alternatives first. Break ties in favor of
-        // the group whose cheapest move raises the price most.
+        // Resolve forced alternatives first. Otherwise favor groups
+        // where even the two cheapest moves are expensive together.
         let mut split = None;
-        let mut best = (u32::MAX, f64::INFINITY);
+        let mut best = (true, f64::INFINITY);
 
         'groups: for (t, g) in m.groups.iter().enumerate() {
             if assigned & (1 << t) != 0 {
@@ -150,6 +150,7 @@ impl Search {
             let mut active = 0u32;
             let mut first = 0;
             let mut gain = f64::INFINITY;
+            let mut second = f64::INFINITY;
             for k in g.arms.clone() {
                 let Some(next) = increase(m, g, k, lo) else {
                     continue;
@@ -181,14 +182,21 @@ impl Search {
                 }
                 active |= 1 << (k - g.arms.start);
                 if price < gain {
+                    second = gain;
                     gain = price;
                     first = k - g.arms.start;
+                } else {
+                    second = second.min(price);
                 }
             }
             if active == 0 {
                 return;
             }
-            let score = (active.count_ones(), -gain);
+            let score = if active.is_power_of_two() {
+                (false, -gain)
+            } else {
+                (true, -(gain + second))
+            };
 
             if score < best {
                 split = Some((t, active, first));
@@ -219,7 +227,7 @@ pub(super) fn find(
     m: &Extent,
     p: &Problem,
     ids: &[usize],
-    stop: &impl Fn() -> bool,
+    mut stop: impl FnMut() -> bool,
 ) -> Option<(Incumbent, f64)> {
     if m.faces
         .iter()
@@ -237,11 +245,11 @@ pub(super) fn find(
         touch: m.incident(),
         cost: f64::INFINITY,
         best: x,
-        budget: 1024,
+        budget: 8192,
         differences: m.faces.iter().all(|f| f.difference.is_some()),
         selected: [0; GROUPS],
     };
-    search.visit(m, &mut x, 0, 0, stop);
+    search.visit(m, &mut x, 0, 0, &mut stop);
 
     // When the search runs out of work, let the grid try its own order.
     if search.budget == 0 || !search.cost.is_finite() {

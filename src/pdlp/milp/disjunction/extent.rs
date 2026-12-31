@@ -512,7 +512,17 @@ pub(in super::super) fn solve(
         }
     }
 
-    let (point, lower) = raise::find(&m, p, ids, &stop)
+    // Both proof searches charge one visit per branch, including
+    // leaves. Reserve most of the budget for interval subdivision.
+    let mut remaining = 32_768;
+    let mut exhausted = || {
+        if remaining == 0 {
+            return true;
+        }
+        remaining -= 1;
+        stop()
+    };
+    let (point, lower) = raise::find(&m, p, ids, &mut exhausted)
         .or_else(|| grid::find(&m, p, ids, &stop).map(|p| (p, f64::NEG_INFINITY)))?;
 
     found();
@@ -520,6 +530,6 @@ pub(in super::super) fn solve(
     let cost = sign * point.objective;
     // A downward price can equal the rounded cost of a strictly
     // more expensive point. Compare with its upward price instead.
-    ((lower >= m.upper(&point) || proof::prove(&m, &point, &stop)) && !stop())
+    ((lower >= m.upper(&point) || proof::prove(&m, &point, exhausted)) && !stop())
         .then_some((point, cost))
 }

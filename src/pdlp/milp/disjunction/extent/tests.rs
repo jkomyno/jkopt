@@ -126,7 +126,7 @@ fn a_cheaper_fractional_crease_prevents_an_integer_grid_certificate() {
         let m = Extent::read(&p, &IDS).unwrap();
         let point = grid::find(&m, &p, &IDS, &|| false).unwrap();
         assert_eq!(point.x[2], 2.);
-        assert!(!proof::prove(&m, &point, &|| false));
+        assert!(!proof::prove(&m, &point, || false));
         let (best, lower) = solve(&p, &IDS, 1e-8, || false, || {}).unwrap();
         assert!(best.x[..3].iter().all(|v| (v - 1.4).abs() <= 1e-14));
         assert!(lower <= 16.8 + offset);
@@ -173,7 +173,7 @@ fn a_tight_peak_covers_savings_only_up_to_its_own_price() {
         let p = two([[1., 1., 2.], [1., 0., 4.]], [3., 0., w], false, 32.);
         let m = Extent::read(&p, &IDS).unwrap();
         let point = candidate(&p, vec![1., 1., 1., 1., 0.], &IDS, 0.).unwrap();
-        assert_eq!(proof::prove(&m, &point, &|| false), w >= 3.);
+        assert_eq!(proof::prove(&m, &point, || false), w >= 3.);
     }
 }
 
@@ -222,14 +222,14 @@ fn every_returned_certificate_agrees_with_half_unit_enumeration() {
 fn jumps_follow_fractional_thresholds_and_skip_joint_repairs() {
     let p = two([[2., -3., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
     let m = Extent::read(&p, &IDS).unwrap();
-    let (x, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    let (x, lower) = raise::find(&m, &p, &IDS, || false).unwrap();
     assert_eq!(lower, m.upper(&x));
     assert_eq!(x.x[..3], [1.5, 0., 1.5]);
-    assert!(proof::prove(&m, &x, &|| false));
-    assert!(raise::find(&m, &p, &IDS, &|| true).is_none());
+    assert!(proof::prove(&m, &x, || false));
+    assert!(raise::find(&m, &p, &IDS, || true).is_none());
     let p = two([[2., 1., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
     let m = Extent::read(&p, &IDS).unwrap();
-    assert!(raise::find(&m, &p, &IDS, &|| false).is_none());
+    assert!(raise::find(&m, &p, &IDS, || false).is_none());
 }
 
 #[test]
@@ -243,11 +243,11 @@ fn a_rounded_lower_price_cannot_certify_the_more_expensive_choice() {
         32.,
     );
     let m = Extent::read(&p, &IDS).unwrap();
-    let (point, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    let (point, lower) = raise::find(&m, &p, &IDS, || false).unwrap();
     assert_eq!(point.x[..3], [1., 0., 1.]);
     assert_eq!(lower, 2.);
     assert!(m.upper(&point) > lower);
-    assert!(!proof::prove(&m, &point, &|| false));
+    assert!(!proof::prove(&m, &point, || false));
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn jumps_certify_each_least_point_against_direct_enumeration() {
                     32.,
                 );
                 let m = Extent::read(&p, &IDS).unwrap();
-                let (point, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+                let (point, lower) = raise::find(&m, &p, &IDS, || false).unwrap();
                 let exact = (f64::from(d) * (w + 2.)).min(f64::from(e) * 5.);
                 assert_eq!(point.violation, 0.);
                 assert_eq!(point.objective, exact);
@@ -302,11 +302,18 @@ fn propagate_past_a_cheap_cycle_to_the_least_feasible_order() {
     .unwrap();
     let ids = [3, 4, 5, 6];
     let m = Extent::read(&p, &ids).unwrap();
-    let (point, lower) = raise::find(&m, &p, &ids, &|| false).unwrap();
+    let (point, lower) = raise::find(&m, &p, &ids, || false).unwrap();
     assert_eq!(point.x[..3], [250., 0., 250.]);
     assert_eq!(point.violation, 0.);
     assert_eq!(point.objective, 1000.);
     assert_eq!(lower, 1000.);
+    let mut visits = 0;
+    let interrupted = raise::find(&m, &p, &ids, || {
+        visits += 1;
+        visits >= 2
+    });
+    assert!(interrupted.is_none());
+    assert_eq!(visits, 2);
 }
 
 #[test]

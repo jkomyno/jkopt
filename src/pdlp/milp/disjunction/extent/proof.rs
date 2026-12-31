@@ -323,7 +323,7 @@ impl Domain {
     }
 }
 
-pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> bool {
+pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> bool) -> bool {
     // Drop the objective offset and all fixed terms on both sides.
     // The target must cover the exact cost of the checked incumbent.
     let target = m.upper(point);
@@ -334,15 +334,12 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> 
     let groups = m.groups.len();
     let mut bounds = Vec::new();
     let mut stack = Vec::new();
-    let mut visited = 0;
     let mut d = Domain::root(m);
     let mut depth = 0u32;
     let mut dirty = u32::MAX;
 
     loop {
-        visited += 1;
-
-        if visited > 32_768 || stop() {
+        if stop() {
             return false;
         }
 
