@@ -120,11 +120,54 @@ impl Search<'_> {
         }
     }
 
+    // If every pair of active dates must be separated, sort them
+    // conceptually and join consecutive dates by a path. Root the
+    // path at the date with the smallest incident minimum. Every
+    // other date needs at least its own minimum on the edge toward
+    // the root. These edges are distinct, even with asymmetric gaps.
+    fn crowded(&self, lost: u16) -> bool {
+        let mut neighbors = [0u16; N];
+        let mut least = [INF; N];
+        let mut active = 0u16;
+        for pair in self.choices {
+            let [a, b] = pair.orders;
+            if pair.needs & lost != 0 || a.from != b.to || a.to != b.from {
+                continue;
+            }
+            let gap = a.gap.min(b.gap);
+            for edge in [a, b] {
+                neighbors[edge.from] |= 1 << edge.to;
+                least[edge.from] = least[edge.from].min(gap);
+                active |= 1 << edge.from;
+            }
+        }
+        let mut span = 0;
+        let mut root = INF;
+        let (mut lo, mut hi) = (INF, -INF);
+        for (i, &minimum) in least.iter().enumerate() {
+            if minimum == INF {
+                continue;
+            }
+            if neighbors[i] | (1 << i) != active {
+                return false;
+            }
+            span += minimum;
+            root = root.min(minimum);
+            lo = lo.min(self.initial[i].lo);
+            hi = hi.max(self.initial[i].hi);
+        }
+        active != 0 && span - root > hi - lo
+    }
+
     // Visit subsets in increasing index order. Once a placement fits,
     // declining more jobs can only make it dearer.
     fn visit(&mut self, first: usize, lost: u16, cost: i64) -> Option<()> {
         let mut w = self.initial;
-        if self.place(lost, [0; 2], &mut w)? {
+        self.work = self.work.checked_sub(self.choices.len())?;
+        if (self.stop)() {
+            return None;
+        }
+        if !self.crowded(lost) && self.place(lost, [0; 2], &mut w)? {
             self.best = cost;
             self.lost = lost;
             self.dates = w;
@@ -295,7 +338,7 @@ pub(in crate::pdlp::milp) fn solve(
             used += 1;
         }
     }
-    let mut found = false;
+    let mut gates = 0;
     for i in 0..m {
         let (js, a) = p.constraints().row(i);
         if let ([j], [v]) = (js, a)
@@ -316,17 +359,17 @@ pub(in crate::pdlp::milp) fn solve(
             }
         } else if let Some(arc) = order(p, &cols, i) {
             cols[arc.control] = Column::Gate(Some(arc));
-            found = true;
+            gates += 1;
         }
     }
-    if !found
+    if gates < 2
         || initial[..used]
             .iter()
             .any(|w| w.lo == -INF || w.hi == INF || w.lo > w.hi)
     {
         return None;
     }
-    let mut choices = Vec::new();
+    let mut choices = Vec::with_capacity((gates / 2).min(64));
     for i in 0..m {
         if let Some(pair) = choice(p, &cols, i) {
             if choices.len() == 64 {
