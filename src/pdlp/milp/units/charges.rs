@@ -4,7 +4,7 @@
 
 use super::super::{
     reduce::exact,
-    rounding::{product, sum},
+    rounding::{product, sum, two_sum},
 };
 use super::{Problem, parts, quotient};
 
@@ -88,6 +88,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
 
     let mut cost = p.objective().to_vec();
     let mut offset = p.offset();
+    let mut tail = 0.;
     let mut votes = Vec::new();
     let mut left = 1_048_576usize;
     // Unpriced switches can leave costs on continuous flows. Give
@@ -142,7 +143,14 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
 
                 let choice = proposal(&mut votes, fixed);
                 if choice != 0. {
-                    offset = update(offset, choice, bounds.lower()[row])?;
+                    // Intermediate offsets can need one more bit
+                    // until opposite charges cancel. Require exact
+                    // products, exact tail additions and an exact
+                    // final sum before accepting the new objective.
+                    let term = exact(product(choice, bounds.lower()[row]))?;
+                    let (next, loss) = two_sum(offset, term);
+                    tail = exact(sum(tail, loss))?;
+                    offset = next;
                 }
                 for (&j, &value) in js.iter().zip(coeff) {
                     let j = j as usize;
@@ -171,7 +179,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     if priced(&cost) >= priced(p.objective()) || stop() {
         return None;
     }
-    let mut q = p.clone().with_offset(offset).ok()?;
+    let mut q = p.clone().with_offset(exact(sum(offset, tail))?).ok()?;
     q.set_objective(cost).ok()?;
     Some(q)
 }
@@ -267,6 +275,26 @@ mod tests {
         for x in [[1., 1., 1., 0.], [0., 0., 0., 1.]] {
             assert_eq!(q.objective_value(&x), p.objective_value(&x));
         }
+    }
+
+    #[test]
+    fn opposite_charges_can_restore_the_lost_low_bit_of_an_offset() {
+        let large = (1_u64 << 53) as f64;
+        let instance = |b| {
+            Problem::minimize(
+                vec![1.; 4],
+                Csr::from_triplets(2, 4, [(0, 0, 1.), (0, 1, 1.), (1, 2, 1.), (1, 3, 1.)]).unwrap(),
+                Bounds::equal_to(vec![1., b]).unwrap(),
+                Bounds::new(vec![-large; 4], vec![large; 4]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(large)
+            .unwrap()
+        };
+        let q = restore(&instance(-large), &[0, 1, 2, 3], || false).unwrap();
+        assert_eq!(q.objective(), &[0.; 4]);
+        assert_eq!(q.offset(), 1.);
+        assert!(restore(&instance(0.), &[0, 1, 2, 3], || false).is_none());
     }
 
     #[test]

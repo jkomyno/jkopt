@@ -17,10 +17,16 @@ fn enclose(r: f64, error: f64) -> (f64, f64) {
     }
 }
 
-pub(super) fn sum(a: f64, b: f64) -> (f64, f64) {
+// The rounded sum and its exact remainder when the sum is finite.
+pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let v = s - a;
-    enclose(s, (a - (s - v)) + (b - v))
+    (s, (a - (s - v)) + (b - v))
+}
+
+pub(super) fn sum(a: f64, b: f64) -> (f64, f64) {
+    let (s, error) = two_sum(a, b);
+    enclose(s, error)
 }
 
 pub(super) fn product(a: f64, b: f64) -> (f64, f64) {
