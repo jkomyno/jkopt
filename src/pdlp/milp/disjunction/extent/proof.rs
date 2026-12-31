@@ -1,6 +1,6 @@
 //! Bound the continuous relaxation in boxes, keeping disjunctions intact.
 
-use super::{AXES, Extent, Face, GROUPS, Incumbent, WIDTH, product, quotient, sum};
+use super::{AXES, Extent, Face, GROUPS, Incumbent, WIDTH, product, quotient, sum, units};
 
 // Each box owns only coordinate intervals and masks of possible arms.
 // Input coefficients and all face lists are shared.
@@ -56,6 +56,44 @@ impl Face {
         }
         true
     }
+}
+
+// For any fixed choice of difference rows, a feasible point dominates
+// the longest paths from the variable lower bounds. Those paths satisfy
+// every selected row and upper bound and never cost more. Searching the
+// binary multiples containing all path lengths is therefore sufficient,
+// even if disabled rows were relaxed. Keep all other models continuous.
+fn path_step(m: &Extent) -> Option<f64> {
+    if m.faces.iter().any(|f| f.difference.is_none()) {
+        return None;
+    }
+    let mut exponent = 0;
+    for x in m
+        .axes
+        .iter()
+        .map(|a| a.lo)
+        .chain(m.faces.iter().map(|f| f.rhs))
+    {
+        if x != 0. {
+            if !x.is_normal() {
+                return None;
+            }
+            exponent = exponent.min(units::parts(x).1);
+        }
+    }
+    (exponent >= -1022).then(|| 2f64.powi(exponent))
+}
+
+fn sides(mid: f64, step: Option<f64>) -> (f64, f64) {
+    // Dividing by a binary power no larger than one cannot underflow.
+    // Split adjacent integers only when both are exactly representable.
+    if let Some(unit) = step {
+        let q = (mid / unit).floor();
+        if q.abs() < (1_u64 << 52) as f64 {
+            return (q * unit, (q + 1.) * unit);
+        }
+    }
+    (mid, mid)
 }
 
 impl Domain {
@@ -126,7 +164,7 @@ impl Domain {
         true
     }
 
-    fn open(&mut self, m: &Extent, target: f64, pending: &mut u32) -> bool {
+    fn open(&mut self, m: &Extent, target: f64, step: Option<f64>, pending: &mut u32) -> bool {
         // Further contraction is optional. Branch after two sweeps
         // even if the remaining widths are still decreasing.
         for _ in 0..2 {
@@ -156,6 +194,19 @@ impl Domain {
                 if v.tail.is_finite() {
                     let h = sum(last, -v.tail).1;
 
+                    if h < self.lo[j] {
+                        return false;
+                    }
+                    if h < self.hi[j] {
+                        self.hi[j] = h;
+                        changed |= 1 << j;
+                    }
+                }
+            }
+
+            if let Some(unit) = step {
+                for j in 0..m.axes.len() {
+                    let h = (self.hi[j] / unit).floor() * unit;
                     if h < self.lo[j] {
                         return false;
                     }
@@ -290,7 +341,7 @@ impl Domain {
         no_earlier && savings <= m.peak.cost
     }
 
-    fn split(&self, m: &Extent) -> Option<(usize, f64)> {
+    fn split(&self, m: &Extent, step: Option<f64>) -> Option<(usize, f64, f64)> {
         // Favor wide intervals involved in several nearly decided
         // choices. A bounded coordinate gets a little extra weight
         // because tightening T already restricts unbounded ones.
@@ -314,9 +365,14 @@ impl Domain {
             let factor = if v.hi.is_finite() { 2. } else { 1. };
             let score = (self.hi[j] - self.lo[j]) * links[j].powi(4) * factor;
 
-            if score > best && mid > self.lo[j] && mid < self.hi[j] {
+            if score <= best {
+                continue;
+            }
+            let (left, right) = sides(mid, step);
+            if left >= self.lo[j] && left < self.hi[j] && right > self.lo[j] && right <= self.hi[j]
+            {
                 best = score;
-                which = Some((j, mid));
+                which = Some((j, left, right));
             }
         }
         which
@@ -327,6 +383,7 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> boo
     // Drop the objective offset and all fixed terms on both sides.
     // The target must cover the exact cost of the checked incumbent.
     let target = m.upper(point);
+    let step = path_step(m);
 
     // Save only the used coordinates and live masks. A root proof
     // needs no heap storage, even for the largest recognized shape.
@@ -343,7 +400,7 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> boo
             return false;
         }
 
-        if d.open(m, target, &mut dirty)
+        if d.open(m, target, step, &mut dirty)
             && !((depth >= n as u32 || d.live[..groups].iter().all(|v| v.is_power_of_two()))
                 && d.supported(m, point))
         {
@@ -351,7 +408,12 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> boo
                 return false;
             }
 
-            let Some((j, mid)) = d.split(m) else {
+            let Some((j, left, right)) = d.split(m, step) else {
+                // A last change may have fixed the box to a single
+                // point. Recheck its cost and remaining implications.
+                if dirty != 0 {
+                    continue;
+                }
                 return false;
             };
 
@@ -363,15 +425,15 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> boo
                 bounds.reserve_exact(2 * n * levels);
                 stack.reserve_exact((groups + 2) * levels);
             }
-            // Include the midpoint on both sides. Continue with the
-            // lower half and keep only the upper half on the stack.
+            // Continuous children share the midpoint. Path children
+            // can skip the open interval between adjacent grid values.
             let k = bounds.len();
             bounds.extend_from_slice(&d.lo[..n]);
-            bounds[k + j] = mid;
+            bounds[k + j] = right;
             bounds.extend_from_slice(&d.hi[..n]);
             stack.extend_from_slice(&d.live[..groups]);
             stack.extend([depth, dirty]);
-            d.hi[j] = mid;
+            d.hi[j] = left;
             continue;
         }
 
@@ -397,10 +459,7 @@ mod tests {
     use super::super::{Arm, Axis, Group};
     use super::*;
 
-    #[test]
-    fn unfinished_propagation_survives_a_split_on_an_unrelated_coordinate() {
-        // Process x3 >= x2 + 1, x2 >= x1 + 1, x1 >= x0 + 1
-        // in that order. Two passes leave the last implication pending.
+    fn chain(edges: usize) -> Extent {
         let axis = Axis {
             column: 0,
             cost: 1.,
@@ -408,10 +467,15 @@ mod tests {
             hi: 20.,
             tail: f64::NEG_INFINITY,
         };
-        let m = Extent {
+        Extent {
             peak: axis,
-            axes: vec![axis; 5],
-            groups: (0..3)
+            axes: (0..edges + 2)
+                .map(|j| Axis {
+                    column: j + 1,
+                    ..axis
+                })
+                .collect(),
+            groups: (0..edges)
                 .rev()
                 .map(|j| Group {
                     axes: [j, j + 1, 0, 0],
@@ -428,15 +492,60 @@ mod tests {
                 })
                 .collect(),
             faces: vec![Face::new([-1., 1., 0., 0.], 1.)],
+        }
+    }
+
+    #[test]
+    fn path_steps_include_origins_and_keep_the_split_exact_across_zero() {
+        let mut m = chain(3);
+        assert_eq!(path_step(&m), Some(1.));
+        m.faces[0].rhs = 0.25;
+        assert_eq!(path_step(&m), Some(0.25));
+        m.axes[1].lo = -1.125;
+        let step = path_step(&m);
+        assert_eq!(step, Some(0.125));
+        assert_eq!(sides(-0.2, step), (-0.25, -0.125));
+        assert_eq!(sides(-0.01, step), (-0.125, 0.));
+        assert_eq!(sides(0., step), (0., 0.125));
+        let big = 2f64.powi(53);
+        assert_eq!(sides(big, step), (big, big));
+        m.faces[0] = Face::new([-2., 1., 0., 0.], 1.);
+        assert_eq!(path_step(&m), None);
+    }
+
+    #[test]
+    fn a_final_change_can_leave_a_single_point_without_a_split() {
+        let mut m = chain(2);
+        for (j, a) in m.axes.iter_mut().enumerate() {
+            a.hi = j as f64;
+        }
+        m.axes[3].hi = 0.;
+        let point = Incumbent {
+            x: vec![0., 0., 1., 2., 0.],
+            objective: 3.,
+            violation: 0.,
         };
+        let mut checks = 0;
+        assert!(prove(&m, &point, || {
+            checks += 1;
+            checks > 2
+        }));
+        assert_eq!(checks, 2);
+    }
+
+    #[test]
+    fn unfinished_propagation_survives_a_split_on_an_unrelated_coordinate() {
+        // Process x3 >= x2 + 1, x2 >= x1 + 1, x1 >= x0 + 1
+        // in that order. Two passes leave the last implication pending.
+        let m = chain(3);
         let mut d = Domain::root(&m);
         let mut pending = u32::MAX;
-        assert!(d.open(&m, 100., &mut pending));
+        assert!(d.open(&m, 100., path_step(&m), &mut pending));
         assert_eq!(d.lo[3], 2.);
         assert_ne!(pending & (1 << 2), 0);
         d.hi[4] = 10.;
         pending |= 1 << 4;
-        assert!(d.open(&m, 100., &mut pending));
+        assert!(d.open(&m, 100., path_step(&m), &mut pending));
         assert_eq!(d.lo[3], 3.);
         assert_eq!(pending, 0);
     }
