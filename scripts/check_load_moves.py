@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from mps_order import ordered_names
 
-SUITES = ("pairs", "coupled", "priced")
+SUITES = ("pairs", "coupled", "priced", "wide")
 
 
 class Moves(NamedTuple):
@@ -30,9 +30,13 @@ def generate(seed, suite):
     if suite not in SUITES:
         raise ValueError(f"unknown load family {suite}")
     rng = Random(seed)
-    priced = suite == "priced"
-    m = rng.randint(8, 24) if priced else rng.randint(3, 7)
-    n = rng.randint(120, 400) if priced else rng.randint(8, 12)
+    priced = suite in ("priced", "wide")
+    if suite == "wide":
+        m, n = rng.randint(12, 64), rng.randint(550, 1700)
+    elif priced:
+        m, n = rng.randint(8, 24), rng.randint(120, 400)
+    else:
+        m, n = rng.randint(3, 7), rng.randint(8, 12)
     rows = [[0] * n for _ in range(m)]
     for j in range(n):
         i = j % m
