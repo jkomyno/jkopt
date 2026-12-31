@@ -2749,43 +2749,45 @@ impl Simplex {
         z
     }
 
-    // Refine primal and dual values against the original sparse matrix.
+    // Refine against the original sparse matrix. Reuse the scaled row
+    // activities for the primal residual and then the dual correction.
+    // On return they hold the low bits of the corrected prices.
     fn correct(
         &self,
         problem: &Problem,
-        activity: &[f64],
+        activity: &mut [f64],
         products: &kkt::Products,
         x: &mut [f64],
         y: &mut [f64],
-    ) -> Vec<f64> {
+    ) {
         let n = x.len();
         let units = &self.matrix.scale[n..];
-        let mut residual: Vec<_> = products
+
+        for (i, ((&ax, &scale), value)) in products
             .activity
             .iter()
             .zip(units)
-            .zip(activity)
+            .zip(activity.iter_mut())
             .enumerate()
-            .map(|(i, ((&ax, &scale), &value))| {
-                // Subtract the active endpoint before rounding the dot product.
-                // Near-parallel rows can amplify a lost low bit by millions.
-                if self.status[n + i] != Basic {
-                    let diff = certificate::activity_minus(problem, i, x, value * scale);
+        {
+            // Subtract the active endpoint before rounding the dot product.
+            // Near-parallel rows can amplify a lost low bit by millions.
+            if self.status[n + i] != Basic {
+                let diff = certificate::activity_minus(problem, i, x, *value * scale);
 
-                    if diff.is_finite() {
-                        return diff / scale;
-                    }
+                if diff.is_finite() {
+                    *value = diff / scale;
+                    continue;
                 }
+            }
 
-                ax / scale - value
-            })
-            .collect();
-        self.factor.solve(&mut residual);
-        let mut price = vec![0.0; self.basic.len()];
+            *value = ax / scale - *value;
+        }
+        self.factor.solve(activity);
 
-        for (i, &j) in self.basic.iter().enumerate() {
+        for (&j, delta) in self.basic.iter().zip(activity.iter_mut()) {
             if j < n {
-                x[j] += self.matrix.scale[j] * residual[i];
+                x[j] += self.matrix.scale[j] * *delta;
                 // B contains -A with power-of-two scaling. Subtract the
                 // transpose product before rounding, as for the primal
                 // residual above. One ulp here can move the dual bound.
@@ -2798,16 +2800,19 @@ impl Simplex {
                     let r = row as usize;
                     reduced.add(a, y[r] * units[r]);
                 }
-                price[i] = reduced.value();
 
-                if !price[i].is_finite() {
-                    price[i] = (cost - products.aty[j]) * self.matrix.scale[j];
+                *delta = reduced.value();
+
+                if !delta.is_finite() {
+                    *delta = (cost - products.aty[j]) * self.matrix.scale[j];
                 }
+            } else {
+                *delta = 0.;
             }
         }
-        self.factor.solve_transpose(&mut price);
+        self.factor.solve_transpose(activity);
 
-        for (i, ((v, a), &scale)) in y.iter_mut().zip(&mut price).zip(units).enumerate() {
+        for (i, ((v, a), &scale)) in y.iter_mut().zip(activity).zip(units).enumerate() {
             // A basic activity has zero price. Even a tiny wrong sign
             // can select an infinite endpoint in the box minimum.
             if self.status[n + i] == Basic {
@@ -2823,8 +2828,6 @@ impl Simplex {
                 *v = sum;
             }
         }
-
-        price
     }
 
     // When neither side is feasible and a cost points to infinity,
@@ -2877,7 +2880,6 @@ impl Simplex {
         status: Status,
     ) -> (Vec<f64>, Vec<f64>, kkt::Kkt) {
         self.work.bounds = state.bounds;
-        self.work.edge = state.edge;
         self.work.reference = state.reference;
         let (x, activity) = state.z.split_at_mut(problem.num_vars());
         let mut y = state.reduced.split_off(problem.num_vars());
@@ -2902,16 +2904,19 @@ impl Simplex {
                 || (kkt.primal > 0. && (self.energy_scaled || self.large_rows(settings.tolerance))))
             && !settings.expired(start)
         {
-            let (mut trial_x, mut trial_y) = (x.to_vec(), y.clone());
-            let tail = self.correct(problem, activity, &products, &mut trial_x, &mut trial_y);
-            let mut refined = kkt::evaluate(problem, &trial_x, &trial_y, &mut products);
+            // Edge weights die at the last pivot and already span both vectors.
+            let (trial_x, trial_y) = state.edge.split_at_mut(x.len());
+            trial_x.copy_from_slice(x);
+            trial_y.copy_from_slice(&y);
+            self.correct(problem, activity, &products, trial_x, trial_y);
+            let mut refined = kkt::evaluate(problem, trial_x, trial_y, &mut products);
 
             // Compare both points with compensated dual objectives before
             // deciding whether to discard a correction. Large opposing
             // prices can reverse the ordering of the two rounded gaps.
             if kkt.gap.max(refined.gap) > 1e-13 {
                 Self::reprice(problem, &y, &[], &mut kkt);
-                Self::reprice(problem, &trial_y, &tail, &mut refined);
+                Self::reprice(problem, trial_y, activity, &mut refined);
             }
 
             // Cancellation in the dual objective can make a slightly
@@ -2923,8 +2928,8 @@ impl Simplex {
                     && refined.dual <= kkt.dual
                     && refined.worst() <= settings.tolerance)
             {
-                x.copy_from_slice(&trial_x);
-                y = trial_y;
+                x.copy_from_slice(trial_x);
+                y.copy_from_slice(trial_y);
                 kkt = refined;
             }
         }
@@ -2941,8 +2946,9 @@ impl Simplex {
             && !settings.expired(start)
         {
             let expired = || settings.expired(start);
-            let mut trial = x.to_vec();
-            self.project_basic(problem, &mut trial, balance, |point| {
+            let trial = &mut state.edge[..x.len()];
+            trial.copy_from_slice(x);
+            self.project_basic(problem, trial, balance, |point| {
                 let refined = kkt::evaluate(problem, point, &y, &mut products);
 
                 let accept = if balance {
@@ -2961,6 +2967,7 @@ impl Simplex {
         }
 
         self.work.products = products;
+        self.work.edge = state.edge;
         state.z.truncate(problem.num_vars());
         (state.z, y, kkt)
     }
@@ -3114,6 +3121,34 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn refinement_reuses_each_activity_after_its_primal_update() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(2, 1, [(0, 0, 3.), (1, 0, 1.)]).unwrap(),
+            Bounds::at_least(vec![6., 0.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let mut simplex = Simplex::unscaled(&p).unwrap();
+        let optimum = simplex.solve(&p, &Settings::default());
+        assert_eq!(optimum.status, Status::Optimal);
+        assert_eq!(optimum.x, [2.]);
+
+        // Row 0 prices the decision. Row 1 has a basic activity.
+        // Its nonzero primal correction must not leak into either price.
+        let mut x = [2.5];
+        let mut y = [1. / 3., 0.];
+        let mut activity = [6., 2.5];
+        let mut products = kkt::Products::default();
+        kkt::evaluate(&p, &x, &y, &mut products);
+        simplex.correct(&p, &mut activity, &products, &mut x, &mut y);
+        assert_eq!(x, [2.]);
+        assert_eq!(y, [1. / 3., 0.]);
+        assert_eq!(activity, [(-3.0_f64).mul_add(y[0], 1.) / 3., 0.]);
+        assert_ne!(activity[0], 0.);
+    }
 
     #[test]
     fn branch_probes_share_only_matching_default_coefficients() {
