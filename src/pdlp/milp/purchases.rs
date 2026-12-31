@@ -8,6 +8,8 @@
 
 use super::{Incumbent, Problem, candidate, units};
 
+mod groups;
+
 const N: usize = u128::BITS as usize;
 const CELLS: usize = 16 * 1024;
 const VISITS: u64 = 200_000;
@@ -536,14 +538,18 @@ pub(super) fn solve(
     let n = p.num_vars();
 
     if ids.len() != n
-        || !(2..=N).contains(&n)
-        || !(2..=N).contains(&p.num_rows())
+        || n < 2
+        || p.num_rows() < 2
         || limit == 0
         || p.quadratic().is_some()
         || !p.cones().is_empty()
         || stop()
     {
         return None;
+    }
+
+    if n > N || p.num_rows() > N {
+        return groups::solve(p, ids, limit, &stop);
     }
 
     // Start at the cheapest endpoint of every variable. A choice
@@ -588,7 +594,9 @@ pub(super) fn solve(
     }
 
     let mut orders = Orders::new(fees, limit);
-    let (cells, terms) = orders.read(p, negative)?;
+    let Some((cells, terms)) = orders.read(p, negative) else {
+        return groups::solve(p, ids, limit, &stop);
+    };
     let initial = orders.prepare(p, cells, terms, &stop)?;
     let inspect = u128::MAX >> (N - orders.count);
     orders.search(0, !orders.supply, initial, inspect, &stop)?;
