@@ -16,6 +16,17 @@ pub(super) struct Singleton {
 }
 
 impl Singleton {
+    fn target(&self, p: &Problem) -> f64 {
+        let b = p.row_bounds();
+        let lower = b.lower()[self.row];
+
+        if lower.is_finite() {
+            lower
+        } else {
+            b.upper()[self.row]
+        }
+    }
+
     // From a*x + v*z = b infer z >= 0 only if the least possible
     // value of -sign(v)*a*x is at least -sign(v)*b. Round each
     // intermediate lower bound down, even for integral columns.
@@ -62,7 +73,7 @@ impl Singleton {
         cost: Option<&mut f64>,
     ) -> bool {
         let mut residual = Dot::default();
-        residual.accumulate(p.row_bounds().lower()[self.row], 1.);
+        residual.accumulate(self.target(p), 1.);
         let (cols, values) = p.constraints().row(self.row);
 
         for (&j, &a) in cols.iter().zip(values) {
@@ -134,12 +145,13 @@ impl Singleton {
     }
 }
 
-pub(in crate::pdlp::milp) const COMPLETION_LIMIT: usize = 256;
+pub(in crate::pdlp::milp) const COMPLETION_LIMIT: usize = 768;
 
-// Complete a trial assignment in place. A column used only on
-// repeated copies of one support can also supply a trial pivot.
-// Keep its defining equality and prefer the widest activity range.
-// The caller checks every row, including all of the copies.
+// Complete a trial assignment in place. Rows with the same shared
+// support can be opposite sides of a single equality. Ignore private
+// terms when grouping them. Prefer a repeated unbounded column over
+// the independent slacks, and leave the latter at their bounds.
+// This only picks a trial basis. The caller checks all original rows.
 pub(in crate::pdlp::milp) fn complete(
     p: &Problem,
     ids: &[usize],
@@ -154,6 +166,23 @@ pub(in crate::pdlp::milp) fn complete(
     let b = p.row_bounds();
     let equality = |i: usize| b.lower()[i] == b.upper()[i];
     let shared = p.num_rows();
+    let mut degree = [0u8; COMPLETION_LIMIT];
+
+    for &j in p.constraints().col_idx() {
+        let count = &mut degree[j as usize];
+        *count = (*count + 1).min(2);
+    }
+
+    let same = |i: usize, k: usize| {
+        let first = p.constraints().row(i).0;
+        let second = p.constraints().row(k).0;
+        let repeated = |&&j: &&u32| degree[j as usize] > 1;
+        first == second
+            || first
+                .iter()
+                .filter(repeated)
+                .eq(second.iter().filter(repeated))
+    };
 
     for &j in ids {
         owner[j] = shared;
@@ -171,7 +200,7 @@ pub(in crate::pdlp::milp) fn complete(
 
             if *slot == usize::MAX {
                 *slot = i;
-            } else if p.constraints().row(*slot).0 != cols {
+            } else if !same(*slot, i) {
                 *slot = shared;
             } else if equality(i) && !equality(*slot) {
                 *slot = i;
@@ -192,16 +221,21 @@ pub(in crate::pdlp::milp) fn complete(
     let mut misses = false;
 
     for i in 0..shared {
-        if !equality(i) {
+        if !b.lower()[i].is_finite() && !b.upper()[i].is_finite() {
             continue;
         }
         let (cols, vs) = p.constraints().row(i);
+        let repeated = cols.iter().any(|&j| {
+            let j = j as usize;
+            degree[j] > 1 && owner[j] != shared && vars.upper()[j].is_infinite()
+        });
+
         let mut widest = 0.;
 
         for (&j, &a) in cols.iter().zip(vs) {
             let j = j as usize;
 
-            if owner[j] != i || prices[j] != 0. {
+            if owner[j] != i || prices[j] != 0. || repeated && degree[j] == 1 {
                 continue;
             }
             let width = (vars.upper()[j] - vars.lower()[j]) * a.abs();
@@ -220,8 +254,10 @@ pub(in crate::pdlp::milp) fn complete(
             n += 1;
         }
     }
+
     if misses {
-        grid::align(p, ids.iter().copied(), &pivots[..n], prices, x);
+        let fixed = (0..p.num_vars()).filter(|&j| degree[j] == 1 && vars.upper()[j].is_infinite());
+        grid::align(p, ids.iter().copied().chain(fixed), &pivots[..n], prices, x);
     }
 
     n > 0

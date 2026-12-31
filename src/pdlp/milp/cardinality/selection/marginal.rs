@@ -14,7 +14,7 @@ fn small_mixed(p: &Problem, ids: &[usize]) -> bool {
     (1..=WIDTH).contains(&ids.len())
         && ids.len() < p.num_vars()
         && p.num_vars() <= CAP
-        && p.num_rows() <= 512
+        && p.num_rows() <= 768
         && p.constraints().nnz() <= 32_768
         && ids
             .iter()
@@ -77,8 +77,10 @@ impl Group {
         let mut unit = 0.;
         let mut mask = 0u64;
         let mut negative = 0u64;
+
         for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
+
             if v == 0. {
                 continue;
             }
@@ -87,6 +89,7 @@ impl Group {
                 // bound. Only retain a lower bound if the contribution
                 // is nonpositive throughout the variable box.
                 let (lo, hi) = (vars.lower()[j], vars.upper()[j]);
+
                 if (v > 0. && hi > 0.) || (v < 0. && lo < 0.) {
                     lower = f64::NEG_INFINITY;
                 }
@@ -96,20 +99,24 @@ impl Group {
                 if lower.is_infinite() && upper.is_infinite() {
                     return None;
                 }
+
                 continue;
             }
+
             if unit != 0. && unit != v.abs() {
                 return None;
             }
             unit = v.abs();
             let bit = 1 << index[j];
             mask |= bit;
+
             if v < 0. {
                 negative |= bit;
             }
         }
 
         let n = mask.count_ones() as usize;
+
         if n == 0 {
             return None;
         }
@@ -132,16 +139,19 @@ struct Counts {
 impl Counts {
     fn new(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
         let mut index = [u8::MAX; CAP];
+
         for (k, &j) in ids.iter().enumerate() {
             if std::mem::replace(&mut index[j], k as u8) != u8::MAX {
                 return None;
             }
         }
+
         let mut counts = Self {
             groups: [Group::default(); WIDTH],
             used: 0,
             n: 0,
         };
+
         for i in 0..p.num_rows() {
             if i % 64 == 0 && stop() {
                 return None;
@@ -149,12 +159,14 @@ impl Counts {
             let Some(row) = Group::read(p, i, &index) else {
                 continue;
             };
+
             if row.mask & counts.used == 0 {
                 counts.groups[counts.n] = row;
                 counts.n += 1;
                 counts.used |= row.mask;
                 continue;
             }
+
             // Partial overlaps stay in the final feasibility check.
             // A complete sign reversal turns k into n - k.
             let Some(group) = counts.groups[..counts.n]
@@ -173,10 +185,12 @@ impl Counts {
             };
             group.low = group.low.max(lo);
             group.high = group.high.min(hi);
+
             if group.low > group.high {
                 return None;
             }
         }
+
         Some(counts)
     }
 
@@ -191,6 +205,7 @@ impl Counts {
         let vars = p.var_bounds();
         let sign = p.sense().sign();
         let mut retry = false;
+
         for (j, t) in x.iter_mut().enumerate() {
             *t = 0f64.clamp(vars.lower()[j], vars.upper()[j]);
         }
@@ -209,9 +224,11 @@ impl Counts {
                 negative: false,
             }
         }; WIDTH];
+
         for g in &self.groups[..self.n] {
             let mut mask = g.mask;
             let mut n = 0;
+
             while mask != 0 {
                 let k = mask.trailing_zeros() as usize;
                 let j = ids[k];
@@ -222,6 +239,7 @@ impl Counts {
                     column: j,
                     negative,
                 };
+
                 n += 1;
                 mask &= mask - 1;
             }
@@ -299,27 +317,33 @@ fn private_slacks(p: &Problem, ids: &[usize], x: &mut [f64]) -> bool {
     use crate::pdlp::milp::row_distance;
     let vars = p.var_bounds();
     let mut degree = [0u16; CAP];
+
     for &j in ids {
         degree[j] = 2;
     }
     for &j in p.constraints().col_idx() {
         degree[j as usize] += 1;
     }
+
     if x.iter()
         .enumerate()
         .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
     {
         return false;
     }
+
     let b = p.row_bounds();
+
     (0..p.num_rows()).all(|i| {
         let (lo, hi) = (b.lower()[i], b.upper()[i]);
+
         if row_distance(p, x, i, lo, hi) == 0. {
             return true;
         }
         let (cols, a) = p.constraints().row(i);
         cols.iter().zip(a).any(|(&j, &v)| {
             let j = j as usize;
+
             if degree[j] != 1
                 || p.objective()[j] != 0.
                 || v == 0.
@@ -334,7 +358,9 @@ fn private_slacks(p: &Problem, ids: &[usize], x: &mut [f64]) -> bool {
             } else {
                 row_distance(p, x, i, lo, f64::INFINITY)
             };
+
             x[j] = prev;
+
             error == 0.
         })
     })
@@ -599,13 +625,17 @@ mod tests {
         for sign in [1., -1.] {
             for reverse in [false, true] {
                 let mut row = [0, 1];
+
                 if reverse {
                     row.reverse();
                 }
+
                 let mut lo = [f64::NEG_INFINITY, 0.];
+
                 if reverse {
                     lo.reverse();
                 }
+
                 let p = Problem::minimize(
                     vec![3. * sign, -sign, 0.],
                     Csr::from_triplets(
@@ -624,6 +654,7 @@ mod tests {
                     Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
                 )
                 .unwrap();
+
                 let ids = [1, 0];
                 let counts = Counts::new(&p, &ids, &|| false).unwrap();
                 assert_eq!(counts.n, 1);
@@ -657,11 +688,13 @@ mod tests {
     #[test]
     fn all_sixty_four_bits_keep_their_signs_and_id_order() {
         let mut terms = Vec::new();
+
         for j in 0..64 {
             let sign = if j < 32 { 1. } else { -1. };
             terms.push((0, j, -sign));
             terms.push((1, j, sign));
         }
+
         let mut c = vec![-1.; 65];
         c[64] = 0.;
         let p = Problem::minimize(
@@ -671,6 +704,7 @@ mod tests {
             Bounds::new(vec![0.; 65], vec![1.; 65]).unwrap(),
         )
         .unwrap();
+
         let ids = (0..64).rev().collect::<Vec<_>>();
         let point = solve(&p, &ids, 64, 0., &|| false).unwrap();
         assert_eq!(point.objective, -33.);
@@ -705,8 +739,64 @@ mod tests {
         assert!(!private_slacks(&q, &[0], &mut [1., 0.]));
         let feasible = solve(&q, &[0], 1, 1e-8, &|| false).unwrap();
         assert_eq!(feasible.x[0], 0.);
+
         for q in [model(2., 3., 1), model(2., 0., 2)] {
             assert!(solve(&q, &[0], 1, 1e-8, &|| false).is_none());
+        }
+    }
+
+    #[test]
+    fn opposing_rows_with_private_terms_restore_the_same_slack() {
+        let base = 2f64.powi(27);
+        let step = base.next_up() - base;
+
+        for split in [true, false] {
+            let mut rows = Vec::new();
+            let mut lower = Vec::new();
+            let mut upper = Vec::new();
+
+            for (i, pivot) in [3., 5.].into_iter().enumerate() {
+                for (j, a) in [7., -97.].into_iter().enumerate() {
+                    let r = 2 * i + j;
+                    let rhs = a * (pivot * base + 1.);
+                    rows.extend([(r, 0, a), (r, 1, -a), (r, i + 2, a * pivot)]);
+                    upper.push(rhs - a);
+
+                    if split {
+                        lower.push(f64::NEG_INFINITY);
+                    } else {
+                        rows.push((r, 4 + r, 1.));
+                        lower.push(rhs - a);
+                    }
+                }
+            }
+
+            let p = Problem::minimize(
+                vec![0., -1., 0., 0., 0., 0., 0., 0.],
+                Csr::from_triplets(4, 8, rows).unwrap(),
+                Bounds::new(lower, upper).unwrap(),
+                Bounds::new(
+                    vec![0.; 8],
+                    vec![
+                        1.,
+                        1.,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::INFINITY,
+                    ],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+            let point = solve(&p, &[1], 1, 0., &|| false).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.x[0], 2. * step);
+            assert_eq!(point.x[1], 1.);
+            assert_eq!(point.x[4..], [0.; 4]);
         }
     }
 }

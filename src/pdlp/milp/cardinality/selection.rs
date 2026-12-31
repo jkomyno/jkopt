@@ -82,13 +82,16 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
         }
 
         let unit = values[0].abs();
+
         if unit == 0. || !values.iter().all(|v| v.abs() == unit) {
             continue;
         }
+
         let negative = cols
             .iter()
             .zip(values)
             .fold(0u64, |b, (&j, &v)| b | (u64::from(v < 0.) << j));
+
         let b = p.row_bounds();
         let Some((low, high)) = limits(unit, b.lower()[i], b.upper()[i], negative.count_ones(), n)
         else {

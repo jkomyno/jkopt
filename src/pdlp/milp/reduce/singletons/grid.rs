@@ -200,18 +200,22 @@ impl<'a> Grid<'a> {
                         return None;
                     }
                     let (odd, _) = parts(a);
+
                     if common > 1 {
                         common = gcd(common, odd);
                     }
+
                     let u = tick * (odd as f64 / a.abs());
                     self.unit[k] = self.unit[k].max(u);
                 }
             }
 
             let factor = factor / common;
+
             if factor >= 64 {
                 return None;
             }
+
             if factor > 1 {
                 tags[i] = factor as u8;
                 factors(factor as u8, &mut powers);
@@ -288,7 +292,7 @@ impl<'a> Grid<'a> {
             // units of stride with the previous shift already applied.
             let weight = m / shared;
             let tick = pivot.coefficient.abs() * spacing(x[pivot.column]) / f as f64;
-            let miss = -activity_minus(self.p, i, x, self.p.row_bounds().lower()[i]);
+            let miss = -activity_minus(self.p, i, x, pivot.target(self.p));
             let need = miss / tick;
 
             if !need.is_finite() || need.fract() != 0. || need.abs() >= 1.0e9 {
