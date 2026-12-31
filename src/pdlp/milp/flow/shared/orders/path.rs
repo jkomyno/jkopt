@@ -211,7 +211,9 @@ pub(super) fn run(
     } else {
         Vec::new()
     };
-    let mut layer = Vec::with_capacity(batch);
+    // The input to a layer contains only the survivors of the last
+    // trim. Reserve extra room for proposals in just one buffer.
+    let mut layer = Vec::with_capacity(width);
     layer.push(State {
         next: [n as u8; ITEMS],
         ..State::default()
@@ -245,7 +247,8 @@ pub(super) fn run(
             search.start(old, index)?;
         }
         search.trim();
-        std::mem::swap(&mut layer, &mut search.table);
+        layer.clear();
+        layer.extend_from_slice(&search.table);
         if layer.is_empty() {
             break;
         }
