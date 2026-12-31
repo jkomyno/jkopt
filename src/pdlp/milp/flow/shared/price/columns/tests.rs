@@ -224,3 +224,70 @@ fn projected_prices_cannot_override_a_private_production_limit() {
     assert_eq!(x, [-1.; 12]);
     assert_eq!(bound, 0);
 }
+
+#[test]
+fn suffix_prices_match_every_order_arc_including_tied_setups() {
+    let mut seed = 732091_u32;
+    let mut draw = |range| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % range
+    };
+
+    for n in 2..=PERIODS {
+        for k in 0..16 {
+            let model = line(vec![65535; n], 1, |_, t| {
+                let d = match k {
+                    0 => 0,
+                    1 => {
+                        if t + 1 == n {
+                            65535
+                        } else {
+                            0
+                        }
+                    }
+                    _ => draw(65535 / n as u32 + 1),
+                };
+                let rate = |x| {
+                    if k < 2 {
+                        65535
+                    } else if k < 5 {
+                        0
+                    } else {
+                        x
+                    }
+                };
+                (
+                    [
+                        d,
+                        65535,
+                        rate(draw(1 << 23)),
+                        rate(draw(65536)),
+                        rate(draw(65536)),
+                        65535,
+                    ],
+                    rate(draw(65536)),
+                )
+            });
+            let path = &model.lots;
+            for scale in [SCALE, FINE] {
+                let mut tolls = [0; PERIODS];
+                for v in &mut tolls[..n] {
+                    *v = match k {
+                        0 | 1 => 65535 * scale,
+                        2 => 0,
+                        3 => scale,
+                        _ => i64::from(draw(65535)) * scale + i64::from(draw(scale as u32)),
+                    };
+                }
+                let expected = cheapest(path, |t, line| {
+                    line.cost * (scale / SCALE) + tolls[t] * line.load
+                });
+                assert_eq!(
+                    path_price(path, &tolls, scale),
+                    expected,
+                    "n={n} k={k} scale={scale}"
+                );
+            }
+        }
+    }
+}

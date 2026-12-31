@@ -6,7 +6,7 @@
 //! costs and checked plan alone decide whether to close the gap.
 
 use super::super::{MAX_TOLL, rounded};
-use super::{Column, Model, PERIODS, PRODUCTS, SCALE, cheapest, dot};
+use super::{Column, Model, PERIODS, PRODUCTS, SCALE, dot, priced};
 
 // Store only the lower triangle. P starts at r² I. Keep P times
 // the last slope so each new price vector needs one matrix product.
@@ -87,7 +87,7 @@ fn evaluate(model: &Model, tolls: &[i64], amounts: &mut [u32], slope: &mut [f64]
         slope[t] = -f64::from(capacity);
     }
     for (index, path) in model.lots.chunks_exact(n).enumerate() {
-        let (cost, mask) = cheapest(path, |t, line| line.at(tolls[t]));
+        let (cost, mask) = priced(path, tolls, SCALE);
         value += cost;
         let order = &mut amounts[index * n..][..n];
         Column { index, mask }.quantities(model, order);

@@ -28,31 +28,43 @@ struct Slot {
     order: Order,
 }
 
-fn insert(hull: &mut [Slot], mut n: usize, demand: u32, cost: u64) -> usize {
-    let mut from = 0;
-
+// The last offer needed for the new suffix and the first integer
+// price at which it wins. Shared lines also charge setup time and
+// may need wider prices than a single inventory path.
+pub(super) fn crossing(
+    mut n: usize,
+    demand: u32,
+    cost: u64,
+    offer: impl Fn(usize) -> (u32, u64, u64),
+) -> Option<(usize, u64)> {
     while n != 0 {
-        let last = hull[n - 1].offer;
-
-        if cost > last.cost {
-            if demand == last.demand {
-                return n;
+        let (q, b, from) = offer(n - 1);
+        if cost > b {
+            if demand == q {
+                return None;
             }
-            let cross = (cost - last.cost).div_ceil(u64::from(demand - last.demand));
-
-            if cross > u64::from(last.from) {
-                let Ok(start) = u32::try_from(cross) else {
-                    return n;
-                };
-                from = start;
-                break;
+            let cross = (cost - b).div_ceil(u64::from(demand - q));
+            if cross > from {
+                return Some((n, cross));
             }
         }
-
         n -= 1;
     }
-    hull[n].offer = Offer { cost, demand, from };
-    n + 1
+    Some((0, 0))
+}
+
+fn insert(hull: &mut [Slot], n: usize, demand: u32, cost: u64) -> usize {
+    let Some((pos, price)) = crossing(n, demand, cost, |k| {
+        let entry = hull[k].offer;
+        (entry.demand, entry.cost, u64::from(entry.from))
+    }) else {
+        return n;
+    };
+    let Ok(from) = u32::try_from(price) else {
+        return n;
+    };
+    hull[pos].offer = Offer { cost, demand, from };
+    pos + 1
 }
 
 #[derive(Clone, Copy, Default)]

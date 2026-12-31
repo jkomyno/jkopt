@@ -12,6 +12,7 @@
 
 use super::super::{LIMIT, PRODUCTS};
 use super::{Line, Lot, Model, PERIODS, SCALE, orders};
+use crate::pdlp::milp::flow::intervals::crossing;
 
 mod dilation;
 pub(in super::super) use dilation::support;
@@ -48,6 +49,73 @@ where
     tail[0]
 }
 
+// The same adjusted suffix envelope as intervals::price, using
+// wider price breakpoints and carrying each choice of setup bits.
+#[derive(Clone, Copy, Default)]
+struct Suffix {
+    cost: u64,
+    demand: u32,
+    from: u64,
+    mask: u64,
+}
+
+// With H[t] the holding charges from t onwards, add H[t] to
+// each unit demanded at t. An order then pays just today's unit
+// price plus H[t] and its toll on every unit, wherever it goes.
+// An empty period can skip its setup. At a tie keep the earliest
+// end of the demand block, matching the explicit path scan.
+// The adjustment adds at most 64*65535² to the unscaled bound
+// above. The total is still below 2^40 and fits at scale FINE.
+fn path_price(path: &[Lot], p: &[i64], scale: i64) -> (i64, u64) {
+    let mut hull = [Suffix::default(); PERIODS];
+    let mut len = 1;
+    let mut tail = Suffix::default();
+    let mut holding = 0;
+    let mut offset = 0;
+    let scale = scale as u64;
+    for t in (0..path.len()).rev() {
+        let [d, _, fee, unit, hold, _] = path[t].stage.data;
+        let toll = p[t] as u64;
+        holding += u64::from(hold) * scale;
+        offset += holding * u64::from(d);
+        let price = holding + u64::from(unit) * scale + toll;
+        let best = hull[hull[..len].partition_point(|o| o.from <= price) - 1];
+        tail.demand += d;
+        let qty = tail.demand - best.demand;
+        let cost = best.cost
+            + price * u64::from(qty)
+            + u64::from(fee) * scale
+            + toll * u64::from(path[t].time);
+        if d > 0 || cost < tail.cost {
+            tail.cost = cost;
+            tail.mask = best.mask | (1u64 << t);
+        }
+        if t == 0 {
+            break;
+        }
+        if let Some((pos, from)) = crossing(len, tail.demand, tail.cost, |i| {
+            let slot = hull[i];
+            (slot.demand, slot.cost, slot.from)
+        }) {
+            tail.from = from;
+            hull[pos] = tail;
+            len = pos + 1;
+        }
+    }
+    ((tail.cost - offset) as i64, tail.mask)
+}
+
+fn priced(path: &[Lot], tolls: &[i64], scale: i64) -> (i64, u64) {
+    if path.len() <= 24 {
+        // A direct scan saves divisions on short paths.
+        cheapest(path, |t, line| {
+            line.cost * (scale / SCALE) + tolls[t] * line.load
+        })
+    } else {
+        path_price(path, tolls, scale)
+    }
+}
+
 fn verify(model: &Model, tolls: &[f64]) -> i64 {
     let mut p = [0; PERIODS];
     let mut bound = 0i128;
@@ -58,7 +126,7 @@ fn verify(model: &Model, tolls: &[f64]) -> i64 {
     }
 
     for path in model.lots.chunks_exact(model.capacity.len()) {
-        let (cost, _) = cheapest(path, |t, a| a.cost * (FINE / SCALE) + a.load * p[t]);
+        let (cost, _) = priced(path, &p, FINE);
         bound += i128::from(cost);
     }
 
