@@ -69,6 +69,13 @@ fn enumerate(p: &Problem) -> Option<f64> {
             value /= 4;
         }
         x[4] = f64::from(value) - 2.;
+        let vars = p.var_bounds();
+        if x.iter()
+            .enumerate()
+            .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
+        {
+            continue;
+        }
 
         for i in 0..p.num_rows() {
             let (cols, a) = p.constraints().row(i);
@@ -271,4 +278,34 @@ fn shared_root_evaluates_each_leaf_without_storing_a_table() {
     };
     assert_eq!(point.x, vec![-5.; n + 1]);
     assert_eq!(point.objective, -110.);
+}
+
+#[test]
+fn different_fixed_prices_in_cutoffs_match_full_enumeration() {
+    // Drop no term from the input. Fix the first decision by its box
+    // and transfer an unrelated half-unit of price to that coordinate.
+    let mut counts = [0usize; 2];
+    let ids = [0, 1, 2, 3];
+    for seed in 0..192 {
+        let mut p = example(seed);
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[0] = -1.;
+        p.set_var_bounds(Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap())
+            .unwrap();
+        let mut c = p.objective().to_vec();
+        for v in &mut c {
+            *v /= 4.;
+        }
+        c[0] += 0.5;
+        p.set_objective(c).unwrap();
+        let p = p.with_offset(1.125).unwrap();
+        let expected = enumerate(&p);
+        let got = match solve(&p, &ids, || false).unwrap() {
+            Proof::Optimal(point) => Some(point.objective),
+            Proof::Empty => None,
+        };
+        assert_eq!(got, expected, "seed {seed}");
+        counts[usize::from(got.is_some())] += 1;
+    }
+    assert!(counts.into_iter().all(|n| n > 20));
 }

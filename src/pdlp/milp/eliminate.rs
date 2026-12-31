@@ -4,6 +4,7 @@
 
 use super::{
     Incumbent, Problem, candidate,
+    reduce::exact,
     rounding::{product, sum},
     units,
 };
@@ -100,6 +101,8 @@ impl Band {
 struct Plan<'a> {
     p: &'a Problem,
     cost: [i64; MAX],
+    tick: f64,
+    base: f64,
     lo: [f64; MAX + 1],
     hi: [f64; MAX + 1],
     width: [usize; MAX + 1],
@@ -122,6 +125,8 @@ impl<'a> Plan<'a> {
         Self {
             p,
             cost: [0; MAX],
+            tick: 1.,
+            base: 0.,
             lo: [0.; MAX + 1],
             hi: [0.; MAX + 1],
             width: [0; MAX + 1],
@@ -145,14 +150,19 @@ impl<'a> Plan<'a> {
             self.continuous &= !(1 << j);
         }
 
-        let sign = p.sense().sign();
+        self.tick = units::price_tick(p)?;
+        self.base = p.offset() / self.tick;
+        if self.base.abs() > (1_u64 << 47) as f64 {
+            return None;
+        }
 
         for (price, &v) in self.cost.iter_mut().zip(p.objective()) {
+            let v = v / self.tick;
             if !small(v) {
                 return None;
             }
 
-            *price = (sign * v) as i64;
+            *price = (p.sense().sign() * v) as i64;
         }
         let vars = p.var_bounds();
         self.lo[..n].copy_from_slice(vars.lower());
@@ -200,6 +210,12 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 self.width[j] = width as usize + 1;
+                // Fixed charges can differ between a cutoff and the
+                // objective. Keep only the variable part in the table.
+                if width == 0. {
+                    self.base += p.sense().sign() * self.cost[j] as f64 * self.lo[j];
+                    self.cost[j] = 0;
+                }
             }
         }
 
@@ -238,27 +254,38 @@ impl<'a> Plan<'a> {
     // A row proportional to the objective supplies a global cutoff.
     // The opposite side still has to hold at the reconstructed point.
     fn cap(&self, i: usize, cols: &[u32], a: &[f64]) -> Option<i64> {
-        if self.cost.iter().filter(|&&c| c != 0).count() != cols.len() {
-            return None;
-        }
-        let d = units::quotient(a[0], self.cost[cols[0] as usize] as f64)?;
-
+        let (&first, &v) = cols
+            .iter()
+            .zip(a)
+            .find(|&(&j, _)| self.width[j as usize] != 1)?;
+        let d = units::quotient(v, self.cost[first as usize] as f64)?;
         if d == 0. {
             return None;
         }
-        for (&j, &v) in cols.iter().zip(a) {
-            if units::quotient(v, d)? != self.cost[j as usize] as f64 {
-                return None;
-            }
-        }
-
         let bounds = self.p.row_bounds();
-        let u = if d > 0. {
+        let mut u = if d > 0. {
             bounds.upper()[i]
         } else {
             -bounds.lower()[i]
         };
+        let mut seen = 0;
 
+        for (&j, &v) in cols.iter().zip(a) {
+            let j = j as usize;
+            if self.width[j] == 1 {
+                if u.is_finite() {
+                    let value = exact(product(v, self.lo[j]))?;
+                    u = exact(sum(u, -d.signum() * value))?;
+                }
+            } else if self.cost[j] != 0 && units::quotient(v, d)? == self.cost[j] as f64 {
+                seen += 1;
+            } else {
+                return None;
+            }
+        }
+        if seen != self.cost.iter().filter(|&&c| c != 0).count() {
+            return None;
+        }
         if u.is_infinite() {
             return Some(INF);
         }
@@ -588,7 +615,7 @@ impl<'a> Plan<'a> {
             0.,
         )?;
 
-        let expected = self.p.offset() + self.p.sense().sign() * total as f64;
+        let expected = (self.base + self.p.sense().sign() * total as f64) * self.tick;
         (point.objective == expected).then_some(Proof::Optimal(point))
     }
 }
@@ -607,8 +634,6 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         || !ids
             .iter()
             .any(|&j| (2.0..=127.).contains(&(d.upper()[j] - d.lower()[j])))
-        || p.offset().abs() > (1_u64 << 47) as f64
-        || p.offset().fract() != 0.
         || stop()
     {
         return None;
