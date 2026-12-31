@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from mps_order import ordered_names
 
-SUITES = ("pairs", "coupled", "priced", "wide")
+SUITES = ("pairs", "coupled", "priced", "wide", "transfers", "balanced")
 
 
 class Moves(NamedTuple):
@@ -30,25 +30,38 @@ def generate(seed, suite):
     if suite not in SUITES:
         raise ValueError(f"unknown load family {suite}")
     rng = Random(seed)
-    priced = suite in ("priced", "wide")
+    priced = suite not in ("pairs", "coupled")
+    transfer = suite in ("transfers", "balanced")
     if suite == "wide":
         m, n = rng.randint(12, 64), rng.randint(550, 1700)
+    elif transfer:
+        m, n = rng.randint(8, 40), rng.randint(130, 800)
     elif priced:
         m, n = rng.randint(8, 24), rng.randint(120, 400)
     else:
         m, n = rng.randint(3, 7), rng.randint(8, 12)
+    largest = rng.randint(15, 180) if transfer else 21
     rows = [[0] * n for _ in range(m)]
     for j in range(n):
         i = j % m
         other, extra = rng.sample([k for k in range(m) if k != i], 2)
-        rows[i][j] = -rng.randint(1, 21)
-        rows[other][j] = rng.randint(1, 21)
-        if suite != "pairs" and rng.randrange(3) == 0:
+        rows[i][j] = -rng.randint(1, largest)
+        rows[other][j] = rng.randint(1, largest)
+        if suite in ("coupled", "priced", "wide") and rng.randrange(3) == 0:
             rows[extra][j] = rng.randint(1, 9)
     loads = tuple(map(tuple, rows))
     x = tuple(rng.randrange(2) for _ in range(n))
     if priced:
         prices = tuple(rng.randint(0, 7) for _ in loads)
+        if suite == "balanced":
+            # Make the assignment tight at every site and give each
+            # alternative a strictly positive loss at the given prices.
+            limits = tuple(dot(row, x) for row in loads)
+            costs = tuple(
+                (1 - 2 * take) * rng.randint(1, largest) - dot(col, prices)
+                for col, take in zip(zip(*loads), x)
+            )
+            return Moves(loads, limits, costs, prices, x)
         slack = tuple(rng.randint(0, 3) for _ in loads)
         limits = tuple(dot(row, x) + s for row, s in zip(loads, slack))
         free = set(rng.sample(range(n), rng.randint(8, 11)))
