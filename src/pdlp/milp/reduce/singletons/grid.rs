@@ -186,10 +186,11 @@ impl<'a> Grid<'a> {
                 continue;
             }
 
-            if factor >= 64 {
-                return None;
-            }
             let tick = jump / factor as f64;
+            // A change of row units multiplies every tick by
+            // the same odd factor. Remove that common part before
+            // testing the cap on the reduced equation.
+            let mut common = factor;
 
             for (&j, &a) in js.iter().zip(vs) {
                 let k = self.slots[j as usize] as usize;
@@ -199,11 +200,18 @@ impl<'a> Grid<'a> {
                         return None;
                     }
                     let (odd, _) = parts(a);
+                    if common > 1 {
+                        common = gcd(common, odd);
+                    }
                     let u = tick * (odd as f64 / a.abs());
                     self.unit[k] = self.unit[k].max(u);
                 }
             }
 
+            let factor = factor / common;
+            if factor >= 64 {
+                return None;
+            }
             if factor > 1 {
                 tags[i] = factor as u8;
                 factors(factor as u8, &mut powers);
@@ -421,7 +429,7 @@ mod tests {
         let step = base.next_up() - base;
 
         for side in [0., 1.] {
-            for unit in [-0.5, 1., 8.] {
+            for unit in [-97., -0.5, 1., 8., 257.] {
                 // Both rows need the same displacement of t in
                 // units of 2^-25. 2^25 leaves remainder 2 modulo 15.
                 let p = Problem::minimize(
