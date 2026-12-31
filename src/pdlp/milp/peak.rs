@@ -11,57 +11,67 @@ fn split(left: usize, right: usize, shared: &[usize]) -> usize {
     let average = (left + right + total).div_ceil(2);
     let lower = average.max(left).max(right);
 
-    if lower != average || total > 4096 {
+    if lower == left || lower == right || total > 4096 {
         return lower;
     }
 
-    // Subset sums for the left load. The complement goes to the right.
-    let mut sums = vec![false; total + 1];
-    sums[0] = true;
+    // Add each weight once, shifting high words first. One extra
+    // word covers the spill when the highest sum is exactly 4096.
+    let mut bits = [0u64; 66];
+    bits[0] = 1;
     let mut end = 0;
 
     for &w in shared {
-        for j in (0..=end).rev() {
-            sums[j + w] |= sums[j];
+        let (words, shift) = (w / 64, w % 64);
+        for i in (0..=end / 64).rev() {
+            let v = bits[i];
+            bits[i + words] |= v << shift;
+            if shift != 0 {
+                bits[i + words + 1] |= v >> (64 - shift);
+            }
         }
         end += w;
     }
 
-    sums.iter()
-        .enumerate()
-        .filter(|&(_, &ok)| ok)
-        .map(|(i, _)| (left + i).max(right + total - i))
-        .min()
-        .unwrap()
+    // At the rounded average, either one or two consecutive sums
+    // will fit. Each extra unit opens one more sum on either side.
+    // Zero and the full sum are reachable, so both indices stay in range.
+    let has = |k: usize| bits[k / 64] & (1 << (k % 64)) != 0;
+    let mut value = lower;
+
+    while !has(value - left) && !has(right + total - value) {
+        value += 1;
+    }
+    value
 }
 
 fn pair(groups: &[Vec<usize>], a: &[u16], b: &[u16], mut left: usize, mut right: usize) -> usize {
-    let mut shared = Vec::new();
+    let mut shared = [0; 64];
+    let mut used = 0;
 
     for group in groups {
-        let mut weight = usize::MAX;
-        let (mut mandatory_left, mut mandatory_right) = (true, true);
+        let mut weight = u16::MAX;
+        let (mut l, mut r) = (u16::MAX, u16::MAX);
 
         for &j in group {
-            mandatory_left &= a[j] != 0;
-            mandatory_right &= b[j] != 0;
-            weight = weight.min(usize::from(a[j].max(b[j])));
+            l = l.min(a[j]);
+            r = r.min(b[j]);
+            weight = weight.min(a[j].max(b[j]));
+            if weight == 0 {
+                break;
+            }
         }
 
-        if mandatory_left {
-            left += usize::from(group.iter().map(|&j| a[j]).min().unwrap());
-        }
+        left += usize::from(l);
+        right += usize::from(r);
 
-        if mandatory_right {
-            right += usize::from(group.iter().map(|&j| b[j]).min().unwrap());
-        }
-
-        if !mandatory_left && !mandatory_right && weight > 0 {
-            shared.push(weight);
+        if l == 0 && r == 0 && weight > 0 {
+            shared[used] = usize::from(weight);
+            used += 1;
         }
     }
 
-    split(left, right, &shared)
+    split(left, right, &shared[..used])
 }
 
 #[derive(Clone)]
@@ -539,6 +549,43 @@ mod tests {
         assert_eq!(result.best_bound, Some(8.));
         let point = result.incumbent.unwrap();
         assert_eq!((point.objective, point.violation), (8., 0.));
+    }
+
+    #[test]
+    fn packed_sums_cross_word_boundaries_without_reusing_a_weight() {
+        let cases: &[&[usize]] = &[
+            &[],
+            &[1, 63, 64, 65, 127, 128, 255, 256],
+            &[1, 4095],
+            &[2048, 2048],
+            &[1023, 1024, 1025, 1024],
+            &[4096],
+            &[63, 63, 64, 1, 1, 1, 65, 65, 4, 8],
+        ];
+        for &shared in cases {
+            for left in [0, 1, 63, 64, 129, 4095, 65535] {
+                for right in [0, 1, 64, 68, 99, 3136, 65535] {
+                    let best = (0..1 << shared.len())
+                        .map(|mask| {
+                            let (mut a, mut b) = (left, right);
+                            for (i, &w) in shared.iter().enumerate() {
+                                if mask & (1 << i) == 0 { a += w } else { b += w }
+                            }
+                            a.max(b)
+                        })
+                        .min()
+                        .unwrap();
+                    assert_eq!(
+                        split(left, right, shared),
+                        best,
+                        "{left} {right} {shared:?}"
+                    );
+                }
+            }
+        }
+        // Past the packed range even the worst fit must remain
+        // a lower bound. Keep the rounded mean.
+        assert_eq!(split(0, 0, &[4097]), 2049);
     }
 
     #[test]
