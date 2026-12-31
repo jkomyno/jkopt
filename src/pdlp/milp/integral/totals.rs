@@ -168,7 +168,7 @@ pub(in crate::pdlp::milp) fn solve(
     let mut mask = 0usize;
     let mut cost = 0;
     loop {
-        if mask % 128 == 0 && stop() {
+        if mask.is_multiple_of(128) && stop() {
             return None;
         }
         // Every switch adds a nonnegative amount to the box minimum.

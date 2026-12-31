@@ -387,7 +387,7 @@ mod tests {
                     *v = -*v;
                 }
             }
-            if (i + mask) % 3 != 0 {
+            if !(i + mask).is_multiple_of(3) {
                 (lo[i], hi[i]) = (-hi[i], -lo[i]);
                 for v in vs {
                     *v = -*v;
