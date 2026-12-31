@@ -281,6 +281,11 @@ fn choose(
                 shared,
                 connectivity,
                 Reverse(size),
+                // If both orientations fit the evidence equally well,
+                // keep inequality uses together. This can join a gate
+                // to its capacity row while preserving a column that
+                // participates only in balances.
+                extra[0] + extra[1] != 0 && before[0] + before[1] != 0,
             );
 
             if best.is_none_or(|(key, _)| score > key) {

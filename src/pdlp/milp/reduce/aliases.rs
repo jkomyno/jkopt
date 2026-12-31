@@ -543,6 +543,60 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_gate_preserves_an_inequality_pair_and_a_balance_column() {
+        // With zero demand, production and ending stock are equal.
+        // Their free copy also appears in a gate. Keep both that
+        // gate and the capacity inequality on production, leaving
+        // stock in the two consecutive balances.
+        for sign in [1., -1.] {
+            for x in 0..=1 {
+                let stock = 1 - x;
+
+                for i in 0..=1 {
+                    let p = Problem::minimize(
+                        vec![0., 0., 1., 0., 0., 0.],
+                        Csr::from_triplets(
+                            5,
+                            6,
+                            [
+                                (i, x, 1.),
+                                (i, 5, -sign),
+                                (1 - i, stock, -2.),
+                                (1 - i, 5, 2. * sign),
+                                (2, stock, 1.),
+                                (2, 3, 1.),
+                                (3, x, 1.),
+                                (3, 3, 1.),
+                                (3, 4, 1.),
+                                (4, 5, sign),
+                                (4, 2, -6.),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::new(
+                            vec![0., 0., 4., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                            vec![0., 0., 4., 7., 0.],
+                        )
+                        .unwrap(),
+                        Bounds::new(
+                            vec![0., 0., 0., 0., 0., f64::NEG_INFINITY],
+                            vec![6., 6., 1., 4., 4., f64::INFINITY],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let r = aliases(&p, &[2], || false).unwrap();
+                    assert_eq!(r.problem.constraints().row(3).0, [x as u32, 2]);
+                    assert_eq!(
+                        r.expand(&p, vec![2., 2., 1., 2., 1.]),
+                        [2., 2., 1., 2., 1., 2. * sign]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn leave_a_private_slack_attached_to_one_row() {
         for sign in [1., -1.] {
             for x in 0..=1 {
