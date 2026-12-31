@@ -139,12 +139,12 @@ fn rounded(value: i64) -> i64 {
     (value + SCALE - 1).max(0) / SCALE
 }
 
-struct Sweep {
-    rows: Vec<i64>,
+struct Sweep<'a> {
+    rows: &'a mut [i64],
     changes: Vec<(i64, i64)>,
 }
 
-impl Sweep {
+impl Sweep<'_> {
     // Relative to the shortest prefix, an order [t, end) costs
     // left[t] + price - left[end] extra. These nonnegative differences
     // telescope over a plan. At the rounded bound their sum plus any
@@ -240,6 +240,8 @@ impl Sweep {
         }
 
         let mut total = 0;
+        // Only the active prefix participates in each minimum.
+        let mut hull = [Line::default(); PERIODS + 1];
 
         for (t, toll) in tolls.iter_mut().enumerate() {
             self.changes.clear();
@@ -250,10 +252,10 @@ impl Sweep {
                 let at = j * (n + 1);
                 let left = &lefts[at..=at + n];
                 let right = &rights[at..=at + n];
-                let mut hull = [Line::default(); PERIODS + 1];
                 let mut len = 0;
 
                 if t > 0 {
+                    hull[0].load = 0;
                     hull[0].cost = (t + 1..=n).map(|u| left[u] + right[u]).min().unwrap();
                     len = 1;
                 }
@@ -296,8 +298,18 @@ pub(super) fn lower(
 ) -> (i64, bool) {
     let n = model.capacity.len();
     let m = model.lots.len() / n;
+    // Keep at most 4 KiB of forward and backward distances locally.
+    let size = 2 * m * (n + 1);
+    let mut heap;
+    let rows = if size <= 512 {
+        &mut [0; 512][..size]
+    } else {
+        heap = vec![0; size];
+        heap.as_mut_slice()
+    };
+
     let mut pass = Sweep {
-        rows: vec![0; 2 * m * (n + 1)],
+        rows,
         changes: Vec::with_capacity(m * 8),
     };
 
