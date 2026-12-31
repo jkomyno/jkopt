@@ -31,9 +31,9 @@ fn closing_an_order_also_frees_setup_time() {
     let mut x = [0.; 18];
     let mut bound = 0;
     assert!(improve(
-        &mut work,
-        &mut direct(&m),
+        (&mut work, &mut direct(&m)),
         &m,
+        &[0; 2],
         &[2, 1, 0],
         &mut bound,
         &mut x,
@@ -55,9 +55,9 @@ fn a_truncated_inventory_is_never_an_exact_branch() {
     let mut x = [-1.; 12];
     let mut bound = 0;
     assert!(!improve(
-        &mut work,
-        &mut direct(&m),
+        (&mut work, &mut direct(&m)),
         &m,
+        &[0; 2],
         &[0, 1],
         &mut bound,
         &mut x,
@@ -103,52 +103,127 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
         let mut work = Scratch::new(&m);
         let mut order: Vec<_> = (0..items).collect();
 
-        for _ in 0..2 {
-            order.reverse();
+        let prices: Vec<_> = (0..n).map(|t| (t + items) as i64 * 5 * SCALE + 1).collect();
+        for tolls in [&[0; PERIODS][..n], &prices, &[65535 * SCALE; PERIODS][..n]] {
+            for _ in 0..2 {
+                order.reverse();
 
-            for until in [0, 2, 6, usize::MAX] {
-                let mut plan = direct(&m);
-                let mut lower = 0;
-                let initial = plan.feasible(&m);
+                for until in [0, 2, 6, usize::MAX] {
+                    let mut plan = direct(&m);
+                    let mut lower = 0;
+                    let initial = plan.feasible(&m);
 
-                if initial {
-                    plan.write(&m, &mut x);
-                } else {
-                    x.fill(-1.);
-                }
-                let original = x.clone();
-                let calls = Cell::new(0);
-                let found = improve(
-                    &mut work,
-                    &mut plan,
-                    &m,
-                    &order,
-                    &mut lower,
-                    &mut x,
-                    &|| {
-                        let i = calls.get();
-                        calls.set(i + 1);
-                        i >= until
-                    },
-                );
-                assert!(lower <= cost);
+                    if initial {
+                        plan.write(&m, &mut x);
+                    } else {
+                        x.fill(-1.);
+                    }
+                    let original = x.clone();
+                    let calls = Cell::new(0);
+                    let found = improve(
+                        (&mut work, &mut plan),
+                        &m,
+                        tolls,
+                        &order,
+                        &mut lower,
+                        &mut x,
+                        &|| {
+                            let i = calls.get();
+                            calls.set(i + 1);
+                            i >= until
+                        },
+                    );
+                    assert!(lower <= cost);
 
-                if !found {
-                    assert_eq!(original, x);
-                }
+                    if !found {
+                        assert_eq!(original, x);
+                    }
 
-                if found || initial {
-                    assert!(value(&m, &x) >= cost);
-                }
+                    if found || initial {
+                        assert!(value(&m, &x) >= cost);
+                    }
 
-                if until == usize::MAX {
-                    assert_eq!(lower, cost);
-                    assert_eq!(value(&m, &x), cost);
-                    infeasible_start += usize::from(!initial);
-                    better += usize::from(found && initial);
+                    if until == usize::MAX {
+                        assert_eq!(lower, cost);
+                        assert_eq!(value(&m, &x), cost);
+                        infeasible_start += usize::from(!initial);
+                        better += usize::from(found && initial);
+                    }
                 }
             }
         }
     }
-    assert!(verified > 200 && infeasible_start > 20 && better > 40);
+    assert!(verified > 200 && infeasible_start > 60 && better > 120);
+}
+
+#[test]
+fn unused_priced_time_can_require_opening_an_order() {
+    // At this toll both products choose the earlier date. The real
+    // optimum opens one of the late orders, consuming three slots
+    // including the setup. Leaving the expensive product early costs 2.
+    let m = line(vec![2, 4], 2, |j, t| {
+        (
+            [
+                t as u32,
+                1,
+                0,
+                if t == 0 { j as u32 + 1 } else { 0 },
+                0,
+                1 - t as u32,
+            ],
+            2 * t as u32,
+        )
+    });
+    let tolls = [100 * SCALE, 10 * SCALE];
+    assert_eq!(bottleneck(&m, &tolls), (1, 5 * SCALE));
+    let mut work = Scratch::new(&m);
+    let mut x = [0.; 12];
+    let mut lower = 0;
+    assert!(improve(
+        (&mut work, &mut direct(&m)),
+        &m,
+        &tolls,
+        &[0, 1],
+        &mut lower,
+        &mut x,
+        &|| false
+    ));
+    assert_eq!(lower, 1);
+    assert_eq!(value(&m, &x), 1);
+}
+
+#[test]
+fn a_load_split_partitions_quantities_even_across_the_setup_jump() {
+    for setup in [0, 1, 4, 65535] {
+        let m = line(vec![8, 8], 2, |_, _| ([0, 5, 0, 0, 0, 0], setup));
+        let lot = &m.lots[0];
+        for lo in 0..=5 {
+            let range = Range { lo, hi: 5 };
+            for q in lo..=5 {
+                for step in [1, 2, 4, 6, 65536] {
+                    for increase in [false, true] {
+                        let changes = |z| {
+                            if increase {
+                                usage(lot, z) >= usage(lot, q) + step
+                            } else {
+                                usage(lot, z) + step <= usage(lot, q)
+                            }
+                        };
+                        let split = range.split(lot, q, step, increase);
+                        assert_eq!(split.is_some(), (lo..=5).any(changes));
+                        if let Some((branch, rest)) = split {
+                            for z in 0..=6 {
+                                let inside = (lo..=5).contains(&z);
+                                assert_eq!(
+                                    (branch.lo..=branch.hi).contains(&z),
+                                    inside && changes(z)
+                                );
+                                assert_eq!((rest.lo..=rest.hi).contains(&z), inside && !changes(z));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
