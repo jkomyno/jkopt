@@ -298,6 +298,7 @@ fn rounded(
     ids: &[usize],
     x: &[f64],
     rows: usize,
+    width: usize,
     stop: &impl Fn() -> bool,
 ) -> Option<(Vec<Cut>, Vec<bool>)> {
     let (n, m) = (p.num_vars(), p.num_rows());
@@ -320,6 +321,9 @@ fn rounded(
     let mut ends = Vec::new();
     let mut cuts = Vec::new();
     let mut add = |cut: Cut| {
+        if cut.0.0.len() > width {
+            return false;
+        }
         if !cuts.contains(&cut) {
             cuts.push(cut);
         }
@@ -441,6 +445,7 @@ pub(super) fn separate(
     ids: &[usize],
     x: &[f64],
     rows: usize,
+    sparse: bool,
     stop: impl Fn() -> bool,
 ) -> Option<()> {
     let Backend::Simplex(simplex) = &solver.backend else {
@@ -455,7 +460,15 @@ pub(super) fn separate(
         return None;
     }
 
-    let (cuts, integer) = rounded(p, simplex, ids, x, rows, &stop)?;
+    // A dense tableau row can connect many otherwise independent
+    // routes and increase fill at every reoptimization. Limit these
+    // cut slots to four times the average row width on coupled loads.
+    let width = if sparse {
+        (4 * a.nnz() / m.max(1)).max(1)
+    } else {
+        usize::MAX
+    };
+    let (cuts, integer) = rounded(p, simplex, ids, x, rows, width, &stop)?;
     let mut candidates = aggregate::candidates(p, &integer, x, rows, &stop);
 
     if !stop() {
@@ -493,6 +506,28 @@ mod tests {
     use crate::{Bounds, Csr, Settings, Status};
 
     #[test]
+    fn skipping_a_wide_identity_leaves_a_slot_for_the_next_cut() {
+        let p = Problem::maximize(
+            vec![1.; 3],
+            Csr::from_triplets(2, 3, [(0, 0, 2.), (0, 1, 2.), (1, 2, 2.)]).unwrap(),
+            Bounds::at_most(vec![3., 1.]).unwrap(),
+            Bounds::nonnegative(3),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let root = solver.solve();
+        let Backend::Simplex(simplex) = &solver.backend else {
+            unreachable!()
+        };
+        for width in [1, 2] {
+            let (cuts, _) = rounded(&p, simplex, &[0, 1, 2], &root.x, 2, width, &|| false).unwrap();
+            assert!(cuts.iter().any(|c| c.0.0 == [2]));
+            assert_eq!(cuts.iter().any(|c| c.0.0 == [0, 1]), width == 2);
+            assert!(cuts.iter().all(|c| c.0.0.len() <= width));
+        }
+    }
+
+    #[test]
     fn full_input_round_stops_before_reading_any_tableau_rows() {
         let n = 9;
         let problem = Problem::maximize(
@@ -518,7 +553,8 @@ mod tests {
 
         // Eight distinct input rows fill the round. A further trial
         // would observe the stop and discard the complete set of cuts.
-        let (cuts, integer) = rounded(&problem, simplex, &ids, &root.x, n, &stop).unwrap();
+        let (cuts, integer) =
+            rounded(&problem, simplex, &ids, &root.x, n, usize::MAX, &stop).unwrap();
         assert_eq!(
             integer,
             [true, true, true, true, true, true, true, true, false]
@@ -629,7 +665,7 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 0.);
-        separate(&mut solver, &[5, 6], &root.x, 3, || false).unwrap();
+        separate(&mut solver, &[5, 6], &root.x, 3, false, || false).unwrap();
         let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert!((lp.objective - 3.).abs() < 1e-8, "got {}", lp.objective);
@@ -652,7 +688,7 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 1.5);
-        separate(&mut solver, &[0, 1, 2], &root.x, 3, || false).unwrap();
+        separate(&mut solver, &[0, 1, 2], &root.x, 3, false, || false).unwrap();
         let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 1.);
@@ -683,7 +719,7 @@ mod tests {
         assert_eq!(root.x[1], 0.25);
 
         let ids = (0..18).collect::<Vec<_>>();
-        separate(&mut solver, &ids, &root.x, m - 1, || false).unwrap();
+        separate(&mut solver, &ids, &root.x, m - 1, false, || false).unwrap();
         assert_eq!(solver.solve().x[1], 0.);
 
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
@@ -695,9 +731,9 @@ mod tests {
         simplex.retain_pricing();
 
         // With a previously appended row, keep the prefix fixed.
-        assert!(separate(&mut solver, &ids, &root.x, m - 1, || false).is_none());
+        assert!(separate(&mut solver, &ids, &root.x, m - 1, false, || false).is_none());
 
-        separate(&mut solver, &ids, &root.x, m, || false).unwrap();
+        separate(&mut solver, &ids, &root.x, m, false, || false).unwrap();
         let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.x[1], 0.);
@@ -727,7 +763,7 @@ mod tests {
         let root = solver.solve();
         assert_eq!(&root.x[16..], &[-0.5; 3]);
         let ids = (0..19).collect::<Vec<_>>();
-        separate(&mut solver, &ids, &root.x, 19, || false).unwrap();
+        separate(&mut solver, &ids, &root.x, 19, false, || false).unwrap();
         let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert!(lp.x[16..].iter().sum::<f64>() <= -2.);
@@ -762,7 +798,7 @@ mod tests {
         let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
         let root = solver.solve();
         assert_eq!(root.objective, 2.5);
-        separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, || false).unwrap();
+        separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, false, || false).unwrap();
         let lp = solver.solve();
         assert_eq!(lp.status, Status::Optimal);
         assert_eq!(lp.objective, 2.);
@@ -830,7 +866,8 @@ mod tests {
             let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
             let root = solver.solve();
             assert_eq!(root.status, Status::Optimal);
-            let Some(()) = separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, || false) else {
+            let Some(()) = separate(&mut solver, &[0, 1, 2, 3, 4], &root.x, 5, false, || false)
+            else {
                 continue;
             };
             let q = solver.problem();
