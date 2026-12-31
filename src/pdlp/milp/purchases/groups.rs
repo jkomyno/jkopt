@@ -99,7 +99,41 @@ impl Pool {
             return None;
         }
 
+        // Reject unrelated pure integer models before allocating the
+        // incidence graph. A priced variable in a mixed row must
+        // supply capacity when increased from its cheaper endpoint.
         let a = p.constraints();
+        let mut counts = 0;
+        let mut mixed = 0;
+        let b = p.row_bounds();
+        for i in 0..p.num_rows() {
+            let (cols, vs) = a.row(i);
+            let user = |j: u32| p.objective()[j as usize] == 0.;
+            if !cols.iter().any(|&j| user(j)) {
+                continue;
+            }
+            if cols.iter().all(|&j| user(j)) {
+                if cols.len() > N || vs.iter().any(|v| v.abs() != 1.) {
+                    return None;
+                }
+                counts += 1;
+            } else {
+                let lower = b.lower()[i].is_finite();
+                if lower == b.upper()[i].is_finite()
+                    || cols
+                        .iter()
+                        .zip(vs)
+                        .any(|(&j, &v)| !user(j) && (v > 0.) != lower)
+                {
+                    return None;
+                }
+                mixed += 1;
+            }
+        }
+        if counts == 0 || mixed == 0 || mixed > 256 || stop() {
+            return None;
+        }
+
         let mut columns: Vec<_> = p
             .objective()
             .iter()
@@ -118,8 +152,8 @@ impl Pool {
         let mut cells = 0usize;
         let mut uses = 0;
         let mut mass = 0u32;
-        let mut tariffs = Vec::new();
-        rules.reserve_exact(p.num_rows());
+        let mut tariffs = Vec::with_capacity(mixed);
+        rules.reserve_exact(counts);
         for i in 0..p.num_rows() {
             if i % 128 == 0 && stop() {
                 return None;
@@ -138,9 +172,6 @@ impl Pool {
             }
 
             if bits == js.len() {
-                if vs.iter().any(|v| v.abs() != 1.) {
-                    return None;
-                }
                 let first = root(&mut columns, js[0] as usize);
                 for &j in &js[1..] {
                     let other = root(&mut columns, j as usize);
@@ -213,9 +244,6 @@ impl Pool {
                 row: i,
                 rate,
             });
-        }
-        if tariffs.is_empty() || rules.is_empty() {
-            return None;
         }
 
         members.reserve_exact(users);
