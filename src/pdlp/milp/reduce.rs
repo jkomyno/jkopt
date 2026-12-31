@@ -6,10 +6,12 @@ use super::{Bounds, MilpError, Problem};
 use crate::{Csr, Sense};
 
 mod aliases;
+mod order;
 mod origins;
 mod singletons;
 
 pub(super) use aliases::aliases;
+pub(super) use order::schedule;
 pub(super) use origins::{consecutive, move_point, shifted, translate};
 
 pub(super) use singletons::{project, project_discrete_total, total_column};

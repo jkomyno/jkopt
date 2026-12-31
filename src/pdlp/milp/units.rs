@@ -4,7 +4,7 @@
 
 use super::{
     Bounds, Instant, MilpError, MilpSolution, MilpStatus, Origin, Problem, Progress, Settings,
-    reduce, search,
+    purchases, reduce, search,
 };
 
 mod charges;
@@ -310,11 +310,20 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     p.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
+// A projected model normally owns the first LP. A coupled
+// capacity network can benefit from ordering after normalization.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tree {
+    Disabled,
+    Coupled,
+    Any,
+}
+
 pub(super) struct Retry<'a> {
     pub settings: &'a Settings,
     pub node_limit: u64,
     pub start: Instant,
-    pub allow_tree: bool,
+    pub tree: Tree,
 }
 
 pub(super) fn trial(
@@ -329,7 +338,7 @@ pub(super) fn trial(
         settings,
         node_limit,
         start,
-        allow_tree,
+        tree: permitted,
     } = retry;
 
     let expired = || settings.expired(start);
@@ -343,9 +352,6 @@ pub(super) fn trial(
      -> Result<bool, MilpError> {
         let target = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
 
-        if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
-            return Ok(false);
-        }
         if prior.nodes >= node_limit || prior.iterations >= settings.iteration_limit || expired() {
             return Ok(false);
         }
@@ -354,6 +360,29 @@ pub(super) fn trial(
             .as_ref()
             .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
 
+        let coupled = permitted != Tree::Disabled
+            && columns.len() == model.num_vars()
+            && purchases::network(model) == Some(purchases::Network::Coupled);
+        let tree = tree || coupled;
+        if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
+            return Ok(false);
+        }
+        if !tree && normal.is_none() && sparse.is_none() && change.is_none() && reduced.is_none() {
+            return Ok(false);
+        }
+
+        let sorted = if coupled {
+            let Some(order) = reduce::schedule(model, columns, expired) else {
+                return Ok(false);
+            };
+            Some(order)
+        } else {
+            None
+        };
+
+        let (model, columns) = sorted
+            .as_ref()
+            .map_or((model, columns), |q| (&q.problem, q.integers.as_slice()));
         let setup = start.elapsed();
         let mut trial = settings.clone();
         trial.iteration_limit -= prior.iterations;
@@ -378,6 +407,10 @@ pub(super) fn trial(
                 Origin::Recognition
             },
         )
+        .map_err(|error| match &sorted {
+            Some(q) => q.expand_error(error),
+            None => error,
+        })
         .map_err(|error| match &reduced {
             Some(r) => r.expand_error(error),
             None => error,
@@ -386,6 +419,10 @@ pub(super) fn trial(
         // Feasibility tolerances are absolute in the original row units.
         let checked =
             answer.postsolve_projection(start, setup, problem, ids, settings, |x, cost| {
+                let x = match sorted {
+                    Some(q) => q.expand(reduced.as_ref().map_or(target, |r| &r.problem), x),
+                    None => x,
+                };
                 let mut x = match reduced {
                     Some(r) => r.expand_at(target, x, Some(cost)),
                     None => x,
@@ -407,9 +444,7 @@ pub(super) fn trial(
     let mut attempt =
         |sparse: Option<&Problem>, change: Option<&polarity::Change>| -> Result<bool, MilpError> {
             // Some structures require an explicit price equation. Try them first.
-            if (sparse.is_some() || normal.is_some() || change.is_some())
-                && visit(sparse, None, change, false)?
-            {
+            if visit(sparse, None, change, false)? {
                 return Ok(true);
             }
 
@@ -458,7 +493,7 @@ pub(super) fn trial(
     // Branch in the recovered directions with the original objective.
     // Use this as the first tree only, preserving hints, work limits
     // and the usual original-row and objective checks on return.
-    if allow_tree
+    if permitted == Tree::Any
         && normal.is_some()
         && ids.len() < problem.num_vars()
         && ids.iter().any(|&j| problem.objective()[j] != 0.)
@@ -583,7 +618,11 @@ mod tests {
                     settings: &settings,
                     node_limit: limit,
                     start: Instant::now(),
-                    allow_tree,
+                    tree: if allow_tree {
+                        Tree::Any
+                    } else {
+                        Tree::Disabled
+                    },
                 },
                 &mut answer,
                 &mut floor,

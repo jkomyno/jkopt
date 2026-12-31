@@ -886,7 +886,7 @@ fn duplicate_balance_rows_can_hide_a_free_slack_column() {
                 settings: &Settings::default(),
                 node_limit: 1,
                 start: Instant::now(),
-                allow_tree: false,
+                tree: units::Tree::Disabled,
             },
             &mut result,
             &mut floor,

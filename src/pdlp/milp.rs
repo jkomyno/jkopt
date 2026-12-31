@@ -2271,7 +2271,13 @@ fn search(
                 settings: &settings,
                 node_limit,
                 start,
-                allow_tree: projection.is_none() && hint.is_none() && learning.is_none(),
+                tree: if hint.is_some() || learning.is_some() {
+                    units::Tree::Disabled
+                } else if projection.is_some() {
+                    units::Tree::Coupled
+                } else {
+                    units::Tree::Any
+                },
             },
             &mut result,
             &mut bound,

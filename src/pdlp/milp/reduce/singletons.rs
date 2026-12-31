@@ -235,8 +235,7 @@ pub(in crate::pdlp::milp) fn project(
     // Multiple nonnegative private charges can hide an otherwise
     // discrete model. Check their actual incidence in the shared
     // column pass below before eliminating any priced variable.
-    let charges = ids.len() <= u128::BITS as usize
-        && continuous <= m
+    let charges = continuous <= m
         && continuous > 1
         && cost.is_none()
         && p.objective().iter().filter(|&&c| c != 0.).count()
