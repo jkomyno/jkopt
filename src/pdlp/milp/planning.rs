@@ -38,10 +38,15 @@ impl<'a> Model<'a> {
         let vars = p.var_bounds();
         let rows = p.row_bounds();
 
+        // Each of at least two paths has at least two stages. With
+        // d stages on k paths, d <= switches <= 2d-k and there are
+        // 3d-2k flow columns. Check those limits before allocating
+        // a binary mask or arc list for an unrelated model.
+        let switches = ids.len();
         if p.sense() != Sense::Minimize
             || !(4..=8192).contains(&n)
-            || ids.len() < 2
-            || ids.len() >= n
+            || !(4..n).contains(&switches)
+            || !(2 * switches + 2..=4 * switches - 4).contains(&n)
             || p.num_rows() > 8192
             || p.constraints().nnz() > 32768
             || vars.lower().iter().any(|&v| v != 0.)
