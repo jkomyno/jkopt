@@ -104,6 +104,43 @@ fully expanded cases the earlier solver stopped at the LP limit 447
 times and returned three numerical errors. The new search spent more
 time on recovery, taking 37.61 seconds overall, up from 28.58.
 
+### Limits of binary64 output
+
+Four of the unsuccessful rewrites admit no binary64 point that
+can pass both the original and expanded checks near the reference
+cost. These are expanded seeds
+[`438205` and `438273`](results/milp/placements/stress-438201.tsv),
+expanded seed [`687751`](results/milp/placements/stress-687591.tsv)
+and mixed seed [`533219`](results/milp/placements/stress-weak-mixed.tsv).
+This concerns the coordinates the solver can export. All four
+remain failures in the score.
+
+The [spacing diagnostic](../scripts/prove_slack_spacing.py)
+finds two equations in each rewrite with the same continuous
+terms. Each also has a switch, a nonnegative slack with
+coefficient three and an integer right side. If both switches
+are off, each slack is at least `2^27`, so both binary64 values
+are multiples of `2^-25`. Subtraction cancels the shared terms.
+The difference of the right sides is indivisible by three, so
+the distance to the nearest multiple of `3 × 2^-25` is at least
+`2^-25`. This exceeds the combined allowance of `2 × 10^-8`.
+
+At least one switch must therefore be on. The checker uses
+nonnegativity of the corresponding slack to bound the shared
+terms. It tests the union of the four necessary conditions against
+the original placement choices, with bounds rounded outward.
+It excludes every branch after examining 17,097 boxes. This
+argument applies to these four rewrites only. It leaves the
+other 132 failures open.
+
+With the compact panel cached, replay the calculation and its
+[negative controls](../scripts/test_prove_slack_spacing.py).
+
+```sh
+mise exec -- uv run scripts/test_prove_slack_spacing.py
+mise exec -- uv run scripts/prove_slack_spacing.py
+```
+
 ## Allocation counts
 
 The [probe](harnesses/milp_heap.rs) measures allocations
