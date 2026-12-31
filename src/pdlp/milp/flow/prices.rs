@@ -44,6 +44,21 @@ impl Currency {
         })
     }
 
+    // Shared capacities may price many fractional candidate columns.
+    // Recover a complete integer plan cost from the original objective
+    // only when the entire sum, including the offset, is exact.
+    pub(super) fn shared(p: &Problem) -> Option<Self> {
+        let prices = Self::new(p)?;
+        if prices.plain && (p.offset().fract() != 0. || p.offset().abs() > (1u64 << 40) as f64) {
+            return None;
+        }
+        Some(prices)
+    }
+
+    pub(super) fn relative(self, value: f64) -> i64 {
+        (value / self.tick - self.base) as i64
+    }
+
     pub(super) fn value(self, price: i64) -> f64 {
         (self.base + price as f64) * self.tick
     }

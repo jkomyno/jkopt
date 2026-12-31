@@ -81,6 +81,45 @@ fn shared_capacity_can_force_a_split_order() {
 }
 
 #[test]
+fn capacities_keep_their_price_when_each_product_uses_its_own_balances() {
+    use crate::pdlp::milp::units::reprice;
+    for terminal in [false, true] {
+        for mixed in [false, true] {
+            let (p, ids) = instance(terminal, mixed);
+            for mut pattern in 0..81 {
+                let shifted = reprice(&p, |_| {
+                    let w = [-3.5, 0., 0.125][pattern % 3];
+                    pattern /= 3;
+                    w
+                });
+                let mut work = MilpSolution::presolve(
+                    crate::MilpStatus::Infeasible,
+                    std::time::Duration::ZERO,
+                );
+                let (lower, point) = solve(&shifted, &ids, &mut work, 100, || false).unwrap();
+                let point = point.unwrap();
+                assert_eq!(
+                    (work.nodes, lower, point.objective, point.violation),
+                    (0, 19., 19., 0.)
+                );
+                assert_eq!(p.objective_value(&point.x), 19.);
+                assert_eq!(&point.x[4..10], &[1., 1., 3., 1., 1., 0.]);
+            }
+        }
+    }
+}
+
+#[test]
+fn do_not_discard_profitable_surplus_on_one_product() {
+    let (p, ids) = instance(true, true);
+    let mut repriced = crate::pdlp::milp::units::reprice(&p, |i| (i as f64) * 0.25);
+    let mut cost = repriced.objective().to_vec();
+    cost[10] -= 1.;
+    repriced.set_objective(cost).unwrap();
+    assert!(Model::read(&repriced, &ids, &|| false).is_none());
+}
+
+#[test]
 fn a_setup_must_use_the_same_resource_as_its_production() {
     let (p, ids) = instance(false, false);
     let mut triples = Vec::new();
@@ -110,7 +149,7 @@ fn a_setup_must_use_the_same_resource_as_its_production() {
 #[test]
 fn a_large_cartesian_product_exits_before_reserving_the_table() {
     let (p, ids) = instance(false, false);
-    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let mut model = Model::read(&p, &ids, &|| false).unwrap().0;
 
     for lot in &mut model.lots {
         lot.stage.data[5] = LIMIT;
@@ -121,7 +160,7 @@ fn a_large_cartesian_product_exits_before_reserving_the_table() {
 #[test]
 fn required_setups_bound_other_products_even_with_unlimited_storage() {
     let (p, ids) = instance(true, true);
-    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let mut model = Model::read(&p, &ids, &|| false).unwrap().0;
 
     for lot in &mut model.lots {
         lot.stage.data[5] = LIMIT;
@@ -144,7 +183,7 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
     // Vary demand, setup times, holding charges and production
     // prices on short products with a shared final bottleneck.
     let (p, ids) = instance(true, false);
-    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let mut model = Model::read(&p, &ids, &|| false).unwrap().0;
     let mut closed = 0;
     let mut open = 0;
 
@@ -210,7 +249,7 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
 #[test]
 fn long_paths_keep_charges_exact_at_the_supported_limits() {
     let (p, ids) = instance(false, false);
-    let mut lot = Model::read(&p, &ids, &|| false).unwrap().lots[0];
+    let mut lot = Model::read(&p, &ids, &|| false).unwrap().0.lots[0];
     lot.stage.data = [0, LIMIT, LIMIT, LIMIT, LIMIT, LIMIT];
     lot.time = LIMIT;
     let mut model = Model {
@@ -231,7 +270,7 @@ fn long_paths_keep_charges_exact_at_the_supported_limits() {
 fn residual_line_plans_are_checked_against_the_split_order() {
     for terminal in [false, true] {
         let (p, ids) = instance(terminal, true);
-        let model = Model::read(&p, &ids, &|| false).unwrap();
+        let model = Model::read(&p, &ids, &|| false).unwrap().0;
 
         let mut x = vec![0.; p.num_vars()];
         let mut tolls = [0; PERIODS];

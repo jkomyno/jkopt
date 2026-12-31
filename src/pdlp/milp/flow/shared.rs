@@ -5,7 +5,7 @@
 //! an integral optimum even for continuous production and inventory.
 
 use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
-use super::{MilpSolution, Stage, gate_bound, small};
+use super::{Currency, MilpSolution, Stage, gate_bound, small};
 use crate::Sense;
 
 mod aggregate;
@@ -49,7 +49,7 @@ struct Supply {
 }
 
 impl Model {
-    fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Self> {
+    fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Self, Currency)> {
         let n = ids.len();
         let periods = p.num_rows().checked_sub(2 * n)?;
 
@@ -60,13 +60,10 @@ impl Model {
         let vars = p.var_bounds();
         let rows = p.row_bounds();
         let a = p.constraints();
-        let cost = p.objective();
 
         if !(2..=PRODUCTS).contains(&products)
             || !(3 * n - products..=3 * n).contains(&p.num_vars())
             || p.sense() != Sense::Minimize
-            || p.offset().fract() != 0.
-            || p.offset().abs() > (1u64 << 40) as f64
             || vars.lower().iter().any(|&v| v != 0.)
             || stop()
         {
@@ -105,7 +102,7 @@ impl Model {
                         produce: x as u16,
                         switch: y as u16,
                         stock: None,
-                        data: [0, small(limit)?, small(cost[y])?, small(cost[x])?, 0, 0],
+                        data: [0, small(limit)?, 0, 0, 0, 0],
                     },
                     time: 0,
                 },
@@ -160,7 +157,6 @@ impl Model {
                 } else if v == -unit && !col.defined && stage.stock.is_none() {
                     col.defined = true;
                     stage.stock = Some(j as u16);
-                    stage.data[4] = small(cost[j])?;
                     // Nonnegative costs let us discard terminal surplus.
                     // A product's total demand is checked below.
                     stage.data[5] = small(vars.upper()[j].min(f64::from(LIMIT)))?;
@@ -228,6 +224,7 @@ impl Model {
 
         // Follow stock links, checking that every path uses the same
         // chronological order of line capacities. Consume each lot once.
+        let mut prices = Currency::shared(p)?;
         let mut slots = [0; PERIODS];
         let mut lots = Vec::with_capacity(n);
 
@@ -251,6 +248,7 @@ impl Model {
                 lots.push(lot);
             }
 
+            prices.costs(lots[j * periods..].iter_mut().map(|lot| &mut lot.stage), p)?;
             if next.is_some() || demand > LIMIT || stop() {
                 return None;
             }
@@ -259,7 +257,7 @@ impl Model {
         let capacity = slots[..periods].iter().map(|&t| limits[t]).collect();
         let mut model = Self { lots, capacity };
         model.tighten()?;
-        Some(model)
+        Some((model, prices))
     }
 
     // Surplus at the end can be removed at its source, so no useful
@@ -366,9 +364,9 @@ pub(in crate::pdlp::milp) fn solve(
     iteration_limit: u64,
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
-    let mut model = Model::read(p, ids, &stop)?;
+    let (mut model, prices) = Model::read(p, ids, &stop)?;
     let units = units::Units::reduce(&mut model);
-    let price = |value: i64| p.offset() + value as f64 * f64::from(units.price);
+    let price = |value: i64| prices.value(value * i64::from(units.price));
 
     let mut x = vec![0.; p.num_vars()];
 
@@ -395,7 +393,7 @@ pub(in crate::pdlp::milp) fn solve(
     let clipped = !proved && repair::clipped(&model);
     let cost = |x: &mut [f64]| {
         units.restore(&model, x);
-        (p.objective_value(x) - p.offset()) as i64 / i64::from(units.price)
+        prices.relative(p.objective_value(x)) / i64::from(units.price)
     };
 
     if !proved && !clipped {
