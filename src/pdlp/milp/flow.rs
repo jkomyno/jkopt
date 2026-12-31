@@ -2,6 +2,7 @@
 //! the remaining problem is a network flow with integral bounds and supply.
 //! An integral optimal flow exists even when production and stock are continuous.
 
+mod bands;
 mod cumulative;
 mod cyclic;
 mod intervals;
@@ -619,6 +620,7 @@ impl Flow {
         if device == Device::Cpu
             && self.width >= 32
             && let Some((mut x, cost)) = intervals::solve(self, problem.num_vars(), &expired)
+                .or_else(|| bands::solve(self, problem.num_vars(), &expired))
         {
             self.bills(problem, &mut x);
 
@@ -881,6 +883,7 @@ mod tests {
             assert_eq!(impossible(&full), impossible(&table));
 
             if impossible(&table) {
+                assert!(bands::solve(&flow, 24, &|| false).is_none());
                 counts[0] += 1;
                 continue;
             }
@@ -890,6 +893,10 @@ mod tests {
             let cost = flow.recover(&full, &mut a, || false).unwrap();
             assert_eq!(flow.recover(&table, &mut b, || false), Some(cost));
             assert_eq!(a, b);
+            let (plan, price) = bands::solve(&flow, 24, &|| false).unwrap();
+            assert_eq!(price, cost);
+            assert_eq!(plan, a);
+            assert!(bands::solve(&flow, 24, &|| true).is_none());
             let original = flow.widths().sum::<usize>() + flow.stages.len() + 1;
             let skip = original - table.data.len();
             assert_eq!(flow.minimum(|_, _| {}), Some(skip));
