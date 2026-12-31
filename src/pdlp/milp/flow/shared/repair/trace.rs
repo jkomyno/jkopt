@@ -167,13 +167,40 @@ impl Trace<'_> {
             start + SCALE * (production + i64::from(hold) * i64::from(end)) + toll * i64::from(line)
         };
 
-        // A cheap first choice can tighten the incumbent for the rest
-        // of the date. There is no need to sort or store other choices.
-        let cheapest = (first..=last).min_by_key(|&q| cost(q))?;
+        // Try the cheapest order first. A better plan saves at least
+        // one whole cost unit. Record the span still within that budget
+        // so a forced choice never needs a second scan.
+        let limit = (self.ceiling - SCALE - paid + priced).min(INF - 1);
+        let mut cheapest = first;
+        let mut minimum = INF;
+        let mut begin = last;
+        let mut finish = first;
 
-        for q in std::iter::once(cheapest).chain((first..=last).filter(|&q| q != cheapest)) {
+        for q in first..=last {
             let total = cost(q);
 
+            if total <= limit {
+                begin = begin.min(q);
+                finish = q;
+
+                if total < minimum {
+                    cheapest = q;
+                    minimum = total;
+                }
+            }
+        }
+
+        if minimum == INF {
+            return Some(false);
+        }
+
+        // Costs need not be monotone inside the span. Check them
+        // again against the latest incumbent after each recursion.
+        let others = (begin..=finish)
+            .filter(|&q| q != cheapest)
+            .map(|q| (q, cost(q)));
+
+        for (q, total) in std::iter::once((cheapest, minimum)).chain(others) {
             if total >= INF {
                 continue;
             }
