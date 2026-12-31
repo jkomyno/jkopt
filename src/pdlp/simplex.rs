@@ -3138,6 +3138,33 @@ mod tests {
     use crate::Bounds;
 
     #[test]
+    fn simplex_warm_starts_and_edits_need_no_dense_center() {
+        let p = Problem::maximize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::at_most(vec![3.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        for build in [Solver::new_simplex, Solver::new_auto] {
+            let settings = Settings {
+                iteration_limit: 64,
+                ..Settings::default()
+            };
+            let mut s = build(&p, settings).unwrap();
+            assert!(s.basis().is_some());
+            s.warm_start(&[1.], &[0.]).unwrap();
+            assert_eq!(s.solve().x, [3.]);
+            s.set_row_bounds(Bounds::at_most(vec![2.]).unwrap())
+                .unwrap();
+            assert_eq!(s.solve().x, [2.]);
+            s.set_objective(vec![-1.]).unwrap();
+            assert_eq!(s.solve().x, [0.]);
+            assert_eq!((s.center.x.capacity(), s.center.y.capacity()), (0, 0));
+        }
+    }
+
+    #[test]
     fn refinement_reuses_each_activity_after_its_primal_update() {
         let p = Problem::minimize(
             vec![1.],

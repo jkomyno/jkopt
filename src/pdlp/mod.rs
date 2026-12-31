@@ -649,12 +649,17 @@ impl Solver {
     pub fn new_simplex(problem: &Problem, settings: Settings) -> Result<Self, SettingsError> {
         auto::validate_lp(problem, &settings)?;
         let simplex = simplex::Simplex::new(problem)?;
-        Ok(Self {
+        Ok(Self::with_simplex(problem, settings, simplex))
+    }
+
+    fn with_simplex(problem: &Problem, settings: Settings, simplex: simplex::Simplex) -> Self {
+        Self {
             problem: problem.clone(),
             settings,
-            center: Point::zero(problem),
+            // A simplex session warm starts from its basis.
+            center: Point::default(),
             backend: Backend::Simplex(simplex),
-        })
+        }
     }
 
     /// Switches an LP session to CPU simplex using its latest primal and dual

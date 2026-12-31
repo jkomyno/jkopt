@@ -927,12 +927,7 @@ impl Solver {
                 || super::face::candidate(problem))
         {
             let simplex = simplex::Simplex::automatic(problem, settings.iteration_limit)?;
-            return Ok(Self {
-                problem: problem.clone(),
-                center: Point::zero(problem),
-                settings,
-                backend: Backend::Simplex(simplex),
-            });
+            return Ok(Self::with_simplex(problem, settings, simplex));
         }
         Ok(Self {
             problem: problem.clone(),

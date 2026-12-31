@@ -562,8 +562,6 @@ fn revise_rows(
         solver.backend = old;
         return None;
     };
-    solver.center.y.resize(problem.num_rows(), 0.);
-    solver.center.clear();
     solver.problem = problem;
     solver.backend = super::Backend::Simplex(simplex.revise_rows(&solver.problem, keep));
     Some(())
