@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [185 trials per model](benchmarks/milp-purchases.md#full-sample),
+Across [201 trials per model](benchmarks/milp-horizons.md#full-sample),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -158,13 +158,22 @@ differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [113 earlier trials](benchmarks/milp-balances.md#full-sample-and-wider-checks) each | 2,599/2,712 | 2,712/2,712 |
-| 24 models, [72 additional trials](benchmarks/milp-purchases.md#full-sample) each | 1,656/1,728 | 1,728/1,728 |
+| 24 models, [201 trials each](benchmarks/milp-horizons.md#full-sample) | 4,623/4,824 | 4,824/4,824 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
 | 72 with shifts and other changes | 56/72 | 60/72 |
 | 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-purchases.md#wider-controls) | 51/72 | 54/72 |
+| 72 with [transferred costs](benchmarks/milp-horizons.md#wider-controls) | 51/72 | 54/72 |
 | 72 with transfers and other changes | 48/72 | 51/72 |
+
+On [10,702 shared production trials](benchmarks/milp-horizons.md#one-lp-per-solve)
+passes rose from 6,807 to 10,702 and total solve time fell from
+104.67 to 13.58 seconds. These trials cover 6,112 generated models,
+including 170 held back until the solver was frozen. None needed
+an LP. The solver also removed the last 32 LPs and 1,274 pivots
+on [17,832 earlier trials](benchmarks/milp-balances.md#one-lp-per-solve).
+No [allocation comparison](benchmarks/milp-horizons.md#allocation-counts)
+among 28,798 pairs increased requests, requested bytes or peak
+live bytes.
 
 Across [19,344 trials of purchased capacity](benchmarks/milp-purchases.md#generated-orders)
 the solver matched every optimum without an LP, up from 4,177 passes
@@ -172,13 +181,6 @@ at a one-LP limit. The trials cover 618 generated models in 23 families.
 Allocation requests fell 81.2%. On the public network
 [`qnet1`](benchmarks/milp-purchases.md#a-coupled-public-network)
 all 72 rewrites finished within 32 LPs, up from zero.
-
-On [17,832 paired trials](benchmarks/milp-balances.md#one-lp-per-solve)
-with at most one LP per solve, passes rose from 9,532 to 17,832.
-The solver used 32 LPs and 1,274 pivots in total, down from
-8,804 LPs and 9,032,567 pivots. Allocation requests fell 88.49%.
-This panel includes 4,388 generated models and two public models
-in several forms.
 
 On [3,808 scheduling trials](benchmarks/milp-loads.md) with one
 LP available per trial, passes rose from 2,448 to 3,808, including

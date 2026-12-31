@@ -313,22 +313,24 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   on `glass4` reached 509 passes with 136 numerical errors. Keep the
   original row tolerance and distinguish failures to reconstruct a
   binary64 point from infeasibility.
-- [ ] **Resolve the remaining setup prices before the first LP.**
-  Of [17,832 one-LP trials](benchmarks/milp-balances.md#one-lp-per-solve),
-  32 still used an LP. All involve orders sharing production
-  capacity. Preserve the checked plans and bounds on new prices,
-  consumption rates and demand histories.
+- [x] **Resolve the remaining setup prices before the first LP.**
+  The last 32 LPs and 1,274 pivots disappeared on the
+  [17,832 earlier cases](benchmarks/milp-horizons.md#one-lp-per-solve).
+  On 10,702 new trials, passes rose from 6,807 to 10,702 with no
+  LPs, including all 680 trials on 170 fresh holdout models.
+  No allocation metric increased across 28,798 pairs. All 201
+  trials per sample model held 24/24 audited and 23/24 supplied.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-purchases.md#wider-controls)
+  [latest five rounds](benchmarks/milp-horizons.md#wider-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed
-  out. Of the 60 unfinished searches, 11 bounds strengthened and
-  11 weakened beyond `1e-8`. At fixed limits of 64 LPs on the
-  original inputs and 32 in reverse order, one extra input
-  closed and no bound weakened. Mixed copies reached 59 audited
-  with 13 timeouts. Transferred costs reached 54/72 audited
-  or 51/72 with additional changes. Reduce the 169,133 pivots
-  on `timtab1` and close more searches on
-  [fresh networks and fares](benchmarks/milp-pivots.md).
+  out. Of the 60 unfinished searches, 15 bounds strengthened and
+  10 weakened beyond `1e-8`. With fixed limits of 64 LPs on the
+  original inputs and 32 in reverse order, both builds passed
+  56 and 55 audited checks respectively. No bound weakened.
+  Mixed copies reached 59 audited with 13 timeouts. Transferred
+  costs reached 54/72 audited or 51/72 with additional changes.
+  Reduce the 169,133 pivots on `timtab1` and close more searches
+  on [fresh networks and fares](benchmarks/milp-pivots.md).
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

@@ -46,6 +46,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Timetable pivots](milp-pivots.md) | Work vector reuse across 97 sample presentations and new networks and fares |
 | [Inventory and delivery prices](milp-balances.md) | Stock intervals, whole orders, sign conflicts, 17,832 one-LP trials and 113 trials per sample model |
 | [Purchased capacity](milp-purchases.md) | Whole lots, signed loads, coupled networks and 185 trials per sample model |
+| [Shared production lines](milp-horizons.md) | Joint capacity prices, competing orders, 10,702 new schedules and 201 trials per sample model |
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
