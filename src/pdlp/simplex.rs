@@ -1389,6 +1389,10 @@ impl Simplex {
 
     // Recompute both sides from the retained basis after data edits.
     fn start(&mut self, problem: &Problem, phase: Phase) -> State {
+        self.start_in(problem, phase, Vec::new())
+    }
+
+    fn start_in(&mut self, problem: &Problem, phase: Phase, mut z: Vec<f64>) -> State {
         let (m, n) = (problem.num_rows(), problem.num_vars());
         let balance = phase == Phase::DualFeasibility
             && m >= 512
@@ -1426,10 +1430,18 @@ impl Simplex {
         let mut edge = std::mem::take(&mut self.work.edge);
         edge.clear();
         edge.resize(width, 1.);
+
+        // The previous primal vector has room for the row activities.
+        // refresh_basis initializes every entry, including basic columns.
+        if z.capacity() < width {
+            z = vec![0.; width];
+        } else {
+            z.resize(width, 0.);
+        }
         let mut state = State {
             phase,
             bounds,
-            z: vec![0.; width],
+            z,
             reduced: std::mem::take(&mut self.work.reduced),
             shifts: Vec::new(),
             edge,
@@ -2318,7 +2330,7 @@ impl Simplex {
                 moves: Moves(Vec::new()),
                 direction: vec![0.0; self.basic.len()],
                 affected: Vec::new(),
-                prices: vec![0.0; self.status.len()],
+                prices: Vec::new(),
                 support: Vec::new(),
                 // Recover sparse prices when the transpose solve returns a
                 // dense vector. Keep its existing index list on tall systems.
@@ -2333,14 +2345,22 @@ impl Simplex {
                 primal: false,
                 flips: Vec::new(),
                 remaining: 0,
-                cross: vec![0.0; self.basic.len()],
+                cross: Vec::new(),
                 cross_support: Vec::new(),
                 violations: Vec::new(),
             })
         });
 
-        // Preserve the sparse supports with their vectors. clear_work
-        // uses them to erase every write before the next row or column.
+        // Pivot rows and cross products lend their storage to the KKT
+        // check between solves. Empty supports require full initialization
+        // on first use, including after an interrupted solve.
+        pivot.prices = std::mem::take(&mut self.work.products.aty);
+        pivot.cross = std::mem::take(&mut self.work.products.activity);
+        pivot.prices.resize(self.status.len(), 0.);
+        pivot.cross.resize(self.basic.len(), 0.);
+        pivot.support.clear();
+        pivot.cross_support.clear();
+
         // Rebuild feasibility and move masks even after an interrupted LP.
         debug_assert!(pivot.priced.iter().all(|&word| word == 0));
         pivot.moves.reset(&state.bounds, &self.status);
@@ -2484,10 +2504,8 @@ impl Simplex {
             // row below the relative pivot tolerance. If the row does not
             // certify infeasibility, retry with the repair threshold.
             if let Step::Infeasible { row, sign } = step {
-                let inverse = &pivot.prices[n..];
-
                 if let Some(proof) =
-                    self.separate(problem, settings, start, state, inverse, (row, sign))
+                    self.separate(problem, settings, start, state, &mut pivot, (row, sign))
                 {
                     break (proof.status(), Some(proof));
                 }
@@ -2613,6 +2631,8 @@ impl Simplex {
                 proof,
             );
         };
+        self.work.products.aty = std::mem::take(&mut pivot.prices);
+        self.work.products.activity = std::mem::take(&mut pivot.cross);
         self.work.pivot = Some(pivot);
 
         result
@@ -2628,10 +2648,11 @@ impl Simplex {
         settings: &Settings,
         start: Instant,
         state: &State,
-        inverse: &[f64],
+        pivot: &mut Pivot,
         (row, sign): (usize, f64),
     ) -> Option<Certificate> {
         let n = problem.num_vars();
+        let inverse = &pivot.prices[n..];
         let original = || {
             inverse
                 .iter()
@@ -2642,16 +2663,17 @@ impl Simplex {
 
         let vars = problem.var_bounds();
 
-        // The current pivot row can still be needed for repair. KKT
-        // products are dead here and recomputed after leaving the loop.
-        let kkt::Products { aty, qx, activity } = &mut self.work.products;
+        // Preserve the pivot row for a possible repair. No direction or
+        // cross product survives the blocked step. Invalidate both sparse
+        // supports before borrowing their buffers on a tall system.
+        let errors = &mut self.work.products.qx;
 
-        if aty.capacity() >= n && qx.capacity() >= n && activity.capacity() >= n {
-            aty.resize(n, 0.);
-            qx.resize(n, 0.);
-            activity.resize(n, 0.);
+        if pivot.direction.len() >= n && errors.capacity() >= n {
+            errors.resize(n, 0.);
+            pivot.affected.clear();
+            pivot.cross_support.clear();
         }
-        let mut prices = certificate::BoxPrices([aty, qx, activity]);
+        let mut prices = certificate::BoxPrices([errors, &mut pivot.direction, &mut pivot.cross]);
 
         if let Some(proof) = prices.farkas(problem, vars, original()) {
             return Some(proof);
@@ -2878,11 +2900,18 @@ impl Simplex {
         start: Instant,
         mut state: State,
         status: Status,
+        mut y: Vec<f64>,
     ) -> (Vec<f64>, Vec<f64>, kkt::Kkt) {
         self.work.bounds = state.bounds;
         self.work.reference = state.reference;
         let (x, activity) = state.z.split_at_mut(problem.num_vars());
-        let mut y = state.reduced.split_off(problem.num_vars());
+
+        if y.len() == problem.num_rows() {
+            y.copy_from_slice(&state.reduced[x.len()..]);
+            state.reduced.truncate(x.len());
+        } else {
+            y = state.reduced.split_off(x.len());
+        }
 
         for (v, d) in x.iter_mut().zip(&self.matrix.scale) {
             *v *= d;
@@ -3024,12 +3053,24 @@ impl Simplex {
         problem: &Problem,
         settings: &Settings,
         start: Instant,
-        mut iterations: u64,
+        iterations: u64,
     ) -> Solution {
+        self.solve_reusing(problem, settings, start, iterations, Default::default())
+    }
+
+    pub(super) fn solve_reusing(
+        &mut self,
+        problem: &Problem,
+        settings: &Settings,
+        start: Instant,
+        mut iterations: u64,
+        storage: (Vec<f64>, Vec<f64>),
+    ) -> Solution {
+        let (z, mut prices) = storage;
         // Avoid chasing tiny violations in scaled coordinates when the
         // current basis already passes all original-unit checks.
         let mut eps = settings.tolerance.clamp(1e-8, 1e-7);
-        let mut state = self.start(problem, Phase::Optimize);
+        let mut state = self.start_in(problem, Phase::Optimize, z);
 
         // A retained basis can require the same correction as the last
         // tiny pivot, even when the model has not changed.
@@ -3072,7 +3113,7 @@ impl Simplex {
                 None
             };
 
-            let (x, y, kkt) = self.candidate(problem, settings, start, state, status);
+            let (x, y, kkt) = self.candidate(problem, settings, start, state, status, prices);
 
             if status != Status::Optimal {
                 break (status, certificate, x, y, kkt);
@@ -3092,7 +3133,8 @@ impl Simplex {
                 break (status, certificate, x, y, kkt);
             }
 
-            state = self.start(problem, Phase::Optimize);
+            state = self.start_in(problem, Phase::Optimize, x);
+            prices = y;
         };
 
         let sign = problem.sense().sign();
@@ -3138,6 +3180,55 @@ mod tests {
     use crate::Bounds;
 
     #[test]
+    fn reclaimed_relaxation_storage_survives_a_conflict_and_reoptimization() {
+        let n = 137;
+        let mut p = Problem::minimize(
+            vec![-1.; n],
+            Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
+            Bounds::at_most(vec![1.; n]).unwrap(),
+            Bounds::new(vec![0.; n], vec![2.; n]).unwrap(),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+        let mut storage = (vec![f64::NAN; 2 * n], vec![f64::NAN; n]);
+        let addresses = (storage.0.as_ptr(), storage.1.as_ptr());
+
+        for step in [0, 1, 2, 3, 4] {
+            let mut lower = vec![0.; n];
+
+            let mut upper = vec![2.; n];
+
+            if step == 1 || step == 3 {
+                lower[n - 1] = 2.;
+            } else if step == 2 {
+                upper[0] = 0.;
+            }
+            let bounds = Bounds::new(lower, upper).unwrap();
+            p.set_var_bounds(bounds.clone()).unwrap();
+            solver.set_var_bounds(bounds).unwrap();
+
+            let mut lp = solver.solve_reusing(storage);
+            assert_eq!((lp.x.as_ptr(), lp.y.as_ptr()), addresses);
+
+            if step == 1 || step == 3 {
+                assert_eq!(lp.status, Status::Infeasible);
+                assert!(lp.certificate.as_ref().unwrap().verify(&p));
+            } else {
+                assert_eq!(lp.status, Status::Optimal);
+                assert_eq!(lp.x[0], if step == 2 { 0. } else { 1. });
+                assert!(lp.x[1..].iter().all(|&x| x == 1.));
+                assert_eq!(lp.residuals.primal, 0.);
+                assert_eq!(lp.residuals.dual, 0.);
+                assert_eq!(lp.residuals.gap, 0.);
+            }
+
+            lp.x.fill(f64::NAN);
+            lp.y.fill(f64::NAN);
+            storage = (lp.x, lp.y);
+        }
+    }
+
+    #[test]
     fn simplex_warm_starts_and_edits_need_no_dense_center() {
         let p = Problem::maximize(
             vec![1.],
@@ -3146,6 +3237,7 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
+
         for build in [Solver::new_simplex, Solver::new_auto] {
             let settings = Settings {
                 iteration_limit: 64,

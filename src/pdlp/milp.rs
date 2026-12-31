@@ -374,6 +374,18 @@ fn candidate_on_rows(
     integers: &[usize],
     tolerance: f64,
 ) -> Option<Incumbent> {
+    take_candidate(problem, rows, &mut x, integers, tolerance)
+}
+
+// A rejected point can lend its allocation to the next relaxation.
+// Leave ownership with the caller until all feasibility checks pass.
+fn take_candidate(
+    problem: &Problem,
+    rows: &Bounds,
+    x: &mut Vec<f64>,
+    integers: &[usize],
+    tolerance: f64,
+) -> Option<Incumbent> {
     for &j in integers {
         x[j] = x[j].round();
     }
@@ -399,7 +411,7 @@ fn candidate_on_rows(
             .collect()
     });
 
-    for point in std::iter::once(&x).chain(&projected) {
+    for point in std::iter::once(x.as_slice()).chain(projected.as_deref()) {
         for i in 0..problem.num_rows() {
             let distance = row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]);
 
@@ -424,9 +436,10 @@ fn candidate_on_rows(
         }
     }
 
-    let objective = point_objective(problem, &x);
-    objective.is_finite().then_some(Incumbent {
-        x,
+    let objective = point_objective(problem, x);
+
+    objective.is_finite().then(|| Incumbent {
+        x: std::mem::take(x),
         objective,
         violation,
     })
@@ -562,6 +575,7 @@ fn revise_rows(
         solver.backend = old;
         return None;
     };
+
     solver.problem = problem;
     solver.backend = super::Backend::Simplex(simplex.revise_rows(&solver.problem, keep));
     Some(())
@@ -2828,6 +2842,7 @@ fn search(
     let mut at_root = true;
     let mut cover_queue = false;
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
+    let mut spare = Default::default();
     let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
     // Give the tree time to close easy schedules. On short deadlines
@@ -3013,7 +3028,7 @@ fn search(
                 }
 
                 solver.settings.iteration_limit = settings.iteration_limit - result.iterations;
-                solver.solve()
+                solver.solve_reusing(std::mem::take(&mut spare))
             };
 
             if let (Some(control), Some(begin)) = (observer, lp_start) {
@@ -3521,47 +3536,47 @@ fn search(
                     // continuous values on a tightly scaled or big-M active row.
                     let retry = split.is_none().then(|| lp.x.clone());
 
-                    if let Some(point) =
-                        candidate(node, lp.x, integer_columns, solver.settings.tolerance)
-                            .and_then(|point| {
-                                if scaled.is_some()
-                                    || implied_upper
-                                    || unit_covered
-                                    || linked.is_some()
-                                {
-                                    candidate(
-                                        original,
-                                        point.x,
-                                        integer_columns,
-                                        solver.settings.tolerance,
-                                    )
-                                } else {
-                                    Some(point)
-                                }
-                            })
-                            .or_else(|| {
-                                let mut x = retry?;
+                    if let Some(point) = take_candidate(
+                        node,
+                        node.row_bounds(),
+                        &mut lp.x,
+                        integer_columns,
+                        solver.settings.tolerance,
+                    )
+                    .and_then(|point| {
+                        if scaled.is_some() || implied_upper || unit_covered || linked.is_some() {
+                            candidate(
+                                original,
+                                point.x,
+                                integer_columns,
+                                solver.settings.tolerance,
+                            )
+                        } else {
+                            Some(point)
+                        }
+                    })
+                    .or_else(|| {
+                        let mut x = retry?;
 
-                                if scaled.is_some()
-                                    && integer_columns.len() < original.num_vars()
-                                    && let Some(point) = repair::continuous(
-                                        original,
-                                        integer_columns,
-                                        x.clone(),
-                                        solver.settings.tolerance,
-                                    )
-                                {
-                                    return Some(point);
-                                }
+                        if scaled.is_some()
+                            && integer_columns.len() < original.num_vars()
+                            && let Some(point) = repair::continuous(
+                                original,
+                                integer_columns,
+                                x.clone(),
+                                solver.settings.tolerance,
+                            )
+                        {
+                            return Some(point);
+                        }
 
-                                for v in &mut x {
-                                    if (*v - v.round()).abs() <= 1e-6 {
-                                        *v = v.round();
-                                    }
-                                }
-                                candidate(original, x, integer_columns, solver.settings.tolerance)
-                            })
-                        && sign * point.objective < best
+                        for v in &mut x {
+                            if (*v - v.round()).abs() <= 1e-6 {
+                                *v = v.round();
+                            }
+                        }
+                        candidate(original, x, integer_columns, solver.settings.tolerance)
+                    }) && sign * point.objective < best
                         && bound - sign * point.objective
                             <= solver.settings.tolerance * point.objective.abs().max(1.0)
                     {
@@ -3683,6 +3698,8 @@ fn search(
 
                             continue;
                         }
+
+                        spare = (lp.x, lp.y);
 
                         // Only the chosen split inherits its directional bounds.
                         // Backtracking must restore the sibling's own bound.

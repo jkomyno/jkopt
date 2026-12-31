@@ -1014,7 +1014,19 @@ impl Solver {
     /// On `wasm32`, when the device is a GPU: waiting for one there cannot
     /// block. Use [`solve_async`](Self::solve_async).
     pub fn solve(&mut self) -> Solution {
-        block_on(self.solve_async())
+        self.solve_reusing(Default::default())
+    }
+
+    fn solve_reusing(&mut self, storage: (Vec<f64>, Vec<f64>)) -> Solution {
+        // Simplex LPs never wait on a device and cannot have a diagonal
+        // quadratic objective. They need no executor or thread waker.
+        let Backend::Simplex(simplex) = &mut self.backend else {
+            return block_on(self.solve_async());
+        };
+
+        let start = Instant::now();
+        let solution = simplex.solve_reusing(&self.problem, &self.settings, start, 0, storage);
+        self.finish(solution, start)
     }
 
     /// Solves as [`solve`](Self::solve) does, yielding to the caller's
