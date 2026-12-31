@@ -140,6 +140,8 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         return None;
     }
 
+    // The gate map is dead before allocating the expanded bill prices.
+    drop(role);
     let mut prices = Currency::new(p)?;
     let totals = if size == 0 {
         prices.costs(&mut stages, p)?;
