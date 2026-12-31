@@ -71,10 +71,14 @@ fn every_pruned_bound_respects_independent_inventory_enumeration() {
         assert_eq!(value(&m, &x), cost);
         let prices: Vec<_> = (0..n).map(|_| i64::from(draw(9 * SCALE as u32))).collect();
         let rows = Prices::new(&m, &prices).unwrap();
+        let wider = path::run(&m, &rows, 1024, HIGH, false, &|| false).unwrap();
+        assert!(wider.lower <= cost);
         for width in [1, 3, 32] {
             for upper in [HIGH, cost + 1] {
                 let proof = path::run(&m, &rows, width, upper, true, &|| false).unwrap();
                 assert!(proof.lower <= cost);
+                assert!(proof.lower <= proof.relaxed_upper);
+                assert!(wider.lower <= proof.relaxed_upper);
                 strict += usize::from(proof.lower < cost);
                 if let Some(plan) = proof.plan
                     && let Some(total) = plan::improve(&m, &plan, upper, &mut x, &|| false)

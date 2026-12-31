@@ -70,7 +70,10 @@ pub(super) fn improve(
         upper = value;
         found = true;
     }
-    if first.truncated && *bound < upper && upper != HIGH && !stop() {
+    // If even one complete relaxed path costs less than the feasible
+    // plan, retaining more paths cannot certify that plan. Save the
+    // wider search for gaps it might close.
+    if *bound < upper && upper != HIGH && upper <= first.relaxed_upper && !stop() {
         let width = (2 << m).clamp(256, 1 << 14);
         if let Some(next) = path::run(model, &prices, width, upper, false, stop) {
             *bound = (*bound).max(next.lower);

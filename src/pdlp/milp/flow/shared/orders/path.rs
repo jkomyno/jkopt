@@ -182,7 +182,9 @@ impl Search<'_> {
 
 pub(super) struct Pass {
     pub(super) lower: i64,
-    pub(super) truncated: bool,
+    // A surviving path bounds the best possible result of a wider
+    // search in this relaxation. It need not be feasible as an order.
+    pub(super) relaxed_upper: i64,
     pub(super) plan: Option<[u16; PERIODS]>,
 }
 
@@ -275,7 +277,9 @@ pub(super) fn run(
     }
     // With switches fixed, the remaining network has an integral
     // optimum. Round up the bound only after adding back the base.
-    let lower = (prices.base + delta + SCALE - 1).max(0) / SCALE;
+    let rounded = |cost: i64| (prices.base + cost + SCALE - 1).max(0) / SCALE;
+    let lower = rounded(delta);
+    let relaxed_upper = best.map_or(HIGH, |(_, s)| rounded(s.cost));
     let plan = if trace {
         best.map(|(mut i, _)| {
             let mut masks = [0; PERIODS];
@@ -289,10 +293,9 @@ pub(super) fn run(
     } else {
         None
     };
-    let truncated = search.discarded < limit && best.is_none_or(|(_, s)| s.cost > search.discarded);
     Some(Pass {
         lower,
         plan,
-        truncated,
+        relaxed_upper,
     })
 }
