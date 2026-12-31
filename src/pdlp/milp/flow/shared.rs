@@ -374,12 +374,15 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut tolls = [0; PERIODS];
     let n = model.capacity.len();
-    let mut bound = price::lower(&model, &mut tolls[..n], &stop);
+    let (mut bound, proved) = price::lower(&model, &mut tolls[..n], &mut x, &stop);
+    if proved {
+        units.restore(&model, &mut x);
+    }
     // Full inventory rows can both find an order and prove its cost.
     // When the inventory table would clip, try the setup proof first.
     // Keep an incomplete search available for a better feasible point.
     let dates_first = repair::clipped(&model);
-    let mut best = None;
+    let mut best = proved.then_some(bound);
     for dates in [dates_first, !dates_first] {
         if best == Some(bound) || stop() {
             break;

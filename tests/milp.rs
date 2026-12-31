@@ -2900,7 +2900,8 @@ fn the_cheapest_cover_can_mix_both_parts_of_a_large_subset_mask() {
 fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
     // Two products share a production line on two dates. Making
     // both future orders early is cheaper but exceeds capacity.
-    // Carry B and make A on the due date. Each setup uses one slot.
+    // Equal costs make independent price choices tie. Only one order
+    // can move earlier. Each setup uses one slot.
     let mut entries = Vec::new();
     for j in 0..4 {
         entries.push((j, j, -5001.));
@@ -2911,7 +2912,7 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
         entries.push((8 + j / 2, j + 4, 1.));
     }
     let p = Problem::minimize(
-        vec![1., 1., 1., 1., 0., 0., 4., 12., 1., 1.],
+        vec![1., 1., 1., 1., 0., 0., 4., 4., 1., 1.],
         Csr::from_triplets(10, 10, entries).unwrap(),
         Bounds::new(
             vec![
@@ -2947,7 +2948,7 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
     let point = result.incumbent.unwrap();
     assert_eq!(point.violation, 0.);
     assert_eq!(point.objective, 24986.);
-    assert_eq!(&point.x[8..], &[0., 5000.]);
+    assert!(matches!(&point.x[8..], [0., 5000.] | [5000., 0.]));
     for limit in 0..result.iterations {
         let short = solve_milp(
             &p,

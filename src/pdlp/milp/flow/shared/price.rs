@@ -101,21 +101,35 @@ fn drops(hull: &[Line], changes: &mut Vec<(i64, i64)>) {
     }
 }
 
-fn choose(changes: &mut [(i64, i64)], mut room: i64) -> i64 {
+fn choose(changes: &mut [(i64, i64)], mut room: i64, center: bool) -> i64 {
     if room < 0 {
         return MAX_TOLL;
     }
 
     changes.sort_unstable_by_key(|&(toll, _)| -toll);
 
+    // If demand exactly fills the line across a price interval,
+    // a breakpoint can make all tied products change at once.
+    // The midpoint preserves the bound and avoids those ties.
+    // On an unbounded interval one tick beyond the last crossing
+    // suffices. Large tolls there can distort the next coordinate.
+    let unbounded = center && room == 0;
+    let mut high = None;
+    let middle = |low: i64, high: Option<i64>| match high {
+        Some(hi) => low + (hi - low) / 2,
+        None if unbounded => (low + 1).min(MAX_TOLL),
+        None => low,
+    };
     for &(toll, weight) in changes.iter() {
         room -= weight;
-
         if room < 0 {
-            return toll.min(MAX_TOLL);
+            return middle(toll.min(MAX_TOLL), high);
+        }
+        if center && room == 0 {
+            high = Some(toll.min(MAX_TOLL));
         }
     }
-    0
+    middle(0, high)
 }
 
 struct Sweep {
@@ -124,11 +138,47 @@ struct Sweep {
 }
 
 impl Sweep {
+    // The forward distances still contain all shortest path values.
+    // Scanning one order backwards adds one holding charge on its
+    // current quantity. This recovers a minimizing schedule in linear
+    // time without storing predecessor arrays.
+    fn recover(&self, model: &Model, tolls: &[i64], expected: i64, x: &mut [f64]) -> bool {
+        let n = tolls.len();
+        let mut amounts = [0; PERIODS * super::PRODUCTS];
+        for (j, path) in model.lots.chunks_exact(n).enumerate() {
+            let left = &self.rows[j * (n + 1)..][..=n];
+            let mut end = n;
+            let mut qty = 0;
+            let mut carrying = 0;
+            for t in (0..n).rev() {
+                let [d, _, fee, unit, hold, _] = path[t].stage.data;
+                carrying += i64::from(hold) * i64::from(qty);
+                qty += d;
+                let price = if qty == 0 {
+                    0
+                } else {
+                    let cost = carrying + i64::from(fee) + i64::from(unit) * i64::from(qty);
+                    cost * SCALE + i64::from(qty + path[t].time) * tolls[t]
+                };
+                if left[t] + price == left[end] {
+                    amounts[j * n + t] = qty;
+                    end = t;
+                    qty = 0;
+                    carrying = 0;
+                }
+            }
+            debug_assert_eq!(end, 0);
+        }
+        model
+            .accept(&amounts[..model.lots.len()], expected..=expected, x)
+            .is_some()
+    }
+
     // At period t all starts before t already have their new tolls. A
     // path using t ends that order at u. A path skipping t crosses the
     // date on a previous order ending at some u > t. Both can therefore
     // reuse the old suffix distances from u onward.
-    fn update(&mut self, model: &Model, tolls: &mut [i64]) -> i64 {
+    fn update(&mut self, model: &Model, tolls: &mut [i64], center: bool) -> i64 {
         let n = tolls.len();
 
         let half = self.rows.len() / 2;
@@ -176,7 +226,7 @@ impl Sweep {
                 drops(&hull[..len], &mut self.changes);
             }
 
-            *toll = choose(&mut self.changes, room);
+            *toll = choose(&mut self.changes, room, center);
             total -= *toll * i64::from(model.capacity[t]);
 
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
@@ -193,7 +243,12 @@ impl Sweep {
     }
 }
 
-pub(super) fn lower(model: &Model, tolls: &mut [i64], stop: &impl Fn() -> bool) -> i64 {
+pub(super) fn lower(
+    model: &Model,
+    tolls: &mut [i64],
+    x: &mut [f64],
+    stop: &impl Fn() -> bool,
+) -> (i64, bool) {
     let n = model.capacity.len();
     let m = model.lots.len() / n;
     let mut pass = Sweep {
@@ -203,18 +258,32 @@ pub(super) fn lower(model: &Model, tolls: &mut [i64], stop: &impl Fn() -> bool) 
 
     let mut best = 0;
 
-    for _ in 0..4 {
-        if stop() {
-            break;
+    // Extra sweeps can resolve price ties across several dates. Limit
+    // the work by the number of possible order arcs on all paths.
+    let arcs = model.lots.len() * (n + 1) / 2;
+    let rounds = ((1 << 14) / arcs).clamp(4, 16);
+    // When the interior solution still ties, take the smallest
+    // maximizing prices. Keeping scarce capacity cheap can expose
+    // another support and give the stock search cheaper alternatives.
+    for (center, count) in [(true, rounds), (false, 4)] {
+        tolls.fill(0);
+        let mut previous = 0;
+        for _ in 0..count {
+            if stop() {
+                break;
+            }
+            let value = pass.update(model, tolls, center);
+            let rounded = (value + SCALE - 1).max(0) / SCALE;
+            if pass.recover(model, tolls, rounded, x) {
+                return (rounded, true);
+            }
+            if value <= previous {
+                break;
+            }
+            best = best.max(value);
+            previous = value;
         }
-
-        let value = pass.update(model, tolls);
-
-        if value <= best {
-            break;
-        }
-        best = value;
     }
     // Fixed switches leave a network with integral data and charges.
-    (best + SCALE - 1) / SCALE
+    ((best + SCALE - 1) / SCALE, false)
 }

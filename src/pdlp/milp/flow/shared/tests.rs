@@ -170,7 +170,11 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         };
 
         let mut tolls = [0; 2];
-        let mut bound = price::lower(&model, &mut tolls, &|| false);
+        let mut plan = vec![0.; x.len()];
+        let (mut bound, found) = price::lower(&model, &mut tolls, &mut plan, &|| false);
+        if found {
+            assert_eq!(bound, cost as i64);
+        }
         assert!(
             bound <= cost as i64,
             "mask {mask}, lower {bound}, optimum {cost}"
@@ -182,7 +186,6 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
             open += 1;
         }
 
-        let mut plan = vec![0.; x.len()];
         repair::schedule(&model, &mut tolls, &mut bound, None, &mut plan, &|| false);
         assert!(
             bound <= cost as i64,
@@ -191,8 +194,13 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
     }
     assert!(closed > 100 && open > 100);
     assert_eq!(
-        price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| true),
-        0
+        price::lower(
+            &model,
+            &mut [0; PERIODS][..model.capacity.len()],
+            &mut [],
+            &|| true
+        ),
+        (0, false)
     );
 }
 
@@ -212,7 +220,7 @@ fn long_paths_keep_charges_exact_at_the_supported_limits() {
         path[0].time = 0;
     }
 
-    let lower = price::lower(&model, &mut [0; PERIODS][..model.capacity.len()], &|| false);
+    let (lower, _) = price::lower(&model, &mut [0; PERIODS], &mut [0.; 10], &|| false);
     assert!(lower >= PRODUCTS as i64 * i64::from(LIMIT).pow(2));
 }
 
@@ -224,7 +232,7 @@ fn residual_line_plans_are_checked_against_the_split_order() {
 
         let mut x = vec![0.; p.num_vars()];
         let mut tolls = [0; PERIODS];
-        let mut bound = price::lower(&model, &mut tolls[..2], &|| false);
+        let (mut bound, _) = price::lower(&model, &mut tolls[..2], &mut x, &|| false);
         assert!(repair::schedule(
             &model,
             &mut tolls[..2],
@@ -348,4 +356,29 @@ fn alternating_large_and_small_stock_rows_share_one_cost_buffer() {
         assert_eq!(stock::solve(&model, &mut x, &|| false), Some(expected));
         assert_eq!(value(&model, &x), expected as i64);
     }
+}
+
+#[test]
+fn an_interior_line_price_can_separate_two_demand_blocks() {
+    let m = line(vec![5004, 5001], 2, |j, t| {
+        let unit = if t == 0 { 0 } else { 4 + 8 * j as u32 };
+        (
+            [
+                if t == 0 { 1 } else { 5000 },
+                5001,
+                1,
+                unit,
+                1,
+                if t == 0 { 5000 } else { 0 },
+            ],
+            1,
+        )
+    });
+    let mut x = [0.; 12];
+    let mut tolls = [0; 2];
+    let (lower, found) = price::lower(&m, &mut tolls, &mut x, &|| false);
+    assert!(found);
+    assert_eq!(lower, 25003);
+    assert_eq!(value(&m, &x), lower);
+    assert!(tolls[0] > 3 * price::SCALE && tolls[0] < 11 * price::SCALE);
 }
