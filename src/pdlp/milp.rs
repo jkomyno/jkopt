@@ -324,9 +324,7 @@ fn point_objective(p: &Problem, x: &[f64]) -> f64 {
         .map(|(&c, &v)| [c, v])
         .chain([[p.offset(), 1.]]);
 
-    rounding::FilteredDot::from_terms(terms.clone())
-        .rounded(p.num_vars() + 1)
-        .unwrap_or_else(|| rounded_dot(terms))
+    rounding::rounded_pairs(terms)
 }
 
 // Subtract the side before rounding. Otherwise a rejected hint can
@@ -337,9 +335,15 @@ fn row_distance(p: &Problem, x: &[f64], i: usize, lower: f64, upper: f64) -> f64
         .iter()
         .zip(values)
         .map(|(&j, &a)| [a, x[j as usize]]);
+    let dot = rounding::FilteredDot::from_terms(terms.clone().filter(|[_, v]| *v != 0.));
 
-    let dot = rounding::FilteredDot::from_terms(terms.clone());
-
+    // If every product and addition is exact, subtraction rounds
+    // the true slack once. Two distinct binary64 values differ by
+    // at least the smallest subnormal, so the sign survives.
+    if dot.remainders == 0. {
+        let v = dot.dot.sum;
+        return (lower - v).max(v - upper).max(0.);
+    }
     if let Some(value) = dot.rounded(indices.len())
         && lower < value
         && value < upper
@@ -4018,6 +4022,74 @@ mod tests {
 
         for columns in [[0, 0], [1, 0], [2, 3]] {
             assert!(binary_mask(&vars, &columns).is_none());
+        }
+    }
+
+    #[test]
+    fn sparse_point_checks_match_exact_products_at_the_row_sides() {
+        let tiny = f64::from_bits(1);
+        let check = |a: &[f64], x: &[f64]| {
+            let terms = a.iter().zip(x).map(|(&c, &v)| [c, v]);
+            let entries = a.iter().enumerate().map(|(j, &c)| (0, j, c));
+            let mut p = Problem::minimize(
+                a.to_vec(),
+                Csr::from_triplets(1, a.len(), entries).unwrap(),
+                Bounds::free(1),
+                Bounds::free(a.len()),
+            )
+            .unwrap();
+
+            let center = rounded_dot(terms.clone());
+
+            for side in [0., -tiny, center, center.next_down(), center.next_up()] {
+                if !side.is_finite() {
+                    continue;
+                }
+                p.set_offset(-side).unwrap();
+
+                for sign in [1., -1.] {
+                    let slack = rounded_dot(
+                        terms
+                            .clone()
+                            .map(|[a, x]| [sign * a, x])
+                            .chain([[-sign * side, 1.]]),
+                    );
+
+                    if sign == 1. {
+                        assert_eq!(point_objective(&p, x).to_bits(), slack.to_bits());
+                    }
+                    let (lo, hi) = if sign == 1. {
+                        (side, f64::INFINITY)
+                    } else {
+                        (f64::NEG_INFINITY, side)
+                    };
+                    let distance = if slack.is_sign_negative() {
+                        (-slack).max(tiny)
+                    } else {
+                        0.
+                    };
+                    assert_eq!(row_distance(&p, x, 0, lo, hi), distance);
+                }
+            }
+        };
+        check(&[1., 0., -1.], &[-0., f64::MAX, 0.]);
+        check(&[tiny], &[-0.5]);
+        check(&[1., f64::EPSILON], &[1., 0.5]);
+        check(&[f64::MAX, 1., -f64::MAX], &[2., 1., 2.]);
+        check(&[f64::MAX], &[1.]);
+
+        let mut next = random_index(387315);
+
+        for _ in 0..512 {
+            let a: [f64; 12] =
+                std::array::from_fn(|_| (next(17) as f64 - 8.) * 2_f64.powi(next(121) as i32 - 60));
+
+            let x: [f64; 12] = std::array::from_fn(|_| match next(4) {
+                0 | 1 => 0.,
+                2 => 1.,
+                _ => (next(1000) as f64 - 500.) / 99.,
+            });
+            check(&a, &x);
         }
     }
 
