@@ -4,20 +4,23 @@
 #![forbid(unsafe_code)]
 
 use allocation_counter::measure;
-use jkopt::{MilpStatus, Settings, parse_mps};
+use jkopt::{MilpStatus, Settings, Solver, Status, parse_mps};
 use std::error::Error;
 use std::path::Path;
 use std::{env, fs, hint::black_box};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
-    let limit = args
+    let mode = args
         .next()
-        .ok_or("expected a node cap and MPS paths")?
-        .parse::<u64>()?;
+        .ok_or("expected a node cap or --simplex, then MPS paths")?;
+    let limit = match mode.as_str() {
+        "--simplex" => None,
+        _ => Some(mode.parse::<u64>()?),
+    };
     let paths = args.collect::<Vec<_>>();
-    if limit == 0 || paths.is_empty() {
-        return Err("expected a positive node cap and at least one path".into());
+    if limit == Some(0) || paths.is_empty() {
+        return Err("expected a positive node cap or --simplex and at least one path".into());
     }
 
     // Large allocations need to be counted even when an OS profiler
@@ -26,9 +29,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert_eq!(control.bytes_max, 1_234_567);
     assert_eq!(control.bytes_current, 0);
 
-    println!(
-        "name\tstatus\tobjective\tbound\tviolation\tnodes\titerations\tallocations\ttotal_bytes\tpeak_live_bytes"
-    );
+    if limit.is_some() {
+        println!(
+            "name\tstatus\tobjective\tbound\tviolation\tnodes\titerations\tallocations\ttotal_bytes\tpeak_live_bytes"
+        );
+    } else {
+        println!(
+            "name\tstatus\tobjective\tprimal\tdual\tgap\titerations\tallocations\ttotal_bytes\tpeak_live_bytes"
+        );
+    }
     for path in paths {
         let name = Path::new(&path)
             .file_stem()
@@ -43,6 +52,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             tolerance: 1e-8,
             threads: 1,
             ..Settings::default()
+        };
+        let Some(limit) = limit else {
+            if !model.integer_columns.is_empty() {
+                return Err(format!("expected a continuous LP on {name}").into());
+            }
+            // As for MILP, include setup and the returned point. Keep parsing
+            // and output formatting outside the allocation counter.
+            let mut answer = None;
+            let stats = measure(|| {
+                answer = Some(Solver::new_simplex(&model.problem, settings).map(|mut s| s.solve()));
+            });
+            let solution = answer.ok_or("missing solve")??;
+            if solution.status != Status::Optimal {
+                return Err(format!("unexpected stop on {name} ({:?})", solution.status).into());
+            }
+            println!(
+                "{name}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                solution.status,
+                solution.objective,
+                solution.residuals.primal,
+                solution.residuals.dual,
+                solution.residuals.gap,
+                solution.iterations,
+                stats.count_total,
+                stats.bytes_total,
+                stats.bytes_max
+            );
+            continue;
         };
         let mut answer = None;
         let stats = measure(|| answer = Some(model.solve_milp(settings, limit)));

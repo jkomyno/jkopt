@@ -1,7 +1,8 @@
-"""Build the single-threaded MILP allocation probe against a local checkout.
+"""Build the single-threaded MILP and simplex allocation probe against a checkout.
 
 Place the counting allocator only in a temporary Cargo project. Use the same
-locked solver dependencies as the checkout. The result is a standalone binary.
+locked solver dependencies as the checkout. Pass the binary a MILP node
+limit or --simplex, followed by one or more MPS paths.
 """
 
 import argparse
