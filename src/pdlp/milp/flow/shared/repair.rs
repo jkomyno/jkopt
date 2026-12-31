@@ -5,6 +5,7 @@
 
 use super::{Lot, Model, PERIODS, PRODUCTS, price::SCALE};
 
+mod conflicts;
 mod support;
 mod trace;
 
@@ -358,7 +359,9 @@ pub(super) fn schedule(
     }
 
     *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
-    trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop) || feasible
+    trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop)
+        || conflicts::improve(&mut work, &mut plan, model, order, lower, x, stop)
+        || feasible
 }
 
 #[cfg(test)]

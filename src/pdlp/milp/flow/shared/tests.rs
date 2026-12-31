@@ -241,3 +241,53 @@ fn residual_line_plans_are_checked_against_the_split_order() {
         ));
     }
 }
+
+pub(super) fn line(
+    capacity: Vec<u32>,
+    items: usize,
+    mut data: impl FnMut(usize, usize) -> ([u32; 6], u32),
+) -> Model {
+    let n = capacity.len();
+    let mut lots = Vec::new();
+    for j in 0..items {
+        for t in 0..n {
+            let (data, time) = data(j, t);
+            let col = u16::try_from(3 * lots.len()).unwrap();
+            let stage = Stage {
+                produce: col,
+                switch: col + 1,
+                stock: Some(col + 2),
+                data,
+            };
+            lots.push(Lot { stage, time });
+        }
+    }
+    Model { capacity, lots }
+}
+
+pub(super) fn value(model: &Model, x: &[f64]) -> i64 {
+    let n = model.capacity.len();
+    let mut load = [0; PERIODS];
+    let mut value = 0;
+    for (i, lot) in model.lots.iter().enumerate() {
+        let t = i % n;
+        let [d, limit, fee, unit, hold, max_stock] = lot.stage.data;
+        let q = x[3 * i];
+        let open = x[3 * i + 1];
+        let stock = x[3 * i + 2];
+        let prior = if t == 0 { 0. } else { x[3 * i - 1] };
+        assert_eq!(open, f64::from(q > 0.));
+        assert_eq!(q.fract(), 0.);
+        assert!((0. ..=f64::from(limit)).contains(&q));
+        assert_eq!(prior + q, f64::from(d) + stock);
+        assert!((0. ..=f64::from(max_stock)).contains(&stock));
+        load[t] += q as u32 + lot.time * (open as u32);
+        value += i64::from(unit) * q as i64
+            + i64::from(fee) * open as i64
+            + i64::from(hold) * stock as i64;
+    }
+    for (used, allowed) in load.iter().zip(&model.capacity) {
+        assert!(used <= allowed);
+    }
+    value
+}
