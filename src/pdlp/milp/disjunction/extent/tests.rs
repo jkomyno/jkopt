@@ -222,13 +222,55 @@ fn every_returned_certificate_agrees_with_half_unit_enumeration() {
 fn jumps_follow_fractional_thresholds_and_skip_joint_repairs() {
     let p = two([[2., -3., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
     let m = Extent::read(&p, &IDS).unwrap();
-    let x = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    let (x, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    assert_eq!(lower, m.upper(&x));
     assert_eq!(x.x[..3], [1.5, 0., 1.5]);
     assert!(proof::prove(&m, &x, &|| false));
     assert!(raise::find(&m, &p, &IDS, &|| true).is_none());
     let p = two([[2., 1., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
     let m = Extent::read(&p, &IDS).unwrap();
     assert!(raise::find(&m, &p, &IDS, &|| false).is_none());
+}
+
+#[test]
+fn a_rounded_lower_price_cannot_certify_the_more_expensive_choice() {
+    // At T=1, delaying x costs one bit more than delaying y. Both
+    // prices round down to 2. Try the expensive move first.
+    let p = two(
+        [[1., -1., 1.], [-1., 1., 1.]],
+        [1_f64.next_up(), 1., 1.],
+        false,
+        32.,
+    );
+    let m = Extent::read(&p, &IDS).unwrap();
+    let (point, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    assert_eq!(point.x[..3], [1., 0., 1.]);
+    assert_eq!(lower, 2.);
+    assert!(m.upper(&point) > lower);
+    assert!(!proof::prove(&m, &point, &|| false));
+}
+
+#[test]
+fn jumps_certify_each_least_point_against_direct_enumeration() {
+    for d in 1..=4 {
+        for e in 1..=5 {
+            for w in [0., 1., 2., 11.] {
+                let p = two(
+                    [[1., -1., f64::from(d)], [-1., 1., f64::from(e)]],
+                    [w, 3., 2.],
+                    true,
+                    32.,
+                );
+                let m = Extent::read(&p, &IDS).unwrap();
+                let (point, lower) = raise::find(&m, &p, &IDS, &|| false).unwrap();
+                let exact = (f64::from(d) * (w + 2.)).min(f64::from(e) * 5.);
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, exact);
+                assert_eq!(lower, exact);
+                assert_eq!(m.upper(&point), lower);
+            }
+        }
+    }
 }
 
 #[test]

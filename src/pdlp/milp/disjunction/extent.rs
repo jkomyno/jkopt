@@ -501,10 +501,14 @@ pub(in super::super) fn solve(
         }
     }
 
-    let point = raise::find(&m, p, ids, &stop).or_else(|| grid::find(&m, p, ids, &stop))?;
+    let (point, lower) = raise::find(&m, p, ids, &stop)
+        .or_else(|| grid::find(&m, p, ids, &stop).map(|p| (p, f64::NEG_INFINITY)))?;
 
     found();
 
     let cost = sign * point.objective;
-    (proof::prove(&m, &point, &stop) && !stop()).then_some((point, cost))
+    // A downward price can equal the rounded cost of a strictly
+    // more expensive point. Compare with its upward price instead.
+    ((lower >= m.upper(&point) || proof::prove(&m, &point, &stop)) && !stop())
+        .then_some((point, cost))
 }

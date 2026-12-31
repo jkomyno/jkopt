@@ -1,15 +1,17 @@
-//! A primal search for alternatives with at most one positive coefficient
-//! per inequality. From a lower corner any deficient row tells us which
-//! coordinate has to increase. Jumps can miss through rounding or a work
-//! limit. Only the separate interval proof is allowed to exclude solutions.
+//! Search alternatives with at most one positive coefficient per row.
+//! Each move is a necessary increase for every solution of that arm.
+//! A completed search bounds all assignments from below, even when
+//! rounding makes a move too small to satisfy the original inequality.
 
-use super::{AXES, Extent, GROUPS, Group, Incumbent, Problem, WIDTH, point};
+use super::{
+    AXES, Extent, GROUPS, Group, Incumbent, LIMIT, Problem, WIDTH, point, product, quotient, sum,
+};
 
 struct Search {
     cost: f64,
     best: [f64; AXES],
     budget: usize,
-    // Revisiting a group must enforce the previously selected alternative.
+    // Revisit a selected arm when one of its inputs changes.
     selected: [u8; GROUPS],
 }
 
@@ -17,7 +19,7 @@ fn increase(m: &Extent, g: &Group, k: usize, mut lo: [f64; WIDTH]) -> Option<[f6
     for f in &m.faces[m.arms[k].faces.clone()] {
         if let Some((i, j)) = f.difference {
             let (i, j) = (i as usize, j as usize);
-            lo[i] = lo[i].max(lo[j] + f.rhs);
+            lo[i] = lo[i].max(sum(lo[j], f.rhs).0);
 
             if lo[i] > m.axes[g.axes[i]].hi {
                 return None;
@@ -33,13 +35,15 @@ fn increase(m: &Extent, g: &Group, k: usize, mut lo: [f64; WIDTH]) -> Option<[f6
             if a > 0. {
                 positive = Some((i, a));
             } else {
-                rhs -= a * lo[i];
+                rhs = sum(rhs, -product(a, lo[i]).1).0;
             }
         }
         if let Some((i, a)) = positive {
-            lo[i] = lo[i].max(rhs / a);
+            // Cap growth along cycles. A clipped lower bound can only
+            // weaken the search, and keeps subsequent products finite.
+            lo[i] = lo[i].max(quotient(rhs, a).0.min(LIMIT * LIMIT));
 
-            if lo[i] > m.axes[g.axes[i]].hi || !lo[i].is_finite() {
+            if lo[i] > m.axes[g.axes[i]].hi {
                 return None;
             }
         } else if rhs > 0. {
@@ -60,10 +64,12 @@ impl Search {
         let mut cost = 0.;
 
         for (j, v) in m.axes.iter().enumerate() {
-            cost += v.cost * x[j];
-            peak = peak.max(x[j] + v.tail);
+            cost = sum(cost, product(v.cost, x[j]).0).0;
+            if v.tail.is_finite() {
+                peak = peak.max(sum(x[j], v.tail).0);
+            }
         }
-        cost += m.peak.cost * peak;
+        cost = sum(cost, product(m.peak.cost, peak).0).0;
 
         if cost >= self.cost {
             return;
@@ -77,6 +83,7 @@ impl Search {
         'groups: for (t, g) in m.groups.iter().enumerate() {
             let lo = g.axes.map(|j| x[j]);
             let mut active = 0u32;
+            let mut first = 0;
             let mut gain = f64::INFINITY;
             let fixed = self.selected[t] as usize;
             let arms = if fixed < g.arms.len() {
@@ -95,29 +102,44 @@ impl Search {
                     continue 'groups;
                 }
 
-                active |= 1 << (k - g.arms.start);
+                // The selected coordinates are distinct. Charge each
+                // necessary increase once, then add any increase of T.
                 let mut price = cost;
                 let mut finish = peak;
 
                 for i in 0..g.support.count_ones() as usize {
                     let v = m.axes[g.axes[i]];
-                    finish = finish.max(next[i] + v.tail);
-                    price += v.cost * (next[i] - lo[i]);
+                    if next[i] > lo[i] {
+                        if v.tail.is_finite() {
+                            finish = finish.max(sum(next[i], v.tail).0);
+                        }
+                        price = sum(price, product(v.cost, sum(next[i], -lo[i]).0).0).0;
+                    }
                 }
-                gain = gain.min(price + (finish - peak) * m.peak.cost);
+                if finish > peak {
+                    price = sum(price, product(m.peak.cost, sum(finish, -peak).0).0).0;
+                }
+                if price >= self.cost {
+                    continue;
+                }
+                active |= 1 << (k - g.arms.start);
+                if price < gain {
+                    gain = price;
+                    first = k - g.arms.start;
+                }
             }
-            if active == 0 || gain >= self.cost {
+            if active == 0 {
                 return;
             }
             let score = (active.count_ones(), -gain);
 
             if score < best {
-                split = Some((t, active));
+                split = Some((t, active, first));
                 best = score;
             }
         }
 
-        let Some((t, mut active)) = split else {
+        let Some((t, mut active, first)) = split else {
             self.cost = cost;
             self.best = *x;
             return;
@@ -127,11 +149,13 @@ impl Search {
         let saved = self.selected[t];
         let lo = g.axes.map(|j| x[j]);
 
+        // Try the cheapest move first. This only changes search order.
+        let mut choice = first;
         while active != 0 && self.budget > 0 {
-            let choice = active.trailing_zeros() as usize;
-            active &= active - 1;
+            active &= !(1 << choice);
             let Some(raised) = increase(m, g, g.arms.start + choice, lo) else {
-                continue;
+                self.budget = 0;
+                return;
             };
 
             let mut next = *x;
@@ -146,6 +170,7 @@ impl Search {
             self.selected[t] = choice as u8;
             self.visit(m, &next, depth + 1, stop);
             self.selected[t] = saved;
+            choice = active.trailing_zeros() as usize;
         }
     }
 }
@@ -155,7 +180,7 @@ pub(super) fn find(
     p: &Problem,
     ids: &[usize],
     stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
+) -> Option<(Incumbent, f64)> {
     if m.faces
         .iter()
         .any(|f| f.a.iter().filter(|&&a| a > 0.).count() > 1)
@@ -181,5 +206,5 @@ pub(super) fn find(
         return None;
     }
 
-    point(m, p, ids, |j| search.best[j])
+    Some((point(m, p, ids, |j| search.best[j])?, search.cost))
 }
