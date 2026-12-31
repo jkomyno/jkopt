@@ -12,6 +12,9 @@ use super::super::{Incumbent, Problem, binary_mask, candidate, rounded_dot, row_
 const QUANTITY: f64 = 1024.;
 const PRICE: f64 = (1_u64 << 60) as f64;
 const INF: i128 = 1 << 125;
+const MAX_PERIODS: usize = 128;
+// One starting level, at most two forward and one backward per period.
+const MAX_LEVELS: usize = 1 + 3 * MAX_PERIODS;
 
 #[derive(Default)]
 struct Period {
@@ -21,7 +24,6 @@ struct Period {
     capacity: u32,
     required: usize,
     setup: i128,
-    levels: Vec<u32>,
 }
 
 // Defining row, output column and coefficient of an accounting total.
@@ -41,25 +43,31 @@ struct Inventory {
 // later upper bound. A smaller future capacity can bind even when there
 // is no order there. Looking backward, only a full tank can supply the
 // intervening positive demands without an order.
-fn levels(stages: &[Period], i: usize) -> Vec<u32> {
+fn levels(stages: &[Span], i: usize, values: &mut [u32; MAX_LEVELS]) -> usize {
     let n = stages.len();
     let previous = &stages[(i + n - 1) % n];
     let limit = previous.capacity - previous.demand;
-    let mut values = vec![0];
+    values[0] = 0;
+    let mut len = 1;
+    let mut add = |value| {
+        values[len] = value;
+        len += 1;
+    };
+
     let mut demand = 0;
 
     for k in 0..n {
         let p = &stages[(i + k) % n];
 
         if demand + p.capacity <= limit {
-            values.push(demand + p.capacity);
+            add(demand + p.capacity);
         }
         demand += p.demand;
 
         if demand > limit {
             break;
         }
-        values.push(demand);
+        add(demand);
     }
 
     let mut demand = 0;
@@ -71,52 +79,189 @@ fn levels(stages: &[Period], i: usize) -> Vec<u32> {
         if let Some(stock) = p.capacity.checked_sub(demand)
             && stock <= limit
         {
-            values.push(stock);
+            add(stock);
         }
         if demand >= 1 << 30 {
             break;
         }
     }
-    values.sort_unstable();
-    values.dedup();
-    values
+
+    let v = &mut values[..len];
+    v.sort_unstable();
+
+    let mut unique = 1;
+
+    for k in 1..v.len() {
+        if v[k] != v[unique - 1] {
+            v[unique] = v[k];
+            unique += 1;
+        }
+    }
+    unique
 }
 
-// For ending stock t and demand d, order d + t - s from prior stock s.
-// The best positive order needs one running minimum over s < d + t.
-// Equality pays no setup and remains available even at a closed supplier.
-fn transition(
-    p: &Period,
-    next: &Period,
+// Removing forced zero orders leaves a subset of the original stock
+// levels at each surviving period. Count the uncontracted work once.
+fn effort(cycle: &[Period]) -> u64 {
+    let mut spans = [Span::default(); MAX_PERIODS];
+    let edges = &mut spans[..cycle.len()];
+
+    for (edge, p) in edges.iter_mut().zip(cycle) {
+        edge.capacity = p.capacity;
+        edge.demand = p.demand;
+    }
+
+    let mut buf = [0; MAX_LEVELS];
+    let mut entries = 0;
+    let mut first = usize::MAX;
+
+    for i in 0..edges.len() {
+        let width = levels(edges, i, &mut buf);
+        entries += width;
+        first = first.min(width);
+    }
+    (entries * first) as u64
+}
+
+// Between purchase opportunities every balance fixes the previous
+// stock to the ending stock plus the remaining demand. Collapse that
+// run to one edge. Capacity at *each* period still limits ending stock.
+#[derive(Clone, Copy, Default)]
+struct Span {
+    start: usize,
+    end: usize,
+    demand: u32,
+    capacity: u32,
+    base: usize,
+    width: usize,
+    carry: i128,
+    unit: i128,
+    setup: i128,
+}
+
+fn combine(
+    cycle: &[Period],
     rates: &[i128],
     mask: usize,
-    before: &[i128],
-    after: &mut [i128],
-    via: &mut [usize],
-) {
-    let price = rates[p.order];
-    let open = mask & p.required == p.required;
-    let mut k = 0;
-    let mut best = (INF, 0);
+    spans: &mut [Span],
+) -> Option<(usize, i128)> {
+    let n = cycle.len();
+    let first = cycle.iter().position(|p| mask & p.required == p.required)?;
+    let mut i = first;
+    let mut used = 0;
+    let mut fixed = 0;
 
-    for (i, &t) in next.levels.iter().enumerate() {
-        let target = p.demand + t;
+    loop {
+        let end = i;
+        let mut demand = 0;
+        let mut carry = 0;
+        let mut limit = u32::MAX;
 
-        while k < p.levels.len() && p.levels[k] < target {
-            if open && before[k] < INF {
-                let score = before[k] - price * i128::from(p.levels[k]);
-                best = best.min((score, k));
+        loop {
+            // A stock rate applies to every unit carried to the end and
+            // to the intervening demand already known on this backward walk.
+            let rate = rates[cycle[i].stock];
+            fixed += rate * i128::from(demand);
+            carry += rate;
+            i = if i == 0 { n - 1 } else { i - 1 };
+            let p = &cycle[i];
+            demand += p.demand;
+            limit = limit.min(p.capacity.checked_sub(demand)?);
+
+            if mask & p.required == p.required {
+                break;
             }
-            k += 1;
         }
 
-        let mut choice = (best.0 + price * i128::from(target) + p.setup, best.1);
+        spans[used] = Span {
+            start: i,
+            end,
+            demand,
+            capacity: limit + demand,
+            carry,
+            unit: rates[cycle[i].order],
+            setup: cycle[i].setup,
+            ..Span::default()
+        };
 
-        if p.levels.get(k) == Some(&target) && before[k] <= choice.0 {
-            choice = (before[k], k);
+        used += 1;
+
+        if i == first {
+            break;
         }
-        after[i] = (choice.0 + rates[next.stock] * i128::from(t)).min(INF);
-        via[i] = choice.1;
+    }
+    let edges = &mut spans[..used];
+    edges.reverse();
+
+    Some((used, fixed))
+}
+
+// Compute the stock levels after contracting all forced balances.
+// The original levels include many boundaries inside those runs.
+fn positions(edges: &mut [Span], flat: &mut Vec<u32>) -> (usize, usize) {
+    let mut values = [0; MAX_LEVELS];
+    let mut first = 0;
+    let mut widest = 0;
+    let mut shortest = usize::MAX;
+    let n = edges.len();
+
+    flat.clear();
+
+    for k in 0..n {
+        let width = levels(edges, k, &mut values);
+        let prior = &mut edges[(k + n - 1) % n];
+        prior.base = flat.len();
+        prior.width = width;
+        flat.extend_from_slice(&values[..width]);
+        widest = widest.max(width);
+
+        if width < shortest {
+            first = k;
+            shortest = width;
+        }
+    }
+    edges.rotate_left(first);
+
+    (shortest, widest)
+}
+
+impl Span {
+    // At ending stock t, buying a positive quantity costs
+    // price * (demand + t - s) + setup. Take one running minimum of
+    // prior_cost(s) - price * s. Equality avoids the setup charge.
+    fn transition(
+        &self,
+        source: &[u32],
+        target_levels: &[u32],
+        before: &[i128],
+        after: &mut [i128],
+        via: &mut [u16],
+    ) {
+        let price = self.unit;
+        let mut k = 0;
+        let mut best = (INF, 0);
+
+        for (i, &t) in target_levels.iter().enumerate() {
+            let target = self.demand + t;
+
+            while k < source.len() && source[k] < target {
+                if before[k] < INF {
+                    let score = before[k] - price * i128::from(source[k]);
+                    best = best.min((score, k));
+                }
+                k += 1;
+            }
+            let mut choice = (best.0 + price * i128::from(target) + self.setup, best.1);
+
+            if source.get(k) == Some(&target) && before[k] <= choice.0 {
+                choice = (before[k], k);
+            }
+            after[i] = (choice.0 + self.carry * i128::from(t)).min(INF);
+
+            if !via.is_empty() {
+                via[i] = choice.1 as u16;
+            }
+        }
     }
 }
 
@@ -126,26 +271,43 @@ fn price_cycle(
     mask: usize,
     stop: &impl Fn() -> bool,
     mut point: Option<&mut [f64]>,
+    flat: &mut Vec<u32>,
 ) -> Option<i128> {
-    let width = cycle.iter().map(|p| p.levels.len()).max()?;
-    let mut before = vec![INF; width];
-    let mut after = before.clone();
+    if stop() {
+        return None;
+    }
 
-    let mut via = vec![0; width * cycle.len()];
+    let mut spans = [Span::default(); MAX_PERIODS];
+    let Some((len, fixed)) = combine(cycle, rates, mask, &mut spans) else {
+        return Some(INF);
+    };
+    let edges = &mut spans[..len];
+    let (first, width) = positions(edges, flat);
+    let at = |e: &Span| &flat[e.base..e.base + e.width];
+    let mut before = &mut [0; MAX_LEVELS];
+    let mut after = &mut [0; MAX_LEVELS];
+
+    // Only the final reconstruction reads predecessors. Pricing each
+    // supplier combination needs two layers of costs and no traceback.
+    let stride = if point.is_some() { width } else { 0 };
+    let mut via = vec![0u16; stride * len];
     let mut best = INF;
 
-    for start in 0..cycle[0].levels.len() {
+    for start in 0..first {
         if stop() {
             return None;
         }
 
-        before.fill(INF);
+        before[..first].fill(INF);
         before[start] = 0;
+        let mut source = at(&edges[len - 1]);
 
-        for (i, parents) in via.chunks_exact_mut(width).enumerate() {
-            let next = &cycle[(i + 1) % cycle.len()];
-            transition(&cycle[i], next, rates, mask, &before, &mut after, parents);
+        for (i, edge) in edges.iter().enumerate() {
+            let parents = &mut via[i * stride..(i + 1) * stride];
+            let next = at(edge);
+            edge.transition(source, next, before, after, parents);
             std::mem::swap(&mut before, &mut after);
+            source = next;
         }
         if before[start] >= best {
             continue;
@@ -155,18 +317,32 @@ fn price_cycle(
         if let Some(x) = point.as_deref_mut() {
             let mut j = start;
 
-            for (i, p) in cycle.iter().enumerate().rev() {
-                let ending = cycle[(i + 1) % cycle.len()].levels[j];
-                j = via[i * width + j];
-                let prior = p.levels[j];
+            for (i, edge) in edges.iter().enumerate().rev() {
+                let ending = at(edge)[j];
+                j = usize::from(via[i * width + j]);
+                let p = &cycle[edge.start];
+                let prior = at(&edges[(i + len - 1) % len])[j];
                 x[p.stock] = f64::from(prior) / QUANTITY;
-                x[p.order] = f64::from(ending + p.demand - prior) / QUANTITY;
+                x[p.order] = f64::from(ending + edge.demand - prior) / QUANTITY;
+                let mut stock = ending;
+                let mut k = edge.end;
+
+                loop {
+                    k = if k == 0 { cycle.len() - 1 } else { k - 1 };
+
+                    if k == edge.start {
+                        break;
+                    }
+                    stock += cycle[k].demand;
+                    x[cycle[k].stock] = f64::from(stock) / QUANTITY;
+                    x[cycle[k].order] = 0.;
+                }
             }
             debug_assert_eq!(j, start);
         }
     }
 
-    Some(best)
+    Some((best + fixed).min(INF))
 }
 
 // Include the empty set even when no supplier is shared.
@@ -175,7 +351,7 @@ fn subsets(mask: usize) -> impl Iterator<Item = usize> {
 }
 
 impl Inventory {
-    fn minimum(&self, stop: &impl Fn() -> bool) -> Option<(usize, i128)> {
+    fn minimum(&self, stop: &impl Fn() -> bool, flat: &mut Vec<u32>) -> Option<(usize, i128)> {
         let mut costs = vec![0; 1 << self.fees.len()];
 
         for mask in 1..costs.len() {
@@ -195,7 +371,7 @@ impl Inventory {
                     continue;
                 }
 
-                let price = price_cycle(cycle, &self.rates, local, stop, None)?;
+                let price = price_cycle(cycle, &self.rates, local, stop, None, flat)?;
 
                 for extra in subsets(free) {
                     let total = &mut costs[local | extra];
@@ -218,7 +394,8 @@ pub(in crate::pdlp::milp) fn solve(
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let model = Inventory::read(p, ids, &stop)?;
-    let (mask, cost) = model.minimum(&stop)?;
+    let mut flat = Vec::new();
+    let (mask, cost) = model.minimum(&stop, &mut flat)?;
 
     if cost >= INF || stop() {
         return None;
@@ -227,7 +404,7 @@ pub(in crate::pdlp::milp) fn solve(
     let mut x = vec![0.; p.num_vars()];
 
     for cycle in &model.cycles {
-        price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x))?;
+        price_cycle(cycle, &model.rates, mask, &stop, Some(&mut x), &mut flat)?;
     }
 
     for &(order, gate) in &model.switches {

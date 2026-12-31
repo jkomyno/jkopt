@@ -136,14 +136,17 @@ fn dense(cycle: &[Period], rates: &[i128], mask: usize) -> i128 {
 
 #[test]
 fn a_smaller_future_tank_can_be_full_without_an_order() {
-    let cycle = [(2, 2), (7, 7), (5, 2), (2, 1)].map(|(capacity, demand)| Period {
+    let cycle = [(2, 2), (7, 7), (5, 2), (2, 1)].map(|(capacity, demand)| Span {
         capacity,
         demand,
-        ..Period::default()
+        ..Span::default()
     });
+
     // Ordering four units at stage 2 leaves two for stage 3. Its
     // capacity binds even though its demand is only one.
-    assert_eq!(levels(&cycle, 3), [0, 1, 2, 3]);
+    let mut buffer = [0; MAX_LEVELS];
+    let len = levels(&cycle, 3, &mut buffer);
+    assert_eq!(buffer[..len], [0, 1, 2, 3]);
 }
 
 #[test]
@@ -152,7 +155,7 @@ fn sparse_levels_match_all_stock_transitions() {
 
     for seed in 0..1024 {
         let n = 2 + draw(5);
-        let mut cycle: Vec<_> = (0..n)
+        let cycle: Vec<_> = (0..n)
             .map(|i| {
                 let capacity = 2 + draw(7);
                 Period {
@@ -162,21 +165,41 @@ fn sparse_levels_match_all_stock_transitions() {
                     demand: (1 + draw(capacity)) as u32,
                     setup: draw(11) as i128,
                     required: draw(4),
-                    ..Period::default()
                 }
             })
             .collect();
-
-        for i in 0..n {
-            cycle[i].levels = levels(&cycle, i);
-        }
 
         let rates = (0..2 * n).map(|_| draw(9) as i128).collect::<Vec<_>>();
 
         for mask in 0..4 {
             let expected = dense(&cycle, &rates, mask);
-            let actual = price_cycle(&cycle, &rates, mask, &|| false, None);
+            let mut flat = Vec::new();
+            let actual = price_cycle(&cycle, &rates, mask, &|| false, None, &mut flat);
             assert_eq!(actual, Some(expected), "seed {seed}, mask {mask}");
+            let mut x = vec![-1.; 2 * n];
+            let recovered = price_cycle(&cycle, &rates, mask, &|| false, Some(&mut x), &mut flat);
+            assert_eq!(recovered, actual);
+
+            if expected == INF {
+                continue;
+            }
+
+            let mut cost = 0;
+
+            for (i, p) in cycle.iter().enumerate() {
+                let order = x[p.order] * QUANTITY;
+                let stock = x[p.stock] * QUANTITY;
+                let end = x[cycle[(i + 1) % n].stock] * QUANTITY;
+                assert!(order >= 0. && stock >= 0. && order + stock <= f64::from(p.capacity));
+                assert_eq!(order + stock, end + f64::from(p.demand));
+
+                if order > 0. {
+                    assert_eq!(p.required & mask, p.required);
+                    cost += p.setup;
+                }
+                cost += rates[p.order] * (order as i128) + rates[p.stock] * (stock as i128);
+            }
+            assert_eq!(cost, expected);
         }
     }
 }
@@ -198,17 +221,15 @@ fn demand_and_price_must_scale_without_rounding() {
 #[test]
 fn shared_fees_partition_the_table_across_overlapping_cycles() {
     let cycle = |a, b| {
-        let mut periods = [a, b].map(|required| Period {
-            demand: 1,
-            capacity: 2,
-            required,
-            ..Period::default()
-        });
-
-        for k in 0..2 {
-            periods[k].levels = levels(&periods, k);
-        }
-        Vec::from(periods)
+        [a, b]
+            .into_iter()
+            .map(|required| Period {
+                demand: 1,
+                capacity: 2,
+                required,
+                ..Period::default()
+            })
+            .collect()
     };
     let mut model = Inventory {
         cycles: vec![cycle(1, 4), cycle(4, 2)],
@@ -219,10 +240,10 @@ fn shared_fees_partition_the_table_across_overlapping_cycles() {
     };
 
     // The shared supplier can serve both cycles. Supplier 8 is unused.
-    assert_eq!(model.minimum(&|| false), Some((4, 4)));
+    assert_eq!(model.minimum(&|| false, &mut Vec::new()), Some((4, 4)));
     model.fees[2] = 6;
-    assert_eq!(model.minimum(&|| false), Some((3, 5)));
+    assert_eq!(model.minimum(&|| false, &mut Vec::new()), Some((3, 5)));
     model.cycles.push(cycle(8, 8));
-    assert_eq!(model.minimum(&|| false), Some((11, 6)));
-    assert_eq!(model.minimum(&|| true), None);
+    assert_eq!(model.minimum(&|| false, &mut Vec::new()), Some((11, 6)));
+    assert_eq!(model.minimum(&|| true, &mut Vec::new()), None);
 }

@@ -1,7 +1,7 @@
 //! Read a relaxation. Every discarded condition is checked on the lift.
 
 use super::super::super::links::gated_columns;
-use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, levels};
+use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, effort};
 
 pub(super) fn scaled(v: f64, scale: f64, bits: u32) -> Option<i128> {
     let n = v * scale;
@@ -281,17 +281,13 @@ impl Inventory {
                 }
             }
 
-            if cycle.len() > 128 || (cycles.len() + 1) << fees.len() > 1 << 22 || stop() {
+            if cycle.len() > super::MAX_PERIODS
+                || (cycles.len() + 1) << fees.len() > 1 << 22
+                || stop()
+            {
                 return None;
             }
-            for k in 0..cycle.len() {
-                cycle[k].levels = levels(&cycle, k);
-            }
-
-            let start = (0..cycle.len()).min_by_key(|&k| cycle[k].levels.len())?;
-            cycle.rotate_left(start);
-            let entries: u64 = cycle.iter().map(|p| p.levels.len() as u64).sum();
-            work += entries * cycle[0].levels.len() as u64 * ((1 << used.count_ones()) + 1);
+            work += effort(&cycle) * ((1 << used.count_ones()) + 1);
 
             if work > 1 << 24 {
                 return None;
