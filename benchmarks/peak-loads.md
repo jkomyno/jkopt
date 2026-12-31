@@ -1,5 +1,9 @@
 # Proving a schedule’s peak load
 
+The [later scheduling study](milp-loads.md) adds lower bounds for
+competing resources, interval ordering and placement tests on longer
+schedules. This page describes the earlier solver and comparison.
+
 At 2,528 nodes, `bppc4-08` took 5.6% longer in the [third replay](regressions.md#third-full-replay)
 at the same cost and bound. There are 20 jobs, 1,454 possible
 placements and 91 load rows. The [interval solver](../src/pdlp/milp/peak/interval.rs)

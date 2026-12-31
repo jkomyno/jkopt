@@ -281,6 +281,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [six orderings](benchmarks/milp-charges.md#keeping-a-bound-before-the-first-point)
   of `aligninq` the number of available bounds rose from three to six
   at 64 LPs. None of the six searches closed the gap.
+- [x] **Resolve peak schedules across resource choices and long intervals.**
+  [3,808 paired trials](benchmarks/milp-loads.md) reached every
+  optimum with a combined one LP and 584 pivots. There were 1,360
+  new passes. Peak memory and requested bytes never increased in
+  4,254 paired heap measurements.
+- [x] **Recover points across signed copies of large price equations.**
+  [42 trials](benchmarks/milp-loads.md#recovering-the-full-price-equation)
+  eliminated 26 numerical errors on `sp98ir`. Every run now has a
+  point and bound. None of the gaps closed.
+- [x] **Fix the timetable slowdown after changing peak scheduling.**
+  [44 repeated pairs](benchmarks/milp-pivots.md) used fewer cycles,
+  instructions and seconds at unchanged LP and pivot counts.
 - [ ] **Recover more points after introducing slacks.** The
   [645 targeted trials](benchmarks/milp-placements.md#rewriting-glass4)
   on `glass4` reached 509 passes with 136 numerical errors. Keep the
@@ -293,15 +305,16 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   Use independent references, new seeds and changes to constraints as
   well as prices. Reduce the 316 increases in requested bytes.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-charges.md#previous-forms-as-controls)
+  [latest five rounds](benchmarks/milp-loads.md#controls-and-unfinished-searches)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed out.
-  Of the 60 unfinished searches, 12 bounds strengthened and nine
-  weakened beyond `1e-8`. Mixed copies reached 57 audited with
-  timeouts on `ran14x18-disj-8`, `timtab1` and `bppc8-02` and a
-  numerical error on `sp98ir`. With transferred costs, audited
+  Of the 60 unfinished searches, seven bounds strengthened and 14
+  weakened beyond `1e-8`. Mixed copies reached 59 audited with
+  13 timeouts. [Five more runs](benchmarks/milp-pivots.md)
+  closed `bppc8-02` at 507 without an LP and timed out on `sp98ir`.
+  With [transferred costs](benchmarks/milp-charges.md), audited
   checks reached 51/72 or 49/72 with additional changes.
-  Reduce the 169,133 pivots on `timtab1` and close the remaining six
-  timeouts on fresh networks and fare changes.
+  Reduce the 169,133 pivots on `timtab1` and close more searches
+  on [fresh networks and fares](benchmarks/milp-pivots.md).
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

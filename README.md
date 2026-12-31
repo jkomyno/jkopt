@@ -147,36 +147,31 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
-All 24 MILPs finished within one second each. The supplied references
-accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
-confirms the disputed objective, giving **24/24** with audited references.
 
-The [latest MILP comparison](benchmarks/milp-charges.md) moves costs
-between variables using balance equations. Every feasible solution
-keeps its price. On the 24-model sample the solver passed **24/24**
-audited checks in each of 44 rewrites. The original checks passed
-23/24 each time. The same scores held across 53 earlier presentations.
-Every trial used one CPU thread and a one-second limit per model.
+In each of [97 presentations](benchmarks/milp-pivots.md), all 24
+MILPs finished within one second each on a single CPU thread.
+They passed **24/24 audited checks** and **23/24 supplied checks**.
+An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
+puts the optimum of `ic97_potential` at 3,942. The supplied reference
+differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, 44 price rewrites each | 1,012/1,056 | 1,056/1,056 |
+| 24 models, 44 [price rewrites](benchmarks/milp-charges.md) each | 1,012/1,056 | 1,056/1,056 |
 | 24 models, 53 earlier trials each | 1,219/1,272 | 1,272/1,272 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
-| 72 with transferred costs | 48/72 | 51/72 |
-| 72 with transfers, shifts, signed copies and other changes | 46/72 | 49/72 |
+| 72 with shifts and other changes | 56/72 | 60/72 |
+| 72 with signed copies and other changes | 55/72 | 59/72 |
+| 72 with [transferred costs](benchmarks/milp-charges.md) | 48/72 | 51/72 |
+| 72 with transfers and other changes | 46/72 | 49/72 |
 
-The [1,056 paired rewrites](benchmarks/milp-charges.md#rewriting-the-objective)
-rose from 519 to 1,056 audited matches. Total solve time fell from
-572.15 to 66.02 seconds and pivots from 50.29 to 8.32 million.
-On [96 rewrites at 16 LPs](benchmarks/milp-charges.md#allocation-counts)
-heap requests dropped from 1,574,132 to 154,592. Seven trials used
-more requests. On the earlier sample trials all answers and work
-counts matched and total time rose 0.17%.
-
-On [608 generated models](benchmarks/milp-charges.md#generated-models)
-across 20 families, passes at a one-LP limit rose from 557 to 1,829
-of 2,432. Six families still hit the cap on some inputs.
+On [3,808 scheduling trials](benchmarks/milp-loads.md) with one
+LP available per trial, passes rose from 2,448 to 3,808, including
+864 fresh trials. The solver used one LP across all trials, down
+from 1,392. Heap requests fell from 6,208,952 to 1,004,806.
+On [44 timetable repeats](benchmarks/milp-pivots.md#direct-repeats-against-the-earlier-solver)
+solve time fell 3.6% with all pivot counts unchanged. The wider
+72-model panel still has 12 timeouts on the original inputs.
 
 Across [four rounds of 91 Netlib LPs](benchmarks/milp-throughput.md#continuous-results),
 explicit simplex used 13.68% fewer instructions and 9.68% less total
