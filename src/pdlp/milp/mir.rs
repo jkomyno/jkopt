@@ -468,6 +468,7 @@ pub(super) fn separate(
     } else {
         usize::MAX
     };
+
     let (cuts, integer) = rounded(p, simplex, ids, x, rows, width, &stop)?;
     let mut candidates = aggregate::candidates(p, &integer, x, rows, &stop);
 
@@ -519,6 +520,7 @@ mod tests {
         let Backend::Simplex(simplex) = &solver.backend else {
             unreachable!()
         };
+
         for width in [1, 2] {
             let (cuts, _) = rounded(&p, simplex, &[0, 1, 2], &root.x, 2, width, &|| false).unwrap();
             assert!(cuts.iter().any(|c| c.0.0 == [2]));

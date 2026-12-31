@@ -359,11 +359,12 @@ pub(super) fn trial(
         let (model, columns) = reduced
             .as_ref()
             .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
-
         let coupled = permitted != Tree::Disabled
             && columns.len() == model.num_vars()
             && purchases::network(model) == Some(purchases::Network::Coupled);
+
         let tree = tree || coupled;
+
         if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
             return Ok(false);
         }
@@ -383,6 +384,7 @@ pub(super) fn trial(
         let (model, columns) = sorted
             .as_ref()
             .map_or((model, columns), |q| (&q.problem, q.integers.as_slice()));
+
         let setup = start.elapsed();
         let mut trial = settings.clone();
         trial.iteration_limit -= prior.iterations;
@@ -423,6 +425,7 @@ pub(super) fn trial(
                     Some(q) => q.expand(reduced.as_ref().map_or(target, |r| &r.problem), x),
                     None => x,
                 };
+
                 let mut x = match reduced {
                     Some(r) => r.expand_at(target, x, Some(cost)),
                     None => x,

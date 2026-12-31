@@ -2903,6 +2903,7 @@ fn search(
     }
 
     let mut priced_capacity = None;
+
     let mut root_start = hint.filter(|point| {
         result
             .incumbent

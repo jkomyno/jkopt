@@ -19,6 +19,7 @@ struct Step {
 impl Step {
     fn choices(self, rows: &[Rule]) -> u128 {
         let r = &rows[self.row];
+
         if self.positive {
             r.positive
         } else {
@@ -50,31 +51,39 @@ impl<'a> Trail<'a> {
         let mut once = 0;
         let mut twice = 0;
         let mut other = [0u8; N];
+
         for (i, row) in rows.iter().enumerate() {
             if row.lower != row.upper || row.lower.abs() > 1 {
                 return None;
             }
+
             if row.lower != 0 {
                 *ends.get_mut(endpoints)? = Step {
                     row: i,
                     positive: row.lower > 0,
                 };
+
                 endpoints += 1;
             }
+
             let mut active = row.positive | row.negative;
+
             if twice & active != 0 {
                 return None;
             }
             twice |= active & once;
             once |= active;
+
             while active != 0 {
                 other[active.trailing_zeros() as usize] ^= i as u8;
                 active &= active - 1;
             }
         }
+
         if endpoints != 2 || once != twice || twice.count_ones() as usize != len {
             return None;
         }
+
         // Start from the endpoint with fewer choices. Arriving at
         // the other end cancels the last required sign.
         if ends[1].choices(rows).count_ones() < ends[0].choices(rows).count_ones() {
@@ -102,6 +111,7 @@ impl<'a> Trail<'a> {
         price: i64,
     ) -> Option<()> {
         s.spend()?;
+
         if here == self.goal {
             if s.options.len() >= OPTIONS {
                 return None;
@@ -111,15 +121,18 @@ impl<'a> Trail<'a> {
         }
         seen[here.positive as usize] |= 1u128 << here.row;
         let mut choices = here.choices(self.rows) & !x;
+
         while choices != 0 {
             let j = choices.trailing_zeros() as usize;
             choices &= choices - 1;
             let bit = 1u128 << j;
             let row = here.row ^ (self.other[j] as usize);
             let positive = self.rows[row].negative & bit != 0;
+
             if seen[positive as usize] >> row & 1 != 0 {
                 continue;
             }
+
             let gain = s.pool.columns[s.members[self.first + j]].weight;
             self.visit(s, Step { row, positive }, seen, x | bit, price + gain)?;
         }
@@ -142,6 +155,7 @@ mod tests {
             rows[1][0] = -1.;
             rows[1][1] = 1.;
             rows[3][1] = -1.;
+
             for (j, pair) in [[0, 2], [1, 2], [2, 1], [1, 3]].iter().enumerate() {
                 for (k, &i) in pair.iter().enumerate() {
                     rows[i][j + 2] = if seed >> (j * 2 + k) & 1 == 0 {
@@ -154,6 +168,7 @@ mod tests {
 
             let rhs = [1., 0., 0., -1.];
             let mut terms = Vec::new();
+
             for (i, row) in rows.iter().enumerate() {
                 for (j, &v) in row.iter().enumerate() {
                     if v != 0. {
@@ -161,11 +176,14 @@ mod tests {
                     }
                 }
             }
+
             let fees = [11., 7., 2., 1., 3., 1.];
+
             for (j, &fee) in fees.iter().enumerate() {
                 terms.push((4, j, fee));
             }
             terms.push((4, 6, -1.));
+
             let mut lo = rhs.to_vec();
             let mut hi = lo.clone();
             lo.push(f64::NEG_INFINITY);
@@ -179,6 +197,7 @@ mod tests {
             .unwrap();
 
             let mut best = f64::INFINITY;
+
             for x in 0..64 {
                 let sum = |row: &[f64; 6]| {
                     (0..6)
@@ -186,10 +205,12 @@ mod tests {
                         .map(|j| row[j])
                         .sum::<f64>()
                 };
+
                 if (0..4).all(|i| sum(&rows[i]) == rhs[i]) {
                     best = best.min(sum(&fees));
                 }
             }
+
             let point = solve(&p, &[0, 1, 2, 3, 4, 5, 6], VISITS, &|| false).unwrap();
             assert_eq!(point.violation, 0.);
             assert_eq!(point.objective, -best / 8., "signs {seed}");

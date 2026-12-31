@@ -19,22 +19,27 @@ impl Singleton {
         let j = self.column;
         let vars = p.var_bounds();
         let (cols, vs) = p.constraints().row(self.row);
+
         if vars.lower()[j] != 0.
             || vars.upper()[j] != f64::INFINITY
             || cols.iter().all(|&k| p.objective()[k as usize] == 0.)
         {
             return false;
         }
+
         let sign = -self.coefficient.signum();
         let mut min = 0.;
+
         for (&k, &v) in cols.iter().zip(vs) {
             let k = k as usize;
+
             if k != j {
                 let x = if sign * v > 0. {
                     vars.lower()[k]
                 } else {
                     vars.upper()[k]
                 };
+
                 if !x.is_finite() {
                     return false;
                 }
@@ -245,8 +250,10 @@ pub(in crate::pdlp::milp) fn project(
             .take(continuous)
             .count()
             == continuous;
+
     let selection =
         charges || continuous <= m && total.is_none() && super::super::cardinality::capped(p, ids);
+
     let bounded = selection
         || continuous <= m
             && (0..n).filter(bounded_slack).count()
@@ -389,6 +396,7 @@ pub(in crate::pdlp::milp) fn project(
         }
 
         let (i, j) = (pivot.row, pivot.column);
+
         if free(vars, j) || charges && all && pivot.redundant_charge(p) {
             lower[i] = f64::NEG_INFINITY;
             upper[i] = f64::INFINITY;
@@ -422,6 +430,7 @@ pub(in crate::pdlp::milp) fn project(
         {
             continue;
         }
+
         let k = ptr.len() - 1;
         lower[k] = lower[i];
         upper[k] = upper[i];
@@ -440,6 +449,7 @@ pub(in crate::pdlp::milp) fn project(
 
     lower.truncate(row_count);
     upper.truncate(row_count);
+
     let build = match p.sense() {
         Sense::Minimize => Problem::minimize,
         Sense::Maximize => Problem::maximize,
@@ -884,6 +894,7 @@ mod tests {
     #[test]
     fn private_charges_disappear_only_when_the_full_box_allows_it() {
         let ids = [2, 1];
+
         for rhs in [-8., (-8f64).next_up()] {
             // a = 3x - 2y - rhs, b = x/4. At x=0, y=4, even a
             // single ulp above -8 makes the first charge negative.
@@ -924,6 +935,7 @@ mod tests {
             assert_eq!(&b.upper()[extra..], [6., f64::INFINITY]);
             assert_eq!(r.problem.constraints().row(extra).1, [1., 1.]);
             assert_eq!(r.problem.constraints().row(extra + 1).1, [1., -1.]);
+
             if extra > 0 {
                 assert_eq!(b.lower()[0], rhs);
                 assert_eq!(b.upper()[0], f64::INFINITY);

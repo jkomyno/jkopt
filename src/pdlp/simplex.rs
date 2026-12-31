@@ -837,6 +837,7 @@ impl Simplex {
     // the structural submatrix triangular. The LP rechecks the basis.
     pub(super) fn start_capacity(&mut self, p: &Problem, limit: u64) -> u64 {
         let n = p.num_vars();
+
         if limit == 0
             || self.basic.iter().enumerate().any(|(i, &j)| j != n + i)
             || self.status[..n].iter().any(|&s| s != Lower)
@@ -849,33 +850,41 @@ impl Simplex {
         price.clear();
         price.reserve(self.status.len());
         price.extend(p.objective().iter().map(|&v| p.sense().sign() * v));
+
         if price.iter().any(|&v| v < 0.) {
             return 0;
         }
 
         let b = p.row_bounds();
         let mut count = 0;
+
         'rows: for i in 0..p.num_rows() {
             if count >= limit {
                 break;
             }
+
             let (l, h) = (b.lower()[i], b.upper()[i]);
+
             if l == h || (l != 0. && h != 0.) {
                 continue;
             }
+
             let (js, vs) = p.constraints().row(i);
             let sign = if h == 0. { -1. } else { 1. };
             let mut theta = f64::INFINITY;
             let mut best = None;
             let mut size = 0.;
             let mut demand = false;
+
             for (&j, &a) in js.iter().zip(vs) {
                 let j = j as usize;
+
                 if self.status[j] == Basic {
                     continue 'rows;
                 }
                 if sign * a > 0. {
                     let ratio = price[j] / (sign * a);
+
                     if ratio < theta || (ratio == theta && a.abs() > size) {
                         best = Some(j);
                         theta = ratio;
@@ -888,13 +897,16 @@ impl Simplex {
             let Some(j) = best else {
                 continue;
             };
+
             if !demand || theta <= 1e-12 || !theta.is_finite() {
                 continue;
             }
+
             self.basic[i] = j;
             self.status[j] = Basic;
             self.status[n + i] = if sign > 0. { Lower } else { Upper };
             count += 1;
+
             for (&j, &a) in js.iter().zip(vs) {
                 let c = &mut price[j as usize];
                 *c = (*c - sign * a * theta).max(0.);
@@ -907,6 +919,7 @@ impl Simplex {
         {
             self.reset(p);
         }
+
         count
     }
 
@@ -3272,6 +3285,7 @@ mod tests {
             } else {
                 Problem::maximize
             };
+
             // 3x <= 2u+v and x+3y <= 2v+2w. The first pivot
             // leaves v a reduced cost of 1/2 for the next row.
             // A third row using both pivots must remain basic.
@@ -3304,20 +3318,24 @@ mod tests {
                 Bounds::nonnegative(5),
             )
             .unwrap();
+
             for limit in 0..=3 {
                 for build in [Simplex::new, Simplex::unscaled] {
                     let mut simplex = build(&p).unwrap();
                     assert_eq!(simplex.start_capacity(&p, limit), limit.min(2));
+
                     if limit > 0 {
                         assert_eq!(simplex.status[2], Basic);
                         assert_eq!(simplex.status[6], Upper);
                         assert_eq!(simplex.status[8], Basic);
                         assert_eq!(simplex.start_capacity(&p, limit), 0);
                     }
+
                     if limit > 1 {
                         assert_eq!(simplex.status[3], Basic);
                         assert_eq!(simplex.status[7], Lower);
                     }
+
                     let answer = simplex.solve(&p, &Settings::default());
                     assert_eq!(answer.status, Status::Optimal);
                     assert!((answer.objective - 1.6875 * sign).abs() < 1e-10);
