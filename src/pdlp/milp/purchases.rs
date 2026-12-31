@@ -24,6 +24,28 @@ struct Rule {
 }
 
 impl Rule {
+    fn read(p: &Problem, i: usize, mut local: impl FnMut(usize) -> usize) -> Option<Self> {
+        // Keep impossible integral endpoints outside the range of
+        // this count even after rounding its bounds inward.
+        let end = N as i32 + 1;
+        let b = p.row_bounds();
+        let mut row = Self {
+            lower: (b.lower()[i].ceil() as i32).clamp(-end, end),
+            upper: (b.upper()[i].floor() as i32).clamp(-end, end),
+            ..Self::default()
+        };
+        let (cols, vs) = p.constraints().row(i);
+        for (&j, &v) in cols.iter().zip(vs) {
+            let bit = 1u128 << local(j as usize);
+            match v {
+                1. => row.positive |= bit,
+                -1. => row.negative |= bit,
+                _ => return None,
+            }
+        }
+        Some(row)
+    }
+
     fn value(&self, x: u128) -> i32 {
         (x & self.positive).count_ones() as i32 - (x & self.negative).count_ones() as i32
     }
@@ -48,22 +70,111 @@ impl Rule {
     }
 }
 
+// All table offsets fit in u16 because the combined number of cells
+// is capped before allocating. Each accepted width includes demand 0.
 #[derive(Clone, Copy, Default)]
 struct Load {
-    last: usize,
-    width: usize,
-    // At most 128 increments of size 65535 plus the initial deficit.
     net: i32,
+    width: u16,
+    first: u16,
+    last: u16,
 }
 
 impl Load {
+    fn new(net: i32, width: usize) -> Self {
+        debug_assert!((1..=CELLS).contains(&width));
+        Self {
+            net,
+            width: width as u16,
+            first: 0,
+            last: 0,
+        }
+    }
+
     fn price(&self, table: &[u32]) -> u32 {
-        table[self.last + self.net.max(0) as usize]
+        table[self.last as usize + self.net.max(0) as usize]
+    }
+
+    // One row per seller keeps the predecessors needed to restore
+    // individual quantities. The callback also records demand links.
+    fn build(
+        &mut self,
+        p: &Problem,
+        i: usize,
+        table: &mut Vec<u32>,
+        mut fee: impl FnMut(usize, u16) -> Option<u32>,
+    ) {
+        let (cols, vs) = p.constraints().row(i);
+        let width = self.width as usize;
+        self.first = table.len() as u16;
+        for (&j, &v) in cols.iter().zip(vs) {
+            let j = j as usize;
+            let size = v.abs() as u16;
+            let Some(price) = fee(j, size) else {
+                continue;
+            };
+            let pos = table.len();
+            if pos == self.first as usize {
+                table.resize(pos + width, INF);
+                table[pos] = 0;
+            } else {
+                table.extend_from_within(pos - width..pos);
+            }
+            self.last = pos as u16;
+            offer(
+                &mut table[pos..],
+                size as usize,
+                price,
+                p.var_bounds().upper()[j] as usize,
+            );
+        }
+    }
+
+    fn recover(
+        &self,
+        p: &Problem,
+        i: usize,
+        table: &[u32],
+        x: &mut [f64],
+        fee: impl Fn(usize) -> Option<u32>,
+    ) -> Option<()> {
+        if self.net <= 0 {
+            return Some(());
+        }
+        let mut t = self.net as usize;
+        let mut pos = self.last as usize;
+        let (js, vs) = p.constraints().row(i);
+        for (&j, &v) in js.iter().zip(vs).rev() {
+            let j = j as usize;
+            let Some(price) = fee(j) else {
+                continue;
+            };
+            let amount = v.abs() as usize;
+            let limit = (p.var_bounds().upper()[j] as usize).min(t.div_ceil(amount));
+            let choose = (0..=limit).find(|&k| {
+                let r = t.saturating_sub(k * amount);
+                let prev = if r == 0 {
+                    0
+                } else if pos == self.first as usize {
+                    INF
+                } else {
+                    table[pos - self.width as usize + r]
+                };
+                prev.saturating_add(price.saturating_mul(k as u32)) == table[pos + t]
+            })?;
+            x[j] = choose as f64;
+            t = t.saturating_sub(choose * amount);
+            if t == 0 {
+                return Some(());
+            }
+            pos = pos.checked_sub(self.width as usize)?;
+        }
+        None
     }
 }
 
 // A choice can consume several resources. The links use one-based
-// indices with 0 for the end. At most N*N entries can occur.
+// indices with 0 for the end. Both searches cap the number of links.
 struct Use {
     resource: u8,
     units: u16,
@@ -127,29 +238,6 @@ impl Orders {
         }
     }
 
-    fn rule(&mut self, p: &Problem, i: usize) -> Option<()> {
-        let bounds = p.row_bounds();
-        let row = &mut self.rules[self.count];
-        // Integer activities lie in [-N,N]. Keep an impossible
-        // endpoint outside that interval after rounding inward.
-        let end = N as i32 + 1;
-        row.lower = (bounds.lower()[i].ceil() as i32).clamp(-end, end);
-        row.upper = (bounds.upper()[i].floor() as i32).clamp(-end, end);
-        let (cols, vs) = p.constraints().row(i);
-
-        for (&j, &v) in cols.iter().zip(vs) {
-            self.involved[j as usize] |= 1u128 << self.count;
-
-            match v {
-                1. => row.positive |= 1u128 << j,
-                -1. => row.negative |= 1u128 << j,
-                _ => return None,
-            }
-        }
-        self.count += 1;
-        Some(())
-    }
-
     fn read(&mut self, p: &Problem, negative: u128) -> Option<(usize, usize)> {
         let a = p.constraints();
         let mut shared = 0u128;
@@ -191,7 +279,11 @@ impl Orders {
                     .zip(vs)
                     .any(|(&j, &v)| purchase(j, sign * v) && self.fees[j as usize] > 0)
             {
-                self.rule(p, i)?;
+                self.rules[self.count] = Rule::read(p, i, |j| {
+                    self.involved[j] |= 1u128 << self.count;
+                    j
+                })?;
+                self.count += 1;
                 continue;
             }
 
@@ -234,11 +326,7 @@ impl Orders {
                 return None;
             }
 
-            self.loads[i] = Load {
-                width,
-                net: -(rhs as i32),
-                last: 0,
-            };
+            self.loads[i] = Load::new(-(rhs as i32), width);
         }
 
         if terms == 0 || self.count == 0 {
@@ -275,9 +363,7 @@ impl Orders {
         let mut start = 0u32;
 
         for (i, load) in self.loads[..p.num_rows()].iter_mut().enumerate() {
-            let width = load.width;
-
-            if width == 0 {
+            if load.width == 0 {
                 continue;
             }
 
@@ -285,40 +371,18 @@ impl Orders {
                 return None;
             }
 
-            let (cols, vs) = p.constraints().row(i);
-            let first = self.prices.len();
-
-            for (&j, &v) in cols.iter().zip(vs) {
-                let j = j as usize;
-
-                if self.supply >> j & 1 == 0 {
-                    self.uses.push(Use {
-                        resource: i as u8,
-                        units: v.abs() as u16,
-                        prev: self.head[j],
-                    });
-                    self.head[j] = self.uses.len() as u16;
-                    continue;
+            load.build(p, i, &mut self.prices, |j, units| {
+                if self.supply >> j & 1 != 0 {
+                    return Some(self.fees[j]);
                 }
-
-                // Keep one cost row per offer so a winning selection
-                // can recover the individual purchase quantities.
-                let pos = self.prices.len();
-
-                if pos == first {
-                    self.prices.resize(pos + width, INF);
-                    self.prices[pos] = 0;
-                } else {
-                    self.prices.extend_from_within(pos - width..pos);
-                }
-                load.last = pos;
-                offer(
-                    &mut self.prices[pos..],
-                    v.abs() as usize,
-                    self.fees[j],
-                    p.var_bounds().upper()[j] as usize,
-                );
-            }
+                self.uses.push(Use {
+                    resource: i as u8,
+                    units,
+                    prev: self.head[j],
+                });
+                self.head[j] = self.uses.len() as u16;
+                None
+            });
             start = start.saturating_add(load.price(&self.prices));
         }
         (start < INF).then_some(start)
@@ -448,51 +512,9 @@ impl Orders {
         }
 
         for (i, load) in self.loads[..p.num_rows()].iter().enumerate() {
-            let mut t = load.net.max(0) as usize;
-
-            if t == 0 {
-                continue;
-            }
-
-            let mut pos = load.last;
-            let (js, vs) = p.constraints().row(i);
-            let mut left = js.iter().filter(|&&j| self.supply >> j & 1 != 0).count();
-
-            for (&j, &v) in js.iter().zip(vs).rev() {
-                let j = j as usize;
-
-                if self.supply >> j & 1 == 0 {
-                    continue;
-                }
-
-                let amount = v.abs() as usize;
-                let limit = (p.var_bounds().upper()[j] as usize).min(t.div_ceil(amount));
-                left -= 1;
-                let choose = (0..=limit).find(|&k| {
-                    let r = t.saturating_sub(k * amount);
-                    let prev = if r == 0 {
-                        0
-                    } else if left == 0 {
-                        INF
-                    } else {
-                        self.prices[pos - load.width + r]
-                    };
-                    prev.saturating_add(self.fees[j].saturating_mul(k as u32))
-                        == self.prices[pos + t]
-                })?;
-                x[j] = choose as f64;
-                t = t.saturating_sub(choose * amount);
-
-                if t == 0 {
-                    break;
-                }
-
-                pos = pos.checked_sub(load.width)?;
-            }
-
-            if t != 0 {
-                return None;
-            }
+            load.recover(p, i, &self.prices, &mut x, |j| {
+                (self.supply >> j & 1 != 0).then_some(self.fees[j])
+            })?;
         }
 
         for (j, v) in x.iter_mut().enumerate() {
