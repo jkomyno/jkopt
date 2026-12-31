@@ -81,6 +81,7 @@ mod products;
 mod propagator;
 mod proportional;
 mod pump;
+mod purchases;
 mod quota;
 mod recourse;
 mod rectangles;
@@ -1520,6 +1521,18 @@ fn search(
             }
             cardinality::Outcome::Infeasible => {}
         }
+    }
+
+    if (main_tree || recognition)
+        && indicators.is_none()
+        && learning.is_none()
+        && let Some(point) =
+            purchases::solve(problem, integer_columns, settings.iteration_limit, || {
+                fraction_expired(5)
+            })
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
     }
 
     if let Some(order) = ordered_cover
