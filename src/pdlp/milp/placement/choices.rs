@@ -26,6 +26,27 @@ fn difference(job: Change, extra: &[Extra], prices: &[i64]) -> i64 {
     cost
 }
 
+// In a feasible assignment a move taking w can use at most
+// min(w, slack) units of free room. For each resource, the sum of
+// the remaining positive demands is at most the released load.
+// Charge for these demands and credit every release at full price.
+// A strict improvement needs at least SCALE unmatched savings.
+fn covers(jobs: &[Change], slack: &[i32], extra: &[Extra], prices: &[i64]) -> bool {
+    let mut unmatched = 0;
+    for job in jobs {
+        let mut cost = difference(*job, extra, prices);
+        for load in job.loads(true, extra) {
+            let i = usize::from(load.row);
+            cost -= prices[i] * i64::from(slack[i].min(i32::from(load.weight)));
+        }
+        unmatched += (-cost).max(0);
+        if unmatched >= SCALE {
+            return false;
+        }
+    }
+    true
+}
+
 struct Search<'a> {
     extra: &'a [Extra],
     jobs: &'a [Change],
@@ -119,6 +140,16 @@ pub(super) fn restricted(
     }
     let best = cutoff.saturating_add(SCALE);
     let active = &order[..count];
+    if slack.iter().all(|&s| s >= 0) {
+        let gap: i64 = prices
+            .iter()
+            .zip(&*slack)
+            .map(|(&p, &s)| p * i64::from(s))
+            .sum();
+        if gap < SCALE || (gap >= best && covers(jobs, slack, extra, prices)) {
+            return Some(());
+        }
+    }
     let mut search = Search {
         extra,
         jobs,

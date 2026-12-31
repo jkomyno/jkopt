@@ -272,3 +272,23 @@ fn full_mask_cancels_without_certifying_an_unfinished_search() {
     assert!(!jobs.iter().any(|j| j.selected));
     assert_eq!(room, [-17, 16]);
 }
+
+#[test]
+fn moves_cannot_spend_more_than_the_available_room() {
+    // All individually cheap choices fit at the proposed prices.
+    // The total unused room costs twenty units. Even a single switch
+    // needs at least one unit of release that no other job offers.
+    let mut jobs = [Change {
+        release: Load { row: 0, weight: 1 },
+        take: Load { row: 1, weight: 11 },
+        saving: 1,
+        ..Default::default()
+    }; 2];
+    let mut slack = [0, 10, 10];
+    let prices = [0, SCALE, SCALE];
+    assert!(choices::restricted(0, &mut jobs, &mut slack, &[], &prices, &|| false).is_some());
+    jobs[0].take.weight = 10;
+    assert!(choices::restricted(0, &mut jobs, &mut slack, &[], &prices, &|| false).is_none());
+    assert!(choices::restricted(2, &mut jobs, &mut slack, &[], &prices, &|| false).is_some());
+    assert_eq!(slack, [1, 0, 10]);
+}
