@@ -2336,11 +2336,15 @@ fn search(
 
         let hint = reduced_hint.as_ref();
         let learning = learning.map(|l| l.reduced(&smaller.columns));
-        // Expose direct costs and implicit slacks to the same structural
-        // solvers. Only project once, even for chains of cost aliases.
+        // An aggregate price may hide a block of private bills. Allow
+        // a second projection only after the free total disappears.
+        // Chains of free aliases cannot restart this pass.
         let origin = if smaller.removed_singletons() {
             Origin::Original {
-                project: false,
+                project: project
+                    && smaller.integers.len() < smaller.problem.num_vars()
+                    && reduce::total_column(problem).is_some()
+                    && reduce::total_column(&smaller.problem).is_none(),
                 indicators: None,
                 hint,
                 learning,

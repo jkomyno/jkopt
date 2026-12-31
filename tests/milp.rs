@@ -3044,3 +3044,66 @@ fn capacity_purchases_recover_quantities_and_separate_bills_before_the_first_lp(
         assert_eq!(point.x, [0., 1., 1., 0., 1., 0., 1., 2., 2.]);
     }
 }
+
+// Three orders choose between two resources. Serving all three on
+// either resource takes six units. A single lot covers at most four.
+fn three_orders() -> Vec<(usize, usize, f64)> {
+    vec![
+        (0, 0, 1.),
+        (0, 1, 1.),
+        (1, 2, 1.),
+        (1, 3, 1.),
+        (2, 4, 1.),
+        (2, 5, 1.),
+        (3, 0, 1.),
+        (3, 2, 2.),
+        (3, 4, 3.),
+        (3, 6, -3.),
+        (4, 1, 2.),
+        (4, 3, 3.),
+        (4, 5, 1.),
+        (4, 7, -4.),
+    ]
+}
+
+#[test]
+fn aggregate_cost_exposes_private_bills_before_the_first_lp() {
+    for scale in [1., -2.] {
+        let mut rows = three_orders();
+        rows.extend([
+            (5, 8, 1.),
+            (5, 9, 1.),
+            (5, 10, -scale),
+            (6, 6, 2.),
+            (6, 8, -1.),
+            (7, 7, 3.),
+            (7, 9, -1.),
+        ]);
+        let mut prices = vec![0.; 11];
+        prices[10] = scale;
+        let mut lo = vec![0.; 11];
+        lo[10] = f64::NEG_INFINITY;
+        let mut hi = vec![1.; 11];
+        hi[6..8].fill(3.);
+        hi[8..].fill(f64::INFINITY);
+        let p = Problem::minimize(
+            prices,
+            Csr::from_triplets(8, 11, rows).unwrap(),
+            Bounds::new(
+                vec![1., 1., 1., f64::NEG_INFINITY, f64::NEG_INFINITY, 0., 0., 0.],
+                vec![1., 1., 1., 0., 0., 0., 0., 0.],
+            )
+            .unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+        )
+        .unwrap();
+        let result = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6, 7], Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!((result.nodes, result.iterations), (0, 0));
+        assert_eq!(result.best_bound, Some(4.));
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 4.);
+        assert_eq!(&point.x[6..], &[2., 0., 4., 0., 4. / scale]);
+    }
+}
