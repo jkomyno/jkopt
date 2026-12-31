@@ -703,71 +703,80 @@ impl<'a> Pump<'a> {
     // when a bound is infinite, take the nearest rounding.
     fn round(&self, x: &[f64], stop: &impl Fn() -> bool) -> Vec<f64> {
         let d = &self.domains;
-        let integers: Vec<_> = self.ids.iter().map(|&j| x[j]).collect();
-        let mut out = d.nearest(&integers);
+        let value = |i: usize| x[self.ids[i]];
+        let nearest = |i: usize| value(i).round().clamp(d.lo[i], d.hi[i]);
+        let mut out: Vec<_> = (0..self.ids.len()).map(nearest).collect();
 
         let Some(columns) = &self.columns else {
             return out;
         };
 
         let order: Vec<_> = (0..self.p.num_rows() as u32).collect();
-        let fresh = || {
-            let mut state = Propagator::new(
-                self.p,
-                columns,
-                &self.integer,
-                self.lo,
-                self.hi,
-                &order,
-                PROPAGATION_BUDGET,
-            );
-            state.propagate(stop).then_some(state)
-        };
+        let mut state = Propagator::new(
+            self.p,
+            columns,
+            &self.integer,
+            self.lo,
+            self.hi,
+            &order,
+            PROPAGATION_BUDGET,
+        );
 
-        let Some(mut state) = fresh() else {
+        if !state.propagate(stop) {
             return out;
-        };
+        }
 
         let key = |i: usize| {
             let binary = if d.hi[i] - d.lo[i] == 1. { 10. } else { 0. };
-            (integers[i] - integers[i].round()).abs() - binary
+            (value(i) - value(i).round()).abs() - binary
         };
 
-        let mut ranked: Vec<_> = (0..integers.len()).collect();
-        ranked.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
-        let (batch, rest): (Vec<_>, Vec<_>) = ranked
-            .iter()
-            .copied()
-            .partition(|&i| integers[i] == integers[i].round());
+        let mut ranked: Vec<_> = (0..self.ids.len()).collect();
+        ranked.sort_unstable_by(|&a, &b| key(a).total_cmp(&key(b)).then(a.cmp(&b)));
 
-        for &i in &batch {
-            let j = self.ids[i];
-            let v = state.vars[j];
-            out[i] = out[i].clamp(v.lo, v.hi);
-            state.set(
-                j,
-                Domain {
-                    lo: out[i],
-                    hi: out[i],
-                },
-                true,
-            );
+        // Restore the nearest rounding before retrying a refuted batch.
+        // Ties still use the original order of the integer columns.
+        let integral = |i: usize| value(i) == value(i).round();
+
+        for &i in &ranked {
+            if integral(i) {
+                let j = self.ids[i];
+                let v = state.vars[j];
+                let fixed = out[i].clamp(v.lo, v.hi);
+                out[i] = fixed;
+                state.set(
+                    j,
+                    Domain {
+                        lo: fixed,
+                        hi: fixed,
+                    },
+                    true,
+                );
+            }
         }
 
-        let rest = if state.propagate(stop) {
-            rest
-        } else if let Some(again) = fresh() {
-            state = again;
-            out = d.nearest(&integers);
-            ranked
-        } else {
-            return d.nearest(&integers);
-        };
+        let batch = state.propagate(stop);
 
-        for i in rest {
+        if !batch {
+            for (i, y) in out.iter_mut().enumerate() {
+                *y = nearest(i);
+            }
+
+            state.restart(self.lo, self.hi, &order, PROPAGATION_BUDGET);
+
+            if !state.propagate(stop) {
+                return out;
+            }
+        }
+
+        for i in ranked {
             let j = self.ids[i];
             let v = state.vars[j];
-            out[i] = integers[i].round().clamp(v.lo, v.hi);
+
+            if batch && integral(i) {
+                continue;
+            }
+            out[i] = value(i).round().clamp(v.lo, v.hi);
 
             if v.lo < v.hi {
                 state.set(

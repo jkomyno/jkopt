@@ -173,12 +173,8 @@ pub(super) fn trial(
     }
 
     let mut order: Vec<_> = (0..m as u32).collect();
-    let attempt = |order: &[u32], budget: usize| {
-        Propagator::new(p, &walk.columns, &walk.integer, lo, hi, order, budget)
-            .run(order, ids, tolerance, &stop)
-    };
-
-    let point = attempt(&order, 4_000_000);
+    let mut state = Propagator::new(p, &walk.columns, &walk.integer, lo, hi, &order, 4_000_000);
+    let point = state.run(&order, ids, tolerance, &stop);
 
     if point.is_some() || stop() {
         return point;
@@ -199,7 +195,8 @@ pub(super) fn trial(
         return None;
     }
 
-    attempt(&order, 2_000_000)
+    state.restart(lo, hi, &order, 2_000_000);
+    state.run(&order, ids, tolerance, &stop)
 }
 
 #[cfg(test)]
