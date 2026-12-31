@@ -81,31 +81,6 @@ impl Plan {
         self.load[at] += amount;
         Some(())
     }
-
-    fn cost(&self, model: &Model) -> Option<i64> {
-        let mut stock = 0u32;
-        let mut value = 0;
-        for (lot, &amount) in model.lots.iter().zip(&self.units) {
-            let [d, limit, fee, unit, hold, max_stock] = lot.stage.data;
-            stock = (stock + amount).checked_sub(d)?;
-            if amount > limit || stock > max_stock {
-                return None;
-            }
-            if amount > 0 {
-                value += i64::from(fee);
-            }
-            value += i64::from(unit) * i64::from(amount) + i64::from(hold) * i64::from(stock);
-        }
-        (stock == 0).then_some(value)
-    }
-
-    fn write(&self, model: &Model, x: &mut [f64]) {
-        let mut stock = 0;
-        for (lot, &amount) in model.lots.iter().zip(&self.units) {
-            stock = stock + amount - lot.stage.data[0];
-            lot.stage.assign(x, amount, stock);
-        }
-    }
 }
 
 pub(super) fn improve(
@@ -124,10 +99,5 @@ pub(super) fn improve(
             plan.move_earlier(model, masks, t)?;
         }
     }
-    let value = plan.cost(model)?;
-    if value >= upper {
-        return None;
-    }
-    plan.write(model, x);
-    Some(value)
+    model.accept(&plan.units[..model.lots.len()], ..upper, x)
 }

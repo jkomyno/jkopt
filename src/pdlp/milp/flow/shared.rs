@@ -8,6 +8,7 @@ use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
 use super::{Stage, gate_bound, small};
 use crate::Sense;
 
+mod aggregate;
 mod orders;
 mod price;
 mod repair;
@@ -304,6 +305,49 @@ impl Model {
         Some(())
     }
 
+    // Check an integer schedule before overwriting an existing point.
+    // The setup at a zero order can always be omitted.
+    fn accept(
+        &self,
+        orders: &[u32],
+        allowed: impl std::ops::RangeBounds<i64>,
+        x: &mut [f64],
+    ) -> Option<i64> {
+        if orders.len() != self.lots.len() {
+            return None;
+        }
+        let mut load = [0; PERIODS];
+        let n = self.capacity.len();
+        let mut cost = 0;
+        for (path, quantities) in self.lots.chunks_exact(n).zip(orders.chunks_exact(n)) {
+            let mut stock = 0u32;
+            for (t, (lot, &q)) in path.iter().zip(quantities).enumerate() {
+                let [d, limit, fee, unit, hold, max_stock] = lot.stage.data;
+                stock = (stock + q).checked_sub(d)?;
+                if q > limit || stock > max_stock {
+                    return None;
+                }
+                if q > 0 {
+                    cost += i64::from(fee);
+                    load[t] += q + lot.time;
+                }
+                cost += i64::from(unit) * i64::from(q) + i64::from(hold) * i64::from(stock);
+            }
+            if stock != 0 {
+                return None;
+            }
+        }
+        if !allowed.contains(&cost) || load.iter().zip(&self.capacity).any(|(a, b)| a > b) {
+            return None;
+        }
+        let mut stock = 0;
+        for (lot, &q) in self.lots.iter().zip(orders) {
+            stock = stock + q - lot.stage.data[0];
+            lot.stage.assign(x, q, stock);
+        }
+        Some(cost)
+    }
+
     fn at(&self, product: usize, t: usize) -> &Lot {
         &self.lots[product * self.capacity.len() + t]
     }
@@ -318,7 +362,10 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut x = vec![0.; p.num_vars()];
 
-    if let Some(value) = stock::solve(&model, &mut x, &stop) {
+    if let Some(value) = stock::solve(&model, &mut x, &stop)
+        .map(|cost| cost as i64)
+        .or_else(|| aggregate::solve(&model, &mut x, &stop))
+    {
         let point = candidate(p, x, ids, 0.)?;
         return (point.objective == p.offset() + value as f64)
             .then_some((point.objective, Some(point)));
