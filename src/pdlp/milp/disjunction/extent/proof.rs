@@ -326,11 +326,7 @@ impl Domain {
 pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> bool {
     // Drop the objective offset and all fixed terms on both sides.
     // The target must cover the exact cost of the checked incumbent.
-    let mut target = product(m.peak.cost, point.x[m.peak.column]).1;
-
-    for v in &m.axes {
-        target = sum(target, product(v.cost, point.x[v.column]).1).1;
-    }
+    let target = m.upper(point);
 
     // Save only the used coordinates and live masks. A root proof
     // needs no heap storage, even for the largest recognized shape.

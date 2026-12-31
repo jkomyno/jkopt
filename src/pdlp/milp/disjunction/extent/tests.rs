@@ -64,7 +64,7 @@ fn signed_shifts_and_reversed_arm_order_preserve_the_price() {
         for _ in 0..2 {
             let p = two(faces, [1., 1., 10.], shift, 32.);
             let mut found = 0;
-            let point = solve(&p, &[4, 3], || false, || found += 1).unwrap();
+            let (point, _) = solve(&p, &[4, 3], 1e-8, || false, || found += 1).unwrap();
             assert_eq!(found, 1);
             assert_eq!(point.violation, 0.);
             assert_eq!(point.objective, 12.);
@@ -79,7 +79,10 @@ fn signed_shifts_and_reversed_arm_order_preserve_the_price() {
             .with_offset(20.)
             .unwrap();
             assert_eq!(
-                solve(&reversed, &IDS, || false, || {}).unwrap().objective,
+                solve(&reversed, &IDS, 1e-8, || false, || {})
+                    .unwrap()
+                    .0
+                    .objective,
                 8.
             );
             faces.reverse();
@@ -98,7 +101,10 @@ fn a_cheaper_fractional_crease_prevents_an_integer_grid_certificate() {
         let point = grid::find(&m, &p, &IDS, &|| false).unwrap();
         assert_eq!(point.x[2], 2.);
         assert!(!proof::prove(&m, &point, &|| false));
-        assert!(solve(&p, &IDS, || false, || {}).is_none());
+        let (best, lower) = solve(&p, &IDS, 1e-8, || false, || {}).unwrap();
+        assert!(best.x[..3].iter().all(|v| (v - 1.4).abs() <= 1e-14));
+        assert!(lower <= 16.8 + offset);
+        assert_eq!(best.violation, 0.);
     }
 }
 
@@ -114,8 +120,8 @@ fn a_grid_point_must_satisfy_even_the_inactive_inequalities() {
 fn no_certificate_on_interruption_or_a_nonintegral_pick_total() {
     let p = two([[1., 1., 2.], [0., 1., 3.]], [1., 1., 10.], true, 32.);
     let seen = Cell::new(false);
-    assert!(solve(&p, &IDS, || true, || panic!()).is_none());
-    assert!(solve(&p, &IDS, || seen.get(), || seen.set(true)).is_none());
+    assert!(solve(&p, &IDS, 1e-8, || true, || panic!()).is_none());
+    assert!(solve(&p, &IDS, 1e-8, || seen.get(), || seen.set(true)).is_none());
     assert!(seen.get());
     assert!(Extent::read(&p, &[3, 3]).is_none());
 
@@ -163,7 +169,7 @@ fn every_returned_certificate_agrees_with_half_unit_enumeration() {
         for b in faces {
             for price in [[1., 4., 8.], [2., 1., 1.], [0., 0., 3.]] {
                 let p = two([a, b], price, false, 32.);
-                let Some(point) = solve(&p, &IDS, || false, || {}) else {
+                let Some((point, _)) = solve(&p, &IDS, 1e-8, || false, || {}) else {
                     continue;
                 };
 
@@ -255,7 +261,7 @@ fn an_alternative_can_require_several_inputs_at_once() {
     let ids = [4, 5, 6, 7];
     let m = Extent::read(&p, &ids).unwrap();
     assert!(grid::find(&m, &p, &ids, &|| false).is_none());
-    let point = solve(&p, &ids, || false, || {}).unwrap();
+    let (point, _) = solve(&p, &ids, 1e-8, || false, || {}).unwrap();
     assert_eq!(point.x, [3., 0., 1., 3., 1., 0., 1., 0.]);
     assert_eq!(point.objective, 21.);
 }

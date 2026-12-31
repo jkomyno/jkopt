@@ -1,6 +1,6 @@
 //! Minimize a priced maximum and the individual coordinates under
-//! disjunctions of affine inequalities. Both primal searches only supply points.
-//! Bounds on the full continuous domain have to justify its price.
+//! disjunctions of affine inequalities. Enumerate small arrangements or
+//! bound the full continuous domain around a suggested point.
 
 use super::super::{
     Incumbent, Problem, candidate,
@@ -12,6 +12,7 @@ use std::ops::Range;
 mod grid;
 mod proof;
 mod raise;
+mod vertices;
 
 #[cfg(test)]
 mod tests;
@@ -107,6 +108,16 @@ impl Face {
 }
 
 impl Extent {
+    // Upper price without the common offset and fixed terms.
+    fn upper(&self, point: &Incumbent) -> f64 {
+        let mut target = product(self.peak.cost, point.x[self.peak.column]).1;
+
+        for v in &self.axes {
+            target = sum(target, product(v.cost, point.x[v.column]).1).1;
+        }
+        target
+    }
+
     fn columns(p: &Problem, ids: &[usize]) -> Option<(Self, Vec<Role>)> {
         let n = p.num_vars();
         let bounds = p.var_bounds();
@@ -445,17 +456,31 @@ fn point(
 pub(in super::super) fn solve(
     p: &Problem,
     ids: &[usize],
+    tolerance: f64,
     stop: impl Fn() -> bool,
     found: impl FnOnce(),
-) -> Option<Incumbent> {
+) -> Option<(Incumbent, f64)> {
     if stop() {
         return None;
     }
 
     let m = Extent::read(p, ids)?;
+    let sign = p.sense().sign();
+    let tolerance = tolerance.min(1e-8);
+
+    if let Some((point, lower)) = vertices::solve(&m, p, ids, tolerance, &stop) {
+        let cost = sign * point.objective;
+
+        if (cost - lower).abs() <= tolerance * cost.abs().max(1.) {
+            found();
+            return (!stop()).then_some((point, lower.min(cost)));
+        }
+    }
+
     let point = raise::find(&m, p, ids, &stop).or_else(|| grid::find(&m, p, ids, &stop))?;
 
     found();
 
-    (proof::prove(&m, &point, &stop) && !stop()).then_some(point)
+    let cost = sign * point.objective;
+    (proof::prove(&m, &point, &stop) && !stop()).then_some((point, cost))
 }

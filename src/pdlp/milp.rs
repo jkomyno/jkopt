@@ -2043,16 +2043,24 @@ fn search(
     if !nested
         && indicators.is_none()
         && result.incumbent.is_none()
-        && let Some(point) = disjunction::solve(
+        && let Some((point, lower)) = disjunction::solve(
             problem,
             integer_columns,
+            settings.tolerance,
             || fraction_expired(2),
             || placed = Some(start.elapsed()),
         )
         && sign * point.objective >= bound.max(pooled)
+        && hint.is_none_or(|h| sign * point.objective <= sign * h.objective)
     {
         result.first_incumbent_time = placed;
-        return Ok(result.presolved(point, start.elapsed()));
+        result.incumbent = Some(point);
+        return Ok(result.finish_presolve(
+            Optimal,
+            sign,
+            lower.max(bound).max(pooled),
+            start.elapsed(),
+        ));
     }
 
     if !nested
