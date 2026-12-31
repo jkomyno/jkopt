@@ -42,6 +42,9 @@ GENERATED = (
     "cycles",
     "stock-cycles",
     "supplier-choices",
+    "covers",
+    "grouped-covers",
+    "overlap-covers",
     "inventory",
     "stock-prices",
     "shared-lots",
@@ -370,6 +373,15 @@ def generated(seed, count, panel="generated"):
 
         suites = stock.SUITES if panel == "stock-cycles" else stock.EXCLUSIVE
         families = [(stock, suite) for suite in suites]
+    elif panel in ("covers", "grouped-covers", "overlap-covers"):
+        import check_switch_covers as covers
+
+        suites = {
+            "covers": covers.SMALL,
+            "grouped-covers": covers.GROUPED,
+            "overlap-covers": covers.OVERLAP,
+        }[panel]
+        families = [(covers, suite) for suite in suites]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
     elif panel == "limits":
