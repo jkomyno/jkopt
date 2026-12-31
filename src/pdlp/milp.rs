@@ -1669,6 +1669,7 @@ fn search(
                         rectangles::trial(problem, integer_columns, || fraction_expired(2))
                     })
                 })
+                .or_else(|| spacing::solve(problem, integer_columns, || fraction_expired(3)))
                 .or_else(|| blocks::solve(problem, integer_columns, expired))
                 .map(|point| (MilpMethod::Presolve, point))
         })

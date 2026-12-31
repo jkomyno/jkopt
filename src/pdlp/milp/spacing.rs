@@ -1,6 +1,10 @@
 //! Exclude the all-rewards face by proving that mutually separated
 //! coordinates cannot fit in their combined interval.
 
+mod placement;
+
+pub(super) use placement::solve;
+
 use super::{Incumbent, Problem, jump};
 use std::collections::BTreeMap;
 
