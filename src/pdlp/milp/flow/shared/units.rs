@@ -12,7 +12,7 @@ use crate::pdlp::milp::integral::gcd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Units {
-    quantity: u32,
+    pub(super) quantity: u32,
     pub(super) price: u32,
 }
 

@@ -5,7 +5,7 @@
 //! an integral optimum even for continuous production and inventory.
 
 use super::super::{Incumbent, Problem, candidate, units::quotient};
-use super::{Currency, MilpSolution, Stage, gate_bound, small};
+use super::{Currency, MilpSolution, Stage, gate_bound};
 use crate::Sense;
 
 mod aggregate;
@@ -47,7 +47,11 @@ struct Column {
 }
 
 impl Model {
-    fn read(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Self, Currency)> {
+    fn read(
+        p: &Problem,
+        ids: &[usize],
+        stop: &impl Fn() -> bool,
+    ) -> Option<(Self, Currency, units::Units)> {
         let n = ids.len();
         let periods = p.num_rows().checked_sub(2 * n)?;
 
@@ -71,6 +75,15 @@ impl Model {
         if ids.iter().any(|&j| vars.upper()[j] != 1.) {
             return None;
         }
+
+        // Before removing common units, keep original-coordinate
+        // objective sums exact. At most 3 n terms, each price at
+        // most 2^23 ticks and each quantity at most 2^28/n, give
+        // at most 3 * 2^51 ticks plus the bounded currency offset.
+        let raw = (1u32 << 28) / n as u32;
+        let quantity =
+            |v: f64| (v.fract() == 0. && (0.0..=f64::from(raw)).contains(&v)).then_some(v as u32);
+        let mut largest = 0;
 
         let mut cols = vec![Column::default(); p.num_vars()];
 
@@ -108,7 +121,7 @@ impl Model {
                     produce: x as u16,
                     switch: y as u16,
                     stock: None,
-                    data: [0, small(limit)?, 0, 0, 0, 0],
+                    data: [0, quantity(limit.min(f64::from(raw)))?, 0, 0, 0, 0],
                 },
                 time: 0,
             });
@@ -140,7 +153,7 @@ impl Model {
             }
 
             let unit = values[k];
-            stage.data[0] = small(quotient(rhs, unit)?)?;
+            stage.data[0] = quantity(quotient(rhs, unit)?)?;
             let mut start = true;
 
             for (&j, &v) in js.iter().zip(values) {
@@ -163,7 +176,7 @@ impl Model {
                     stage.stock = Some(j as u16);
                     // Nonnegative costs let us discard terminal surplus.
                     // A product's total demand is checked below.
-                    stage.data[5] = small(vars.upper()[j].min(f64::from(LIMIT)))?;
+                    stage.data[5] = quantity(vars.upper()[j].min(f64::from(raw)))?;
                 } else {
                     return None;
                 }
@@ -189,7 +202,8 @@ impl Model {
                 (lo, f64::INFINITY) if scale < 0. => lo,
                 _ => return None,
             };
-            limits[t] = small(quotient(side, scale)?)?;
+            limits[t] = quantity(quotient(side, scale)?)?;
+            largest = largest.max(limits[t]);
             let mut count = 0;
 
             for (&j, &v) in js.iter().zip(values) {
@@ -200,7 +214,8 @@ impl Model {
                     if lot.time != 0 {
                         return None;
                     }
-                    lot.time = small(quotient(v, scale)?)?;
+                    lot.time = quantity(quotient(v, scale)?)?;
+                    largest = largest.max(lot.time);
                 } else {
                     if v != scale || cols[j].link.replace(t as u16).is_some() {
                         return None;
@@ -248,7 +263,8 @@ impl Model {
                 next = lot.stage.stock.and_then(|s| cols[usize::from(s)].link);
             }
 
-            if next.is_some() || demand > LIMIT || stop() {
+            largest = largest.max(demand);
+            if next.is_some() || demand > raw || stop() {
                 return None;
             }
         }
@@ -274,7 +290,11 @@ impl Model {
         let capacity = slots[..periods].iter().map(|&t| limits[t]).collect();
         let mut model = Self { lots, capacity };
         model.tighten()?;
-        Some((model, prices))
+        let units = units::Units::reduce(&mut model);
+        // Tightening also bounds production by line capacity and
+        // stock by remaining demand. All subsequent tables and
+        // shortest paths retain their existing 16-bit bounds.
+        (largest / units.quantity <= LIMIT).then_some((model, prices, units))
     }
 
     // Surplus at the end can be removed at its source, so no useful
@@ -381,9 +401,11 @@ pub(in crate::pdlp::milp) fn solve(
     iteration_limit: u64,
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
-    let (mut model, prices) = Model::read(p, ids, &stop)?;
-    let units = units::Units::reduce(&mut model);
-    let price = |value: i64| prices.value(value * i64::from(units.price));
+    let (model, prices, units) = Model::read(p, ids, &stop)?;
+    let price = |value: i64| {
+        let v = value.checked_mul(i64::from(units.price))?;
+        (v.unsigned_abs() <= 1 << 52).then(|| prices.value(v))
+    };
 
     let mut x = vec![0.; p.num_vars()];
 
@@ -393,7 +415,7 @@ pub(in crate::pdlp::milp) fn solve(
     {
         units.restore(&model, &mut x);
         let point = candidate(p, x, ids, 0.)?;
-        return (point.objective == price(value)).then_some((point.objective, Some(point)));
+        return (point.objective == price(value)?).then_some((point.objective, Some(point)));
     }
 
     let mut tolls = [0; PERIODS];
@@ -463,7 +485,7 @@ pub(in crate::pdlp::milp) fn solve(
     {
         best = Some(cost(&mut x));
     }
-    let lower = price(bound);
+    let lower = price(bound)?;
     let point = if best.is_some() {
         let point = candidate(p, x, ids, 0.)?;
 

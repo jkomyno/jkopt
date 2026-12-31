@@ -2,6 +2,10 @@ use super::*;
 use crate::{Bounds, Csr};
 
 fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
+    scaled(terminal, mixed, 1., 0.)
+}
+
+fn scaled(terminal: bool, mixed: bool, quantity: f64, extra: f64) -> (Problem, Vec<usize>) {
     // Each product has a gate and a balance in both periods. The final
     // period is one unit short of making all four units of product A
     // and one unit of product B with both setup times.
@@ -29,6 +33,16 @@ fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
     }
 
     let mut hi = vec![0., 0., 0., 0., 0., 1., 4., 1., 4., 6.];
+    for fee in &mut cost[..4] {
+        *fee *= quantity;
+    }
+    for cap in &mut upper[4..] {
+        *cap *= quantity;
+    }
+    for side in &mut hi {
+        *side *= quantity;
+    }
+    hi[8] += extra;
     let mut lo = hi.clone();
     let mut entries = Vec::new();
 
@@ -45,7 +59,8 @@ fn instance(terminal: bool, mixed: bool) -> (Problem, Vec<usize>) {
         hi[i] *= k;
 
         for &(j, x) in row {
-            entries.push((i, j, x * k));
+            let factor = if j < 4 { quantity } else { 1. };
+            entries.push((i, j, x * k * factor));
         }
     }
 
@@ -78,6 +93,39 @@ fn shared_capacity_can_force_a_split_order() {
             assert!(solve(&p, &ids, &mut work, 100, || true).is_none());
         }
     }
+}
+
+#[test]
+fn shared_capacity_uses_reduced_limits_and_restores_original_costs() {
+    for k in [12_001., 100_000., 1_000_000.] {
+        for mixed in [false, true] {
+            let (mut p, ids) = scaled(true, mixed, k, 0.);
+            p.set_offset(-11.).unwrap();
+            let mut work =
+                MilpSolution::presolve(crate::MilpStatus::Infeasible, std::time::Duration::ZERO);
+            let (lower, point) = solve(&p, &ids, &mut work, 100, || false).unwrap();
+            let point = point.unwrap();
+            assert_eq!(work.nodes, 0);
+            assert_eq!(lower, 19. * k - 11.);
+            assert_eq!(point.objective, lower);
+            assert_eq!(point.violation, 0.);
+            assert_eq!(&point.x[4..10], &[k, k, 3. * k, k, k, 0.]);
+        }
+    }
+}
+
+#[test]
+fn excessive_quantities_need_exactly_compatible_units() {
+    let k = 100_000_f64;
+    for extra in [1., -1., (4. * k).next_down() - 4. * k] {
+        let (p, ids) = scaled(true, false, k, extra);
+        assert!(Model::read(&p, &ids, &|| false).is_none());
+    }
+    let (mut p, ids) = scaled(true, true, k, 0.);
+    let mut cost = p.objective().to_vec();
+    cost[0] += 1.;
+    p.set_objective(cost).unwrap();
+    assert!(Model::read(&p, &ids, &|| false).is_none());
 }
 
 #[test]
