@@ -1,0 +1,241 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	prices	743191	1	jkopt	stock_bands-whole-883430	Optimal	3302	3302	0	0	0	7	584	360
+1	prices	743191	1	baseline	stock_bands-whole-883430	Optimal	3302	3302	0	0	0	7	584	360
+1	prices	743191	1	baseline	stock_bands-scaled-883430	Optimal	3492	3492	0	0	0	7	584	360
+1	prices	743191	1	jkopt	stock_bands-scaled-883430	Optimal	3492	3492	0	0	0	7	584	360
+1	prices	743191	1	jkopt	stock_bands-signed-883430	Optimal	2941	2941	0	0	0	7	584	360
+1	prices	743191	1	baseline	stock_bands-signed-883430	Optimal	2941	2941	0	0	0	7	584	360
+1	prices	743191	1	baseline	stock_bands-bands-883430	Optimal	3918	3918	0	0	0	9	616	360
+1	prices	743191	1	jkopt	stock_bands-bands-883430	Optimal	3918	3918	0	0	0	9	616	360
+1	prices	743191	1	jkopt	stock_bands-long-883430	Optimal	9166	9166	0	0	0	8	1782	762
+1	prices	743191	1	baseline	stock_bands-long-883430	Optimal	9166	9166	0	0	0	8	1782	762
+1	prices	743191	1	baseline	stock_bands-whole-883431	Infeasible				1	10	118	13707	6963
+1	prices	743191	1	jkopt	stock_bands-whole-883431	Infeasible				0	0	6	371	293
+1	prices	743191	1	jkopt	stock_bands-scaled-883431	Infeasible				0	0	6	371	293
+1	prices	743191	1	baseline	stock_bands-scaled-883431	NodeLimit		2526.135220423343		1	8	117	15747	7603
+1	prices	743191	1	baseline	stock_bands-signed-883431	NodeLimit		1990.8491504247875		1	8	110	21067	7595
+1	prices	743191	1	jkopt	stock_bands-signed-883431	Infeasible				0	0	6	371	293
+1	prices	743191	1	jkopt	stock_bands-bands-883431	Infeasible				0	0	8	397	293
+1	prices	743191	1	baseline	stock_bands-bands-883431	Infeasible				0	0	8	397	293
+1	prices	743191	1	baseline	stock_bands-long-883431	NodeLimit		6263.578879968917		1	3227	8328	7760229	130958
+1	prices	743191	1	jkopt	stock_bands-long-883431	Infeasible				0	0	7	1377	695
+1	prices	743191	1	jkopt	stock_bands-whole-883432	Optimal	2089	2089	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-whole-883432	Optimal	2089	2089	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-scaled-883432	Optimal	2531	2531	0	0	0	7	475	293
+1	prices	743191	1	jkopt	stock_bands-scaled-883432	Optimal	2531	2531	0	0	0	7	475	293
+1	prices	743191	1	jkopt	stock_bands-signed-883432	Optimal	3318	3318	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-signed-883432	Optimal	3318	3318	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-bands-883432	Optimal	1503	1503	0	0	0	9	501	293
+1	prices	743191	1	jkopt	stock_bands-bands-883432	Optimal	1503	1503	0	0	0	9	501	293
+1	prices	743191	1	jkopt	stock_bands-long-883432	Optimal	6545	6545	0	0	0	8	1625	695
+1	prices	743191	1	baseline	stock_bands-long-883432	Optimal	6545	6545	0	0	0	8	1625	695
+1	prices	743191	1	baseline	stock_bands-whole-883433	NodeLimit		4755.616134751773		1	15	120	23307	10647
+1	prices	743191	1	jkopt	stock_bands-whole-883433	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-scaled-883433	Infeasible				0	0	6	541	427
+1	prices	743191	1	baseline	stock_bands-scaled-883433	NodeLimit		4699.133155349039		1	21	119	24259	11479
+1	prices	743191	1	baseline	stock_bands-signed-883433	NodeLimit		4658.811737484963		1	18	116	25211	13279
+1	prices	743191	1	jkopt	stock_bands-signed-883433	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-bands-883433	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-bands-883433	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-long-883433	NodeLimit		10624.81503164761		1	3241	8540	8925097	170331
+1	prices	743191	1	jkopt	stock_bands-long-883433	Infeasible				0	0	4	814	592
+1	prices	743191	1	jkopt	stock_bands-whole-883434	Optimal	5948	5948	0	0	0	7	911	561
+1	prices	743191	1	baseline	stock_bands-whole-883434	Optimal	5948	5948	0	0	0	7	911	561
+1	prices	743191	1	baseline	stock_bands-scaled-883434	Optimal	5772	5772	0	0	0	7	911	561
+1	prices	743191	1	jkopt	stock_bands-scaled-883434	Optimal	5772	5772	0	0	0	7	911	561
+1	prices	743191	1	jkopt	stock_bands-signed-883434	Optimal	5220	5220	0	0	0	7	911	561
+1	prices	743191	1	baseline	stock_bands-signed-883434	Optimal	5220	5220	0	0	0	7	911	561
+1	prices	743191	1	baseline	stock_bands-bands-883434	Optimal	4782	4782	0	0	0	9	961	561
+1	prices	743191	1	jkopt	stock_bands-bands-883434	Optimal	4782	4782	0	0	0	9	961	561
+1	prices	743191	1	jkopt	stock_bands-long-883434	Optimal	9909	9909	0	0	0	5	1290	688
+1	prices	743191	1	baseline	stock_bands-long-883434	Optimal	9909	9909	0	0	0	5	1290	688
+1	prices	743191	1	baseline	stock_bands-whole-883435	NodeLimit		3191.920454545454		1	13	124	21659	10919
+1	prices	743191	1	jkopt	stock_bands-whole-883435	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-scaled-883435	Infeasible				0	0	6	541	427
+1	prices	743191	1	baseline	stock_bands-scaled-883435	NodeLimit		3926.954202182665		1	20	114	25379	13311
+1	prices	743191	1	baseline	stock_bands-signed-883435	NodeLimit		2658.1973544973544		1	16	113	20755	10775
+1	prices	743191	1	jkopt	stock_bands-signed-883435	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-bands-883435	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-bands-883435	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-long-883435	NodeLimit		8355.445084125		1	3231	8644	9143569	170955
+1	prices	743191	1	jkopt	stock_bands-long-883435	Infeasible				0	0	4	814	592
+1	prices	743191	1	jkopt	stock_bands-whole-883436	Optimal	3580	3580	0	0	0	7	802	494
+1	prices	743191	1	baseline	stock_bands-whole-883436	Optimal	3580	3580	0	0	0	7	802	494
+1	prices	743191	1	baseline	stock_bands-scaled-883436	Optimal	5143	5143	0	0	0	7	802	494
+1	prices	743191	1	jkopt	stock_bands-scaled-883436	Optimal	5143	5143	0	0	0	7	802	494
+1	prices	743191	1	jkopt	stock_bands-signed-883436	Optimal	5270	5270	0	0	0	7	802	494
+1	prices	743191	1	baseline	stock_bands-signed-883436	Optimal	5270	5270	0	0	0	7	802	494
+1	prices	743191	1	baseline	stock_bands-bands-883436	Optimal	3891	3891	0	0	0	9	846	494
+1	prices	743191	1	jkopt	stock_bands-bands-883436	Optimal	3891	3891	0	0	0	9	846	494
+1	prices	743191	1	jkopt	stock_bands-long-883436	Optimal	10552	10552	0	0	0	6	14160	13280
+1	prices	743191	1	baseline	stock_bands-long-883436	Optimal	10552	10552	0	0	0	6	14160	13280
+1	prices	743191	1	baseline	stock_bands-whole-883437	NodeLimit		3850.974025974026		1	10	113	17974	8936
+1	prices	743191	1	jkopt	stock_bands-whole-883437	Infeasible				0	0	6	456	360
+1	prices	743191	1	jkopt	stock_bands-scaled-883437	Infeasible				0	0	6	456	360
+1	prices	743191	1	baseline	stock_bands-scaled-883437	NodeLimit		2473.42325254654		1	11	108	17774	9336
+1	prices	743191	1	baseline	stock_bands-signed-883437	NodeLimit		3373.636947486476		1	10	108	17102	9016
+1	prices	743191	1	jkopt	stock_bands-signed-883437	Infeasible				0	0	6	456	360
+1	prices	743191	1	jkopt	stock_bands-bands-883437	Infeasible				0	0	8	488	360
+1	prices	743191	1	baseline	stock_bands-bands-883437	Infeasible				0	0	8	488	360
+1	prices	743191	1	baseline	stock_bands-long-883437	NodeLimit		6473.432841136622		1	3227	8495	8049532	158304
+1	prices	743191	1	jkopt	stock_bands-long-883437	Infeasible				0	0	7	1510	762
+1	prices	743191	1	jkopt	stock_bands-whole-883438	Optimal	3780	3780	0	0	0	8	488	293
+1	prices	743191	1	baseline	stock_bands-whole-883438	Optimal	3780	3780	0	0	0	8	488	293
+1	prices	743191	1	baseline	stock_bands-scaled-883438	Optimal	3930	3930	0	0	0	7	475	293
+1	prices	743191	1	jkopt	stock_bands-scaled-883438	Optimal	3930	3930	0	0	0	7	475	293
+1	prices	743191	1	jkopt	stock_bands-signed-883438	Optimal	4064	4064	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-signed-883438	Optimal	4064	4064	0	0	0	7	475	293
+1	prices	743191	1	baseline	stock_bands-bands-883438	Optimal	2448	2448	0	0	0	9	501	293
+1	prices	743191	1	jkopt	stock_bands-bands-883438	Optimal	2448	2448	0	0	0	9	501	293
+1	prices	743191	1	jkopt	stock_bands-long-883438	Optimal	7267	7267	0	0	0	8	1625	695
+1	prices	743191	1	baseline	stock_bands-long-883438	Optimal	7267	7267	0	0	0	8	1625	695
+1	prices	743191	1	baseline	stock_bands-whole-883439	NodeLimit		5164.4513342898135		1	15	125	23083	11575
+1	prices	743191	1	jkopt	stock_bands-whole-883439	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-scaled-883439	Infeasible				0	0	6	541	427
+1	prices	743191	1	baseline	stock_bands-scaled-883439	NodeLimit		5062.308529345383		1	17	112	22371	10495
+1	prices	743191	1	baseline	stock_bands-signed-883439	NodeLimit		4953.544015942029		1	21	119	25923	12391
+1	prices	743191	1	jkopt	stock_bands-signed-883439	Infeasible				0	0	6	541	427
+1	prices	743191	1	jkopt	stock_bands-bands-883439	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-bands-883439	Infeasible				0	0	8	579	427
+1	prices	743191	1	baseline	stock_bands-long-883439	NodeLimit		9360.645393846276		1	3235	8645	9074801	170131
+1	prices	743191	1	jkopt	stock_bands-long-883439	Infeasible				0	0	4	814	592
+1	prices	743191	1	jkopt	stock_bands-whole-883440	Optimal	3085	3085	0	0	0	7	693	427
+1	prices	743191	1	baseline	stock_bands-whole-883440	Optimal	3085	3085	0	0	0	7	693	427
+1	prices	743191	1	baseline	stock_bands-scaled-883440	Optimal	4109	4109	0	0	0	7	693	427
+1	prices	743191	1	jkopt	stock_bands-scaled-883440	Optimal	4109	4109	0	0	0	7	693	427
+1	prices	743191	1	jkopt	stock_bands-signed-883440	Optimal	2931	2931	0	0	0	7	693	427
+1	prices	743191	1	baseline	stock_bands-signed-883440	Optimal	2931	2931	0	0	0	7	693	427
+1	prices	743191	1	baseline	stock_bands-bands-883440	Optimal	3753	3753	0	0	0	9	731	427
+1	prices	743191	1	jkopt	stock_bands-bands-883440	Optimal	3753	3753	0	0	0	9	731	427
+1	prices	743191	1	jkopt	stock_bands-long-883440	Optimal	6036	6036	0	0	0	8	1939	829
+1	prices	743191	1	baseline	stock_bands-long-883440	Optimal	6036	6036	0	0	0	8	1939	829
+1	prices	743191	1	baseline	stock_bands-whole-883441	Infeasible				1	6	116	14619	6851
+1	prices	743191	1	jkopt	stock_bands-whole-883441	Infeasible				0	0	6	371	293
+1	prices	743191	1	jkopt	stock_bands-scaled-883441	Infeasible				0	0	6	371	293
+1	prices	743191	1	baseline	stock_bands-scaled-883441	NodeLimit		2749.432500604301		1	11	110	14979	8163
+1	prices	743191	1	baseline	stock_bands-signed-883441	NodeLimit		2865.5		1	7	115	14787	7035
+1	prices	743191	1	jkopt	stock_bands-signed-883441	Infeasible				0	0	6	371	293
+1	prices	743191	1	jkopt	stock_bands-bands-883441	Infeasible				0	0	8	397	293
+1	prices	743191	1	baseline	stock_bands-bands-883441	Infeasible				0	0	8	397	293
+1	prices	743191	1	baseline	stock_bands-long-883441	NodeLimit		6104.763934954619		1	3196	8444	8050645	131206
+1	prices	743191	1	jkopt	stock_bands-long-883441	Infeasible				0	0	7	1377	695
+1	prices	103829	1	baseline	stock_bands-whole-883430	Optimal	3302	3302	0	0	0	7	584	360
+1	prices	103829	1	jkopt	stock_bands-whole-883430	Optimal	3302	3302	0	0	0	7	584	360
+1	prices	103829	1	jkopt	stock_bands-scaled-883430	Optimal	3492	3492	0	0	0	7	584	360
+1	prices	103829	1	baseline	stock_bands-scaled-883430	Optimal	3492	3492	0	0	0	7	584	360
+1	prices	103829	1	baseline	stock_bands-signed-883430	Optimal	2941	2941	0	0	0	7	584	360
+1	prices	103829	1	jkopt	stock_bands-signed-883430	Optimal	2941	2941	0	0	0	7	584	360
+1	prices	103829	1	jkopt	stock_bands-bands-883430	Optimal	3918	3918	0	0	0	9	616	360
+1	prices	103829	1	baseline	stock_bands-bands-883430	Optimal	3918	3918	0	0	0	9	616	360
+1	prices	103829	1	baseline	stock_bands-long-883430	Optimal	9166	9166	0	0	0	8	1782	762
+1	prices	103829	1	jkopt	stock_bands-long-883430	Optimal	9166	9166	0	0	0	8	1782	762
+1	prices	103829	1	jkopt	stock_bands-whole-883431	Infeasible				0	0	6	371	293
+1	prices	103829	1	baseline	stock_bands-whole-883431	Infeasible				1	9	122	15923	7579
+1	prices	103829	1	baseline	stock_bands-scaled-883431	NodeLimit		2526.1352204233426		1	8	108	14931	7603
+1	prices	103829	1	jkopt	stock_bands-scaled-883431	Infeasible				0	0	6	371	293
+1	prices	103829	1	jkopt	stock_bands-signed-883431	Infeasible				0	0	6	371	293
+1	prices	103829	1	baseline	stock_bands-signed-883431	NodeLimit		1990.8491504247875		1	8	110	21067	7595
+1	prices	103829	1	baseline	stock_bands-bands-883431	Infeasible				0	0	8	397	293
+1	prices	103829	1	jkopt	stock_bands-bands-883431	Infeasible				0	0	8	397	293
+1	prices	103829	1	jkopt	stock_bands-long-883431	Infeasible				0	0	7	1377	695
+1	prices	103829	1	baseline	stock_bands-long-883431	NodeLimit		6263.578879968917		1	3227	8343	7649277	130958
+1	prices	103829	1	baseline	stock_bands-whole-883432	Optimal	2089	2089	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-whole-883432	Optimal	2089	2089	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-scaled-883432	Optimal	2531	2531	0	0	0	7	475	293
+1	prices	103829	1	baseline	stock_bands-scaled-883432	Optimal	2531	2531	0	0	0	7	475	293
+1	prices	103829	1	baseline	stock_bands-signed-883432	Optimal	3318	3318	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-signed-883432	Optimal	3318	3318	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-bands-883432	Optimal	1503	1503	0	0	0	9	501	293
+1	prices	103829	1	baseline	stock_bands-bands-883432	Optimal	1503	1503	0	0	0	9	501	293
+1	prices	103829	1	baseline	stock_bands-long-883432	Optimal	6545	6545	0	0	0	8	1625	695
+1	prices	103829	1	jkopt	stock_bands-long-883432	Optimal	6545	6545	0	0	0	8	1625	695
+1	prices	103829	1	jkopt	stock_bands-whole-883433	Infeasible				0	0	6	541	427
+1	prices	103829	1	baseline	stock_bands-whole-883433	NodeLimit		4755.616134751773		1	15	129	24491	10647
+1	prices	103829	1	baseline	stock_bands-scaled-883433	NodeLimit		4699.133155349039		1	17	126	24355	11991
+1	prices	103829	1	jkopt	stock_bands-scaled-883433	Infeasible				0	0	6	541	427
+1	prices	103829	1	jkopt	stock_bands-signed-883433	Infeasible				0	0	6	541	427
+1	prices	103829	1	baseline	stock_bands-signed-883433	NodeLimit		4658.811737484963		1	18	116	25211	13279
+1	prices	103829	1	baseline	stock_bands-bands-883433	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-bands-883433	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-long-883433	Infeasible				0	0	4	814	592
+1	prices	103829	1	baseline	stock_bands-long-883433	NodeLimit		10624.81503164761		1	3241	8585	9015241	170331
+1	prices	103829	1	baseline	stock_bands-whole-883434	Optimal	5948	5948	0	0	0	7	911	561
+1	prices	103829	1	jkopt	stock_bands-whole-883434	Optimal	5948	5948	0	0	0	7	911	561
+1	prices	103829	1	jkopt	stock_bands-scaled-883434	Optimal	5772	5772	0	0	0	7	911	561
+1	prices	103829	1	baseline	stock_bands-scaled-883434	Optimal	5772	5772	0	0	0	7	911	561
+1	prices	103829	1	baseline	stock_bands-signed-883434	Optimal	5220	5220	0	0	0	7	911	561
+1	prices	103829	1	jkopt	stock_bands-signed-883434	Optimal	5220	5220	0	0	0	7	911	561
+1	prices	103829	1	jkopt	stock_bands-bands-883434	Optimal	4782	4782	0	0	0	9	961	561
+1	prices	103829	1	baseline	stock_bands-bands-883434	Optimal	4782	4782	0	0	0	9	961	561
+1	prices	103829	1	baseline	stock_bands-long-883434	Optimal	9909	9909	0	0	0	5	1290	688
+1	prices	103829	1	jkopt	stock_bands-long-883434	Optimal	9909	9909	0	0	0	5	1290	688
+1	prices	103829	1	jkopt	stock_bands-whole-883435	Infeasible				0	0	6	541	427
+1	prices	103829	1	baseline	stock_bands-whole-883435	NodeLimit		3191.9204545454545		1	15	133	23803	11367
+1	prices	103829	1	baseline	stock_bands-scaled-883435	NodeLimit		3926.9542021826646		1	20	114	25379	13311
+1	prices	103829	1	jkopt	stock_bands-scaled-883435	Infeasible				0	0	6	541	427
+1	prices	103829	1	jkopt	stock_bands-signed-883435	Infeasible				0	0	6	541	427
+1	prices	103829	1	baseline	stock_bands-signed-883435	NodeLimit		2658.1973544973544		1	16	113	22099	11415
+1	prices	103829	1	baseline	stock_bands-bands-883435	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-bands-883435	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-long-883435	Infeasible				0	0	4	814	592
+1	prices	103829	1	baseline	stock_bands-long-883435	NodeLimit		8355.445084125		1	3229	8601	9134478	170227
+1	prices	103829	1	baseline	stock_bands-whole-883436	Optimal	3580	3580	0	0	0	7	802	494
+1	prices	103829	1	jkopt	stock_bands-whole-883436	Optimal	3580	3580	0	0	0	7	802	494
+1	prices	103829	1	jkopt	stock_bands-scaled-883436	Optimal	5143	5143	0	0	0	7	802	494
+1	prices	103829	1	baseline	stock_bands-scaled-883436	Optimal	5143	5143	0	0	0	7	802	494
+1	prices	103829	1	baseline	stock_bands-signed-883436	Optimal	5270	5270	0	0	0	7	802	494
+1	prices	103829	1	jkopt	stock_bands-signed-883436	Optimal	5270	5270	0	0	0	7	802	494
+1	prices	103829	1	jkopt	stock_bands-bands-883436	Optimal	3891	3891	0	0	0	9	846	494
+1	prices	103829	1	baseline	stock_bands-bands-883436	Optimal	3891	3891	0	0	0	9	846	494
+1	prices	103829	1	baseline	stock_bands-long-883436	Optimal	10552	10552	0	0	0	6	10600	9720
+1	prices	103829	1	jkopt	stock_bands-long-883436	Optimal	10552	10552	0	0	0	6	10600	9720
+1	prices	103829	1	jkopt	stock_bands-whole-883437	Infeasible				0	0	6	456	360
+1	prices	103829	1	baseline	stock_bands-whole-883437	NodeLimit		3850.974025974026		1	10	112	16950	8936
+1	prices	103829	1	baseline	stock_bands-scaled-883437	NodeLimit		2473.42325254654		1	11	109	17838	9400
+1	prices	103829	1	jkopt	stock_bands-scaled-883437	Infeasible				0	0	6	456	360
+1	prices	103829	1	jkopt	stock_bands-signed-883437	Infeasible				0	0	6	456	360
+1	prices	103829	1	baseline	stock_bands-signed-883437	NodeLimit		3373.636947486476		1	10	117	18102	9016
+1	prices	103829	1	baseline	stock_bands-bands-883437	Infeasible				0	0	8	488	360
+1	prices	103829	1	jkopt	stock_bands-bands-883437	Infeasible				0	0	8	488	360
+1	prices	103829	1	jkopt	stock_bands-long-883437	Infeasible				0	0	7	1510	762
+1	prices	103829	1	baseline	stock_bands-long-883437	NodeLimit		6473.432841136622		1	3227	8522	8198876	158304
+1	prices	103829	1	baseline	stock_bands-whole-883438	Optimal	3780	3780	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-whole-883438	Optimal	3780	3780	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-scaled-883438	Optimal	3930	3930	0	0	0	7	475	293
+1	prices	103829	1	baseline	stock_bands-scaled-883438	Optimal	3930	3930	0	0	0	7	475	293
+1	prices	103829	1	baseline	stock_bands-signed-883438	Optimal	4064	4064	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-signed-883438	Optimal	4064	4064	0	0	0	7	475	293
+1	prices	103829	1	jkopt	stock_bands-bands-883438	Optimal	2448	2448	0	0	0	9	501	293
+1	prices	103829	1	baseline	stock_bands-bands-883438	Optimal	2448	2448	0	0	0	9	501	293
+1	prices	103829	1	baseline	stock_bands-long-883438	Optimal	7267	7267	0	0	0	8	1625	695
+1	prices	103829	1	jkopt	stock_bands-long-883438	Optimal	7267	7267	0	0	0	8	1625	695
+1	prices	103829	1	jkopt	stock_bands-whole-883439	Infeasible				0	0	7	560	427
+1	prices	103829	1	baseline	stock_bands-whole-883439	NodeLimit		5164.4513342898135		1	15	139	23436	10871
+1	prices	103829	1	baseline	stock_bands-scaled-883439	NodeLimit		5062.308529345383		1	17	112	22371	10495
+1	prices	103829	1	jkopt	stock_bands-scaled-883439	Infeasible				0	0	6	541	427
+1	prices	103829	1	jkopt	stock_bands-signed-883439	Infeasible				0	0	6	541	427
+1	prices	103829	1	baseline	stock_bands-signed-883439	NodeLimit		4953.544015942029		1	22	119	25923	12391
+1	prices	103829	1	baseline	stock_bands-bands-883439	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-bands-883439	Infeasible				0	0	8	579	427
+1	prices	103829	1	jkopt	stock_bands-long-883439	Infeasible				0	0	4	814	592
+1	prices	103829	1	baseline	stock_bands-long-883439	NodeLimit		9360.645393846278		1	3232	8675	9245185	170707
+1	prices	103829	1	baseline	stock_bands-whole-883440	Optimal	3085	3085	0	0	0	8	712	427
+1	prices	103829	1	jkopt	stock_bands-whole-883440	Optimal	3085	3085	0	0	0	8	712	427
+1	prices	103829	1	jkopt	stock_bands-scaled-883440	Optimal	4109	4109	0	0	0	7	693	427
+1	prices	103829	1	baseline	stock_bands-scaled-883440	Optimal	4109	4109	0	0	0	7	693	427
+1	prices	103829	1	baseline	stock_bands-signed-883440	Optimal	2931	2931	0	0	0	7	693	427
+1	prices	103829	1	jkopt	stock_bands-signed-883440	Optimal	2931	2931	0	0	0	7	693	427
+1	prices	103829	1	jkopt	stock_bands-bands-883440	Optimal	3753	3753	0	0	0	9	731	427
+1	prices	103829	1	baseline	stock_bands-bands-883440	Optimal	3753	3753	0	0	0	9	731	427
+1	prices	103829	1	baseline	stock_bands-long-883440	Optimal	6036	6036	0	0	0	8	1939	829
+1	prices	103829	1	jkopt	stock_bands-long-883440	Optimal	6036	6036	0	0	0	8	1939	829
+1	prices	103829	1	jkopt	stock_bands-whole-883441	Infeasible				0	0	6	371	293
+1	prices	103829	1	baseline	stock_bands-whole-883441	Infeasible				1	6	107	13803	6851
+1	prices	103829	1	baseline	stock_bands-scaled-883441	NodeLimit		2749.432500604301		1	8	107	14403	7331
+1	prices	103829	1	jkopt	stock_bands-scaled-883441	Infeasible				0	0	6	371	293
+1	prices	103829	1	jkopt	stock_bands-signed-883441	Infeasible				0	0	6	371	293
+1	prices	103829	1	baseline	stock_bands-signed-883441	NodeLimit		2865.5		1	7	115	14787	7035
+1	prices	103829	1	baseline	stock_bands-bands-883441	Infeasible				0	0	8	397	293
+1	prices	103829	1	jkopt	stock_bands-bands-883441	Infeasible				0	0	8	397	293
+1	prices	103829	1	jkopt	stock_bands-long-883441	Infeasible				0	0	7	1377	695
+1	prices	103829	1	baseline	stock_bands-long-883441	NodeLimit		6104.763934954619		1	3203	8453	7933413	131206

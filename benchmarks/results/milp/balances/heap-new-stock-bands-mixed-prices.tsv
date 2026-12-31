@@ -1,0 +1,121 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662315	Infeasible				0	0	72	16279	10460
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662315	NodeLimit		4451.602855462985		1	12	168	40456	22262
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662315	NodeLimit		6610.242481684982		1	19	171	42371	23018
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662315	Infeasible				0	0	70	16229	10448
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662315	Infeasible				0	0	70	16241	10460
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662315	NodeLimit		4863.750473329911		1	20	164	44271	24566
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662315	Infeasible				0	0	58	13393	8423
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662315	Infeasible				0	0	58	13393	8423
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662315	Infeasible				0	0	66	27981	18780
+1	mixed-prices	592881	1	baseline	stock_bands-long-662315	NodeLimit		9414.144248009718		1	3234	8829	10854263	222662
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662316	Optimal	4073	4073	0	0	0	56	24028	19000
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662316	Optimal	4073	4073	0	0	0	56	24028	19000
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662316	Optimal	5875	5875	0.00000000000004263256414560601	0	0	55	24006	19000
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662316	Optimal	5875	5875	0.00000000000004263256414560601	0	0	55	24006	19000
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662316	Optimal	5770	5770	0.00000000000005684341886080802	0	0	55	24006	19000
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662316	Optimal	5770	5770	0.00000000000005684341886080802	0	0	55	24006	19000
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662316	Optimal	4970	4970	0.0000000000003410605131648481	0	0	59	24829	19048
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662316	Optimal	4970	4970	0.0000000000003410605131648481	0	0	59	24829	19048
+1	mixed-prices	592881	1	baseline	stock_bands-long-662316	Optimal	8819	8819	0.00000000000011368683772161603	0	0	56	32857	23688
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662316	Optimal	8819	8819	0.00000000000011368683772161603	0	0	56	32857	23688
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662317	Infeasible				0	0	70	10741	6988
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662317	NodeLimit		1804.7450412048877		1	13	162	27760	15812
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662317	NodeLimit		2239.7216297786717		1	10	155	26721	15556
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662317	Infeasible				0	0	68	10715	6988
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662317	Infeasible				0	0	68	10715	6988
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662317	NodeLimit		2698.4214256928144		1	9	153	24673	15044
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662317	Infeasible				0	0	56	8893	5653
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662317	Infeasible				0	0	56	8893	5653
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662317	Infeasible				0	0	66	34822	24056
+1	mixed-prices	592881	1	baseline	stock_bands-long-662317	NodeLimit		9977.88248360574		1	3235	9015	13394900	283023
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662318	Optimal	2697	2697	0.000000000000014210854715202004	0	0	56	8467	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662318	Optimal	2697	2697	0.000000000000014210854715202004	0	0	56	8467	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662318	Optimal	2704	2704	0.00000000000004263256414560601	0	0	55	8454	5236
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662318	Optimal	2704	2704	0.00000000000004263256414560601	0	0	55	8454	5236
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662318	Optimal	5078	5078	0.000000000000014210854715202004	0	0	55	8454	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662318	Optimal	5078	5078	0.000000000000014210854715202004	0	0	55	8454	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662318	Optimal	4450	4450	0	0	0	59	8987	5284
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662318	Optimal	4450	4450	0	0	0	59	8987	5284
+1	mixed-prices	592881	1	baseline	stock_bands-long-662318	Optimal	9640	9640	0.00000000000005684341886080802	0	0	53	17357	11500
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662318	Optimal	9640	9640	0.00000000000005684341886080802	0	0	53	17357	11500
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662319	Infeasible				0	0	72	16279	10460
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662319	NodeLimit		3222.868518518518		1	17	178	43939	24566
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662319	NodeLimit		3810.606550903386		1	15	161	39663	22262
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662319	Infeasible				0	0	70	16241	10460
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662319	Infeasible				0	0	70	16241	10460
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662319	NodeLimit		5188.151727428898		1	17	165	48367	24566
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662319	Infeasible				0	0	58	13393	8423
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662319	Infeasible				0	0	58	13393	8423
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662319	Infeasible				0	0	66	27981	18780
+1	mixed-prices	592881	1	baseline	stock_bands-long-662319	NodeLimit		7658.649395425893		1	3228	8767	10466759	221342
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662320	Optimal	4835	4835	0	0	0	55	13188	8504
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662320	Optimal	4835	4835	0	0	0	55	13188	8504
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662320	Optimal	5039	5039	0.00000000000002842170943040401	0	0	54	13166	8504
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662320	Optimal	5039	5039	0.00000000000002842170943040401	0	0	54	13166	8504
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662320	Optimal	6006	6006	0.000000000000014210854715202004	0	0	54	13166	8504
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662320	Optimal	6006	6006	0.000000000000014210854715202004	0	0	54	13166	8504
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662320	Optimal	5269	5269	0.00000000000002842170943040401	0	0	58	13965	8528
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662320	Optimal	5269	5269	0.00000000000002842170943040401	0	0	58	13965	8528
+1	mixed-prices	592881	1	baseline	stock_bands-long-662320	Optimal	9694	9694	0.00000000000011368683772161603	0	0	56	39941	30772
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662320	Optimal	9694	9694	0.00000000000011368683772161603	0	0	56	39941	30772
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662321	Infeasible				0	0	70	12568	8240
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662321	NodeLimit		2721.408052061278		1	13	162	31670	18349
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662321	NodeLimit		2960.0264374232443		1	13	156	31086	18349
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662321	Infeasible				0	0	68	12536	8240
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662321	Infeasible				0	0	68	12536	8240
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662321	NodeLimit		2084.1290733162477		1	11	158	33262	18349
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662321	Infeasible				0	0	56	10034	6464
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662321	Infeasible				0	0	56	10034	6464
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662321	Infeasible				0	0	70	36215	24900
+1	mixed-prices	592881	1	baseline	stock_bands-long-662321	NodeLimit		6936.480876942692		1	3226	8745	9711479	204058
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662322	Optimal	1390	1390	0	0	0	56	8467	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662322	Optimal	1390	1390	0	0	0	56	8467	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662322	Optimal	1508	1508	0	0	0	55	8454	5236
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662322	Optimal	1508	1508	0	0	0	55	8454	5236
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662322	Optimal	3409	3409	0.000000000000007105427357601002	0	0	55	8454	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662322	Optimal	3409	3409	0.000000000000007105427357601002	0	0	55	8454	5236
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662322	Optimal	3205	3205	0.000000000000000020816681711721685	0	0	59	8987	5284
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662322	Optimal	3205	3205	0.000000000000000020816681711721685	0	0	59	8987	5284
+1	mixed-prices	592881	1	baseline	stock_bands-long-662322	Optimal	9296	9296	0.000000000000007105427357601002	0	0	55	26664	17228
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662322	Optimal	9296	9296	0.000000000000007105427357601002	0	0	55	26664	17228
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662323	Infeasible				0	0	70	12568	8240
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662323	NodeLimit		2529.935309850854		1	13	162	31286	18093
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662323	NodeLimit		2774.8984374999995		1	13	155	29602	17633
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662323	Infeasible				0	0	68	12524	8228
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662323	Infeasible				0	0	68	12536	8240
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662323	NodeLimit		2844.314618644067		1	16	159	36206	20165
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662323	Infeasible				0	0	56	10034	6464
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662323	Infeasible				0	0	56	10034	6464
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662323	Infeasible				0	0	70	36783	25468
+1	mixed-prices	592881	1	baseline	stock_bands-long-662323	NodeLimit		5982.876823367714		1	3227	8747	9510855	207170
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662324	Optimal	3009	3009	0	0	0	58	12462	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662324	Optimal	3009	3009	0	0	0	58	12462	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662324	Optimal	3933	3933	0.00000000000008526512829121202	0	0	57	12443	7456
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662324	Optimal	3933	3933	0.00000000000008526512829121202	0	0	57	12443	7456
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662324	Optimal	3873	3873	0.00000000000011368683772161603	0	0	57	12443	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662324	Optimal	3873	3873	0.00000000000011368683772161603	0	0	57	12443	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662324	Optimal	3514	3514	0.00000000000002842170943040401	0	0	61	12917	7340
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662324	Optimal	3514	3514	0.00000000000002842170943040401	0	0	61	12917	7340
+1	mixed-prices	592881	1	baseline	stock_bands-long-662324	Optimal	7158	7158	0.000000000000021316282072803006	0	0	55	22374	14232
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662324	Optimal	7158	7158	0.000000000000021316282072803006	0	0	55	22374	14232
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662325	Infeasible				0	0	67	18841	13284
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662325	NodeLimit		3960.0203829763236		1	3217	8410	7058159	145308
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662325	NodeLimit		4008.7752622930016		1	3217	8330	6681239	143928
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662325	Infeasible				0	0	65	18803	13296
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662325	Infeasible				0	0	65	18803	13296
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662325	NodeLimit		5580.544641613566		1	3209	8372	7065690	163507
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662325	Infeasible				0	0	52	15506	10632
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662325	Infeasible				0	0	52	15506	10632
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662325	Infeasible				0	0	67	41950	29320
+1	mixed-prices	592881	1	baseline	stock_bands-long-662325	NodeLimit		7242.73585434891		1	3238	8891	12313848	260542
+1	mixed-prices	592881	1	baseline	stock_bands-whole-662326	Optimal	6046	6046	0.00000000000011368683772161603	0	0	58	12462	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-whole-662326	Optimal	6046	6046	0.00000000000011368683772161603	0	0	58	12462	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-scaled-662326	Optimal	5388	5388	0.00000000000011368683772161603	0	0	57	12443	7456
+1	mixed-prices	592881	1	baseline	stock_bands-scaled-662326	Optimal	5388	5388	0.00000000000011368683772161603	0	0	57	12443	7456
+1	mixed-prices	592881	1	baseline	stock_bands-signed-662326	Optimal	3404	3404	0.00000000000017053025658242404	0	0	57	12443	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-signed-662326	Optimal	3404	3404	0.00000000000017053025658242404	0	0	57	12443	7456
+1	mixed-prices	592881	1	jkopt	stock_bands-bands-662326	Optimal	4852	4852	0.000000000000021316282072803006	0	0	61	12941	7364
+1	mixed-prices	592881	1	baseline	stock_bands-bands-662326	Optimal	4852	4852	0.000000000000021316282072803006	0	0	61	12941	7364
+1	mixed-prices	592881	1	baseline	stock_bands-long-662326	Optimal	6924	6924	0.00000000000022737367544323206	0	0	55	22374	14232
+1	mixed-prices	592881	1	jkopt	stock_bands-long-662326	Optimal	6924	6924	0.00000000000022737367544323206	0	0	55	22374	14232

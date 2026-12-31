@@ -341,6 +341,44 @@ class HeapRecord(unittest.TestCase):
                 self.assertEqual(a, b, tag)
         self.assertEqual((trials, lps, pivots), (3808, 1, 584))
 
+    def test_saved_balances_heap(self):
+        trials = empty = lps = pivots = 0
+        for run, case, a, b in self.saved_pairs(
+            "balances", 157, (18266, 0, 0, 0)
+        ):
+            name = run["table"]
+            tag = (name, case["name"])
+            for key in FIELDS[7:]:
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if case["manifest"] == "generated" or name.startswith("heap-path-"):
+                trials += 1
+                lps += int(b["nodes"])
+                pivots += int(b["iterations"])
+                if case["status"] == "inf":
+                    self.assertEqual(b["status"], "Infeasible", tag)
+                    self.assertFalse(b["objective"], tag)
+                    empty += 1
+                    continue
+                self.assertEqual(b["status"], "Optimal", tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                reference = float(case["objective"])
+                for key in ("objective", "bound"):
+                    self.assertAlmostEqual(float(b[key]), reference,
+                                           delta=1e-8 * max(1.0, abs(reference)), msg=tag)
+            elif name == "heap-transfer-control" or (
+                name == "heap-wide-prices" and case["name"] in ("mad", "tr12-30", "supportcase20")
+            ):
+                self.assertEqual(a["status"], "NodeLimit", tag)
+                self.assertEqual(b["status"], "Optimal", tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                if name == "heap-transfer-control":
+                    self.assertEqual(b["objective"], "3201", tag)
+            else:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (tag, key))
+        self.assertEqual((trials, empty, lps, pivots), (17832, 553, 32, 1274))
+
     def test_saved_throughput_heap(self):
         self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
 

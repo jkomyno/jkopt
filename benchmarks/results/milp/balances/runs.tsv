@@ -1,0 +1,350 @@
+table	tool	baseline	candidate	options
+allocations-prices	jkopt	ee42a6a1	705cf6b2	--panel allocations --form prices --orders 723187 318043 --count 8 --seed 294395 --nodes 1
+allocations-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel allocations --form mixed-prices --orders 723187 318043 --count 8 --seed 294395 --nodes 1
+partitions-prices	jkopt	ee42a6a1	705cf6b2	--panel partitions --form prices --orders 723187 318043 --count 8 --seed 294484 --nodes 1
+partitions-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel partitions --form mixed-prices --orders 723187 318043 --count 8 --seed 294484 --nodes 1
+renewal-prices	jkopt	ee42a6a1	705cf6b2	--panel renewal --form prices --orders 723187 318043 --count 8 --seed 294573 --nodes 1
+renewal-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel renewal --form mixed-prices --orders 723187 318043 --count 8 --seed 294573 --nodes 1
+cycles-prices	jkopt	ee42a6a1	705cf6b2	--panel cycles --form prices --orders 723187 318043 --count 8 --seed 294662 --nodes 1
+cycles-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel cycles --form mixed-prices --orders 723187 318043 --count 8 --seed 294662 --nodes 1
+inventory-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form prices --orders 723187 318043 --count 8 --seed 294751 --nodes 1
+inventory-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 723187 318043 --count 8 --seed 294751 --nodes 1
+dependencies-prices	jkopt	ee42a6a1	705cf6b2	--panel dependencies --form prices --orders 723187 318043 --count 8 --seed 294840 --nodes 1
+dependencies-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel dependencies --form mixed-prices --orders 723187 318043 --count 8 --seed 294840 --nodes 1
+separations-prices	jkopt	ee42a6a1	705cf6b2	--panel separations --form prices --orders 723187 318043 --count 8 --seed 294929 --nodes 1
+separations-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel separations --form mixed-prices --orders 723187 318043 --count 8 --seed 294929 --nodes 1
+affine-separations-prices	jkopt	ee42a6a1	705cf6b2	--panel affine-separations --form prices --orders 723187 318043 --count 8 --seed 295018 --nodes 1
+affine-separations-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel affine-separations --form mixed-prices --orders 723187 318043 --count 8 --seed 295018 --nodes 1
+shared-lots-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form prices --orders 723187 318043 --count 8 --seed 295107 --nodes 1
+shared-lots-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 723187 318043 --count 8 --seed 295107 --nodes 1
+terminals-prices	jkopt	ee42a6a1	705cf6b2	--panel terminals --form prices --orders 723187 318043 --count 8 --seed 295196 --nodes 1
+terminals-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel terminals --form mixed-prices --orders 723187 318043 --count 8 --seed 295196 --nodes 1
+job-starts-prices	jkopt	ee42a6a1	705cf6b2	--panel job-starts --form prices --orders 723187 318043 --count 8 --seed 295285 --nodes 1
+job-starts-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel job-starts --form mixed-prices --orders 723187 318043 --count 8 --seed 295285 --nodes 1
+transport-prices	jkopt	ee42a6a1	705cf6b2	--panel transport --form prices --orders 723187 318043 --count 8 --seed 295374 --nodes 1
+transport-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel transport --form mixed-prices --orders 723187 318043 --count 8 --seed 295374 --nodes 1
+branches-prices	jkopt	ee42a6a1	705cf6b2	--panel branches --form prices --orders 723187 318043 --count 8 --seed 295463 --nodes 1
+branches-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel branches --form mixed-prices --orders 723187 318043 --count 8 --seed 295463 --nodes 1
+shifts-prices	jkopt	ee42a6a1	705cf6b2	--panel shifts --form prices --orders 723187 318043 --count 8 --seed 295552 --nodes 1
+shifts-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel shifts --form mixed-prices --orders 723187 318043 --count 8 --seed 295552 --nodes 1
+limits-prices	jkopt	ee42a6a1	705cf6b2	--panel limits --form prices --orders 723187 318043 --count 8 --seed 295641 --nodes 1
+limits-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel limits --form mixed-prices --orders 723187 318043 --count 8 --seed 295641 --nodes 1
+reserves-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 723187 318043 --count 8 --seed 295730 --nodes 1
+reserves-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 723187 318043 --count 8 --seed 295730 --nodes 1
+delivery-prices	jkopt	ee42a6a1	705cf6b2	--panel delivery --form prices --orders 723187 318043 --count 8 --seed 295819 --nodes 1
+delivery-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 723187 318043 --count 8 --seed 295819 --nodes 1
+group-costs-prices	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form prices --orders 723187 318043 --count 8 --seed 295908 --nodes 1
+group-costs-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 723187 318043 --count 8 --seed 295908 --nodes 1
+selections-prices	jkopt	ee42a6a1	705cf6b2	--panel selections --form prices --orders 723187 318043 --count 8 --seed 295997 --nodes 1
+selections-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 723187 318043 --count 8 --seed 295997 --nodes 1
+sequences-prices	jkopt	ee42a6a1	705cf6b2	--panel sequences --form prices --orders 723187 318043 --count 8 --seed 296086 --nodes 1
+sequences-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sequences --form mixed-prices --orders 723187 318043 --count 8 --seed 296086 --nodes 1
+more-inventory-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form prices --orders 743191 103829 --count 12 --seed 883163 --nodes 1
+more-inventory-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 743191 103829 --count 12 --seed 883163 --nodes 1
+more-stock-prices-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form prices --orders 743191 103829 --count 12 --seed 883252 --nodes 1
+more-stock-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883252 --nodes 1
+more-shared-lots-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form prices --orders 743191 103829 --count 12 --seed 883341 --nodes 1
+more-shared-lots-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 743191 103829 --count 12 --seed 883341 --nodes 1
+more-stock-bands-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form prices --orders 743191 103829 --count 12 --seed 883430 --nodes 1
+more-stock-bands-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 743191 103829 --count 12 --seed 883430 --nodes 1
+more-line-prices-prices	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form prices --orders 743191 103829 --count 12 --seed 883519 --nodes 1
+more-line-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883519 --nodes 1
+more-setup-prices-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form prices --orders 743191 103829 --count 12 --seed 883608 --nodes 1
+more-setup-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883608 --nodes 1
+more-delivery-prices	jkopt	ee42a6a1	705cf6b2	--panel delivery --form prices --orders 743191 103829 --count 12 --seed 883697 --nodes 1
+more-delivery-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 743191 103829 --count 12 --seed 883697 --nodes 1
+more-fleet-prices	jkopt	ee42a6a1	705cf6b2	--panel fleet --form prices --orders 743191 103829 --count 12 --seed 883786 --nodes 1
+more-fleet-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel fleet --form mixed-prices --orders 743191 103829 --count 12 --seed 883786 --nodes 1
+next-reserves-ordered	jkopt	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+next-reserves-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+next-reserves-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+next-reserves-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+next-group-costs-ordered	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form ordered --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+next-group-costs-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form mixed-copies --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+next-group-costs-prices	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form prices --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+next-group-costs-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+next-selections-ordered	jkopt	ee42a6a1	705cf6b2	--panel selections --form ordered --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+next-selections-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel selections --form mixed-copies --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+next-selections-prices	jkopt	ee42a6a1	705cf6b2	--panel selections --form prices --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+next-selections-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+next-selection-limits-ordered	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form ordered --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+next-selection-limits-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-copies --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+next-selection-limits-prices	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form prices --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+next-selection-limits-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-prices --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+new-inventory-ordered	jkopt	ee42a6a1	705cf6b2	--panel inventory --form ordered --orders 592881 --count 12 --seed 662137 --nodes 1
+new-inventory-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel inventory --form mixed-copies --orders 592881 --count 12 --seed 662137 --nodes 1
+new-inventory-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 592881 --count 12 --seed 662137 --nodes 1
+new-stock-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form ordered --orders 592881 --count 12 --seed 662226 --nodes 1
+new-stock-prices-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-copies --orders 592881 --count 12 --seed 662226 --nodes 1
+new-stock-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 592881 --count 12 --seed 662226 --nodes 1
+new-stock-bands-ordered	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form ordered --orders 592881 --count 12 --seed 662315 --nodes 1
+new-stock-bands-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-copies --orders 592881 --count 12 --seed 662315 --nodes 1
+new-stock-bands-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 592881 --count 12 --seed 662315 --nodes 1
+new-shared-lots-ordered	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form ordered --orders 592881 --count 12 --seed 662404 --nodes 1
+new-shared-lots-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-copies --orders 592881 --count 12 --seed 662404 --nodes 1
+new-shared-lots-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 592881 --count 12 --seed 662404 --nodes 1
+new-line-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form ordered --orders 592881 --count 12 --seed 662493 --nodes 1
+new-line-prices-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form mixed-copies --orders 592881 --count 12 --seed 662493 --nodes 1
+new-line-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 592881 --count 12 --seed 662493 --nodes 1
+new-setup-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 592881 --count 12 --seed 662582 --nodes 1
+new-setup-prices-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-copies --orders 592881 --count 12 --seed 662582 --nodes 1
+new-setup-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 592881 --count 12 --seed 662582 --nodes 1
+new-delivery-ordered	jkopt	ee42a6a1	705cf6b2	--panel delivery --form ordered --orders 592881 --count 12 --seed 662671 --nodes 1
+new-delivery-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel delivery --form mixed-copies --orders 592881 --count 12 --seed 662671 --nodes 1
+new-delivery-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 592881 --count 12 --seed 662671 --nodes 1
+new-fleet-ordered	jkopt	ee42a6a1	705cf6b2	--panel fleet --form ordered --orders 592881 --count 12 --seed 662760 --nodes 1
+new-fleet-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel fleet --form mixed-copies --orders 592881 --count 12 --seed 662760 --nodes 1
+new-fleet-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel fleet --form mixed-prices --orders 592881 --count 12 --seed 662760 --nodes 1
+new-reserves-ordered	jkopt	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 592881 --count 12 --seed 662849 --nodes 1
+new-reserves-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 592881 --count 12 --seed 662849 --nodes 1
+new-reserves-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 592881 --count 12 --seed 662849 --nodes 1
+new-group-costs-ordered	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form ordered --orders 592881 --count 12 --seed 662938 --nodes 1
+new-group-costs-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form mixed-copies --orders 592881 --count 12 --seed 662938 --nodes 1
+new-group-costs-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 592881 --count 12 --seed 662938 --nodes 1
+new-selections-ordered	jkopt	ee42a6a1	705cf6b2	--panel selections --form ordered --orders 592881 --count 12 --seed 663027 --nodes 1
+new-selections-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel selections --form mixed-copies --orders 592881 --count 12 --seed 663027 --nodes 1
+new-selections-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 592881 --count 12 --seed 663027 --nodes 1
+new-selection-limits-ordered	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form ordered --orders 592881 --count 12 --seed 663116 --nodes 1
+new-selection-limits-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-copies --orders 592881 --count 12 --seed 663116 --nodes 1
+new-selection-limits-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-prices --orders 592881 --count 12 --seed 663116 --nodes 1
+joint-shared-lots-ordered	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form ordered --orders 281773 --count 28 --seed 646351 --nodes 1
+joint-shared-lots-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 281773 --count 28 --seed 646351 --nodes 1
+joint-line-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form ordered --orders 281773 --count 28 --seed 646440 --nodes 1
+joint-line-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 281773 --count 28 --seed 646440 --nodes 1
+joint-line-balance-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-balance --form ordered --orders 281773 --count 28 --seed 646529 --nodes 1
+joint-line-balance-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-balance --form mixed-prices --orders 281773 --count 28 --seed 646529 --nodes 1
+joint-bottlenecks-ordered	jkopt	ee42a6a1	705cf6b2	--panel bottlenecks --form ordered --orders 281773 --count 28 --seed 646618 --nodes 1
+joint-bottlenecks-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel bottlenecks --form mixed-prices --orders 281773 --count 28 --seed 646618 --nodes 1
+joint-early-orders-ordered	jkopt	ee42a6a1	705cf6b2	--panel early-orders --form ordered --orders 281773 --count 28 --seed 646707 --nodes 1
+joint-early-orders-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel early-orders --form mixed-prices --orders 281773 --count 28 --seed 646707 --nodes 1
+joint-line-units-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 281773 --count 28 --seed 646796 --nodes 1
+joint-line-units-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 281773 --count 28 --seed 646796 --nodes 1
+joint-stock-bands-ordered	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form ordered --orders 281773 --count 28 --seed 646885 --nodes 1
+joint-stock-bands-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 281773 --count 28 --seed 646885 --nodes 1
+joint-line-profiles-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-profiles --form ordered --orders 281773 --count 28 --seed 646974 --nodes 1
+joint-line-profiles-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-profiles --form mixed-prices --orders 281773 --count 28 --seed 646974 --nodes 1
+volume-line-units-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+volume-line-units-prices	jkopt	ee42a6a1	705cf6b2	--panel line-units --form prices --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+volume-line-units-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+volume-setup-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+volume-setup-prices-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form prices --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+volume-setup-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+hold-inventory-ordered	jkopt	ee42a6a1	705cf6b2	--panel inventory --form ordered --orders 814257 852321 --count 24 --seed 419851 --nodes 1
+hold-inventory-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 814257 852321 --count 24 --seed 419851 --nodes 1
+hold-stock-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form ordered --orders 814257 852321 --count 24 --seed 419940 --nodes 1
+hold-stock-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 814257 852321 --count 24 --seed 419940 --nodes 1
+hold-reserves-ordered	jkopt	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 814257 852321 --count 24 --seed 420029 --nodes 1
+hold-reserves-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 814257 852321 --count 24 --seed 420029 --nodes 1
+hold-setup-prices-ordered	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 814257 852321 --count 24 --seed 420118 --nodes 1
+hold-setup-prices-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 814257 852321 --count 24 --seed 420118 --nodes 1
+hold-line-units-ordered	jkopt	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 814257 852321 --count 24 --seed 420207 --nodes 1
+hold-line-units-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 814257 852321 --count 24 --seed 420207 --nodes 1
+path-ordered	jkopt	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form ordered --nodes 1
+path-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form mixed-copies --nodes 1
+path-prices	jkopt	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form prices --nodes 1
+path-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form mixed-prices --nodes 1
+sample	jkopt	ee42a6a1	705cf6b2	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	ee42a6a1	705cf6b2	--panel compact --orders original --rounds 5
+fixed	jkopt	ee42a6a1	705cf6b2	--panel compact --orders original --nodes 64
+copies	jkopt	ee42a6a1	705cf6b2	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	ee42a6a1	705cf6b2	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	ee42a6a1	705cf6b2	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	ee42a6a1	705cf6b2	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	ee42a6a1	705cf6b2	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	ee42a6a1	705cf6b2	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	ee42a6a1	705cf6b2	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	ee42a6a1	705cf6b2	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	ee42a6a1	705cf6b2	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	ee42a6a1	705cf6b2	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	ee42a6a1	705cf6b2	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	ee42a6a1	705cf6b2	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-copies --orders 874231 852471
+new-shift	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-shifted --orders 971287 387715
+new-copy	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-copies --orders 971287 387715
+large-shift	jkopt	ee42a6a1	705cf6b2	--panel compact --form mixed-shifted --orders 629413
+large-copy	jkopt	ee42a6a1	705cf6b2	--panel compact --form mixed-copies --orders 794439
+pilot-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 406399 971257 698581 426077 492551 645210 713989
+pilot-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 406399 971257 698581 426077 492551 645210 713989
+fresh1-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 821369 352879 928273 509863
+fresh1-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 821369 352879 928273 509863
+fresh2-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 725487 106331 279052 91865
+fresh2-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 725487 106331 279052 91865
+fresh3-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 570871 923201 674110 467525
+fresh3-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 570871 923201 674110 467525
+holdout-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 470033 870941 199139
+holdout-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 470033 870941 199139
+wide-prices	jkopt	ee42a6a1	705cf6b2	--panel compact --form prices --orders 823709
+wide-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel compact --form mixed-prices --orders 823709
+late-reserves-ordered	jkopt	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+late-reserves-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+late-reserves-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+late-reserves-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+blind-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form prices --orders 398317 846923 741551 167175
+blind-mixed-prices	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 398317 846923 741551 167175
+blind-mixed	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed --orders 256937 810563
+blind-mixed-objective	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-objective --orders 256937 810563
+blind-mixed-shifted	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-shifted --orders 256937 810563
+blind-mixed-copies	jkopt	ee42a6a1	705cf6b2	--panel sample --form mixed-copies --orders 256937 810563
+heap-allocations-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel allocations --form prices --orders 723187 318043 --count 8 --seed 294395 --nodes 1
+heap-allocations-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel allocations --form mixed-prices --orders 723187 318043 --count 8 --seed 294395 --nodes 1
+heap-partitions-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel partitions --form prices --orders 723187 318043 --count 8 --seed 294484 --nodes 1
+heap-partitions-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel partitions --form mixed-prices --orders 723187 318043 --count 8 --seed 294484 --nodes 1
+heap-renewal-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel renewal --form prices --orders 723187 318043 --count 8 --seed 294573 --nodes 1
+heap-renewal-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel renewal --form mixed-prices --orders 723187 318043 --count 8 --seed 294573 --nodes 1
+heap-cycles-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel cycles --form prices --orders 723187 318043 --count 8 --seed 294662 --nodes 1
+heap-cycles-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel cycles --form mixed-prices --orders 723187 318043 --count 8 --seed 294662 --nodes 1
+heap-inventory-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form prices --orders 723187 318043 --count 8 --seed 294751 --nodes 1
+heap-inventory-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 723187 318043 --count 8 --seed 294751 --nodes 1
+heap-dependencies-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel dependencies --form prices --orders 723187 318043 --count 8 --seed 294840 --nodes 1
+heap-dependencies-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel dependencies --form mixed-prices --orders 723187 318043 --count 8 --seed 294840 --nodes 1
+heap-separations-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel separations --form prices --orders 723187 318043 --count 8 --seed 294929 --nodes 1
+heap-separations-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel separations --form mixed-prices --orders 723187 318043 --count 8 --seed 294929 --nodes 1
+heap-affine-separations-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel affine-separations --form prices --orders 723187 318043 --count 8 --seed 295018 --nodes 1
+heap-affine-separations-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel affine-separations --form mixed-prices --orders 723187 318043 --count 8 --seed 295018 --nodes 1
+heap-shared-lots-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form prices --orders 723187 318043 --count 8 --seed 295107 --nodes 1
+heap-shared-lots-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 723187 318043 --count 8 --seed 295107 --nodes 1
+heap-terminals-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel terminals --form prices --orders 723187 318043 --count 8 --seed 295196 --nodes 1
+heap-terminals-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel terminals --form mixed-prices --orders 723187 318043 --count 8 --seed 295196 --nodes 1
+heap-job-starts-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel job-starts --form prices --orders 723187 318043 --count 8 --seed 295285 --nodes 1
+heap-job-starts-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel job-starts --form mixed-prices --orders 723187 318043 --count 8 --seed 295285 --nodes 1
+heap-transport-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel transport --form prices --orders 723187 318043 --count 8 --seed 295374 --nodes 1
+heap-transport-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel transport --form mixed-prices --orders 723187 318043 --count 8 --seed 295374 --nodes 1
+heap-branches-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel branches --form prices --orders 723187 318043 --count 8 --seed 295463 --nodes 1
+heap-branches-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel branches --form mixed-prices --orders 723187 318043 --count 8 --seed 295463 --nodes 1
+heap-shifts-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shifts --form prices --orders 723187 318043 --count 8 --seed 295552 --nodes 1
+heap-shifts-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shifts --form mixed-prices --orders 723187 318043 --count 8 --seed 295552 --nodes 1
+heap-limits-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel limits --form prices --orders 723187 318043 --count 8 --seed 295641 --nodes 1
+heap-limits-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel limits --form mixed-prices --orders 723187 318043 --count 8 --seed 295641 --nodes 1
+heap-reserves-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 723187 318043 --count 8 --seed 295730 --nodes 1
+heap-reserves-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 723187 318043 --count 8 --seed 295730 --nodes 1
+heap-delivery-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form prices --orders 723187 318043 --count 8 --seed 295819 --nodes 1
+heap-delivery-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 723187 318043 --count 8 --seed 295819 --nodes 1
+heap-group-costs-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form prices --orders 723187 318043 --count 8 --seed 295908 --nodes 1
+heap-group-costs-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 723187 318043 --count 8 --seed 295908 --nodes 1
+heap-selections-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form prices --orders 723187 318043 --count 8 --seed 295997 --nodes 1
+heap-selections-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 723187 318043 --count 8 --seed 295997 --nodes 1
+heap-sequences-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel sequences --form prices --orders 723187 318043 --count 8 --seed 296086 --nodes 1
+heap-sequences-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel sequences --form mixed-prices --orders 723187 318043 --count 8 --seed 296086 --nodes 1
+heap-more-inventory-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form prices --orders 743191 103829 --count 12 --seed 883163 --nodes 1
+heap-more-inventory-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 743191 103829 --count 12 --seed 883163 --nodes 1
+heap-more-stock-prices-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form prices --orders 743191 103829 --count 12 --seed 883252 --nodes 1
+heap-more-stock-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883252 --nodes 1
+heap-more-shared-lots-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form prices --orders 743191 103829 --count 12 --seed 883341 --nodes 1
+heap-more-shared-lots-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 743191 103829 --count 12 --seed 883341 --nodes 1
+heap-more-stock-bands-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form prices --orders 743191 103829 --count 12 --seed 883430 --nodes 1
+heap-more-stock-bands-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 743191 103829 --count 12 --seed 883430 --nodes 1
+heap-more-line-prices-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form prices --orders 743191 103829 --count 12 --seed 883519 --nodes 1
+heap-more-line-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883519 --nodes 1
+heap-more-setup-prices-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form prices --orders 743191 103829 --count 12 --seed 883608 --nodes 1
+heap-more-setup-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 743191 103829 --count 12 --seed 883608 --nodes 1
+heap-more-delivery-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form prices --orders 743191 103829 --count 12 --seed 883697 --nodes 1
+heap-more-delivery-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 743191 103829 --count 12 --seed 883697 --nodes 1
+heap-more-fleet-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel fleet --form prices --orders 743191 103829 --count 12 --seed 883786 --nodes 1
+heap-more-fleet-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel fleet --form mixed-prices --orders 743191 103829 --count 12 --seed 883786 --nodes 1
+heap-next-reserves-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+heap-next-reserves-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+heap-next-reserves-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+heap-next-reserves-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 98753 760173 --count 32 --seed 815739 --nodes 1
+heap-next-group-costs-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form ordered --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+heap-next-group-costs-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form mixed-copies --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+heap-next-group-costs-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form prices --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+heap-next-group-costs-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 98753 760173 --count 32 --seed 815828 --nodes 1
+heap-next-selections-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form ordered --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+heap-next-selections-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form mixed-copies --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+heap-next-selections-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form prices --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+heap-next-selections-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 98753 760173 --count 32 --seed 815917 --nodes 1
+heap-next-selection-limits-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form ordered --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+heap-next-selection-limits-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-copies --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+heap-next-selection-limits-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form prices --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+heap-next-selection-limits-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-prices --orders 98753 760173 --count 32 --seed 816006 --nodes 1
+heap-new-inventory-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form ordered --orders 592881 --count 12 --seed 662137 --nodes 1
+heap-new-inventory-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form mixed-copies --orders 592881 --count 12 --seed 662137 --nodes 1
+heap-new-inventory-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 592881 --count 12 --seed 662137 --nodes 1
+heap-new-stock-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form ordered --orders 592881 --count 12 --seed 662226 --nodes 1
+heap-new-stock-prices-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-copies --orders 592881 --count 12 --seed 662226 --nodes 1
+heap-new-stock-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 592881 --count 12 --seed 662226 --nodes 1
+heap-new-stock-bands-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form ordered --orders 592881 --count 12 --seed 662315 --nodes 1
+heap-new-stock-bands-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-copies --orders 592881 --count 12 --seed 662315 --nodes 1
+heap-new-stock-bands-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 592881 --count 12 --seed 662315 --nodes 1
+heap-new-shared-lots-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form ordered --orders 592881 --count 12 --seed 662404 --nodes 1
+heap-new-shared-lots-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-copies --orders 592881 --count 12 --seed 662404 --nodes 1
+heap-new-shared-lots-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 592881 --count 12 --seed 662404 --nodes 1
+heap-new-line-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form ordered --orders 592881 --count 12 --seed 662493 --nodes 1
+heap-new-line-prices-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form mixed-copies --orders 592881 --count 12 --seed 662493 --nodes 1
+heap-new-line-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 592881 --count 12 --seed 662493 --nodes 1
+heap-new-setup-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 592881 --count 12 --seed 662582 --nodes 1
+heap-new-setup-prices-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-copies --orders 592881 --count 12 --seed 662582 --nodes 1
+heap-new-setup-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 592881 --count 12 --seed 662582 --nodes 1
+heap-new-delivery-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form ordered --orders 592881 --count 12 --seed 662671 --nodes 1
+heap-new-delivery-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form mixed-copies --orders 592881 --count 12 --seed 662671 --nodes 1
+heap-new-delivery-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel delivery --form mixed-prices --orders 592881 --count 12 --seed 662671 --nodes 1
+heap-new-fleet-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel fleet --form ordered --orders 592881 --count 12 --seed 662760 --nodes 1
+heap-new-fleet-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel fleet --form mixed-copies --orders 592881 --count 12 --seed 662760 --nodes 1
+heap-new-fleet-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel fleet --form mixed-prices --orders 592881 --count 12 --seed 662760 --nodes 1
+heap-new-reserves-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 592881 --count 12 --seed 662849 --nodes 1
+heap-new-reserves-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 592881 --count 12 --seed 662849 --nodes 1
+heap-new-reserves-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 592881 --count 12 --seed 662849 --nodes 1
+heap-new-group-costs-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form ordered --orders 592881 --count 12 --seed 662938 --nodes 1
+heap-new-group-costs-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form mixed-copies --orders 592881 --count 12 --seed 662938 --nodes 1
+heap-new-group-costs-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel group-costs --form mixed-prices --orders 592881 --count 12 --seed 662938 --nodes 1
+heap-new-selections-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form ordered --orders 592881 --count 12 --seed 663027 --nodes 1
+heap-new-selections-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form mixed-copies --orders 592881 --count 12 --seed 663027 --nodes 1
+heap-new-selections-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selections --form mixed-prices --orders 592881 --count 12 --seed 663027 --nodes 1
+heap-new-selection-limits-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form ordered --orders 592881 --count 12 --seed 663116 --nodes 1
+heap-new-selection-limits-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-copies --orders 592881 --count 12 --seed 663116 --nodes 1
+heap-new-selection-limits-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel selection-limits --form mixed-prices --orders 592881 --count 12 --seed 663116 --nodes 1
+heap-joint-shared-lots-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form ordered --orders 281773 --count 28 --seed 646351 --nodes 1
+heap-joint-shared-lots-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel shared-lots --form mixed-prices --orders 281773 --count 28 --seed 646351 --nodes 1
+heap-joint-line-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form ordered --orders 281773 --count 28 --seed 646440 --nodes 1
+heap-joint-line-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-prices --form mixed-prices --orders 281773 --count 28 --seed 646440 --nodes 1
+heap-joint-line-balance-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-balance --form ordered --orders 281773 --count 28 --seed 646529 --nodes 1
+heap-joint-line-balance-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-balance --form mixed-prices --orders 281773 --count 28 --seed 646529 --nodes 1
+heap-joint-bottlenecks-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel bottlenecks --form ordered --orders 281773 --count 28 --seed 646618 --nodes 1
+heap-joint-bottlenecks-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel bottlenecks --form mixed-prices --orders 281773 --count 28 --seed 646618 --nodes 1
+heap-joint-early-orders-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel early-orders --form ordered --orders 281773 --count 28 --seed 646707 --nodes 1
+heap-joint-early-orders-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel early-orders --form mixed-prices --orders 281773 --count 28 --seed 646707 --nodes 1
+heap-joint-line-units-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 281773 --count 28 --seed 646796 --nodes 1
+heap-joint-line-units-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 281773 --count 28 --seed 646796 --nodes 1
+heap-joint-stock-bands-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form ordered --orders 281773 --count 28 --seed 646885 --nodes 1
+heap-joint-stock-bands-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-bands --form mixed-prices --orders 281773 --count 28 --seed 646885 --nodes 1
+heap-joint-line-profiles-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-profiles --form ordered --orders 281773 --count 28 --seed 646974 --nodes 1
+heap-joint-line-profiles-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-profiles --form mixed-prices --orders 281773 --count 28 --seed 646974 --nodes 1
+heap-volume-line-units-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+heap-volume-line-units-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form prices --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+heap-volume-line-units-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 771821 721789 --count 48 --seed 481908 --nodes 1
+heap-volume-setup-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+heap-volume-setup-prices-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form prices --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+heap-volume-setup-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 771821 721789 --count 48 --seed 481997 --nodes 1
+heap-hold-inventory-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form ordered --orders 814257 852321 --count 24 --seed 419851 --nodes 1
+heap-hold-inventory-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel inventory --form mixed-prices --orders 814257 852321 --count 24 --seed 419851 --nodes 1
+heap-hold-stock-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form ordered --orders 814257 852321 --count 24 --seed 419940 --nodes 1
+heap-hold-stock-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel stock-prices --form mixed-prices --orders 814257 852321 --count 24 --seed 419940 --nodes 1
+heap-hold-reserves-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 814257 852321 --count 24 --seed 420029 --nodes 1
+heap-hold-reserves-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 814257 852321 --count 24 --seed 420029 --nodes 1
+heap-hold-setup-prices-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form ordered --orders 814257 852321 --count 24 --seed 420118 --nodes 1
+heap-hold-setup-prices-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel setup-prices --form mixed-prices --orders 814257 852321 --count 24 --seed 420118 --nodes 1
+heap-hold-line-units-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form ordered --orders 814257 852321 --count 24 --seed 420207 --nodes 1
+heap-hold-line-units-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel line-units --form mixed-prices --orders 814257 852321 --count 24 --seed 420207 --nodes 1
+heap-path-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form ordered --nodes 1
+heap-path-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form mixed-copies --nodes 1
+heap-path-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form prices --nodes 1
+heap-path-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders 29141 218351 279257 296981 330553 346151 388253 447715 448319 521975 527711 538033 552611 617891 673751 697359 718183 785117 823709 830373 848843 889773 917561 926791 967703 986363 --only tr12-30 supportcase20 --form mixed-prices --nodes 1
+heap-fixed	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders original --nodes 64
+heap-reverse	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --orders reverse --nodes 32
+heap-sample	jkopt-heap	ee42a6a1	705cf6b2	--panel sample --orders original reverse 174387 --nodes 10000
+heap-mixed	jkopt-heap	ee42a6a1	705cf6b2	--panel sample --orders 629413 --form mixed-shifted --nodes 10000
+heap-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel sample --orders 794439 --form mixed-copies --nodes 10000
+heap-sample-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel sample --form prices --orders 406399 698581  --nodes 16
+heap-sample-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel sample --form mixed-prices --orders 406399 698581  --nodes 16
+heap-wide-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel compact --form prices --orders 823709 --nodes 64
+heap-transfer-control	jkopt-heap	6e6b2c10	705cf6b2	--panel sample --only neos-860300 --form mixed-prices --orders 406399 698581 --nodes 16
+heap-late-reserves-ordered	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form ordered --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+heap-late-reserves-mixed-copies	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-copies --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+heap-late-reserves-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form prices --orders 127331 376721 --count 32 --seed 975305 --nodes 1
+heap-late-reserves-mixed-prices	jkopt-heap	ee42a6a1	705cf6b2	--panel reserves --form mixed-prices --orders 127331 376721 --count 32 --seed 975305 --nodes 1
