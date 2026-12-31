@@ -57,8 +57,18 @@ fn small(v: f64) -> Option<u32> {
 // stock s in [d+t-cap, d+t). Its cost depends on s only through
 // before[s] - unit*s. Retain the cheapest entries in this moving
 // interval, charging a setup only for a strictly positive order.
-fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
+fn step(
+    before: &[u32],
+    after: &mut [u32],
+    stage: &Stage,
+    choices: &mut [u32],
+    opening: u32,
+    base: u32,
+) {
     let [demand, cap, fixed, unit, hold, _] = stage.data;
+    // The indices in each row start at the least attainable stock.
+    // Charge holding on the full quantity, including mandatory stock.
+    let demand = demand + base - opening;
     let mut next = 0;
     let (mut first, mut end) = (0, 0);
 
@@ -102,7 +112,7 @@ fn step(before: &[u32], after: &mut [u32], stage: &Stage, choices: &mut [u32]) {
         }
 
         if best < INF {
-            *cost = best + hold * stock as u32;
+            *cost = best + hold * (base + stock as u32);
         }
     }
 }
@@ -434,6 +444,30 @@ impl Flow {
         })
     }
 
+    // A later order can use at most its capacity. Work backwards to
+    // find the least stock each period must carry into its successor.
+    // Reuse the table offsets to store these minima until each row
+    // is filled. During recovery the same recurrence regenerates them.
+    fn minimum(&self, mut visit: impl FnMut(usize, u32)) -> Option<usize> {
+        let mut skip = 0;
+        for pair in self.starts.windows(2) {
+            let mut need = 0;
+            for i in (pair[0]..pair[1]).rev() {
+                let [d, cap, _, _, _, limit] = self.stages[i].data;
+                if need > limit {
+                    return None;
+                }
+                visit(i, need);
+                skip += need as usize;
+                need = (need + d).saturating_sub(cap);
+            }
+            if need != 0 {
+                return None;
+            }
+        }
+        Some(skip)
+    }
+
     fn cpu(&self, expired: impl Fn() -> bool) -> Option<Costs> {
         if expired() {
             return None;
@@ -444,24 +478,37 @@ impl Flow {
             .widths()
             .fold((first, 1), |(n, w), v| (n + v, w.max(v)));
 
+        let Some(skip) = self.minimum(|_, _| {}) else {
+            return Some(Costs {
+                data: vec![INF; self.stages.len()],
+                stride: Some(1),
+            });
+        };
+        let size = size - skip;
         let mut data = vec![INF; size + width];
         let (rows, choices) = data.split_at_mut(size);
         let (offsets, mut rest) = rows.split_at_mut(first);
+        if skip != 0 {
+            self.minimum(|i, lo| offsets[i] = lo)?;
+        }
         let mut sizes = self.widths();
 
         for pair in self.starts.windows(2) {
             let mut before: &[u32] = &[0];
+            let mut last = 0;
 
             for i in pair[0]..pair[1] {
                 if expired() {
                     return None;
                 }
 
+                let lo = if skip != 0 { offsets[i] } else { 0 };
                 offsets[i] = (size - rest.len()) as u32;
-                let (after, next) = rest.split_at_mut(sizes.next()?);
+                let (after, next) = rest.split_at_mut(sizes.next()? - lo as usize);
                 rest = next;
 
-                step(before, after, &self.stages[i], choices);
+                step(before, after, &self.stages[i], choices, last, lo);
+                last = lo;
                 before = after;
             }
         }
@@ -475,6 +522,7 @@ impl Flow {
 
         for pair in self.starts.windows(2) {
             let mut end = 0;
+            let mut base = 0;
             total += table.row(pair[1] - 1)[0];
 
             for i in (pair[0]..pair[1]).rev() {
@@ -485,13 +533,18 @@ impl Flow {
                 let stage = self.stages[i];
                 let [demand, cap, fixed, unit, hold, _] = stage.data;
                 let required = demand + end;
-                let cost = table.row(i)[end as usize];
+                let cost = table.row(i)[(end - base) as usize];
+                base = if table.stride.is_none() {
+                    (base + demand).saturating_sub(cap)
+                } else {
+                    0
+                };
                 let before: &[u32] = if i == pair[0] { &[0] } else { table.row(i - 1) };
 
                 let start = (required.saturating_sub(cap)
-                    ..=required.min((before.len() - 1) as u32))
+                    ..=required.min(base + (before.len() - 1) as u32))
                     .find(|&s| {
-                        let prev = before[s as usize];
+                        let prev = before[(s - base) as usize];
                         let amount = required - s;
                         prev < INF
                             && prev
@@ -746,6 +799,85 @@ mod tests {
     }
 
     #[test]
+    fn mandatory_stock_matches_an_uncompressed_table_on_disjoint_paths() {
+        let mut draw = crate::pdlp::milp::random_index(612517);
+        let mut counts = [0; 3];
+        for _ in 0..1024 {
+            let mut flow = Flow {
+                prices: Currency::direct(0.),
+                stages: Vec::new(),
+                starts: vec![0, 4, 8],
+                width: 9,
+                totals: Vec::new(),
+            };
+            for i in 0..8u16 {
+                flow.stages.push(Stage {
+                    produce: i,
+                    switch: i + 8,
+                    stock: Some(i + 16),
+                    data: [
+                        draw(5) as u32,
+                        draw(9) as u32,
+                        draw(7) as u32,
+                        draw(6) as u32,
+                        draw(3) as u32,
+                        draw(9) as u32,
+                    ],
+                });
+            }
+
+            // Full rows, as on a device with fixed stride. Price every
+            // possible starting stock independently of the moving queue.
+            let mut full = Costs {
+                stride: Some(9),
+                data: vec![INF; 9 * 8],
+            };
+            for pair in flow.starts.windows(2) {
+                for i in pair[0]..pair[1] {
+                    let [d, cap, fixed, unit, hold, limit] = flow.stages[i].data;
+                    for end in 0..=limit {
+                        let prev = if i == pair[0] {
+                            &[0][..]
+                        } else {
+                            full.row(i - 1)
+                        };
+                        let best = prev
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(j, &price)| {
+                                let q = (end + d).checked_sub(j as u32)?;
+                                (q <= cap && price < INF).then_some(
+                                    price + q * unit + hold * end + if q == 0 { 0 } else { fixed },
+                                )
+                            })
+                            .min()
+                            .unwrap_or(INF);
+                        full.data[9 * i + end as usize] = best;
+                    }
+                }
+            }
+
+            let table = flow.cpu(|| false).unwrap();
+            let impossible = |t: &Costs| flow.starts[1..].iter().any(|&v| t.row(v - 1)[0] == INF);
+            assert_eq!(impossible(&full), impossible(&table));
+            if impossible(&table) {
+                counts[0] += 1;
+                continue;
+            }
+            let mut a = [0.; 24];
+            let mut b = [0.; 24];
+            let cost = flow.recover(&full, &mut a, || false).unwrap();
+            assert_eq!(flow.recover(&table, &mut b, || false), Some(cost));
+            assert_eq!(a, b);
+            let original = flow.widths().sum::<usize>() + flow.stages.len() + 1;
+            let skip = original - table.data.len();
+            assert_eq!(flow.minimum(|_, _| {}), Some(skip));
+            counts[1 + usize::from(skip > 0)] += 1;
+        }
+        assert!(counts.into_iter().all(|n| n > 25), "{counts:?}");
+    }
+
+    #[test]
     fn moving_minimum_matches_enumeration_with_gaps_and_empty_windows() {
         for width in [1, 2, 12, 129, 257] {
             let mut queue = vec![0; width];
@@ -780,7 +912,7 @@ mod tests {
                 };
 
                 let mut after = vec![INF; limit as usize + 1];
-                step(&before, &mut after, &stage, &mut queue);
+                step(&before, &mut after, &stage, &mut queue, 0, 0);
 
                 for (t, &cost) in after.iter().enumerate() {
                     let expected = before
