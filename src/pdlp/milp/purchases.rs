@@ -349,6 +349,7 @@ impl Orders {
         self.mixed = self.reversed & forward;
         self.reversed &= !self.mixed;
         let extra = self.mixed.count_ones() as usize;
+
         if terms == 0
             || self.count + extra == 0
             || p.num_vars() + extra > N
@@ -361,6 +362,7 @@ impl Orders {
             rule.reverse(self.reversed);
         }
         let mut mixed = self.mixed;
+
         for k in p.num_vars()..p.num_vars() + extra {
             let j = mixed.trailing_zeros() as usize;
             mixed &= mixed - 1;
@@ -554,9 +556,11 @@ impl Orders {
         let mut x = vec![0.; p.num_vars()];
 
         let mut chosen = self.choice;
+
         while chosen != 0 {
             let j = chosen.trailing_zeros() as usize;
             chosen &= chosen - 1;
+
             if let Some(v) = x.get_mut(j) {
                 *v = 1.;
             }
@@ -779,6 +783,7 @@ mod tests {
 
                 for r in &mut rows[3..] {
                     r[j] = 1. + f64::from(draw(5));
+
                     // Repeat with signed loads. One decision can release
                     // capacity at one resource and consume it at another.
                     if seed >= 256 && draw(2) != 0 {
@@ -1002,14 +1007,17 @@ mod tests {
                 let mut terms = vec![(0, 0, 2.), (0, 1, -1.), (1, 0, 2.), (1, 2, 1.)];
                 let mut lo = vec![f64::NEG_INFINITY, 2.];
                 let mut hi = vec![0., f64::INFINITY];
+
                 if let Some(value) = force {
                     terms.push((2, 0, 1.));
                     lo.push(value);
                     hi.push(value);
                 }
+
                 let mut prices = vec![0.; n];
                 prices[1] = price;
                 prices[2] = 2.;
+
                 let mut upper = vec![1.; n];
                 upper[1..3].fill(2.);
                 let p = Problem::minimize(
@@ -1019,12 +1027,15 @@ mod tests {
                     Bounds::new(vec![0.; n], upper).unwrap(),
                 )
                 .unwrap();
+
                 let ids = (0..n).collect::<Vec<_>>();
                 let point = solve(&p, &ids, VISITS, || false);
+
                 if n == N {
                     assert!(point.is_none());
                     continue;
                 }
+
                 let point = point.unwrap();
                 let x = force.unwrap_or(if price < 2. { 1. } else { 0. });
                 assert_eq!(&point.x[..3], &[x, 2. * x, 2. * (1. - x)]);
