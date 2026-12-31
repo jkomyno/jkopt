@@ -247,3 +247,43 @@ fn shared_fees_partition_the_table_across_overlapping_cycles() {
     assert_eq!(model.minimum(&|| false, &mut Vec::new()), Some((11, 6)));
     assert_eq!(model.minimum(&|| true, &mut Vec::new()), None);
 }
+
+#[test]
+fn rotations_preserve_all_charges_and_count_infeasible_choices_once() {
+    let cycle = |shift: usize| {
+        let mut periods: Vec<_> = (0..4)
+            .map(|k| Period {
+                order: k,
+                stock: k + 4,
+                demand: 1,
+                capacity: 1,
+                setup: k as i128,
+                required: 1,
+            })
+            .collect();
+
+        periods.rotate_left(shift);
+        periods
+    };
+    let mut model = Inventory {
+        cycles: (0..20).map(|k| cycle(k % 4)).collect(),
+        fees: vec![7],
+        rates: vec![1, 2, 3, 4, 0, 0, 0, 0, 7],
+        switches: vec![],
+        bills: vec![],
+    };
+
+    // With no storage every purchase pays its price and setup. The
+    // empty supplier mask is infeasible on all 20 copies.
+    let price = |m: &Inventory| m.minimum(&|| false, &mut Vec::new());
+    assert_eq!(price(&model), Some((1, 327)));
+    assert!(model.identical(&model.cycles[0], &model.cycles[3]));
+    model.cycles[3][1].order = 8;
+    assert!(!model.identical(&model.cycles[0], &model.cycles[3]));
+    assert_eq!(price(&model), Some((1, 333)));
+    model.cycles[3][1].order = 0;
+    model.cycles[3][1].required = 2;
+    model.fees.push(3);
+    assert!(!model.identical(&model.cycles[0], &model.cycles[3]));
+    assert_eq!(price(&model), Some((3, 330)));
+}

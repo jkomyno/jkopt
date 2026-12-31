@@ -351,6 +351,37 @@ fn subsets(mask: usize) -> impl Iterator<Item = usize> {
 }
 
 impl Inventory {
+    // At fixed supplier choices, rotating a cycle only relabels stocks
+    // and orders. Check every quantity, requirement and charge. Side
+    // rows remain outside this bound and are checked on each lift.
+    fn identical(&self, a: &[Period], b: &[Period]) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+
+        let terms = |p: &Period| {
+            (
+                p.demand,
+                p.capacity,
+                p.required,
+                p.setup,
+                self.rates[p.order],
+                self.rates[p.stock],
+            )
+        };
+        let key = terms(&a[0]);
+
+        b.iter().enumerate().any(|(i, p)| {
+            terms(p) == key
+                && b[i..]
+                    .iter()
+                    .chain(&b[..i])
+                    .skip(1)
+                    .zip(&a[1..])
+                    .all(|(p, q)| terms(p) == terms(q))
+        })
+    }
+
     fn minimum(&self, stop: &impl Fn() -> bool, flat: &mut Vec<u32>) -> Option<(usize, i128)> {
         let mut costs = vec![0; 1 << self.fees.len()];
 
@@ -362,7 +393,23 @@ impl Inventory {
         // by suppliers outside the cycle. This partitions the table in place.
         let all = costs.len() - 1;
 
-        for cycle in &self.cycles {
+        // Each cycle has at least two of the 1,024 balance rows.
+        let mut skip = [false; 512];
+
+        for (i, cycle) in self.cycles.iter().enumerate() {
+            if skip[i] {
+                continue;
+            }
+
+            let mut copies = 1;
+
+            for (j, other) in self.cycles.iter().enumerate().skip(i + 1) {
+                if !skip[j] && self.identical(cycle, other) {
+                    copies += 1;
+                    skip[j] = true;
+                }
+            }
+
             let used = cycle.iter().fold(0, |mask, p| mask | p.required);
             let free = all ^ used;
 
@@ -372,6 +419,8 @@ impl Inventory {
                 }
 
                 let price = price_cycle(cycle, &self.rates, local, stop, None, flat)?;
+                // INF itself does not have room for a multiplicity.
+                let price = if price == INF { INF } else { copies * price };
 
                 for extra in subsets(free) {
                     let total = &mut costs[local | extra];
