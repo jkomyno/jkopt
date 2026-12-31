@@ -4,7 +4,7 @@
 use super::super::propagator::{Domain, Propagator};
 use super::{Incumbent, Walk, candidate};
 
-impl Propagator<'_> {
+impl Propagator<'_, f64> {
     // Repair the first violated row in cyclic order. Rank its moves
     // by the change in violations measured in units of column movement.
     fn choice(

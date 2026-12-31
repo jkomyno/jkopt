@@ -16,15 +16,32 @@ impl Domain {
     }
 }
 
+// Jump scores moves from the point nearest zero in each interval.
+// Rounding and slack recovery only need the row range. In those two
+// paths the unit type removes both the extra field and its updates.
+pub(super) trait Activity: Default + Copy {
+    fn shift(&mut self, a: f64, old: Domain, new: Domain);
+}
+
+impl Activity for () {
+    fn shift(&mut self, _: f64, _: Domain, _: Domain) {}
+}
+
+impl Activity for f64 {
+    fn shift(&mut self, a: f64, old: Domain, new: Domain) {
+        *self += a * (new.value() - old.value());
+    }
+}
+
 #[derive(Default, Clone, Copy)]
-pub(super) struct Row {
+pub(super) struct Row<V> {
     pub(super) min: f64,
     pub(super) max: f64,
-    pub(super) value: f64,
+    pub(super) value: V,
     pub(super) width: f64,
 }
 
-impl Row {
+impl<V: Activity> Row<V> {
     fn can_tighten(&self, lo: f64, hi: f64) -> bool {
         self.max - lo < self.width || hi - self.min < self.width
     }
@@ -34,16 +51,16 @@ impl Row {
         let u = a * (new.hi - old.hi);
         self.min += if a > 0. { l } else { u };
         self.max += if a > 0. { u } else { l };
-        self.value += a * (new.value() - old.value());
+        self.value.shift(a, old, new);
     }
 }
 
-pub(super) struct Propagator<'a> {
+pub(super) struct Propagator<'a, V = ()> {
     pub(super) p: &'a Problem,
     pub(super) columns: &'a Csr<f64>,
     pub(super) integer: &'a [bool],
     pub(super) vars: Vec<Domain>,
-    pub(super) rows: Vec<Row>,
+    pub(super) rows: Vec<Row<V>>,
     pub(super) pending: Vec<u32>,
     pub(super) queued: Vec<bool>,
     pub(super) depth: u32,
@@ -52,7 +69,7 @@ pub(super) struct Propagator<'a> {
     pub(super) budget: usize,
 }
 
-impl<'a> Propagator<'a> {
+impl<'a, V: Activity> Propagator<'a, V> {
     // Every row in `order` starts queued, the first on top.
     pub(super) fn new(
         p: &'a Problem,
@@ -241,7 +258,8 @@ mod tests {
         .unwrap();
         let columns = p.constraints().transpose();
         let b = p.var_bounds();
-        let mut s = Propagator::new(&p, &columns, &[true; 3], b.lower(), b.upper(), &[0, 1], 100);
+        let mut s =
+            Propagator::<()>::new(&p, &columns, &[true; 3], b.lower(), b.upper(), &[0, 1], 100);
         assert!(s.propagate(&|| false));
         s.depth = 1;
         s.set(0, Domain { lo: 1., hi: 1. }, true);
@@ -251,7 +269,8 @@ mod tests {
         let capacity = s.trail.capacity();
 
         let hi = [1., 1., 0.];
-        let mut fresh = Propagator::new(&p, &columns, &[true; 3], b.lower(), &hi, &[1, 0], 100);
+        let mut fresh =
+            Propagator::<f64>::new(&p, &columns, &[true; 3], b.lower(), &hi, &[1, 0], 100);
         s.restart(b.lower(), &hi, &[1, 0], 100);
         assert_eq!(s.depth, 0);
         assert_eq!(s.saved, fresh.saved);
@@ -267,5 +286,12 @@ mod tests {
             assert_eq!((v.lo, v.hi), (w.lo, w.hi));
         }
         assert_eq!(s.vars[0].lo, 1.);
+
+        for (r, t) in s.rows.iter().zip(&fresh.rows) {
+            assert_eq!((r.min, r.max, r.width), (t.min, t.max, t.width));
+        }
+        assert_eq!(fresh.rows[0].value, 0.);
+        assert_eq!(fresh.rows[1].value, 1.);
+        assert!(size_of::<Row<()>>() < size_of::<Row<f64>>());
     }
 }

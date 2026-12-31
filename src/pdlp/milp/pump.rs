@@ -712,7 +712,7 @@ impl<'a> Pump<'a> {
         };
 
         let order: Vec<_> = (0..self.p.num_rows() as u32).collect();
-        let mut state = Propagator::new(
+        let mut state = Propagator::<()>::new(
             self.p,
             columns,
             &self.integer,
