@@ -6,11 +6,14 @@ use super::rounding::{quotient, sum};
 use super::{Bounds, Problem};
 use crate::{Csr, Sense};
 
+// At most 4,096 columns and 256 switches. Keep the two vertices
+// beside the coefficient so the lift can use the same arc record.
 #[derive(Clone, Copy)]
 struct Arc {
-    to: usize,
+    from: u16,
+    to: u16,
     rhs: f64,
-    switch: Option<usize>,
+    switch: Option<u16>,
 }
 
 pub(super) struct Projection {
@@ -18,32 +21,70 @@ pub(super) struct Projection {
     objective: Option<usize>,
     constant: f64,
     gain: f64,
-    paths: Vec<(usize, Arc)>,
+    paths: Vec<Arc>,
 }
 
+const MAX_SWITCHES: usize = 256;
+
+// A candidate needs only the endpoints and its demand until the
+// dominance test. Every vertex has at most one outgoing arc.
 struct Cover {
-    weights: Vec<usize>,
-    demand: usize,
-    slack: usize,
+    start: u16,
+    end: u16,
+    round: bool,
+    demand: u16,
+    slack: u16,
 }
 
 impl Cover {
-    // Removing switch weight d loses at most d units because x <= 1.
-    fn implies(&self, other: &Self) -> bool {
-        if self.demand < other.demand {
-            return false;
-        }
-        let mut budget = self.demand - other.demand;
+    fn weights(&self, next: &[Option<Arc>], counts: &mut [u16]) {
+        counts.fill(0);
 
-        for (&a, &b) in self.weights.iter().zip(&other.weights) {
-            let loss = a.saturating_sub(b);
+        let mut u = usize::from(self.start);
 
-            if loss > budget {
-                return false;
+        while u != usize::from(self.end) {
+            let arc = next[u].expect("previously traversed path");
+
+            if let Some(k) = arc.switch {
+                counts[usize::from(k)] += 1;
             }
-            budget -= loss;
+
+            u = usize::from(arc.to);
         }
-        true
+
+        if self.round {
+            for v in counts {
+                *v = v.div_ceil(2);
+            }
+        }
+    }
+
+    // Removing switch weight d loses at most d units because x <= 1.
+    fn redundant(&self, point: &[u16], kept: &[(u16, u16)], rows: &[(u32, u16)]) -> bool {
+        let mut start = 0;
+
+        for &(end, demand) in rows {
+            let prior = &kept[start..end as usize];
+            start = end as usize;
+
+            if demand < self.demand {
+                continue;
+            }
+            let mut budget = demand - self.demand;
+
+            if prior.iter().all(|&(j, a)| {
+                let loss = a.saturating_sub(point[usize::from(j)]);
+
+                if loss > budget {
+                    return false;
+                }
+                budget -= loss;
+                true
+            }) {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -54,7 +95,7 @@ impl Projection {
         let vars = p.var_bounds();
         let rows = p.row_bounds();
 
-        if !(1..=256).contains(&m)
+        if !(1..=MAX_SWITCHES).contains(&m)
             || n > 4096
             || m + 2 > n
             || p.num_rows() > n - m - 1
@@ -82,7 +123,7 @@ impl Projection {
         let mut index = vec![None; n];
 
         for (k, &j) in ids.iter().enumerate() {
-            if index.get_mut(j)?.replace(k).is_some()
+            if index.get_mut(j)?.replace(k as u16).is_some()
                 || vars.lower()[j] != 0.
                 || vars.upper()[j] != 1.
                 || (objective.is_none() && price[j] != 1.)
@@ -93,7 +134,7 @@ impl Projection {
 
         let mut next = vec![None; n];
 
-        let mut incoming = vec![0; n];
+        let mut incoming = vec![0u16; n];
         let mut constant = objective.is_none().then_some(0.);
         let mut gain = None;
 
@@ -144,7 +185,8 @@ impl Projection {
             }
 
             let arc = Arc {
-                to: to?,
+                from: from? as u16,
+                to: to? as u16,
                 rhs,
                 switch,
             };
@@ -152,7 +194,7 @@ impl Projection {
             if next[from?].replace(arc).is_some() {
                 return None;
             }
-            incoming[arc.to] += 1;
+            incoming[usize::from(arc.to)] += 1;
         }
 
         let gain = gain?;
@@ -176,15 +218,15 @@ impl Projection {
             }
         }
 
-        let mut paths = Vec::new();
+        let mut paths = Vec::with_capacity(p.num_rows());
 
         while let Some(u) = ready.pop() {
             if let Some(arc) = next[u] {
-                paths.push((u, arc));
-                incoming[arc.to] -= 1;
+                paths.push(arc);
+                incoming[usize::from(arc.to)] -= 1;
 
-                if incoming[arc.to] == 0 {
-                    ready.push(arc.to);
+                if incoming[usize::from(arc.to)] == 0 {
+                    ready.push(usize::from(arc.to));
                 }
             }
         }
@@ -193,9 +235,14 @@ impl Projection {
         }
 
         let mut covers = Vec::new();
+        // An acyclic path has at most 4,095 arcs.
+        let mut counts = [0u16; MAX_SWITCHES];
+        let counts = &mut counts[..m];
         let mut steps = 0;
 
-        for &(start, _) in &paths {
+        for path in &paths {
+            let start = usize::from(path.from);
+
             if expired() {
                 return None;
             }
@@ -203,7 +250,9 @@ impl Projection {
             let mut u = start;
             let mut bound = vars.upper()[start];
 
-            let mut counts = vec![0usize; m];
+            counts.fill(0);
+
+            let mut rounded = 0;
             let mut demand = 0;
             let mut total = 0;
 
@@ -215,11 +264,14 @@ impl Projection {
                 }
 
                 if let Some(k) = arc.switch {
-                    counts[k] += 1;
+                    counts[usize::from(k)] += 1;
+                    // The rounded weight increases on the first, third,
+                    // and every subsequent odd occurrence of this switch.
+                    rounded += usize::from(counts[usize::from(k)] & 1);
                     total += 1;
                 }
 
-                u = arc.to;
+                u = usize::from(arc.to);
                 bound = sum(bound, arc.rhs).1;
                 let deficit = sum(vars.lower()[u], -bound).0;
                 let required = quotient(deficit, gain).0.ceil();
@@ -233,20 +285,23 @@ impl Projection {
                 }
                 demand = required as usize;
                 covers.push(Cover {
-                    weights: counts.clone(),
-                    demand,
-                    slack: total - demand,
+                    start: start as u16,
+                    end: u as u16,
+                    round: false,
+                    demand: demand as u16,
+                    slack: (total - demand) as u16,
                 });
 
                 // Dividing by two and rounding weights up preserves validity.
                 // With odd demand, integrality then strengthens the relaxation.
-                if !demand.is_multiple_of(2) && counts.iter().any(|&v| v >= 2) {
-                    let weights: Vec<_> = counts.iter().map(|v| v.div_ceil(2)).collect();
+                if !demand.is_multiple_of(2) && rounded < total {
                     let half = demand.div_ceil(2);
                     covers.push(Cover {
-                        slack: weights.iter().sum::<usize>() - half,
-                        weights,
-                        demand: half,
+                        slack: (rounded - half) as u16,
+                        start: start as u16,
+                        end: u as u16,
+                        round: true,
+                        demand: half as u16,
                     });
                 }
 
@@ -261,33 +316,42 @@ impl Projection {
         }
 
         covers.sort_unstable_by_key(|c| (c.slack, std::cmp::Reverse(c.demand)));
-        let mut keep: Vec<Cover> = Vec::new();
+        // Retain only nonzero weights. Their order is already canonical
+        // inside each row, and 1,024 rows of 256 columns fit u32 offsets.
+        let mut rows = Vec::new();
+        let mut kept = Vec::new();
 
         for c in covers {
             if expired() {
                 return None;
             }
 
-            if !keep.iter().any(|prior| prior.implies(&c)) {
-                if keep.len() == 1024 {
+            c.weights(&next, counts);
+
+            if !c.redundant(counts, &kept, &rows) {
+                if rows.len() == 1024 {
                     return None;
                 }
-                keep.push(c);
+
+                for (j, &v) in counts.iter().enumerate() {
+                    if v > 0 {
+                        kept.push((j as u16, v));
+                    }
+                }
+                rows.push((kept.len() as u32, c.demand));
             }
         }
 
-        let entries = keep.iter().enumerate().flat_map(|(i, c)| {
-            c.weights
-                .iter()
-                .enumerate()
-                .filter(|&(_, &v)| v > 0)
-                .map(move |(j, &v)| (i, j, v as f64))
-        });
+        let ptr = std::iter::once(0)
+            .chain(rows.iter().map(|&(end, _)| end))
+            .collect();
 
+        let columns = kept.iter().map(|&(j, _)| u32::from(j)).collect();
+        let values = kept.into_iter().map(|(_, a)| f64::from(a)).collect();
         let problem = Problem::minimize(
             vec![1.; m],
-            Csr::from_triplets(keep.len(), m, entries).ok()?,
-            Bounds::at_least(keep.iter().map(|c| c.demand as f64).collect()).ok()?,
+            Csr::from_raw_parts(rows.len(), m, ptr, columns, values).ok()?,
+            Bounds::at_least(rows.into_iter().map(|(_, v)| f64::from(v)).collect()).ok()?,
             Bounds::new(vec![0.; m], vec![1.; m]).ok()?,
         )
         .ok()?
@@ -356,9 +420,10 @@ impl Projection {
             values[j] = v;
         }
 
-        for &(u, arc) in self.paths.iter().rev() {
-            let gain = arc.switch.map_or(0., |k| self.gain * x[k]);
-            let lower = sum(sum(values[arc.to], -arc.rhs).1, -gain).1;
+        for arc in self.paths.iter().rev() {
+            let u = usize::from(arc.from);
+            let gain = arc.switch.map_or(0., |k| self.gain * x[usize::from(k)]);
+            let lower = sum(sum(values[usize::from(arc.to)], -arc.rhs).1, -gain).1;
 
             if !lower.is_finite() {
                 return None;
@@ -505,6 +570,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn counts_survive_a_long_chain_using_the_last_switch() {
+        let edges = 300;
+        let ids = (edges + 1..=edges + MAX_SWITCHES).collect::<Vec<_>>();
+        let last = ids[MAX_SWITCHES - 1];
+        let n = last + 1;
+
+        let mut cost = vec![0.; n];
+        cost[ids[0]..].fill(1.);
+        let mut upper = vec![1024.; n];
+        upper[0] = 0.;
+        upper[ids[0]..].fill(1.);
+        let rows = (0..edges).flat_map(|i| [(i, i, -1.), (i, i + 1, 1.), (i, last, -1.)]);
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(edges, n, rows).unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY; edges], vec![-1.; edges]).unwrap(),
+            Bounds::new(vec![0.; n], upper).unwrap(),
+        )
+        .unwrap();
+
+        let reduced = Projection::build(&p, &ids, || false).unwrap();
+        assert_eq!(reduced.problem.num_rows(), 1);
+        assert_eq!(reduced.problem.row_bounds().lower(), &[300.]);
+        let (cols, a) = reduced.problem.constraints().row(0);
+        assert_eq!(cols, &[255]);
+        assert_eq!(a, &[300.]);
+        let mut x = vec![0.; MAX_SWITCHES];
+        assert!(!feasible(&reduced.problem, &x));
+        x[255] = 1.;
+        assert!(feasible(&p, &reduced.expand(&p, &ids, x).unwrap()));
     }
 
     #[test]
