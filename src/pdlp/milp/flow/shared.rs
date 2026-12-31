@@ -77,7 +77,8 @@ impl Model {
 
         let mut cols = vec![Column::default(); p.num_vars()];
         let mut supplies = Vec::with_capacity(n);
-        let mut lines = Vec::with_capacity(periods);
+        let mut lines = [0; PERIODS];
+        let mut unused = lines[..periods].iter_mut();
 
         for i in 0..p.num_rows() {
             if rows.lower()[i] == rows.upper()[i] {
@@ -85,10 +86,7 @@ impl Model {
             }
 
             let Some((x, y, limit)) = gate_bound(p, i, &binary) else {
-                if lines.len() == periods {
-                    return None;
-                }
-                lines.push(i);
+                *unused.next()? = i;
                 continue;
             };
 
@@ -114,11 +112,12 @@ impl Model {
                 line: None,
             });
         }
-        if supplies.len() != n || lines.len() != periods || stop() {
+        if supplies.len() != n || unused.len() != 0 || stop() {
             return None;
         }
 
-        let mut roots = Vec::with_capacity(products);
+        let mut roots = [0; PRODUCTS];
+        let mut unused = roots[..products].iter_mut();
 
         for i in 0..p.num_rows() {
             let rhs = rows.lower()[i];
@@ -170,14 +169,11 @@ impl Model {
             }
 
             if start {
-                if roots.len() == products {
-                    return None;
-                }
-                roots.push(index);
+                *unused.next()? = index;
             }
         }
 
-        if roots.len() != products
+        if unused.len() != 0
             || cols
                 .iter()
                 .zip(&binary)
@@ -189,7 +185,7 @@ impl Model {
 
         let mut limits = [0; PERIODS];
 
-        for (t, &i) in lines.iter().enumerate() {
+        for (t, &i) in lines[..periods].iter().enumerate() {
             let (js, values) = a.row(i);
             let k = js.iter().position(|&j| !binary[j as usize])?;
             let scale = values[k];
@@ -234,7 +230,7 @@ impl Model {
         let mut slots = [0; PERIODS];
         let mut lots = Vec::with_capacity(n);
 
-        for (j, root) in roots.into_iter().enumerate() {
+        for (j, &root) in roots[..products].iter().enumerate() {
             let mut next = Some(root);
             let mut demand = 0;
 
