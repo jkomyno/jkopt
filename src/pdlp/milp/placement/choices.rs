@@ -3,7 +3,7 @@
 //! nonnegative. They affect how many jobs we can discard, never
 //! which bounds are valid.
 
-use super::{Change, LIMIT, RESOURCES, SCALE};
+use super::{Change, Extra, LIMIT, RESOURCES, SCALE};
 
 pub(super) const SIZE: usize = 20;
 
@@ -13,7 +13,20 @@ pub(super) struct Choice {
     penalty: i64,
 }
 
+// Extra cost for moving this job after pricing the capacity it
+// consumes and crediting the capacity it releases. Each resource
+// occurs at most once in a column, so the magnitude is below 2^48.
+fn difference(job: Change, extra: &[Extra], prices: &[i64]) -> i64 {
+    let mut cost = -SCALE * i64::from(job.saving);
+    for (load, take) in job.changes(extra) {
+        let rent = prices[usize::from(load.row)] * i64::from(load.weight);
+        cost += if take { rent } else { -rent };
+    }
+    cost
+}
+
 struct Search<'a> {
+    extra: &'a [Extra],
     jobs: &'a [Change],
     choices: &'a [Choice],
     prices: &'a [i64],
@@ -32,7 +45,7 @@ impl Search<'_> {
         let Some(&choice) = self.choices.get(pos) else {
             // Gap above the common box minimum in units of 1/SCALE.
             // There are at most 256 capacities, each below 2^22
-            // with prices <= 2^32, and at most 20 penalties < 2^41.
+            // with prices <= 2^32, and at most 20 penalties < 2^48.
             let gap = self
                 .prices
                 .iter()
@@ -50,13 +63,18 @@ impl Search<'_> {
             return None;
         }
 
-        for (end, extra, bit) in [(job.release, 0, 0), (job.take, choice.penalty, 1 << pos)] {
-            let row = usize::from(end.row);
-            let weight = i32::from(end.weight);
-            if self.spare[row] >= weight {
-                self.spare[row] -= weight;
-                self.visit(pos + 1, delta + extra, mask | bit)?;
-                self.spare[row] += weight;
+        for (take, cost, bit) in [(false, 0, 0), (true, choice.penalty, 1 << pos)] {
+            if job
+                .loads(take, self.extra)
+                .all(|load| self.spare[usize::from(load.row)] >= i32::from(load.weight))
+            {
+                for load in job.loads(take, self.extra) {
+                    self.spare[usize::from(load.row)] -= i32::from(load.weight);
+                }
+                self.visit(pos + 1, delta + cost, mask | bit)?;
+                for load in job.loads(take, self.extra) {
+                    self.spare[usize::from(load.row)] += i32::from(load.weight);
+                }
             }
         }
         Some(())
@@ -72,20 +90,19 @@ pub(super) fn restricted(
     size: usize,
     jobs: &mut [Change],
     slack: &mut [i32],
+    extra: &[Extra],
     prices: &[i64],
     order: &mut [Choice],
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     for (j, job) in jobs.iter_mut().enumerate() {
-        let extra = prices[usize::from(job.take.row)] * i64::from(job.take.weight)
-            - prices[usize::from(job.release.row)] * i64::from(job.release.weight)
-            - SCALE * i64::from(job.saving);
-        if extra < 0 {
-            job.flip(slack);
+        let cost = difference(*job, extra, prices);
+        if cost < 0 {
+            job.flip(slack, extra);
         }
         order[j] = Choice {
             job: j,
-            penalty: extra.abs(),
+            penalty: cost.abs(),
         };
     }
     let mut best = i64::MAX;
@@ -97,6 +114,7 @@ pub(super) fn restricted(
         order
     };
     let mut search = Search {
+        extra,
         jobs,
         choices: active,
         prices,
@@ -108,8 +126,9 @@ pub(super) fn restricted(
     };
     search.spare[..slack.len()].copy_from_slice(slack);
     for pick in active.iter() {
-        let end = jobs[pick.job].release;
-        search.spare[usize::from(end.row)] += i32::from(end.weight);
+        for end in jobs[pick.job].loads(false, extra) {
+            search.spare[usize::from(end.row)] += i32::from(end.weight);
+        }
     }
     if search.spare[..slack.len()].iter().any(|&v| v < 0) {
         return None;
@@ -118,7 +137,7 @@ pub(super) fn restricted(
     let mask = search.mask?;
     for (j, choice) in active.iter().enumerate() {
         if mask >> j & 1 != 0 {
-            jobs[choice.job].flip(slack);
+            jobs[choice.job].flip(slack, extra);
         }
     }
     Some(())
@@ -127,13 +146,22 @@ pub(super) fn restricted(
 pub(super) fn solve(
     jobs: &mut [Change],
     slack: &mut [i32],
+    extra: &[Extra],
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     let mut prices = [0_i64; RESOURCES];
     let prices = &mut prices[..slack.len()];
     if jobs.len() <= SIZE {
         let mut order = [Choice::default(); SIZE];
-        return restricted(SIZE, jobs, slack, prices, &mut order[..jobs.len()], stop);
+        return restricted(
+            SIZE,
+            jobs,
+            slack,
+            extra,
+            prices,
+            &mut order[..jobs.len()],
+            stop,
+        );
     }
 
     // Smooth the choice between two endpoints to estimate how much
@@ -154,23 +182,22 @@ pub(super) fn solve(
         }
         let inv = 1. / (width * SCALE as f64);
         for job in &*jobs {
-            let (i, k) = (usize::from(job.release.row), usize::from(job.take.row));
-            let (a, b) = (f64::from(job.release.weight), f64::from(job.take.weight));
-            let benefit =
-                f64::from(job.saving) * SCALE as f64 + prices[i] as f64 * a - prices[k] as f64 * b;
-            let share = 1. / (1. + (-benefit * inv).exp());
-            excess[i] -= a * share;
-            excess[k] += b * share;
+            let cost = difference(*job, extra, prices);
+            let share = 1. / (1. + (cost as f64 * inv).exp());
             let weight = share * (1. - share) + 0.003;
-            slope[i] += a * a * weight;
-            slope[k] += b * b * weight;
+            for (load, take) in job.changes(extra) {
+                let i = usize::from(load.row);
+                let a = f64::from(load.weight);
+                excess[i] += if take { a * share } else { -a * share };
+                slope[i] += a * a * weight;
+            }
         }
         for (i, p) in prices.iter_mut().enumerate() {
             let step = 0.85 * excess[i] / slope[i].max(1.) / inv;
             *p = (*p as f64 + step).round().clamp(0., LIMIT as f64) as i64;
         }
         if pass % 2 == 1 {
-            if restricted(SIZE, jobs, slack, prices, &mut order, stop).is_some() {
+            if restricted(SIZE, jobs, slack, extra, prices, &mut order, stop).is_some() {
                 return Some(());
             }
             width = (0.6 * width).max(0.01);

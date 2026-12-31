@@ -1,8 +1,8 @@
-//! Each binary decision puts a load on either of two resources.
-//! Find a feasible assignment using a common capacity price. Then
-//! try to prove optimality with separate integer prices for each
-//! resource. The assignments and prices are independent suggestions.
-//! Only the final bound and the original rows can accept a point.
+//! Each binary decision moves load between two sets of resources.
+//! With one resource per alternative, try a common price followed
+//! by a proof using rounded load inequalities. With more resources
+//! or if that fails, price each resource and solve for the moves
+//! still cheap enough to matter. Check the original rows as well.
 
 use super::{Incumbent, Problem, candidate};
 
@@ -21,16 +21,57 @@ struct Load {
     weight: u8,
 }
 
+// Keep one load per alternative inline. Only models with further
+// loads need a side vector. A one-based link fits in the unused
+// space of Change (at most 2 * JOBS extra loads).
+#[derive(Clone, Copy)]
+struct Extra {
+    load: Load,
+    take: bool,
+    next: u16,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Change {
     release: Load,
     take: Load,
     saving: i32,
+    extra: u16,
     selected: bool,
 }
 
 impl Change {
-    fn flip(&mut self, slack: &mut [i32]) {
+    fn others(self, extra: &[Extra]) -> impl Iterator<Item = (Load, bool)> {
+        let mut at = self.extra;
+        std::iter::from_fn(move || {
+            if at == 0 {
+                return None;
+            }
+            let e = extra[usize::from(at) - 1];
+            at = e.next;
+            Some((e.load, self.selected ^ e.take))
+        })
+    }
+
+    fn changes(self, extra: &[Extra]) -> impl Iterator<Item = (Load, bool)> {
+        [(self.release, false), (self.take, true)]
+            .into_iter()
+            .chain(self.others(extra))
+    }
+
+    fn loads(self, take: bool, extra: &[Extra]) -> impl Iterator<Item = Load> {
+        let first = if take { self.take } else { self.release };
+        std::iter::once(first).chain(
+            self.others(extra)
+                .filter_map(move |(load, side)| (side == take).then_some(load)),
+        )
+    }
+
+    fn flip(&mut self, slack: &mut [i32], extra: &[Extra]) {
+        for (load, take) in self.others(extra) {
+            let w = i32::from(load.weight);
+            slack[usize::from(load.row)] += if take { -w } else { w };
+        }
         slack[usize::from(self.release.row)] += i32::from(self.release.weight);
         slack[usize::from(self.take.row)] -= i32::from(self.take.weight);
         std::mem::swap(&mut self.take, &mut self.release);
@@ -43,9 +84,11 @@ impl Change {
     }
 }
 
-fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<()> {
+fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<Vec<Extra>> {
     let a = p.constraints();
     let b = p.row_bounds();
+    let count = a.nnz().checked_sub(2 * jobs.len())?;
+    let mut extra = Vec::with_capacity(count);
 
     for (i, room) in slack.iter_mut().enumerate() {
         let (lo, hi) = (b.lower()[i], b.upper()[i]);
@@ -65,30 +108,41 @@ fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<()> {
         let (cols, values) = a.row(i);
         for (&j, &v) in cols.iter().zip(values) {
             let job = &mut jobs[j as usize];
-            let end = if sign * v > 0. {
+            let load = Load {
+                row: i as u8,
+                weight: v.abs() as u8,
+            };
+            let take = sign * v > 0.;
+            let end = if take {
                 &mut job.take
             } else {
                 &mut job.release
             };
-            if end.weight != 0 || !(1. ..=255.).contains(&v.abs()) || v.fract() != 0. {
-                return None;
+            if end.weight == 0 {
+                *end = load;
+            } else {
+                if extra.len() == count {
+                    return None;
+                }
+                extra.push(Extra {
+                    load,
+                    take,
+                    next: job.extra,
+                });
+                job.extra = extra.len() as u16;
             }
-            *end = Load {
-                row: i as u8,
-                weight: v.abs() as u8,
-            };
         }
     }
 
-    // There are exactly two nonzeros per job on average and at
-    // most one of each sign. Every job has both endpoints.
+    // All nonzeros beyond two per job must fit in the side vector.
+    // Every job therefore has one primary load of each sign.
     for (job, &c) in jobs.iter_mut().zip(p.objective()) {
         if c.fract() != 0. || c.abs() > 65535. {
             return None;
         }
         job.saving = (-p.sense().sign() * c) as i32;
     }
-    Some(())
+    Some(extra)
 }
 
 // Price the sum of all capacities. A move changes the total load
@@ -120,7 +174,7 @@ fn assign(
         let relief = job.relief();
         let delta = f64::from(job.saving) + price * relief;
         if delta > 0. || (delta == 0. && relief > 0.) {
-            job.flip(slack);
+            job.flip(slack, &[]);
         }
     }
 
@@ -145,7 +199,7 @@ fn assign(
                 best = Some((key, j));
             }
         }
-        jobs[best?.1].flip(slack);
+        jobs[best?.1].flip(slack, &[]);
     }
     None
 }
@@ -373,12 +427,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     if ids.len() != n
         || !(2..=JOBS).contains(&n)
         || !(2..=RESOURCES).contains(&m)
-        || p.constraints().nnz() != 2 * n
+        || !(2 * n..=4 * n).contains(&p.constraints().nnz())
         || p.quadratic().is_some()
         || !p.cones().is_empty()
         || stop()
         || p.var_bounds().lower().iter().any(|&v| v != 0.)
         || p.var_bounds().upper().iter().any(|&v| v != 1.)
+        // Reject unscaled coefficients before allocating either table.
+        || p.constraints().values().iter().any(|v| !(1. ..=255.).contains(&v.abs()) || v.fract() != 0.)
     {
         return None;
     }
@@ -392,13 +448,14 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         large = vec![Change::default(); n];
         &mut large[..]
     };
-    read(p, slack, jobs)?;
-    if n <= choices::SIZE
+    let extra = read(p, slack, jobs)?;
+    if !extra.is_empty()
+        || n <= choices::SIZE
         || assign(p, jobs, slack, &stop)
             .and_then(|()| proves(p, jobs, slack, &stop))
             .is_none()
     {
-        choices::solve(jobs, slack, &stop)?;
+        choices::solve(jobs, slack, &extra, &stop)?;
     }
     candidate(
         p,

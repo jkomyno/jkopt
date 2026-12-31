@@ -21,13 +21,13 @@ fn signed_rounding_prices_bound_every_subset_within_the_slack() {
     }
 }
 
-fn model(mut state: u32) -> (Problem, Vec<usize>) {
+fn model(mut state: u32, shared: bool) -> (Problem, Vec<usize>) {
     let maximize = state & 1 == 0;
     let mut draw = |n: u32| {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         (state >> 8) % n
     };
-    let m = 2 + draw(5) as usize;
+    let m = 2 + 2 * usize::from(shared) + draw(5) as usize;
     let n = 4 + draw(6) as usize;
     let mut rhs = vec![0.; m];
     let mut entries = Vec::new();
@@ -37,12 +37,25 @@ fn model(mut state: u32) -> (Problem, Vec<usize>) {
         let k = (i + 1 + draw(m as u32 - 1) as usize) % m;
         let a = f64::from(1 + draw(12));
         let b = f64::from(1 + draw(12));
-        if draw(2) == 1 {
+        let chosen = draw(2) == 1;
+        if chosen {
             rhs[i] -= a;
             rhs[k] += b;
         }
         costs.push(f64::from(draw(25)) - 12.);
         entries.extend([(i, j, -a), (k, j, b)]);
+        if shared {
+            for q in (0..m)
+                .filter(|&r| r != i && r != k)
+                .take(1 + draw(2) as usize)
+            {
+                let w = f64::from(1 + draw(14)) * if draw(2) == 0 { -1. } else { 1. };
+                if chosen {
+                    rhs[q] += w;
+                }
+                entries.push((q, j, w));
+            }
+        }
     }
     let mut lo = vec![f64::NEG_INFINITY; m];
     for (i, b) in rhs.iter_mut().enumerate() {
@@ -77,8 +90,8 @@ fn prices_never_prove_an_inferior_assignment() {
     let mut found = 0;
     let mut rejected = 0;
     let mut checked = 0;
-    for seed in 0..192 {
-        let (p, ids) = model(seed);
+    for seed in 0..384 {
+        let (p, ids) = model(seed, seed >= 192);
         let sign = p.sense().sign();
         let mut feasible = Vec::new();
         let mut optimum = f64::INFINITY;
@@ -110,7 +123,7 @@ fn prices_never_prove_an_inferior_assignment() {
         }
         let mut slack = vec![0; p.num_rows()];
         let mut jobs = vec![Change::default(); ids.len()];
-        read(&p, &mut slack, &mut jobs).unwrap();
+        let extra = read(&p, &mut slack, &mut jobs).unwrap();
         // Use the entire price range, including prices that push
         // the search away from the least expensive assignment. Each
         // successful restricted solve must still be globally optimal.
@@ -122,10 +135,15 @@ fn prices_never_prove_an_inferior_assignment() {
             let mut rows = slack.clone();
             let mut trial = jobs.clone();
             for size in 0..=ids.len() {
-                let proof =
-                    choices::restricted(size, &mut trial, &mut rows, &prices, &mut order, &|| {
-                        false
-                    });
+                let proof = choices::restricted(
+                    size,
+                    &mut trial,
+                    &mut rows,
+                    &extra,
+                    &prices,
+                    &mut order,
+                    &|| false,
+                );
                 if proof.is_some() {
                     let x = trial.iter().map(|j| f64::from(j.selected)).collect();
                     let point = candidate(&p, x, &ids, 0.).unwrap();
@@ -134,6 +152,9 @@ fn prices_never_prove_an_inferior_assignment() {
                     assert!(size < ids.len());
                 }
             }
+        }
+        if !extra.is_empty() {
+            continue;
         }
         let mut proposal = jobs.clone();
         let mut room = slack.clone();
@@ -153,7 +174,7 @@ fn prices_never_prove_an_inferior_assignment() {
             let mut changes = jobs.clone();
             for (j, mv) in changes.iter_mut().enumerate() {
                 if mask >> j & 1 == 1 {
-                    mv.flip(&mut s);
+                    mv.flip(&mut s, &[]);
                 }
             }
             assert!(s.iter().all(|&v| v >= 0));
@@ -165,13 +186,13 @@ fn prices_never_prove_an_inferior_assignment() {
             }
         }
     }
-    assert_eq!(found, 192);
+    assert_eq!(found, 384);
     assert!(checked > 20 && rejected > 100);
 }
 
 #[test]
 fn every_decision_needs_one_end_of_each_sign_and_exact_data() {
-    let (p, ids) = model(9);
+    let (p, ids) = model(9, false);
     assert!(solve(&p, &ids, || true).is_none());
     assert!(solve(&p, &ids[1..], || false).is_none());
     for (a, b) in [(1., 2.), (1., -0.5), (1., -256.), (-1., -1.)] {
