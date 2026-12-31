@@ -56,6 +56,7 @@ GENERATED = (
     "tree-choices",
     "peak-loads",
     "capacity-choices",
+    "interval-tilings",
     "spacing",
     "separations",
     "affine-separations",
@@ -251,6 +252,10 @@ def generated(seed, count, panel="generated"):
         import check_dependencies
 
         families = [(check_dependencies, suite) for suite in check_dependencies.SUITES]
+    elif panel == "interval-tilings":
+        import check_interval_tilings
+
+        families = [(check_interval_tilings, suite) for suite in check_interval_tilings.SUITES]
     elif panel == "capacity-choices":
         import check_capacity_choices
 

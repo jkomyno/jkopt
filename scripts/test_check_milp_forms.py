@@ -531,6 +531,7 @@ class FormsTest(unittest.TestCase):
             ("scaled-transport", 8),
             ("peak-loads", 3),
             ("capacity-choices", 6),
+            ("interval-tilings", 6),
             ("spacing", 3),
             ("separations", 5),
             ("affine-separations", 3),
