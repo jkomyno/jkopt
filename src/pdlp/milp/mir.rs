@@ -240,6 +240,9 @@ const PARALLEL: f64 = 0.9;
 // Keep every exact cut, then add the most efficacious candidates that are
 // not nearly parallel to a cut taken. Each separator checks violation.
 fn select(x: &[f64], mut chosen: Vec<Cut>, candidates: Vec<Cut>) -> Vec<Cut> {
+    if candidates.is_empty() {
+        return chosen;
+    }
     let norm = |vs: &[f64]| vs.iter().map(|v| v * v).sum::<f64>().sqrt();
     let mut scored: Vec<_> = candidates
         .into_iter()
@@ -316,7 +319,7 @@ fn rounded(
     let mut ends = Vec::new();
     let mut cuts = Vec::new();
     let mut add = |cut: Cut| {
-        if cuts.len() < 8 && !cuts.contains(&cut) {
+        if !cuts.contains(&cut) {
             cuts.push(cut);
         }
         cuts.len() >= 8
@@ -372,7 +375,10 @@ fn rounded(
             if let Some(cut) = round(p, &integer, x, &mut coefficients, b as i128, d, &mut ends)
                 && add(cut)
             {
-                break 'rows;
+                // All eight exact cut slots are occupied. Tableau
+                // separation cannot replace an accepted input row.
+                integer.truncate(n);
+                return Some((cuts, integer));
             }
         }
     }
@@ -484,6 +490,44 @@ pub(super) fn separate(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, Settings, Status};
+
+    #[test]
+    fn full_input_round_stops_before_reading_any_tableau_rows() {
+        let n = 9;
+        let problem = Problem::maximize(
+            vec![1.; n],
+            Csr::from_triplets(n, n, (0..n).map(|j| (j, j, 2.))).unwrap(),
+            Bounds::at_most(vec![1.; n]).unwrap(),
+            Bounds::nonnegative(n),
+        )
+        .unwrap();
+        let mut solver = Solver::new_simplex(&problem, Settings::default()).unwrap();
+        let root = solver.solve();
+        let Backend::Simplex(simplex) = &solver.backend else {
+            unreachable!()
+        };
+        let ids: Vec<_> = (0..n - 1).collect();
+        let remaining = std::cell::Cell::new(8_usize);
+        let stop = || {
+            let left = remaining.get();
+            remaining.set(left.saturating_sub(1));
+            left == 0
+        };
+
+        // Eight distinct input rows fill the round. A further trial
+        // would observe the stop and discard the complete set of cuts.
+        let (cuts, integer) = rounded(&problem, simplex, &ids, &root.x, n, &stop).unwrap();
+        assert_eq!(
+            integer,
+            [true, true, true, true, true, true, true, true, false]
+        );
+        assert_eq!(cuts.len(), 8);
+        for (i, ((cols, values), rhs)) in cuts.into_iter().enumerate() {
+            assert_eq!(cols, [i as u32]);
+            assert_eq!(values, [1.]);
+            assert_eq!(rhs, 0.);
+        }
+    }
 
     #[test]
     fn reoptimize_after_repeated_additions_and_deletions_of_cut_rows() {
