@@ -108,6 +108,17 @@ impl Face {
 }
 
 impl Extent {
+    fn incident(&self) -> [u128; AXES] {
+        let mut incident = [0_u128; AXES];
+
+        for (t, g) in self.groups.iter().enumerate() {
+            for &j in &g.axes[..g.support.count_ones() as usize] {
+                incident[j] |= 1 << t;
+            }
+        }
+        incident
+    }
+
     // Upper price without the common offset and fixed terms.
     fn upper(&self, point: &Incumbent) -> f64 {
         let mut target = product(self.peak.cost, point.x[self.peak.column]).1;

@@ -11,7 +11,10 @@ struct Search {
     cost: f64,
     best: [f64; AXES],
     budget: usize,
-    // Revisit a selected arm when one of its inputs changes.
+    differences: bool,
+    touch: [u128; AXES],
+    // Only the assigned mask makes an entry live. Returning to the
+    // parent drops the new choice without copying or clearing it.
     selected: [u8; GROUPS],
 }
 
@@ -54,12 +57,71 @@ fn increase(m: &Extent, g: &Group, k: usize, mut lo: [f64; WIDTH]) -> Option<[f6
 }
 
 impl Search {
-    fn visit(&mut self, m: &Extent, x: &[f64; AXES], depth: usize, stop: &impl Fn() -> bool) {
-        if depth > 48 || self.budget == 0 || stop() {
+    // Close the fixed choices before considering another split. A
+    // change on pass n of a difference system implies a positive cycle.
+    // Without one, removing cycles can only increase a path's rounded
+    // lower bound and n-1 passes already cover all simple paths.
+    // The parent is stable, so only the new arm needs to run first.
+    fn propagate(
+        &mut self,
+        m: &Extent,
+        x: &mut [f64; AXES],
+        assigned: u128,
+        mut work: u128,
+    ) -> bool {
+        let limit = if self.differences { m.axes.len() } else { 48 };
+        for _ in 0..limit {
+            let mut changed = 0u128;
+
+            while work != 0 {
+                let t = work.trailing_zeros() as usize;
+                work &= work - 1;
+                let g = &m.groups[t];
+                let lo = g.axes.map(|j| x[j]);
+                let k = g.arms.start + self.selected[t] as usize;
+                let Some(next) = increase(m, g, k, lo) else {
+                    return false;
+                };
+                if next != lo {
+                    for (&j, &value) in g.axes[..g.support.count_ones() as usize].iter().zip(&next)
+                    {
+                        if x[j] != value {
+                            x[j] = value;
+                            changed |= self.touch[j];
+                        }
+                    }
+                }
+            }
+            work = changed & assigned;
+            if work == 0 {
+                return true;
+            }
+        }
+
+        // Other affine recurrences can converge more slowly. Leave
+        // their status undecided when this search runs out of work.
+        if !self.differences {
+            self.budget = 0;
+        }
+        false
+    }
+
+    fn visit(
+        &mut self,
+        m: &Extent,
+        x: &mut [f64; AXES],
+        assigned: u128,
+        pending: u128,
+        stop: &impl Fn() -> bool,
+    ) {
+        if assigned.count_ones() > 64 || self.budget == 0 || stop() {
             self.budget = 0;
             return;
         }
         self.budget -= 1;
+        if !self.propagate(m, x, assigned, pending) {
+            return;
+        }
         let mut peak = m.peak.lo;
         let mut cost = 0.;
 
@@ -81,19 +143,14 @@ impl Search {
         let mut best = (u32::MAX, f64::INFINITY);
 
         'groups: for (t, g) in m.groups.iter().enumerate() {
+            if assigned & (1 << t) != 0 {
+                continue;
+            }
             let lo = g.axes.map(|j| x[j]);
             let mut active = 0u32;
             let mut first = 0;
             let mut gain = f64::INFINITY;
-            let fixed = self.selected[t] as usize;
-            let arms = if fixed < g.arms.len() {
-                let k = g.arms.start + fixed;
-                k..k + 1
-            } else {
-                g.arms.clone()
-            };
-
-            for k in arms {
+            for k in g.arms.clone() {
                 let Some(next) = increase(m, g, k, lo) else {
                     continue;
                 };
@@ -145,31 +202,14 @@ impl Search {
             return;
         };
 
-        let g = &m.groups[t];
-        let saved = self.selected[t];
-        let lo = g.axes.map(|j| x[j]);
-
-        // Try the cheapest move first. This only changes search order.
+        // Try the cheapest move first. The child propagates that arm
+        // together with all earlier choices before the next decision.
         let mut choice = first;
         while active != 0 && self.budget > 0 {
             active &= !(1 << choice);
-            let Some(raised) = increase(m, g, g.arms.start + choice, lo) else {
-                self.budget = 0;
-                return;
-            };
-
             let mut next = *x;
-
-            for (&j, &value) in g.axes[..g.support.count_ones() as usize]
-                .iter()
-                .zip(&raised)
-            {
-                next[j] = value;
-            }
-
             self.selected[t] = choice as u8;
-            self.visit(m, &next, depth + 1, stop);
-            self.selected[t] = saved;
+            self.visit(m, &mut next, assigned | (1 << t), 1 << t, stop);
             choice = active.trailing_zeros() as usize;
         }
     }
@@ -194,12 +234,14 @@ pub(super) fn find(
         x[j] = v.lo;
     }
     let mut search = Search {
+        touch: m.incident(),
         cost: f64::INFINITY,
         best: x,
         budget: 1024,
-        selected: [u8::MAX; GROUPS],
+        differences: m.faces.iter().all(|f| f.difference.is_some()),
+        selected: [0; GROUPS],
     };
-    search.visit(m, &x, 0, stop);
+    search.visit(m, &mut x, 0, 0, stop);
 
     // When the search runs out of work, let the grid try its own order.
     if search.budget == 0 || !search.cost.is_finite() {

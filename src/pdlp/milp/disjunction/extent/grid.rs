@@ -49,14 +49,7 @@ fn step(m: &Extent) -> f64 {
 
 impl Grid {
     fn new(m: &Extent) -> Self {
-        let mut incident = [0_u128; AXES];
-
-        for (t, g) in m.groups.iter().enumerate() {
-            for &j in &g.axes[..g.support.count_ones() as usize] {
-                incident[j] |= 1 << t;
-            }
-        }
-
+        let incident = m.incident();
         let mut slot = [usize::MAX; AXES];
         let mut blocks = 0;
 

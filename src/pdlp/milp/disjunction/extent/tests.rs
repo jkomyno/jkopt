@@ -274,6 +274,42 @@ fn jumps_certify_each_least_point_against_direct_enumeration() {
 }
 
 #[test]
+fn propagate_past_a_cheap_cycle_to_the_least_feasible_order() {
+    // x >= y+1 or y >= x+250, together with the reverse pair.
+    // The cheap arms form a positive cycle. Raising one unit at a
+    // time would run past the depth limit before trying the other arm.
+    let mut rows = vec![(0, 0, -1.), (0, 2, 1.), (1, 1, -1.), (1, 2, 1.)];
+    for j in 0..4 {
+        let a = usize::from(j == 1 || j == 2);
+        rows.extend([
+            (2 + j / 2, 3 + j, 1.),
+            (4 + j, a, 1.),
+            (4 + j, 1 - a, -1.),
+            (4 + j, 3 + j, -512.),
+        ]);
+    }
+    let inf = f64::INFINITY;
+    let p = Problem::minimize(
+        vec![1., 2., 3., 0., 0., 0., 0.],
+        Csr::from_triplets(8, 7, rows).unwrap(),
+        Bounds::new(
+            vec![0., 0., 1., 1., -511., -262., -511., -262.],
+            vec![inf, inf, 1., 1., inf, inf, inf, inf],
+        )
+        .unwrap(),
+        Bounds::new(vec![0.; 7], vec![inf, inf, inf, 1., 1., 1., 1.]).unwrap(),
+    )
+    .unwrap();
+    let ids = [3, 4, 5, 6];
+    let m = Extent::read(&p, &ids).unwrap();
+    let (point, lower) = raise::find(&m, &p, &ids, &|| false).unwrap();
+    assert_eq!(point.x[..3], [250., 0., 250.]);
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, 1000.);
+    assert_eq!(lower, 1000.);
+}
+
+#[test]
 fn an_alternative_can_require_several_inputs_at_once() {
     // x >= y + 2z + 1 or y >= 2x + z + 2. A separate pick forces z >= 1.
     let p = Problem::minimize(
