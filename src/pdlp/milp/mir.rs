@@ -30,8 +30,8 @@ fn round(
     integer: &[bool],
     x: &[f64],
     coefficients: &mut [i128],
-    mut rhs: i128,
-    d: i128,
+    (mut rhs, d): (i128, i128),
+    width: usize,
     ends: &mut Vec<(usize, i128, i128)>,
 ) -> Option<Cut> {
     let n = p.num_vars();
@@ -103,14 +103,12 @@ fn round(
         }
     }
 
-    let mut js = Vec::new();
-    let mut vs = Vec::new();
-
     if rhs.abs() > 1 << 50 {
         return None;
     }
     let mut violation = -(rhs as f64);
     let mut largest = 1f64;
+    let mut count = 0;
 
     for (j, &c) in coefficients[..n].iter().enumerate() {
         if c == 0 {
@@ -120,14 +118,29 @@ fn round(
             return None;
         }
         largest = largest.max((c as f64).abs());
-        js.push(j as u32);
-        vs.push(c as f64);
+        count += 1;
+
+        if count > width {
+            return None;
+        }
+
         violation += c as f64 * x[j];
     }
-    if js.is_empty() || violation <= 1e-6 * largest {
+    if count == 0 || violation <= 1e-6 * largest {
         return None;
     }
 
+    // Most identities fail the width or violation check. Reserve
+    // exactly once for each surviving column and value array.
+    let mut js = Vec::with_capacity(count);
+    let mut vs = Vec::with_capacity(count);
+
+    for (j, &c) in coefficients[..n].iter().enumerate() {
+        if c != 0 {
+            js.push(j as u32);
+            vs.push(c as f64);
+        }
+    }
     Some(((js, vs), rhs as f64))
 }
 
@@ -321,9 +334,6 @@ fn rounded(
     let mut ends = Vec::new();
     let mut cuts = Vec::new();
     let mut add = |cut: Cut| {
-        if cut.0.0.len() > width {
-            return false;
-        }
         if !cuts.contains(&cut) {
             cuts.push(cut);
         }
@@ -377,8 +387,15 @@ fn rounded(
             for (&j, &v) in js.iter().zip(vs) {
                 coefficients[j as usize] = s * v as i128;
             }
-            if let Some(cut) = round(p, &integer, x, &mut coefficients, b as i128, d, &mut ends)
-                && add(cut)
+            if let Some(cut) = round(
+                p,
+                &integer,
+                x,
+                &mut coefficients,
+                (b as i128, d),
+                width,
+                &mut ends,
+            ) && add(cut)
             {
                 // All eight exact cut slots are occupied. Tableau
                 // separation cannot replace an accepted input row.
@@ -427,8 +444,15 @@ fn rounded(
                 coefficients[j as usize] += q * v as i128;
             }
         }
-        if let Some(cut) = round(p, &integer, x, &mut coefficients, 0, 4096, &mut ends)
-            && add(cut)
+        if let Some(cut) = round(
+            p,
+            &integer,
+            x,
+            &mut coefficients,
+            (0, 4096),
+            width,
+            &mut ends,
+        ) && add(cut)
         {
             break;
         }
@@ -633,7 +657,7 @@ mod tests {
         let mut ends = Vec::new();
 
         for mut row in [vec![0, 2, 0, 1], vec![0, 0, 0, 1, 2]] {
-            let cut = round(&p, &integer, &x, &mut row, 16, 2, &mut ends);
+            let cut = round(&p, &integer, &x, &mut row, (16, 2), usize::MAX, &mut ends);
             assert_eq!(cut, Some(((vec![1], vec![1.]), 7.)));
         }
     }
@@ -820,8 +844,8 @@ mod tests {
             &[true, true, false],
             &[1.25, 0., 0.],
             &mut [4, -3, -1],
-            5,
-            4,
+            (5, 4),
+            usize::MAX,
             &mut Vec::new(),
         )
         .unwrap();
