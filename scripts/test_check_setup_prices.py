@@ -1,4 +1,5 @@
 import unittest
+from fractions import Fraction
 
 import check_line_prices as stock
 import check_setup_prices as menu
@@ -10,8 +11,12 @@ class SetupPrices(KnownOptimum):
         for suite in ("scarce", "ties"):
             for seed in range(98201, 98213):
                 model, prices = stock.generate(seed, suite)
+                fractions = tuple(Fraction(t + 2, 7) for t in range(len(prices)))
                 for path in zip(*model.stages, strict=True):
-                    self.assertEqual(menu.schedule(path, prices)[0], stock.priced(path, prices)[0])
+                    for tolls in (prices, fractions):
+                        self.assertEqual(
+                            menu.schedule(path, tolls)[0], stock.priced(path, tolls)[0]
+                        )
 
     def test_original_mps_with_independent_solver(self):
         for suite in menu.SUITES:

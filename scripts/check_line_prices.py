@@ -6,6 +6,7 @@ afterwards so at least one such plan fits and every priced period is
 full. Neither the prices nor the plan are included in the solver input.
 """
 
+from fractions import Fraction
 from random import Random
 from typing import NamedTuple
 
@@ -16,7 +17,7 @@ SUITES = ("scarce", "finite", "ties")
 
 class Example(NamedTuple):
     plan: lots.Plan
-    prices: tuple[int, ...]
+    prices: tuple[int | Fraction, ...]
 
 
 def priced(stages, prices):
