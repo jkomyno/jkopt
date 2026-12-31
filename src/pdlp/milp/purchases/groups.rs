@@ -10,6 +10,8 @@
 
 use super::{CELLS, INF, Incumbent, Load, N, Problem, Rule, Use, VISITS, candidate, units};
 
+mod trails;
+
 const SCALE: i64 = 256;
 const OPTIONS: usize = 4096;
 
@@ -361,7 +363,11 @@ impl Search<'_> {
                 row.reverse(reversed);
             }
             let start = self.options.len();
-            self.enumerate(rows, first, 0, u128::MAX)?;
+            if let Some(trail) = trails::Trail::read(rows, first, end - first) {
+                trail.enumerate(self)?;
+            } else {
+                self.enumerate(rows, first, 0, u128::MAX)?;
+            }
             let slice = &mut self.options[start..];
             slice.sort_unstable();
             let low = slice.first()?.0;
