@@ -1,6 +1,8 @@
 //! Price contiguous placements with weighted averages of period loads.
 //! Search separately for a schedule attaining the rounded lower bound.
 
+mod sweep;
+
 use super::{Incumbent, Problem, candidate};
 use std::ops::Range;
 
@@ -368,6 +370,9 @@ pub(super) fn trial(
         &mut x,
         &stop,
     );
+    if peak > lower && !stop() && sweep::fill(&jobs, &fixed, lower, &mut x, &stop) {
+        peak = lower;
+    }
     if peak > lower && !stop() {
         lower = price(&jobs, &fixed, lower, &stop);
         peak = schedule(&jobs, &fixed, lower, None, &mut x, &stop);
