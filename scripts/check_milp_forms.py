@@ -424,7 +424,10 @@ def generated(seed, count, panel="generated"):
             yield reference, reference
 
 
-@lru_cache(maxsize=256)
+# The solver and heap replays visit thousands of the same seeds
+# in separate suites. Keep their small immutable answers across
+# suites, with a bound for long-lived reporting processes.
+@lru_cache(maxsize=16_384)
 def _reference_batch(seed, panel):
     # Every form and every LP cap of a generated problem share the same
     # independently computed answers. Keep only the scores for one seed
