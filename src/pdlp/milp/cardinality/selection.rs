@@ -9,6 +9,8 @@ use super::super::{binary, candidate, rounding, units};
 use super::Problem;
 use crate::Incumbent;
 
+mod marginal;
+
 const WIDTH: usize = 64;
 const ROWS: usize = 128;
 const INTERVALS: usize = 1 << 16;
@@ -91,6 +93,7 @@ fn count(p: &Problem) -> Option<(usize, usize, usize, u64)> {
         let Some((low, high)) = limits(p, i, values) else {
             continue;
         };
+
         let negative = cols
             .iter()
             .zip(values)
@@ -285,9 +288,14 @@ pub(in crate::pdlp::milp) fn solve(
     stop: &impl Fn() -> bool,
 ) -> Option<Outcome> {
     let n = p.num_vars();
+
+    if ids.len() != n {
+        return marginal::solve(p, ids, limit, stop).map(Outcome::Optimal);
+    }
+
     let m = p.num_rows().checked_sub(1)?;
 
-    if !(2..=WIDTH).contains(&n) || !(1..=ROWS).contains(&m) || ids.len() != n {
+    if !(2..=WIDTH).contains(&n) || !(1..=ROWS).contains(&m) {
         return None;
     }
 

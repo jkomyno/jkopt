@@ -14,7 +14,9 @@ pub(super) use aliases::aliases;
 pub(super) use order::schedule;
 pub(super) use origins::{consecutive, move_point, shifted, translate};
 
-pub(super) use singletons::{project, project_discrete_total, total_column};
+pub(super) use singletons::{
+    COMPLETION_LIMIT, complete, project, project_discrete_total, total_column,
+};
 
 const MAX: f64 = (1_u64 << 53) as f64;
 

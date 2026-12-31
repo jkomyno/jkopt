@@ -128,6 +128,94 @@ impl Singleton {
     }
 }
 
+pub(in crate::pdlp::milp) const COMPLETION_LIMIT: usize = 256;
+
+// Complete a trial assignment in place. A column used only on
+// repeated copies of one support can also supply a trial pivot.
+// Keep its defining equality and prefer the widest activity range.
+// The caller checks every row, including all of the copies.
+pub(in crate::pdlp::milp) fn complete(p: &Problem, ids: &[usize], x: &mut [f64]) -> bool {
+    if p.num_vars() > COMPLETION_LIMIT {
+        return false;
+    }
+
+    let mut owner = [usize::MAX; COMPLETION_LIMIT];
+    let b = p.row_bounds();
+    let equality = |i: usize| b.lower()[i] == b.upper()[i];
+    let shared = p.num_rows();
+
+    for &j in ids {
+        owner[j] = shared;
+    }
+
+    for i in 0..shared {
+        let cols = p.constraints().row(i).0;
+
+        for &j in cols {
+            let slot = &mut owner[j as usize];
+
+            if *slot == shared {
+                continue;
+            }
+
+            if *slot == usize::MAX {
+                *slot = i;
+            } else if p.constraints().row(*slot).0 != cols {
+                *slot = shared;
+            } else if equality(i) && !equality(*slot) {
+                *slot = i;
+            }
+        }
+    }
+
+    let mut pivots = [const {
+        Singleton {
+            column: 0,
+            row: 0,
+            coefficient: 0.,
+        }
+    }; COMPLETION_LIMIT];
+
+    let mut n = 0;
+    let vars = p.var_bounds();
+    let mut misses = false;
+
+    for i in 0..shared {
+        if !equality(i) {
+            continue;
+        }
+        let (cols, vs) = p.constraints().row(i);
+        let mut widest = 0.;
+
+        for (&j, &a) in cols.iter().zip(vs) {
+            let j = j as usize;
+
+            if owner[j] != i || p.objective()[j] != 0. {
+                continue;
+            }
+            let width = (vars.upper()[j] - vars.lower()[j]) * a.abs();
+
+            if width > widest {
+                widest = width;
+                pivots[n] = Singleton {
+                    row: i,
+                    column: j,
+                    coefficient: a,
+                };
+            }
+        }
+        if widest > 0. {
+            misses |= pivots[n].restore(p, x, None);
+            n += 1;
+        }
+    }
+    if misses {
+        grid::align(p, ids.iter().copied(), &pivots[..n], x);
+    }
+
+    n > 0
+}
+
 // A single cost avoids cancellation with existing prices.
 fn single_cost(p: &Problem) -> Option<usize> {
     let mut priced = p.objective().iter().enumerate().filter(|(_, c)| **c != 0.);
