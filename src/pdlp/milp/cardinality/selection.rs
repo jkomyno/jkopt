@@ -130,7 +130,9 @@ struct Selection {
     columns: [usize; WIDTH],
     prefix: [i64; WIDTH + 1],
     weights: Vec<i32>,
-    // Indexed by (number left, first eligible column, row).
+    // With a fixed count the suffix depends on how many items
+    // are still needed and how many columns we have skipped.
+    required: usize,
     suffix: Vec<Interval>,
     activity: [i32; ROWS],
     best: i64,
@@ -139,36 +141,38 @@ struct Selection {
 }
 
 impl Selection {
-    fn prepare(&mut self, k: usize, stop: &impl Fn() -> bool) -> Option<()> {
-        let stride = (self.n + 1) * self.m;
-
-        // With no further choices the activity itself must fit.
-        for j in 1..=self.n {
-            self.suffix.copy_within(0..self.m, j * self.m);
+    fn offset(&self, left: usize, first: usize) -> usize {
+        if left == 0 {
+            return 0;
         }
-        for left in 1..k {
+        let skipped = first - (self.required - left);
+        (1 + (left - 1) * (self.n + 1 - self.required) + skipped) * self.m
+    }
+
+    fn prepare(&mut self, stop: &impl Fn() -> bool) -> Option<()> {
+        // The row interval after the final choice is independent
+        // of position. Keep it once at the start of the table.
+        for left in 1..self.required {
             if stop() {
                 return None;
             }
+            for j in (self.required - left..=self.n - left).rev() {
+                let b = self.offset(left, j);
+                let prev = self.offset(left - 1, j + 1);
+                for i in 0..self.m {
+                    let a = self.weights[j * self.m + i];
+                    let take = self.suffix[prev + i];
+                    let mut lo = take.lo - a;
+                    let mut hi = take.hi - a;
 
-            let (before, after) = self.suffix.split_at_mut(left * stride);
-            let last = &before[before.len() - stride..];
-
-            for j in (0..=self.n - left).rev() {
-                let b = j * self.m;
-
-                for r in b..b + self.m {
-                    let a = self.weights[r];
-                    let prev = last[r + self.m];
-                    let mut lo = prev.lo - a;
-                    let mut hi = prev.hi - a;
-
-                    // Take this column, or omit it if enough others remain.
+                    // Skipping is possible until we have omitted n-k
+                    // columns. That interval is in the next block.
                     if j < self.n - left {
-                        lo = lo.min(after[r + self.m].lo);
-                        hi = hi.max(after[r + self.m].hi);
+                        let omit = self.suffix[b + self.m + i];
+                        lo = lo.min(omit.lo);
+                        hi = hi.max(omit.hi);
                     }
-                    after[r] = Interval { lo, hi };
+                    self.suffix[b + i] = Interval { lo, hi };
                 }
             }
         }
@@ -219,7 +223,7 @@ impl Selection {
                     (j + 1) * self.m
                 }
             } else {
-                ((left - 1) * (self.n + 1) + j + 1) * self.m
+                self.offset(left - 1, j + 1)
             };
 
             let fits = |offset: usize| {
@@ -284,7 +288,12 @@ pub(in crate::pdlp::milp) fn solve(
     if work < k || p.objective().iter().all(|&v| v == 0.) {
         return None;
     }
-    let size = (n + 1) * m * if k == maximum { k } else { 1 };
+    let blocks = if k == maximum {
+        1 + (k - 1) * (n + 1 - k)
+    } else {
+        n + 1
+    };
+    let size = blocks * m;
 
     // Keep at most half a MiB of intervals. A stopped or incomplete
     // search leaves the full problem to the ordinary solver.
@@ -369,6 +378,7 @@ pub(in crate::pdlp::milp) fn solve(
         columns,
         prefix,
         weights,
+        required: k,
         suffix,
         activity: [0; ROWS],
         best: i64::MAX,
@@ -377,7 +387,7 @@ pub(in crate::pdlp::milp) fn solve(
     };
 
     if k == maximum {
-        search.prepare(k, stop)?;
+        search.prepare(stop)?;
         search.visit::<false>(0, k, k, negative, 0, stop)?;
     } else {
         search.any_count();
@@ -419,6 +429,47 @@ pub(in crate::pdlp::milp) fn solve(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn stored_intervals_match_every_reachable_suffix() {
+        for n in 2..=10 {
+            for k in 1..=n / 2 {
+                let weights: Vec<_> = (0..n).map(|j| (j as i32 * 7) % 11 - 5).collect();
+                let mut s = Selection {
+                    n,
+                    m: 1,
+                    required: k,
+                    weights,
+                    columns: [0; WIDTH],
+                    prefix: [0; WIDTH + 1],
+                    suffix: vec![Interval::default(); 1 + (k - 1) * (n + 1 - k)],
+                    activity: [0; ROWS],
+                    best: i64::MAX,
+                    point: 0,
+                    work: 0,
+                };
+                s.suffix[0] = Interval { lo: -2, hi: 3 };
+                s.prepare(&|| false).unwrap();
+                for left in 0..k {
+                    for j in k - left..=n - left {
+                        let sums = (0..1usize << (n - j))
+                            .filter(|bits| bits.count_ones() as usize == left)
+                            .map(|bits| {
+                                s.weights[j..]
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(i, _)| bits & (1 << i) != 0)
+                                    .map(|(_, a)| *a)
+                                    .sum::<i32>()
+                            });
+                        let got = s.suffix[s.offset(left, j)];
+                        assert_eq!(got.lo, -2 - sums.clone().max().unwrap());
+                        assert_eq!(got.hi, 3 - sums.min().unwrap());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn suffix_bounds_match_all_signed_selections() {
