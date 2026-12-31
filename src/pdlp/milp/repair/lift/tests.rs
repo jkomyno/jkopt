@@ -159,3 +159,61 @@ fn an_equal_cost_exchange_can_free_a_tight_shared_coordinate() {
     assert_eq!(x, [5., 0., 1.]);
     assert!(candidate(&p, x, &ids, 0.).is_some());
 }
+
+// Four shared columns and fourteen private slacks. Different odd
+// divisors leave different rounding errors at the same scale.
+#[test]
+fn coupled_coarse_slacks_need_a_joint_move() {
+    let rows = [
+        [0, -5, 0, 0, 9, 1],
+        [2, 0, -6, 5, 5, 3],
+        [-11, 0, 0, 0, 7, 4],
+        [0, -8, 5, 10, 11, 1],
+        [0, 0, 0, -3, 11, 8],
+        [-4, -4, 0, -2, 11, 0],
+        [11, 7, -9, 6, 5, 2],
+        [0, -3, 2, 5, 5, 0],
+        [-9, 11, 7, 0, 7, 6],
+        [6, 0, 6, 7, 7, 3],
+        [-10, 5, 10, 4, 5, 1],
+        [0, -4, -8, -9, 7, 3],
+        [-3, 8, -9, -5, 7, 6],
+        [-8, 10, -2, -5, 11, 7],
+    ];
+    let mut x = vec![384., 768., 768., 384.];
+    let mut coeffs = Vec::new();
+    let mut rhs = Vec::new();
+
+    for (i, row) in rows.iter().enumerate() {
+        let a = f64::from(row[4]);
+        let slack = a * 100_000_000. + f64::from(row[5]);
+        let mut side = slack;
+
+        for (j, &v) in row[..4].iter().enumerate() {
+            if v != 0 {
+                let v = 512. * f64::from(v);
+                coeffs.push((i, j, v));
+                side += v * x[j];
+            }
+        }
+        coeffs.push((i, x.len(), a));
+        x.push(slack / a);
+        rhs.push(side);
+    }
+    let p = Problem::minimize(
+        vec![0.; x.len()],
+        Csr::from_triplets(rows.len(), x.len(), coeffs).unwrap(),
+        Bounds::equal_to(rhs).unwrap(),
+        Bounds::nonnegative(x.len()),
+    )
+    .unwrap();
+    assert!(candidate(&p, x.clone(), &[], TOL).is_none());
+    let fixed = repair(&p, &[], x.clone(), TOL, || false).unwrap();
+    assert!(
+        fixed.x[..4]
+            .iter()
+            .zip(&x)
+            .all(|(&v, &w)| (v - w).abs() <= TOL)
+    );
+    assert!(candidate(&p, fixed.x, &[], TOL).is_some());
+}

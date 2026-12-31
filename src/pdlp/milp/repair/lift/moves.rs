@@ -156,10 +156,12 @@ fn middle(v: Domain) -> f64 {
     v.lo.midpoint(v.hi).trunc()
 }
 
-// Split a variable that can fix several violated midpoint rows. A
-// violation needing most of its available movement gets more weight.
+// Score a move by all the midpoint violations it can help. Once
+// rows are in tolerance units, a small miss in a nearly fixed row
+// can be more restrictive than a large miss with ample movement.
 fn dive(
     s: &mut Propagator<'_>,
+    narrow: bool,
     score: &mut [f64],
     rng: &mut impl FnMut(usize) -> usize,
     stop: &impl Fn() -> bool,
@@ -197,13 +199,19 @@ fn dive(
             return false;
         }
 
+        let pressure = if narrow {
+            1. / (1. + room).sqrt()
+        } else {
+            need.abs() / room
+        };
+
         for (&j, &a) in cols.iter().zip(values) {
             let j = j as usize;
             let v = s.vars[j];
             let end = if need * a > 0. { v.hi } else { v.lo };
 
             if end != middle(v) {
-                score[j] += need.abs() / room * (1. + rng(17) as f64 / 80.);
+                score[j] += pressure * (1. + rng(17) as f64 / 80.);
 
                 if score[j] > best {
                     best = score[j];
@@ -230,7 +238,7 @@ fn dive(
         s.depth += 1;
         s.set(j, branch, true);
 
-        if dive(s, score, rng, stop) {
+        if dive(s, narrow, score, rng, stop) {
             return true;
         }
         s.depth -= 1;
@@ -290,61 +298,75 @@ pub(super) fn probe(
     let ints = &[true; 256][..model.num_vars()];
     let order: Vec<_> = (0..model.num_rows() as u32).collect();
     let b = model.var_bounds();
-    let mut state = Propagator::new(&model, &cols, ints, b.lower(), b.upper(), &order, 240_000);
+    const WORK: usize = 240_000;
+
+    let mut state = Propagator::new(&model, &cols, ints, b.lower(), b.upper(), &order, 2 * WORK);
     let mut score = [0.; 256];
-    let mut rng = random_index(73);
     let mut trial = Vec::new();
     let mut first = true;
 
-    // Reuse the same matrix, column index, trail and work vectors while
-    // trying progressively larger neighborhoods of the projected point.
-    for width in [64., 256., 1024., 4096., 16384., 32768.] {
-        for _ in 0..6 {
-            if stop() {
-                return None;
+    // Give narrow rows fewer, deeper searches. If they fail, retry
+    // over the full range by fraction of available movement needed.
+    // Reuse the matrix, column index, trail and work vectors.
+    let widths = &[64., 256., 1024., 4096., 16384., 32768.];
+
+    for (narrow, radii, budget) in [(true, &widths[2..5], 2 * WORK), (false, &widths[..], WORK)] {
+        let mut rng = random_index(73);
+
+        for &width in radii {
+            for _ in 0..6 {
+                if stop() {
+                    return None;
+                }
+
+                if !first {
+                    state.restart(b.lower(), b.upper(), &order, budget);
+                }
+                first = false;
+
+                for (j, &unit) in step.iter().enumerate() {
+                    let size = (width * scale / unit).floor();
+                    let v = state.vars[j];
+                    state.set(
+                        j,
+                        Domain {
+                            lo: v.lo.max(-size),
+                            hi: v.hi.min(size),
+                        },
+                        false,
+                    );
+                }
+                if !dive(
+                    &mut state,
+                    narrow,
+                    &mut score[..model.num_vars()],
+                    &mut rng,
+                    stop,
+                ) {
+                    continue;
+                }
+
+                trial.clone_from(&x);
+
+                for (k, &j) in lift.shared.iter().enumerate() {
+                    trial[j] += step[k] * middle(state.vars[k]);
+                }
+                for i in 0..p.num_rows() {
+                    lift.set_slack(i, &mut trial);
+                }
+
+                if !stop()
+                    && trial.iter().all(|v| v.is_finite())
+                    && point_objective(p, &trial) == price
+                    && let Some(point) = take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
+                {
+                    return Some(point);
+                }
             }
 
-            if !first {
-                state.restart(b.lower(), b.upper(), &order, 240_000);
+            if width * scale >= tol {
+                break;
             }
-            first = false;
-
-            for (j, &unit) in step.iter().enumerate() {
-                let size = (width * scale / unit).floor();
-                let v = state.vars[j];
-                state.set(
-                    j,
-                    Domain {
-                        lo: v.lo.max(-size),
-                        hi: v.hi.min(size),
-                    },
-                    false,
-                );
-            }
-            if !dive(&mut state, &mut score[..model.num_vars()], &mut rng, stop) {
-                continue;
-            }
-
-            trial.clone_from(&x);
-
-            for (k, &j) in lift.shared.iter().enumerate() {
-                trial[j] += step[k] * middle(state.vars[k]);
-            }
-            for i in 0..p.num_rows() {
-                lift.set_slack(i, &mut trial);
-            }
-
-            if !stop()
-                && trial.iter().all(|v| v.is_finite())
-                && point_objective(p, &trial) == price
-                && let Some(point) = take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
-            {
-                return Some(point);
-            }
-        }
-
-        if width * scale >= tol {
-            break;
         }
     }
     None
