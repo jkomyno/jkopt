@@ -529,8 +529,10 @@ impl Separator<'_> {
         }
 
         terms.sort_by_key(|t| t.0);
-        let mut cols = Vec::new();
-        let mut vals = Vec::new();
+        // Finish bounding and merging into the reusable workspace.
+        // Allocate the two exact-length vectors only for a useful cut.
+        let mut count = 0;
+        let mut largest = 0_f64;
         let mut d = rhs.hi;
         let mut k = 0;
 
@@ -564,12 +566,11 @@ impl Separator<'_> {
             };
 
             if v != 0. {
-                cols.push(j);
-                vals.push(v);
+                terms[count] = (j, Real::exact(v));
+                largest = largest.max(v.abs());
+                count += 1;
             }
         }
-
-        let largest = vals.iter().fold(0_f64, |m, v| m.max(v.abs()));
 
         if !largest.is_finite() || largest == 0. {
             return None;
@@ -578,8 +579,9 @@ impl Separator<'_> {
         // Drop tiny coefficients by their bounds to cap the dynamism.
         let mut kept = 0;
 
-        for k in 0..cols.len() {
-            let (j, v) = (cols[k], vals[k]);
+        for k in 0..count {
+            let (j, c) = terms[k];
+            let v = c.lo;
 
             if v.abs() * DYNAMISM < largest {
                 let bound = if v > 0. { self.lower(j) } else { self.upper(j) };
@@ -589,15 +591,13 @@ impl Separator<'_> {
                 }
                 d = sum(d, product(-v, bound).1).1;
             } else {
-                cols[kept] = j;
-                vals[kept] = v;
+                terms[kept] = (j, c);
                 kept += 1;
             }
         }
-        cols.truncate(kept);
-        vals.truncate(kept);
-        let norm = vals.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let activity: f64 = cols.iter().zip(&vals).map(|(&j, v)| v * self.x[j]).sum();
+        let output = &terms[..kept];
+        let norm = output.iter().map(|(_, v)| v.lo * v.lo).sum::<f64>().sqrt();
+        let activity: f64 = output.iter().map(|&(j, v)| v.lo * self.x[j]).sum();
 
         if !d.is_finite() || (activity - d) / norm < EFFICACY {
             return None;
@@ -612,8 +612,8 @@ impl Separator<'_> {
 
         Some((
             (
-                cols.into_iter().map(|j| j as u32).collect(),
-                vals.into_iter().map(|v| v * scale).collect(),
+                output.iter().map(|&(j, _)| j as u32).collect(),
+                output.iter().map(|&(_, v)| v.lo * scale).collect(),
             ),
             d * scale,
         ))
@@ -930,6 +930,9 @@ mod tests {
             cuts += found.len();
 
             for ((js, vs), rhs) in &found {
+                assert_eq!(js.len(), vs.len());
+                assert!(js.windows(2).all(|pair| pair[0] < pair[1]));
+                assert!(vs.iter().all(|&v| v != 0. && v.is_finite()));
                 let at = |x: &[f64; 6]| {
                     js.iter()
                         .zip(vs)
