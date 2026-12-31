@@ -56,6 +56,76 @@ class FormsTest(unittest.TestCase):
         self.model.write_text(MODEL)
         self.changed = Path(tmp.name) / "variant.mps"
 
+    def test_exact_row_prices_match_objective_offset_and_both_domains(self):
+        from mps_prices import restore_prices, transfer_prices
+
+        data = (
+            MODEL.replace("3D-1", "3D-0")
+            .replace("x floor 1", "x floor 1 fix -2")
+            .replace("rhs fix 0", "rhs fix 3 cost 0.125")
+            .replace("BND x 4", "BND x 1")
+        )
+        self.model.write_text(data)
+        expected = signature(self.model)
+        for seed in range(20):
+            witness = transfer_prices(self.model, self.changed, seed)
+            if witness:
+                break
+        self.assertEqual(len(witness), 1)
+        parsed = signature(self.changed)
+        self.assertNotEqual(parsed[1], expected[1])
+        self.assertNotEqual(parsed[2], expected[2])
+        self.assertEqual(restore_prices(parsed, witness), expected)
+
+        for style in ("prices", "mixed-prices"):
+            fields = {}
+            form(self.model, self.changed, style, seed, fields=fields)
+            self.assertEqual(fields["repriced"], 1)
+
+        terms, value, multiplier = witness[0]
+        for wrong in [(terms, value + 1, multiplier), ({"x": -2}, value, multiplier)]:
+            with self.assertRaisesRegex(ValueError, "equality"):
+                restore_prices(parsed, [wrong])
+        bad = [(terms, value, -multiplier)]
+        self.assertNotEqual(restore_prices(parsed, bad), expected)
+
+    def test_a_rounded_price_or_offset_cannot_license_a_change(self):
+        from decimal import Decimal
+        from mps_prices import exact, transfer_prices
+
+        self.assertIsNone(exact(Decimal("0.1"), Decimal(1), Decimal(1)))
+        for text in (
+            MODEL.replace("3D-1", "1D-1"),
+            MODEL.replace("3D-1", "1").replace("rhs fix 0", "rhs fix 1 cost 0.1"),
+        ):
+            self.model.write_text(text)
+            for seed in range(8):
+                self.assertEqual(transfer_prices(self.model, self.changed, seed), [])
+                self.assertEqual(self.changed.read_bytes(), self.model.read_bytes())
+
+    def test_price_transfers_require_unambiguous_equations(self):
+        from mps_prices import read
+
+        for bad in (
+            MODEL.replace(" E fix", " E fix\n E fix"),
+            MODEL.replace(" y floor", " y fix 2\n y floor"),
+            MODEL.replace("rhs fix 0", "rhs fix 0 fix 1"),
+            MODEL.replace(" x floor", " x cost 5\n x floor"),
+            MODEL.replace("BOUNDS", "RANGES"),
+        ):
+            with self.assertRaises(ValueError):
+                read(bad.splitlines())
+
+    def test_generated_placements_survive_moved_costs_and_new_columns(self):
+        for panel in ("separations", "dependencies", "affine-separations"):
+            changed = 0
+            for case, _ in generated(98019, 1, panel):
+                self.model.write_text(case["original"])
+                fields = {}
+                form(self.model, self.changed, "mixed-prices", 610987, fields=fields)
+                changed += fields["repriced"]
+            self.assertGreater(changed, 0)
+
     def test_binary_complement_moves_both_row_sides_and_objective_offset(self):
         self.model.write_text(
             MODEL.replace("BND x 4", "BND x 1").replace(

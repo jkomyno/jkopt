@@ -90,7 +90,7 @@ class RecountTest(unittest.TestCase):
                 validate(bad, self.grid)
 
     def test_coordinate_counts_must_be_present_and_match(self):
-        for key in ("translated", "copies"):
+        for key in ("translated", "copies", "repriced"):
             for row in self.rows:
                 row[key] = "23"
             validate(self.rows, self.grid)

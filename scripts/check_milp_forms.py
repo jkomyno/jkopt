@@ -17,15 +17,17 @@ from pathlib import Path
 
 from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
+from mps_prices import restore_prices, transfer_prices
 from report_miplib import TOL, audit, reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
 
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
-COPIED = ("copies", "mixed-copies")
-SHIFTED = ("shifted", "mixed-shifted", "mixed-copies")
-PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies")
+REPRICED = ("prices", "mixed-prices")
+COPIED = ("copies", "mixed-copies", "mixed-prices")
+SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices")
+PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "prices")
 GENERATED = (
     "generated",
     "delivery",
@@ -123,7 +125,8 @@ FIELDS = (
 
 def fields_for(style):
     fields = (*FIELDS, "translated") if style in SHIFTED else FIELDS
-    return (*fields, "copies") if style in COPIED else fields
+    fields = (*fields, "copies") if style in COPIED else fields
+    return (*fields, "repriced") if style in REPRICED else fields
 
 
 def generated(seed, count, panel="generated"):
@@ -488,9 +491,15 @@ def form(original, target, style, order, *, fields=None):
     expected = signature(original)
     changes = {}
     source = original
+    witness = []
+    if style in REPRICED:
+        witness = transfer_prices(original, target, int(order))
+        source = target
+        if fields is not None:
+            fields["repriced"] = len(witness)
     if style in COMPLEMENTED or style in SHIFTED:
         changes = reindex(
-            original,
+            source,
             target,
             int(order),
             expected[2],
@@ -499,7 +508,7 @@ def form(original, target, style, order, *, fields=None):
         )
         source = target
     copies = {}
-    if style in ("ordered", "complement", "shifted"):
+    if style in ("ordered", "complement", "shifted", "prices"):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
     elif style == "copies":
@@ -524,7 +533,10 @@ def form(original, target, style, order, *, fields=None):
     keep = expected[2] if style in PROJECTED else None
     if fields is not None and style in COPIED:
         fields["copies"] = len(copies)
-    if expected != signature(target, project=keep, changes=changes, copies=copies):
+    result = signature(target, project=keep, changes=changes, copies=copies)
+    if witness:
+        result = restore_prices(result, witness)
+    if expected != result:
         raise ValueError(f"{style} changed the model in {original.name}, seed {order}")
     return target, changes
 
