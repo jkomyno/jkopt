@@ -85,7 +85,10 @@ fn insert(hull: &mut [Line], mut len: usize, line: Line) -> usize {
 // On the integer toll grid a crossing at v/w removes w units of slope.
 // Split that drop between floor(v/w) and its successor so every finite
 // difference of the envelope stays exact.
-fn drops(hull: &[Line], changes: &mut Vec<(i64, i64)>) {
+// Each load difference fits the sum of one product demand and
+// one setup time. A crossing beyond the maximum toll can move
+// to that endpoint without changing any step inside the grid.
+fn drops(hull: &[Line], changes: &mut Vec<(u32, u32)>) {
     for pair in hull.windows(2) {
         let v = pair[0].cost - pair[1].cost;
         let w = pair[1].load - pair[0].load;
@@ -93,42 +96,45 @@ fn drops(hull: &[Line], changes: &mut Vec<(i64, i64)>) {
         let rest = v % w;
 
         if whole > 0 {
-            changes.push((whole, w - rest));
+            changes.push((whole.min(MAX_TOLL) as u32, (w - rest) as u32));
         }
         if rest > 0 {
-            changes.push((whole + 1, rest));
+            changes.push(((whole + 1).min(MAX_TOLL) as u32, rest as u32));
         }
     }
 }
 
-fn choose(changes: &mut [(i64, i64)], mut room: i64, center: bool) -> i64 {
+fn choose(changes: &mut [(u32, u32)], mut room: i64, center: bool) -> i64 {
     if room < 0 {
         return MAX_TOLL;
     }
 
-    changes.sort_unstable_by_key(|&(toll, _)| -toll);
+    if room == 0 {
+        // Already full at minimum load. Any toll above the last
+        // change gives this same load without sorting the changes.
+        let first = changes.iter().map(|x| x.0).max().unwrap_or(0);
+        return (i64::from(first) + i64::from(center)).min(MAX_TOLL);
+    }
+
+    changes.sort_unstable_by_key(|&(toll, _)| std::cmp::Reverse(toll));
 
     // If demand exactly fills the line across a price interval,
     // a breakpoint can make all tied products change at once.
     // The midpoint preserves the bound and avoids those ties.
-    // On an unbounded interval one tick beyond the last crossing
-    // suffices. Large tolls there can distort the next coordinate.
-    let unbounded = center && room == 0;
     let mut high = None;
     let middle = |low: i64, high: Option<i64>| match high {
         Some(hi) => low + (hi - low) / 2,
-        None if unbounded => (low + 1).min(MAX_TOLL),
         None => low,
     };
 
     for &(toll, weight) in changes.iter() {
-        room -= weight;
+        room -= i64::from(weight);
 
         if room < 0 {
-            return middle(toll.min(MAX_TOLL), high);
+            return middle(i64::from(toll), high);
         }
         if center && room == 0 {
-            high = Some(toll.min(MAX_TOLL));
+            high = Some(i64::from(toll));
         }
     }
     middle(0, high)
@@ -141,7 +147,7 @@ fn rounded(value: i64) -> i64 {
 
 struct Sweep<'a> {
     rows: &'a mut [i64],
-    changes: Vec<(i64, i64)>,
+    changes: Vec<(u32, u32)>,
 }
 
 impl Sweep<'_> {
@@ -378,4 +384,56 @@ pub(super) fn lower(
         }
     }
     (rounded(best), false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_crossings_match_every_integer_price_in_the_active_range() {
+        let mut draw = crate::pdlp::milp::random_index(481533);
+
+        for case in 0..512 {
+            let mut hull = [Line::default(); 12];
+            let mut len = 0;
+            let mut lines = [Line::default(); 12];
+
+            for (i, line) in lines.iter_mut().enumerate() {
+                line.load = (i / 2) as i64;
+                line.cost = draw(100) as i64;
+                len = insert(&mut hull, len, *line);
+            }
+
+            let mut changes = Vec::new();
+            drops(&hull[..len], &mut changes);
+
+            for room in 0..=6 {
+                // All intercepts are below 100 and distinct slopes
+                // differ by at least one, so prices above 100 cannot
+                // improve on the best value in this range.
+                let value = |p| lines.iter().map(|l| l.at(p)).min().unwrap() - room * p;
+                let best = (0..=100).map(value).max().unwrap();
+
+                for center in [false, true] {
+                    let p = choose(&mut changes, room, center);
+                    assert_eq!(value(p), best, "case {case}, room {room}");
+                }
+            }
+        }
+
+        let mut changes = Vec::new();
+        drops(
+            &[
+                Line {
+                    cost: 1 << 40,
+                    load: 0,
+                },
+                Line { cost: 0, load: 1 },
+            ],
+            &mut changes,
+        );
+        assert_eq!(choose(&mut changes, 0, true), MAX_TOLL);
+        assert_eq!(choose(&mut changes, 0, false), MAX_TOLL);
+    }
 }
