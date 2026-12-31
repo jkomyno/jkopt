@@ -21,6 +21,7 @@ pub(super) struct Model<'a> {
     ids: &'a [usize],
     paths: Vec<Path>,
     slots: usize,
+    tick: f64,
 }
 
 #[derive(Default, Clone)]
@@ -38,19 +39,27 @@ impl<'a> Model<'a> {
         let rows = p.row_bounds();
 
         if p.sense() != Sense::Minimize
-            || p.offset() != 0.
             || !(4..=8192).contains(&n)
             || ids.len() < 2
             || ids.len() >= n
             || p.num_rows() > 8192
             || p.constraints().nnz() > 32768
             || vars.lower().iter().any(|&v| v != 0.)
-            || p.objective()
-                .iter()
-                .any(|&v| !(0. ..=65535.).contains(&v) || v.fract() != 0.)
         {
             return None;
         }
+        let tick = super::units::price_tick(p)?;
+        let scale = tick.recip();
+        // A path price has magnitude below 2^40 ticks. Even the sum
+        // over all paths and the offset remains an exact integer in
+        // these units. Check the range before converting any coefficient.
+        if (p.offset() * scale).abs() > (1u64 << 49) as f64
+            || p.objective().iter().any(|&v| (v * scale).abs() > 65535.)
+            || ids.iter().any(|&j| p.objective()[j] < 0.)
+        {
+            return None;
+        }
+        let price = |j: usize| (p.objective()[j] * scale) as i64;
         let binary = super::binary_mask(vars, ids)?;
 
         let mut arcs = vec![Arc::default(); n];
@@ -189,7 +198,10 @@ impl<'a> Model<'a> {
                 let link = if let Some((v, f)) = next {
                     let &(_, b) = adj[v].iter().find(|&&(u, _)| u == node)?;
 
-                    if arcs[f].gate.is_some() {
+                    // A fixed set of setups still admits an optimal
+                    // forest with signed arc prices if deleting any
+                    // two-way flow cannot increase the cost.
+                    if arcs[f].gate.is_some() || price(f) + price(b) < 0 {
                         return None;
                     }
                     let gate = arcs[b].gate;
@@ -241,7 +253,7 @@ impl<'a> Model<'a> {
                 return None;
             }
 
-            paths.push(Path::new(stages, quota.map(|g| caps[g]), p.objective()));
+            paths.push(Path::new(stages, quota.map(|g| caps[g]), price));
         }
 
         if visited.contains(&false) || paths.len() < 2 || slots > 256 {
@@ -253,6 +265,7 @@ impl<'a> Model<'a> {
             ids,
             paths,
             slots,
+            tick,
         })
     }
 }
@@ -287,7 +300,12 @@ impl Model<'_> {
 
         let mut theta = vec![f64::INFINITY; self.paths.len()];
 
-        for _ in 0..96 {
+        // An equality price adds the same constant to every plan on
+        // a path. Subtract its exact minimum at zero slot prices so the
+        // master sees only extra cost. Nonnegative slot charges ensure
+        // this difference is nonnegative, even with signed unit costs.
+        let mut floor = [0i64; 16];
+        for round in 0..96 {
             if stop() {
                 return None;
             }
@@ -302,7 +320,11 @@ impl Model<'_> {
                 let plan = path.plan(&prices, &stop)?;
                 lower += plan.cost;
 
-                if plan.cost as f64 >= theta[i] * SCALE as f64 - 1e-6 {
+                if round == 0 {
+                    floor[i] = plan.cost;
+                }
+                let extra = plan.cost - floor[i];
+                if extra as f64 >= theta[i] * SCALE as f64 - 1e-6 {
                     continue;
                 }
 
@@ -314,7 +336,7 @@ impl Model<'_> {
                     .collect::<Vec<_>>();
                 js.sort_unstable();
                 let charge = js.iter().map(|&j| prices[j as usize]).sum::<i64>();
-                let cost = (plan.cost - charge) / SCALE;
+                let cost = (extra - charge) / SCALE;
 
                 let mut vs = vec![-1.; js.len()];
                 vs.push(1.);
@@ -323,8 +345,15 @@ impl Model<'_> {
                 columns.push((i, plan));
             }
 
-            let certified = (-(-lower).div_euclid(SCALE)) as f64;
-            result.best_bound = Some(result.best_bound.unwrap_or(0.).max(certified));
+            // The primal path minimum is integral in ticks. Round
+            // the joint bound before changing back to input units.
+            let certified = p.offset() + (-(-lower).div_euclid(SCALE)) as f64 * self.tick;
+            result.best_bound = Some(
+                result
+                    .best_bound
+                    .unwrap_or(f64::NEG_INFINITY)
+                    .max(certified),
+            );
 
             if result
                 .incumbent
@@ -530,6 +559,77 @@ mod tests {
             }
         }
         assert!(closed > 30);
+    }
+
+    #[test]
+    fn signed_path_prices_and_negative_offsets_match_all_shipments() {
+        let ids = (14..24).collect::<Vec<_>>();
+        let mut closed = 0;
+        for seed in 0..32 {
+            let raw: Vec<_> = (0..24)
+                .map(|j| ((j * 11 + j * j + seed * (j + 5)) % 17) as f64 / 4.)
+                .collect();
+            let original = instance(raw.clone(), 3.);
+            let mut prices = raw.clone();
+            let mut offset = -80.;
+            for (i, w) in [-3.25, 4., -7.5, 2., -8.5, 3.125].into_iter().enumerate() {
+                let (js, a) = original.constraints().row(i);
+                for (&j, &v) in js.iter().zip(a) {
+                    prices[j as usize] += w * v;
+                }
+                offset -= w;
+            }
+            let p = instance(prices, 3.).with_offset(offset).unwrap();
+            let expected = optimum(&raw) - 80.;
+            assert_eq!(expected, optimum(p.objective()) + p.offset());
+            assert!(expected < 0.);
+            let model = Model::read(&p, &ids, || false).unwrap();
+            for cap in [1, 3, 200] {
+                let mut result =
+                    MilpSolution::presolve(MilpStatus::Infeasible, std::time::Duration::ZERO);
+                model
+                    .strengthen(
+                        Instant::now(),
+                        &Settings::default(),
+                        cap,
+                        &mut result,
+                        &|_| {},
+                    )
+                    .unwrap();
+                assert!(result.nodes <= cap);
+                assert!(
+                    result.best_bound.is_some_and(|b| b <= expected),
+                    "{seed} {cap} {expected} {result:?}"
+                );
+                if let Some(point) = &result.incumbent {
+                    assert!(point.objective >= expected);
+                    assert_eq!(point.violation, 0.);
+                    if cap == 200 && result.best_bound == Some(point.objective) {
+                        closed += 1;
+                    }
+                }
+            }
+        }
+        assert!(closed > 16, "{closed}");
+    }
+
+    #[test]
+    fn signed_paths_reject_negative_cycles_gate_credits_and_overflow() {
+        let ids = (14..24).collect::<Vec<_>>();
+        for (j, price) in [
+            (3, -2.),
+            (5, -1_f64.next_up()),
+            (14, -0.5),
+            (21, -0.25),
+            (1, 1e12),
+            (0, f64::from_bits(1)),
+        ] {
+            let mut c = vec![1.; 24];
+            c[j] = price;
+            assert!(Model::read(&instance(c, 3.), &ids, || false).is_none());
+        }
+        let p = instance(vec![1.; 24], 3.).with_offset(1e20).unwrap();
+        assert!(Model::read(&p, &ids, || false).is_none());
     }
 
     #[test]

@@ -33,21 +33,21 @@ pub(super) struct Plan {
 }
 
 impl Path {
-    pub fn new(stages: Vec<Stage>, budget: Option<usize>, c: &[f64]) -> Self {
+    pub fn new(stages: Vec<Stage>, budget: Option<usize>, cost_of: impl Fn(usize) -> i64) -> Self {
         let n = stages.len();
         let mut cost = vec![0; n * n];
 
         for (k, s) in stages.iter().enumerate() {
             let row = &mut cost[k * n..][..n];
-            let unit = c[s.production] as i64;
-            row[k] = c[s.switch] as i64 + unit * s.demand;
+            let unit = cost_of(s.production);
+            row[k] = cost_of(s.switch) + unit * s.demand;
             let mut price = unit;
             let mut total = 0;
 
             for i in (0..k).rev() {
                 let (_, back, gate) = stages[i].link.expect("interior link");
-                price += c[back] as i64;
-                total += price * stages[i].demand + gate.map_or(0, |j| c[j] as i64);
+                price += cost_of(back);
+                total += price * stages[i].demand + gate.map_or(0, &cost_of);
                 row[i] = total;
             }
 
@@ -55,7 +55,7 @@ impl Path {
             total = row[k];
 
             for i in k + 1..n {
-                price += c[stages[i - 1].link.expect("interior link").0] as i64;
+                price += cost_of(stages[i - 1].link.expect("interior link").0);
                 total += price * stages[i].demand;
                 row[i] = total;
             }
