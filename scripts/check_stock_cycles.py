@@ -16,6 +16,7 @@ SUITES = (
     "spare", "mixed", "offset",
 )
 EXCLUSIVE = ("either", "overlap", "rotated")
+SIGNED = ("rebates", "credits", "tariffs")
 
 
 class Schedule(NamedTuple):
@@ -48,7 +49,30 @@ def constrained(seed, suite):
     return Schedule(Case(cycles, fees, "billed" if suite == "overlap" else "direct"), groups)
 
 
+def incentives(seed, suite):
+    """Bounded orders can earn rebates and bounded stocks can earn credits."""
+    rng = Random(seed + 571 * SIGNED.index(suite))
+    if suite == "tariffs":
+        schedule = constrained(seed, "rotated")
+    else:
+        schedule = Schedule(small.generate(seed, "direct"))
+
+    # Apply different rates even to suppliers serving the same cycle.
+    # Retain the original demands, capacities and all activation costs.
+    for cycle in schedule.model.cycles:
+        for i, p in enumerate(cycle):
+            unit, holding = p.unit, p.holding
+            if suite != "credits" and i % 2 == 0:
+                unit = -rng.randint(1, 80) / 8
+            if suite != "rebates" and i % 3 != 0:
+                holding = -rng.randint(1, 8)
+            cycle[i] = p._replace(unit=unit, holding=holding)
+    return schedule
+
+
 def generate(seed, suite):
+    if suite in SIGNED:
+        return incentives(seed, suite)
     if suite in EXCLUSIVE:
         return constrained(seed, suite)
     if suite in ("direct", "limited", "billed"):

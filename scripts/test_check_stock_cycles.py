@@ -6,15 +6,16 @@ import unittest
 
 import check_cyclic_inventory as small
 from check_milp_forms import generated
-from check_stock_cycles import EXCLUSIVE, SUITES, generate, mps, optimum
+from check_stock_cycles import EXCLUSIVE, SIGNED, SUITES, generate, mps, optimum
 from test_compare_known_milp import KnownOptimum
 
 
 class StockCycles(KnownOptimum):
     def test_all_stock_vectors_agree_with_dense_transitions(self):
         for seed in range(93316, 93348):
-            case = generate(seed, "direct")
-            self.assertEqual(optimum(case), small.optimum(case.model))
+            for suite in ("direct", "rebates", "credits"):
+                case = generate(seed, suite)
+                self.assertEqual(optimum(case), small.optimum(case.model))
 
     def test_rotated_copies_retain_price_changes(self):
         for suite in ("paired", "offset"):
@@ -24,7 +25,11 @@ class StockCycles(KnownOptimum):
                 self.assertEqual(change, 1 / 8 if suite == "offset" else 0)
 
     def test_every_panel_matches_independent_integer_solutions(self):
-        for panel, kinds in (("stock-cycles", SUITES), ("supplier-choices", EXCLUSIVE)):
+        for panel, kinds in (
+            ("stock-cycles", SUITES),
+            ("supplier-choices", EXCLUSIVE),
+            ("stock-incentives", SIGNED),
+        ):
             examples = list(generated(4229, 1, panel))
             self.assertEqual(len(examples), len(kinds))
             for (reference, _), suite in zip(examples, kinds, strict=True):
