@@ -366,12 +366,8 @@ impl Brancher {
                     // the split. Only the original rows can accept it.
                     if trial.lower < best
                         && let Some(x) = trial.primal
-                        && let Some(point) = super::candidate(
-                            budget.original,
-                            x,
-                            ids,
-                            budget.settings.tolerance.min(1e-8),
-                        )
+                        && let Some(point) =
+                            rounded(budget.original, x, ids, budget.settings.tolerance.min(1e-8))
                         && sign * point.objective < best
                         && sign * point.objective >= budget.bound.max(trial.lower)
                     {
@@ -410,6 +406,46 @@ impl Brancher {
             forced,
         })
     }
+}
+
+// A relaxation can settle every priced variable while leaving a
+// fractional circulation. Rounding each flow to its nearest integer
+// may overload a resource. Also try removing the fractional uses,
+// reusing the failed candidate and checking all original rows again.
+fn rounded(
+    p: &Problem,
+    mut x: Vec<f64>,
+    ids: &[usize],
+    tolerance: f64,
+) -> Option<super::Incumbent> {
+    // Bound the retry scratch space. Larger sets still get the usual rounding.
+    let mut remove = [0; 16];
+    let mut n = 0;
+
+    for &j in ids {
+        let v = x[j];
+
+        if (v - v.round()).abs() <= 1e-6 {
+            continue;
+        }
+        if p.objective()[j] != 0. || !(0.0..1.0).contains(&v) || n == remove.len() {
+            return super::candidate(p, x, ids, tolerance);
+        }
+        if v >= 0.5 {
+            remove[n] = j;
+            n += 1;
+        }
+    }
+
+    let point = super::take_candidate(p, p.row_bounds(), &mut x, ids, tolerance);
+
+    if point.is_some() || n == 0 {
+        return point;
+    }
+    for &j in &remove[..n] {
+        x[j] = 0.;
+    }
+    super::candidate(p, x, ids, tolerance)
 }
 
 fn evaluate(
@@ -577,6 +613,30 @@ mod tests {
         brancher.observe(0, 4. - 1e-9, true, 100.);
         assert_eq!(brancher.prices[0][0].count, 1);
         assert_eq!(brancher.prices[0][1].count, 1);
+    }
+
+    #[test]
+    fn probe_can_drop_a_fractional_circulation_but_not_a_required_flow() {
+        let model = |demand, capacity: f64| {
+            Problem::minimize(
+                vec![0., 0., 7.],
+                Csr::from_triplets(
+                    2,
+                    3,
+                    [(0, 0, 1.), (0, 1, -1.), (1, 0, 3.), (1, 2, -capacity)],
+                )
+                .unwrap(),
+                Bounds::new(vec![0., f64::NEG_INFINITY], vec![0., 0.]).unwrap(),
+                Bounds::new(vec![demand, 0., 0.], vec![1.; 3]).unwrap(),
+            )
+            .unwrap()
+        };
+        let probe = |p: &Problem| rounded(p, vec![2. / 3., 2. / 3., 1.], &[1, 2, 0], 0.);
+        let point = probe(&model(0., 2.)).unwrap();
+        assert_eq!(point.x, [0., 0., 1.]);
+        assert_eq!(point.objective, 7.);
+        assert!(probe(&model(0.5, 2.)).is_none());
+        assert_eq!(probe(&model(0., 3.)).unwrap().x, [1., 1., 1.]);
     }
 
     #[test]
