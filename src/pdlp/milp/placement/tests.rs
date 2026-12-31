@@ -109,7 +109,21 @@ fn prices_never_prove_an_inferior_assignment() {
             found += 1;
         }
         let mut slack = vec![0; p.num_rows()];
-        let jobs = read(&p, &mut slack).unwrap();
+        let mut jobs = vec![Change::default(); ids.len()];
+        read(&p, &mut slack, &mut jobs).unwrap();
+        let mut proposal = jobs.clone();
+        let mut room = slack.clone();
+        if assign(&p, &mut proposal, &mut room, &|| false).is_some()
+            && proves(&p, &proposal, &room, &|| false).is_some()
+        {
+            let value = p
+                .objective()
+                .iter()
+                .zip(&proposal)
+                .map(|(c, job)| if job.selected { *c } else { 0. })
+                .sum::<f64>();
+            assert_eq!(sign * value, optimum);
+        }
         for (cost, mask) in feasible {
             let mut s = slack.clone();
             let mut changes = jobs.clone();
@@ -127,7 +141,8 @@ fn prices_never_prove_an_inferior_assignment() {
             }
         }
     }
-    assert!(found > 20 && checked > 20 && rejected > 100);
+    assert_eq!(found, 192);
+    assert!(checked > 20 && rejected > 100);
 }
 
 #[test]

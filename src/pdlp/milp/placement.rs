@@ -6,6 +6,7 @@
 
 use super::{Incumbent, Problem, candidate};
 
+mod choices;
 #[cfg(test)]
 mod tests;
 
@@ -42,10 +43,9 @@ impl Change {
     }
 }
 
-fn read(p: &Problem, slack: &mut [i32]) -> Option<Vec<Change>> {
+fn read(p: &Problem, slack: &mut [i32], jobs: &mut [Change]) -> Option<()> {
     let a = p.constraints();
     let b = p.row_bounds();
-    let mut jobs = vec![Change::default(); p.num_vars()];
 
     for (i, room) in slack.iter_mut().enumerate() {
         let (lo, hi) = (b.lower()[i], b.upper()[i]);
@@ -86,7 +86,7 @@ fn read(p: &Problem, slack: &mut [i32]) -> Option<Vec<Change>> {
         }
         job.saving = (-p.sense().sign() * c) as i32;
     }
-    Some(jobs)
+    Some(())
 }
 
 // Price the sum of all capacities. A move changes the total load
@@ -380,13 +380,26 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     {
         return None;
     }
-    let mut slack = vec![0; m];
-    let mut jobs = read(p, &mut slack)?;
-    assign(p, &mut jobs, &mut slack, &stop)?;
-    proves(p, &jobs, &slack, &stop)?;
+    let mut room = [0; RESOURCES];
+    let slack = &mut room[..m];
+    let mut small = [Change::default(); choices::SIZE];
+    let mut large;
+    let jobs = if n <= small.len() {
+        &mut small[..n]
+    } else {
+        large = vec![Change::default(); n];
+        &mut large[..]
+    };
+    read(p, slack, jobs)?;
+    if n <= choices::SIZE {
+        choices::solve(jobs, slack, &stop)?;
+    } else {
+        assign(p, jobs, slack, &stop)?;
+        proves(p, jobs, slack, &stop)?;
+    }
     candidate(
         p,
-        jobs.into_iter().map(|v| f64::from(v.selected)).collect(),
+        jobs.iter().map(|v| f64::from(v.selected)).collect(),
         ids,
         0.,
     )
