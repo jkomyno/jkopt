@@ -17,10 +17,10 @@ pub(super) struct Choice {
 // consumes and crediting the capacity it releases. Each resource
 // occurs at most once in a column, so the magnitude is below 2^48.
 fn difference(job: Change, extra: &[Extra], prices: &[i64]) -> i64 {
-    let mut cost = -SCALE * i64::from(job.saving);
-    for (load, take) in job.changes(extra) {
-        let rent = prices[usize::from(load.row)] * i64::from(load.weight);
-        cost += if take { rent } else { -rent };
+    let rent = |load: super::Load| prices[usize::from(load.row)] * i64::from(load.weight);
+    let mut cost = rent(job.take) - rent(job.release) - SCALE * i64::from(job.saving);
+    for (load, take) in job.others(extra) {
+        cost += if take { rent(load) } else { -rent(load) };
     }
     cost
 }
@@ -185,11 +185,16 @@ pub(super) fn solve(
             let cost = difference(*job, extra, prices);
             let share = 1. / (1. + (cost as f64 * inv).exp());
             let weight = share * (1. - share) + 0.003;
-            for (load, take) in job.changes(extra) {
+            let mut add = |load: super::Load, take| {
                 let i = usize::from(load.row);
                 let a = f64::from(load.weight);
                 excess[i] += if take { a * share } else { -a * share };
                 slope[i] += a * a * weight;
+            };
+            add(job.release, false);
+            add(job.take, true);
+            for (load, take) in job.others(extra) {
+                add(load, take);
             }
         }
         for (i, p) in prices.iter_mut().enumerate() {

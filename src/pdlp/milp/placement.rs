@@ -53,12 +53,6 @@ impl Change {
         })
     }
 
-    fn changes(self, extra: &[Extra]) -> impl Iterator<Item = (Load, bool)> {
-        [(self.release, false), (self.take, true)]
-            .into_iter()
-            .chain(self.others(extra))
-    }
-
     fn loads(self, take: bool, extra: &[Extra]) -> impl Iterator<Item = Load> {
         let first = if take { self.take } else { self.release };
         std::iter::once(first).chain(
