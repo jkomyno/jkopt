@@ -1174,6 +1174,9 @@ impl MilpSolution {
             let restored =
                 take_candidate(problem, problem.row_bounds(), &mut x, integers, tolerance)
                     .or_else(|| {
+                        if let Some(point) = repair::balance(problem, integers, &mut x, tolerance) {
+                            return Some(point);
+                        }
                         if !optimal {
                             return None;
                         }

@@ -6,6 +6,69 @@ use std::time::Duration;
 const RHS: f64 = 448_000_000.;
 const TOL: f64 = 1e-8;
 
+// z + N b - a y = -2^-24, y = x. The optimum has b=1, x=0.
+// No binary64 z meets the row there when y is rounded to zero.
+const N: f64 = 1_073_741_824.;
+fn total_model(sign: f64, a: f64, link: f64) -> Problem {
+    let build = if sign > 0. {
+        Problem::minimize
+    } else {
+        Problem::maximize
+    };
+    build(
+        vec![sign, 0., 0., 0.],
+        Csr::from_triplets(
+            2,
+            4,
+            [
+                (0, 0, 1.),
+                (0, 2, -a),
+                (0, 3, N),
+                (1, 1, -link),
+                (1, 2, link),
+            ],
+        )
+        .unwrap(),
+        Bounds::equal_to(vec![-2f64.powi(-24), 0.]).unwrap(),
+        Bounds::new(
+            vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY, 0.],
+            vec![f64::INFINITY, 1., f64::INFINITY, 1.],
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_unpriced_copy_can_absorb_the_rounding_of_a_large_price() {
+    for sign in [1., -1.] {
+        let p = total_model(sign, 1_048_576., 1.);
+        let original = vec![-N, 0., 0., 1.];
+        assert!(candidate(&p, original.clone(), &[1, 3], TOL).is_none());
+        let point = balance(&p, &[3, 1], &mut original.clone(), TOL).unwrap();
+        assert_eq!(point.x, [-N, 0., 2f64.powi(-44), 1.]);
+        assert_eq!(point.objective, -sign * N);
+        assert!(point.violation <= TOL);
+        assert!(candidate(&p, point.x, &[1, 3], TOL).is_some());
+        // A discrete copy, zero tolerance or an incompatible second row
+        // must never turn the proposal into an accepted point.
+        let mut x = original.clone();
+        assert!(balance(&p, &[1, 2, 3], &mut x, TOL).is_none());
+        assert!(balance(&p, &[1, 3], &mut x, 0.).is_none());
+        assert!(balance(&total_model(sign, 1., 1.), &[1, 3], &mut x, TOL).is_none());
+        assert!(
+            balance(
+                &total_model(sign, 1_048_576., 1_048_576.),
+                &[1, 3],
+                &mut x,
+                TOL
+            )
+            .is_none()
+        );
+        assert_eq!(x, original);
+    }
+}
+
 fn adjacent(price: f64) -> (Problem, Vec<f64>) {
     let p = Problem::minimize(
         vec![price, 0.],

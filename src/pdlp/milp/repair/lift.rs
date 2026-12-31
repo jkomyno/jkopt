@@ -29,6 +29,69 @@ fn spacing(value: f64) -> f64 {
     value.abs().next_up() - value.abs()
 }
 
+// The nearest float to a large objective column can miss the absolute
+// row tolerance. Try to absorb the residual in one unpriced free
+// coordinate. Keep the price, bound and every integer fixed.
+pub(in super::super) fn balance(
+    p: &Problem,
+    ids: &[usize],
+    x: &mut Vec<f64>,
+    tol: f64,
+) -> Option<Incumbent> {
+    if tol <= 0. {
+        return None;
+    }
+    let total = super::super::reduce::total_column(p)?;
+    let vars = p.var_bounds();
+    let rows = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
+        }
+        let (cols, vs) = p.constraints().row(i);
+        let Ok(k) = cols.binary_search(&(total as u32)) else {
+            continue;
+        };
+        let miss = activity_minus(p, i, x, rows.lower()[i]);
+
+        if !miss.is_finite()
+            || miss.abs() <= tol
+            || miss.abs() > 2. * spacing(x[total]) * vs[k].abs()
+        {
+            continue;
+        }
+        // Prefer a small move. The fused operation only screens
+        // proposals. Recompute the full residual before accepting.
+        let moves = cols.iter().zip(vs).filter_map(|(&j, &a)| {
+            let j = j as usize;
+            if j == total || vars.lower()[j].is_finite() || vars.upper()[j].is_finite() {
+                return None;
+            }
+            let next = x[j] - miss / a;
+            let step = next - x[j];
+
+            (step != 0. && step.abs() <= tol && a.mul_add(step, miss).abs() <= tol).then_some((
+                j,
+                next,
+                step.abs(),
+            ))
+        });
+        let (j, next, _) = moves.min_by(|a, b| a.2.total_cmp(&b.2))?;
+        if ids.contains(&j) {
+            return None;
+        }
+        let old = std::mem::replace(&mut x[j], next);
+
+        if let Some(point) = take_candidate(p, rows, x, ids, tol) {
+            return Some(point);
+        }
+        x[j] = old;
+        return None;
+    }
+    None
+}
+
 impl<'a> Lift<'a> {
     fn new(p: &'a Problem, ids: &[usize], tol: f64) -> Option<Self> {
         let mut switches = vec![false; p.num_vars()];

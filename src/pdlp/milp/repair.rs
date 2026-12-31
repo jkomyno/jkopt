@@ -3,7 +3,7 @@
 
 mod lift;
 
-pub(super) use lift::repair as projected;
+pub(super) use lift::{balance, repair as projected};
 
 use super::{Incumbent, Problem, candidate, certificate::row_residual};
 
