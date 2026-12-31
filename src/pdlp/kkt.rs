@@ -127,6 +127,12 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
     let aty_error = &mut *qx;
     aty_error.clear();
     aty_error.resize(problem.num_vars(), 0.);
+
+    // Fix the common length while scattering into both components.
+    let aty = aty.as_mut_slice();
+    let aty_error = aty_error.as_mut_slice();
+    let x = &x[..problem.num_vars()];
+
     let mut cones = problem.cones().iter();
     let mut cone = cones.next();
     let mut cone_values = Vec::new();
@@ -155,23 +161,29 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         let (indices, values) = a.row(row);
         let mut dot = Dot::default();
 
-        for (&col, value) in indices.iter().zip(values) {
-            let j = col as usize;
-            dot.accumulate(*value, x[j]);
+        if multiplier == 0. {
+            // A zero price contributes to no column unless a coefficient
+            // overflowed during scaling.
+            for (&col, &value) in indices.iter().zip(values) {
+                let j = col as usize;
+                dot.accumulate(value, x[j]);
 
-            // A finite coefficient times a zero price leaves both
-            // parts of the transposed product unchanged.
-            if multiplier == 0. && value.is_finite() {
-                continue;
+                if !value.is_finite() {
+                    aty[j] = f64::NAN;
+                }
             }
-
-            let mut column = Dot {
-                sum: aty[j],
-                error: aty_error[j],
-            };
-            column.accumulate(*value, multiplier);
-            aty[j] = column.sum;
-            aty_error[j] = column.error;
+        } else {
+            for (&col, value) in indices.iter().zip(values) {
+                let j = col as usize;
+                dot.accumulate(*value, x[j]);
+                let mut column = Dot {
+                    sum: aty[j],
+                    error: aty_error[j],
+                };
+                column.accumulate(*value, multiplier);
+                aty[j] = column.sum;
+                aty_error[j] = column.error;
+            }
         }
         let row_activity = dot.value();
         activity.push(row_activity);
@@ -284,7 +296,10 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
             error: -aty_error[col],
         };
         aty[col] = -stationarity.value();
-        stationarity.accumulate(1., cost);
+
+        if cost != 0. {
+            stationarity.accumulate(1., cost);
+        }
 
         let gradient = if let Some(q) = problem.quadratic() {
             let product = q.row_product(col, x);
@@ -299,7 +314,9 @@ pub(crate) fn evaluate(problem: &Problem, x: &[f64], y: &[f64], products: &mut P
         };
         let reduced = stationarity.value();
 
-        primal_objective.accumulate(cost, x[col]);
+        if cost != 0. || !x[col].is_finite() {
+            primal_objective.accumulate(cost, x[col]);
+        }
         let bound = x[col].clamp(lower, upper);
         let miss = (x[col] - bound).abs();
         primal_norm.add(miss);
@@ -418,14 +435,16 @@ fn price(
     let bound = if multiplier > 0.0 { lower } else { upper };
 
     if multiplier == 0.0 {
-    } else if bound.is_finite() {
+        return;
+    }
+    if !bound.is_finite() {
+        residual_norm.add(multiplier);
+    } else if bound != 0. || !multiplier.is_finite() {
         objective.accumulate(bound, multiplier);
         value.accumulate(-1., bound);
-        *terms += (multiplier * value.value()).abs();
-    } else {
-        residual_norm.add(multiplier);
-        *terms += (multiplier * value.value()).abs();
     }
+
+    *terms += (multiplier * value.value()).abs();
 }
 
 #[cfg(test)]
@@ -704,6 +723,33 @@ mod tests {
         assert_eq!(products.activity, [1.; 4]);
         assert_eq!(products.aty, [1.; 4]);
         assert_eq!(kkt.worst(), 0.);
+    }
+
+    #[test]
+    fn zero_costs_and_endpoints_keep_nonfinite_inputs_visible() {
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::new(vec![0.], vec![2.]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+
+        let mut products = Products::default();
+
+        for bad in [f64::NAN, f64::INFINITY] {
+            let kkt = evaluate(&p, &[bad], &[0.], &mut products);
+            assert!(!kkt.primal_objective.is_finite());
+            assert!(!kkt.worst().is_finite());
+            let kkt = evaluate(&p, &[0.], &[bad], &mut products);
+            assert!(!kkt.dual_objective.is_finite());
+            assert!(!kkt.worst().is_finite());
+        }
+
+        let kkt = evaluate(&p, &[2.], &[0.], &mut products);
+        assert_eq!(kkt.worst(), 0.);
+        assert_eq!(products.activity, [2.]);
+        assert_eq!(products.aty, [0.]);
     }
 
     #[test]
