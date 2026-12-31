@@ -41,6 +41,7 @@ GENERATED = (
     "shared-lots",
     "line-balance",
     "bottlenecks",
+    "early-orders",
     "line-prices",
     "costed-covers",
     "adjacent-covers",
@@ -249,6 +250,10 @@ def generated(seed, count, panel="generated"):
         import check_bottlenecks
 
         families = [(check_bottlenecks, suite) for suite in check_bottlenecks.SUITES]
+    elif panel == "early-orders":
+        import check_early_orders
+
+        families = [(check_early_orders, suite) for suite in check_early_orders.SUITES]
     elif panel == "line-prices":
         import check_line_prices
 
