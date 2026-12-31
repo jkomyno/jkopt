@@ -85,7 +85,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let stats = measure(|| answer = Some(model.solve_milp(settings, limit)));
         let solution = answer.ok_or("missing solve")??;
         match solution.status {
-            MilpStatus::Optimal | MilpStatus::Infeasible if solution.nodes <= limit => {}
+            // A numerical stop still consumed resources. Record it explicitly
+            // so that a failed baseline cannot remove its pair from the study.
+            MilpStatus::Optimal | MilpStatus::Infeasible | MilpStatus::NumericalError
+                if solution.nodes <= limit => {}
             MilpStatus::NodeLimit if solution.nodes == limit => {}
             status => {
                 return Err(format!(

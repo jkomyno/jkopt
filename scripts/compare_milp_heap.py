@@ -41,7 +41,7 @@ def validate(row, name, cap):
     nodes, steps, calls, total, peak = (int(row[k]) for k in FIELDS[5:])
     if (
         not 0 <= nodes <= cap
-        or row["status"] not in ("Optimal", "Infeasible", "NodeLimit")
+        or row["status"] not in ("Optimal", "Infeasible", "NodeLimit", "NumericalError")
         or (row["status"] == "NodeLimit" and nodes != cap)
         or min(steps, calls, peak) < 0
         or peak > total

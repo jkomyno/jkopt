@@ -13,6 +13,12 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual(data["peak_live_bytes"], "337920")
         self.assertEqual(data["objective"], "")
         record(heading + row.replace("NodeLimit", "Infeasible"), "test", 9)
+        failure = row.replace("NodeLimit", "NumericalError")
+        failed = record(heading + failure, "test", 9)
+        self.assertEqual(failed["status"], "NumericalError")
+        self.assertEqual(failed["total_bytes"], "343048")
+        with self.assertRaises(ValueError):
+            record(heading + failure, "test", 7)
         for malformed in (
             "",
             row[:-3] + "\t",
