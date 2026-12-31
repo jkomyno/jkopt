@@ -240,14 +240,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
   passes rose from 2,069 to 2,736. All finished without an LP,
   including the 480 checks on fresh chains and trees.
+- [x] **Restore six passes under combined rewrites.** The
+  [six public models](benchmarks/milp-restored.md#public-models)
+  passed all 396 checks, up from 96. Across 351 generated inputs,
+  passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-frontiers.md#sample-and-wider-controls)
+  [latest three rounds](benchmarks/milp-restored.md#sample-and-wider-controls)
   reached 54/72 supplied and 58/72 audited. Fourteen inputs timed out.
-  Signed copies alone reached 58 audited. Combined changes reduced
-  this to 52 without copies and 51 with copies. Recover those passes
-  and investigate numerical errors on `glass4` and `sp98ir`. Reduce
-  the 169,133 pivots on `timtab1` and close the remaining six timeouts
-  on fresh networks and fare changes.
+  Both signed copies alone and combined changes without copies reached
+  58 audited. With both, `ran14x18-disj-8` timed out, leaving 57.
+  Investigate that timeout and numerical errors on `glass4` and `sp98ir`.
+  Reduce the 169,133 pivots on `timtab1` and close the remaining six
+  timeouts on fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

@@ -60,6 +60,9 @@ increased allocation counts, peak memory or search work.
 The [binary frontier study](milp-frontiers.md) checks independent
 answers on 1,014 cover and tree models, reports partial bounds and
 measures allocation reuse across 842 paired solves.
+The [load and scheduling study](milp-restored.md) checks six public
+models in 66 layouts each, compares 351 generated inputs with independent
+answers and repeats the sample 49 times per model.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
