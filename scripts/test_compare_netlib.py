@@ -138,6 +138,25 @@ class ComparisonTest(unittest.TestCase):
             forward + forward[::-1],
         )
 
+    def test_explicit_simplex_reaches_both_frozen_builds(self):
+        argv = ["compare", "old", "new", "--only", "maros", "--method", "simplex"]
+        with (
+            patch("sys.argv", argv),
+            patch("sys.stdout", new_callable=io.StringIO) as output,
+            patch("check_netlib_regressions.subprocess.run") as run,
+            patch("compare_netlib.load", return_value=(None, None)),
+            patch("compare_netlib.read_point", return_value=()),
+            patch("compare_netlib.score", return_value=self.check_point(2, -1)),
+        ):
+            run.return_value.stdout = "name\tstatus\titerations\nmaros\tOptimal\t12\n"
+            regression.main()
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertEqual([cmd[0].name for cmd in calls], ["old", "new", "new", "old"])
+        for cmd in calls:
+            self.assertEqual(cmd[cmd.index("--method") + 1], "simplex")
+        rows = csv.DictReader(output.getvalue().splitlines(), delimiter="\t")
+        self.assertEqual([r["solver"] for r in rows], ["before", "simplex", "simplex", "before"])
+
     def test_regression_gate_rejects_lost_case_despite_offsetting_gain(self):
         good = self.check_point(2, -1)
         miss = good._replace(objective_error=1e-6)

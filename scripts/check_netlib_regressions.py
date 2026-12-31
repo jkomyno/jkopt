@@ -22,7 +22,7 @@ def trial(binary, cases, options):
                 "--tier",
                 "2",
                 "--method",
-                "auto",
+                options.method,
                 "--precision",
                 "f64",
                 "--tolerance",
@@ -54,7 +54,8 @@ def trial(binary, cases, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
-    parser.add_argument("auto", type=Path)
+    parser.add_argument("after", type=Path)
+    parser.add_argument("--method", choices=("auto", "simplex"), default="auto")
     parser.add_argument(
         "--only", nargs="+", help="run named models as separate paired solves"
     )
@@ -83,21 +84,20 @@ def main():
 
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
     writer.writerow(["round", "solver", "name", "iterations", *net.Score._fields])
-    failures = {"before": set(), "auto": set()}
+    binaries = {"before": options.before, options.method: options.after}
+    failures = {name: set() for name in binaries}
     for i in range(1, options.rounds + 1):
-        order = ("before", "auto") if i % 2 else ("auto", "before")
+        order = tuple(binaries) if i % 2 else tuple(reversed(binaries))
         for batch in batches if i % 2 else reversed(batches):
             for label in order:
-                for name, iterations, score in trial(
-                    getattr(options, label), batch, options
-                ):
+                for name, iterations, score in trial(binaries[label], batch, options):
                     writer.writerow([i, label, name, iterations, *score])
                     if (
                         not score.verified
                         or not score.objective_error <= options.tolerance
                     ):
                         failures[label].add(name)
-    lost = failures["auto"] - failures["before"]
+    lost = failures[options.method] - failures["before"]
     if lost:
         raise SystemExit(f"Lost verified models: {sorted(lost)}")
 
