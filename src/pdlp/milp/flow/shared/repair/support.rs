@@ -66,6 +66,7 @@ pub(super) fn lower(
     model: &Model,
     plan: &Plan,
     tolls: &mut [i64],
+    order: &[usize],
     work: &mut Scratch,
     mut best: i64,
     stop: &impl Fn() -> bool,
@@ -96,7 +97,16 @@ pub(super) fn lower(
     let mut peak = i64::MIN;
     let mut balancing = !feasible;
     let mut norms = [0.; PERIODS];
-    let mut step = super::rate(model) as f64 / 2.;
+    // On wide layers the plan depends more on the common prices.
+    // Carry a step forward while pressure keeps the same sign.
+    // Reversing direction drops that momentum. Only a fresh integral
+    // pricing pass can raise the bound.
+    let mut previous = [0_f64; PERIODS];
+    let (mut step, cooling) = if work.compact {
+        (super::rate(model) as f64 / 2., 0.93)
+    } else {
+        (2. * super::rate(model) as f64, 0.98)
+    };
 
     for k in 0..rounds {
         if stop() {
@@ -120,7 +130,10 @@ pub(super) fn lower(
         let mut load = [0u32; PERIODS];
         let mut value = 0;
 
-        for (j, &charge) in charges[..m].iter().enumerate() {
+        // Successive price adjustments share one proposal. Use the same
+        // order as the primal moves, independent of input numbering.
+        for &j in order {
+            let charge = charges[j];
             let Some(price) = work.price(model, j, plan, tolls, Some(0), None) else {
                 return best;
             };
@@ -161,8 +174,12 @@ pub(super) fn lower(
                     continue;
                 }
                 norms[t] += slope * slope;
-                let new =
-                    (*v + (step * slope / norms[t].sqrt()).round() as i64).clamp(0, 65535 * SCALE);
+                let mut change = step * slope / norms[t].sqrt();
+                if !work.compact && change * previous[t] > 0. {
+                    change += previous[t];
+                }
+                previous[t] = change;
+                let new = (*v + change.round() as i64).clamp(0, 65535 * SCALE);
                 changed |= *v != new;
                 *v = new;
             }
@@ -171,7 +188,7 @@ pub(super) fn lower(
                 break;
             }
 
-            step *= 0.93;
+            step *= cooling;
             continue;
         }
 

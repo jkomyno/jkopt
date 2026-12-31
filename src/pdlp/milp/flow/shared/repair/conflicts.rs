@@ -12,9 +12,12 @@
 //! still admits its old minimum. Raising a minimum quantity also reserves
 //! line time, so costs for the other paths remain valid lower bounds.
 
-use super::{INF, Lot, Model, PERIODS, PRODUCTS, Plan, SCALE, Scratch, Window, usage};
+use super::{
+    INF, JOINT_WORK, Lot, Model, PERIODS, PRODUCTS, Plan, SCALE, Scratch, Window, trace, usage,
+};
 
-const WORK: usize = 1 << 21;
+use trace::Pass;
+
 const DEPTH: usize = 64;
 
 #[derive(Clone, Copy, Default)]
@@ -299,6 +302,35 @@ pub(super) fn improve(
         cells[i / n] += width;
         bounds[i].hi = lot.stage.data[1] as u16;
     }
+    // With many priced dates, one conflict at a time may lose
+    // most of the price bound. Try to realize it directly if the
+    // horizon is widely priced or we still need a feasible plan.
+    let joint = work.compact;
+    let priced = tolls.iter().filter(|&&price| price > 0).count();
+    let probe = ceiling == INF || (!joint && priced * 4 >= n);
+    let mut left = JOINT_WORK;
+    if probe {
+        if trace::improve(
+            (work, plan),
+            model,
+            tolls,
+            order,
+            lower,
+            (Pass::Recover, ceiling, x),
+            stop,
+        ) {
+            return true;
+        }
+        if *lower * SCALE >= ceiling || stop() {
+            return false;
+        }
+        left -= Pass::Recover.budget(joint);
+    }
+    if joint {
+        left -= trace::WORK;
+    } else if !probe {
+        left -= trace::PROBE;
+    }
     let (date, toll) = bottleneck(model, tolls);
     let mut search = Search {
         date,
@@ -312,15 +344,29 @@ pub(super) fn improve(
         reserved: [0; PERIODS],
         cost: [0; PRODUCTS],
         cells,
-        left: WORK,
+        left,
         best: ceiling,
         x,
         stop,
     };
 
-    if search.solve().is_some() && search.best < INF {
-        debug_assert!(search.best >= *lower * SCALE);
-        *lower = search.best / SCALE;
+    if search.solve().is_some() {
+        if search.best < INF {
+            debug_assert!(search.best >= *lower * SCALE);
+            *lower = search.best / SCALE;
+        }
+    } else if joint
+        && trace::improve(
+            (search.work, search.plan),
+            model,
+            tolls,
+            order,
+            lower,
+            (Pass::Finish, search.best, search.x),
+            stop,
+        )
+    {
+        return true;
     }
 
     search.best < ceiling

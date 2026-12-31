@@ -11,6 +11,9 @@ mod trace;
 
 const INF: i64 = 1 << 60;
 const CELLS: usize = 1 << 17;
+// Count stock cells with complete product bounds and quantity choices
+// in the joint search against a single allowance.
+const JOINT_WORK: usize = (1 << 21) + (1 << 18);
 
 struct Window {
     lo: usize,
@@ -125,6 +128,7 @@ struct Scratch {
     rows: Vec<i64>,
     indices: Vec<u16>,
     orders: [u16; PERIODS],
+    compact: bool,
 }
 
 fn max_width(model: &Model) -> usize {
@@ -164,6 +168,7 @@ impl Scratch {
             rows: vec![0; 2 * width],
             indices: vec![0; width + longest],
             orders: [0; PERIODS],
+            compact: trace::compact(model),
         }
     }
 
@@ -405,15 +410,51 @@ pub(super) fn schedule(
         return improved;
     }
 
-    *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
-    trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop)
-        || conflicts::improve((&mut work, &mut plan), model, tolls, order, lower, x, stop)
-        || improved
+    *lower = support::lower(model, &plan, tolls, order, &mut work, *lower, stop);
+    conflicts::improve((&mut work, &mut plan), model, tolls, order, lower, x, stop) || improved
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn product_order_preserves_tolls_and_work() {
+        use super::super::tests::{line, value};
+        use std::cell::Cell;
+
+        for seed in 0..64 {
+            let solve = |order: [u32; 3]| {
+                let mut model = line(vec![12; 5], 3, |j, t| {
+                    let v = seed * 23 + order[j] * 13 + t as u32 * 7;
+                    (
+                        [
+                            1 + v % 3,
+                            6,
+                            (v * 13) % 31,
+                            (v * 17) % 11,
+                            v % 4,
+                            if t == 4 { 0 } else { 4 },
+                        ],
+                        v % 2,
+                    )
+                });
+                model.tighten().unwrap();
+                let mut tolls = [0; 5];
+                let mut lower = 0;
+                let mut x = [0.; 45];
+                let checks = Cell::new(0);
+                let found = schedule(&model, &mut tolls, &mut lower, None, &mut x, &|| {
+                    checks.set(checks.get() + 1);
+                    false
+                });
+                (tolls, lower, found.then(|| value(&model, &x)), checks.get())
+            };
+            let expected = solve([0, 1, 2]);
+            assert_eq!(solve([1, 2, 0]), expected);
+            assert_eq!(solve([2, 1, 0]), expected);
+        }
+    }
 
     #[test]
     fn both_affine_segments_match_enumerating_every_production_amount() {
@@ -504,7 +545,7 @@ mod tests {
         work.rows.truncate(4);
         // Pricing this truncated table would falsely exclude cost zero.
         assert_eq!(
-            support::lower(&model, &plan, &mut tolls, &mut work, 0, &|| false),
+            support::lower(&model, &plan, &mut tolls, &[0, 1], &mut work, 0, &|| false),
             0
         );
     }
