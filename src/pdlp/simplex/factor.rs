@@ -3,6 +3,9 @@
 
 use crate::Csr;
 
+// Check the accumulated fill after this many basis exchanges.
+const FILL_CHECK: usize = 24;
+
 /// The identity with column `row` replaced by (diagonal, off-diagonal).
 struct Eta {
     row: usize,
@@ -202,7 +205,9 @@ impl Factor {
             // list of possible inputs sorted to preserve summation order.
             let has_dense = self.update_nnz > self.updates.rows.len();
 
-            if has_dense {
+            // For an indexed solve, the unit row is already present.
+            // A dense update must read each contributor exactly once.
+            if has_dense && !indexed {
                 touched.push(row);
             }
 
@@ -234,7 +239,7 @@ impl Factor {
                         start = start.min(self.first[e.row]);
                     }
 
-                    if indexed {
+                    if indexed && !has_dense {
                         touched.push(e.row);
                     }
                 }
@@ -311,10 +316,16 @@ impl Factor {
             0
         };
 
-        // Above two thirds fill the values alone take less space than
-        // indexed pairs. Only small unindexed directions pay for a scan.
-        let dense = (1..=1024).contains(&scan)
-            && direction.iter().filter(|v| v.abs() > 1e-13).count() * 3 > 2 * scan;
+        // A coefficient and its u32 index take 12 bytes. Above two
+        // thirds fill, the full column needs less space and allows
+        // direct reads on a sparse transpose solve. Directions supplied
+        // with a short support never pay for a second scan.
+        // Avoid padding a few long columns in an otherwise sparse
+        // basis. For a tall system wait until the existing allocation
+        // can hold a full batch up to the first fill check.
+        let room = scan <= 1024 || scan <= self.updates.values.capacity() / FILL_CHECK;
+        let dense =
+            scan > 0 && room && direction.iter().filter(|v| v.abs() > 1e-13).count() * 3 > 2 * scan;
 
         let first = self.updates.rows.len();
         let mut finite = true;
@@ -366,7 +377,7 @@ impl Factor {
     // update chain. Narrow models have at most n structural basic columns.
     pub(super) fn needs_rebuild(&self, n: usize) -> bool {
         self.updates.pivots.len() >= n.clamp(32, 100)
-            || (self.updates.pivots.len() >= 24
+            || (self.updates.pivots.len() >= FILL_CHECK
                 && self.update_nnz > self.factor_nnz.max(n).saturating_mul(2))
     }
 
@@ -981,6 +992,66 @@ mod tests {
             assert!(!f.needs_rebuild(n));
             f.factor_nnz -= 1;
             assert!(f.needs_rebuild(n));
+        }
+    }
+
+    #[test]
+    fn an_isolated_dense_column_does_not_grow_the_value_buffer() {
+        let n = 2048;
+        let mut factor = Factor::default();
+        let mut d = vec![0.; n];
+        d[..3 * n / 4].fill(1.);
+        factor.updates.values.reserve_exact(3 * n / 4);
+
+        let cap = factor.updates.values.capacity();
+        factor.update(0, &d, &[]);
+        assert_eq!(factor.updates.values.capacity(), cap);
+        assert!(factor.updates.pivots[0].indices.is_some());
+    }
+
+    #[test]
+    fn unit_transpose_tracks_sorted_inputs_through_mixed_basis_updates() {
+        for n in [167, 1024, 1025, 2047, 2048, 4097] {
+            let mut factor = Factor::default();
+            factor.updates.values.reserve_exact(n * FILL_CHECK);
+            let mut d = vec![0.; n];
+            let mut touched = Vec::new();
+
+            for k in 0..36 {
+                // A repeated pivot can be reached through several later updates.
+                let pivot = [19, 0, n - 1, n / 2, 19, n / 3][k % 6];
+                for (i, v) in d.iter_mut().enumerate() {
+                    let step = [2, 101, 9, 3, 5, 1][k % 6];
+                    *v = if (i + 3 * k) % step == 0 {
+                        ((i + 7 * k) % 13) as f64 / 19. - 0.3
+                    } else {
+                        0.
+                    };
+                }
+                d[pivot] = 1.25;
+                factor.update(pivot, &d, &[]);
+            }
+            assert!(factor.updates.pivots.iter().any(|e| e.indices.is_none()));
+            assert!(factor.updates.pivots.iter().any(|e| e.indices.is_some()));
+            for j in [0, 1, 7, 19, 63, n / 3, n / 2, n - 2, n - 1] {
+                let mut expected = vec![0.; n];
+                expected[j] = 1.;
+                factor.solve_transpose(&mut expected);
+                let mut actual = vec![0.; n];
+                factor.unit_transpose(j, &mut actual, &mut touched);
+                assert_eq!(actual, expected, "row {j} of {n}");
+                if Factor::index_limit(n) == 0 {
+                    assert!(touched.is_empty());
+                } else {
+                    assert!(touched.windows(2).all(|p| p[0] < p[1]));
+                    assert!(
+                        actual
+                            .iter()
+                            .enumerate()
+                            .all(|(i, &v)| v == 0. || touched.binary_search(&i).is_ok())
+                    );
+                }
+            }
         }
     }
 
