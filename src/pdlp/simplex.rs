@@ -1077,56 +1077,54 @@ impl Simplex {
     /// survive the transition. Release both old matrices before scaling.
     pub(super) fn revise_rows(mut self, problem: &Problem, keep: Option<&[bool]>) -> Self {
         let n = problem.num_vars();
-        let basis = if let Some(keep) = keep {
-            self.retained_basis(n, keep)
-        } else {
-            self.partition_basis()
-        };
-
-        let status = std::mem::take(&mut self.status);
-        let factor = keep.is_none().then(|| std::mem::take(&mut self.factor));
-        drop(self);
-
-        let mut next = Self::new(problem).expect("validated LP dimensions");
-
-        if let Some(factor) = factor {
-            next.factor = factor;
+        if let Some(keep) = keep {
+            self.retain_rows(n, keep);
+            self.factor = Factor::default();
         }
-        next.restore_branch(problem, &basis, &status[..n]);
+
+        // Consume the old basis. Only caller-owned branch snapshots
+        // need copies of the weights, columns and activity statuses.
+        let Self {
+            basic,
+            weights,
+            status,
+            factor,
+            matrix,
+            work,
+            ..
+        } = self;
+        drop((matrix, work));
+        let mut next = Self::new(problem).expect("validated LP dimensions");
+        next.factor = factor;
+        next.restore(problem, &basic, &weights, &status[n..], Some(&status[..n]));
         next
     }
 
-    // Removing rows whose activities are basic keeps the remaining basis
-    // square, primal feasible and dual feasible, since those rows have zero
-    // prices. The caller keeps every row with a nonbasic activity.
-    fn retained_basis(&self, n: usize, keep: &[bool]) -> PartitionBasis {
+    // Only rows with basic activities may leave. Compact the activity
+    // statuses in row order and the pivots in basis order, which can differ.
+    fn retain_rows(&mut self, n: usize, keep: &[bool]) {
         let mut index = Vec::with_capacity(keep.len());
         let mut next = n;
-
-        for &k in keep {
+        for (i, &kept) in keep.iter().enumerate() {
             index.push(next);
-            next += usize::from(k);
-        }
-
-        let (_, rows) = self.basis();
-        let mut basis = PartitionBasis {
-            basic: Vec::with_capacity(next - n),
-            weights: Vec::with_capacity(next - n),
-            sides: Vec::with_capacity(next - n),
-        };
-
-        for (&j, &w) in self.basic.iter().zip(&self.weights) {
-            if j < n || keep[j - n] {
-                basis.basic.push(if j < n { j } else { index[j - n] });
-                basis.weights.push(w);
+            if kept {
+                self.status[next] = self.status[n + i];
+                next += 1;
             }
         }
-
-        basis
-            .sides
-            .extend(rows.iter().zip(keep).filter(|(_, k)| **k).map(|(s, _)| *s));
-
-        basis
+        self.status.truncate(next);
+        let mut out = 0;
+        for i in 0..self.basic.len() {
+            let j = self.basic[i];
+            if j < n || keep[j - n] {
+                self.basic[out] = if j < n { j } else { index[j - n] };
+                self.weights[out] = self.weights[i];
+                out += 1;
+            }
+        }
+        debug_assert_eq!(out + n, next);
+        self.basic.truncate(out);
+        self.weights.truncate(out);
     }
 
     // Approximate multipliers only propose an aggregation. The separator
@@ -3380,6 +3378,30 @@ mod tests {
             dense.price(&mut prices);
             assert_eq!(prices, expected);
         }
+    }
+
+    #[test]
+    fn deleted_rows_keep_activity_and_pivot_orders_distinct() {
+        let p = Problem::minimize(
+            vec![1.; 4],
+            Csr::from_triplets(6, 4, (0..6).map(|i| (i, i % 4, 1.))).unwrap(),
+            Bounds::at_most(vec![1.; 6]).unwrap(),
+            Bounds::nonnegative(4),
+        )
+        .unwrap();
+        let mut simplex = Simplex::new(&p).unwrap();
+        // Rows 1 and 3 have a basic structural variable. Remove
+        // activities 0 and 4, which occupy positions 5 and 3.
+        simplex.status.copy_from_slice(&[
+            Lower, Basic, Lower, Basic, Basic, Upper, Basic, Lower, Basic, Basic,
+        ]);
+        simplex.basic.copy_from_slice(&[9, 1, 6, 8, 3, 4]);
+        simplex.weights.copy_from_slice(&[1., 2., 3., 4., 5., 6.]);
+        simplex.retain_rows(4, &[false, true, true, true, false, true]);
+        assert_eq!(simplex.basic, [7, 1, 5, 3]);
+        assert_eq!(simplex.weights, [1., 2., 3., 5.]);
+        assert_eq!(simplex.basis().0, [Lower, Basic, Lower, Basic]);
+        assert_eq!(simplex.basis().1, [Upper, Basic, Lower, Basic]);
     }
 
     #[test]
