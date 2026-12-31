@@ -1,12 +1,13 @@
 """Controls for the separately scored MILP trials."""
 
+import argparse
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from check_milp_forms import FIELDS, trials
+from check_milp_forms import FIELDS, selection, trials
 from report_milp_forms import summary, validate
 from saved_milp import check_saved, saved_runs
 
@@ -59,6 +60,24 @@ class RecountTest(unittest.TestCase):
         for row in (self.rows[0], self.rows[2]):
             row.update(solve_s="1.1", audited="0")
         self.assertTrue(summary(validate(self.rows, self.grid)))
+
+    def test_generated_replays_reuse_only_scores_and_keep_the_same_inputs(self):
+        def read(seed, count, replay):
+            args = ["--panel", "stock-bands", "--seed", str(seed), "--count", str(count)]
+            return selection(argparse.ArgumentParser(), args, replay=replay)[1]
+
+        original = read(77314, 2, False)
+        expected = []
+        for record, same in original:
+            self.assertIs(record, same)
+            self.assertTrue(record["original"].startswith("NAME"))
+            expected.append({k: v for k, v in record.items() if k != "original"})
+        replayed = read(77314, 2, True)
+        self.assertEqual([a for a, _ in replayed], expected)
+        replayed[0][0]["objective"] = "changed"
+        again = read(77314, 1, True) + read(77315, 1, True)
+        self.assertEqual([b for _, b in again], expected)
+        self.assertEqual(read(77314, 2, False), original)
 
     def test_missing_duplicate_and_swapped_trials(self):
         for bad in (

@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 from contextlib import redirect_stdout
+from functools import lru_cache
 from pathlib import Path
 
 from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
@@ -361,6 +362,24 @@ def generated(seed, count, panel="generated"):
             yield reference, reference
 
 
+@lru_cache(maxsize=256)
+def _reference_batch(seed, panel):
+    # Every form and every LP cap of a generated problem share the same
+    # independently computed answers. Keep only the scores for one seed
+    # per entry. Regenerate the actual models for every solver run.
+    return tuple(
+        (r["name"], r["status"], r["objective"])
+        for r, _ in generated(seed, 1, panel)
+    )
+
+
+def generated_references(seed, count, panel):
+    for k in range(seed, seed + count):
+        for name, status, objective in _reference_batch(k, panel):
+            ref = dict(manifest="generated", name=name, status=status, objective=objective)
+            yield ref, ref
+
+
 def inputs(panel):
     cases = manifest("compact")
     if panel == "sample":
@@ -495,7 +514,7 @@ def form(original, target, style, order, *, fields=None):
     return target, changes
 
 
-def selection(parser, argv=None, *, default_nodes=1_000_000_000):
+def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
@@ -537,9 +556,8 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000):
         count = args.count if args.count is not None else 24
         if count < 1:
             parser.error("--count must be positive")
-        cases = list(
-            generated(641731 if args.seed is None else args.seed, count, args.panel)
-        )
+        source = generated_references if replay else generated
+        cases = list(source(641731 if args.seed is None else args.seed, count, args.panel))
     else:
         if args.seed is not None or args.count is not None:
             parser.error("--seed and --count require a generated panel")

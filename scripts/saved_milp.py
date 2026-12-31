@@ -68,7 +68,7 @@ def check_saved(test, name, options, counts):
 
 
 def paired_results(test, table, options, count):
-    args, cases, orders = selection(argparse.ArgumentParser(), options.split())
+    args, cases, orders = selection(argparse.ArgumentParser(), options.split(), replay=True)
     with table.open() as stream:
         reader = csv.DictReader(stream, delimiter="\t")
         test.assertEqual(

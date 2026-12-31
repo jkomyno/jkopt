@@ -130,7 +130,7 @@ def main(argv=None):
         help="exit with status 1 on any lost pass under either catalogue",
     )
     mode.add_argument("--single", action="store_true", help="expect only the candidate")
-    args, cases, orders = selection(parser, argv)
+    args, cases, orders = selection(parser, argv, replay=True)
     schedule = trials(args, cases, orders, paired=not args.single)
     with args.table.open(newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
