@@ -43,6 +43,51 @@ impl Direction {
     }
 }
 
+// A pivot adds a column times a row to the inverse. Hold one such
+// update locally while we price the next constraint. Both updates
+// can then share a pass over the inverse and the rollback log.
+#[repr(align(128))]
+pub(super) struct Pending {
+    active: bool,
+    row: Point,
+    column: Point,
+}
+
+impl Pending {
+    pub(super) fn new() -> Self {
+        Self {
+            active: false,
+            row: [0.; MAX],
+            column: [0.; MAX],
+        }
+    }
+
+    pub(super) fn direction(&self, basis: &Basis, r: &Row, a: &mut Point) {
+        basis.project(r, a, self.active.then_some(self));
+    }
+
+    pub(super) fn finish(self, basis: &mut Basis) {
+        if !self.active {
+            return;
+        }
+
+        let mut list = [0u8; MAX];
+        let mut count = 0;
+
+        for (i, &q) in self.column[..basis.n].iter().enumerate() {
+            list[count] = i as u8;
+            count += usize::from(q != 0.);
+        }
+        basis.apply(&list[..count], &self.row, &self.column, None);
+    }
+}
+
+fn add_scaled(row: &mut [f64], v: &[f64], c: f64) {
+    for (x, &u) in row.iter_mut().zip(v) {
+        *x += u * c;
+    }
+}
+
 pub(super) struct Basis {
     history: History,
     pub(super) z: f64,
@@ -273,15 +318,31 @@ impl Basis {
     }
 
     pub(super) fn direction(&self, r: &Row, a: &mut Point) {
-        let a = &mut a[..self.pitch];
+        self.project(r, a, None);
+    }
+
+    fn project(&self, r: &Row, a: &mut Point, first: Option<&Pending>) {
+        let n = self.pitch;
+        let a = &mut a[..n];
         a.fill(0.);
 
         for t in r.entries() {
-            let i = t.col as usize * self.pitch;
-            let row = &self.inverse[i..i + self.pitch];
+            let i = t.col as usize;
+            let row = &self.inverse[i * n..(i + 1) * n];
+            let c = f64::from(t.coeff);
 
-            for (v, &b) in a.iter_mut().zip(row) {
-                *v += b * f64::from(t.coeff);
+            // Recreate only entries read by this row, in the same
+            // arithmetic order as an immediate update.
+            if let Some(first) = first
+                && first.column[i] != 0.
+            {
+                let col = first.column[i];
+
+                for ((v, &b), &u) in a.iter_mut().zip(row).zip(&first.row[..n]) {
+                    *v += (b + u * col) * c;
+                }
+            } else {
+                add_scaled(a, row, c);
             }
         }
     }
@@ -343,7 +404,7 @@ impl Basis {
         row: usize,
         stride: u8,
         k: usize,
-        target: Option<i64>,
+        target: Option<(i64, &mut Pending)>,
     ) -> Violation {
         let cost = self.price[k];
         let scale = 1. / a[k];
@@ -364,43 +425,90 @@ impl Basis {
             *w += cost * v;
         }
 
-        // A terminal dual step requires just the new prices and rows.
-        // The caller must certify and then restore or discard this basis
-        // before reading the primal point or pivoting again.
-        if target.is_some_and(|t| self.at_cutoff(t)) {
-            return Violation::NONE;
-        }
+        // A terminal step needs only the new dual basis. The caller
+        // certifies and rolls back or discards it before using the
+        // primal or inverse again. Any pending update dies with it.
+        let mut pair = match target {
+            Some((cutoff, _)) if self.at_cutoff(cutoff) => return Violation::NONE,
+            Some((_, pair)) => Some(pair),
+            None => None,
+        };
 
-        // Separate the scan down the pivot column from the contiguous
-        // row updates. Most durations are unchanged by a sparse pivot.
-        let mut list = [0_u8; MAX];
-        let mut count = 0;
-
-        // Price both bounds as each new duration becomes available.
-        // Consume this result at the next pivot, never across a rollback.
         let mut worst = Violation::NONE;
 
+        // The first step updates the primal and checks both bounds
+        // immediately. Only the inverse row writes can wait.
+        if let Some(first) = pair.as_mut()
+            && !first.active
+        {
+            for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
+                let q = r[k];
+                self.x[i] += q * dx;
+                worst.duration(i, self.x[i], self.widths[i]);
+                first.column[i] = if q.abs() >= 1e-12 { q } else { 0. };
+            }
+            first.row[..self.pitch].copy_from_slice(&a[..self.pitch]);
+            first.active = true;
+            return worst;
+        }
+
+        let mut list = [0u8; MAX];
+        let mut count = 0;
+        let mut column = Direction::new();
+
+        // Keep the pivot column in the same order as the primal.
+        // Price both bounds even for entries below the update cutoff.
         for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
-            let q = r[k];
+            let (q, prior) = if let Some(first) = &pair
+                && first.column[i] != 0.
+            {
+                (r[k] + first.column[i] * first.row[k], true)
+            } else {
+                (r[k], false)
+            };
             self.x[i] += q * dx;
             worst.duration(i, self.x[i], self.widths[i]);
+            column.0[i] = if q.abs() >= 1e-12 { q } else { 0. };
             list[count] = i as u8;
-            count += usize::from(q.abs() >= 1e-12);
+            count += usize::from(prior || q.abs() >= 1e-12);
         }
 
-        self.preserve(&list[..count]);
-
-        for &i in &list[..count] {
-            let begin = i as usize * self.pitch;
-            let r = &mut self.inverse[begin..begin + self.pitch];
-            let q = r[k];
-
-            for (v, &s) in r.iter_mut().zip(&a[..self.pitch]) {
-                *v += s * q;
-            }
+        if let Some(first) = &mut pair {
+            first.active = false;
         }
+
+        self.apply(&list[..count], a, &column.0, pair.as_deref());
 
         worst
+    }
+
+    fn apply(&mut self, list: &[u8], row: &Point, column: &Point, first: Option<&Pending>) {
+        self.preserve(list);
+        let n = self.pitch;
+
+        for &i in list {
+            let i = i as usize;
+            let r = &mut self.inverse[i * n..(i + 1) * n];
+            let q = column[i];
+
+            if let Some(first) = first
+                && first.column[i] != 0.
+            {
+                let p = first.column[i];
+                let prior = &first.row[..n];
+
+                if q == 0. {
+                    add_scaled(r, prior, p);
+                } else {
+                    for ((v, &u), &w) in r.iter_mut().zip(prior).zip(&row[..n]) {
+                        *v += p * u;
+                        *v += q * w;
+                    }
+                }
+            } else {
+                add_scaled(r, &row[..n], q);
+            }
+        }
     }
 
     pub(super) fn solve(
@@ -531,6 +639,91 @@ mod tests {
 
             basis.restore();
             assert_eq!(basis.violated_bound(), before);
+        }
+    }
+
+    #[test]
+    fn paired_directions_match_immediate_pivots_and_nested_rollback() {
+        let mut draw = crate::pdlp::milp::random_index(11753);
+        let same = |a: &Basis, b: &Basis| {
+            assert_eq!(a.x, b.x);
+            assert_eq!(a.price, b.price);
+            assert_eq!(a.z, b.z);
+            assert_eq!(a.tight, b.tight);
+            assert_eq!(a.stride, b.stride);
+            assert_eq!(a.inverse, b.inverse);
+            assert_eq!(a.history.count, b.history.count);
+        };
+
+        for n in 1..=MAX {
+            let mut a = basis_with_size(n);
+            let mut b = basis_with_size(n);
+
+            // Exercise the cutoff in both directions. The primal
+            // always consumes the raw column, even on a skipped row.
+            for i in 1..n {
+                let v = [1e-12_f64.next_down(), 1e-12, -1e-12, 0., 0.4][i % 5];
+                a.inverse[i * a.pitch] = v;
+                b.inverse[i * b.pitch] = v;
+            }
+
+            let mut left = [0.; MAX];
+            let mut right = [0.; MAX];
+
+            for pivots in [3, 4, 5] {
+                a.save();
+                b.save();
+
+                let mut pending = Pending::new();
+
+                for step in 0..pivots {
+                    let k = if step == 0 { 0 } else { draw(n) };
+                    let mut row = Row::new(1);
+                    row.push(k, 3).unwrap();
+
+                    for j in 0..n.min(8) {
+                        if j != k {
+                            row.push(j, draw(7) as i32 - 3).unwrap();
+                        }
+                    }
+                    a.direction(&row, &mut left);
+                    pending.direction(&b, &row, &mut right);
+                    assert_eq!(left, right);
+
+                    // Choose the same nonzero divisor even for a
+                    // synthetic singular row.
+                    if left[k].abs() < 0.125 {
+                        left[k] = 1.;
+                        right[k] = 1.;
+                    }
+
+                    let delta = (draw(37) as f64 - 18.) / 13.;
+                    let j = 2 * n + step;
+                    let first = a.replace(&mut left, delta, j, 1, k, None);
+                    let second =
+                        b.replace(&mut right, delta, j, 1, k, Some((i64::MAX, &mut pending)));
+                    assert_eq!(first, second);
+                    assert_eq!(a.x, b.x);
+                    assert_eq!(a.price, b.price);
+
+                    if !pending.active {
+                        same(&a, &b);
+                    }
+                }
+
+                // A cutoff discards the last deferred update, while
+                // a feasible basis must publish it before descending.
+                if pivots != 5 {
+                    pending.finish(&mut b);
+                    same(&a, &b);
+                }
+            }
+
+            for _ in 0..3 {
+                a.restore();
+                b.restore();
+                same(&a, &b);
+            }
         }
     }
 

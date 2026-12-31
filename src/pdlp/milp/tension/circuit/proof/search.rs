@@ -91,6 +91,7 @@ impl Pool {
         budget.begin()?;
 
         let mut scan = true;
+        let mut pending = super::basis::Pending::new();
         let mut work = super::basis::Direction::new();
         let a = &mut work.0;
 
@@ -116,19 +117,20 @@ impl Pool {
                 self.violated(bounds, basis, &mut scan)
             };
             let Some(j) = row else {
+                pending.finish(basis);
                 return Some(false);
             };
             self.touch(j);
             budget.pivot()?;
 
             let r = &self.rows[j];
-            basis.direction(r, a);
+            pending.direction(basis, r, a);
             let Some(k) = basis.leaving(&a[..model.edges.len()]) else {
                 return basis.contradicts(model, &self.rows, a, r).then_some(true);
             };
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
-            bounds = basis.replace(a, delta, j, r.stride, k, Some(target));
+            bounds = basis.replace(a, delta, j, r.stride, k, Some((target, &mut pending)));
             self.rows[j].slot = k as u8;
         }
         None
