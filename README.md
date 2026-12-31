@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [113 trials per model](benchmarks/milp-balances.md#full-sample-and-wider-checks),
+Across [185 trials per model](benchmarks/milp-purchases.md#full-sample),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -158,13 +158,20 @@ differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [97 earlier trials](benchmarks/milp-pivots.md#replaying-the-sample) each | 2,231/2,328 | 2,328/2,328 |
-| 24 models, 16 new trials each | 368/384 | 384/384 |
+| 24 models, [113 earlier trials](benchmarks/milp-balances.md#full-sample-and-wider-checks) each | 2,599/2,712 | 2,712/2,712 |
+| 24 models, [72 additional trials](benchmarks/milp-purchases.md#full-sample) each | 1,656/1,728 | 1,728/1,728 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
 | 72 with shifts and other changes | 56/72 | 60/72 |
 | 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-balances.md#full-sample-and-wider-checks) | 51/72 | 54/72 |
+| 72 with [transferred costs](benchmarks/milp-purchases.md#wider-controls) | 51/72 | 54/72 |
 | 72 with transfers and other changes | 48/72 | 51/72 |
+
+Across [19,344 trials of purchased capacity](benchmarks/milp-purchases.md#generated-orders)
+the solver matched every optimum without an LP, up from 4,177 passes
+at a one-LP limit. The trials cover 618 generated models in 23 families.
+Allocation requests fell 81.2%. On the public network
+[`qnet1`](benchmarks/milp-purchases.md#a-coupled-public-network)
+all 72 rewrites finished within 32 LPs, up from zero.
 
 On [17,832 paired trials](benchmarks/milp-balances.md#one-lp-per-solve)
 with at most one LP per solve, passes rose from 9,532 to 17,832.

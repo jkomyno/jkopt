@@ -300,6 +300,14 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   pairs increased requests, bytes or peak live memory. All 113
   trials per sample model passed 24/24 audited and 23/24 supplied
   checks.
+- [x] **Price whole lots across shared resources and signed choices.**
+  [19,344 purchase trials](benchmarks/milp-purchases.md#generated-orders)
+  reached every optimum without an LP. Of these, 15,167 had
+  previously missed at a one-LP limit. The coupled network
+  `qnet1` closed on all 72 rewrites at 32 LPs. None of the
+  19,752 paired heap measurements increased requests, bytes or
+  peak live memory. All 185 trials per sample model held 24/24
+  audited and 23/24 supplied checks.
 - [ ] **Recover more points after introducing slacks.** The
   [645 targeted trials](benchmarks/milp-placements.md#rewriting-glass4)
   on `glass4` reached 509 passes with 136 numerical errors. Keep the
@@ -311,10 +319,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   capacity. Preserve the checked plans and bounds on new prices,
   consumption rates and demand histories.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-balances.md#full-sample-and-wider-checks)
+  [latest five rounds](benchmarks/milp-purchases.md#wider-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed
-  out. Of the 60 unfinished searches, 18 bounds strengthened and
-  three weakened beyond `1e-8`. Mixed copies reached 59 audited
+  out. Of the 60 unfinished searches, 11 bounds strengthened and
+  11 weakened beyond `1e-8`. At fixed limits of 64 LPs on the
+  original inputs and 32 in reverse order, one extra input
+  closed and no bound weakened. Mixed copies reached 59 audited
   with 13 timeouts. Transferred costs reached 54/72 audited
   or 51/72 with additional changes. Reduce the 169,133 pivots
   on `timtab1` and close more searches on
