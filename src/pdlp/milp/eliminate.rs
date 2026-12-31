@@ -152,12 +152,14 @@ impl<'a> Plan<'a> {
 
         self.tick = units::price_tick(p)?;
         self.base = p.offset() / self.tick;
+
         if self.base.abs() > (1_u64 << 47) as f64 {
             return None;
         }
 
         for (price, &v) in self.cost.iter_mut().zip(p.objective()) {
             let v = v / self.tick;
+
             if !small(v) {
                 return None;
             }
@@ -210,6 +212,7 @@ impl<'a> Plan<'a> {
                     return None;
                 }
                 self.width[j] = width as usize + 1;
+
                 // Fixed charges can differ between a cutoff and the
                 // objective. Keep only the variable part in the table.
                 if width == 0. {
@@ -259,19 +262,23 @@ impl<'a> Plan<'a> {
             .zip(a)
             .find(|&(&j, _)| self.width[j as usize] != 1)?;
         let d = units::quotient(v, self.cost[first as usize] as f64)?;
+
         if d == 0. {
             return None;
         }
+
         let bounds = self.p.row_bounds();
         let mut u = if d > 0. {
             bounds.upper()[i]
         } else {
             -bounds.lower()[i]
         };
+
         let mut seen = 0;
 
         for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
+
             if self.width[j] == 1 {
                 if u.is_finite() {
                     let value = exact(product(v, self.lo[j]))?;
@@ -283,9 +290,11 @@ impl<'a> Plan<'a> {
                 return None;
             }
         }
+
         if seen != self.cost.iter().filter(|&&c| c != 0).count() {
             return None;
         }
+
         if u.is_infinite() {
             return Some(INF);
         }

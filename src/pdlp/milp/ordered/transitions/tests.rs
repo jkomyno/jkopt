@@ -144,14 +144,17 @@ fn fractional_link_and_clock_costs_match_enumeration() {
             let price = (p.offset() + p.sense().sign() * best as f64) / 8.;
             let mut c: Vec<_> = p.objective().iter().map(|&v| v / 8.).collect();
             let mut offset = p.offset() / 8.;
+
             for (i, q) in [(0, 0.5), (p.num_rows() - 1, -0.25)] {
                 if p.row_bounds().lower()[i] != p.row_bounds().upper()[i] {
                     continue;
                 }
                 let (js, a) = p.constraints().row(i);
+
                 for (&j, &v) in js.iter().zip(a) {
                     c[j as usize] += q * v;
                 }
+
                 offset -= q * p.row_bounds().lower()[i];
             }
             p.set_objective(c).unwrap();
@@ -166,6 +169,7 @@ fn fractional_link_and_clock_costs_match_enumeration() {
 #[test]
 fn unsupported_price_grids_decline_without_rounding() {
     let (mut p, ids) = schedule(4, 5, 3);
+
     for v in [
         f64::from_bits(1),
         1_f64.next_up(),

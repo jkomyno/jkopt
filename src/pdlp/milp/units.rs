@@ -58,6 +58,7 @@ pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
 // exact provided the caller bounds the scaled result.
 pub(super) fn price_tick(p: &Problem) -> Option<f64> {
     let mut exponent = 0;
+
     for v in p.objective().iter().copied().chain([p.offset()]) {
         if v == 0. {
             continue;
@@ -67,6 +68,7 @@ pub(super) fn price_tick(p: &Problem) -> Option<f64> {
         }
         exponent = exponent.min(parts(v).1);
     }
+
     (exponent >= f64::MIN_EXP - 1).then(|| 2f64.powi(exponent))
 }
 
@@ -303,6 +305,7 @@ pub(super) fn trial(
         start,
         allow_tree,
     } = retry;
+
     let expired = || settings.expired(start);
     let normal = restore(problem, expired);
     let target = normal.as_ref().unwrap_or(problem);
@@ -313,6 +316,7 @@ pub(super) fn trial(
                      tree: bool|
      -> Result<bool, MilpError> {
         let target = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
+
         if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
             return Ok(false);
         }
@@ -387,6 +391,7 @@ pub(super) fn trial(
             // definition and now-singleton slacks in duplicate balances.
             // Substitute once, keeping the remaining budget.
             let model = change.map_or(sparse.unwrap_or(target), |c| &c.problem);
+
             if ids.len() < model.num_vars()
                 && (model.num_rows() < problem.num_rows() || reduce::total_column(model).is_some())
                 && let Some(reduced) = reduce::project(model, ids, expired)
@@ -407,12 +412,15 @@ pub(super) fn trial(
         }
         Ok(false)
     };
+
     if inspect(None)? {
         return Ok(true);
     }
+
     let Some(sparse) = charges::restore(target, ids, expired) else {
         return Ok(false);
     };
+
     if inspect(Some(&sparse))? {
         return Ok(true);
     }
@@ -521,10 +529,13 @@ mod tests {
             Bounds::new(vec![0.; 5], vec![1., 1., 1., 2., 2.]).unwrap(),
         )
         .unwrap();
+
         let settings = Settings::default();
+
         for (allow_tree, limit) in [(false, 64), (true, 1), (true, 64)] {
             let mut answer =
                 MilpSolution::presolve(MilpStatus::NodeLimit, std::time::Duration::ZERO);
+
             let mut floor = f64::NEG_INFINITY;
             let solved = trial(
                 &p,
@@ -542,6 +553,7 @@ mod tests {
             .unwrap();
             assert!(answer.nodes <= limit);
             assert!(floor <= 2.);
+
             if !allow_tree {
                 assert!(!solved, "{answer:?}");
                 assert_eq!(answer.nodes, 0);

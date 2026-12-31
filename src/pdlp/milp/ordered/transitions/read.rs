@@ -32,11 +32,13 @@ fn prices(p: &Problem, binary: &[bool], arcs: &mut [Arc]) -> Option<Lift> {
     let sign = p.sense().sign();
 
     let tick = price_tick(p)?;
+
     if !small(p.offset() / tick) {
         return None;
     }
     for (arc, &c) in arcs.iter_mut().zip(p.objective()) {
         let c = c / tick;
+
         if !small(c) {
             return None;
         }

@@ -75,20 +75,26 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     let bounds = p.row_bounds();
     let vars = p.var_bounds();
     let priced = |prices: &[f64]| prices.iter().filter(|&&v| v != 0.).count();
+
     let mut col = vec![Column::default(); p.num_vars()];
+
     for &j in ids {
         col[j].integer = true;
     }
 
     let mut rows = Vec::with_capacity(equations(p).count());
+
     for i in equations(p) {
         let js = a.row(i).0;
+
         // A singleton equation can price the endpoint of a chain.
         // Count it so that endpoint cannot vote on the adjacent link.
         if js.is_empty() {
             continue;
         }
+
         rows.push(i);
+
         for &j in js {
             col[j as usize].degree += 1;
         }
@@ -99,6 +105,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     let mut tail = 0.;
     let mut votes = Vec::new();
     let mut left = 1_048_576usize;
+
     // Unpriced switches can leave costs on continuous flows. Give
     // integer leaves the first opportunity to reveal that pattern.
     for integers in [true, false] {
@@ -106,21 +113,28 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
             if stop() {
                 return None;
             }
+
             let mut first = 0;
             let mut anchor = (0, 0);
             let mut progress = false;
+
             for processed in 0..rows.len() {
                 let row = rows[first];
                 let (js, coeff) = a.row(row);
                 left = left.checked_sub(js.len())?;
+
                 if processed.is_multiple_of(256) && stop() {
                     return None;
                 }
+
                 votes.clear();
+
                 let mut fixed = false;
                 let mut pairs = 0;
+
                 for (&j, &value) in js.iter().zip(coeff) {
                     let j = j as usize;
+
                     if integers && !col[j].integer {
                         continue;
                     }
@@ -132,6 +146,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     {
                         continue;
                     }
+
                     // Ignore fine residuals that would spread long
                     // significands to the rest of the equality.
                     let q = quotient(cost[j], value)
@@ -145,11 +160,13 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     if pairs > anchor.0 {
                         anchor = (pairs, first);
                     }
+
                     first += 1;
                     continue;
                 }
 
                 let choice = proposal(&mut votes, fixed);
+
                 if choice != 0. {
                     // Intermediate offsets can need one more bit
                     // until opposite charges cancel. Require exact
@@ -163,13 +180,16 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                 for (&j, &value) in js.iter().zip(coeff) {
                     let j = j as usize;
                     col[j].degree -= 1;
+
                     if choice != 0. {
                         cost[j] = update(cost[j], -choice, value)?;
                     }
                 }
+
                 rows.swap_remove(first);
                 progress = true;
             }
+
             if !progress {
                 // In a closed network only potential differences
                 // matter. Set one price to zero where this exposes
@@ -178,12 +198,14 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                 if integers || anchor.0 == 0 {
                     break;
                 }
+
                 for &j in a.row(rows.swap_remove(anchor.1)).0 {
                     col[j as usize].degree -= 1;
                 }
             }
         }
     }
+
     if priced(&cost) >= priced(p.objective()) || stop() {
         return None;
     }
@@ -210,10 +232,13 @@ pub(super) fn reconcile(
     let delta = *cost - original;
     let tol = tolerance.min(1e-8);
     let limit = tol * cost.abs().max(1.);
+
     if delta == 0. || !delta.is_finite() || delta.abs() > limit {
         return;
     }
+
     let sign = p.sense().sign();
+
     if sign * delta < 0. {
         *cost = original;
         return;
@@ -238,12 +263,12 @@ pub(super) fn reconcile(
                 && next <= vars.upper()[j]
         })
         .max_by(|&j, &k| c[j].abs().total_cmp(&c[k].abs()));
-
     let Some(j) = best else {
         return;
     };
     let prior = x[j];
     let mut next = prior + delta / c[j];
+
     for _ in 0..2 {
         if next < vars.lower()[j]
             || next > vars.upper()[j]
@@ -254,16 +279,19 @@ pub(super) fn reconcile(
         x[j] = next;
         let actual = point_objective(p, x);
         let gap = sign * (actual - *cost);
+
         if (0. ..=limit).contains(&gap) {
             *cost = actual;
             return;
         }
+
         next = if sign * c[j] > 0. {
             next.next_up()
         } else {
             next.next_down()
         };
     }
+
     x[j] = prior;
 }
 
@@ -281,6 +309,7 @@ mod tests {
                 } else {
                     Problem::maximize
                 };
+
                 let p = sense(
                     vec![1., 1., sign],
                     Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
@@ -291,6 +320,7 @@ mod tests {
                 .with_offset(-1.)
                 .unwrap();
                 let q = restore(&p, &[0], || false).unwrap();
+
                 for drift in [-1e-13, 1e-13] {
                     let mut x = vec![0., 1. + drift, 0.5];
                     let mut price = sign * 0.5;
@@ -301,6 +331,7 @@ mod tests {
                     assert_eq!(price, point.objective);
                     assert!((0. ..=2e-13).contains(&(p.sense().sign() * (price - sign * 0.5))));
                 }
+
                 let mut x = [0., 0.9, 0.5];
                 let mut price = sign * 0.5;
                 reconcile(&p, &q, &mut x, &mut price, 1e-8);
@@ -354,6 +385,7 @@ mod tests {
         .unwrap()
         .with_offset(-3.)
         .unwrap();
+
         let ids = [0, 1, 2];
         assert!(super::super::reduce::project(&p, &ids, || false).is_some());
         let q = restore(&p, &ids, || false).unwrap();
@@ -389,6 +421,7 @@ mod tests {
         let q = restore(&p, &[0, 1], || false).unwrap();
         assert_eq!(q.objective(), &[0., 0., 0., 0., 5.]);
         assert_eq!(q.offset(), 0.);
+
         for mut x in [
             [1., 0., 0., 0.5, 0.],
             [0., 1., 0., 0.5, 0.],
@@ -399,6 +432,7 @@ mod tests {
                 assert_eq!(q.objective_value(&x), p.objective_value(&x));
             }
         }
+
         assert!(restore(&q, &[0, 1], || false).is_none());
     }
 
@@ -416,6 +450,7 @@ mod tests {
         let q = restore(&p, &[2], || false).unwrap();
         assert_eq!(q.objective(), &[0., 0., 1.]);
         assert_eq!(q.offset(), 0.);
+
         for y in 0..=4 {
             assert_eq!(
                 q.objective_value(&[1., 2., y as f64]),
@@ -449,6 +484,7 @@ mod tests {
         .unwrap();
         let q = restore(&p, &[2, 0, 1], || false).unwrap();
         assert_eq!(q.objective(), &[0., 0., 0., -7.]);
+
         for x in [[1., 1., 1., 0.], [0., 0., 0., 1.]] {
             assert_eq!(q.objective_value(&x), p.objective_value(&x));
         }

@@ -153,11 +153,13 @@ impl Extent {
         let rows = p.row_bounds();
         let mut count = 0;
         let mut terms = 0;
+
         for r in 0..p.num_rows() {
             if rows.lower()[r] == rows.upper()[r] {
                 count += 1;
                 let size = p.constraints().row(r).0.len();
                 terms += size;
+
                 if !(2..=32).contains(&size) || count > GROUPS || terms > ids.len() {
                     return None;
                 }

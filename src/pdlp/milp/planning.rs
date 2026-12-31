@@ -43,6 +43,7 @@ impl<'a> Model<'a> {
         // 3d-2k flow columns. Check those limits before allocating
         // a binary mask or arc list for an unrelated model.
         let switches = ids.len();
+
         if p.sense() != Sense::Minimize
             || !(4..=8192).contains(&n)
             || !(4..n).contains(&switches)
@@ -55,6 +56,7 @@ impl<'a> Model<'a> {
         }
         let tick = super::units::price_tick(p)?;
         let scale = tick.recip();
+
         // A path price has magnitude below 2^40 ticks. Even the sum
         // over all paths and the offset remains an exact integer in
         // these units. Check the range before converting any coefficient.
@@ -64,6 +66,7 @@ impl<'a> Model<'a> {
         {
             return None;
         }
+
         let price = |j: usize| (p.objective()[j] * scale) as i64;
         let binary = super::binary_mask(vars, ids)?;
 
@@ -310,6 +313,7 @@ impl Model<'_> {
         // master sees only extra cost. Nonnegative slot charges ensure
         // this difference is nonnegative, even with signed unit costs.
         let mut floor = [0i64; 16];
+
         for round in 0..96 {
             if stop() {
                 return None;
@@ -329,6 +333,7 @@ impl Model<'_> {
                     floor[i] = plan.cost;
                 }
                 let extra = plan.cost - floor[i];
+
                 if extra as f64 >= theta[i] * SCALE as f64 - 1e-6 {
                     continue;
                 }
@@ -570,6 +575,7 @@ mod tests {
     fn signed_path_prices_and_negative_offsets_match_all_shipments() {
         let ids = (14..24).collect::<Vec<_>>();
         let mut closed = 0;
+
         for seed in 0..32 {
             let raw: Vec<_> = (0..24)
                 .map(|j| ((j * 11 + j * j + seed * (j + 5)) % 17) as f64 / 4.)
@@ -577,11 +583,14 @@ mod tests {
             let original = instance(raw.clone(), 3.);
             let mut prices = raw.clone();
             let mut offset = -80.;
+
             for (i, w) in [-3.25, 4., -7.5, 2., -8.5, 3.125].into_iter().enumerate() {
                 let (js, a) = original.constraints().row(i);
+
                 for (&j, &v) in js.iter().zip(a) {
                     prices[j as usize] += w * v;
                 }
+
                 offset -= w;
             }
             let p = instance(prices, 3.).with_offset(offset).unwrap();
@@ -589,6 +598,7 @@ mod tests {
             assert_eq!(expected, optimum(p.objective()) + p.offset());
             assert!(expected < 0.);
             let model = Model::read(&p, &ids, || false).unwrap();
+
             for cap in [1, 3, 200] {
                 let mut result =
                     MilpSolution::presolve(MilpStatus::Infeasible, std::time::Duration::ZERO);
@@ -606,9 +616,11 @@ mod tests {
                     result.best_bound.is_some_and(|b| b <= expected),
                     "{seed} {cap} {expected} {result:?}"
                 );
+
                 if let Some(point) = &result.incumbent {
                     assert!(point.objective >= expected);
                     assert_eq!(point.violation, 0.);
+
                     if cap == 200 && result.best_bound == Some(point.objective) {
                         closed += 1;
                     }
@@ -621,6 +633,7 @@ mod tests {
     #[test]
     fn signed_paths_reject_negative_cycles_gate_credits_and_overflow() {
         let ids = (14..24).collect::<Vec<_>>();
+
         for (j, price) in [
             (3, -2.),
             (5, -1_f64.next_up()),
@@ -633,6 +646,7 @@ mod tests {
             c[j] = price;
             assert!(Model::read(&instance(c, 3.), &ids, || false).is_none());
         }
+
         let p = instance(vec![1.; 24], 3.).with_offset(1e20).unwrap();
         assert!(Model::read(&p, &ids, || false).is_none());
     }

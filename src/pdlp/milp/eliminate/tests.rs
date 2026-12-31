@@ -70,6 +70,7 @@ fn enumerate(p: &Problem) -> Option<f64> {
         }
         x[4] = f64::from(value) - 2.;
         let vars = p.var_bounds();
+
         if x.iter()
             .enumerate()
             .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
@@ -286,6 +287,7 @@ fn different_fixed_prices_in_cutoffs_match_full_enumeration() {
     // and transfer an unrelated half-unit of price to that coordinate.
     let mut counts = [0usize; 2];
     let ids = [0, 1, 2, 3];
+
     for seed in 0..192 {
         let mut p = example(seed);
         let mut upper = p.var_bounds().upper().to_vec();
@@ -293,6 +295,7 @@ fn different_fixed_prices_in_cutoffs_match_full_enumeration() {
         p.set_var_bounds(Bounds::new(p.var_bounds().lower().to_vec(), upper).unwrap())
             .unwrap();
         let mut c = p.objective().to_vec();
+
         for v in &mut c {
             *v /= 4.;
         }
