@@ -40,6 +40,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Production lines](milp-lines.md) and [competing orders](milp-orders.md) | Setup costs and prices, demand histories and the work of closing the last gap |
 | [Local balances and costs](milp-elimination.md) | Signed rates, overlapping groups, continuous surcharges and infeasible budgets |
 | [LP throughput](milp-throughput.md) | MILP search at fixed LP limits and deadlines, allocation reuse and independent LP and QP checks |
+| [Continuous placements](milp-placements.md) | Affine alternatives, separate start and finish prices, coupled clearances and recovery after introducing slacks |
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction

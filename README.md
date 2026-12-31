@@ -151,7 +151,7 @@ All 24 MILPs finished within one second each. The supplied references
 accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
 confirms the disputed objective, giving **24/24** with audited references.
 
-The [latest MILP comparison](benchmarks/milp-throughput.md#milp-recheck)
+The [latest MILP comparison](benchmarks/milp-placements.md#sample-and-wider-controls)
 used one CPU thread and the same one-second limit. Each trial checked
 the returned point against the input and the original model.
 
@@ -159,21 +159,22 @@ the returned point against the input and the original model.
 | --- | ---: | ---: |
 | 24 models, 49 trials each | 1,127/1,176 | 1,176/1,176 |
 | Four extra rewrites per model | 92/96 | 96/96 |
-| 72 models, each of five rounds | 55/72 | 59/72 |
-| [72 with signed copies and other changes](benchmarks/milp-throughput.md#sample-and-wider-controls) in the earlier run | 54/72 | 58/72 |
+| 72 models, each of five rounds | 56/72 | 60/72 |
+| 72 with shifts and other changes | 56/72 | 60/72 |
+| 72 with signed copies and other changes | 55/72 | 59/72 |
 
-The 49 trials per model used 69,703 fewer LP solves and 164,484 fewer
-pivots than `99393f81`. All of those savings came from proving
-`flugplinf` infeasible before the first LP. On [1,862 generated models](benchmarks/milp-elimination.md),
-the same method raised coverage from 686 to 2,846 of 2,846 trials
-at limits of one or 64 LPs.
+Across all 1,272 sample pairs, every answer, residual, LP count and
+pivot count matched the previous build. Total solve time rose 0.11%.
+The wider panel gained `glass4` in all five rounds, leaving 12 timeouts
+per round. On [645 targeted rewrites and orderings](benchmarks/milp-placements.md#rewriting-glass4)
+of that model, the new solver verified 509 optima and returned 136
+numerical errors. Total time on those trials rose 11.70%.
 
-The wider panel still had 13 timeouts per round. Among the 65
-unfinished searches, 26 bounds improved and four weakened. Two
-incumbents on `neos-1396125` were worse. On the [14 controls with
-fixed LP limits](benchmarks/milp-throughput.md#milp-recheck),
-the solver requested 541.14 MB across 771,772 allocations, down from
-682.08 MB across 901,429, for the same 258,843 pivots.
+On [1,010 generated models](benchmarks/milp-placements.md#generated-models),
+passes rose from 684 to 4,310 of 4,310 trials. The solver reached
+every optimum without an LP. [Allocation requests](benchmarks/milp-placements.md#allocation-counts)
+fell from 1,719,528 to 306,959. Eleven comparisons on three other
+models used more memory. No peak increased.
 
 Across [four rounds of 91 Netlib LPs](benchmarks/milp-throughput.md#continuous-results),
 explicit simplex used 13.68% fewer instructions and 9.68% less total

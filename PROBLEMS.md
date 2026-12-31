@@ -267,15 +267,25 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [six public models](benchmarks/milp-restored.md#public-models)
   passed all 396 checks, up from 96. Across 351 generated inputs,
   passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
+- [x] **Bound alternative placements in continuous coordinates.**
+  [Three generated families](benchmarks/milp-placements.md#generated-models)
+  rose from 684 to 4,310 verified optima on 1,010 models. All finished
+  without an LP. Allocation requests fell 82.15%. On the five public
+  rounds `glass4` now finishes in 25–26 ms with zero residual.
+- [ ] **Recover more points after introducing slacks.** The
+  [645 targeted trials](benchmarks/milp-placements.md#rewriting-glass4)
+  on `glass4` reached 509 passes with 136 numerical errors. Keep the
+  original row tolerance and distinguish failures to reconstruct a
+  binary64 point from infeasibility. Avoid allocating placement state
+  when the choice equations cannot cover the switches.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-throughput.md#milp-recheck)
-  reached 55/72 supplied and 59/72 audited. Thirteen inputs timed out.
-  Two `neos-1396125` incumbents worsened at one second. At 128 LPs,
-  eight repeats matched in objective and bound but took 0.39% longer.
-  In the previous run, signed copies alone and combined changes
-  without copies each reached
-  59 audited. With both, `ran14x18-disj-8` timed out, leaving 58.
-  Investigate that timeout and numerical errors on `glass4` and `sp98ir`.
+  [latest five rounds](benchmarks/milp-placements.md#sample-and-wider-controls)
+  reached 56/72 supplied and 60/72 audited. Twelve inputs timed out.
+  Of the 60 unfinished searches, 12 bounds strengthened and 17 weakened.
+  One `neos-1396125` incumbent improved and one worsened. At fixed LP
+  limits all 20 extra trials matched in objective and bound. Combined
+  changes with signed copies reached 59 audited. Investigate the timeout
+  on `ran14x18-disj-8` and the numerical error on `sp98ir`.
   Reduce the 169,133 pivots on `timtab1` and close the remaining six
   timeouts on fresh networks and fare changes.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
