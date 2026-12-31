@@ -316,6 +316,10 @@ fn binary(p: &Problem, integers: &[usize]) -> bool {
     binary_mask(vars, integers).is_some()
 }
 
+fn gap_closed(bound: f64, cost: f64, tolerance: f64) -> bool {
+    cost.is_finite() && cost - bound <= tolerance * cost.abs().max(1.)
+}
+
 // A point rediscovered by the solver must have the same price as its hint.
 fn point_objective(p: &Problem, x: &[f64]) -> f64 {
     let terms = p
@@ -2951,9 +2955,7 @@ fn search(
         .as_ref()
         .map_or(f64::INFINITY, |p| sign * p.objective);
 
-    let dominated = |b: f64, cost: f64| {
-        cost.is_finite() && cost - b <= settings.tolerance * cost.abs().max(1.0)
-    };
+    let dominated = |b, cost| gap_closed(b, cost, settings.tolerance);
 
     // A dispatch price applies to the whole tree. Keep local LP
     // prices distinct for ordering nodes and testing improvements.
@@ -3618,6 +3620,7 @@ fn search(
                             &lp,
                             integer_columns,
                             branching::Limits {
+                                collect_history: learning.is_some(),
                                 original,
                                 bound,
                                 objective_step: node_step,

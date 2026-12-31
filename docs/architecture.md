@@ -2136,6 +2136,20 @@ work counts toward the shared search limits. Pseudocosts use changes
 in LP objectives and guide the choice of variable. See also the strong
 branching discussion in Desrosiers et al., *Branch-and-Price*, p. 500.
 
+For a cold search with at most 24 fractional candidates, the solver
+checks the splits in sequence. It stops when the two independently
+verified child bounds close the gap to a feasible point. This saves
+LPs near an integer solution. Larger sets still allow up to six
+simultaneous probes. Warm searches keep their full batch so that
+later solves can reuse enough observations in both directions.
+
+A probe can leave fractional flows around a circuit even after the
+quantities paid for have settled. If nearest rounding fails and all
+fractional integer variables have zero price and lie between zero
+and one, the solver can retry with those uses removed. It records
+at most 16 changes to reuse the same point buffer. Both attempts
+must pass the original feasibility and objective checks.
+
 For each split the smaller of the two independently checked child
 bounds also bounds the parent. An unchecked side contributes negative
 infinity. A verified infeasibility ray contributes positive infinity

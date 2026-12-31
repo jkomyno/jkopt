@@ -8,6 +8,7 @@ use super::{Duration, Instant, MilpError, MilpSolution, Problem, Settings, Setti
 
 const RELIABLE: u32 = 2;
 const INITIAL_PROBES: usize = 24;
+const SPLITS: usize = 3;
 const REFRESH_INTERVAL: usize = 32;
 
 #[derive(Default, Clone, Copy)]
@@ -39,7 +40,7 @@ pub(super) enum Transfer {
     Drift,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Probe {
     j: usize,
     value: f64,
@@ -84,6 +85,7 @@ pub(super) struct Brancher {
 
 pub(super) struct Limits<'a> {
     pub original: &'a Problem,
+    pub collect_history: bool,
     pub bound: f64,
     pub start: Instant,
     pub objective_step: Option<f64>,
@@ -280,9 +282,16 @@ impl Brancher {
 
         let rank = |&j: &usize, &k: &usize| self.scores[k].total_cmp(&self.scores[j]);
 
-        if candidates.len() > 3 {
-            candidates.select_nth_unstable_by(3, rank);
-            candidates.truncate(3);
+        // When each fractional column could receive an initial probe,
+        // try one disjunction at a time. A single pair of child bounds
+        // can then close the node without probing unrelated columns.
+        // Warm searches need both observations in each direction
+        // to export a price. Keep their full learning batch.
+        let sequential = !budget.collect_history && candidates.len() <= INITIAL_PROBES;
+
+        if candidates.len() > SPLITS {
+            candidates.select_nth_unstable_by(SPLITS, rank);
+            candidates.truncate(SPLITS);
         }
         candidates.sort_by(rank);
 
@@ -296,21 +305,24 @@ impl Brancher {
 
         let mut incumbent = None;
         let mut forced = Vec::new();
-        let mut sides = [[f64::NEG_INFINITY; 2]; 3];
+        let mut sides = [[f64::NEG_INFINITY; 2]; SPLITS];
 
         let spare = budget.nodes.saturating_sub(budget.result.nodes + 1);
-        let mut probes = vec![];
+        let mut probes = [Probe::default(); 2 * SPLITS];
+        let mut count = 0;
 
         for &j in &candidates {
             for up in [false, true] {
-                if probes.len() < self.remaining
-                    && (probes.len() as u64) < spare
+                if count < self.remaining
+                    && (count as u64) < spare
                     && self.prices[j][usize::from(up)].count < RELIABLE
                 {
-                    probes.push(Probe { j, value: x[j], up });
+                    probes[count] = Probe { j, value: x[j], up };
+                    count += 1;
                 }
             }
         }
+        let probes = &probes[..count];
         let iters = (budget.settings.iteration_limit - budget.result.iterations)
             / (probes.len().max(1) as u64);
 
@@ -336,7 +348,7 @@ impl Brancher {
             // can use each point immediately, releasing its vector
             // before starting the next LP.
             #[cfg(feature = "threads")]
-            let mut parallel = self.pool.as_ref().map(|pool| {
+            let mut parallel = self.pool.as_ref().filter(|_| !sequential).map(|pool| {
                 use rayon::prelude::*;
                 let batch: Vec<_> =
                     pool.install(|| probes.par_iter().map_init(|| None, probe).collect());
@@ -345,13 +357,13 @@ impl Brancher {
             #[cfg(not(feature = "threads"))]
             let mut parallel: Option<std::vec::IntoIter<Option<Trial>>> = None;
 
-            self.remaining -= probes.len();
             let mut workspace = None;
 
             for v in probes {
+                self.remaining -= 1;
                 let answer = match &mut parallel {
                     Some(batch) => batch.next().expect("one result per probe"),
-                    None => probe(&mut workspace, &v),
+                    None => probe(&mut workspace, v),
                 };
 
                 if let Some(trial) = answer {
@@ -377,6 +389,12 @@ impl Brancher {
 
                     let k = candidates.iter().position(|&j| j == v.j).unwrap();
                     sides[k][usize::from(v.up)] = trial.lower;
+
+                    if sequential
+                        && super::gap_closed(sides[k][0].min(sides[k][1]), best, settings.tolerance)
+                    {
+                        break;
+                    }
                 }
             }
 
@@ -631,6 +649,7 @@ mod tests {
             )
             .unwrap()
         };
+
         let probe = |p: &Problem| rounded(p, vec![2. / 3., 2. / 3., 1.], &[1, 2, 0], 0.);
         let point = probe(&model(0., 2.)).unwrap();
         assert_eq!(point.x, [0., 0., 1.]);
@@ -660,14 +679,16 @@ mod tests {
         let decide = |original: &Problem| {
             let mut result = solve_milp(&p, &[0, 1], settings.clone(), 1).unwrap();
             result.incumbent = None;
-            Brancher::new(2, 1)
-                .unwrap()
+            let mut brancher = Brancher::new(2, 1).unwrap();
+            let before = result.nodes;
+            let decision = brancher
                 .choose(
                     &p,
                     &parent,
                     &lp,
                     &[0, 1],
                     Limits {
+                        collect_history: false,
                         original,
                         bound: -1.5,
                         start: Instant::now(),
@@ -677,7 +698,14 @@ mod tests {
                         result: &mut result,
                     },
                 )
-                .unwrap()
+                .unwrap();
+            // The first complete split proves optimality when its
+            // zero point is feasible. A rejected point saves no LPs.
+            let expected = if decision.incumbent.is_some() { 2 } else { 4 };
+            assert_eq!(brancher.remaining, INITIAL_PROBES - expected);
+            assert_eq!(result.nodes - before, expected as u64);
+
+            decision
         };
         let decision = decide(&p);
         assert_eq!(decision.incumbent.unwrap().x, [0., 0.]);
@@ -838,6 +866,7 @@ mod tests {
                 &lp,
                 &ids,
                 Limits {
+                    collect_history: false,
                     original: &p,
                     bound: f64::NEG_INFINITY,
                     start: Instant::now(),
@@ -872,6 +901,7 @@ mod tests {
                     &lp,
                     &ids,
                     Limits {
+                        collect_history: false,
                         original: &p,
                         bound: f64::NEG_INFINITY,
                         start: Instant::now(),
@@ -943,8 +973,9 @@ mod tests {
         let full = solve(1, 10000, 512);
         assert_eq!(full.status, MilpStatus::Optimal);
         assert_eq!(full.incumbent.as_ref().unwrap().objective, 6.);
-        // Probes and node order are deterministic.
-        assert_eq!(full.nodes, 27);
+        // Closing splits early saves seven probes. Check the same
+        // work at every thread count below.
+        assert_eq!(full.nodes, 20);
         // Integer solutions cost whole numbers, so eight nodes certify the
         // rounded LP value 5 but not the optimum 6.
         assert_eq!(solve(1, 10000, 8).best_bound, Some(5.));
