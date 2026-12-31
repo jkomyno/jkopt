@@ -1,0 +1,198 @@
+table	tool	baseline	candidate	options
+sample	jkopt	025dcff3	25327fad	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	025dcff3	25327fad	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	025dcff3	25327fad	--panel compact --orders original --rounds 3
+fixed	jkopt	025dcff3	25327fad	--panel compact --orders original --nodes 64
+compact-mixed	jkopt	025dcff3	25327fad	--panel compact --form mixed-shifted --orders 629413
+copies	jkopt	025dcff3	25327fad	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	025dcff3	25327fad	--panel sample --form mixed-copies --orders 683251 511597 371347
+wider	jkopt	025dcff3	25327fad	--panel compact --form copies --orders 794439
+wider-mixed	jkopt	025dcff3	25327fad	--panel compact --form mixed-copies --orders 794439
+broad-ordered	jkopt	025dcff3	25327fad	--panel sample --form ordered --orders original reverse 572891 476233
+broad-signed	jkopt	025dcff3	25327fad	--panel sample --form signed --orders 572891 476233
+broad-redundant	jkopt	025dcff3	25327fad	--panel sample --form redundant --orders 572891 476233
+broad-split	jkopt	025dcff3	25327fad	--panel sample --form split --orders 572891 476233
+broad-odd	jkopt	025dcff3	25327fad	--panel sample --form odd --orders 572891 476233
+broad-slack	jkopt	025dcff3	25327fad	--panel sample --form slack --orders 572891 476233
+broad-expanded	jkopt	025dcff3	25327fad	--panel sample --form expanded --orders 572891 476233
+broad-mixed	jkopt	025dcff3	25327fad	--panel sample --form mixed --orders 572891 476233
+broad-objective	jkopt	025dcff3	25327fad	--panel sample --form objective --orders 572891 476233
+broad-mixed-objective	jkopt	025dcff3	25327fad	--panel sample --form mixed-objective --orders 572891 476233
+broad-complement	jkopt	025dcff3	25327fad	--panel sample --form complement --orders 572891 476233
+broad-mixed-complement	jkopt	025dcff3	25327fad	--panel sample --form mixed-complement --orders 572891 476233
+broad-shifted	jkopt	025dcff3	25327fad	--panel sample --form shifted --orders 572891 476233
+broad-mixed-shifted	jkopt	025dcff3	25327fad	--panel sample --form mixed-shifted --orders 572891 476233
+broad-copies	jkopt	025dcff3	25327fad	--panel sample --form copies --orders 572891 476233
+broad-mixed-copies	jkopt	025dcff3	25327fad	--panel sample --form mixed-copies --orders 572891 476233
+public-ordered	jkopt	025dcff3	25327fad	--panel compact --form ordered --orders original reverse 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-signed	jkopt	025dcff3	25327fad	--panel compact --form signed --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-redundant	jkopt	025dcff3	25327fad	--panel compact --form redundant --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-split	jkopt	025dcff3	25327fad	--panel compact --form split --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-odd	jkopt	025dcff3	25327fad	--panel compact --form odd --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-slack	jkopt	025dcff3	25327fad	--panel compact --form slack --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-expanded	jkopt	025dcff3	25327fad	--panel compact --form expanded --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-mixed	jkopt	025dcff3	25327fad	--panel compact --form mixed --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-objective	jkopt	025dcff3	25327fad	--panel compact --form objective --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-mixed-objective	jkopt	025dcff3	25327fad	--panel compact --form mixed-objective --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-complement	jkopt	025dcff3	25327fad	--panel compact --form complement --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-mixed-complement	jkopt	025dcff3	25327fad	--panel compact --form mixed-complement --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-shifted	jkopt	025dcff3	25327fad	--panel compact --form shifted --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-mixed-shifted	jkopt	025dcff3	25327fad	--panel compact --form mixed-shifted --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-copies	jkopt	025dcff3	25327fad	--panel compact --form copies --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-mixed-copies	jkopt	025dcff3	25327fad	--panel compact --form mixed-copies --orders 629413 794439 585511 484719 632519 622021 --nodes 1 --only tr12-30
+public-deeper	jkopt	025dcff3	25327fad	--panel compact --orders original reverse 174387 --nodes 64 --only tr12-30 --rounds 3
+public-timed	jkopt	025dcff3	25327fad	--panel compact --orders original reverse 174387 --only tr12-30 --rounds 3
+generated-line-stock	jkopt	025dcff3	25327fad	--panel line-balance --count 12 --seed 871549 --nodes 1 --orders original
+generated-line-peak	jkopt	025dcff3	25327fad	--panel bottlenecks --count 24 --seed 748911 --nodes 1 --orders original
+generated-line-coords	jkopt	025dcff3	25327fad	--panel bottlenecks --count 6 --seed 725993 --form mixed-shifted --nodes 1 --orders 962213
+generated-line-coords2	jkopt	025dcff3	25327fad	--panel line-balance --count 6 --seed 312473 --form mixed-copies --nodes 1 --orders 729469
+generated-line-price	jkopt	025dcff3	25327fad	--panel line-prices --count 16 --seed 805999 --form mixed-shifted --nodes 1 --orders 147119 323037
+generated-line-shared	jkopt	025dcff3	25327fad	--panel shared-lots --count 12 --seed 497333 --form mixed-copies --nodes 1 --orders 589373 865577
+generated-fresh-cx	jkopt	025dcff3	25327fad	--panel line-balance --seed 632281 --count 48 --nodes 1 --orders original
+generated-fresh-px	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 391611 --count 64 --nodes 1 --orders original
+generated-fresh-cm	jkopt	025dcff3	25327fad	--panel line-balance --seed 192093 --count 120 --nodes 1 --orders original
+generated-fresh-pm	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 805823 --count 144 --nodes 1 --orders original
+generated-medium-mixed-copies	jkopt	025dcff3	25327fad	--panel line-balance --seed 260831 --count 10 --nodes 1 --form mixed-copies --orders 589373 865577
+generated-long-mixed-copies	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 270328 --count 10 --nodes 1 --form mixed-copies --orders 589373 865577
+generated-medium-mixed-shifted	jkopt	025dcff3	25327fad	--panel line-balance --seed 262408 --count 10 --nodes 1 --form mixed-shifted --orders 589373 865577
+generated-long-mixed-shifted	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 271905 --count 10 --nodes 1 --form mixed-shifted --orders 589373 865577
+generated-medium-odd	jkopt	025dcff3	25327fad	--panel line-balance --seed 263985 --count 10 --nodes 1 --form odd --orders 589373 865577
+generated-long-odd	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 273482 --count 10 --nodes 1 --form odd --orders 589373 865577
+generated-early-native	jkopt	025dcff3	25327fad	--panel early-orders --seed 371209 --count 10 --nodes 1 --orders original
+generated-early-rewrite	jkopt	025dcff3	25327fad	--panel early-orders --seed 371209 --count 3 --nodes 1 --orders 416317 --form mixed-copies
+generated-early-vary	jkopt	025dcff3	25327fad	--panel early-orders --seed 636347 --count 10 --nodes 1 --orders 851701 913197 --form mixed-shifted
+generated-units-base	jkopt	025dcff3	25327fad	--panel line-units --seed 881317 --count 10 --nodes 1 --orders original
+generated-units-copy	jkopt	025dcff3	25327fad	--panel line-units --seed 881317 --count 3 --nodes 1 --orders 416317 --form mixed-copies
+generated-units-hold	jkopt	025dcff3	25327fad	--panel line-units --seed 152178 --count 22 --nodes 1 --orders original
+generated-units-shift	jkopt	025dcff3	25327fad	--panel line-units --seed 885113 --count 7 --nodes 1 --orders 851701 913197 --form mixed-shifted
+generated-prices-original	jkopt	025dcff3	25327fad	--panel setup-prices --seed 537319 --count 25 --nodes 1 --orders original
+generated-prices-rewrite	jkopt	025dcff3	25327fad	--panel setup-prices --seed 537319 --count 3 --nodes 1 --form mixed-copies --orders 416317
+generated-prices-independent	jkopt	025dcff3	25327fad	--panel setup-prices --seed 326471 --count 50 --nodes 1 --orders original
+generated-prices-held	jkopt	025dcff3	25327fad	--panel setup-prices --seed 957431 --count 140 --nodes 1 --orders original
+generated-prices-stress	jkopt	025dcff3	25327fad	--panel setup-prices --seed 521185 --count 18 --nodes 1 --orders 823431 992487 --form mixed-shifted
+generated-prices-added	jkopt	025dcff3	25327fad	--panel setup-prices --seed 187135 --count 58 --nodes 1 --orders original
+generated-prices-combined	jkopt	025dcff3	25327fad	--panel setup-prices --seed 592373 --count 12 --nodes 1 --orders 138464 268319 --form mixed-copies
+held-prices	jkopt	025dcff3	25327fad	--panel setup-prices --seed 421449 --count 55 --nodes 1 --orders original
+held-line	jkopt	025dcff3	25327fad	--panel line-balance --seed 571225 --count 42 --nodes 1 --orders original
+held-stages	jkopt	025dcff3	25327fad	--panel bottlenecks --seed 781401 --count 60 --nodes 1 --orders original
+held-early	jkopt	025dcff3	25327fad	--panel early-orders --seed 448346 --count 34 --nodes 1 --orders original
+held-scaled	jkopt	025dcff3	25327fad	--panel line-units --seed 626175 --count 45 --nodes 1 --orders original
+held-duals-ordered	jkopt	025dcff3	25327fad	--panel setup-prices --form ordered --orders original reverse 678281 --nodes 1 --count 3 --seed 115929
+held-duals-signed	jkopt	025dcff3	25327fad	--panel setup-prices --form signed --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-redundant	jkopt	025dcff3	25327fad	--panel setup-prices --form redundant --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-split	jkopt	025dcff3	25327fad	--panel setup-prices --form split --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-odd	jkopt	025dcff3	25327fad	--panel setup-prices --form odd --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-slack	jkopt	025dcff3	25327fad	--panel setup-prices --form slack --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-expanded	jkopt	025dcff3	25327fad	--panel setup-prices --form expanded --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-mixed	jkopt	025dcff3	25327fad	--panel setup-prices --form mixed --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-objective	jkopt	025dcff3	25327fad	--panel setup-prices --form objective --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-mixed-objective	jkopt	025dcff3	25327fad	--panel setup-prices --form mixed-objective --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-complement	jkopt	025dcff3	25327fad	--panel setup-prices --form complement --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-mixed-complement	jkopt	025dcff3	25327fad	--panel setup-prices --form mixed-complement --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-shifted	jkopt	025dcff3	25327fad	--panel setup-prices --form shifted --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-mixed-shifted	jkopt	025dcff3	25327fad	--panel setup-prices --form mixed-shifted --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-copies	jkopt	025dcff3	25327fad	--panel setup-prices --form copies --orders 678281 --nodes 1 --count 3 --seed 115929
+held-duals-mixed-copies	jkopt	025dcff3	25327fad	--panel setup-prices --form mixed-copies --orders 678281 --nodes 1 --count 3 --seed 115929
+held-lines-ordered	jkopt	025dcff3	25327fad	--panel line-balance --form ordered --orders original reverse 678281 --nodes 1 --count 3 --seed 582731
+held-lines-signed	jkopt	025dcff3	25327fad	--panel line-balance --form signed --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-redundant	jkopt	025dcff3	25327fad	--panel line-balance --form redundant --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-split	jkopt	025dcff3	25327fad	--panel line-balance --form split --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-odd	jkopt	025dcff3	25327fad	--panel line-balance --form odd --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-slack	jkopt	025dcff3	25327fad	--panel line-balance --form slack --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-expanded	jkopt	025dcff3	25327fad	--panel line-balance --form expanded --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-mixed	jkopt	025dcff3	25327fad	--panel line-balance --form mixed --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-objective	jkopt	025dcff3	25327fad	--panel line-balance --form objective --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-mixed-objective	jkopt	025dcff3	25327fad	--panel line-balance --form mixed-objective --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-complement	jkopt	025dcff3	25327fad	--panel line-balance --form complement --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-mixed-complement	jkopt	025dcff3	25327fad	--panel line-balance --form mixed-complement --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-shifted	jkopt	025dcff3	25327fad	--panel line-balance --form shifted --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-mixed-shifted	jkopt	025dcff3	25327fad	--panel line-balance --form mixed-shifted --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-copies	jkopt	025dcff3	25327fad	--panel line-balance --form copies --orders 678281 --nodes 1 --count 3 --seed 582731
+held-lines-mixed-copies	jkopt	025dcff3	25327fad	--panel line-balance --form mixed-copies --orders 678281 --nodes 1 --count 3 --seed 582731
+held-closures-ordered	jkopt	025dcff3	25327fad	--panel bottlenecks --form ordered --orders original reverse 678281 --nodes 1 --count 3 --seed 797441
+held-closures-signed	jkopt	025dcff3	25327fad	--panel bottlenecks --form signed --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-redundant	jkopt	025dcff3	25327fad	--panel bottlenecks --form redundant --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-split	jkopt	025dcff3	25327fad	--panel bottlenecks --form split --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-odd	jkopt	025dcff3	25327fad	--panel bottlenecks --form odd --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-slack	jkopt	025dcff3	25327fad	--panel bottlenecks --form slack --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-expanded	jkopt	025dcff3	25327fad	--panel bottlenecks --form expanded --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-mixed	jkopt	025dcff3	25327fad	--panel bottlenecks --form mixed --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-objective	jkopt	025dcff3	25327fad	--panel bottlenecks --form objective --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-mixed-objective	jkopt	025dcff3	25327fad	--panel bottlenecks --form mixed-objective --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-complement	jkopt	025dcff3	25327fad	--panel bottlenecks --form complement --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-mixed-complement	jkopt	025dcff3	25327fad	--panel bottlenecks --form mixed-complement --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-shifted	jkopt	025dcff3	25327fad	--panel bottlenecks --form shifted --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-mixed-shifted	jkopt	025dcff3	25327fad	--panel bottlenecks --form mixed-shifted --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-copies	jkopt	025dcff3	25327fad	--panel bottlenecks --form copies --orders 678281 --nodes 1 --count 3 --seed 797441
+held-closures-mixed-copies	jkopt	025dcff3	25327fad	--panel bottlenecks --form mixed-copies --orders 678281 --nodes 1 --count 3 --seed 797441
+held-early-ordered	jkopt	025dcff3	25327fad	--panel early-orders --form ordered --orders original reverse 678281 --nodes 1 --count 3 --seed 419211
+held-early-signed	jkopt	025dcff3	25327fad	--panel early-orders --form signed --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-redundant	jkopt	025dcff3	25327fad	--panel early-orders --form redundant --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-split	jkopt	025dcff3	25327fad	--panel early-orders --form split --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-odd	jkopt	025dcff3	25327fad	--panel early-orders --form odd --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-slack	jkopt	025dcff3	25327fad	--panel early-orders --form slack --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-expanded	jkopt	025dcff3	25327fad	--panel early-orders --form expanded --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-mixed	jkopt	025dcff3	25327fad	--panel early-orders --form mixed --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-objective	jkopt	025dcff3	25327fad	--panel early-orders --form objective --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-mixed-objective	jkopt	025dcff3	25327fad	--panel early-orders --form mixed-objective --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-complement	jkopt	025dcff3	25327fad	--panel early-orders --form complement --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-mixed-complement	jkopt	025dcff3	25327fad	--panel early-orders --form mixed-complement --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-shifted	jkopt	025dcff3	25327fad	--panel early-orders --form shifted --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-mixed-shifted	jkopt	025dcff3	25327fad	--panel early-orders --form mixed-shifted --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-copies	jkopt	025dcff3	25327fad	--panel early-orders --form copies --orders 678281 --nodes 1 --count 3 --seed 419211
+held-early-mixed-copies	jkopt	025dcff3	25327fad	--panel early-orders --form mixed-copies --orders 678281 --nodes 1 --count 3 --seed 419211
+held-amounts-ordered	jkopt	025dcff3	25327fad	--panel line-units --form ordered --orders original reverse 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-signed	jkopt	025dcff3	25327fad	--panel line-units --form signed --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-redundant	jkopt	025dcff3	25327fad	--panel line-units --form redundant --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-split	jkopt	025dcff3	25327fad	--panel line-units --form split --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-odd	jkopt	025dcff3	25327fad	--panel line-units --form odd --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-slack	jkopt	025dcff3	25327fad	--panel line-units --form slack --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-expanded	jkopt	025dcff3	25327fad	--panel line-units --form expanded --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-mixed	jkopt	025dcff3	25327fad	--panel line-units --form mixed --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-objective	jkopt	025dcff3	25327fad	--panel line-units --form objective --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-mixed-objective	jkopt	025dcff3	25327fad	--panel line-units --form mixed-objective --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-complement	jkopt	025dcff3	25327fad	--panel line-units --form complement --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-mixed-complement	jkopt	025dcff3	25327fad	--panel line-units --form mixed-complement --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-shifted	jkopt	025dcff3	25327fad	--panel line-units --form shifted --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-mixed-shifted	jkopt	025dcff3	25327fad	--panel line-units --form mixed-shifted --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-copies	jkopt	025dcff3	25327fad	--panel line-units --form copies --orders 678281 --nodes 1 --count 3 --seed 551083
+held-amounts-mixed-copies	jkopt	025dcff3	25327fad	--panel line-units --form mixed-copies --orders 678281 --nodes 1 --count 3 --seed 551083
+heap-original	jkopt-heap	025dcff3	25327fad	--panel compact --orders original --nodes 64
+heap-mixed	jkopt-heap	025dcff3	25327fad	--panel sample --orders 629413 --form mixed-shifted --nodes 1
+heap-copies	jkopt-heap	025dcff3	25327fad	--panel sample --orders 794439 --form mixed-copies --nodes 1
+heap-public-ordered	jkopt-heap	025dcff3	25327fad	--panel compact --form ordered --orders original reverse 794439 632519 --nodes 1 --only tr12-30
+heap-public-signed	jkopt-heap	025dcff3	25327fad	--panel compact --form signed --orders 794439 632519 --nodes 1 --only tr12-30
+heap-public-expanded	jkopt-heap	025dcff3	25327fad	--panel compact --form expanded --orders 794439 632519 --nodes 1 --only tr12-30
+heap-public-mixed-objective	jkopt-heap	025dcff3	25327fad	--panel compact --form mixed-objective --orders 794439 632519 --nodes 1 --only tr12-30
+heap-public-mixed-shifted	jkopt-heap	025dcff3	25327fad	--panel compact --form mixed-shifted --orders 794439 632519 --nodes 1 --only tr12-30
+heap-public-mixed-copies	jkopt-heap	025dcff3	25327fad	--panel compact --form mixed-copies --orders 794439 632519 --nodes 1 --only tr12-30
+heap-public-deeper	jkopt-heap	025dcff3	25327fad	--panel compact --orders original reverse 174387 --nodes 64 --only tr12-30
+heap-line-stock	jkopt-heap	025dcff3	25327fad	--panel line-balance --count 12 --seed 871549 --nodes 1 --orders original
+heap-line-peak	jkopt-heap	025dcff3	25327fad	--panel bottlenecks --count 24 --seed 748911 --nodes 1 --orders original
+heap-line-coords	jkopt-heap	025dcff3	25327fad	--panel bottlenecks --count 6 --seed 725993 --form mixed-shifted --nodes 1 --orders 962213
+heap-line-coords2	jkopt-heap	025dcff3	25327fad	--panel line-balance --count 6 --seed 312473 --form mixed-copies --nodes 1 --orders 729469
+heap-line-price	jkopt-heap	025dcff3	25327fad	--panel line-prices --count 16 --seed 805999 --form mixed-shifted --nodes 1 --orders 147119 323037
+heap-line-shared	jkopt-heap	025dcff3	25327fad	--panel shared-lots --count 12 --seed 497333 --form mixed-copies --nodes 1 --orders 589373 865577
+heap-fresh-cx	jkopt-heap	025dcff3	25327fad	--panel line-balance --seed 632281 --count 48 --nodes 1 --orders original
+heap-fresh-px	jkopt-heap	025dcff3	25327fad	--panel bottlenecks --seed 391611 --count 64 --nodes 1 --orders original
+heap-fresh-cm	jkopt-heap	025dcff3	25327fad	--panel line-balance --seed 192093 --count 120 --nodes 1 --orders original
+heap-fresh-pm	jkopt-heap	025dcff3	25327fad	--panel bottlenecks --seed 805823 --count 144 --nodes 1 --orders original
+heap-early-native	jkopt-heap	025dcff3	25327fad	--panel early-orders --seed 371209 --count 10 --nodes 1 --orders original
+heap-early-rewrite	jkopt-heap	025dcff3	25327fad	--panel early-orders --seed 371209 --count 3 --nodes 1 --orders 416317 --form mixed-copies
+heap-early-vary	jkopt-heap	025dcff3	25327fad	--panel early-orders --seed 636347 --count 10 --nodes 1 --orders 851701 913197 --form mixed-shifted
+heap-units-base	jkopt-heap	025dcff3	25327fad	--panel line-units --seed 881317 --count 10 --nodes 1 --orders original
+heap-units-copy	jkopt-heap	025dcff3	25327fad	--panel line-units --seed 881317 --count 3 --nodes 1 --orders 416317 --form mixed-copies
+heap-units-hold	jkopt-heap	025dcff3	25327fad	--panel line-units --seed 152178 --count 22 --nodes 1 --orders original
+heap-units-shift	jkopt-heap	025dcff3	25327fad	--panel line-units --seed 885113 --count 7 --nodes 1 --orders 851701 913197 --form mixed-shifted
+heap-prices-original	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 537319 --count 25 --nodes 1 --orders original
+heap-prices-rewrite	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 537319 --count 3 --nodes 1 --form mixed-copies --orders 416317
+heap-prices-independent	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 326471 --count 50 --nodes 1 --orders original
+heap-prices-held	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 957431 --count 140 --nodes 1 --orders original
+heap-prices-stress	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 521185 --count 18 --nodes 1 --orders 823431 992487 --form mixed-shifted
+heap-prices-added	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 187135 --count 58 --nodes 1 --orders original
+heap-prices-combined	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 592373 --count 12 --nodes 1 --orders 138464 268319 --form mixed-copies
+heap-held-prices	jkopt-heap	025dcff3	25327fad	--panel setup-prices --seed 421449 --count 55 --nodes 1 --orders original
+heap-held-line	jkopt-heap	025dcff3	25327fad	--panel line-balance --seed 571225 --count 42 --nodes 1 --orders original
+heap-held-stages	jkopt-heap	025dcff3	25327fad	--panel bottlenecks --seed 781401 --count 60 --nodes 1 --orders original
+heap-held-early	jkopt-heap	025dcff3	25327fad	--panel early-orders --seed 448346 --count 34 --nodes 1 --orders original
+heap-held-scaled	jkopt-heap	025dcff3	25327fad	--panel line-units --seed 626175 --count 45 --nodes 1 --orders original

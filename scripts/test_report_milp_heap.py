@@ -453,6 +453,69 @@ class HeapRecord(unittest.TestCase):
                 for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
                     self.assertEqual(a[key], b[key], (run["table"], instance, key))
 
+    def test_saved_lines_heap(self):
+        # Pair count and increases in allocations, bytes and live peak.
+        expected = {
+            "heap-original": (72, 0, 0, 0),
+            "heap-mixed": (24, 0, 0, 0),
+            "heap-copies": (24, 0, 0, 0),
+            "heap-public-ordered": (4, 0, 0, 0),
+            "heap-public-signed": (2, 0, 0, 0),
+            "heap-public-expanded": (2, 0, 0, 0),
+            "heap-public-mixed-objective": (2, 0, 0, 0),
+            "heap-public-mixed-shifted": (2, 0, 0, 0),
+            "heap-public-mixed-copies": (2, 0, 0, 0),
+            "heap-public-deeper": (3, 0, 0, 0),
+            "heap-line-stock": (72, 0, 0, 0),
+            "heap-line-peak": (96, 0, 0, 0),
+            "heap-line-coords": (24, 0, 0, 0),
+            "heap-line-coords2": (36, 0, 0, 0),
+            "heap-line-price": (96, 0, 0, 0),
+            "heap-line-shared": (96, 0, 0, 0),
+            "heap-fresh-cx": (288, 0, 0, 0),
+            "heap-fresh-px": (256, 0, 0, 0),
+            "heap-fresh-cm": (720, 0, 0, 0),
+            "heap-fresh-pm": (576, 0, 0, 0),
+            "heap-early-native": (50, 0, 0, 0),
+            "heap-early-rewrite": (15, 0, 0, 0),
+            "heap-early-vary": (100, 0, 0, 0),
+            "heap-units-base": (80, 0, 0, 0),
+            "heap-units-copy": (24, 0, 0, 0),
+            "heap-units-hold": (176, 0, 0, 0),
+            "heap-units-shift": (112, 0, 0, 0),
+            "heap-prices-original": (125, 0, 1, 1),
+            "heap-prices-rewrite": (15, 0, 0, 0),
+            "heap-prices-independent": (250, 0, 0, 0),
+            "heap-prices-held": (700, 0, 2, 2),
+            "heap-prices-stress": (180, 0, 0, 0),
+            "heap-prices-added": (290, 0, 1, 2),
+            "heap-prices-combined": (120, 0, 0, 0),
+            "heap-held-prices": (275, 0, 1, 1),
+            "heap-held-line": (252, 0, 0, 0),
+            "heap-held-stages": (240, 0, 0, 0),
+            "heap-held-early": (170, 0, 0, 0),
+            "heap-held-scaled": (360, 0, 0, 0),
+        }
+        for run, case, a, b in self.saved_pairs("lines", expected):
+            instance = case["name"]
+            if instance == "line_units-long-626189":
+                self.assertEqual(b["status"], "NodeLimit")
+                self.assertEqual(float(b["objective"]), float(case["objective"]))
+                self.assertEqual(float(b["bound"]), 1724929)
+                self.assertLessEqual(float(b["violation"]), 1e-8)
+            elif case["manifest"] == "generated" or instance == "tr12-30":
+                self.assertEqual(b["status"], "Optimal", instance)
+                if instance.startswith("setup_prices-"):
+                    self.assertLessEqual(int(b["nodes"]), 1, instance)
+                else:
+                    self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), instance)
+                self.assertAlmostEqual(float(b["objective"]), float(case["objective"]))
+                self.assertAlmostEqual(float(b["bound"]), float(case["objective"]))
+                self.assertLessEqual(float(b["violation"]), 1e-8, instance)
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (run["table"], instance, key))
+
     def saved_pairs(self, suite, expected):
         directory = (
             Path(__file__).resolve().parents[1] / "benchmarks/results/milp" / suite

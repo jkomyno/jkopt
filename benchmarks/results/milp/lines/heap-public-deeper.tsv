@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	64	jkopt	tr12-30	Optimal	130596	130596	0	0	0	15	837588	766392
+1	ordered	original	64	baseline	tr12-30	NodeLimit	130967	130153	0	64	4659	78571	39674392	2880362
+1	ordered	reverse	64	baseline	tr12-30	NodeLimit	130967	130153	0	64	5295	80844	38547684	2867522
+1	ordered	reverse	64	jkopt	tr12-30	Optimal	130596	130596	0	0	0	15	837588	766392
+1	ordered	174387	64	jkopt	tr12-30	Optimal	130596	130596	0	0	0	15	837588	766392
+1	ordered	174387	64	baseline	tr12-30	NodeLimit	130967	130153	0	64	5315	79834	40260683	2907436
