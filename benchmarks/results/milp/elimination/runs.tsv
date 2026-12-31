@@ -1,0 +1,82 @@
+table	tool	baseline	candidate	options
+sample	jkopt	99393f81	da03a5fd	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	99393f81	da03a5fd	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	99393f81	da03a5fd	--panel compact --orders original --rounds 3
+fixed	jkopt	99393f81	da03a5fd	--panel compact --orders original --nodes 64
+compact-mixed	jkopt	99393f81	da03a5fd	--panel compact --form mixed-shifted --orders 629413
+copies	jkopt	99393f81	da03a5fd	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	99393f81	da03a5fd	--panel sample --form mixed-copies --orders 683251 511597 371347
+wider	jkopt	99393f81	da03a5fd	--panel compact --form copies --orders 794439
+wider-mixed	jkopt	99393f81	da03a5fd	--panel compact --form mixed-copies --orders 794439
+broad-ordered	jkopt	99393f81	da03a5fd	--panel sample --form ordered --orders original reverse 874231 345967
+broad-signed	jkopt	99393f81	da03a5fd	--panel sample --form signed --orders 874231 345967
+broad-redundant	jkopt	99393f81	da03a5fd	--panel sample --form redundant --orders 874231 345967
+broad-split	jkopt	99393f81	da03a5fd	--panel sample --form split --orders 874231 345967
+broad-odd	jkopt	99393f81	da03a5fd	--panel sample --form odd --orders 874231 345967
+broad-slack	jkopt	99393f81	da03a5fd	--panel sample --form slack --orders 874231 345967
+broad-expanded	jkopt	99393f81	da03a5fd	--panel sample --form expanded --orders 874231 345967
+broad-mixed	jkopt	99393f81	da03a5fd	--panel sample --form mixed --orders 874231 345967
+broad-objective	jkopt	99393f81	da03a5fd	--panel sample --form objective --orders 874231 345967
+broad-mixed-objective	jkopt	99393f81	da03a5fd	--panel sample --form mixed-objective --orders 874231 345967
+broad-complement	jkopt	99393f81	da03a5fd	--panel sample --form complement --orders 874231 345967
+broad-mixed-complement	jkopt	99393f81	da03a5fd	--panel sample --form mixed-complement --orders 874231 345967
+broad-shifted	jkopt	99393f81	da03a5fd	--panel sample --form shifted --orders 874231 345967
+broad-mixed-shifted	jkopt	99393f81	da03a5fd	--panel sample --form mixed-shifted --orders 874231 345967
+broad-copies	jkopt	99393f81	da03a5fd	--panel sample --form copies --orders 874231 345967
+broad-mixed-copies	jkopt	99393f81	da03a5fd	--panel sample --form mixed-copies --orders 874231 345967
+public-ordered	jkopt	99393f81	da03a5fd	--panel sample --form ordered --orders original reverse 874231 345967 96317 --nodes 10000 --only flugplinf
+public-signed	jkopt	99393f81	da03a5fd	--panel sample --form signed --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-redundant	jkopt	99393f81	da03a5fd	--panel sample --form redundant --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-split	jkopt	99393f81	da03a5fd	--panel sample --form split --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-odd	jkopt	99393f81	da03a5fd	--panel sample --form odd --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-slack	jkopt	99393f81	da03a5fd	--panel sample --form slack --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-expanded	jkopt	99393f81	da03a5fd	--panel sample --form expanded --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-mixed	jkopt	99393f81	da03a5fd	--panel sample --form mixed --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-objective	jkopt	99393f81	da03a5fd	--panel sample --form objective --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-mixed-objective	jkopt	99393f81	da03a5fd	--panel sample --form mixed-objective --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-complement	jkopt	99393f81	da03a5fd	--panel sample --form complement --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-mixed-complement	jkopt	99393f81	da03a5fd	--panel sample --form mixed-complement --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-shifted	jkopt	99393f81	da03a5fd	--panel sample --form shifted --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-mixed-shifted	jkopt	99393f81	da03a5fd	--panel sample --form mixed-shifted --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-copies	jkopt	99393f81	da03a5fd	--panel sample --form copies --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+public-mixed-copies	jkopt	99393f81	da03a5fd	--panel sample --form mixed-copies --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+generated-stock-small	jkopt	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --orders original
+generated-stock-shift	jkopt	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --form mixed-shifted --orders 138795 799241
+generated-stock-copy	jkopt	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --form mixed-copies --orders 559821 298447
+generated-stock-broad	jkopt	99393f81	da03a5fd	--panel stock-bands --count 96 --seed 210945 --orders original --nodes 1
+generated-stock-wider	jkopt	99393f81	da03a5fd	--panel stock-bands --count 16 --seed 210945 --orders 74981 658719 --form mixed-copies --nodes 1
+generated-local-new	jkopt	99393f81	da03a5fd	--panel local-costs --count 18 --seed 245931 --orders original --nodes 1
+generated-local-mixed	jkopt	99393f81	da03a5fd	--panel local-costs --count 12 --seed 245931 --orders 74981 658719 --form mixed-shifted --nodes 1
+generated-local-copy	jkopt	99393f81	da03a5fd	--panel local-costs --count 12 --seed 245931 --orders 57113 194321 --form mixed-copies --nodes 1
+limit-ordered	jkopt	99393f81	da03a5fd	--panel sample --form ordered --orders original reverse 503279 921805 143773 --nodes 1 --only flugplinf
+limit-mixed-shifted	jkopt	99393f81	da03a5fd	--panel sample --form mixed-shifted --orders 503279 921805 143773 --nodes 1 --only flugplinf
+limit-mixed-copies	jkopt	99393f81	da03a5fd	--panel sample --form mixed-copies --orders 503279 921805 143773 --nodes 1 --only flugplinf
+held-stock-bands-original	jkopt	99393f81	da03a5fd	--panel stock-bands --seed 7945928 --count 92 --nodes 1 --orders original
+held-stock-bands-mixed-shifted	jkopt	99393f81	da03a5fd	--panel stock-bands --seed 7954949 --count 24 --nodes 1 --orders 849571 501937 --form mixed-shifted
+held-stock-bands-mixed-copies	jkopt	99393f81	da03a5fd	--panel stock-bands --seed 7963970 --count 24 --nodes 1 --orders 380127 546521 --form mixed-copies
+held-local-costs-original	jkopt	99393f81	da03a5fd	--panel local-costs --seed 7957345 --count 92 --nodes 1 --orders original
+held-local-costs-mixed-shifted	jkopt	99393f81	da03a5fd	--panel local-costs --seed 7966366 --count 24 --nodes 1 --orders 849571 501937 --form mixed-shifted
+held-local-costs-mixed-copies	jkopt	99393f81	da03a5fd	--panel local-costs --seed 7975387 --count 24 --nodes 1 --orders 380127 546521 --form mixed-copies
+heap-original	jkopt-heap	99393f81	da03a5fd	--panel compact --orders original --nodes 64
+heap-mixed	jkopt-heap	99393f81	da03a5fd	--panel sample --orders 629413 --form mixed-shifted --nodes 1
+heap-copies	jkopt-heap	99393f81	da03a5fd	--panel sample --orders 794439 --form mixed-copies --nodes 1
+heap-public-ordered	jkopt-heap	99393f81	da03a5fd	--panel sample --form ordered --orders original reverse 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-public-signed	jkopt-heap	99393f81	da03a5fd	--panel sample --form signed --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-public-expanded	jkopt-heap	99393f81	da03a5fd	--panel sample --form expanded --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-public-mixed	jkopt-heap	99393f81	da03a5fd	--panel sample --form mixed --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-public-mixed-shifted	jkopt-heap	99393f81	da03a5fd	--panel sample --form mixed-shifted --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-public-mixed-copies	jkopt-heap	99393f81	da03a5fd	--panel sample --form mixed-copies --orders 874231 345967 96317 --nodes 10000 --only flugplinf
+heap-generated-stock-small	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --orders original
+heap-generated-stock-shift	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --form mixed-shifted --orders 138795 799241
+heap-generated-stock-copy	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --count 10 --seed 470136 --nodes 64 --form mixed-copies --orders 559821 298447
+heap-generated-stock-broad	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --count 96 --seed 210945 --orders original --nodes 1
+heap-generated-stock-wider	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --count 16 --seed 210945 --orders 74981 658719 --form mixed-copies --nodes 1
+heap-generated-local-new	jkopt-heap	99393f81	da03a5fd	--panel local-costs --count 18 --seed 245931 --orders original --nodes 1
+heap-generated-local-mixed	jkopt-heap	99393f81	da03a5fd	--panel local-costs --count 12 --seed 245931 --orders 74981 658719 --form mixed-shifted --nodes 1
+heap-generated-local-copy	jkopt-heap	99393f81	da03a5fd	--panel local-costs --count 12 --seed 245931 --orders 57113 194321 --form mixed-copies --nodes 1
+heap-held-stock-bands-original	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --seed 7945928 --count 92 --nodes 1 --orders original
+heap-held-stock-bands-mixed-shifted	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --seed 7954949 --count 24 --nodes 1 --orders 849571 501937 --form mixed-shifted
+heap-held-stock-bands-mixed-copies	jkopt-heap	99393f81	da03a5fd	--panel stock-bands --seed 7963970 --count 24 --nodes 1 --orders 380127 546521 --form mixed-copies
+heap-held-local-costs-original	jkopt-heap	99393f81	da03a5fd	--panel local-costs --seed 7957345 --count 92 --nodes 1 --orders original
+heap-held-local-costs-mixed-shifted	jkopt-heap	99393f81	da03a5fd	--panel local-costs --seed 7966366 --count 24 --nodes 1 --orders 849571 501937 --form mixed-shifted
+heap-held-local-costs-mixed-copies	jkopt-heap	99393f81	da03a5fd	--panel local-costs --seed 7975387 --count 24 --nodes 1 --orders 380127 546521 --form mixed-copies

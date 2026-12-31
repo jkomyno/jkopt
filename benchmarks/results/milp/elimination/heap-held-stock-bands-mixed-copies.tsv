@@ -1,0 +1,481 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963970	Optimal	3365	3365	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963970	NodeLimit		3283.0461489088575		1	14	167	24496	13793
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963970	NodeLimit		3583.1935203778235		1	14	166	23472	13793
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963970	Optimal	3709	3709	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963970	Optimal	4314	4314	0.000000000000021316282072803006	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963970	NodeLimit		4268.1934065934065		1	13	168	26544	13793
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963970	NodeLimit		3404.6299694189597		1	14	165	25164	15107
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963970	Optimal	3488	3488	0	0	0	59	8557	5328
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963970	Optimal	8988	8988	0.0000000000000017763568394002505	0	0	59	17012	10584
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963970	NodeLimit	9417.361167119852	8151.151757434502	0.0000000000012114753644709708	1	927	3439	2800190	168392
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963971	NodeLimit		4725.204167978486		1	3220	10090	7214372	134414
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963971	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963971	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963971	NodeLimit		4852.687487879385		1	3221	10352	7210536	133710
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963971	NodeLimit		4593.656299146367		1	3219	10577	7325786	134734
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963971	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963971	Infeasible				0	0	53	14186	9952
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963971	NodeLimit		4173.140345981832		1	3223	9404	6921789	150922
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963971	NodeLimit		9432.854652262404		1	3245	11178	12580290	244511
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963971	Infeasible				0	0	54	36166	29248
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963972	Optimal	2576	2576	0.000000000000014210854715202004	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963972	NodeLimit		2514.285450208706		1	10	164	22640	13345
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963972	NodeLimit		1706.0628726154464		1	10	164	22640	13345
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963972	Optimal	1898	1898	0.000000000000014210854715202004	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963972	Optimal	2539	2539	0.000000000000014210854715202004	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963972	NodeLimit		2364.7187318338324		1	13	163	21936	13025
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963972	NodeLimit		2275.3072521236472		1	10	164	24340	14659
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963972	Optimal	2421	2421	0.0000000000000026645352591003757	0	0	59	8557	5328
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963972	Optimal	7212	7212	0.000000000000005329070518200751	0	0	59	17012	10584
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963972	NodeLimit	7914.160683342903	6417.560175516563	0.00000000000012523315717771766	1	606	2304	1860602	153682
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963973	NodeLimit		3207.6259099216304		1	14	171	34800	20188
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963973	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963973	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963973	NodeLimit		3585.2324996482334		1	14	170	34736	20124
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963973	NodeLimit		2898.060119047619		1	15	167	33072	19260
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963973	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963973	Infeasible				0	0	53	10950	7943
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963973	NodeLimit		3284.1286343154266		1	17	169	39723	22854
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963973	NodeLimit		8866.997581092992		1	3245	11149	13959648	272740
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963973	Infeasible				0	0	53	23462	16932
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963974	Optimal	2668	2668	0.00000000000004263256414560601	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963974	NodeLimit		2519.8637860941476		1	12	163	22640	13345
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963974	NodeLimit		2051.443088112438		1	14	163	22192	13409
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963974	Optimal	2289	2289	0.00000000000004263256414560601	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963974	Optimal	2138	2138	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963974	NodeLimit		1746.6792929292928		1	15	167	24496	13793
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963974	NodeLimit		3200.706349206349		1	15	166	26128	15059
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963974	Optimal	3216	3216	0	0	0	59	8533	5304
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963974	Optimal	6810	6810	0.0000000000000008881784197001252	0	0	60	30700	23856
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963974	NodeLimit	7320	6241.4408652868215	0.00000000000011368683772161603	1	31	230	78457	30790
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963975	NodeLimit		2690.2147716290965		1	13	169	29515	16978
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963975	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963975	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963975	NodeLimit		3342.6735432330825		1	16	169	29451	16946
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963975	NodeLimit		3286.188860273695		1	17	172	31115	17810
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963975	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963975	Infeasible				0	0	56	9966	6800
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963975	NodeLimit		3611.429291310541		1	14	168	33310	19654
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963975	NodeLimit		7888.012392012506		1	3236	10217	9660000	197113
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963975	Infeasible				0	0	53	17268	12060
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963976	Optimal	5432	5432	0	0	0	54	12290	8364
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963976	NodeLimit	5432	4863.2807257548275	0.00000000000022737367544323206	1	26	202	58741	25279
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963976	NodeLimit	4910	4307.357135381202	0.00000000000002842170943040401	1	22	200	53965	25279
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963976	Optimal	4706	4706	0.00000000000002842170943040401	0	0	54	12290	8364
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963976	Optimal	5572	5572	0	0	0	54	12290	8364
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963976	NodeLimit		4857.1711272019875		1	3224	10574	7229145	128066
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963976	NodeLimit	4349.999999999997	4006.0362620230735	0.000000000004604316927725449	1	3234	9348	7352084	146572
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963976	Optimal	4150	4150	0.0000000000000008881784197001252	0	0	56	14416	9640
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963976	Optimal	8944	8944	0	0	0	57	38334	30176
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963976	NodeLimit	10271	8415.38051011243	0.00000000000010658141036401503	1	40	318	113408	59212
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963977	NodeLimit		4614.73611487844		1	23	171	34824	20172
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963977	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963977	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963977	NodeLimit		4153.02727171043		1	16	172	36848	20188
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963977	NodeLimit		3666.9375110889387		1	16	173	36976	20252
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963977	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963977	Infeasible				0	0	53	10998	7991
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963977	NodeLimit		3618.0401350500033		1	19	168	37671	22950
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963977	NodeLimit		7724.765155715514		1	3228	11284	11015638	215818
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963977	Infeasible				0	0	53	18621	13052
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963978	Optimal	4649	4649	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963978	NodeLimit		4589.263386598041		1	20	171	34048	18381
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963978	NodeLimit		3126.4326793709893		1	18	171	33024	18893
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963978	Optimal	3198	3198	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963978	Optimal	4083	4083	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963978	NodeLimit		3654.278759398496		1	17	170	33280	18989
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963978	NodeLimit		3191.5541084398346		1	14	170	36914	21783
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963978	Optimal	3462	3462	0.000000000000005329070518200751	0	0	59	11969	7500
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963978	Optimal	7905	7905	0	0	0	56	19069	12316
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963978	NodeLimit	8217.985239995642	7211.608724680322	0.0000000000005599333644858816	1	735	2829	2700240	197945
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963979	NodeLimit		4020.8841394587234		1	18	172	31115	17810
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963979	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963979	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963979	NodeLimit		3568.9174303865907		1	16	171	30987	17714
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963979	NodeLimit		5009.400144813059		1	16	170	29963	17714
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963979	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963979	Infeasible				0	0	56	9966	6800
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963979	NodeLimit		3461.997209972355		1	16	171	35438	19814
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963979	NodeLimit		6144.326514940383		1	3234	10855	9710098	197209
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963979	Infeasible				0	0	53	17268	12060
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963980	Optimal	6078	6078	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963980	NodeLimit		5617.945919057278		1	19	170	33920	18317
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963980	NodeLimit		5337.127352779306		1	26	175	40064	21573
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963980	Optimal	5910	5910	0.000000000000021316282072803006	0	0	59	10569	6471
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963980	Optimal	5164	5164	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963980	NodeLimit		4591.833043493723		1	19	171	38016	18317
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963980	NodeLimit		3697.5638270575405		1	20	171	36866	21847
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963980	Optimal	3782	3782	0.00000000000002842170943040401	0	0	59	11969	7500
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963980	Optimal	10950	10950	0	0	0	56	19069	12316
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963980	NodeLimit		9828.26084909501		1	3236	11156	11025929	199657
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963981	NodeLimit		6978.439435346708		1	3224	10419	7293568	134542
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963981	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963981	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963981	NodeLimit		6177.376322093796		1	3230	10361	7449088	134478
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963981	NodeLimit		5223.8318393258705		1	3225	9555	6692576	134542
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963981	Infeasible				0	0	55	13510	9072
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963981	Infeasible				0	0	53	14186	9952
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963981	NodeLimit		6265.293428272815		1	3233	10009	7184407	151194
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963981	NodeLimit		11413.159899639024		1	3244	11399	12790595	245911
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963981	Infeasible				0	0	54	30566	23648
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963982	Optimal	6245	6245	0.000000000000010658141036401503	0	0	59	12106	7434
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963982	NodeLimit		5959.968995395853		1	23	173	40982	22466
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963982	NodeLimit		5364.1044335528		1	24	172	37702	21770
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963982	Optimal	5572	5572	0.000000000000007105427357601002	0	0	59	12106	7434
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963982	Optimal	4472	4472	0	0	0	59	12106	7434
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963982	NodeLimit		3667.1960504325566		1	23	174	45078	22466
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963982	NodeLimit		3628.759314429795		1	20	168	42069	25520
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963982	Optimal	3697	3697	0.000000000000005329070518200751	0	0	55	13091	8768
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963982	Optimal	7851	7851	0.000000000000007105427357601002	0	0	56	22854	14868
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963982	NodeLimit	8137	6911.326411832231	0.000000000000007105427357601002	1	40	337	135368	64994
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963983	NodeLimit		3185.4047619047615		1	17	172	33035	17714
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963983	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963983	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963983	NodeLimit		4221.375920790151		1	20	171	30987	17714
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963983	NodeLimit		4180.363097821161		1	17	172	32651	17554
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963983	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963983	Infeasible				0	0	56	9966	6800
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963983	Infeasible				1	23	168	36022	21470
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963983	NodeLimit		6131.38856372279		1	3228	10642	9710093	197089
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963983	Infeasible				0	0	53	17268	12060
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963984	Optimal	6227	6227	0.0000000000000006661338147750939	0	0	54	12290	8364
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963984	NodeLimit	6259	5773.074188033767	0.000000000000005329070518200751	1	23	200	52629	24511
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963984	NodeLimit	7729.113929138686	6607.918901443148	0.00000000000009237055564881302	1	1055	3676	2592413	126410
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963984	Optimal	7204	7204	0.0000000000000006661338147750939	0	0	54	12290	8364
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963984	Optimal	7012	7012	0.000000000000014210854715202004	0	0	54	12290	8364
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963984	NodeLimit	7469.3163504341255	6328.8110388340765	0.00000000000007815970093361102	1	1563	5164	3365143	124962
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963984	NodeLimit	5562	4704.121810780215	0	1	25	203	59941	29582
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963984	Optimal	4837	4837	0.00000000000000005551115123125783	0	0	56	14416	9640
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963984	Optimal	11620	11620	0.000000000000007105427357601002	0	0	57	36710	28552
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963984	NodeLimit	12413.082197159189	10634.43635127338	0.0000000000017621459846850485	1	949	3528	3978337	227294
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963985	NodeLimit		4811.4701843130415		1	15	169	33264	19420
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963985	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963985	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963985	NodeLimit		5068.431784881785		1	15	169	33264	19420
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963985	NodeLimit		5384.17384085213		1	17	171	34800	20188
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963985	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963985	Infeasible				0	0	53	10998	7991
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963985	NodeLimit		4534.113026819923		1	14	166	37479	22790
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963985	NodeLimit		10356.572725490834		1	3238	11273	10923550	212490
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963985	Infeasible				0	0	53	18621	13052
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963986	Optimal	3882	3882	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963986	NodeLimit		3752.8297026688765		1	16	168	25520	14305
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963986	NodeLimit		3967.6760620915034		1	12	163	21936	13025
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963986	Optimal	4812	4812	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963986	Optimal	2714	2714	0.0000000000000017763568394002505	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963986	NodeLimit		2657.780603448276		1	11	167	26480	13729
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963986	NodeLimit		3630.2217405582924		1	15	167	26308	15619
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963986	Optimal	3682	3682	0	0	0	59	8557	5328
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963986	Optimal	9824	9824	0.00000000000000011102230246251565	0	0	60	26820	19976
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963986	NodeLimit	10420.44537957034	9016.489391510091	0.0000000000010436096431476471	1	3231	10758	9133186	155826
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963987	NodeLimit		3068.853669807523		1	16	170	34736	20124
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963987	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963987	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963987	NodeLimit		2910.9724945318776		1	14	171	36784	20124
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963987	NodeLimit		3427.301998299319		1	18	172	40816	20092
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963987	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963987	Infeasible				0	0	53	10950	7943
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963987	NodeLimit		3534.9704747397814		1	18	168	39483	22758
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963987	NodeLimit		8130.827845703932		1	3235	10790	10704950	215754
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963987	Infeasible				0	0	53	18621	13052
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963988	Optimal	2047	2047	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963988	NodeLimit		1908.767427580718		1	10	162	21872	12961
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963988	NodeLimit		2125.015532544379		1	10	164	22960	13025
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963988	Optimal	2289	2289	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963988	Optimal	2374	2374	0.0000000000000026645352591003757	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963988	NodeLimit		2230.842248136965		1	16	165	22704	13409
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963988	NodeLimit		2352.607003955878		1	17	167	26308	15619
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963988	Optimal	2437	2437	0	0	0	59	8557	5328
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963988	Optimal	9064	9064	0.000000000000003552713678800501	0	0	59	17012	10584
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963988	NodeLimit	9210	8427.006535615887	0.00000000000028421709430404007	1	34	221	71439	30662
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963989	NodeLimit		2321.3279936974786		1	12	166	24770	14226
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963989	Infeasible				0	0	56	7835	5209
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963989	Infeasible				0	0	56	7835	5209
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963989	NodeLimit		1435.4242920540996		1	11	166	26562	14098
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963989	NodeLimit		1232.8033333333333		1	10	165	24706	14162
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963989	Infeasible				0	0	56	7835	5209
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963989	Infeasible				0	0	56	8333	5629
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963989	NodeLimit		1399.4052483587316		1	10	167	32432	15370
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963989	NodeLimit		4928.1435002259905		1	3223	10913	9024404	164826
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963989	Infeasible				0	0	56	16628	11200
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963990	Optimal	5623	5623	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963990	NodeLimit		5065.914604810996		1	21	170	32384	19053
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963990	NodeLimit		4771.154754900599		1	18	171	33408	19085
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963990	Optimal	5161	5161	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963990	Optimal	4085	4085	0	0	0	59	10569	6471
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963990	NodeLimit		3769.918269204814		1	15	168	31808	18253
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963990	NodeLimit		4225.601846619917		1	19	171	36082	21911
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963990	Optimal	4339	4339	0.0000000000000008881784197001252	0	0	59	11969	7500
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963990	Optimal	8041	8041	0.000000000000005329070518200751	0	0	56	22854	14868
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963990	NodeLimit	8566	7217.81793296494	0.0000000000004973799150320701	1	42	335	137976	64770
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963991	NodeLimit		4239.046373019655		1	17	169	28555	17042
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963991	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963991	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963991	NodeLimit		4669.867001063992		1	17	171	31627	17042
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963991	NodeLimit		3149.6714225589226		1	13	170	31499	16946
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963991	Infeasible				0	0	58	9341	6088
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963991	Infeasible				0	0	56	9966	6800
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963991	NodeLimit		3202.2825757575747		1	15	168	32294	19718
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963991	NodeLimit		5893.525718993542		1	3230	11199	10011028	196769
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963991	Infeasible				0	0	53	17268	12060
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963992	Optimal	2271	2271	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963992	NodeLimit		2186.4246264359085		1	10	162	21872	13217
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963992	NodeLimit		3338.7086905400915		1	12	165	22704	13409
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963992	Optimal	3486	3486	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963992	Optimal	2320	2320	0	0	0	59	7995	4857
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963992	NodeLimit		1941.2703303062679		1	11	165	23408	13729
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963992	NodeLimit		2787.5525392640147		1	13	168	26764	15875
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963992	Optimal	2831	2831	0	0	0	59	8557	5328
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963992	Optimal	8598	8598	0	0	0	60	29788	22944
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963992	NodeLimit	9336	7958.407063729769	0.00000000000002842170943040401	1	37	309	86563	46732
+1	mixed-copies	380127	1	baseline	stock_bands-whole-7963993	NodeLimit		3027.292258623069		1	18	171	34800	20188
+1	mixed-copies	380127	1	jkopt	stock_bands-whole-7963993	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-scaled-7963993	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	baseline	stock_bands-scaled-7963993	NodeLimit		3070.4616557734203		1	15	168	33136	19324
+1	mixed-copies	380127	1	baseline	stock_bands-signed-7963993	NodeLimit		3788.8415062707913		1	18	171	34800	20188
+1	mixed-copies	380127	1	jkopt	stock_bands-signed-7963993	Infeasible				0	0	56	10361	6967
+1	mixed-copies	380127	1	jkopt	stock_bands-bands-7963993	Infeasible				0	0	53	10950	7943
+1	mixed-copies	380127	1	baseline	stock_bands-bands-7963993	NodeLimit		4072.879065081782		1	17	168	37731	22854
+1	mixed-copies	380127	1	baseline	stock_bands-long-7963993	NodeLimit		8483.026236651049		1	3235	11083	11295090	211274
+1	mixed-copies	380127	1	jkopt	stock_bands-long-7963993	Infeasible				0	0	53	18621	13052
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963970	NodeLimit		3283.0461489088575		1	11	163	23402	13865
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963970	Optimal	3365	3365	0.00000000000004263256414560601	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963970	Optimal	3709	3709	0.00000000000002842170943040401	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963970	NodeLimit		3583.1935203778235		1	11	165	24170	14249
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963970	NodeLimit		4268.1934065934065		1	17	170	29546	15401
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963970	Optimal	4314	4314	0.000000000000007105427357601002	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963970	Optimal	3488	3488	0.000000000000014210854715202004	0	0	59	8705	5096
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963970	NodeLimit		3404.6299694189597		1	14	166	25512	14214
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963970	NodeLimit	9306.909489900103	8151.151757434502	0.00000000000007993605777301127	1	608	2359	1849333	174770
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963970	Optimal	8988	8988	0.000000000000010658141036401503	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963971	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963971	NodeLimit		4725.204167978486		1	3220	10244	7433024	137528
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963971	NodeLimit		4852.687487879385		1	3220	10557	7140344	136760
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963971	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963971	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963971	NodeLimit		4593.656299146367		1	3218	10597	7353940	137720
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963971	NodeLimit		4173.140345981832		1	3223	9396	6888842	153514
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963971	Infeasible				0	0	52	15507	10568
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963971	Infeasible				0	0	56	43318	33456
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963971	NodeLimit		9432.854652262404		1	3246	11399	13431459	267960
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963972	NodeLimit		2514.2854502087057		1	12	167	26410	15337
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963972	Optimal	2576	2576	0.000000000000014210854715202004	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963972	Optimal	1898	1898	0.00000000000005684341886080802	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963972	NodeLimit		1706.0628726154464		1	10	164	24106	14185
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963972	NodeLimit		2364.718731833833		1	11	163	23402	13865
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963972	Optimal	2539	2539	0.000000000000014210854715202004	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963972	Optimal	2421	2421	0.000000000000014210854715202004	0	0	59	8705	5096
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963972	NodeLimit		2275.3072521236472		1	10	162	22896	13382
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963972	NodeLimit	7351	6417.560175516563	0.0000000000011368683772161603	1	30	240	93012	34128
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963972	Optimal	7212	7212	0.00000000000005684341886080802	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963973	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963973	NodeLimit		3207.6259099216304		1	13	173	38358	22178
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963973	NodeLimit		3585.2324996482334		1	14	173	38358	22178
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963973	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963973	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963973	NodeLimit		2898.060119047619		1	15	171	38166	22018
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963973	NodeLimit		3284.1286343154266		1	18	173	38922	22515
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963973	Infeasible				0	0	58	13085	8287
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963973	Infeasible				0	0	56	48230	37988
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963973	NodeLimit		8866.997581092992		1	3241	11296	14130344	272152
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963974	NodeLimit		2519.8637860941476		1	12	165	24874	14569
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963974	Optimal	2668	2668	0.000000000000014210854715202004	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963974	Optimal	2289	2289	0.00000000000004263256414560601	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963974	NodeLimit		2051.4430881124376		1	14	165	24426	14633
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963974	NodeLimit		1746.6792929292928		1	15	167	25962	14633
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963974	Optimal	2138	2138	0.0000000000000008881784197001252	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963974	Optimal	3216	3216	0.00000000000005684341886080802	0	0	59	8681	5072
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963974	NodeLimit		3200.706349206349		1	15	167	25580	14230
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963974	NodeLimit	7959.906691084649	6241.440865286821	0.00000000000008526512829121202	1	31	224	81667	36399
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963974	Optimal	6810	6810	0	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963975	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963975	NodeLimit		2690.2147716290965		1	13	169	33674	19888
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963975	NodeLimit		3342.6735432330825		1	17	170	35658	19856
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963975	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963975	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963975	NodeLimit		3286.188860273695		1	17	170	33738	19952
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963975	NodeLimit		3611.429291310541		1	15	169	32034	18179
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963975	Infeasible				0	0	56	9922	6352
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963975	Infeasible				0	0	56	37008	28700
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963975	NodeLimit		7888.012392012506		1	3236	10310	10219750	219714
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963976	NodeLimit	5432	4863.2807257548275	0.000000000000005329070518200751	1	26	200	55537	25829
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963976	Optimal	5432	5432	0.000000000000005329070518200751	0	0	57	28574	22836
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963976	Optimal	4706	4706	0.000000000000003552713678800501	0	0	57	28574	22836
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963976	NodeLimit	5210	4307.357135381202	0.00000000000004263256414560601	1	23	202	57073	26597
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963976	NodeLimit		4857.1711272019875		1	3223	10535	7281306	131306
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963976	Optimal	5572	5572	0.000000000000014210854715202004	0	0	57	28574	22836
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963976	Optimal	4150	4150	0.0000000000000004440892098500626	0	0	57	23834	17924
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963976	NodeLimit	4707	4006.036262023074	0.00000000000008526512829121202	1	26	205	61855	28845
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963976	NodeLimit	9296.435996544202	8415.38051011243	0.00000000000006750155989720952	1	1643	5764	6619014	241042
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963976	Optimal	8944	8944	0.00000000000002842170943040401	0	0	59	40581	29308
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963977	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963977	NodeLimit		4614.73611487844		1	20	172	38230	22082
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963977	NodeLimit		4153.02727171043		1	16	172	38870	21410
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963977	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963977	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963977	NodeLimit		3666.937511088938		1	16	175	40534	22242
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963977	NodeLimit		3618.0401350500038		1	17	174	40918	23643
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963977	Infeasible				0	0	58	13109	8311
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963977	Infeasible				0	0	55	23298	15064
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963977	NodeLimit		7724.765155715514		1	3180	11348	11264581	226310
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963978	NodeLimit		4589.263386598041		1	19	175	39142	21139
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963978	Optimal	4649	4649	0.0000000000000002220446049250313	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963978	Optimal	3198	3198	0	0	0	61	13165	7588
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963978	NodeLimit		3126.4326793709893		1	18	174	37094	21139
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963978	NodeLimit		3654.278759398496		1	17	172	36838	20979
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963978	Optimal	4083	4083	0.00000000000002842170943040401	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963978	Optimal	3462	3462	0.00000000000002842170943040401	0	0	59	11601	6852
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963978	NodeLimit		3191.5541084398346		1	16	169	33512	19115
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963978	NodeLimit	8530.497834275346	7211.608724680322	0.0000000000003410605131648481	1	30	351	136534	67251
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963978	Optimal	7905	7905	0.00000000000022737367544323206	0	0	58	23825	14380
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963979	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963979	NodeLimit		4020.8841394587234		1	18	171	35786	19952
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963979	NodeLimit		3568.9174303865907		1	16	169	33610	19856
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963979	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963979	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963979	NodeLimit		5009.400144813059		1	16	169	33610	19856
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963979	NodeLimit		3461.997209972355		1	16	171	37682	18019
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963979	Infeasible				0	0	56	9922	6352
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963979	Infeasible				0	0	56	38736	30428
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963979	NodeLimit		6144.326514940383		1	3234	10881	10472792	219746
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963980	NodeLimit		5617.945919057278		1	18	172	37478	20307
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963980	Optimal	6078	6078	0.0000000000000017763568394002505	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963980	Optimal	5910	5910	0.000000000000003552713678800501	0	0	61	13165	7588
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963980	NodeLimit		5337.127352779306		1	24	174	40422	21747
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963980	NodeLimit		4591.8330434937225		1	17	175	43110	21075
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963980	Optimal	5164	5164	0	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963980	Optimal	3782	3782	0.00000000000022737367544323206	0	0	59	11601	6852
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963980	NodeLimit		3697.5638270575405		1	16	171	34936	19883
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963980	NodeLimit		9828.26084909501		1	3235	11098	11557556	210625
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963980	Optimal	10950	10950	0.00000000000022737367544323206	0	0	58	23825	14380
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963981	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963981	NodeLimit		6978.439435346708		1	3224	10597	7370304	137592
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963981	NodeLimit		6177.376322093796		1	3237	10351	7439993	143212
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963981	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963981	Infeasible				0	0	53	14376	9584
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963981	NodeLimit		5223.831839325871		1	3218	9289	6652680	137592
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963981	NodeLimit		6265.293428272815		1	3203	10106	7147389	148160
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963981	Infeasible				0	0	52	15507	10568
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963981	Infeasible				0	0	56	36270	26408
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963981	NodeLimit		11413.159899639026		1	3247	11506	13216739	268976
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963982	NodeLimit		5959.968995395852		1	23	176	44332	24185
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963982	Optimal	6245	6245	0.000000000000007105427357601002	0	0	61	14630	8436
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963982	Optimal	5572	5572	0.00000000000011368683772161603	0	0	61	14630	8436
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963982	NodeLimit		5364.1044335528		1	26	176	42460	24193
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963982	NodeLimit		3667.1960504325566		1	23	176	48300	24121
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963982	Optimal	4472	4472	0.00000000000011368683772161603	0	0	61	14630	8436
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963982	Optimal	3697	3697	0.000000000000007105427357601002	0	0	61	14582	8388
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963982	NodeLimit		3628.759314429795		1	20	175	44264	25049
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963982	NodeLimit	8377.385461457889	6911.326411832231	0.00000000000025579538487363607	1	680	2698	3159594	254635
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963982	Optimal	7851	7851	0.000000000000014210854715202004	0	0	59	42542	30732
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963983	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963983	NodeLimit		3185.4047619047615		1	17	170	35658	19856
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963983	NodeLimit		4221.375920790152		1	20	169	33610	19856
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963983	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963983	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963983	NodeLimit		4180.363097821161		1	17	171	35786	19952
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963983	Infeasible				1	23	167	33618	19499
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963983	Infeasible				0	0	56	9922	6352
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963983	Infeasible				0	0	56	34960	26652
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963983	NodeLimit		6131.38856372279		1	3228	10375	9975160	219970
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963984	NodeLimit	7497	5773.074188033767	0.00000000000011368683772161603	1	28	204	60145	28133
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963984	Optimal	6227	6227	0.000000000000003552713678800501	0	0	57	28510	22772
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963984	Optimal	7204	7204	0.0000000000000017763568394002505	0	0	57	28510	22772
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963984	NodeLimit	7961.924353403606	6607.918901443148	0.0000000000000737188088351104	1	2271	7571	5414465	133106
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963984	NodeLimit	7062	6328.8110388340765	0.000000000000007105427357601002	1	1760	5522	3803528	134642
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963984	Optimal	7012	7012	0.000000000000007105427357601002	0	0	57	28510	22772
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963984	Optimal	4837	4837	0.000000000000007105427357601002	0	0	56	15106	9588
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963984	NodeLimit	5477	4704.121810780216	0.000000000000007105427357601002	1	28	204	59679	28909
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963984	NodeLimit	12489.423723263208	10634.43635127338	0.0000000000003410605131648481	1	1332	4830	5607550	241842
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963984	Optimal	11620	11620	0.00000000000005684341886080802	0	0	59	42581	31308
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963985	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963985	NodeLimit		4811.4701843130415		1	15	173	38358	22178
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963985	NodeLimit		5068.431784881785		1	15	171	36822	21410
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963985	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963985	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963985	NodeLimit		5384.1738408521305		1	20	172	37334	22178
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963985	NodeLimit		4544.553713527851		1	14	183	41082	24563
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963985	Infeasible				0	0	58	13109	8311
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963985	Infeasible				0	0	55	23298	15064
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963985	NodeLimit		10356.572725490834		1	3238	11142	11276759	226582
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963986	NodeLimit		3752.8297026688765		1	16	168	28010	14633
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963986	Optimal	3882	3882	0.00000000000004263256414560601	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963986	Optimal	4812	4812	0.00000000000004263256414560601	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963986	NodeLimit		3967.676062091503		1	11	166	25194	14249
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963986	NodeLimit		2657.780603448276		1	13	168	28010	14633
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963986	Optimal	2714	2714	0.00000000000002842170943040401	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963986	Optimal	3682	3682	0.000000000000007105427357601002	0	0	59	8705	5096
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963986	NodeLimit		3630.221740558292		1	15	167	25632	14726
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963986	NodeLimit		9016.489391510093		1	3228	10771	9505441	163080
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963986	Optimal	9824	9824	0	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963987	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963987	NodeLimit		3068.853669807523		1	16	171	37270	22114
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963987	NodeLimit		2910.9724945318776		1	16	173	40342	22114
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963987	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963987	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963987	NodeLimit		3427.3019982993196		1	18	174	44374	22082
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963987	NodeLimit		3534.9704747397814		1	18	173	40730	22419
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963987	Infeasible				0	0	58	13085	8287
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963987	Infeasible				0	0	56	37546	28720
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963987	NodeLimit		8130.827845703932		1	3235	10466	10909543	226582
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963988	NodeLimit		1908.767427580718		1	10	164	24106	14185
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963988	Optimal	2047	2047	0.00000000000005684341886080802	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963988	Optimal	2289	2289	0.00000000000005684341886080802	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963988	NodeLimit		2125.015532544379		1	10	164	24426	13865
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963988	NodeLimit		2230.8422481369644		1	12	164	24426	13865
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963988	Optimal	2374	2374	0.000000000000021316282072803006	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963988	Optimal	2437	2437	0.000000000000007105427357601002	0	0	59	8705	5096
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963988	NodeLimit		2352.6070039558776		1	15	167	25632	14726
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963988	NodeLimit	10065.985936909678	8427.006535615887	0.00000000000011368683772161603	1	3164	10784	9793965	161856
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963988	Optimal	9064	9064	0	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963989	Infeasible				0	0	56	9115	5961
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963989	NodeLimit		2321.327993697479		1	11	167	28106	16375
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963989	NodeLimit		1435.4242920540996		1	10	166	29066	15799
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963989	Infeasible				0	0	56	9115	5961
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963989	Infeasible				0	0	56	9115	5961
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963989	NodeLimit		1232.8033333333333		1	10	164	25994	15799
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963989	NodeLimit		1394.8948423546565		1	9	167	31934	14569
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963989	Infeasible				0	0	56	8603	5449
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963989	Infeasible				0	0	53	18102	12088
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963989	NodeLimit		4928.1435002259905		1	3223	10861	9115656	170836
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963990	NodeLimit		5065.914604810996		1	21	172	35942	21043
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963990	Optimal	5623	5623	0.000000000000014210854715202004	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963990	Optimal	5161	5161	0	0	0	61	13165	7588
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963990	NodeLimit		4771.1547549006		1	18	173	36966	21075
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963990	NodeLimit		3769.918269204814		1	15	172	36902	21011
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963990	Optimal	4085	4085	0.000000000000007105427357601002	0	0	61	13165	7588
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963990	Optimal	4339	4339	0.00000000000011368683772161603	0	0	59	11601	6852
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963990	NodeLimit		4225.601846619917		1	17	170	34536	19627
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963990	NodeLimit	8319	7217.81793296494	0.00000000000011368683772161603	1	41	321	129545	69556
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963990	Optimal	8041	8041	0.000000000000014210854715202004	0	0	59	44046	32236
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963991	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963991	NodeLimit		4239.046373019654		1	17	170	33738	19952
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963991	NodeLimit		4669.867001063992		1	17	168	32202	19184
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963991	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963991	Infeasible				0	0	56	10594	7024
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963991	NodeLimit		3149.6714225589226		1	13	170	35658	19856
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963991	NodeLimit		3287.308757062146		1	14	167	30442	17923
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963991	Infeasible				0	0	56	9922	6352
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963991	Infeasible				0	0	56	31536	23228
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963991	NodeLimit		5893.525718993542		1	3229	11210	10576558	219162
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963992	NodeLimit		2186.4246264359085		1	10	163	23594	14185
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963992	Optimal	2271	2271	0.00000000000004263256414560601	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963992	Optimal	3486	3486	0.000000000000010658141036401503	0	0	59	8987	5284
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963992	NodeLimit		3338.7086905400915		1	12	164	23914	14121
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963992	NodeLimit		1941.2703303062679		1	11	165	24874	14569
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963992	Optimal	2320	2320	0.000000000000014210854715202004	0	0	59	8987	5284
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963992	Optimal	2831	2831	0.000000000000007105427357601002	0	0	59	8705	5096
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963992	NodeLimit		2787.5525392640147		1	13	167	25576	14726
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963992	NodeLimit	9905	7958.407063729769	0.000000000000014210854715202004	1	33	310	93586	50698
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963992	Optimal	8598	8598	0.000000000000014210854715202004	0	0	56	18517	11500
+1	mixed-copies	546521	1	jkopt	stock_bands-whole-7963993	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-whole-7963993	NodeLimit		3027.2922586230693		1	17	173	38358	22178
+1	mixed-copies	546521	1	baseline	stock_bands-scaled-7963993	NodeLimit		3070.4616557734203		1	15	172	38230	22082
+1	mixed-copies	546521	1	jkopt	stock_bands-scaled-7963993	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	jkopt	stock_bands-signed-7963993	Infeasible				0	0	58	12861	8063
+1	mixed-copies	546521	1	baseline	stock_bands-signed-7963993	NodeLimit		3788.8415062707913		1	18	173	38358	22178
+1	mixed-copies	546521	1	baseline	stock_bands-bands-7963993	NodeLimit		4075.2586854127558		1	16	173	38978	22515
+1	mixed-copies	546521	1	jkopt	stock_bands-bands-7963993	Infeasible				0	0	58	13085	8287
+1	mixed-copies	546521	1	jkopt	stock_bands-long-7963993	Infeasible				0	0	56	34306	25480
+1	mixed-copies	546521	1	baseline	stock_bands-long-7963993	NodeLimit		8483.026236651049		1	3233	11396	11480553	221694

@@ -150,6 +150,9 @@ class SavedComparisons(unittest.TestCase):
     def test_saved_orders(self):
         self.check_saved_suite("orders", 236, (12470, 12547, 12242, 12319))
 
+    def test_saved_elimination(self):
+        self.check_saved_suite("elimination", 58, (4413, 4490, 2242, 2319))
+
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"
         row = "panel\t1\t2\t0\t1\n"

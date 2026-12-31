@@ -1,0 +1,145 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	local_costs-hub-245931	Infeasible				0	0	8	298	218
+1	ordered	original	1	baseline	local_costs-hub-245931	Infeasible				0	0	69	4705	1400
+1	ordered	original	1	baseline	local_costs-fan-245931	Infeasible				0	0	73	5319	1544
+1	ordered	original	1	jkopt	local_costs-fan-245931	Infeasible				0	0	8	298	218
+1	ordered	original	1	jkopt	local_costs-pieces-245931	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245931	Infeasible				0	0	39	2511	848
+1	ordered	original	1	baseline	local_costs-mixed-245931	Infeasible				0	0	73	5465	1790
+1	ordered	original	1	jkopt	local_costs-mixed-245931	Infeasible				0	0	8	298	218
+1	ordered	original	1	jkopt	local_costs-hub-245932	Optimal	90	90	0	0	0	11	778	400
+1	ordered	original	1	baseline	local_costs-hub-245932	Optimal	90	90	0	1	7	138	12978	7036
+1	ordered	original	1	baseline	local_costs-fan-245932	NodeLimit		99		1	9	139	13226	6972
+1	ordered	original	1	jkopt	local_costs-fan-245932	Optimal	101	101	0	0	0	11	778	400
+1	ordered	original	1	jkopt	local_costs-pieces-245932	Optimal	-4	-4	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245932	NodeLimit		-5		1	6	108	7617	4643
+1	ordered	original	1	baseline	local_costs-mixed-245932	NodeLimit		172		1	7	150	13770	7528
+1	ordered	original	1	jkopt	local_costs-mixed-245932	Optimal	182	182	0	0	0	11	778	400
+1	ordered	original	1	jkopt	local_costs-hub-245933	Optimal	77	77	0	0	0	9	452	260
+1	ordered	original	1	baseline	local_costs-hub-245933	NodeLimit		52		1	11	130	13063	7036
+1	ordered	original	1	baseline	local_costs-fan-245933	Optimal	141.99999999999997	141.99999999999997	0.000000000000005329070518200751	1	4	132	10435	5452
+1	ordered	original	1	jkopt	local_costs-fan-245933	Optimal	142	142	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-pieces-245933	Optimal	200	200	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245933	Optimal	199.99999999999994	199.99999999999994	0.000000000000014210854715202004	1	5	122	8569	4571
+1	ordered	original	1	baseline	local_costs-mixed-245933	Optimal	228.9999999999999	228.9999999999999	0.00000000000002842170943040401	1	6	134	14122	8087
+1	ordered	original	1	jkopt	local_costs-mixed-245933	Optimal	229	229	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-hub-245934	Infeasible				0	0	8	356	260
+1	ordered	original	1	baseline	local_costs-hub-245934	Infeasible				0	0	72	5633	1688
+1	ordered	original	1	baseline	local_costs-fan-245934	Infeasible				0	0	85	11416	5147
+1	ordered	original	1	jkopt	local_costs-fan-245934	Infeasible				0	0	8	356	260
+1	ordered	original	1	jkopt	local_costs-pieces-245934	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245934	Infeasible				1	3	118	9793	5490
+1	ordered	original	1	baseline	local_costs-mixed-245934	Infeasible				0	0	84	11360	5188
+1	ordered	original	1	jkopt	local_costs-mixed-245934	Infeasible				0	0	8	356	260
+1	ordered	original	1	jkopt	local_costs-hub-245935	Optimal	62	62	0	0	0	10	624	328
+1	ordered	original	1	baseline	local_costs-hub-245935	Optimal	61.99999999999995	61.99999999999995	0.000000000000005329070518200751	1	3	133	8944	4755
+1	ordered	original	1	baseline	local_costs-fan-245935	Optimal	61.99999999999995	61.99999999999995	0.000000000000005329070518200751	1	3	133	8944	4755
+1	ordered	original	1	jkopt	local_costs-fan-245935	Optimal	62	62	0	0	0	10	624	328
+1	ordered	original	1	jkopt	local_costs-pieces-245935	Optimal	22	22	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245935	NodeLimit	21.999999999999996	20	0.0000000000000006661338147750939	1	4	118	8074	4356
+1	ordered	original	1	baseline	local_costs-mixed-245935	NodeLimit		-16		1	5	129	9272	4771
+1	ordered	original	1	jkopt	local_costs-mixed-245935	Optimal	-15	-15	0	0	0	10	624	328
+1	ordered	original	1	jkopt	local_costs-hub-245936	Optimal	84	84	0	0	0	9	474	256
+1	ordered	original	1	baseline	local_costs-hub-245936	Optimal	83.99999999999994	83.99999999999994	0.000000000000011546319456101628	1	5	92	6760	3636
+1	ordered	original	1	baseline	local_costs-fan-245936	NodeLimit		178		1	4	90	6336	3500
+1	ordered	original	1	jkopt	local_costs-fan-245936	Optimal	180	180	0	0	0	9	474	256
+1	ordered	original	1	jkopt	local_costs-pieces-245936	Optimal	140	140	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245936	Optimal	139.99999999999994	139.99999999999994	0.000000000000008881784197001252	1	6	124	9168	4954
+1	ordered	original	1	baseline	local_costs-mixed-245936	Optimal	3	3	0	1	4	71	4956	3300
+1	ordered	original	1	jkopt	local_costs-mixed-245936	Optimal	3	3	0	0	0	9	474	256
+1	ordered	original	1	jkopt	local_costs-hub-245937	Infeasible				0	0	8	298	218
+1	ordered	original	1	baseline	local_costs-hub-245937	Infeasible				1	2	144	20655	8162
+1	ordered	original	1	baseline	local_costs-fan-245937	Infeasible				1	4	148	20943	8162
+1	ordered	original	1	jkopt	local_costs-fan-245937	Infeasible				0	0	8	298	218
+1	ordered	original	1	jkopt	local_costs-pieces-245937	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245937	Infeasible				0	0	70	4611	1696
+1	ordered	original	1	baseline	local_costs-mixed-245937	Infeasible				0	0	75	5647	1712
+1	ordered	original	1	jkopt	local_costs-mixed-245937	Infeasible				0	0	8	298	218
+1	ordered	original	1	jkopt	local_costs-hub-245938	Optimal	46	46	0	0	0	9	474	256
+1	ordered	original	1	baseline	local_costs-hub-245938	Optimal	46	46	0	1	6	91	7176	3748
+1	ordered	original	1	baseline	local_costs-fan-245938	NodeLimit		47		1	3	90	6752	3612
+1	ordered	original	1	jkopt	local_costs-fan-245938	Optimal	50	50	0	0	0	9	474	256
+1	ordered	original	1	jkopt	local_costs-pieces-245938	Optimal	92	92	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245938	NodeLimit		91		1	3	120	8417	4531
+1	ordered	original	1	baseline	local_costs-mixed-245938	NodeLimit		18		1	4	90	6544	3612
+1	ordered	original	1	jkopt	local_costs-mixed-245938	Optimal	20	20	0	0	0	9	474	256
+1	ordered	original	1	jkopt	local_costs-hub-245939	Optimal	106	106	0	0	0	9	452	260
+1	ordered	original	1	baseline	local_costs-hub-245939	NodeLimit		105		1	6	132	14218	8095
+1	ordered	original	1	baseline	local_costs-fan-245939	Optimal	147.99999999999986	147.99999999999986	0.000000000000014210854715202004	1	4	134	13802	7799
+1	ordered	original	1	jkopt	local_costs-fan-245939	Optimal	148	148	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-pieces-245939	Optimal	68	68	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245939	Optimal	67.99999999999996	67.99999999999996	0.000000000000010658141036401503	1	5	103	6845	4331
+1	ordered	original	1	baseline	local_costs-mixed-245939	Optimal	-51	-51	0	1	11	150	16320	9353
+1	ordered	original	1	jkopt	local_costs-mixed-245939	Optimal	-51	-51	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-hub-245940	Infeasible				0	0	7	232	176
+1	ordered	original	1	baseline	local_costs-hub-245940	NodeLimit		127.49999999999999		1	7	126	10207	5602
+1	ordered	original	1	baseline	local_costs-fan-245940	Infeasible				0	0	74	6294	2775
+1	ordered	original	1	jkopt	local_costs-fan-245940	Infeasible				0	0	7	232	176
+1	ordered	original	1	jkopt	local_costs-pieces-245940	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245940	Infeasible				1	5	126	10518	5019
+1	ordered	original	1	baseline	local_costs-mixed-245940	Infeasible				1	7	146	14540	6082
+1	ordered	original	1	jkopt	local_costs-mixed-245940	Infeasible				0	0	7	232	176
+1	ordered	original	1	jkopt	local_costs-hub-245941	Optimal	151	151	0	0	0	9	452	260
+1	ordered	original	1	baseline	local_costs-hub-245941	Optimal	150.99999999999994	150.99999999999994	0.000000000000007105427357601002	1	1	111	8255	3764
+1	ordered	original	1	baseline	local_costs-fan-245941	NodeLimit		169		1	11	138	17050	9575
+1	ordered	original	1	jkopt	local_costs-fan-245941	Optimal	193	193	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-pieces-245941	Optimal	-1	-1	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245941	NodeLimit		-1		1	4	120	8417	4531
+1	ordered	original	1	baseline	local_costs-mixed-245941	Optimal	197.99999999999994	197.99999999999994	0.000000000000007105427357601002	1	6	126	10665	5510
+1	ordered	original	1	jkopt	local_costs-mixed-245941	Optimal	198	198	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-hub-245942	Optimal	110	110	0	0	0	9	452	260
+1	ordered	original	1	baseline	local_costs-hub-245942	Optimal	109.99999999999994	109.99999999999994	0.000000000000021316282072803006	1	1	118	9412	4257
+1	ordered	original	1	baseline	local_costs-fan-245942	Optimal	129.99999999999994	129.99999999999994	0.000000000000021316282072803006	1	5	123	9716	4569
+1	ordered	original	1	jkopt	local_costs-fan-245942	Optimal	130	130	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-pieces-245942	Optimal	4	4	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245942	NodeLimit	4	2	0	1	5	122	8650	4500
+1	ordered	original	1	baseline	local_costs-mixed-245942	NodeLimit		226		1	11	148	15965	8918
+1	ordered	original	1	jkopt	local_costs-mixed-245942	Optimal	227	227	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-hub-245943	Infeasible				0	0	6	170	134
+1	ordered	original	1	baseline	local_costs-hub-245943	Infeasible				0	0	36	2812	870
+1	ordered	original	1	baseline	local_costs-fan-245943	Infeasible				0	0	36	2812	870
+1	ordered	original	1	jkopt	local_costs-fan-245943	Infeasible				0	0	6	170	134
+1	ordered	original	1	jkopt	local_costs-pieces-245943	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245943	Infeasible				0	0	31	5527	3208
+1	ordered	original	1	baseline	local_costs-mixed-245943	Infeasible				1	7	72	6083	4187
+1	ordered	original	1	jkopt	local_costs-mixed-245943	Infeasible				0	0	6	170	134
+1	ordered	original	1	jkopt	local_costs-hub-245944	Optimal	176	176	0	0	0	9	452	260
+1	ordered	original	1	baseline	local_costs-hub-245944	NodeLimit		167		1	14	135	15891	8824
+1	ordered	original	1	baseline	local_costs-fan-245944	Optimal	91	91	0	1	10	136	14986	8543
+1	ordered	original	1	jkopt	local_costs-fan-245944	Optimal	91	91	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-pieces-245944	Optimal	39	39	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245944	NodeLimit		38		1	2	103	6312	3878
+1	ordered	original	1	baseline	local_costs-mixed-245944	NodeLimit		50		1	8	134	12901	7050
+1	ordered	original	1	jkopt	local_costs-mixed-245944	Optimal	50	50	0	0	0	9	452	260
+1	ordered	original	1	jkopt	local_costs-hub-245945	Optimal	23	23	0	0	0	12	810	400
+1	ordered	original	1	baseline	local_costs-hub-245945	NodeLimit		21		1	6	139	12586	6684
+1	ordered	original	1	baseline	local_costs-fan-245945	NodeLimit		4		1	6	138	12419	6445
+1	ordered	original	1	jkopt	local_costs-fan-245945	Optimal	9	9	0	0	0	12	810	400
+1	ordered	original	1	jkopt	local_costs-pieces-245945	Optimal	-35	-35	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245945	Optimal	-35	-35	0	1	2	114	7242	3948
+1	ordered	original	1	baseline	local_costs-mixed-245945	NodeLimit		0		1	7	134	11325	5711
+1	ordered	original	1	jkopt	local_costs-mixed-245945	Optimal	5	5	0	0	0	12	810	400
+1	ordered	original	1	jkopt	local_costs-hub-245946	Infeasible				0	0	8	356	260
+1	ordered	original	1	baseline	local_costs-hub-245946	Infeasible				0	0	72	5728	1688
+1	ordered	original	1	baseline	local_costs-fan-245946	Infeasible				0	0	67	5012	1688
+1	ordered	original	1	jkopt	local_costs-fan-245946	Infeasible				0	0	8	356	260
+1	ordered	original	1	jkopt	local_costs-pieces-245946	Infeasible				0	0	6	232	184
+1	ordered	original	1	baseline	local_costs-pieces-245946	Infeasible				1	5	109	8149	5242
+1	ordered	original	1	baseline	local_costs-mixed-245946	NodeLimit		163.42857142857142		1	10	137	16591	8951
+1	ordered	original	1	jkopt	local_costs-mixed-245946	Infeasible				0	0	8	356	260
+1	ordered	original	1	jkopt	local_costs-hub-245947	Optimal	33	33	0	0	0	10	624	328
+1	ordered	original	1	baseline	local_costs-hub-245947	Optimal	32.999999999999986	32.999999999999986	0.000000000000005329070518200751	1	2	112	6348	2739
+1	ordered	original	1	baseline	local_costs-fan-245947	NodeLimit		33		1	3	123	8636	4531
+1	ordered	original	1	jkopt	local_costs-fan-245947	Optimal	33	33	0	0	0	10	624	328
+1	ordered	original	1	jkopt	local_costs-pieces-245947	Optimal	54	54	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245947	NodeLimit		47		1	5	121	8666	4532
+1	ordered	original	1	baseline	local_costs-mixed-245947	Optimal	10.999999999999995	10.999999999999995	0.0000000000000008881784197001252	1	0	102	5123	1908
+1	ordered	original	1	jkopt	local_costs-mixed-245947	Optimal	11	11	0	0	0	10	624	328
+1	ordered	original	1	jkopt	local_costs-hub-245948	Optimal	148	148	0	0	0	10	624	328
+1	ordered	original	1	baseline	local_costs-hub-245948	NodeLimit		143		1	8	129	10226	5537
+1	ordered	original	1	baseline	local_costs-fan-245948	NodeLimit	144	143	0	1	8	130	10706	5865
+1	ordered	original	1	jkopt	local_costs-fan-245948	Optimal	144	144	0	0	0	10	624	328
+1	ordered	original	1	jkopt	local_costs-pieces-245948	Optimal	36	36	0	0	0	9	664	368
+1	ordered	original	1	baseline	local_costs-pieces-245948	Optimal	35.99999999999996	35.99999999999996	0.000000000000014210854715202004	1	5	129	8714	4616
+1	ordered	original	1	baseline	local_costs-mixed-245948	NodeLimit		87		1	5	128	9811	5218
+1	ordered	original	1	jkopt	local_costs-mixed-245948	Optimal	91	91	0	0	0	10	624	328

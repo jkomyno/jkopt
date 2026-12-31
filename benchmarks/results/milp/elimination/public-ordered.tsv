@@ -1,0 +1,11 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	holdout	flugplinf	jkopt	1	Infeasible	inf			min					0	0	10000	1	1e-08	18962984	6952638	3.8		0.000071417	0.004867	1	1				0
+1	ordered	original	holdout	flugplinf	baseline	2	Infeasible	inf			min					10	33	10000	1	1e-08	21018622	7496832	5.25		0.000294708	0.004525	1	1				0
+1	ordered	reverse	holdout	flugplinf	baseline	1	Infeasible	inf			min					8	27	10000	1	1e-08	20904541	6966970	5.28		0.000245583	0.004448	1	1				0
+1	ordered	reverse	holdout	flugplinf	jkopt	2	Infeasible	inf			min					0	0	10000	1	1e-08	19128231	6135336	3.8		0.000066500	0.004017	1	1				0
+1	ordered	874231	holdout	flugplinf	jkopt	1	Infeasible	inf			min					0	0	10000	1	1e-08	19078935	6294793	3.8		0.000059875	0.004044	1	1				0
+1	ordered	874231	holdout	flugplinf	baseline	2	Infeasible	inf			min					10	33	10000	1	1e-08	21044883	6921369	5.31		0.000273167	0.004114	1	1				0
+1	ordered	345967	holdout	flugplinf	baseline	1	Infeasible	inf			min					8	29	10000	1	1e-08	20893646	7047644	5.3		0.000249958	0.004237	1	1				0
+1	ordered	345967	holdout	flugplinf	jkopt	2	Infeasible	inf			min					0	0	10000	1	1e-08	19083350	6056908	3.8		0.000066250	0.004143	1	1				0
+1	ordered	96317	holdout	flugplinf	jkopt	1	Infeasible	inf			min					0	0	10000	1	1e-08	19097354	6233106	3.8		0.000066208	0.004054	1	1				0
+1	ordered	96317	holdout	flugplinf	baseline	2	Infeasible	inf			min					8	29	10000	1	1e-08	20893419	7001108	5.27		0.000255917	0.004477	1	1				0

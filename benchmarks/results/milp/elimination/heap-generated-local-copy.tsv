@@ -1,0 +1,193 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245931	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	baseline	local_costs-hub-245931	Infeasible				0	0	120	12700	6454
+1	mixed-copies	57113	1	baseline	local_costs-fan-245931	Infeasible				0	0	125	13258	6512
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245931	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245931	Infeasible				0	0	54	4866	3160
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245931	Infeasible				0	0	87	7292	3920
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245931	Infeasible				0	0	126	14476	7574
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245931	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245932	Optimal	90	90	0.000000000000003552713678800501	0	0	59	7182	4300
+1	mixed-copies	57113	1	baseline	local_costs-hub-245932	NodeLimit	89.99999999999994	89.49999999999046	0.00000000000004973799150320701	1	6	190	21246	12372
+1	mixed-copies	57113	1	baseline	local_costs-fan-245932	NodeLimit		98.85714285713095		1	6	188	20918	12164
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245932	Optimal	101	101	0.000000000000003552713678800501	0	0	59	7182	4300
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245932	Optimal	-4	-4	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245932	NodeLimit		-5.2666666666666675		1	7	174	14531	8284
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245932	NodeLimit		171.33333333330398		1	7	201	22590	13360
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245932	Optimal	182	182	0.0000000000000004440892098500626	0	0	59	7182	4300
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245933	Optimal	77	77	0.000000000000014210854715202004	0	0	59	8392	5052
+1	mixed-copies	57113	1	baseline	local_costs-hub-245933	NodeLimit		51.66666666666664		1	11	182	21670	12454
+1	mixed-copies	57113	1	baseline	local_costs-fan-245933	Optimal	141.99999999999991	141.99999999999991	0.00000000000021316282072803006	1	2	172	18483	10123
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245933	Optimal	142	142	0.000000000000010658141036401503	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245933	Optimal	200	200	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245933	NodeLimit	199.99999999999991	199.49999999996845	0.00000000000019895196601282805	1	5	177	14668	8261
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245933	Optimal	228.99999999999991	228.99999999999991	0.0000000000002984279490192421	1	6	189	24567	14447
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245933	Optimal	229	229	0.000000000000014210854715202004	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245934	Infeasible				0	0	56	8208	5352
+1	mixed-copies	57113	1	baseline	local_costs-hub-245934	Infeasible				0	0	119	13410	6940
+1	mixed-copies	57113	1	baseline	local_costs-fan-245934	Infeasible				0	0	133	19505	10239
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245934	Infeasible				0	0	56	8208	5352
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245934	Infeasible				0	0	54	4866	3160
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245934	Infeasible				1	3	177	18159	8863
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245934	Infeasible				0	0	134	18041	9064
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245934	Infeasible				0	0	56	8208	5352
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245935	Optimal	62	62	0.0000000000000002220446049250313	0	0	56	5536	3456
+1	mixed-copies	57113	1	baseline	local_costs-hub-245935	Optimal	61.99999999999994	61.99999999999994	0.00000000000024868995751603507	1	3	171	14262	8217
+1	mixed-copies	57113	1	baseline	local_costs-fan-245935	Optimal	61.99999999999994	61.99999999999994	0.00000000000024868995751603507	1	3	173	14358	8265
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245935	Optimal	62	62	0.0000000000000017763568394002505	0	0	56	5536	3456
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245935	Optimal	22	22	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245935	NodeLimit	21.999999999999996	19.1999999999958	0.000000000000006217248937900877	1	4	174	13869	7790
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245935	NodeLimit		-16.5000000000035		1	5	172	14175	8242
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245935	Optimal	-15	-15	0.0000000000000017763568394002505	0	0	56	5536	3456
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245936	Optimal	84	84	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	baseline	local_costs-hub-245936	Optimal	83.99999999999997	83.999999999961	0.00000000000007460698725481052	1	7	140	11415	6929
+1	mixed-copies	57113	1	baseline	local_costs-fan-245936	NodeLimit		177.74999999998525		1	5	137	11183	6937
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245936	Optimal	180	180	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245936	Optimal	140	140	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245936	Optimal	139.99999999999994	139.99999999999295	0.00000000000014921397450962104	1	6	179	15114	8571
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245936	Optimal	3	3	0	1	4	136	10935	6713
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245936	Optimal	3	3	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245937	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	baseline	local_costs-hub-245937	Infeasible				1	2	195	37710	18970
+1	mixed-copies	57113	1	baseline	local_costs-fan-245937	Infeasible				1	4	197	37902	18970
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245937	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245937	Infeasible				0	0	54	4866	3160
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245937	Infeasible				0	0	118	9384	4672
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245937	Infeasible				0	0	128	14554	7272
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245937	Infeasible				0	0	56	7440	4882
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245938	Optimal	46	46	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	baseline	local_costs-hub-245938	Optimal	46	46	0	1	7	138	11575	6905
+1	mixed-copies	57113	1	baseline	local_costs-fan-245938	NodeLimit		47		1	3	134	11167	6857
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245938	Optimal	50	50	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245938	Optimal	92	92	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245938	NodeLimit		90.28571428571428		1	3	170	13987	8076
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245938	NodeLimit		17.33333333333333		1	4	134	10959	6857
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245938	Optimal	20	20	0	0	0	55	4148	2640
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245939	Optimal	106	106	0.0000000000000008881784197001252	0	0	59	8392	5052
+1	mixed-copies	57113	1	baseline	local_costs-hub-245939	NodeLimit		104.74999999993817		1	6	185	23998	14350
+1	mixed-copies	57113	1	baseline	local_costs-fan-245939	Optimal	147.99999999999983	147.9999999999399	0.0000000000005684341886080801	1	6	191	24614	14406
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245939	Optimal	148	148	0.000000000000003552713678800501	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245939	Optimal	68	68	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245939	Optimal	67.99999999999996	67.99999999999996	0.0000000000004263256414560601	1	5	171	13676	7653
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245939	NodeLimit	-50.99999999999998	-51.4000000000146	0.00000000000002842170943040401	1	11	202	26941	15921
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245939	Optimal	-51	-51	0.00000000000002842170943040401	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245940	Infeasible				0	0	55	6066	3908
+1	mixed-copies	57113	1	baseline	local_costs-hub-245940	NodeLimit		127.49999999999997		1	7	179	18082	10315
+1	mixed-copies	57113	1	baseline	local_costs-fan-245940	Infeasible				0	0	125	12636	6667
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245940	Infeasible				0	0	55	6066	3908
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245940	Infeasible				0	0	54	4866	3160
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245940	Infeasible				1	4	175	17672	8504
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245940	Infeasible				1	6	183	24435	11348
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245940	Infeasible				0	0	55	6066	3908
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245941	Optimal	151	151	0.00000000000004263256414560601	0	0	59	8392	5052
+1	mixed-copies	57113	1	baseline	local_costs-hub-245941	Optimal	150.99999999999994	150.99999999999994	0.00000000000007105427357601002	1	1	166	16767	8831
+1	mixed-copies	57113	1	baseline	local_costs-fan-245941	NodeLimit		168.87809523801937		1	11	189	26854	15822
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245941	Optimal	193	193	0.00000000000008526512829121202	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245941	Optimal	-1	-1	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245941	NodeLimit		-1.6000000000023997		1	5	176	14723	8412
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245941	Optimal	197.99999999999994	197.99999999999994	0.00000000000028421709430404007	1	6	179	19855	10935
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245941	Optimal	198	198	0.000000000000003552713678800501	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-hub-245942	Optimal	110	110	0.0000000000000002220446049250313	0	0	59	8392	5052
+1	mixed-copies	57113	1	baseline	local_costs-hub-245942	Optimal	109.99999999999994	109.99999999999994	0.00000000000025579538487363607	1	1	168	17716	9244
+1	mixed-copies	57113	1	baseline	local_costs-fan-245942	Optimal	129.99999999999994	129.99999999998997	0.00000000000025579538487363607	1	5	175	18156	9532
+1	mixed-copies	57113	1	jkopt	local_costs-fan-245942	Optimal	130	130	0.0000000000000002220446049250313	0	0	59	8392	5052
+1	mixed-copies	57113	1	jkopt	local_costs-pieces-245942	Optimal	4	4	0	0	0	58	5250	3068
+1	mixed-copies	57113	1	baseline	local_costs-pieces-245942	NodeLimit	4	1.4999999999999996	0	1	5	173	14285	7966
+1	mixed-copies	57113	1	baseline	local_costs-mixed-245942	NodeLimit		225.42857142857142		1	11	198	25751	15107
+1	mixed-copies	57113	1	jkopt	local_costs-mixed-245942	Optimal	227	227	0.00000000000011368683772161603	0	0	59	8392	5052
+1	mixed-copies	194321	1	baseline	local_costs-hub-245931	Infeasible				0	0	116	11656	6122
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245931	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245931	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	baseline	local_costs-fan-245931	Infeasible				0	0	122	12102	6124
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245931	Infeasible				0	0	85	7337	4108
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245931	Infeasible				0	0	52	4862	3316
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245931	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245931	Infeasible				0	0	123	12544	6538
+1	mixed-copies	194321	1	baseline	local_costs-hub-245932	NodeLimit	89.99999999999994	89.49999999999045	0.00000000000002842170943040401	1	7	191	22090	13417
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245932	Optimal	90	90	0.00000000000002842170943040401	0	0	57	6570	4340
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245932	Optimal	101	101	0.00000000000002842170943040401	0	0	57	6570	4340
+1	mixed-copies	194321	1	baseline	local_costs-fan-245932	NodeLimit		98.85714285713095		1	6	188	21802	13201
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245932	NodeLimit		-5.2666666666666675		1	7	177	15099	8783
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245932	Optimal	-4	-4	0.0000000000000002220446049250313	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245932	Optimal	182	182	0.0000000000000004440892098500626	0	0	57	6570	4340
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245932	NodeLimit		171.33333333329597		1	7	199	22327	13786
+1	mixed-copies	194321	1	baseline	local_costs-hub-245933	NodeLimit		51.666666666648		1	8	183	22612	13407
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245933	Optimal	77	77	0.000000000000010658141036401503	0	0	59	8398	5336
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245933	Optimal	142	142	0.000000000000010658141036401503	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-fan-245933	Optimal	141.99999999999991	141.99999999999991	0.00000000000010658141036401503	1	3	189	20621	11964
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245933	NodeLimit	199.99999999999991	199.49999999996842	0.0000000000003552713678800501	1	5	180	15124	8696
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245933	Optimal	200	200	0	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245933	Optimal	229	229	0.000000000000014210854715202004	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245933	Optimal	228.9999999999999	228.99999999994992	0.00000000000007460698725481052	1	8	190	25525	15544
+1	mixed-copies	194321	1	baseline	local_costs-hub-245934	Infeasible				0	0	125	14987	7583
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245934	Infeasible				0	0	56	8230	5644
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245934	Infeasible				0	0	56	8230	5644
+1	mixed-copies	194321	1	baseline	local_costs-fan-245934	Infeasible				0	0	136	20314	10851
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245934	Infeasible				1	3	188	20151	10410
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245934	Infeasible				0	0	52	4862	3316
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245934	Infeasible				0	0	56	8230	5644
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245934	Infeasible				0	0	136	19746	10124
+1	mixed-copies	194321	1	baseline	local_costs-hub-245935	Optimal	61.99999999999994	61.99999999999994	0.000000000000012434497875801753	1	3	181	14963	8857
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245935	Optimal	62	62	0.0000000000000006661338147750939	0	0	56	5520	3568
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245935	Optimal	62	62	0.0000000000000006661338147750939	0	0	56	5520	3568
+1	mixed-copies	194321	1	baseline	local_costs-fan-245935	Optimal	61.99999999999994	61.99999999999994	0.000000000000012434497875801753	1	3	181	14963	8857
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245935	NodeLimit	22	19.2	0.00000000000000016653345369377348	1	4	174	14141	8161
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245935	Optimal	22	22	0.00000000000000016653345369377348	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245935	Optimal	-15	-15	0.0000000000000008881784197001252	0	0	56	5520	3568
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245935	NodeLimit		-16.500000000000036		1	5	175	15222	9088
+1	mixed-copies	194321	1	baseline	local_costs-hub-245936	Optimal	84	83.999999999961	0.0000000000000004440892098500626	1	4	136	11344	7092
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245936	Optimal	84	84	0.0000000000000004440892098500626	0	0	55	4310	2804
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245936	Optimal	180	180	0.0000000000000006661338147750939	0	0	55	4310	2804
+1	mixed-copies	194321	1	baseline	local_costs-fan-245936	NodeLimit		177.74999999999994		1	4	136	11176	7116
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245936	Optimal	139.99999999999991	139.99999999999991	0.00000000000021316282072803006	1	4	178	14986	8774
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245936	Optimal	140	140	0	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245936	Optimal	3	3	0.0000000000000006661338147750939	0	0	55	4310	2804
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245936	Optimal	3	3	0.0000000000000006661338147750939	1	4	136	11408	7124
+1	mixed-copies	194321	1	baseline	local_costs-hub-245937	Infeasible				1	2	192	29012	13722
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245937	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245937	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	baseline	local_costs-fan-245937	Infeasible				1	4	196	29181	13683
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245937	Infeasible				0	0	117	9493	4860
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245937	Infeasible				0	0	52	4862	3316
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245937	Infeasible				0	0	54	6450	4614
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245937	Infeasible				0	0	125	13134	6644
+1	mixed-copies	194321	1	baseline	local_costs-hub-245938	Optimal	46	45.9999999999797	0.0000000000000005551115123125783	1	6	136	11792	7332
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245938	Optimal	46	46	0	0	0	55	4310	2804
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245938	Optimal	50	50	0.00000000000000008326672684688674	0	0	55	4310	2804
+1	mixed-copies	194321	1	baseline	local_costs-fan-245938	NodeLimit		47		1	3	144	12264	7976
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245938	NodeLimit		90.28571428571428		1	3	173	14555	8575
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245938	Optimal	92	92	0	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245938	Optimal	20	20	0.00000000000000033306690738754696	0	0	55	4310	2804
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245938	NodeLimit		17.33333333333333		1	4	134	11416	7260
+1	mixed-copies	194321	1	baseline	local_costs-hub-245939	NodeLimit		104.74999999993818		1	6	185	24653	15128
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245939	Optimal	106	106	0.000000000000010658141036401503	0	0	59	8398	5336
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245939	Optimal	148	148	0.000000000000010658141036401503	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-fan-245939	Optimal	147.9999999999999	147.9999999999999	0.0000000000004263256414560601	1	5	188	24565	14928
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245939	Optimal	67.99999999999996	67.99999999999996	0.000000000000014210854715202004	1	5	173	14060	8056
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245939	Optimal	68	68	0.00000000000000033306690738754696	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245939	Optimal	-51	-51	0	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245939	NodeLimit	-51.00000000000004	-51.40000000002162	0.00000000000006439293542825908	1	10	206	27934	17077
+1	mixed-copies	194321	1	baseline	local_costs-hub-245940	NodeLimit		127.49999999999999		1	7	180	19759	11804
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245940	Infeasible				0	0	53	5640	4016
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245940	Infeasible				0	0	53	5640	4016
+1	mixed-copies	194321	1	baseline	local_costs-fan-245940	Infeasible				0	0	126	15132	8695
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245940	Infeasible				1	4	174	16148	9019
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245940	Infeasible				0	0	52	4862	3316
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245940	Infeasible				0	0	53	5640	4016
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245940	Infeasible				1	8	196	27205	12253
+1	mixed-copies	194321	1	baseline	local_costs-hub-245941	Optimal	150.99999999999994	150.99999999999994	0.00000000000009947598300641403	1	1	164	16824	9051
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245941	Optimal	151	151	0.000000000000003552713678800501	0	0	59	8398	5336
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245941	Optimal	193	193	0.0000000000000004440892098500626	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-fan-245941	NodeLimit		168.8780952380952		1	14	192	29430	18049
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245941	NodeLimit		-1.6		1	4	177	14843	8719
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245941	Optimal	-1	-1	0.0000000000000004440892098500626	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245941	Optimal	198	198	0	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245941	Optimal	197.99999999999991	197.99999999999991	0.00000000000017053025658242404	1	4	176	20094	11481
+1	mixed-copies	194321	1	baseline	local_costs-hub-245942	Optimal	109.99999999999994	109.99999999999994	0.0000000000008526512829121202	1	1	170	18300	9863
+1	mixed-copies	194321	1	jkopt	local_costs-hub-245942	Optimal	110	110	0.000000000000003552713678800501	0	0	59	8398	5336
+1	mixed-copies	194321	1	jkopt	local_costs-fan-245942	Optimal	130	130	0.000000000000003552713678800501	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-fan-245942	Optimal	129.99999999999994	129.99999999999994	0.0000000000008526512829121202	1	3	172	18532	10055
+1	mixed-copies	194321	1	baseline	local_costs-pieces-245942	NodeLimit	4	1.499999999999999	0.00000000000000016653345369377348	1	5	174	14661	8369
+1	mixed-copies	194321	1	jkopt	local_costs-pieces-245942	Optimal	4	4	0.00000000000000016653345369377348	0	0	59	5314	3224
+1	mixed-copies	194321	1	jkopt	local_costs-mixed-245942	Optimal	227	227	0.000000000000007105427357601002	0	0	59	8398	5336
+1	mixed-copies	194321	1	baseline	local_costs-mixed-245942	NodeLimit		220.37755102032978		1	9	188	24690	14605

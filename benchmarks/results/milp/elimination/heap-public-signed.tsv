@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	signed	874231	10000	jkopt	flugplinf	Infeasible				0	0	9	826	394
+1	signed	874231	10000	baseline	flugplinf	Infeasible				40	71	871	149045	33286
+1	signed	345967	10000	baseline	flugplinf	Infeasible				128	171	1873	302325	41614
+1	signed	345967	10000	jkopt	flugplinf	Infeasible				0	0	9	826	394
+1	signed	96317	10000	jkopt	flugplinf	Infeasible				0	0	9	826	394
+1	signed	96317	10000	baseline	flugplinf	Infeasible				166	201	2461	387261	45774

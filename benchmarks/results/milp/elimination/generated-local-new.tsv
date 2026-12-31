@@ -1,0 +1,145 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	generated	local_costs-hub-245931	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18698595	7046426	3.77		0.000070542	0.005366	1	1				0
+1	ordered	original	generated	local_costs-hub-245931	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	18909939	6597297	4.23		0.000117250	0.004261	1	1				0
+1	ordered	original	generated	local_costs-fan-245931	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	18989839	6467962	4.25		0.000098250	0.003915	1	1				0
+1	ordered	original	generated	local_costs-fan-245931	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18699074	5986824	3.77		0.000062750	0.003796	1	1				0
+1	ordered	original	generated	local_costs-pieces-245931	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18578700	6062250	3.72		0.000054625	0.004189	1	1				0
+1	ordered	original	generated	local_costs-pieces-245931	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	18768977	5967261	4.17		0.000079709	0.003872	1	1				0
+1	ordered	original	generated	local_costs-mixed-245931	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	18981346	5844238	4.27		0.000087042	0.003974	1	1				0
+1	ordered	original	generated	local_costs-mixed-245931	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18691914	6068037	3.77		0.000059291	0.003966	1	1				0
+1	ordered	original	generated	local_costs-hub-245932	jkopt	1	Optimal	opt	90	90	min	9.0000000000000000e1	9.0000000000000000e1	0.0	0	0	0	1	1	1e-08	19688362	6034262	3.8	0.000064792	0.000065875	0.004213	1	1				0
+1	ordered	original	generated	local_costs-hub-245932	baseline	2	Optimal	opt	90	90	min	9.0000000000000000e1	9.0000000000000000e1	0.0	0	1	7	1	1	1e-08	20534312	6720135	4.75	0.000143167	0.000149542	0.00437	1	1				0
+1	ordered	original	generated	local_costs-fan-245932	baseline	1	NodeLimit	opt	101	101	min		9.9000000000000000e1			1	9	1	1	1e-08	19281573	6170531	4.77		0.000124708	0.004079	0	0				0
+1	ordered	original	generated	local_costs-fan-245932	jkopt	2	Optimal	opt	101	101	min	1.0100000000000000e2	1.0100000000000000e2	0.0	0	0	0	1	1	1e-08	19609424	6015776	3.8	0.000065583	0.000066958	0.003583	1	1				0
+1	ordered	original	generated	local_costs-pieces-245932	jkopt	1	Optimal	opt	-4	-4	min	-4.0000000000000000e0	-4.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19465543	6203294	3.7	0.000055500	0.000056750	0.004122	1	1				0
+1	ordered	original	generated	local_costs-pieces-245932	baseline	2	NodeLimit	opt	-4	-4	min		-5.0000000000000000e0			1	6	1	1	1e-08	19252836	6462983	4.64		0.000142458	0.004031	0	0				0
+1	ordered	original	generated	local_costs-mixed-245932	baseline	1	NodeLimit	opt	182	182	min		1.7200000000000000e2			1	7	1	1	1e-08	19353321	6133076	4.72		0.000131042	0.004007	0	0				0
+1	ordered	original	generated	local_costs-mixed-245932	jkopt	2	Optimal	opt	182	182	min	1.8200000000000000e2	1.8200000000000000e2	0.0	0	0	0	1	1	1e-08	19673972	6275891	3.8	0.000066458	0.000067708	0.00385	1	1				0
+1	ordered	original	generated	local_costs-hub-245933	jkopt	1	Optimal	opt	77	77	min	7.7000000000000000e1	7.7000000000000000e1	0.0	0	0	0	1	1	1e-08	19703143	6207551	3.78	0.000054791	0.000055833	0.004173	1	1				0
+1	ordered	original	generated	local_costs-hub-245933	baseline	2	NodeLimit	opt	77	77	min		5.2000000000000000e1			1	11	1	1	1e-08	19579339	6210768	4.73		0.000135333	0.003894	0	0				0
+1	ordered	original	generated	local_costs-fan-245933	baseline	1	Optimal	opt	142	142	min	1.4199999999999997e2	1.4199999999999997e2	0.0	5.3290705182007514e-15	1	4	1	1	1e-08	20356575	6539353	4.73	0.000114334	0.000120708	0.004053	1	1				0
+1	ordered	original	generated	local_costs-fan-245933	jkopt	2	Optimal	opt	142	142	min	1.4200000000000000e2	1.4200000000000000e2	0.0	0	0	0	1	1	1e-08	19883588	6034366	3.78	0.000058000	0.000059083	0.004014	1	1				0
+1	ordered	original	generated	local_costs-pieces-245933	jkopt	1	Optimal	opt	200	200	min	2.0000000000000000e2	2.0000000000000000e2	0.0	0	0	0	1	1	1e-08	19635564	6169837	3.73	0.000052666	0.000053625	0.003982	1	1				0
+1	ordered	original	generated	local_costs-pieces-245933	baseline	2	Optimal	opt	200	200	min	1.9999999999999994e2	1.9999999999999994e2	0.0	1.4210854715202004e-14	1	5	1	1	1e-08	20304207	6436867	4.69	0.000129582	0.000135583	0.004082	1	1				0
+1	ordered	original	generated	local_costs-mixed-245933	baseline	1	Optimal	opt	229	229	min	2.2899999999999989e2	2.2899999999999989e2	0.0	2.8421709430404007e-14	1	6	1	1	1e-08	20313263	6252365	4.73	0.000118624	0.000124125	0.004156	1	1				0
+1	ordered	original	generated	local_costs-mixed-245933	jkopt	2	Optimal	opt	229	229	min	2.2900000000000000e2	2.2900000000000000e2	0.0	0	0	0	1	1	1e-08	19868651	6196847	3.75	0.000062750	0.000063792	0.004004	1	1				0
+1	ordered	original	generated	local_costs-hub-245934	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18792513	5634143	3.77		0.000056208	0.004154	1	1				0
+1	ordered	original	generated	local_costs-hub-245934	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19081293	5971551	4.27		0.000095417	0.003775	1	1				0
+1	ordered	original	generated	local_costs-fan-245934	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19101576	5648532	4.25		0.000090458	0.003842	1	1				0
+1	ordered	original	generated	local_costs-fan-245934	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18759652	5606460	3.73		0.000058583	0.003645	1	1				0
+1	ordered	original	generated	local_costs-pieces-245934	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18566976	5492421	3.72		0.000053750	0.003566	1	1				0
+1	ordered	original	generated	local_costs-pieces-245934	baseline	2	Infeasible	inf			min					1	3	1	1	1e-08	19235233	6016239	4.73		0.000128375	0.003812	1	1				0
+1	ordered	original	generated	local_costs-mixed-245934	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19109731	5831186	4.27		0.000094750	0.003941	1	1				0
+1	ordered	original	generated	local_costs-mixed-245934	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18771677	5702812	3.77		0.000061334	0.003574	1	1				0
+1	ordered	original	generated	local_costs-hub-245935	jkopt	1	Optimal	opt	62	62	min	6.2000000000000000e1	6.2000000000000000e1	0.0	0	0	0	1	1	1e-08	19585676	6042086	3.8	0.000053625	0.000054542	0.003845	1	1				0
+1	ordered	original	generated	local_costs-hub-245935	baseline	2	Optimal	opt	62	62	min	6.1999999999999950e1	6.1999999999999950e1	0.0	5.3290705182007514e-15	1	3	1	1	1e-08	20377820	6314676	4.75	0.000124583	0.000132541	0.003957	1	1				0
+1	ordered	original	generated	local_costs-fan-245935	baseline	1	Optimal	opt	62	62	min	6.1999999999999950e1	6.1999999999999950e1	0.0	5.3290705182007514e-15	1	3	1	1	1e-08	20154874	6257614	4.73	0.000113083	0.000119959	0.004171	1	1				0
+1	ordered	original	generated	local_costs-fan-245935	jkopt	2	Optimal	opt	62	62	min	6.2000000000000000e1	6.2000000000000000e1	0.0	0	0	0	1	1	1e-08	19844158	6045317	3.8	0.000060083	0.000061000	0.004417	1	1				0
+1	ordered	original	generated	local_costs-pieces-245935	jkopt	1	Optimal	opt	22	22	min	2.2000000000000000e1	2.2000000000000000e1	0.0	0	0	0	1	1	1e-08	19516368	6072396	3.73	0.000051750	0.000052708	0.003825	1	1				0
+1	ordered	original	generated	local_costs-pieces-245935	baseline	2	NodeLimit	opt	22	22	min	2.1999999999999996e1	2.0000000000000000e1	0.09090909090909076	6.6613381477509392e-16	1	4	1	1	1e-08	20218322	6406420	4.66	0.000124499	0.000130083	0.003742	0	0				0
+1	ordered	original	generated	local_costs-mixed-245935	baseline	1	NodeLimit	opt	-15	-15	min		-1.6000000000000000e1			1	5	1	1	1e-08	19220848	5989494	4.75		0.000124625	0.003627	0	0				0
+1	ordered	original	generated	local_costs-mixed-245935	jkopt	2	Optimal	opt	-15	-15	min	-1.5000000000000000e1	-1.5000000000000000e1	0.0	0	0	0	1	1	1e-08	19643457	6019856	3.77	0.000064667	0.000065875	0.004221	1	1				0
+1	ordered	original	generated	local_costs-hub-245936	jkopt	1	Optimal	opt	84	84	min	8.4000000000000000e1	8.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19465114	5891863	3.7	0.000055751	0.000056750	0.003661	1	1				0
+1	ordered	original	generated	local_costs-hub-245936	baseline	2	Optimal	opt	84	84	min	8.3999999999999943e1	8.3999999999999943e1	0.0	1.1546319456101628e-14	1	5	1	1	1e-08	20134779	6362950	4.59	0.000122375	0.000127209	0.003944	1	1				0
+1	ordered	original	generated	local_costs-fan-245936	baseline	1	NodeLimit	opt	180	180	min		1.7800000000000000e2			1	4	1	1	1e-08	19056720	6166872	4.62		0.000106917	0.003769	0	0				0
+1	ordered	original	generated	local_costs-fan-245936	jkopt	2	Optimal	opt	180	180	min	1.8000000000000000e2	1.8000000000000000e2	0.0	0	0	0	1	1	1e-08	19495459	6072318	3.73	0.000057833	0.000058875	0.003814	1	1				0
+1	ordered	original	generated	local_costs-pieces-245936	jkopt	1	Optimal	opt	140	140	min	1.4000000000000000e2	1.4000000000000000e2	0.0	0	0	0	1	1	1e-08	19516061	6009354	3.7	0.000055667	0.000056625	0.003864	1	1				0
+1	ordered	original	generated	local_costs-pieces-245936	baseline	2	Optimal	opt	140	140	min	1.3999999999999994e2	1.3999999999999994e2	0.0	8.8817841970012523e-15	1	6	1	1	1e-08	20181930	6201300	4.62	0.000121416	0.000127208	0.003771	1	1				0
+1	ordered	original	generated	local_costs-mixed-245936	baseline	1	Optimal	opt	3	3	min	3.0000000000000000e0	3.0000000000000000e0	0.0	0	1	4	1	1	1e-08	19908192	6379290	4.56	0.000103709	0.000107792	0.003857	1	1				0
+1	ordered	original	generated	local_costs-mixed-245936	jkopt	2	Optimal	opt	3	3	min	3.0000000000000000e0	3.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19675678	6139357	3.73	0.000061875	0.000063083	0.003942	1	1				0
+1	ordered	original	generated	local_costs-hub-245937	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18697393	5632463	3.77		0.000056333	0.003671	1	1				0
+1	ordered	original	generated	local_costs-hub-245937	baseline	2	Infeasible	inf			min					1	2	1	1	1e-08	19239843	5989033	4.73		0.000137792	0.003704	1	1				0
+1	ordered	original	generated	local_costs-fan-245937	baseline	1	Infeasible	inf			min					1	4	1	1	1e-08	19390152	6737687	4.77		0.000120875	0.004038	1	1				0
+1	ordered	original	generated	local_costs-fan-245937	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18746003	5719048	3.73		0.000057084	0.004061	1	1				0
+1	ordered	original	generated	local_costs-pieces-245937	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18569703	5519126	3.72		0.000053792	0.00394	1	1				0
+1	ordered	original	generated	local_costs-pieces-245937	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	18893893	5821184	4.25		0.000089666	0.003549	1	1				0
+1	ordered	original	generated	local_costs-mixed-245937	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	18993747	5973505	4.25		0.000085542	0.004125	1	1				0
+1	ordered	original	generated	local_costs-mixed-245937	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18735858	5599361	3.77		0.000058708	0.003684	1	1				0
+1	ordered	original	generated	local_costs-hub-245938	jkopt	1	Optimal	opt	46	46	min	4.6000000000000000e1	4.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19591629	6073769	3.7	0.000055666	0.000056667	0.004312	1	1				0
+1	ordered	original	generated	local_costs-hub-245938	baseline	2	Optimal	opt	46	46	min	4.6000000000000000e1	4.6000000000000000e1	0.0	0	1	6	1	1	1e-08	20153867	6265761	4.58	0.000128084	0.000133209	0.003878	1	1				0
+1	ordered	original	generated	local_costs-fan-245938	baseline	1	NodeLimit	opt	50	50	min		4.7000000000000000e1			1	3	1	1	1e-08	19071274	5785927	4.61		0.000109125	0.003753	0	0				0
+1	ordered	original	generated	local_costs-fan-245938	jkopt	2	Optimal	opt	50	50	min	5.0000000000000000e1	5.0000000000000000e1	0.0	0	0	0	1	1	1e-08	19498137	5897428	3.73	0.000058416	0.000059375	0.003726	1	1				0
+1	ordered	original	generated	local_costs-pieces-245938	jkopt	1	Optimal	opt	92	92	min	9.2000000000000000e1	9.2000000000000000e1	0.0	0	0	0	1	1	1e-08	19526946	5955566	3.7	0.000051791	0.000052750	0.003794	1	1				0
+1	ordered	original	generated	local_costs-pieces-245938	baseline	2	NodeLimit	opt	92	92	min		9.1000000000000000e1			1	3	1	1	1e-08	19324360	5988936	4.67		0.000125000	0.004197	0	0				0
+1	ordered	original	generated	local_costs-mixed-245938	baseline	1	NodeLimit	opt	20	20	min		1.8000000000000000e1			1	4	1	1	1e-08	18969161	5819269	4.59		0.000109958	0.003907	0	0				0
+1	ordered	original	generated	local_costs-mixed-245938	jkopt	2	Optimal	opt	20	20	min	2.0000000000000000e1	2.0000000000000000e1	0.0	0	0	0	1	1	1e-08	19537137	6310797	3.73	0.000060250	0.000061167	0.004057	1	1				0
+1	ordered	original	generated	local_costs-hub-245939	jkopt	1	Optimal	opt	106	106	min	1.0600000000000000e2	1.0600000000000000e2	0.0	0	0	0	1	1	1e-08	19719763	6108433	3.78	0.000058334	0.000059375	0.004043	1	1				0
+1	ordered	original	generated	local_costs-hub-245939	baseline	2	NodeLimit	opt	106	106	min		1.0500000000000000e2			1	6	1	1	1e-08	19531865	6129324	4.73		0.000141083	0.003799	0	0				0
+1	ordered	original	generated	local_costs-fan-245939	baseline	1	Optimal	opt	148	148	min	1.4799999999999986e2	1.4799999999999986e2	0.0	1.4210854715202004e-14	1	4	1	1	1e-08	20276533	6211641	4.73	0.000111082	0.000117041	0.003741	1	1				0
+1	ordered	original	generated	local_costs-fan-245939	jkopt	2	Optimal	opt	148	148	min	1.4800000000000000e2	1.4800000000000000e2	0.0	0	0	0	1	1	1e-08	19943584	5998246	3.75	0.000061208	0.000062375	0.003723	1	1				0
+1	ordered	original	generated	local_costs-pieces-245939	jkopt	1	Optimal	opt	68	68	min	6.8000000000000000e1	6.8000000000000000e1	0.0	0	0	0	1	1	1e-08	19500262	5867123	3.73	0.000055417	0.000056333	0.003824	1	1				0
+1	ordered	original	generated	local_costs-pieces-245939	baseline	2	Optimal	opt	68	68	min	6.7999999999999957e1	6.7999999999999957e1	0.0	1.0658141036401503e-14	1	5	1	1	1e-08	20216773	6267312	4.66	0.000126292	0.000131916	0.003913	1	1				0
+1	ordered	original	generated	local_costs-mixed-245939	baseline	1	Optimal	opt	-51	-51	min	-5.1000000000000000e1	-5.1000000000000000e1	0.0	0	1	11	1	1	1e-08	20346684	6421628	4.75	0.000121707	0.000127083	0.003938	1	1				0
+1	ordered	original	generated	local_costs-mixed-245939	jkopt	2	Optimal	opt	-51	-51	min	-5.1000000000000000e1	-5.1000000000000000e1	0.0	0	0	0	1	1	1e-08	19898110	6210190	3.78	0.000061000	0.000062125	0.003803	1	1				0
+1	ordered	original	generated	local_costs-hub-245940	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18669565	5470132	3.77		0.000056250	0.003633	1	1				0
+1	ordered	original	generated	local_costs-hub-245940	baseline	2	NodeLimit	inf			min		1.2749999999999999e2			1	7	1	1	1e-08	19225205	6011161	4.72		0.000135916	0.003981	0	0				0
+1	ordered	original	generated	local_costs-fan-245940	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	18893395	5849221	4.25		0.000087542	0.003775	1	1				0
+1	ordered	original	generated	local_costs-fan-245940	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18674587	5723226	3.77		0.000059625	0.00369	1	1				0
+1	ordered	original	generated	local_costs-pieces-245940	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18666129	5749669	3.75		0.000055417	0.004005	1	1				0
+1	ordered	original	generated	local_costs-pieces-245940	baseline	2	Infeasible	inf			min					1	5	1	1	1e-08	19192374	5984899	4.78		0.000126917	0.003633	1	1				0
+1	ordered	original	generated	local_costs-mixed-245940	baseline	1	Infeasible	inf			min					1	7	1	1	1e-08	19368375	6034111	4.78		0.000127750	0.003814	1	1				0
+1	ordered	original	generated	local_costs-mixed-245940	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18621951	5657032	3.77		0.000063791	0.003863	1	1				0
+1	ordered	original	generated	local_costs-hub-245941	jkopt	1	Optimal	opt	151	151	min	1.5100000000000000e2	1.5100000000000000e2	0.0	0	0	0	1	1	1e-08	19728909	6129447	3.78	0.000055500	0.000056417	0.003836	1	1				0
+1	ordered	original	generated	local_costs-hub-245941	baseline	2	Optimal	opt	151	151	min	1.5099999999999994e2	1.5099999999999994e2	0.0	7.1054273576010019e-15	1	1	1	1	1e-08	20438411	6451813	4.72	0.000119459	0.000125417	0.003885	1	1				0
+1	ordered	original	generated	local_costs-fan-245941	baseline	1	NodeLimit	opt	193	193	min		1.6900000000000000e2			1	11	1	1	1e-08	19386782	5847769	4.75		0.000127167	0.004095	0	0				0
+1	ordered	original	generated	local_costs-fan-245941	jkopt	2	Optimal	opt	193	193	min	1.9300000000000000e2	1.9300000000000000e2	0.0	0	0	0	1	1	1e-08	19674760	5974530	3.78	0.000057125	0.000058125	0.004001	1	1				0
+1	ordered	original	generated	local_costs-pieces-245941	jkopt	1	Optimal	opt	-1	-1	min	-1.0000000000000000e0	-1.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19559041	5942244	3.7	0.000055959	0.000056917	0.004088	1	1				0
+1	ordered	original	generated	local_costs-pieces-245941	baseline	2	NodeLimit	opt	-1	-1	min		-1.0000000000000000e0			1	4	1	1	1e-08	19271932	5959706	4.64		0.000121709	0.003796	0	0				0
+1	ordered	original	generated	local_costs-mixed-245941	baseline	1	Optimal	opt	198	198	min	1.9799999999999994e2	1.9799999999999994e2	0.0	7.1054273576010019e-15	1	6	1	1	1e-08	20283915	6314409	4.75	0.000112250	0.000118917	0.003878	1	1				0
+1	ordered	original	generated	local_costs-mixed-245941	jkopt	2	Optimal	opt	198	198	min	1.9800000000000000e2	1.9800000000000000e2	0.0	0	0	0	1	1	1e-08	19847088	5899654	3.78	0.000059417	0.000060542	0.003699	1	1				0
+1	ordered	original	generated	local_costs-hub-245942	jkopt	1	Optimal	opt	110	110	min	1.1000000000000000e2	1.1000000000000000e2	0.0	0	0	0	1	1	1e-08	19750634	6240420	3.78	0.000057833	0.000058875	0.003883	1	1				0
+1	ordered	original	generated	local_costs-hub-245942	baseline	2	Optimal	opt	110	110	min	1.0999999999999994e2	1.0999999999999994e2	0.0	2.1316282072803006e-14	1	1	1	1	1e-08	20410592	6371935	4.73	0.000129333	0.000136167	0.0039	1	1				0
+1	ordered	original	generated	local_costs-fan-245942	baseline	1	Optimal	opt	130	130	min	1.2999999999999994e2	1.2999999999999994e2	0.0	2.1316282072803006e-14	1	5	1	1	1e-08	20274704	6186813	4.73	0.000113958	0.000119875	0.003756	1	1				0
+1	ordered	original	generated	local_costs-fan-245942	jkopt	2	Optimal	opt	130	130	min	1.3000000000000000e2	1.3000000000000000e2	0.0	0	0	0	1	1	1e-08	19885096	6016031	3.78	0.000059584	0.000060583	0.003771	1	1				0
+1	ordered	original	generated	local_costs-pieces-245942	jkopt	1	Optimal	opt	4	4	min	4.0000000000000000e0	4.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19530291	5921765	3.73	0.000055666	0.000056667	0.003728	1	1				0
+1	ordered	original	generated	local_costs-pieces-245942	baseline	2	NodeLimit	opt	4	4	min	4.0000000000000000e0	2.0000000000000000e0	0.5	0	1	5	1	1	1e-08	20279565	6283799	4.67	0.000123501	0.000128667	0.003887	0	0				0
+1	ordered	original	generated	local_costs-mixed-245942	baseline	1	NodeLimit	opt	227	227	min		2.2600000000000000e2			1	11	1	1	1e-08	19369906	6001179	4.72		0.000120417	0.003752	0	0				0
+1	ordered	original	generated	local_costs-mixed-245942	jkopt	2	Optimal	opt	227	227	min	2.2700000000000000e2	2.2700000000000000e2	0.0	0	0	0	1	1	1e-08	19766703	6316694	3.78	0.000056291	0.000057291	0.003707	1	1				0
+1	ordered	original	generated	local_costs-hub-245943	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18597202	5635835	3.75		0.000055250	0.004206	1	1				0
+1	ordered	original	generated	local_costs-hub-245943	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	18680366	5878722	4.17		0.000084583	0.003747	1	1				0
+1	ordered	original	generated	local_costs-fan-245943	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	18720699	5650273	4.14		0.000075750	0.003833	1	1				0
+1	ordered	original	generated	local_costs-fan-245943	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18600948	5592917	3.75		0.000056458	0.003648	1	1				0
+1	ordered	original	generated	local_costs-pieces-245943	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18583355	5400456	3.75		0.000053375	0.003623	1	1				0
+1	ordered	original	generated	local_costs-pieces-245943	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	18684285	5542672	4.06		0.000076625	0.003437	1	1				0
+1	ordered	original	generated	local_costs-mixed-245943	baseline	1	Infeasible	inf			min					1	7	1	1	1e-08	19011931	5925891	4.67		0.000116334	0.003661	1	1				0
+1	ordered	original	generated	local_costs-mixed-245943	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18561529	5613404	3.75		0.000053750	0.003673	1	1				0
+1	ordered	original	generated	local_costs-hub-245944	jkopt	1	Optimal	opt	176	176	min	1.7600000000000000e2	1.7600000000000000e2	0.0	0	0	0	1	1	1e-08	19807324	5876793	3.78	0.000058375	0.000059417	0.004259	1	1				0
+1	ordered	original	generated	local_costs-hub-245944	baseline	2	NodeLimit	opt	176	176	min		1.6700000000000000e2			1	14	1	1	1e-08	19567602	6040143	4.7		0.000146833	0.003873	0	0				0
+1	ordered	original	generated	local_costs-fan-245944	baseline	1	Optimal	opt	91	91	min	9.1000000000000000e1	9.1000000000000000e1	0.0	0	1	10	1	1	1e-08	20445140	6264873	4.75	0.000119125	0.000124958	0.00427	1	1				0
+1	ordered	original	generated	local_costs-fan-245944	jkopt	2	Optimal	opt	91	91	min	9.1000000000000000e1	9.1000000000000000e1	0.0	0	0	0	1	1	1e-08	19901798	5982933	3.75	0.000060583	0.000061625	0.004012	1	1				0
+1	ordered	original	generated	local_costs-pieces-245944	jkopt	1	Optimal	opt	39	39	min	3.9000000000000000e1	3.9000000000000000e1	0.0	0	0	0	1	1	1e-08	19495874	5826723	3.7	0.000054792	0.000055750	0.003692	1	1				0
+1	ordered	original	generated	local_costs-pieces-245944	baseline	2	NodeLimit	opt	39	39	min		3.8000000000000000e1			1	2	1	1	1e-08	19195040	5847297	4.64		0.000122208	0.003647	0	0				0
+1	ordered	original	generated	local_costs-mixed-245944	baseline	1	NodeLimit	opt	50	50	min		5.0000000000000000e1			1	8	1	1	1e-08	19351116	5870648	4.73		0.000125167	0.003911	0	0				0
+1	ordered	original	generated	local_costs-mixed-245944	jkopt	2	Optimal	opt	50	50	min	5.0000000000000000e1	5.0000000000000000e1	0.0	0	0	0	1	1	1e-08	19817483	6226948	3.78	0.000062376	0.000063334	0.00386	1	1				0
+1	ordered	original	generated	local_costs-hub-245945	jkopt	1	Optimal	opt	23	23	min	2.3000000000000000e1	2.3000000000000000e1	0.0	0	0	0	1	1	1e-08	19833066	6292035	3.77	0.000055375	0.000056375	0.004004	1	1				0
+1	ordered	original	generated	local_costs-hub-245945	baseline	2	NodeLimit	opt	23	23	min		2.1000000000000000e1			1	6	1	1	1e-08	19447835	6311392	4.75		0.000145292	0.003795	0	0				0
+1	ordered	original	generated	local_costs-fan-245945	baseline	1	NodeLimit	opt	9	9	min		4.0000000000000000e0			1	6	1	1	1e-08	19239012	5839756	4.72		0.000115084	0.003852	0	0				0
+1	ordered	original	generated	local_costs-fan-245945	jkopt	2	Optimal	opt	9	9	min	9.0000000000000000e0	9.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19690881	5873569	3.8	0.000060043	0.000061125	0.003734	1	1				0
+1	ordered	original	generated	local_costs-pieces-245945	jkopt	1	Optimal	opt	-35	-35	min	-3.5000000000000000e1	-3.5000000000000000e1	0.0	0	0	0	1	1	1e-08	19570066	6016498	3.73	0.000056249	0.000057166	0.004128	1	1				0
+1	ordered	original	generated	local_costs-pieces-245945	baseline	2	Optimal	opt	-35	-35	min	-3.5000000000000000e1	-3.5000000000000000e1	0.0	0	1	2	1	1	1e-08	20223002	6245111	4.69	0.000119999	0.000126000	0.003811	1	1				0
+1	ordered	original	generated	local_costs-mixed-245945	baseline	1	NodeLimit	opt	5	5	min		0.0000000000000000e0			1	7	1	1	1e-08	19246656	5851502	4.7		0.000117959	0.003693	0	0				0
+1	ordered	original	generated	local_costs-mixed-245945	jkopt	2	Optimal	opt	5	5	min	5.0000000000000000e0	5.0000000000000000e0	0.0	0	0	0	1	1	1e-08	19677290	5936099	3.8	0.000061500	0.000062500	0.003781	1	1				0
+1	ordered	original	generated	local_costs-hub-245946	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18718107	5728658	3.73		0.000057500	0.003956	1	1				0
+1	ordered	original	generated	local_costs-hub-245946	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19053625	5762044	4.27		0.000095458	0.003794	1	1				0
+1	ordered	original	generated	local_costs-fan-245946	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19019180	5559093	4.25		0.000083584	0.003815	1	1				0
+1	ordered	original	generated	local_costs-fan-245946	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18682301	5642017	3.73		0.000055166	0.003681	1	1				0
+1	ordered	original	generated	local_costs-pieces-245946	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	18566490	5509006	3.72		0.000051000	0.003605	1	1				0
+1	ordered	original	generated	local_costs-pieces-245946	baseline	2	Infeasible	inf			min					1	5	1	1	1e-08	19136672	5919288	4.72		0.000132125	0.003824	1	1				0
+1	ordered	original	generated	local_costs-mixed-245946	baseline	1	NodeLimit	inf			min		1.6342857142857142e2			1	10	1	1	1e-08	19467160	6046014	4.73		0.000124833	0.003883	0	0				0
+1	ordered	original	generated	local_costs-mixed-245946	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	18739872	5758306	3.73		0.000058709	0.003952	1	1				0
+1	ordered	original	generated	local_costs-hub-245947	jkopt	1	Optimal	opt	33	33	min	3.3000000000000000e1	3.3000000000000000e1	0.0	0	0	0	1	1	1e-08	19629806	6038649	3.8	0.000054042	0.000055000	0.003702	1	1				0
+1	ordered	original	generated	local_costs-hub-245947	baseline	2	Optimal	opt	33	33	min	3.2999999999999986e1	3.2999999999999986e1	0.0	5.3290705182007514e-15	1	2	1	1	1e-08	20330237	6388222	4.75	0.000120749	0.000127625	0.004139	1	1				0
+1	ordered	original	generated	local_costs-fan-245947	baseline	1	NodeLimit	opt	33	33	min		3.3000000000000000e1			1	3	1	1	1e-08	19228583	5939758	4.72		0.000113959	0.003981	0	0				0
+1	ordered	original	generated	local_costs-fan-245947	jkopt	2	Optimal	opt	33	33	min	3.3000000000000000e1	3.3000000000000000e1	0.0	0	0	0	1	1	1e-08	19607584	5892562	3.77	0.000058000	0.000059000	0.003913	1	1				0
+1	ordered	original	generated	local_costs-pieces-245947	jkopt	1	Optimal	opt	54	54	min	5.4000000000000000e1	5.4000000000000000e1	0.0	0	0	0	1	1	1e-08	19590676	6032818	3.7	0.000052500	0.000053500	0.004247	1	1				0
+1	ordered	original	generated	local_costs-pieces-245947	baseline	2	NodeLimit	opt	54	54	min		4.7000000000000000e1			1	5	1	1	1e-08	19389642	6109262	4.69		0.000125542	0.00432	0	0				0
+1	ordered	original	generated	local_costs-mixed-245947	baseline	1	Optimal	opt	11	11	min	1.0999999999999995e1	1.0999999999999995e1	0.0	8.8817841970012523e-16	1	0	1	1	1e-08	20110010	6253806	4.72	0.000103542	0.000108917	0.003785	1	1				0
+1	ordered	original	generated	local_costs-mixed-245947	jkopt	2	Optimal	opt	11	11	min	1.1000000000000000e1	1.1000000000000000e1	0.0	0	0	0	1	1	1e-08	19807292	6182026	3.8	0.000059292	0.000060292	0.004071	1	1				0
+1	ordered	original	generated	local_costs-hub-245948	jkopt	1	Optimal	opt	148	148	min	1.4800000000000000e2	1.4800000000000000e2	0.0	0	0	0	1	1	1e-08	19670840	6148313	3.8	0.000058291	0.000059333	0.004053	1	1				0
+1	ordered	original	generated	local_costs-hub-245948	baseline	2	NodeLimit	opt	148	148	min		1.4300000000000000e2			1	8	1	1	1e-08	19409617	6182785	4.7		0.000132750	0.003804	0	0				0
+1	ordered	original	generated	local_costs-fan-245948	baseline	1	NodeLimit	opt	144	144	min	1.4400000000000000e2	1.4300000000000000e2	0.006944444444444444	0	1	8	1	1	1e-08	20147771	6257102	4.72	0.000113376	0.000118208	0.004251	0	0				0
+1	ordered	original	generated	local_costs-fan-245948	jkopt	2	Optimal	opt	144	144	min	1.4400000000000000e2	1.4400000000000000e2	0.0	0	0	0	1	1	1e-08	19769821	6051109	3.77	0.000057416	0.000058542	0.003854	1	1				0
+1	ordered	original	generated	local_costs-pieces-245948	jkopt	1	Optimal	opt	36	36	min	3.6000000000000000e1	3.6000000000000000e1	0.0	0	0	0	1	1	1e-08	19534674	5989089	3.73	0.000054875	0.000055834	0.004113	1	1				0
+1	ordered	original	generated	local_costs-pieces-245948	baseline	2	Optimal	opt	36	36	min	3.5999999999999957e1	3.5999999999999957e1	0.0	1.4210854715202004e-14	1	5	1	1	1e-08	20259320	6387481	4.67	0.000118750	0.000124791	0.004083	1	1				0
+1	ordered	original	generated	local_costs-mixed-245948	baseline	1	NodeLimit	opt	91	91	min		8.7000000000000000e1			1	5	1	1	1e-08	19199429	5860337	4.73		0.000113125	0.003805	0	0				0
+1	ordered	original	generated	local_costs-mixed-245948	jkopt	2	Optimal	opt	91	91	min	9.1000000000000000e1	9.1000000000000000e1	0.0	0	0	0	1	1	1e-08	19604217	6082077	3.8	0.000060667	0.000061792	0.003799	1	1				0

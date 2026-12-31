@@ -1,0 +1,7 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	complement	874231	holdout	flugplinf	jkopt	1	Infeasible	inf			min					0	0	10000	1	1e-08	19118192	6619357	3.8		0.000074083	0.004924	1	1				0
+1	complement	874231	holdout	flugplinf	baseline	2	Infeasible	inf			min					10	33	10000	1	1e-08	21084057	7620255	5.31		0.000311750	0.004474	1	1				0
+1	complement	345967	holdout	flugplinf	baseline	1	Infeasible	inf			min					8	29	10000	1	1e-08	20889309	7002995	5.27		0.000250334	0.004775	1	1				0
+1	complement	345967	holdout	flugplinf	jkopt	2	Infeasible	inf			min					0	0	10000	1	1e-08	19087080	6085434	3.8		0.000074541	0.003904	1	1				0
+1	complement	96317	holdout	flugplinf	jkopt	1	Infeasible	inf			min					0	0	10000	1	1e-08	19097009	5968963	3.8		0.000062458	0.004147	1	1				0
+1	complement	96317	holdout	flugplinf	baseline	2	Infeasible	inf			min					8	29	10000	1	1e-08	20836751	7223466	5.27		0.000257708	0.004258	1	1				0

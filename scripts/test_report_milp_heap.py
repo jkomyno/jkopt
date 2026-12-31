@@ -238,6 +238,26 @@ class HeapRecord(unittest.TestCase):
                 for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
                     self.assertEqual(a[key], b[key], (run["table"], instance, key))
 
+    def test_saved_elimination_heap(self):
+        for run, case, a, b in self.saved_pairs(
+            "elimination", 23, (2986, 0, 0, 0)
+        ):
+            name = case["name"]
+            if case["manifest"] != "generated" and name != "flugplinf":
+                self.assertEqual(a, b, (run["table"], name))
+                continue
+
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), name)
+            if case["status"] == "inf":
+                self.assertEqual(b["status"], "Infeasible", name)
+                self.assertEqual((b["objective"], b["bound"], b["violation"]), ("", "", ""))
+            else:
+                self.assertEqual(b["status"], "Optimal", name)
+                self.assertEqual(float(b["objective"]), float(case["objective"]), name)
+                self.assertEqual(b["bound"], b["objective"], name)
+                # Restoring the eliminated columns can round a row activity.
+                self.assertLessEqual(abs(float(b["violation"])), 1e-12, name)
+
     def saved_pairs(self, suite, size, totals):
         for run, counts in saved_runs(self, suite, "jkopt-heap", size, totals):
             name = run["table"]
