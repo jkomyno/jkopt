@@ -148,22 +148,30 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-In each of [97 presentations](benchmarks/milp-pivots.md), all 24
-MILPs finished within one second each on a single CPU thread.
-They passed **24/24 audited checks** and **23/24 supplied checks**.
-An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
+Across [113 trials per model](benchmarks/milp-balances.md#full-sample-and-wider-checks),
+the 24 sample MILPs finished within one second each on a single
+CPU thread. Every run passed **24/24 audited checks** and
+**23/24 supplied checks**. An
+[independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
 puts the optimum of `ic97_potential` at 3,942. The supplied reference
 differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, 44 [price rewrites](benchmarks/milp-charges.md) each | 1,012/1,056 | 1,056/1,056 |
-| 24 models, 53 earlier trials each | 1,219/1,272 | 1,272/1,272 |
+| 24 models, [97 earlier trials](benchmarks/milp-pivots.md#replaying-the-sample) each | 2,231/2,328 | 2,328/2,328 |
+| 24 models, 16 new trials each | 368/384 | 384/384 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
 | 72 with shifts and other changes | 56/72 | 60/72 |
 | 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-charges.md) | 48/72 | 51/72 |
-| 72 with transfers and other changes | 46/72 | 49/72 |
+| 72 with [transferred costs](benchmarks/milp-balances.md#full-sample-and-wider-checks) | 51/72 | 54/72 |
+| 72 with transfers and other changes | 48/72 | 51/72 |
+
+On [17,832 paired trials](benchmarks/milp-balances.md#one-lp-per-solve)
+with at most one LP per solve, passes rose from 9,532 to 17,832.
+The solver used 32 LPs and 1,274 pivots in total, down from
+8,804 LPs and 9,032,567 pivots. Allocation requests fell 88.49%.
+This panel includes 4,388 generated models and two public models
+in several forms.
 
 On [3,808 scheduling trials](benchmarks/milp-loads.md) with one
 LP available per trial, passes rose from 2,448 to 3,808, including

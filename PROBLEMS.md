@@ -293,28 +293,32 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
 - [x] **Fix the timetable slowdown after changing peak scheduling.**
   [44 repeated pairs](benchmarks/milp-pivots.md) used fewer cycles,
   instructions and seconds at unchanged LP and pivot counts.
+- [x] **Generalize price recovery across model families.** All 603
+  earlier misses now pass without an LP. Across the
+  [wider comparison](benchmarks/milp-balances.md), passes rose
+  from 9,532 to 17,832 of 17,832. None of the 18,264 main heap
+  pairs increased requests, bytes or peak live memory. All 113
+  trials per sample model passed 24/24 audited and 23/24 supplied
+  checks.
 - [ ] **Recover more points after introducing slacks.** The
   [645 targeted trials](benchmarks/milp-placements.md#rewriting-glass4)
   on `glass4` reached 509 passes with 136 numerical errors. Keep the
   original row tolerance and distinguish failures to reconstruct a
   binary64 point from infeasibility.
-- [ ] **Generalize price recovery across model families.** Of
-  [2,432 generated tests](benchmarks/milp-charges.md#generated-models),
-  1,829 met the one-LP cap. The remaining 603 involve inventory,
-  shared production, reserves, deliveries, group costs and selections.
-  Use independent references, new seeds and changes to constraints as
-  well as prices. Reduce the 316 increases in requested bytes.
+- [ ] **Resolve the remaining setup prices before the first LP.**
+  Of [17,832 one-LP trials](benchmarks/milp-balances.md#one-lp-per-solve),
+  32 still used an LP. All involve orders sharing production
+  capacity. Preserve the checked plans and bounds on new prices,
+  consumption rates and demand histories.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-loads.md#controls-and-unfinished-searches)
-  reached 56/72 supplied and 60/72 audited. Twelve inputs timed out.
-  Of the 60 unfinished searches, seven bounds strengthened and 14
-  weakened beyond `1e-8`. Mixed copies reached 59 audited with
-  13 timeouts. [Five more runs](benchmarks/milp-pivots.md)
-  closed `bppc8-02` at 507 without an LP and timed out on `sp98ir`.
-  With [transferred costs](benchmarks/milp-charges.md), audited
-  checks reached 51/72 or 49/72 with additional changes.
-  Reduce the 169,133 pivots on `timtab1` and close more searches
-  on [fresh networks and fares](benchmarks/milp-pivots.md).
+  [latest five rounds](benchmarks/milp-balances.md#full-sample-and-wider-checks)
+  reached 56/72 supplied and 60/72 audited. Twelve inputs timed
+  out. Of the 60 unfinished searches, 18 bounds strengthened and
+  three weakened beyond `1e-8`. Mixed copies reached 59 audited
+  with 13 timeouts. Transferred costs reached 54/72 audited
+  or 51/72 with additional changes. Reduce the 169,133 pivots
+  on `timtab1` and close more searches on
+  [fresh networks and fares](benchmarks/milp-pivots.md).
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.
