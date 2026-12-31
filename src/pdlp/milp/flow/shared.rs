@@ -374,12 +374,27 @@ pub(in crate::pdlp::milp) fn solve(
     let mut tolls = [0; PERIODS];
     let n = model.capacity.len();
     let mut bound = price::lower(&model, &mut tolls[..n], &stop);
-    let mut trial = tolls;
-    let mut found = repair::schedule(&model, &mut trial[..n], &mut bound, &mut x, &stop);
-    let upper = found.then(|| (p.objective_value(&x) - p.offset()) as i64);
-    found |= orders::improve(&model, &tolls[..n], &mut bound, upper, &mut x, &stop);
+    // Full inventory rows can both find an order and prove its cost.
+    // When the inventory table would clip, try the setup proof first.
+    // Keep an incomplete search available for a better feasible point.
+    let dates_first = repair::clipped(&model);
+    let mut best = None;
+    for dates in [dates_first, !dates_first] {
+        if best == Some(bound) || stop() {
+            break;
+        }
+        let improved = if dates {
+            orders::improve(&model, &tolls[..n], &mut bound, best, &mut x, &stop)
+        } else {
+            let mut trial = tolls;
+            repair::schedule(&model, &mut trial[..n], &mut bound, best, &mut x, &stop)
+        };
+        if improved {
+            best = Some((p.objective_value(&x) - p.offset()) as i64);
+        }
+    }
     let lower = p.offset() + bound as f64;
-    let point = if found {
+    let point = if best.is_some() {
         let point = candidate(p, x, ids, 0.)?;
 
         if lower > point.objective {

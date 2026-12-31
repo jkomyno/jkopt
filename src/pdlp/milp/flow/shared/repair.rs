@@ -129,6 +129,18 @@ struct Scratch {
     orders: [u16; PERIODS],
 }
 
+fn max_width(model: &Model) -> usize {
+    4096.min(CELLS / model.lots.len())
+}
+
+pub(super) fn clipped(model: &Model) -> bool {
+    let width = max_width(model);
+    model
+        .lots
+        .iter()
+        .any(|lot| lot.stage.data[5] as usize >= width)
+}
+
 impl Scratch {
     fn new(model: &Model) -> Self {
         // This truncation is only a primal heuristic. Its costs never
@@ -139,7 +151,7 @@ impl Scratch {
             .map(|lot| lot.stage.data[5])
             .max()
             .unwrap() as usize;
-        let width = (1 + limit).min(4096).min(CELLS / model.lots.len());
+        let width = (1 + limit).min(max_width(model));
         Self {
             before: vec![0; width],
             after: vec![0; width],
@@ -281,6 +293,7 @@ pub(super) fn schedule(
     model: &Model,
     tolls: &mut [i64],
     lower: &mut i64,
+    ceiling: Option<i64>,
     x: &mut [f64],
     stop: &impl Fn() -> bool,
 ) -> bool {
@@ -313,6 +326,16 @@ pub(super) fn schedule(
         amounts: vec![0; model.lots.len()],
     };
 
+    let publish = |plan: &Plan, x: &mut [f64]| {
+        if let Some(value) = ceiling {
+            let cost: i64 = (0..m).map(|j| plan.cost(model, j)).sum();
+            if cost >= value * SCALE {
+                return false;
+            }
+        }
+        plan.write(model, x);
+        true
+    };
     let unit = rate(model);
     let mut feasible = false;
 
@@ -334,10 +357,7 @@ pub(super) fn schedule(
 
         for &j in order.iter() {
             if stop() {
-                if feasible {
-                    plan.write(model, x);
-                }
-                return feasible;
+                return feasible && publish(&plan, x);
             }
 
             match work.price(model, j, &plan, tolls, penalty, None) {
@@ -354,14 +374,17 @@ pub(super) fn schedule(
 
         order.rotate_left(1);
     }
-    if feasible {
-        plan.write(model, x);
+    let improved = feasible && publish(&plan, x);
+    // A prior schedule is passed only for clipped inventory tables.
+    // In that case this is a primal heuristic and none of the
+    // table-based proofs can use the incomplete rows.
+    if ceiling.is_some() {
+        return improved;
     }
-
     *lower = support::lower(model, &plan, tolls, &mut work, *lower, stop);
     trace::improve((&mut work, &plan), model, tolls, order, lower, x, stop)
         || conflicts::improve(&mut work, &mut plan, model, order, lower, x, stop)
-        || feasible
+        || improved
 }
 
 #[cfg(test)]

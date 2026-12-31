@@ -180,7 +180,7 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
         }
 
         let mut plan = vec![0.; x.len()];
-        repair::schedule(&model, &mut tolls, &mut bound, &mut plan, &|| false);
+        repair::schedule(&model, &mut tolls, &mut bound, None, &mut plan, &|| false);
         assert!(
             bound <= cost as i64,
             "mask {mask}, adjusted {bound}, optimum {cost}"
@@ -226,6 +226,7 @@ fn residual_line_plans_are_checked_against_the_split_order() {
             &model,
             &mut tolls[..2],
             &mut bound,
+            None,
             &mut x,
             &|| false
         ));
@@ -236,6 +237,7 @@ fn residual_line_plans_are_checked_against_the_split_order() {
             &model,
             &mut tolls[..2],
             &mut bound,
+            None,
             &mut [],
             &|| true
         ));
@@ -290,4 +292,33 @@ pub(super) fn value(model: &Model, x: &[f64]) -> i64 {
         assert!(used <= allowed);
     }
     value
+}
+
+#[test]
+fn a_clipped_repair_only_writes_a_strict_improvement() {
+    let model = line(vec![5, 5], 2, |_, t| {
+        ([2, 3, 1, 1, 1, if t == 0 { 4096 } else { 0 }], 0)
+    });
+    assert!(repair::clipped(&model));
+    let mut bound = 9;
+    let mut x = [-1.; 12];
+    assert!(!repair::schedule(
+        &model,
+        &mut [0; 2],
+        &mut bound,
+        Some(12),
+        &mut x,
+        &|| false
+    ));
+    assert_eq!(x, [-1.; 12]);
+    assert!(repair::schedule(
+        &model,
+        &mut [0; 2],
+        &mut bound,
+        Some(13),
+        &mut x,
+        &|| false
+    ));
+    assert_eq!(value(&model, &x), 12);
+    assert_eq!(bound, 9);
 }
