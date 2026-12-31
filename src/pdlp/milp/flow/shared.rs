@@ -375,31 +375,27 @@ pub(in crate::pdlp::milp) fn solve(
     let mut tolls = [0; PERIODS];
     let n = model.capacity.len();
     let (mut bound, proved) = price::lower(&model, &mut tolls[..n], &mut x, &stop);
+    let mut best = proved.then_some(bound);
     if proved {
         units.restore(&model, &mut x);
     }
-    // Full inventory rows can both find an order and prove its cost.
-    // When the inventory table would clip, try the setup proof first.
-    // Keep an incomplete search available for a better feasible point.
-    let dates_first = repair::clipped(&model);
-    let mut best = proved.then_some(bound);
-    for dates in [dates_first, !dates_first] {
-        if best == Some(bound) || stop() {
-            break;
+    // A complete stock table can certify a point without an LP.
+    // A clipped table can only propose one. Reserve it for gaps
+    // left by the two searches that can still prove optimality.
+    let clipped = !proved && repair::clipped(&model);
+    let cost = |x: &mut [f64]| {
+        units.restore(&model, x);
+        (p.objective_value(x) - p.offset()) as i64 / i64::from(units.price)
+    };
+    if !proved && !clipped {
+        let mut trial = tolls;
+        if repair::schedule(&model, &mut trial[..n], &mut bound, None, &mut x, &stop) {
+            best = Some(cost(&mut x));
         }
-        let improved = if dates {
-            orders::improve(&model, &tolls[..n], &mut bound, best, &mut x, &stop)
-        } else {
-            let mut trial = tolls;
-            repair::schedule(&model, &mut trial[..n], &mut bound, best, &mut x, &stop)
-        };
-        if improved {
-            // Each improvement writes a complete point. Keep it in
-            // original units between searches, pricing the cutoff in
-            // the same units as the search tables.
-            units.restore(&model, &mut x);
-            best = Some((p.objective_value(&x) - p.offset()) as i64 / i64::from(units.price));
-        }
+    }
+    if best != Some(bound) && orders::improve(&model, &tolls[..n], &mut bound, best, &mut x, &stop)
+    {
+        best = Some(cost(&mut x));
     }
     // Price one continuous master only while a gap remains. Charge
     // both the initial and final pricing pass, all ratio searches
@@ -421,6 +417,12 @@ pub(in crate::pdlp::milp) fn solve(
             best = Some(value);
             units.restore(&model, &mut x);
         }
+    }
+    if clipped
+        && best != Some(bound)
+        && repair::schedule(&model, &mut tolls[..n], &mut bound, best, &mut x, &stop)
+    {
+        best = Some(cost(&mut x));
     }
     let lower = price(bound);
     let point = if best.is_some() {

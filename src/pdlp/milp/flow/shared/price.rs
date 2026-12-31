@@ -132,18 +132,34 @@ fn choose(changes: &mut [(i64, i64)], mut room: i64, center: bool) -> i64 {
     middle(0, high)
 }
 
+// Fixed switches leave a network with integral data and charges.
+fn rounded(value: i64) -> i64 {
+    (value + SCALE - 1).max(0) / SCALE
+}
+
 struct Sweep {
     rows: Vec<i64>,
     changes: Vec<(i64, i64)>,
 }
 
 impl Sweep {
-    // The forward distances still contain all shortest path values.
-    // Scanning one order backwards adds one holding charge on its
-    // current quantity. This recovers a minimizing schedule in linear
-    // time without storing predecessor arrays.
-    fn recover(&self, model: &Model, tolls: &[i64], expected: i64, x: &mut [f64]) -> bool {
+    // Relative to the shortest prefix, an order [t, end) costs
+    // left[t] + price - left[end] extra. These nonnegative differences
+    // telescope over a plan. At the rounded bound their sum plus any
+    // tolls on unused capacity must fit in the rounding allowance.
+    // Spend that allowance greedily, reserving line capacity as we go.
+    // Failure discards just this proposal.
+    fn recover(
+        &self,
+        model: &Model,
+        tolls: &[i64],
+        target: i64,
+        mut budget: i64,
+        x: &mut [f64],
+    ) -> bool {
         let n = tolls.len();
+        let mut room = [0; PERIODS];
+        room[..n].copy_from_slice(&model.capacity);
         let mut amounts = [0; PERIODS * super::PRODUCTS];
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let left = &self.rows[j * (n + 1)..][..=n];
@@ -151,26 +167,39 @@ impl Sweep {
             let mut qty = 0;
             let mut carrying = 0;
             for t in (0..n).rev() {
-                let [d, _, fee, unit, hold, _] = path[t].stage.data;
+                let [d, limit, fee, unit, hold, stock] = path[t].stage.data;
+                if qty > stock {
+                    return false;
+                }
                 carrying += i64::from(hold) * i64::from(qty);
                 qty += d;
-                let price = if qty == 0 {
-                    0
-                } else {
-                    let cost = carrying + i64::from(fee) + i64::from(unit) * i64::from(qty);
-                    cost * SCALE + i64::from(qty + path[t].time) * tolls[t]
-                };
-                if left[t] + price == left[end] {
+                if qty == 0 {
+                    end = t;
+                    continue;
+                }
+                let load = qty + path[t].time;
+                if load > room[t] || qty > limit {
+                    continue;
+                }
+                let cost = carrying + i64::from(fee) + i64::from(unit) * i64::from(qty);
+                let price = cost * SCALE + i64::from(load) * tolls[t];
+                let extra = left[t] + price - left[end];
+                debug_assert!(extra >= 0);
+                if extra <= budget {
+                    budget -= extra;
+                    room[t] -= load;
                     amounts[j * n + t] = qty;
                     end = t;
                     qty = 0;
                     carrying = 0;
                 }
             }
-            debug_assert_eq!(end, 0);
+            if end != 0 {
+                return false;
+            }
         }
         model
-            .accept(&amounts[..model.lots.len()], expected..=expected, x)
+            .accept(&amounts[..model.lots.len()], target..=target, x)
             .is_some()
     }
 
@@ -273,9 +302,14 @@ pub(super) fn lower(
                 break;
             }
             let value = pass.update(model, tolls, center);
-            let rounded = (value + SCALE - 1).max(0) / SCALE;
-            if pass.recover(model, tolls, rounded, x) {
-                return (rounded, true);
+            // Prefer a shortest path before spending the allowance
+            // on an alternative that could displace another product.
+            let target = rounded(value);
+            let budget = target * SCALE - value;
+            if pass.recover(model, tolls, target, 0, x)
+                || (budget > 0 && pass.recover(model, tolls, target, budget, x))
+            {
+                return (target, true);
             }
             if value <= previous {
                 break;
@@ -284,6 +318,5 @@ pub(super) fn lower(
             previous = value;
         }
     }
-    // Fixed switches leave a network with integral data and charges.
-    ((best + SCALE - 1) / SCALE, false)
+    (rounded(best), false)
 }

@@ -382,3 +382,30 @@ fn an_interior_line_price_can_separate_two_demand_blocks() {
     assert_eq!(value(&m, &x), lower);
     assert!(tolls[0] > 3 * price::SCALE && tolls[0] < 11 * price::SCALE);
 }
+
+#[test]
+fn rounding_allows_an_alternative_path_when_a_line_is_already_full() {
+    // At equal prices, taking the individually cheapest order for
+    // both items overloads one date. One can switch for less than a
+    // whole unit of priced cost.
+    let m = line(vec![5004, 5001], 2, |_, t| {
+        let unit = if t == 0 { 0 } else { 4 };
+        (
+            [
+                if t == 0 { 1 } else { 5000 },
+                5001,
+                1,
+                unit,
+                1,
+                if t == 0 { 5000 } else { 0 },
+            ],
+            1,
+        )
+    });
+    let mut x = [0.; 12];
+    let (lower, found) = price::lower(&m, &mut [0; 2], &mut x, &|| false);
+    assert!(found);
+    assert_eq!(lower, 25003);
+    assert_eq!(value(&m, &x), lower);
+    assert_eq!(x[2] + x[8], 5000.);
+}

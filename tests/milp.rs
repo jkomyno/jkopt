@@ -2902,66 +2902,75 @@ fn inventory_column_pricing_charges_the_work_and_preserves_the_original_cost() {
     // both future orders early is cheaper but exceeds capacity.
     // Equal costs make independent price choices tie. Only one order
     // can move earlier. Each setup uses one slot.
-    let mut entries = Vec::new();
-    for j in 0..4 {
-        entries.push((j, j, -5001.));
-        entries.push((j, j + 4, 1.));
-        entries.push((j + 4, j + 4, 1.));
-        entries.push((j + 4, 8 + j % 2, if j < 2 { -1. } else { 1. }));
-        entries.push((8 + j / 2, j, 1.));
-        entries.push((8 + j / 2, j + 4, 1.));
-    }
-    let p = Problem::minimize(
-        vec![1., 1., 1., 1., 0., 0., 4., 4., 1., 1.],
-        Csr::from_triplets(10, 10, entries).unwrap(),
-        Bounds::new(
-            vec![
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-                1.,
-                1.,
-                5000.,
-                5000.,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            ],
-            vec![0., 0., 0., 0., 1., 1., 5000., 5000., 5004., 5001.],
+    // For the larger demand the break price is halfway between
+    // grid points. The rounding allowance no longer covers the gap.
+    for (d, fee, lp) in [(5000., 1., 0), (32768., 4., 1)] {
+        let expected = 5. * d + 3. * fee - 17.;
+        let mut entries = Vec::new();
+        for j in 0..4 {
+            entries.push((j, j, -(d + 1.)));
+            entries.push((j, j + 4, 1.));
+            entries.push((j + 4, j + 4, 1.));
+            entries.push((j + 4, 8 + j % 2, if j < 2 { -1. } else { 1. }));
+            entries.push((8 + j / 2, j, 1.));
+            entries.push((8 + j / 2, j + 4, 1.));
+        }
+        let p = Problem::minimize(
+            vec![fee, fee, fee, fee, 0., 0., 4., 4., 1., 1.],
+            Csr::from_triplets(10, 10, entries).unwrap(),
+            Bounds::new(
+                vec![
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    1.,
+                    1.,
+                    d,
+                    d,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![0., 0., 0., 0., 1., 1., d, d, d + 4., d + 1.],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0.; 10],
+                vec![1., 1., 1., 1., d + 1., d + 1., d + 1., d + 1., d, d],
+            )
+            .unwrap(),
         )
-        .unwrap(),
-        Bounds::new(
-            vec![0.; 10],
-            vec![1., 1., 1., 1., 5001., 5001., 5001., 5001., 5000., 5000.],
-        )
-        .unwrap(),
-    )
-    .unwrap()
-    .with_offset(-17.)
-    .unwrap();
-    let ids = [0, 1, 2, 3];
-    let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
-    assert_eq!(result.status, MilpStatus::Optimal);
-    assert_eq!(result.nodes, 1);
-    assert!(result.iterations > 2);
-    assert_eq!(result.best_bound, Some(24986.));
-    let point = result.incumbent.unwrap();
-    assert_eq!(point.violation, 0.);
-    assert_eq!(point.objective, 24986.);
-    assert!(matches!(&point.x[8..], [0., 5000.] | [5000., 0.]));
-    for limit in 0..result.iterations {
-        let short = solve_milp(
-            &p,
-            &ids,
-            Settings {
-                iteration_limit: limit,
-                ..Settings::default()
-            },
-            1,
-        )
+        .unwrap()
+        .with_offset(-17.)
         .unwrap();
-        assert!(short.nodes <= 1 && short.iterations <= limit);
-        assert!(short.best_bound.is_none_or(|v| v <= 24986.));
-        assert!(short.incumbent.is_none_or(|v| v.objective >= 24986.));
+        let ids = [0, 1, 2, 3];
+        let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.nodes, lp);
+        if lp == 0 {
+            assert_eq!(result.iterations, 0);
+        } else {
+            assert!(result.iterations > 2);
+        }
+        assert_eq!(result.best_bound, Some(expected));
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected);
+        assert!(point.x[8..] == [0., d] || point.x[8..] == [d, 0.]);
+        for limit in 0..result.iterations {
+            let short = solve_milp(
+                &p,
+                &ids,
+                Settings {
+                    iteration_limit: limit,
+                    ..Settings::default()
+                },
+                1,
+            )
+            .unwrap();
+            assert!(short.nodes <= 1 && short.iterations <= limit);
+            assert!(short.best_bound.is_none_or(|v| v <= expected));
+            assert!(short.incumbent.is_none_or(|v| v.objective >= expected));
+        }
     }
 }
