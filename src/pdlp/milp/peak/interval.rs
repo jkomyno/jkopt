@@ -1,6 +1,7 @@
 //! Price contiguous placements with weighted averages of period loads.
 //! Search separately for a schedule attaining the rounded lower bound.
 
+mod pack;
 mod sweep;
 
 use super::{Incumbent, Problem, candidate};
@@ -404,15 +405,19 @@ pub(super) fn trial(
     // average. Price further only after the guided search misses.
     let mut lower = overlap(&jobs, &fixed, &stop);
     let mut x = vec![0.; p.num_vars()];
-    let order = priority(&jobs);
-    let mut peak = schedule(
-        &jobs,
-        &fixed,
-        lower,
-        Some(&order[..jobs.len()]),
-        &mut x,
-        &stop,
-    );
+    let mut peak = if pack::place(&jobs, &fixed, lower, &mut x, &stop) {
+        lower
+    } else {
+        let order = priority(&jobs);
+        schedule(
+            &jobs,
+            &fixed,
+            lower,
+            Some(&order[..jobs.len()]),
+            &mut x,
+            &stop,
+        )
+    };
     if peak > lower && !stop() && sweep::fill(&jobs, &fixed, lower, &mut x, &stop) {
         peak = lower;
     }
