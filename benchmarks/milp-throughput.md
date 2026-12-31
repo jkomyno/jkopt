@@ -202,3 +202,131 @@ mise exec -- uv run --no-project scripts/compare_maros.py --solvers jkopt \
   --baseline "$BEFORE/maros" --candidate "$AFTER/maros" \
   --rounds 2 --time-limit 10 --tolerance 1e-6 > "$OUT/maros.tsv"
 ```
+
+## Sparse basis updates
+
+The repeated 0.67% loss on explicit simplex prompted a second comparison.
+The [new binaries](results/milp/relaxations/controls/binaries.sha256)
+compare the same starting revision `99393f81` with `b89c6541`. The latter
+includes two changes to the basis factorization.
+
+1. Store a dense update for a tall basis only when the existing value
+   buffer can already hold the first batch up to the fill check.
+   Padding an isolated column had caused an extra allocation on two
+   layouts of `neos-1396125`.
+2. When solving a transposed system with one unit on the right, a
+   sparse update may contain many more entries than the current vector.
+   Keep the active rows sorted, check the existing reader bits and
+   search just those coefficients. A scan still wins on shorter columns.
+   Both methods accumulate contributions once each in the same row order.
+
+### Continuous results
+
+Each LP used its own process. CPU counters include loading the model
+and exporting the solution. Time covers the solve itself. A separate
+reader checked the exported solutions in both builds. All 1,004 pairs
+matched in status, residuals, gaps and objectives. Every LP iteration
+count matched too.
+
+| Panel | Rounds | Within reference tolerance per round | Total seconds before → after | Instructions before → after |
+| --- | ---: | ---: | ---: | ---: |
+| [Explicit simplex](results/milp/relaxations/controls/final-simplex.tsv) | 4 | 91/91 | 46.081 → 41.620 | 943.79 → 814.72 billion |
+| [Automatic LP](results/milp/relaxations/controls/final-auto.tsv) | 4 | 91/91 | 10.467 → 10.421 | 275.84 → 273.93 billion |
+| [Maros–Mészáros QP](results/milp/relaxations/controls/maros.tsv) | 2 | 132/138 | 3.017 → 3.006 | Unmeasured |
+
+Explicit simplex used 13.68% fewer instructions and 9.62% fewer cycles.
+Total time fell 9.68%, with a reduction between 9.54% and 9.86% in
+each round. The first round overlapped part of a separate build.
+All eight LPs with a baseline median above 100 ms improved. The
+other 83 together cost 9.7 ms more on the sum of medians. Across all
+91, 38 median times fell and 53 rose. The largest increase was 2.75 ms
+on `degen3`. Automatic selection used 0.69% fewer instructions. Its
+0.43% time reduction and the QP timing change are small enough that
+we make no speed claim for either. The same six QP references still
+disagree with verified solutions.
+
+The [starting](results/milp/relaxations/controls/heap-before.tsv)
+and [new](results/milp/relaxations/controls/heap-after.tsv)
+simplex probes count solver construction and the returned point.
+They exclude parsing and printing. Two passes reproduced every record.
+All 91 used fewer allocations, requested fewer bytes and reached
+a lower peak of live allocations.
+
+| Explicit simplex heap measure | Before | After |
+| --- | ---: | ---: |
+| Allocation requests | 1,447,859 | 1,447,219 |
+| Total requested bytes | 1,498,365,727 | 1,487,530,887 |
+| Largest single-solve peak in bytes | 27,840,831 | 27,261,215 |
+
+### MILP recheck
+
+The [commands](results/milp/relaxations/runs.tsv) and
+[builds](results/milp/relaxations/binaries.sha256) repeat the MILP
+checks on one thread. The 49 trials per model include all 16
+families of equivalent formulations with one new seed in each family.
+Both builds passed [1,127/1,176 supplied checks and 1,176/1,176 audited checks](results/milp/relaxations/passes.tsv).
+Every status, objective, bound and residual matched. The slowest solve
+in the new build took 464.46 ms. Total time went from 70.176 to
+69.784 seconds. Eliminating `flugplinf` reduced the sample totals
+from 532,558 to 462,855 LPs and from 9,348,373 to 9,183,889 pivots.
+All other counts of LPs and pivots stayed fixed.
+
+Four more trials per model used unseen seeds with
+[shifted domains](results/milp/relaxations/new-shift.tsv) and
+[linked copies](results/milp/relaxations/new-copy.tsv).
+Both builds passed all 96 audited checks and 92 supplied checks.
+These 96 trials used 37,744 LPs and 770,183 pivots in the new build,
+down from 50,592 and 800,350. The largest residual was below `3e-10`.
+
+On the [wider panel](results/milp/relaxations/compact.tsv), both builds
+repeated 55/72 supplied and 59/72 audited in five rounds. Among the 65
+unfinished searches 26 bounds improved and four weakened. Two feasible
+objectives on `neos-1396125` worsened from 3,000.054536 to 3,000.059073.
+The [64-LP comparison](results/milp/relaxations/fixed.tsv) preserved
+every bound and objective, including on this model.
+
+Eight [128-LP repeats](results/milp/relaxations/repeat-large.tsv)
+on `neos-1396125` returned the same objective and bound in each build.
+The new build was slower in all eight, with a median of 570.4 ms
+versus 568.2 ms. The CLI has time-dependent heuristics even with
+an LP cap. With the deadline removed, [128](results/milp/relaxations/heap-late-128.tsv),
+[192](results/milp/relaxations/heap-late-192.tsv) and
+[256](results/milp/relaxations/heap-late-256.tsv) LPs gave matching
+objectives, bounds, residuals and pivot counts. This leaves the small
+timing loss and the two weaker incumbents under the deadline open.
+
+On the [14 controls](results/milp/relaxations/runs.tsv) with the
+original ordering and individual LP caps, both builds returned the
+same bounds, objectives and residuals over four rounds. One baseline
+run on `neos-1396125` used 231 extra pivots. On the sum of per-model
+medians, instructions fell 1.99% and time fell 0.81%. The 28
+signed and 14 reversed pairs matched even in pivot counts, with
+1.58% and 1.80% fewer instructions in total, respectively.
+
+The [allocation replay](results/milp/relaxations/allocations.tsv)
+reproduced every count twice. Across 377 pairs, allocation requests
+fell from 2,842,901 to 2,547,811 and requested bytes fell from
+2,971,622,917 to 2,705,387,468. Counts and bytes fell in 133 pairs,
+and peaks fell in 96. None rose. The maximum peak stayed at
+18,014,136 bytes. The 14 original controls again required 40,437 LPs
+and 258,843 pivots each way. They accounted for 129,657 fewer
+allocations and 140,934,296 fewer bytes.
+
+### Reproduce the follow-up
+
+Use the build instructions above with `99393f81` and `b89c6541`
+and the new [run list](results/milp/relaxations/runs.tsv).
+Use the same QP command. For instructions and cycles the following
+LP commands need macOS and `/usr/bin/time -l`. Build both allocation
+probes with the follow-up harness as in the
+[allocation guide](milp-coordinates.md#allocation-counts).
+
+```sh
+for method in auto simplex
+do
+  mise exec -- uv run --no-project scripts/check_netlib_regressions.py \
+    "$BEFORE/netlib" "$AFTER/netlib" --method "$method" --rounds 4 --counters > "$OUT/final-$method.tsv"
+done
+"$BEFORE/jkopt-heap" --simplex .cache/benchmarks/netlib/*.mps > "$OUT/heap-before.tsv"
+"$AFTER/jkopt-heap" --simplex .cache/benchmarks/netlib/*.mps > "$OUT/heap-after.tsv"
+```

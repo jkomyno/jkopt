@@ -151,7 +151,7 @@ All 24 MILPs finished within one second each. The supplied references
 accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
 confirms the disputed objective, giving **24/24** with audited references.
 
-The [latest MILP comparison](benchmarks/milp-throughput.md#sample-and-wider-controls)
+The [latest MILP comparison](benchmarks/milp-throughput.md#milp-recheck)
 used one CPU thread and the same one-second limit. Each trial checked
 the returned point against the input and the original model.
 
@@ -160,19 +160,25 @@ the returned point against the input and the original model.
 | 24 models, 49 trials each | 1,127/1,176 | 1,176/1,176 |
 | Four extra rewrites per model | 92/96 | 96/96 |
 | 72 models, each of five rounds | 55/72 | 59/72 |
-| 72 models with signed copies and other changes | 54/72 | 58/72 |
+| [72 with signed copies and other changes](benchmarks/milp-throughput.md#sample-and-wider-controls) in the earlier run | 54/72 | 58/72 |
 
-The 49 trials per model used 73,657 fewer LP solves and 175,009 fewer
+The 49 trials per model used 69,703 fewer LP solves and 164,484 fewer
 pivots than `99393f81`. All of those savings came from proving
 `flugplinf` infeasible before the first LP. On [1,862 generated models](benchmarks/milp-elimination.md),
 the same method raised coverage from 686 to 2,846 of 2,846 trials
 at limits of one or 64 LPs.
 
 The wider panel still had 13 timeouts per round. Among the 65
-unfinished searches, 30 bounds improved and five weakened. On
-[14 fixed-work controls](benchmarks/milp-throughput.md#allocation-counts),
+unfinished searches, 26 bounds improved and four weakened. Two
+incumbents on `neos-1396125` were worse. On the [14 controls with
+fixed LP limits](benchmarks/milp-throughput.md#milp-recheck),
 the solver requested 541.14 MB across 771,772 allocations, down from
-682.08 MB across 901,429. The number of pivots stayed the same.
+682.08 MB across 901,429, for the same 258,843 pivots.
+
+Across [four rounds of 91 Netlib LPs](benchmarks/milp-throughput.md#continuous-results),
+explicit simplex used 13.68% fewer instructions and 9.68% less total
+time. All eight models above 100 ms improved. Median time rose
+on 53 smaller cases. All 91 used fewer allocations and a lower peak of live allocations.
 
 The [MILP studies](benchmarks/README.md#run-a-benchmark) cover price
 changes, shifts in integer domains, scheduling, transport and

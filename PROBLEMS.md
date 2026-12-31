@@ -253,6 +253,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   instructions fell 1.90% on the sum of per-model medians.
   [Allocation requests](benchmarks/milp-throughput.md#allocation-counts)
   fell from 901,429 to 771,772 on one pass through these controls.
+- [x] **Recover the explicit simplex slowdown.** After a 0.67% loss in
+  the first comparison, [four rounds on 91 LPs](benchmarks/milp-throughput.md#continuous-results)
+  used 13.68% fewer instructions and 9.68% less total time than `99393f81`.
+  Every LP required fewer allocations and a lower peak with the same
+  objectives, residuals and pivot counts. Median time rose on 53 smaller
+  LPs, most on `degen3` by 2.75 ms.
 - [x] **Close the ten remaining cover trials.** Across
   [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
   passes rose from 2,069 to 2,736. All finished without an LP,
@@ -262,9 +268,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed all 396 checks, up from 96. Across 351 generated inputs,
   passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-throughput.md#sample-and-wider-controls)
+  [latest five rounds](benchmarks/milp-throughput.md#milp-recheck)
   reached 55/72 supplied and 59/72 audited. Thirteen inputs timed out.
-  Both signed copies alone and combined changes without copies reached
+  Two `neos-1396125` incumbents worsened at one second. At 128 LPs,
+  eight repeats matched in objective and bound but took 0.39% longer.
+  In the previous run, signed copies alone and combined changes
+  without copies each reached
   59 audited. With both, `ran14x18-disj-8` timed out, leaving 58.
   Investigate that timeout and numerical errors on `glass4` and `sp98ir`.
   Reduce the 169,133 pivots on `timtab1` and close the remaining six
