@@ -180,6 +180,16 @@ pub(super) fn restricted(
     Some(())
 }
 
+// Smooth step with the same value and slope as 1/(1+exp(z))
+// at a tie. The two weights swap under reversal. Three squarings
+// per side give a bounded proposal without a transcendental call.
+fn share(z: f64) -> f64 {
+    let z = z.clamp(-16., 16.);
+    let take = (16. - z).powi(8);
+    let stay = (16. + z).powi(8);
+    take / (take + stay)
+}
+
 pub(super) fn solve(
     jobs: &mut [Change],
     slack: &mut [i32],
@@ -210,8 +220,10 @@ pub(super) fn solve(
         let inv = 1. / (width * SCALE as f64);
         for job in &*jobs {
             let cost = difference(*job, extra, prices);
-            let share = 1. / (1. + (cost as f64 * inv).exp());
-            let weight = share * (1. - share) + 0.003;
+            let share = share(cost as f64 * inv);
+            // Keep a positive slope even for a saturated choice.
+            // This limits oscillations on lightly used resources.
+            let weight = share * (1. - share) + 0.01;
             let mut add = |load: super::Load, take| {
                 let i = usize::from(load.row);
                 let a = f64::from(load.weight);
@@ -225,7 +237,7 @@ pub(super) fn solve(
             }
         }
         for (i, p) in prices.iter_mut().enumerate() {
-            let step = 0.85 * excess[i] / slope[i].max(1.) / inv;
+            let step = 0.9 * excess[i] / slope[i].max(1.) / inv;
             *p = (*p as f64 + step).round().clamp(0., LIMIT as f64) as i64;
         }
         if pass % 2 == 1 {
@@ -240,4 +252,22 @@ pub(super) fn solve(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn smoothed_shares_reverse_and_decrease() {
+        assert_eq!(share(0.), 0.5);
+        let mut last = 1.;
+        for k in -400..=400 {
+            let z = f64::from(k) / 16.;
+            let s = share(z);
+            assert!((0. ..=last).contains(&s));
+            assert!((s + share(-z) - 1.).abs() <= f64::EPSILON);
+            last = s;
+        }
+        assert_eq!(last, 0.);
+    }
 }
