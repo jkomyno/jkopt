@@ -209,7 +209,10 @@ impl Pool {
             } else {
                 return None;
             };
-            if rhs.fract() != 0. || rhs.abs() > 65535. {
+            // The terms below are integral. Tighten before shifting
+            // so that a fractional shortfall survives cancellation.
+            rhs = rhs.floor();
+            if rhs.abs() > 65535. {
                 return None;
             }
 
@@ -601,7 +604,12 @@ mod tests {
 
     #[test]
     fn complemented_orders_start_from_the_full_seller_credit() {
-        for sign in [1., -1.] {
+        for (sign, rhs, value, w) in [
+            (1., 8., 9., 0.),
+            (-1., 8., 9., 0.),
+            (1., 8f64.next_down(), 7., 1.),
+            (-1., 7.5, 7., 1.),
+        ] {
             let make = if sign > 0. {
                 Problem::minimize
             } else {
@@ -624,7 +632,7 @@ mod tests {
                     ],
                 )
                 .unwrap(),
-                Bounds::new(vec![1., f64::NEG_INFINITY], vec![1., 8.]).unwrap(),
+                Bounds::new(vec![1., f64::NEG_INFINITY], vec![1., rhs]).unwrap(),
                 Bounds::new(vec![0.; 4], vec![1., 1., 4., 8.]).unwrap(),
             )
             .unwrap()
@@ -632,8 +640,8 @@ mod tests {
             .unwrap();
             let point = solve(&p, &[0, 1, 2, 3], VISITS, &|| false).unwrap();
             assert_eq!(point.violation, 0.);
-            assert_eq!(point.objective, 0.125 - 9. * sign);
-            assert_eq!(point.x, [0., 1., 3., 0.]);
+            assert_eq!(point.objective, 0.125 - value * sign);
+            assert_eq!(point.x, [0., 1., 3., w]);
         }
     }
 

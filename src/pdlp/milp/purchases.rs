@@ -273,8 +273,11 @@ impl Orders {
                 (-1., -l)
             };
 
+            // Common row units can leave a fractional capacity.
+            // Every term below must have integer activity, so floor
+            // the upper side before any complement shifts it.
+            rhs = rhs.floor();
             if l.is_finite() && h.is_finite()
-                || rhs.fract() != 0.
                 || rhs.abs() > 65535.
                 || !cols
                     .iter()
@@ -865,6 +868,23 @@ mod tests {
         .unwrap();
         let point = solve(&p, &(0..128).collect::<Vec<_>>(), 2, || false).unwrap();
         assert_eq!((point.x[0], point.x[127]), (2., 1.));
+    }
+
+    #[test]
+    fn a_fractional_deficit_is_rounded_before_reversing_a_demand_bit() {
+        for (rhs, price) in [(0., 0.), (-f64::EPSILON, 1.), (-0.75, 1.), (-1.25, 2.)] {
+            // The first row fixes x=0. Subtracting epsilon after
+            // complementing 64*x could round away the shortage.
+            let p = Problem::minimize(
+                vec![0., 1.],
+                Csr::from_triplets(2, 2, [(0, 0, 1.), (1, 0, -64.), (1, 1, -1.)]).unwrap(),
+                Bounds::new(vec![0., f64::NEG_INFINITY], vec![0., rhs]).unwrap(),
+                Bounds::new(vec![0., 0.], vec![1., 3.]).unwrap(),
+            )
+            .unwrap();
+            let point = solve(&p, &[0, 1], VISITS, || false).unwrap();
+            assert_eq!(point.objective, price);
+        }
     }
 
     #[test]
