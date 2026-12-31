@@ -462,6 +462,7 @@ class FormsTest(unittest.TestCase):
             ("peak-loads", 3),
             ("spacing", 3),
             ("separations", 4),
+            ("affine-separations", 3),
             ("load-moves", 8),
             ("full-cases", 3),
         ):
