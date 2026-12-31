@@ -45,17 +45,21 @@ fn check(device: Device, count: usize, limit: u32, demand: u32) {
     // Add signed multiples of production and delivery balances.
     // The switches keep their prices. Some paths now have a
     // negative production cost or a negative holding cost.
-    for (i, path) in prices.chunks_exact_mut(5).enumerate() {
+    let (stages, tail) = prices.as_chunks_mut::<5>();
+    assert!(tail.is_empty());
+
+    for (i, [_, _, stock, production, delivery]) in stages.iter_mut().enumerate() {
         let (first, last) = if i % 2 == 0 {
             (-3.5, 0.125)
         } else {
             (2., -10.25)
         };
-        path[2] += last - first;
-        path[3] += first;
-        path[4] += last;
+        *stock += last - first;
+        *production += first;
+        *delivery += last;
         base -= first + last * f64::from(demand);
     }
+
     repriced.set_objective(prices).unwrap();
     repriced.set_offset(base).unwrap();
 
