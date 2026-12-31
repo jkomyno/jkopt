@@ -322,3 +322,27 @@ fn a_clipped_repair_only_writes_a_strict_improvement() {
     assert_eq!(value(&model, &x), 12);
     assert_eq!(bound, 9);
 }
+
+#[test]
+fn alternating_large_and_small_stock_rows_share_one_cost_buffer() {
+    for n in [5, 6, PERIODS] {
+        let mut capacity = vec![2; n];
+        capacity[0] = 6;
+        capacity[1] = 0;
+        capacity[2] = 0;
+        let model = line(capacity, 2, |j, t| {
+            let stock = if t < 2 {
+                4
+            } else if t == n - 2 {
+                10
+            } else {
+                0
+            };
+            ([1, 5, 0, 1, 1 + j as u32, stock], 0)
+        });
+        let mut x = vec![0.; n * 6];
+        let expected = 2 * n as u64 + 9;
+        assert_eq!(stock::solve(&model, &mut x, &|| false), Some(expected));
+        assert_eq!(value(&model, &x), expected as i64);
+    }
+}

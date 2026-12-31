@@ -89,23 +89,27 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
         states += width;
     }
 
-    let largest = *widths.iter().max()?;
-
+    // Alternate between the two ends of one buffer. Consecutive
+    // rows cannot overlap when it spans the largest adjacent pair.
+    let cells = widths[..=n].windows(2).map(|w| w[0] + w[1]).max()?;
     let mut back = vec![0u16; states];
-
-    let mut before = vec![INF; largest];
-
-    let mut after = vec![INF; largest];
+    let mut costs = vec![INF; cells];
     let mut prev = [0; PRODUCTS];
     let mut end = [0; PRODUCTS];
     let mut offset = 0;
-    before[0] = 0;
+    costs[0] = 0;
 
     for t in 0..n {
-        let row = &mut after[..widths[t + 1]];
+        let (before, row) = if t.is_multiple_of(2) {
+            let (left, right) = costs.split_at_mut(cells - widths[t + 1]);
+            (&left[..widths[t]], right)
+        } else {
+            let (left, right) = costs.split_at_mut(cells - widths[t]);
+            (&right[..], &mut left[..widths[t + 1]])
+        };
         row.fill(INF);
 
-        for (i, &price) in before[..widths[t]].iter().enumerate() {
+        for (i, &price) in before.iter().enumerate() {
             if price == INF {
                 continue;
             }
@@ -130,10 +134,13 @@ pub(super) fn solve(model: &Model, x: &mut [f64], stop: &impl Fn() -> bool) -> O
         }
 
         offset += row.len();
-        std::mem::swap(&mut before, &mut after);
     }
 
-    let best = before[0];
+    let best = costs[if n.is_multiple_of(2) {
+        0
+    } else {
+        cells - widths[n]
+    }];
 
     if best == INF || stop() {
         return None;

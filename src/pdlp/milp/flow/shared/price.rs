@@ -117,8 +117,7 @@ fn choose(changes: &mut [(i64, i64)], mut room: i64) -> i64 {
 }
 
 struct Sweep {
-    left: Vec<i64>,
-    right: Vec<i64>,
+    rows: Vec<i64>,
     changes: Vec<(i64, i64)>,
 }
 
@@ -130,12 +129,14 @@ impl Sweep {
     fn update(&mut self, model: &Model, tolls: &mut [i64]) -> i64 {
         let n = tolls.len();
 
-        self.left.fill(i64::MAX);
+        let half = self.rows.len() / 2;
+        let (lefts, rights) = self.rows.split_at_mut(half);
+        lefts.fill(i64::MAX);
 
         for (j, path) in model.lots.chunks_exact(n).enumerate() {
             let at = j * (n + 1);
-            let right = &mut self.right[at..=at + n];
-            self.left[at] = 0;
+            let right = &mut rights[at..=at + n];
+            lefts[at] = 0;
 
             for t in (0..n).rev() {
                 let mut best = i64::MAX;
@@ -155,8 +156,8 @@ impl Sweep {
 
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
                 let at = j * (n + 1);
-                let left = &self.left[at..=at + n];
-                let right = &self.right[at..=at + n];
+                let left = &lefts[at..=at + n];
+                let right = &rights[at..=at + n];
                 let mut hull = [Line::default(); PERIODS + 1];
                 let mut len = 0;
 
@@ -178,7 +179,7 @@ impl Sweep {
 
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
                 let at = j * (n + 1);
-                let left = &mut self.left[at..=at + n];
+                let left = &mut lefts[at..=at + n];
                 orders(path, t, |u, line| {
                     left[u] = left[u].min(left[t] + line.at(*toll));
                 });
@@ -186,7 +187,7 @@ impl Sweep {
         }
 
         // Only distances recomputed at the selected tolls enter the bound.
-        total + self.left.chunks_exact(n + 1).map(|row| row[n]).sum::<i64>()
+        total + lefts.chunks_exact(n + 1).map(|row| row[n]).sum::<i64>()
     }
 }
 
@@ -194,8 +195,7 @@ pub(super) fn lower(model: &Model, tolls: &mut [i64], stop: &impl Fn() -> bool) 
     let n = model.capacity.len();
     let m = model.lots.len() / n;
     let mut pass = Sweep {
-        left: vec![0; m * (n + 1)],
-        right: vec![0; m * (n + 1)],
+        rows: vec![0; 2 * m * (n + 1)],
         changes: Vec::with_capacity(m * 8),
     };
 
