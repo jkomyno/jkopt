@@ -185,6 +185,7 @@ impl Base {
         } else {
             b.lower()[i]
         };
+
         // Only divisor one can be proposed here. Every integral shift
         // leaves the fractional part of an integral side at zero.
         if side.fract() == 0. && vs.iter().all(|v| v.abs() == 1.) {
@@ -195,6 +196,7 @@ impl Base {
         self.ints.clear();
         self.ints.reserve(cols.len());
         self.conts.clear();
+
         for (&j, &value) in cols.iter().zip(vs) {
             if value != 0. {
                 self.ints
@@ -721,6 +723,7 @@ pub(super) fn candidates(
     let pure = integer.iter().all(|&b| b);
     let mixed_width = if pure { 0 } else { n };
     let mut links = vec![Vec::new(); mixed_width];
+
     if !pure {
         for i in 0..rows {
             let (&[j, k], &[u, v]) = a.row(i) else {
@@ -756,13 +759,16 @@ pub(super) fn candidates(
     } else {
         Vec::with_capacity(rows)
     };
+
     let mut starts = Vec::new();
 
     for i in 0..rows {
         let level = a.row_dot(i, x);
+
         if !pure {
             activity.push(level);
         }
+
         let (js, vs) = a.row(i);
         let scale = vs.iter().fold(0_f64, |m, v| m.max(v.abs()));
 
@@ -815,6 +821,7 @@ pub(super) fn candidates(
             {
                 cuts.push(cut);
             }
+
             continue;
         }
         separator.clear();
@@ -847,10 +854,12 @@ mod tests {
     fn pure_rows_match_the_aggregator_with_an_unused_continuous_column() {
         let mut draw = crate::pdlp::milp::random_index(185773);
         let mut count = 0;
+
         for _ in 0..256 {
             let entries = (0..4)
                 .flat_map(|i| (0..5).map(move |j| (i, j)))
                 .map(|(i, j)| (i, j, (draw(29) as f64 - 14.) / 2.));
+
             let p = Problem::maximize(
                 vec![1.; 6],
                 Csr::from_triplets(4, 6, entries).unwrap(),
@@ -862,6 +871,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
+
             let x: Vec<_> = (0..6).map(|_| draw(19) as f64 / 19.).collect();
             let fast = candidates(&p, &[true; 6], &x, 4, &|| false);
             let mixed = candidates(&p, &[true, true, true, true, true, false], &x, 4, &|| false);

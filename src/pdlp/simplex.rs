@@ -1077,6 +1077,7 @@ impl Simplex {
     /// survive the transition. Release both old matrices before scaling.
     pub(super) fn revise_rows(mut self, problem: &Problem, keep: Option<&[bool]>) -> Self {
         let n = problem.num_vars();
+
         if let Some(keep) = keep {
             self.retain_rows(n, keep);
             self.factor = Factor::default();
@@ -1094,6 +1095,7 @@ impl Simplex {
             ..
         } = self;
         drop((matrix, work));
+
         let mut next = Self::new(problem).expect("validated LP dimensions");
         next.factor = factor;
         next.restore(problem, &basic, &weights, &status[n..], Some(&status[..n]));
@@ -1105,17 +1107,22 @@ impl Simplex {
     fn retain_rows(&mut self, n: usize, keep: &[bool]) {
         let mut index = Vec::with_capacity(keep.len());
         let mut next = n;
+
         for (i, &kept) in keep.iter().enumerate() {
             index.push(next);
+
             if kept {
                 self.status[next] = self.status[n + i];
                 next += 1;
             }
         }
         self.status.truncate(next);
+
         let mut out = 0;
+
         for i in 0..self.basic.len() {
             let j = self.basic[i];
+
             if j < n || keep[j - n] {
                 self.basic[out] = if j < n { j } else { index[j - n] };
                 self.weights[out] = self.weights[i];

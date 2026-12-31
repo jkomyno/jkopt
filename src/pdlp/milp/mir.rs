@@ -243,6 +243,7 @@ fn select(x: &[f64], mut chosen: Vec<Cut>, candidates: Vec<Cut>) -> Vec<Cut> {
     if candidates.is_empty() {
         return chosen;
     }
+
     let norm = |vs: &[f64]| vs.iter().map(|v| v * v).sum::<f64>().sqrt();
     let mut scored: Vec<_> = candidates
         .into_iter()
@@ -506,6 +507,7 @@ mod tests {
         let Backend::Simplex(simplex) = &solver.backend else {
             unreachable!()
         };
+
         let ids: Vec<_> = (0..n - 1).collect();
         let remaining = std::cell::Cell::new(8_usize);
         let stop = || {
@@ -522,6 +524,7 @@ mod tests {
             [true, true, true, true, true, true, true, true, false]
         );
         assert_eq!(cuts.len(), 8);
+
         for (i, ((cols, values), rhs)) in cuts.into_iter().enumerate() {
             assert_eq!(cols, [i as u32]);
             assert_eq!(values, [1.]);
