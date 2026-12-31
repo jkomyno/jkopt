@@ -206,6 +206,40 @@ fn required_setups_bound_other_products_even_with_unlimited_storage() {
 }
 
 #[test]
+fn scarce_dates_can_move_together_across_a_price_tie() {
+    // The first date must serve both initial demands. The second
+    // has room to order two additional units for the final date.
+    // Product B then saves a six-unit setup for two units of holding.
+    // A could save five for four. Splitting saves neither setup.
+    for scale in [4096, 7001, 10_000] {
+        for reverse in [false, true] {
+            let products = [
+                [[1, 3, 2, 0], [2, 2, 0, 2], [2, 5, 0, 0]],
+                [[1, 1, 0, 0], [1, 3, 0, 1], [2, 6, 0, 2]],
+            ];
+
+            let mut model = line(vec![2 * scale, 5 * scale, 2 * scale], 2, |j, t| {
+                let j = if reverse { 1 - j } else { j };
+                let [d, fee, unit, hold] = products[j][t];
+                let limit = if j == 0 { 5 * scale } else { 4 * scale };
+                ([d * scale, limit, fee * scale, unit, hold, limit], 0)
+            });
+            model.tighten().unwrap();
+            assert!(repair::clipped(&model));
+            let mut plan = [0.; 18];
+            let mut tolls = [0; 3];
+            let result = price::lower(&model, &mut tolls, &mut plan, &|| false);
+            assert_eq!(result, (18 * i64::from(scale), true));
+            assert_eq!(value(&model, &plan), result.0);
+            let interrupted = std::cell::Cell::new(false);
+            let stopped =
+                price::lower(&model, &mut tolls, &mut plan, &|| interrupted.replace(true));
+            assert!(!stopped.1 && stopped.0 <= result.0);
+        }
+    }
+}
+
+#[test]
 fn line_prices_never_exclude_split_supply_or_zero_demand() {
     // Vary demand, setup times, holding charges and production
     // prices on short products with a shared final bottleneck.

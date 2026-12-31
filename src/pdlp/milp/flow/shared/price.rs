@@ -218,7 +218,7 @@ impl Sweep {
     // path using t ends that order at u. A path skipping t crosses the
     // date on a previous order ending at some u > t. Both can therefore
     // reuse the old suffix distances from u onward.
-    fn update(&mut self, model: &Model, tolls: &mut [i64], center: bool) -> i64 {
+    fn update(&mut self, model: &Model, tolls: &mut [i64], center: bool, quarters: i64) -> i64 {
         let n = tolls.len();
 
         let half = self.rows.len() / 2;
@@ -266,7 +266,12 @@ impl Sweep {
                 drops(&hull[..len], &mut self.changes);
             }
 
-            *toll = choose(&mut self.changes, room, center);
+            // Raising one toll can merely displace an order to the
+            // next date. Try crossing the current tie before pricing
+            // the next date. The new toll remains nonnegative and
+            // all path prices below use the actual value selected.
+            let next = choose(&mut self.changes, room, center);
+            *toll = (next + quarters * (next - *toll).max(0) / 4).min(MAX_TOLL);
             total -= *toll * i64::from(model.capacity[t]);
 
             for (j, path) in model.lots.chunks_exact(n).enumerate() {
@@ -306,7 +311,26 @@ pub(super) fn lower(
     // When the interior solution still ties, take the smallest
     // maximizing prices. Keeping scarce capacity cheap can expose
     // another support and give the stock search cheaper alternatives.
-    for (center, count) in [(true, rounds), (false, 4)] {
+    // When inventory tables would be clipped, try raising scarce
+    // prices an extra half, three quarters and one and a half
+    // times the coordinate step. Allow a short run of declines
+    // before restarting. Finish with ordinary coordinate sweeps
+    // so the remaining searches keep their usual starting prices.
+    let accelerate = super::repair::clipped(model);
+
+    for (extra, center, count) in [
+        (2, true, rounds),
+        (3, true, rounds),
+        (6, true, rounds),
+        (0, true, rounds),
+        (0, false, 4),
+    ] {
+        if extra > 0 && !accelerate {
+            continue;
+        }
+
+        let mut stale = 0;
+
         tolls.fill(0);
 
         let mut previous = 0;
@@ -316,7 +340,7 @@ pub(super) fn lower(
                 break;
             }
 
-            let value = pass.update(model, tolls, center);
+            let value = pass.update(model, tolls, center, extra);
             // Prefer a shortest path before spending the allowance
             // on an alternative that could displace another product.
             let target = rounded(value);
@@ -329,7 +353,13 @@ pub(super) fn lower(
             }
 
             if value <= previous {
-                break;
+                stale += 1;
+
+                if extra == 0 || stale >= 3 {
+                    break;
+                }
+            } else {
+                stale = 0;
             }
             best = best.max(value);
             previous = value;
