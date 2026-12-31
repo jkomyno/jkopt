@@ -55,6 +55,7 @@ GENERATED = (
     "adjacent-covers",
     "tree-choices",
     "peak-loads",
+    "capacity-choices",
     "spacing",
     "separations",
     "affine-separations",
@@ -250,6 +251,10 @@ def generated(seed, count, panel="generated"):
         import check_dependencies
 
         families = [(check_dependencies, suite) for suite in check_dependencies.SUITES]
+    elif panel == "capacity-choices":
+        import check_capacity_choices
+
+        families = [(check_capacity_choices, suite) for suite in check_capacity_choices.SUITES]
     elif panel == "peak-loads":
         import check_peak_loads
 

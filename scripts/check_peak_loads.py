@@ -4,6 +4,7 @@
 # ///
 """Check peak loads over a discrete choice of intervals for each job."""
 
+from collections.abc import Sequence
 from itertools import product
 from random import Random
 from typing import NamedTuple
@@ -17,7 +18,7 @@ SUITES = ("flat", "fixed", "wide")
 
 class Job(NamedTuple):
     load: int
-    intervals: tuple[range, ...]
+    intervals: tuple[Sequence[int], ...]
 
 
 class Case(NamedTuple):
