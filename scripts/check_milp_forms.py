@@ -42,6 +42,9 @@ GENERATED = (
     "cycles",
     "stock-cycles",
     "supplier-choices",
+    "switch-paths",
+    "branched-paths",
+    "mesh-paths",
     "covers",
     "grouped-covers",
     "overlap-covers",
@@ -382,6 +385,15 @@ def generated(seed, count, panel="generated"):
             "overlap-covers": covers.OVERLAP,
         }[panel]
         families = [(covers, suite) for suite in suites]
+    elif panel in ("switch-paths", "branched-paths", "mesh-paths"):
+        import check_switch_paths as paths
+
+        suites = {
+            "switch-paths": paths.PATHS,
+            "branched-paths": paths.BRANCHED,
+            "mesh-paths": paths.MESH,
+        }[panel]
+        families = [(paths, suite) for suite in suites]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
     elif panel == "limits":
