@@ -13,6 +13,7 @@ mod orders;
 mod price;
 mod repair;
 mod stock;
+mod units;
 
 #[cfg(test)]
 mod tests;
@@ -358,7 +359,9 @@ pub(in crate::pdlp::milp) fn solve(
     ids: &[usize],
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
-    let model = Model::read(p, ids, &stop)?;
+    let mut model = Model::read(p, ids, &stop)?;
+    let units = units::Units::reduce(&mut model);
+    let price = |value: i64| p.offset() + value as f64 * f64::from(units.price);
 
     let mut x = vec![0.; p.num_vars()];
 
@@ -366,9 +369,9 @@ pub(in crate::pdlp::milp) fn solve(
         .map(|cost| cost as i64)
         .or_else(|| aggregate::solve(&model, &mut x, &stop))
     {
+        units.restore(&model, &mut x);
         let point = candidate(p, x, ids, 0.)?;
-        return (point.objective == p.offset() + value as f64)
-            .then_some((point.objective, Some(point)));
+        return (point.objective == price(value)).then_some((point.objective, Some(point)));
     }
 
     let mut tolls = [0; PERIODS];
@@ -390,10 +393,14 @@ pub(in crate::pdlp::milp) fn solve(
             repair::schedule(&model, &mut trial[..n], &mut bound, best, &mut x, &stop)
         };
         if improved {
-            best = Some((p.objective_value(&x) - p.offset()) as i64);
+            // Each improvement writes a complete point. Keep it in
+            // original units between searches, pricing the cutoff in
+            // the same units as the search tables.
+            units.restore(&model, &mut x);
+            best = Some((p.objective_value(&x) - p.offset()) as i64 / i64::from(units.price));
         }
     }
-    let lower = p.offset() + bound as f64;
+    let lower = price(bound);
     let point = if best.is_some() {
         let point = candidate(p, x, ids, 0.)?;
 
