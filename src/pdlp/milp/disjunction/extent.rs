@@ -130,13 +130,10 @@ impl Extent {
             || p.num_rows() > 4096
             || p.constraints().nnz() > 32768
             || ids.iter().any(|&j| j >= n || cost[j] != 0.)
+            || !(0..n).any(|j| bounds.upper()[j].is_infinite() && sign * cost[j] > 0.)
         {
             return None;
         }
-
-        let peak = (0..n)
-            .filter(|&j| bounds.upper()[j].is_infinite() && sign * cost[j] > 0.)
-            .max_by(|&a, &b| (sign * cost[a]).total_cmp(&(sign * cost[b])))?;
 
         let axis = |j| Axis {
             column: j,
@@ -158,6 +155,34 @@ impl Extent {
                 return None;
             }
             roles[j] = Role::Switch;
+        }
+
+        // Locate the common output by a difference between two
+        // continuous columns. Its coefficient is positive after orienting
+        // the lower bound. Check every link in inequalities().
+        let rows = p.row_bounds();
+        let peak = (0..p.num_rows()).find_map(|r| {
+            let (cols, values) = p.constraints().row(r);
+            let &[j, k] = cols else {
+                return None;
+            };
+            let (j, k) = (j as usize, k as usize);
+            if rows.lower()[r] == rows.upper()[r]
+                || roles[j] == Role::Switch
+                || roles[k] == Role::Switch
+                || values[0] != -values[1]
+            {
+                return None;
+            }
+            Some(if (values[0] > 0.) == rows.lower()[r].is_finite() {
+                j
+            } else {
+                k
+            })
+        })?;
+
+        if bounds.upper()[peak].is_finite() || sign * cost[peak] <= 0. {
+            return None;
         }
         let mut axes = Vec::with_capacity(n - ids.len() - 1);
 
@@ -188,7 +213,6 @@ impl Extent {
             return None;
         }
 
-        let rows = p.row_bounds();
         let count = rows
             .lower()
             .iter()

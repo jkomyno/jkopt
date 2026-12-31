@@ -91,6 +91,32 @@ fn signed_shifts_and_reversed_arm_order_preserve_the_price() {
 }
 
 #[test]
+fn the_peak_is_identified_by_its_links_even_when_it_costs_less() {
+    // x >= y + 2 or y >= x + 3. x costs more, so delay y unless
+    // the peak becomes expensive enough to reverse the decision.
+    for (weight, expected) in [(1., 6.), (4., 15.), (10., 28.)] {
+        let p = two([[1., -1., 2.], [-1., 1., 3.]], [4., 1., weight], true, 32.);
+        let p = Problem::minimize(
+            p.objective().to_vec(),
+            p.constraints().clone(),
+            p.row_bounds().clone(),
+            Bounds::new(
+                p.var_bounds().lower().to_vec(),
+                vec![f64::INFINITY, f64::INFINITY, f64::INFINITY, -2., 6.],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let m = Extent::read(&p, &IDS).unwrap();
+        assert_eq!(m.peak.column, 2);
+        let (point, lower) = solve(&p, &IDS, 1e-8, || false, || {}).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected);
+        assert_eq!(lower, expected);
+    }
+}
+
+#[test]
 fn a_cheaper_fractional_crease_prevents_an_integer_grid_certificate() {
     // At x=y=7/5 the true price is 16.8. The unit grid needs T >= 2.
     for offset in [0., 1e20, -1e20] {
