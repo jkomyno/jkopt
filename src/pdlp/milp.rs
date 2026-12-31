@@ -1410,7 +1410,13 @@ fn search(
     }
 
     let shared = if (main_tree || recognition) && indicators.is_none() {
-        match flow::shared_inventory(problem, integer_columns, || fraction_expired(5)) {
+        match flow::shared_inventory(
+            problem,
+            integer_columns,
+            &mut result,
+            settings.iteration_limit,
+            || fraction_expired(5),
+        ) {
             Some((lower, Some(point))) if lower == point.objective => {
                 return Ok(result.presolved(point, start.elapsed()));
             }

@@ -5,7 +5,7 @@
 //! an integral optimum even for continuous production and inventory.
 
 use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
-use super::{Stage, gate_bound, small};
+use super::{MilpSolution, Stage, gate_bound, small};
 use crate::Sense;
 
 mod aggregate;
@@ -353,6 +353,8 @@ impl Model {
 pub(in crate::pdlp::milp) fn solve(
     p: &Problem,
     ids: &[usize],
+    result: &mut MilpSolution,
+    iteration_limit: u64,
     stop: impl Fn() -> bool,
 ) -> Option<(f64, Option<Incumbent>)> {
     let mut model = Model::read(p, ids, &stop)?;
@@ -394,6 +396,27 @@ pub(in crate::pdlp::milp) fn solve(
             // the same units as the search tables.
             units.restore(&model, &mut x);
             best = Some((p.objective_value(&x) - p.offset()) as i64 / i64::from(units.price));
+        }
+    }
+    // Price one continuous master only while a gap remains. Charge
+    // both the initial and final pricing pass, all ratio searches
+    // and every basis change, including unsuccessful attempts.
+    if best != Some(bound) && iteration_limit.saturating_sub(result.iterations) >= 2 && !stop() {
+        result.nodes += 1;
+        result.iterations += 2;
+        let cells = model.lots.len() * (n + 1) / 2;
+        let mut fuel = ((1 << 20) / cells).min(512);
+        let point = price::columns::improve(&model, &mut bound, best, &mut x, || {
+            if fuel == 0 || result.iterations >= iteration_limit || stop() {
+                return false;
+            }
+            fuel -= 1;
+            result.iterations += 1;
+            true
+        });
+        if let Some(value) = point {
+            best = Some(value);
+            units.restore(&model, &mut x);
         }
     }
     let lower = price(bound);

@@ -9,6 +9,8 @@
 //! orders can be closed. This gives a shortest path even with zero demands
 //! and varying production prices.
 
+pub(super) mod columns;
+
 use super::{Lot, Model, PERIODS};
 
 pub(super) const SCALE: i64 = 4096;

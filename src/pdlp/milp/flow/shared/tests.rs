@@ -66,13 +66,16 @@ fn shared_capacity_can_force_a_split_order() {
     for terminal in [false, true] {
         for mixed in [false, true] {
             let (p, ids) = instance(terminal, mixed);
-            let (lower, point) = solve(&p, &ids, || false).unwrap();
+            let mut work =
+                MilpSolution::presolve(crate::MilpStatus::Infeasible, std::time::Duration::ZERO);
+            let (lower, point) = solve(&p, &ids, &mut work, 100, || false).unwrap();
+            assert_eq!(work.nodes, 0);
             let point = point.unwrap();
             assert_eq!(lower, 19.);
             assert_eq!(point.objective, 19.);
             assert_eq!(point.violation, 0.);
             assert_eq!(&point.x[4..10], &[1., 1., 3., 1., 1., 0.]);
-            assert!(solve(&p, &ids, || true).is_none());
+            assert!(solve(&p, &ids, &mut work, 100, || true).is_none());
         }
     }
 }
