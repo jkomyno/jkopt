@@ -23,7 +23,9 @@ impl Singleton {
             }
         }
         let mut value = residual.value() / self.coefficient;
-        // A priced singleton is the only objective term.
+        // If a singleton alone carries the price, the recorded cost
+        // determines its target. With multiple charges we must
+        // reconstruct every coordinate from its own equation.
         // Rounding its definition before adding the offset can change
         // the rounded cost. Prefer the exact target. If consecutive
         // coordinates straddle it, only the conservative endpoint can
@@ -33,6 +35,7 @@ impl Singleton {
         if price != 0.
             && value.is_finite()
             && let Some(target) = cost
+            && single_cost(p) == Some(self.column)
         {
             let actual = price.mul_add(value, p.offset());
 
@@ -159,8 +162,12 @@ fn range(b: f64, v: f64, l: f64, u: f64) -> Option<(f64, f64)> {
 
 // a*x + v*z = b, so c*z = (c/v)*b - (c/v)*a*x.
 pub(super) fn direct_cost(p: &Problem, column: usize, v: f64, b: f64) -> Option<(f64, f64)> {
-    let ratio = exact(quotient(p.objective()[column], v))?;
-    let offset = exact(sum(p.offset(), exact(product(ratio, b))?))?;
+    substitute(p.objective()[column], v, b, p.offset())
+}
+
+fn substitute(price: f64, v: f64, b: f64, base: f64) -> Option<(f64, f64)> {
+    let ratio = exact(quotient(price, v))?;
+    let offset = exact(sum(base, exact(product(ratio, b))?))?;
     Some((ratio, offset))
 }
 
@@ -192,28 +199,24 @@ pub(in crate::pdlp::milp) fn project(
             && !free(vars, j)
             && !unpriced(j)
     };
-    let bounded = if continuous == 1
-        && let Some(j) = cost
-        && !ids.contains(&j)
-    {
-        total.is_none() && super::super::cardinality::capped(p, ids, j)
-    } else {
-        continuous <= m
+    let selection = continuous <= m && total.is_none() && super::super::cardinality::capped(p, ids);
+    let bounded = selection
+        || continuous <= m
             && (0..n).filter(bounded_slack).count()
-                > ids.iter().copied().filter(bounded_slack).count()
-    };
+                > ids.iter().copied().filter(bounded_slack).count();
 
     if total.is_none() && !(0..n).any(unpriced) {
         // Only the all-private projection could remove a column. Each
-        // continuous variable needs its own equality and any priced
-        // one must carry the entire objective.
+        // continuous variable needs its own equality. A small binary
+        // selection may spread costs over its bounded resources.
         if !bounded
             || (0..m)
                 .filter(|&i| rows.lower()[i] == rows.upper()[i])
                 .take(continuous)
                 .count()
                 < continuous
-            || (cost.is_none()
+            || (!selection
+                && cost.is_none()
                 && p.objective().iter().filter(|&&c| c != 0.).count()
                     > ids.iter().filter(|&&j| p.objective()[j] != 0.).count())
         {
@@ -249,7 +252,7 @@ pub(in crate::pdlp::milp) fn project(
             .iter()
             .enumerate()
             .filter(|(_, count)| **count == 1)
-            .filter(|&(j, _)| p.objective()[j] == 0. || Some(j) == cost)
+            .filter(|&(j, _)| selection || p.objective()[j] == 0. || Some(j) == cost)
             .count()
             == continuous
         && (0..m).all(|i| {
@@ -323,9 +326,9 @@ pub(in crate::pdlp::milp) fn project(
     let remove = definition.filter(|_| total.is_some_and(|j| free(vars, j)));
 
     for pivot in &singletons {
-        if Some(pivot.row) == definition {
-            let (ratio, constant) =
-                direct_cost(p, pivot.column, pivot.coefficient, lower[pivot.row])?;
+        let price = p.objective()[pivot.column];
+        if price != 0. {
+            let (ratio, constant) = substitute(price, pivot.coefficient, lower[pivot.row], offset)?;
             offset = constant;
             let (cols, values) = a.row(pivot.row);
 
@@ -821,6 +824,86 @@ mod tests {
                 assert_eq!(point.violation, 0.);
                 assert_eq!(point.objective, if sign > 0. { 4. } else { -6. });
             }
+        }
+    }
+
+    #[test]
+    fn reprice_several_resources_and_restore_each_private_quantity() {
+        let ids = [4, 0, 2];
+        for build in [Problem::minimize, Problem::maximize] {
+            for a in [-2., 0.25] {
+                for b in [-0.5, 4.] {
+                    let p = build(
+                        vec![10., 2., -3., -4., 7.],
+                        Csr::from_triplets(
+                            3,
+                            5,
+                            [
+                                (0, 0, 1.),
+                                (0, 2, 1.),
+                                (0, 4, 1.),
+                                (1, 0, a),
+                                (1, 1, a),
+                                (1, 2, 3. * a),
+                                (1, 4, 2. * a),
+                                (2, 0, 2. * b),
+                                (2, 2, b),
+                                (2, 3, -b),
+                                (2, 4, 5. * b),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::equal_to(vec![1., 5. * a, b]).unwrap(),
+                        Bounds::new(vec![0.; 5], vec![1., 4., 1., 4., 1.]).unwrap(),
+                    )
+                    .unwrap()
+                    .with_offset(-3.)
+                    .unwrap();
+                    let q = crate::pdlp::milp::units::reprice(&p, |i| [3., -3., 0.5][i]);
+
+                    for (k, (first, second)) in
+                        [(4., 1.), (2., 0.), (3., 4.)].into_iter().enumerate()
+                    {
+                        let r = project(&q, &ids, || false).unwrap();
+                        assert_eq!(r.integers, [2, 0, 1]);
+                        let mut free = vec![0.; 3];
+                        free[k] = 1.;
+                        let mut objective = r.problem.objective_value(&free);
+                        let x = r.expand_at(&q, free, Some(&mut objective));
+                        assert_eq!((x[1], x[3]), (first, second));
+                        assert_eq!(p.objective_value(&x), objective);
+                        assert_eq!(q.objective_value(&x), objective);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn defer_shared_or_inexact_resource_charges() {
+        for (price, shared) in [(1., false), (3., true), (3., false)] {
+            let mut entries = vec![
+                (0, 0, 1.),
+                (0, 1, 1.),
+                (1, 0, 1.),
+                (1, 2, 3.),
+                (2, 1, 1.),
+                (2, 3, 2.),
+            ];
+            if shared {
+                entries.push((2, 2, 1.));
+            }
+            let p = Problem::minimize(
+                vec![1., 2., price, 4.],
+                Csr::from_triplets(3, 4, entries).unwrap(),
+                Bounds::equal_to(vec![1., 2., 2.]).unwrap(),
+                Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                project(&p, &[0, 1], || false).is_some(),
+                !shared && price == 3.
+            );
         }
     }
 

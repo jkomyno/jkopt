@@ -14,10 +14,10 @@ const ROWS: usize = 128;
 const INTERVALS: usize = 1 << 16;
 const WORK: usize = 1 << 18;
 
-// When a cost column is the last continuous variable, eliminating it
-// can expose a small selection problem. The projector still checks
-// whether substitution is exact and the column has a private equality.
-pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize], total: usize) -> bool {
+// Eliminating private continuous variables can expose a small
+// selection problem. Require a row containing exactly the binary
+// choices, in any input order. The projector checks the pivots.
+pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize]) -> bool {
     (2..=WIDTH).contains(&ids.len())
         && p.num_rows() <= ROWS + 1
         && ids
@@ -26,9 +26,11 @@ pub(in crate::pdlp::milp) fn capped(p: &Problem, ids: &[usize], total: usize) ->
         && (0..p.num_rows()).any(|i| {
             let (cols, values) = p.constraints().row(i);
             cols.len() == ids.len()
-                && !cols.contains(&(total as u32))
                 && values[0] != 0.
                 && values.iter().all(|v| v.abs() == values[0].abs())
+                && ids
+                    .iter()
+                    .all(|&id| cols.binary_search(&(id as u32)).is_ok())
         })
 }
 
