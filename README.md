@@ -157,9 +157,9 @@ references accepted 138. Across the 144 solves, time fell from 127.24
 to 9.47 seconds. On [two wider routing problems](benchmarks/milp-routes.md),
 passes rose from 110 to 196 of 196. All 196 finished before the first LP.
 
-The [latest sample comparison](benchmarks/milp-restored.md#sample-and-wider-controls)
+The [latest sample comparison](benchmarks/milp-lines.md#sample-and-wider-controls)
 kept 1,176/1,176 audited and 1,127/1,176 supplied passes over 49 trials
-per model. Every solve finished in under 462 ms.
+per model. Every solve finished in under 458 ms.
 On [seven wider models](benchmarks/milp-groups.md#public-models)
 all 329 trials finished before the first LP. On [33 layouts of `aligninq`](benchmarks/milp-choices.md#public-models)
 the solver closed every gap in under 601 ms. All 33 had previously
@@ -168,11 +168,12 @@ timed out.
 On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
 then [52](benchmarks/milp-fleet.md#public-controls),
 [53](benchmarks/milp-transport.md) and [54 of 72](benchmarks/milp-choices.md#sample-and-wider-controls).
-The [latest three rounds](benchmarks/milp-restored.md#sample-and-wider-controls)
-each had 58 audited passes and 14 timeouts. Combined rewrites improved
-from 52 to 58 audited passes without copies and 51 to 57 with copies.
-At a 64-LP cap, [requested memory](benchmarks/milp-restored.md#allocation-counts)
-fell from 538 to 519 MB and allocations from 510,086 to 499,541.
+The [latest three rounds](benchmarks/milp-lines.md#sample-and-wider-controls)
+each reached 55 supplied and 59 audited passes with 13 timeouts.
+Combined rewrites reached 59 audited passes without copies and 58 with
+copies.
+At a 64-LP cap, [requested memory](benchmarks/milp-lines.md#allocation-counts)
+fell from 519 to 480 MB and allocations from 499,541 to 420,985.
 On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
 with identical pivot counts, Rust allocation requests fell 81.3%
 and requested bytes fell 55.3%.
@@ -195,6 +196,9 @@ On [six public models](benchmarks/milp-restored.md#public-models), passes
 rose from 96 to 396 of 396 at a one-LP cap. On [351 independently
 checked inputs](benchmarks/milp-restored.md#generated-models) passes
 rose from 1,063 to 3,678 of 3,678. All finished before the first LP.
+On [shared production lines](benchmarks/milp-lines.md), `tr12-30`
+reached 130,596 in 116/116 trials without an LP. At a limit of one LP,
+passes on 5,772 generated inputs rose from 4,778 to 7,905 of 7,906.
 On a 300-period schedule in 13 formulations and three orders each,
 passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
 on the combined rewrite fell from 83.64 to 2.66 MB.

@@ -232,10 +232,14 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [64-LP comparison](benchmarks/milp-choices.md#progress-at-fixed-limits)
   now proves 21,477 on both rewrites of `22433`. The untimed probe
   on `tr12-30` improved the incumbent from 175,319 to 130,967.
-- [ ] **Strengthen shared production schedules.** At 1,800 LPs
-  `tr12-30` still has an incumbent of 130,967 and a bound of 130,153.
-  The supplied optimum is 130,596. Check both small enumerated cases
-  and larger ones with independent capacity prices.
+- [x] **Strengthen shared production schedules.** The
+  [setup and pricing searches](benchmarks/milp-lines.md#public-model)
+  reached 130,596 on `tr12-30` in all 116 trials without an LP.
+  At one LP, [7,905 of 7,906 generated trials](benchmarks/milp-lines.md#generated-models)
+  passed. The one miss found the optimum and left a 0.12% gap.
+- [ ] **Tighten bounds on competing orders.** Reduce the work needed
+  to prove optimality with several tight dates, including the 29-date
+  model `line_units-long-626189`. Check additional seeds and layouts.
 - [x] **Close the ten remaining cover trials.** Across
   [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
   passes rose from 2,069 to 2,736. All finished without an LP,
@@ -245,10 +249,10 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed all 396 checks, up from 96. Across 351 generated inputs,
   passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-restored.md#sample-and-wider-controls)
-  reached 54/72 supplied and 58/72 audited. Fourteen inputs timed out.
+  [latest three rounds](benchmarks/milp-lines.md#sample-and-wider-controls)
+  reached 55/72 supplied and 59/72 audited. Thirteen inputs timed out.
   Both signed copies alone and combined changes without copies reached
-  58 audited. With both, `ran14x18-disj-8` timed out, leaving 57.
+  59 audited. With both, `ran14x18-disj-8` timed out, leaving 58.
   Investigate that timeout and numerical errors on `glass4` and `sp98ir`.
   Reduce the 169,133 pivots on `timtab1` and close the remaining six
   timeouts on fresh networks and fare changes.

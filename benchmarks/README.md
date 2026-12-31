@@ -63,6 +63,10 @@ measures allocation reuse across 842 paired solves.
 The [load and scheduling study](milp-restored.md) checks six public
 models in 66 layouts each, compares 351 generated inputs with independent
 answers and repeats the sample 49 times per model.
+The [production line study](milp-lines.md) checks `tr12-30` and
+5,772 generated models, including larger orders and fractional
+capacity prices. It tracks the work spent finding a plan and
+verifying the bound.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
