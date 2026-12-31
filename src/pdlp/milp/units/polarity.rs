@@ -66,6 +66,42 @@ impl Change<'_> {
     }
 }
 
+// A network balance with just one incoming or outgoing arc also
+// admits a one-of-many representation. A two-equation column in
+// such a network belongs to two conservation laws, while a third
+// occurrence can identify the actual service assignment.
+fn mixed_degrees(p: &Problem, votes: &[Vote], degree: &mut [u8]) -> bool {
+    if p.num_rows() < 3
+        || p.num_vars() > degree.len()
+        || p.num_rows() > 8192
+        || p.constraints().nnz() > 1_000_000
+    {
+        return false;
+    }
+    let rows = p.row_bounds();
+    for i in 0..p.num_rows() {
+        if rows.lower()[i] != rows.upper()[i] {
+            continue;
+        }
+        let (cols, a) = p.constraints().row(i);
+        if cols.len() <= 1 || !cols.iter().all(|&j| votes[j as usize].binary) {
+            continue;
+        }
+        if a[0] == 0. || !a.iter().all(|v| v.abs() == a[0].abs()) {
+            return false;
+        }
+        for &j in cols {
+            let d = &mut degree[j as usize];
+            *d += 1;
+            if *d > 3 {
+                return false;
+            }
+        }
+    }
+    let used = &degree[..p.num_vars()];
+    !used.contains(&1) && used.contains(&2) && used.contains(&3)
+}
+
 fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vote>> {
     let vars = p.var_bounds();
     let bit = |j| consecutive(vars.lower()[j], vars.upper()[j]);
@@ -144,6 +180,8 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     }
 
     let bounds = p.row_bounds();
+    let mut degree = [0; 4096];
+    let flow = mixed_degrees(p, &votes, &mut degree);
 
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
@@ -230,6 +268,9 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             // A sum of literals may encode an exact choice, an at-most-one
             // constraint or a cover. For two equal alternatives a partition
             // gives no information about their common sign.
+            if eq && flow && cols.iter().any(|&j| degree[j as usize] == 2) {
+                continue;
+            }
             let low = side - min == a[0].abs();
             let high = max - side == a[0].abs();
 
@@ -659,6 +700,53 @@ mod tests {
                     let actual = votes.as_ref().is_some_and(|v| v[j].reverse());
                     assert_eq!(actual, bits & (1 << j) != 0, "{bits} {signs} {j}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn one_incoming_edge_is_not_a_complemented_service_choice() {
+        // Two services and one depot. Node 0 has three outgoing
+        // choices and just one incoming edge, the last column. A
+        // cover gives its direction even when every bit can flip.
+        let rows: &[&[i32]] = &[
+            &[1, 2, 3],
+            &[4, 5, 6],
+            &[1, 2, 3, -7],
+            &[4, 5, 6, -1, -2],
+            &[7, -3, -4, -5, -6],
+            &[7, 4, 5],
+        ];
+        for mask in 0..128 {
+            let reversed = |j: usize| mask & (1 << j) != 0;
+            let mut entries = Vec::new();
+            let mut lo = vec![1., 1., 0., 0., 0., 1.];
+            for (i, &row) in rows.iter().enumerate() {
+                for &edge in row {
+                    let j = edge.unsigned_abs() as usize - 1;
+                    let sign = edge.signum() as f64;
+                    if reversed(j) {
+                        lo[i] -= sign;
+                    }
+                    entries.push((i, j, if reversed(j) { -sign } else { sign }));
+                }
+            }
+            let mut hi = lo.clone();
+            hi[5] = f64::INFINITY;
+            let p = Problem::minimize(
+                vec![0.; 7],
+                Csr::from_triplets(6, 7, entries).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+            )
+            .unwrap();
+            let advice = advise(&p, &[6, 1, 3, 2, 0, 4, 5], &|| false);
+            for j in 0..7 {
+                assert_eq!(
+                    advice.as_ref().is_some_and(|v| v[j].reverse()),
+                    reversed(j),
+                    "mask {mask}, column {j}"
+                );
             }
         }
     }
