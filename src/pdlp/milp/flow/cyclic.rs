@@ -16,6 +16,12 @@ const MAX_PERIODS: usize = 128;
 // One starting level, at most two forward and one backward per period.
 const MAX_LEVELS: usize = 1 + 3 * MAX_PERIODS;
 
+// The unreachable marker absorbs even a negative purchase or
+// carrying cost. All finite partial costs are below 2^122 in magnitude.
+fn add_cost(a: i128, b: i128) -> i128 {
+    if a == INF || b == INF { INF } else { a + b }
+}
+
 #[derive(Default)]
 struct Period {
     stock: usize,
@@ -257,12 +263,15 @@ impl Span {
                 }
                 k += 1;
             }
-            let mut choice = (best.0 + price * i128::from(target) + self.setup, best.1);
+            let mut choice = (
+                add_cost(best.0, price * i128::from(target) + self.setup),
+                best.1,
+            );
 
             if source.get(k) == Some(&target) && before[k] <= choice.0 {
                 choice = (before[k], k);
             }
-            after[i] = (choice.0 + self.carry * i128::from(t)).min(INF);
+            after[i] = add_cost(choice.0, self.carry * i128::from(t));
 
             if !via.is_empty() {
                 via[i] = choice.1 as u16;
@@ -348,7 +357,7 @@ fn price_cycle(
         }
     }
 
-    Some((best + fixed).min(INF))
+    Some(add_cost(best, fixed))
 }
 
 // Include the empty set even when no supplier is shared.
@@ -435,9 +444,7 @@ impl Inventory {
                 for extra in subsets(free) {
                     let total = &mut costs[local | extra];
 
-                    if *total < INF {
-                        *total += price;
-                    }
+                    *total = add_cost(*total, price);
                 }
             }
         }

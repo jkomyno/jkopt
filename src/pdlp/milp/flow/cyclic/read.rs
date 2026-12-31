@@ -197,7 +197,11 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
         }
     }
 
-    (rates.iter().all(|&r| r >= 0) && bills.len() == outputs).then_some((rates, bills))
+    // Stock and purchases are bounded by capacity. Their marginal
+    // prices may have either sign after shifting a balance. Only
+    // switches must be free or costly to enable.
+    (rates.iter().zip(binary).all(|(&r, &bit)| !bit || r >= 0) && bills.len() == outputs)
+        .then_some((rates, bills))
 }
 
 fn triggers(links: &[(u16, u16)], order: usize) -> impl Iterator<Item = usize> {

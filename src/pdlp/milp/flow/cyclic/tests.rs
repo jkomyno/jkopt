@@ -153,6 +153,15 @@ fn a_smaller_future_tank_can_be_full_without_an_order() {
 
 #[test]
 fn sparse_levels_match_all_stock_transitions() {
+    check_levels(false);
+}
+
+#[test]
+fn signed_rates_preserve_which_stock_levels_are_reachable() {
+    check_levels(true);
+}
+
+fn check_levels(signed: bool) {
     let mut draw = crate::pdlp::milp::random_index(801373);
 
     for seed in 0..2048 {
@@ -172,7 +181,15 @@ fn sparse_levels_match_all_stock_transitions() {
             })
             .collect();
 
-        let rates = (0..2 * n).map(|_| draw(9) as i128).collect::<Vec<_>>();
+        let rates = (0..2 * n)
+            .map(|_| {
+                if signed {
+                    draw(29) as i128 - 14
+                } else {
+                    draw(9) as i128
+                }
+            })
+            .collect::<Vec<_>>();
 
         for mask in 0..4 {
             let expected = dense(&cycle, &rates, mask);
@@ -206,6 +223,31 @@ fn sparse_levels_match_all_stock_transitions() {
             assert_eq!(cost, expected);
         }
     }
+}
+
+#[test]
+fn balance_price_transfers_preserve_both_objective_directions() {
+    for maximize in [false, true] {
+        let p = example(false, maximize);
+
+        for weight in [-16., -0.125, 1., 16.] {
+            let trial =
+                crate::pdlp::milp::units::reprice(&p, |i| if i == 0 { weight } else { -3. });
+            let point = solve(&trial, &[4, 5, 6], 1e-8, || false).unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, if maximize { -9.875 } else { 10.125 });
+            assert_eq!(p.objective_value(&point.x), point.objective);
+        }
+    }
+}
+
+#[test]
+fn negative_opening_charges_still_need_a_general_search() {
+    let mut p = example(false, false);
+    let mut c = p.objective().to_vec();
+    c[4] = -1.;
+    p.set_objective(c).unwrap();
+    assert!(solve(&p, &[4, 5, 6], 1e-8, || false).is_none());
 }
 
 #[test]
