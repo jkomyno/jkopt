@@ -455,22 +455,33 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
         return true;
     }
 
-    let Some(point) = &trial.incumbent else {
-        return false;
+    // A budget stop can leave a valid bound even when the tree
+    // has yet to find a point. A failed reconstruction cannot.
+    let price = trial.incumbent.as_ref().map(|point| sign * point.objective);
+    let previous = result.incumbent.as_ref().map(|old| sign * old.objective);
+    let keep = match trial.status {
+        MilpStatus::NodeLimit
+        | MilpStatus::IterationLimit
+        | MilpStatus::TimeLimit
+        | MilpStatus::Interrupted => true,
+        MilpStatus::Optimal => price.is_some(),
+        MilpStatus::Infeasible | MilpStatus::UnboundedRelaxation | MilpStatus::NumericalError => {
+            false
+        }
     };
 
-    // The two searches can contribute different sides of the gap.
-    // Compare the bound to both checked points before reusing it.
-    let price = sign * point.objective;
-    let previous = result.incumbent.as_ref().map(|old| sign * old.objective);
-
-    if let Some(b) = trial.best_bound.map(|b| sign * b)
+    if keep
+        && let Some(b) = trial.best_bound.map(|b| sign * b)
         && b.is_finite()
-        && b <= price
+        && price.is_none_or(|cost| b <= cost)
         && previous.is_none_or(|cost| b <= cost)
     {
         *bound = bound.max(b);
     }
+
+    let Some(price) = price else {
+        return false;
+    };
 
     if previous.is_some_and(|old| old < price) {
         return false;
@@ -568,6 +579,10 @@ mod tests {
                 assert!(point.violation <= f64::EPSILON);
                 assert_eq!(point.x[0] + point.x[1], point.x[2]);
                 assert_eq!(p.objective_value(&point.x), 2.);
+            } else {
+                assert!(!solved);
+                assert_eq!(answer.nodes, 1);
+                assert!(floor.is_finite(), "{answer:?}");
             }
         }
     }
@@ -785,6 +800,45 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_tree_can_report_a_bound_before_a_point() {
+        use MilpStatus::{
+            Interrupted, IterationLimit, NodeLimit, NumericalError, TimeLimit, UnboundedRelaxation,
+        };
+        use std::time::Duration;
+
+        for sign in [1., -1.] {
+            let partial = |status, cost| {
+                let mut r = MilpSolution::presolve(status, Duration::ZERO);
+                r.best_bound = Some(sign * cost);
+                r.nodes = 2;
+                r.iterations = 11;
+                r
+            };
+
+            for status in [NodeLimit, TimeLimit, IterationLimit, Interrupted] {
+                let mut r = MilpSolution::presolve(NodeLimit, Duration::ZERO);
+                let mut bound = f64::NEG_INFINITY;
+
+                assert!(!merge(&mut r, partial(status, 3.), sign, &mut bound));
+                assert_eq!(bound, 3.);
+                assert!(r.incumbent.is_none());
+                assert_eq!((r.nodes, r.iterations), (2, 11));
+
+                for rejected in [
+                    partial(status, 2.),
+                    partial(status, f64::INFINITY),
+                    partial(status, f64::NAN),
+                    partial(NumericalError, 4.),
+                    partial(UnboundedRelaxation, 5.),
+                ] {
+                    assert!(!merge(&mut r, rejected, sign, &mut bound));
+                    assert_eq!(bound, 3.);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_a_consistent_bound_survives_a_less_expensive_earlier_point() {
         use crate::Incumbent;
         use std::time::Duration;
@@ -808,6 +862,10 @@ mod tests {
                 assert_eq!(bound, 2.);
             }
 
+            let mut empty = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
+            empty.best_bound = Some(sign * 9.);
+            assert!(!merge(&mut r, empty, sign, &mut bound));
+            assert_eq!(bound, 2.);
             let mut failed = MilpSolution::presolve(MilpStatus::NumericalError, Duration::ZERO);
             failed.best_bound = Some(sign * 5.);
             assert!(!merge(&mut r, failed, sign, &mut bound));
