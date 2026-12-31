@@ -12,6 +12,7 @@ mod frontier;
 mod ordered;
 mod polarity;
 
+pub(super) use charges::shared_costs;
 pub(super) use frontier::binary_selection;
 pub(super) use ordered::Ordered;
 

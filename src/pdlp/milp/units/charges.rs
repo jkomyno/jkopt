@@ -43,37 +43,45 @@ fn update(old: f64, weight: f64, value: f64) -> Option<f64> {
     exact(sum(old, exact(product(weight, value))?))
 }
 
+fn equations(p: &Problem) -> impl Iterator<Item = usize> + '_ {
+    let rows = p.row_bounds();
+    (0..p.num_rows()).filter(|&i| rows.lower()[i] == rows.upper()[i])
+}
+
+// Look for a balance with a majority of compact nonzero costs before
+// allocating incidence counts. Isolated prices alone give little
+// evidence for a shared charge.
+pub(in crate::pdlp::milp) fn shared_costs(p: &Problem) -> bool {
+    let a = p.constraints();
+    p.num_vars() <= 32768
+        && p.num_rows() <= 32768
+        && a.nnz() <= 262144
+        && equations(p).any(|i| {
+            let js = a.row(i).0;
+            js.len() >= 2
+                && js
+                    .iter()
+                    .filter(|&&j| compact(p.objective()[j as usize]))
+                    .count()
+                    > js.len() / 2
+        })
+}
+
 pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Problem> {
+    if stop() || !shared_costs(p) {
+        return None;
+    }
     let a = p.constraints();
     let bounds = p.row_bounds();
     let vars = p.var_bounds();
-    let equations = || (0..p.num_rows()).filter(|&i| bounds.lower()[i] == bounds.upper()[i]);
     let priced = |prices: &[f64]| prices.iter().filter(|&&v| v != 0.).count();
-    if p.num_vars() > 32768 || p.num_rows() > 32768 || a.nnz() > 262144 || stop() {
-        return None;
-    }
-    // Look for a balance with a majority of compact nonzero costs
-    // before allocating incidence counts. Isolated prices alone give
-    // little evidence for a shared charge.
-    if !equations().any(|i| {
-        let js = a.row(i).0;
-        js.len() >= 2
-            && js
-                .iter()
-                .filter(|&&j| compact(p.objective()[j as usize]))
-                .count()
-                > js.len() / 2
-    }) {
-        return None;
-    }
-
     let mut col = vec![Column::default(); p.num_vars()];
     for &j in ids {
         col[j].integer = true;
     }
 
-    let mut rows = Vec::with_capacity(equations().count());
-    for i in equations() {
+    let mut rows = Vec::with_capacity(equations(p).count());
+    for i in equations(p) {
         let js = a.row(i).0;
         // A singleton equation can price the endpoint of a chain.
         // Count it so that endpoint cannot vote on the adjacent link.
@@ -311,6 +319,51 @@ mod tests {
         reconcile(&p, &q, &mut x, &mut price, 1e-8);
         assert_eq!(x, [1., 0., 0., 0.5 - 1e-13, 1.]);
         assert_eq!(price, 5.);
+    }
+
+    #[test]
+    fn zero_price_slack_keeps_its_balance_until_the_cost_is_recovered() {
+        // Two shortages cost one per unit. Subtracting the first balance
+        // and adding twice the second cancels one shortage price.
+        let p = Problem::minimize(
+            vec![4., 2., 1., 0., -2., 3., 1.],
+            Csr::from_triplets(
+                2,
+                7,
+                [
+                    (0, 0, 2.),
+                    (0, 1, 2.),
+                    (0, 2, 7.),
+                    (0, 3, 1.),
+                    (0, 4, 1.),
+                    (1, 0, 3.),
+                    (1, 1, 2.),
+                    (1, 2, 4.),
+                    (1, 5, 1.),
+                    (1, 6, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![7., 5.]).unwrap(),
+            Bounds::new(
+                vec![0.; 7],
+                vec![1., 1., 1., f64::INFINITY, 0., f64::INFINITY, 0.],
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_offset(-3.)
+        .unwrap();
+        let ids = [0, 1, 2];
+        assert!(super::super::reduce::project(&p, &ids, || false).is_some());
+        let q = restore(&p, &ids, || false).unwrap();
+        assert_eq!(q.objective(), &[0., 0., 0., 1., -1., 1., -1.]);
+        assert_eq!(q.offset(), 0.);
+        let answer = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+        assert_eq!(answer.status, crate::MilpStatus::Optimal);
+        assert_eq!(answer.best_bound, Some(1.));
+        assert_eq!(answer.incumbent.unwrap().objective, 1.);
+        assert_eq!(answer.nodes, 0);
     }
 
     fn chain(offset: f64) -> Problem {

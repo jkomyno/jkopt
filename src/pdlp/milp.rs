@@ -2190,9 +2190,11 @@ fn search(
 
     // Keep the native basis and cuts for the general LP when only
     // changing units. Even a failed retry must debit all budgets.
+    // A price transfer can cancel the cost of a private slack.
+    // Inspect its balance before projection erases the equality.
     if can_reduce
-        && projection.is_none()
         && indicators.is_none()
+        && (projection.is_none() || units::shared_costs(problem))
         && result.nodes < node_limit
         && result.iterations < settings.iteration_limit
     {
