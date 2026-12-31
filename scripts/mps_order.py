@@ -18,7 +18,11 @@ def ordered_names(rows, columns, order):
 
 
 def binary_mps(name, rows, columns, bounds, order):
-    """Render a nonnegative model. In bounds, None marks a bit and a number sets an upper limit."""
+    """Render a model with optional bounds on each variable.
+
+    None marks a bit, an integer pair gives a general integer interval
+    and a single number sets a continuous upper bound.
+    """
     equations, names = ordered_names(rows, columns, order)
     lines = [f"NAME {name}", "ROWS", " N obj"]
     lines.extend(f" {rows[r][0]} {r}" for r in equations)
@@ -29,9 +33,14 @@ def binary_mps(name, rows, columns, bounds, order):
     lines.extend(f"    rhs {r} {rows[r][1]}" for r in equations)
     lines.append("BOUNDS")
     for j in names:
-        if j in bounds:
-            upper = bounds[j]
-            lines.append(f" BV bnd {j}" if upper is None else f" UP bnd {j} {upper}")
+        if j not in bounds:
+            continue
+        limit = bounds[j]
+        if isinstance(limit, tuple):
+            lo, hi = limit
+            lines.extend((f" LI bnd {j} {lo}", f" UI bnd {j} {hi}"))
+        else:
+            lines.append(f" BV bnd {j}" if limit is None else f" UP bnd {j} {limit}")
     return "\n".join([*lines, "ENDATA", ""])
 
 

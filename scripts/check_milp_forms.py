@@ -46,6 +46,8 @@ GENERATED = (
     "setup-prices",
     "line-prices",
     "line-profiles",
+    "stock-bands",
+    "local-costs",
     "costed-covers",
     "adjacent-covers",
     "tree-choices",
@@ -265,6 +267,14 @@ def generated(seed, count, panel="generated"):
         import check_setup_prices
 
         families = [(check_setup_prices, suite) for suite in check_setup_prices.SUITES]
+    elif panel == "local-costs":
+        import check_local_costs
+
+        families = [(check_local_costs, suite) for suite in check_local_costs.SUITES]
+    elif panel == "stock-bands":
+        import check_stock_bands
+
+        families = [(check_stock_bands, suite) for suite in check_stock_bands.SUITES]
     elif panel == "line-profiles":
         import check_line_profiles
 
@@ -340,7 +350,7 @@ def generated(seed, count, panel="generated"):
             name = suite
             if panel != "generated":
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
-            empty = panel == "selection-limits" and value is None
+            empty = panel in ("selection-limits", "stock-bands", "local-costs") and value is None
             reference = {
                 "manifest": "generated",
                 "name": f"{name}-{k}",
