@@ -1,0 +1,422 @@
+//! Minimize a priced maximum and the individual coordinates under
+//! disjunctions of affine inequalities. The grid only supplies a point.
+//! Bounds on the full continuous domain have to justify its price.
+
+use super::super::{
+    Incumbent, Problem, candidate,
+    rounding::{product, quotient, sum},
+    units,
+};
+use std::ops::Range;
+
+mod grid;
+mod proof;
+
+#[cfg(test)]
+mod tests;
+
+const AXES: usize = 32;
+const GROUPS: usize = 128;
+const WIDTH: usize = 4;
+const LIMIT: f64 = (1_u64 << 40) as f64;
+
+#[derive(Clone, Copy)]
+struct Axis {
+    column: usize,
+    cost: f64,
+    lo: f64,
+    hi: f64,
+    // T >= x + tail. Negative infinity means no link to T.
+    tail: f64,
+}
+
+struct Group {
+    axes: [usize; WIDTH],
+    support: u32,
+    arms: Range<usize>,
+}
+
+struct Arm {
+    switch: usize,
+    on: f64,
+    off: f64,
+    faces: Range<usize>,
+}
+
+// Once an arm is selected each face requires a.x >= rhs. The
+// coefficients follow the order of the axes within this group.
+struct Face {
+    difference: Option<(u8, u8)>,
+    a: [f64; WIDTH],
+    rhs: f64,
+}
+
+struct Extent {
+    peak: Axis,
+    axes: Vec<Axis>,
+    groups: Vec<Group>,
+    arms: Vec<Arm>,
+    faces: Vec<Face>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Fixed,
+    Axis(usize),
+    Peak,
+    Switch,
+    Arm(usize, usize),
+}
+
+fn bounded(x: f64) -> bool {
+    x == 0. || (1. / LIMIT..=LIMIT).contains(&x.abs())
+}
+
+impl Face {
+    fn new(mut a: [f64; WIDTH], mut rhs: f64) -> Self {
+        // Make translated differences cheap and preserve every bit of
+        // a slope that is only approximately a small integer ratio.
+        let unit = a
+            .iter()
+            .filter(|v| **v != 0.)
+            .map(|v| v.abs())
+            .fold(f64::INFINITY, f64::min);
+
+        if unit != 1.
+            && let Some(bound) = units::quotient(rhs, unit)
+            && bounded(bound)
+            && a.iter()
+                .all(|&v| units::quotient(v, unit).is_some_and(bounded))
+        {
+            a = a.map(|v| v / unit);
+            rhs = bound;
+        }
+
+        let difference = if a.iter().filter(|&&v| v != 0.).count() == 2 {
+            a.iter()
+                .position(|&x| x == 1.)
+                .zip(a.iter().position(|&x| x == -1.))
+                .map(|(i, j)| (i as u8, j as u8))
+        } else {
+            None
+        };
+
+        Self { a, rhs, difference }
+    }
+}
+
+impl Extent {
+    fn columns(p: &Problem, ids: &[usize]) -> Option<(Self, Vec<Role>)> {
+        let n = p.num_vars();
+        let bounds = p.var_bounds();
+        let cost = p.objective();
+        let sign = p.sense().sign();
+
+        if ids.len() < 2
+            || !(3..=AXES + 2).contains(&n.saturating_sub(ids.len()))
+            || n > 4096
+            || p.num_rows() > 4096
+            || p.constraints().nnz() > 32768
+            || ids.iter().any(|&j| j >= n || cost[j] != 0.)
+        {
+            return None;
+        }
+
+        let peak = (0..n)
+            .filter(|&j| bounds.upper()[j].is_infinite() && sign * cost[j] > 0.)
+            .max_by(|&a, &b| (sign * cost[a]).total_cmp(&(sign * cost[b])))?;
+
+        let axis = |j| Axis {
+            column: j,
+            cost: sign * cost[j],
+            lo: bounds.lower()[j],
+            hi: bounds.upper()[j],
+            tail: f64::NEG_INFINITY,
+        };
+
+        // The small magnitude window keeps the operations in the box
+        // proof finite, including divisions by prices and coefficients.
+        let mut roles = vec![Role::Fixed; n];
+
+        for &j in ids {
+            let v = axis(j);
+
+            if roles[j] != Role::Fixed || !bounded(v.lo) || v.lo.fract() != 0. || v.lo + 1. != v.hi
+            {
+                return None;
+            }
+            roles[j] = Role::Switch;
+        }
+        let mut axes = Vec::with_capacity(n - ids.len() - 1);
+
+        for (j, role) in roles.iter_mut().enumerate() {
+            if *role == Role::Switch {
+                continue;
+            }
+
+            let v = axis(j);
+
+            if !bounded(v.lo)
+                || !bounded(v.cost)
+                || v.cost < 0.
+                || (v.hi.is_finite() && !bounded(v.hi))
+            {
+                return None;
+            }
+
+            if j == peak {
+                *role = Role::Peak;
+            } else if v.lo != v.hi {
+                *role = Role::Axis(axes.len());
+                axes.push(v);
+            }
+        }
+
+        if !(2..=AXES).contains(&axes.len()) {
+            return None;
+        }
+
+        let rows = p.row_bounds();
+        let count = rows
+            .lower()
+            .iter()
+            .zip(rows.upper())
+            .filter(|(l, h)| l == h)
+            .count();
+
+        if count == 0 || count > GROUPS {
+            return None;
+        }
+        let model = Self {
+            peak: axis(peak),
+            axes,
+            groups: Vec::with_capacity(count),
+            arms: Vec::with_capacity(ids.len()),
+            faces: Vec::new(),
+        };
+        Some((model, roles))
+    }
+
+    fn read(p: &Problem, ids: &[usize]) -> Option<Self> {
+        let (mut model, mut roles) = Self::columns(p, ids)?;
+        let rows = p.row_bounds();
+
+        for r in 0..p.num_rows() {
+            if rows.lower()[r] == rows.upper()[r] {
+                model.group(p, r, &mut roles)?;
+            }
+        }
+        if model.arms.len() != ids.len() {
+            return None;
+        }
+
+        let mut assigned = model.inequalities(p, &roles)?;
+
+        if model
+            .axes
+            .iter()
+            .any(|x| !x.hi.is_finite() && !x.tail.is_finite())
+            || !model.axes.iter().any(|x| x.tail.is_finite())
+        {
+            return None;
+        }
+
+        for g in &mut model.groups {
+            if !(1..=WIDTH as u32).contains(&g.support.count_ones()) {
+                return None;
+            }
+            let mut mask = g.support;
+
+            for j in &mut g.axes {
+                if mask == 0 {
+                    break;
+                }
+
+                *j = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+            }
+        }
+
+        // Pack the faces of one alternative together for the propagation loop.
+        assigned.sort_unstable_by_key(|&(k, _, _)| k);
+        model.faces.reserve_exact(assigned.len());
+
+        for (k, g, r) in assigned {
+            let arm = &mut model.arms[k];
+            let (cols, values) = p.constraints().row(r);
+            let lo = rows.lower()[r];
+            let dir = if lo.is_finite() { 1. } else { -1. };
+            let mut rhs = if lo.is_finite() { lo } else { -rows.upper()[r] };
+            let mut a = [0.; WIDTH];
+
+            for (&j, &coef) in cols.iter().zip(values) {
+                let v = dir * coef;
+
+                if let Role::Axis(t) = roles[j as usize] {
+                    let earlier = model.groups[g].support & ((1_u32 << t) - 1);
+                    a[earlier.count_ones() as usize] = v;
+                } else {
+                    // Relax the active row outwards. Inactive rows are
+                    // checked only when validating the complete point.
+                    rhs = sum(rhs, -product(v, arm.on).1).0;
+                }
+            }
+
+            if arm.faces.is_empty() {
+                arm.faces.start = model.faces.len();
+            }
+            model.faces.push(Face::new(a, rhs));
+            arm.faces.end = model.faces.len();
+        }
+
+        model
+            .arms
+            .iter()
+            .all(|a| !a.faces.is_empty())
+            .then_some(model)
+    }
+
+    // Record (alternative, group, row) for every gated inequality,
+    // accumulating its group's coordinate set before local numbering.
+    fn inequalities(&mut self, p: &Problem, roles: &[Role]) -> Option<Vec<(usize, usize, usize)>> {
+        let rows = p.row_bounds();
+        let mut assigned = Vec::with_capacity(p.num_rows());
+
+        for r in 0..p.num_rows() {
+            let lo = rows.lower()[r];
+            let hi = rows.upper()[r];
+
+            if lo == hi {
+                continue;
+            }
+
+            let (cols, values) = p.constraints().row(r);
+            let side = if lo.is_finite() { lo } else { -hi };
+            let sign = if lo.is_finite() { 1. } else { -1. };
+
+            if !bounded(side) || values.iter().any(|&a| !bounded(a)) {
+                return None;
+            }
+
+            let mut arm = None;
+            let mut support = 0;
+            let mut link = None;
+
+            for (&j, &a) in cols.iter().zip(values) {
+                match roles[j as usize] {
+                    Role::Axis(k) => support |= 1_u32 << k,
+                    Role::Peak => link = Some(a * sign),
+                    Role::Arm(g, k) if arm.is_none() => arm = Some((g, k, a * sign)),
+                    _ => return None,
+                }
+            }
+
+            match (arm, link) {
+                (Some((g, k, a)), None) if support != 0 => {
+                    // For a pair of alternatives, complementing both
+                    // switches leaves the equality unchanged. Prefer
+                    // the convention in which the first gate tightens.
+                    let group = &mut self.groups[g];
+                    let gate = &self.arms[k];
+
+                    if group.support == 0 && group.arms.len() == 2 && a * (gate.on - gate.off) > 0.
+                    {
+                        for arm in &mut self.arms[group.arms.clone()] {
+                            std::mem::swap(&mut arm.on, &mut arm.off);
+                        }
+                    }
+                    group.support |= support;
+                    assigned.push((k, g, r));
+                }
+                (None, Some(a))
+                    if support != 0 && cols.len() == 2 && a > 0. && values[0] == -values[1] =>
+                {
+                    let axis = &mut self.axes[support.trailing_zeros() as usize];
+                    let tail = units::quotient(side, a)?;
+
+                    if !bounded(tail) {
+                        return None;
+                    }
+                    axis.tail = axis.tail.max(tail);
+                }
+                _ => return None,
+            }
+        }
+
+        Some(assigned)
+    }
+
+    fn group(&mut self, p: &Problem, r: usize, roles: &mut [Role]) -> Option<()> {
+        let (cols, values) = p.constraints().row(r);
+
+        if self.groups.len() >= GROUPS || !(2..=32).contains(&cols.len()) {
+            return None;
+        }
+
+        // Normalize to unit increments. Endpoint sums fit in 46 bits
+        // and the equality side must divide exactly.
+        let scale = values[0].abs();
+        let total = units::quotient(p.row_bounds().lower()[r], scale)?;
+        let mut base = 0.;
+        let vars = p.var_bounds();
+
+        for (&j, &a) in cols.iter().zip(values) {
+            let j = j as usize;
+
+            if a.abs() != scale || roles[j] != Role::Switch {
+                return None;
+            }
+            base += if a > 0. {
+                vars.lower()[j]
+            } else {
+                -vars.upper()[j]
+            };
+        }
+        let reverse = if total == base + 1. {
+            false
+        } else if total == base + cols.len() as f64 - 1. {
+            true
+        } else {
+            return None;
+        };
+
+        let start = self.arms.len();
+
+        for (&j, &a) in cols.iter().zip(values) {
+            let j = j as usize;
+            let (l, h) = (vars.lower()[j], vars.upper()[j]);
+            let (on, off) = if (a > 0.) ^ reverse { (h, l) } else { (l, h) };
+            roles[j] = Role::Arm(self.groups.len(), self.arms.len());
+            self.arms.push(Arm {
+                switch: j,
+                on,
+                off,
+                faces: 0..0,
+            });
+        }
+        self.groups.push(Group {
+            axes: [0; WIDTH],
+            support: 0,
+            arms: start..self.arms.len(),
+        });
+        Some(())
+    }
+}
+
+pub(in super::super) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+    found: impl FnOnce(),
+) -> Option<Incumbent> {
+    if stop() {
+        return None;
+    }
+
+    let m = Extent::read(p, ids)?;
+    let point = grid::find(&m, p, ids, &stop)?;
+
+    found();
+
+    (proof::prove(&m, &point, &stop) && !stop()).then_some(point)
+}

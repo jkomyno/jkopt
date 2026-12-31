@@ -1,0 +1,369 @@
+//! Bound the continuous relaxation in boxes, keeping disjunctions intact.
+
+use super::{AXES, Extent, Face, GROUPS, Incumbent, WIDTH, product, quotient, sum};
+
+// Each box owns only coordinate intervals and masks of possible arms.
+// Input coefficients and all face lists are shared.
+#[derive(Clone, Copy)]
+struct Domain {
+    lo: [f64; AXES],
+    hi: [f64; AXES],
+    live: [u32; GROUPS],
+}
+
+impl Face {
+    fn restrict(&self, lo: &mut [f64; WIDTH], hi: &mut [f64; WIDTH]) -> bool {
+        if let Some((i, j)) = self.difference {
+            let (i, j) = (i as usize, j as usize);
+            lo[i] = lo[i].max(sum(lo[j], self.rhs).0);
+            hi[j] = hi[j].min(sum(hi[i], -self.rhs).1);
+            return lo[i] <= hi[i] && lo[j] <= hi[j];
+        }
+        // S is an upper bound on the slack at the maximizing corner.
+        // Moving any one term away from that corner can consume at
+        // most S, irrespective of how the others move.
+        let mut slack = -self.rhs;
+
+        for (k, &a) in self.a.iter().enumerate() {
+            if a != 0. {
+                let x = if a > 0. { hi[k] } else { lo[k] };
+                let ax = if a.abs() == 1. {
+                    a * x
+                } else {
+                    product(a, x).1
+                };
+                slack = sum(slack, ax).1;
+            }
+        }
+        if slack < 0. {
+            return false;
+        }
+        for (k, &a) in self.a.iter().enumerate() {
+            if a.abs() * (hi[k] - lo[k]) <= slack {
+                continue;
+            }
+            if a > 0. {
+                let width = if a == 1. { slack } else { quotient(slack, a).1 };
+                lo[k] = lo[k].max(sum(hi[k], -width).0);
+            } else if a < 0. {
+                let width = if a == -1. {
+                    slack
+                } else {
+                    quotient(slack, -a).1
+                };
+                hi[k] = hi[k].min(sum(lo[k], width).1);
+            }
+        }
+        true
+    }
+}
+
+impl Domain {
+    fn root(m: &Extent) -> Self {
+        let mut d = Self {
+            lo: [0.; AXES],
+            hi: [0.; AXES],
+            live: [0; GROUPS],
+        };
+
+        for (j, v) in m.axes.iter().enumerate() {
+            d.lo[j] = v.lo;
+            d.hi[j] = v.hi;
+        }
+
+        for (t, g) in m.groups.iter().enumerate() {
+            d.live[t] = u32::MAX >> (32 - g.arms.len());
+        }
+        d
+    }
+
+    fn intersect(&mut self, m: &Extent, t: usize, dirty: &mut u32) -> bool {
+        let g = &m.groups[t];
+        let lo = g.axes.map(|j| self.lo[j]);
+        let hi = g.axes.map(|j| self.hi[j]);
+        let mut lower = [f64::INFINITY; WIDTH];
+        let mut upper = [f64::NEG_INFINITY; WIDTH];
+        let mut choices = self.live[t];
+        let mut keep = 0;
+
+        while choices != 0 {
+            let k = choices.trailing_zeros() as usize;
+            choices &= choices - 1;
+            let arm = &m.arms[g.arms.start + k];
+            let mut l = lo;
+            let mut h = hi;
+
+            if m.faces[arm.faces.clone()]
+                .iter()
+                .any(|f| !f.restrict(&mut l, &mut h))
+            {
+                continue;
+            }
+
+            // Join the alternatives before intersecting with other
+            // groups. Each feasible point survives at least one arm.
+            keep |= 1 << k;
+
+            for k in 0..WIDTH {
+                lower[k] = lower[k].min(l[k]);
+                upper[k] = upper[k].max(h[k]);
+            }
+        }
+
+        if keep == 0 {
+            return false;
+        }
+        self.live[t] = keep;
+
+        for k in 0..g.support.count_ones() as usize {
+            if lower[k] > lo[k] || upper[k] < hi[k] {
+                let j = g.axes[k];
+                self.lo[j] = lower[k];
+                self.hi[j] = upper[k];
+                *dirty |= 1 << j;
+            }
+        }
+        true
+    }
+
+    fn open(&mut self, m: &Extent, target: f64, mut changed: u32) -> bool {
+        // Further contraction is optional. Branch after two sweeps
+        // even if the remaining widths are still decreasing.
+        for _ in 0..2 {
+            let mut cost = 0.;
+            let mut first = m.peak.lo;
+
+            for (j, v) in m.axes.iter().enumerate() {
+                cost = sum(cost, product(v.cost, self.lo[j]).0).0;
+
+                if v.tail.is_finite() {
+                    first = first.max(sum(self.lo[j], v.tail).0);
+                }
+            }
+
+            let lower = sum(cost, product(m.peak.cost, first).0).0;
+
+            if lower >= target {
+                return false;
+            }
+            let last = quotient(sum(target, -cost).1, m.peak.cost).1;
+
+            if first > last {
+                return false;
+            }
+            for (j, v) in m.axes.iter().enumerate() {
+                if v.tail.is_finite() {
+                    let h = sum(last, -v.tail).1;
+
+                    if h < self.lo[j] {
+                        return false;
+                    }
+                    if h < self.hi[j] {
+                        self.hi[j] = h;
+                        changed |= 1 << j;
+                    }
+                }
+            }
+
+            let mut next = 0;
+
+            for (t, group) in m.groups.iter().enumerate() {
+                if group.support & (changed | next) != 0 && !self.intersect(m, t, &mut next) {
+                    return false;
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            changed = next;
+        }
+        true
+    }
+
+    // S = max(T - T*, 0). Bound each displacement from the incumbent
+    // by -down[j] S <= x[j] - x*[j] <= up[j] S. An infinite coefficient
+    // means there is no such bound yet, even if S is zero.
+    fn supported(&self, m: &Extent, point: &Incumbent) -> bool {
+        let peak = point.x[m.peak.column];
+        let mut down = [f64::INFINITY; AXES];
+        let mut up = [f64::INFINITY; AXES];
+        let mut tight = 0_u32;
+
+        for (j, v) in m.axes.iter().enumerate() {
+            let x = point.x[v.column];
+
+            if self.lo[j] >= x {
+                down[j] = 0.;
+            }
+            if self.hi[j] <= x {
+                up[j] = 0.;
+            }
+            if v.tail.is_finite() && sum(x, v.tail).0 >= peak {
+                up[j] = up[j].min(1.);
+                tight |= 1 << j;
+            }
+        }
+
+        for _ in 0..m.axes.len() {
+            let mut changed = false;
+
+            for (t, g) in m.groups.iter().enumerate() {
+                if !self.live[t].is_power_of_two() {
+                    continue;
+                }
+                let arm = &m.arms[g.arms.start + self.live[t].trailing_zeros() as usize];
+
+                for face in &m.faces[arm.faces.clone()] {
+                    let mut at = -face.rhs;
+
+                    for (&j, &a) in g.axes.iter().zip(&face.a) {
+                        at = sum(at, product(a, point.x[m.axes[j].column]).1).1;
+                    }
+                    if at > 0. {
+                        continue;
+                    }
+
+                    // The selected row implies a.(x - x*) >= 0. Bound
+                    // all other contributions from above to limit each
+                    // coordinate in the adverse direction.
+                    for (k, &a) in face.a.iter().enumerate() {
+                        if a == 0. {
+                            continue;
+                        }
+
+                        let j = g.axes[k];
+                        let mut total = 0.;
+
+                        for (i, &b) in face.a.iter().enumerate() {
+                            if i == k || b == 0. {
+                                continue;
+                            }
+                            let u = g.axes[i];
+                            let slope = if b > 0. { up[u] } else { down[u] };
+
+                            if !slope.is_finite() {
+                                total = f64::INFINITY;
+                                break;
+                            }
+                            total = sum(total, product(b.abs(), slope).1).1;
+                        }
+
+                        if total.is_finite() {
+                            let slope = quotient(total, a.abs()).1;
+                            let old = if a > 0. { &mut down[j] } else { &mut up[j] };
+
+                            if slope < *old {
+                                *old = slope;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !changed {
+                break;
+            }
+        }
+
+        // If a tight finish cannot move left at S = 0, then T < T*
+        // is impossible. Paying for extra T covers all remaining savings.
+        let mut no_earlier = m.peak.lo >= peak;
+        let mut savings = 0.;
+
+        for (j, v) in m.axes.iter().enumerate() {
+            if !down[j].is_finite() {
+                if v.cost != 0. {
+                    return false;
+                }
+
+                continue;
+            }
+            no_earlier |= tight & (1 << j) != 0;
+            savings = sum(savings, product(v.cost, down[j]).1).1;
+        }
+        no_earlier && savings <= m.peak.cost
+    }
+
+    fn split(&mut self, m: &Extent) -> Option<(Self, u32)> {
+        // Favor wide intervals involved in several nearly decided
+        // choices. A bounded coordinate gets a little extra weight
+        // because tightening T already restricts unbounded ones.
+        let mut links = [1_f64; AXES];
+
+        for (t, g) in m.groups.iter().enumerate() {
+            let extra = self.live[t].count_ones() - 1;
+
+            if extra != 0 {
+                for &j in &g.axes[..g.support.count_ones() as usize] {
+                    links[j] += 1. / f64::from(extra);
+                }
+            }
+        }
+
+        let mut best = 0.;
+        let mut which = None;
+
+        for (j, v) in m.axes.iter().enumerate() {
+            let mid = 0.5 * (self.lo[j] + self.hi[j]);
+            let factor = if v.hi.is_finite() { 2. } else { 1. };
+            let score = (self.hi[j] - self.lo[j]) * links[j].powi(4) * factor;
+
+            if score > best && mid > self.lo[j] && mid < self.hi[j] {
+                best = score;
+                which = Some((j, mid));
+            }
+        }
+        let (j, mid) = which?;
+        // These are continuous coordinates. Include the midpoint on
+        // both sides, even if it lies between the grid coordinates.
+        let mut other = *self;
+        self.hi[j] = mid;
+        other.lo[j] = mid;
+        Some((other, 1 << j))
+    }
+}
+
+pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> bool {
+    // Drop the objective offset and all fixed terms on both sides.
+    // The target must cover the exact cost of the checked incumbent.
+    let mut target = product(m.peak.cost, point.x[m.peak.column]).1;
+
+    for v in &m.axes {
+        target = sum(target, product(v.cost, point.x[v.column]).1).1;
+    }
+
+    let mut stack = Vec::with_capacity(32);
+    stack.push((Domain::root(m), u32::MAX, 0_u32));
+
+    let mut visited = 0;
+
+    while let Some((mut d, dirty, depth)) = stack.pop() {
+        visited += 1;
+
+        if visited > 32_768 || stop() {
+            return false;
+        }
+
+        if !d.open(m, target, dirty) {
+            continue;
+        }
+
+        if (depth >= m.axes.len() as u32
+            || d.live[..m.groups.len()].iter().all(|v| v.is_power_of_two()))
+            && d.supported(m, point)
+        {
+            continue;
+        }
+        let Some((other, dirty)) = d.split(m) else {
+            return false;
+        };
+
+        if depth >= 64 {
+            return false;
+        }
+        stack.push((other, dirty, depth + 1));
+        stack.push((d, dirty, depth + 1));
+    }
+    true
+}

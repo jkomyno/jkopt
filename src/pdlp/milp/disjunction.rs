@@ -2,6 +2,10 @@
 //! Assign the continuous variables in order. When only one variable remains
 //! in a group, each alternative admits an interval of values for it.
 
+mod extent;
+
+pub(super) use extent::solve;
+
 use super::{Incumbent, Problem, candidate};
 
 struct Alternative {

@@ -1,0 +1,187 @@
+use super::*;
+use crate::{Bounds, Csr};
+use std::cell::Cell;
+
+const IDS: [usize; 2] = [3, 4];
+
+// Each arm requires a*x + b*y >= d. Include signed row scaling and
+// complementary literals on translated integer intervals.
+fn two(faces: [[f64; 3]; 2], cost: [f64; 3], shift: bool, big: f64) -> Problem {
+    let (a, b, equality) = if shift { (-3., 5., -8.) } else { (0., 0., 1.) };
+    let sign = if shift { -1. } else { 1. };
+    let mut entries = vec![
+        (0, 3, -3.),
+        (0, 4, -3. * sign),
+        (1, 0, -1.),
+        (1, 2, 1.),
+        (2, 1, 7.),
+        (2, 2, -7.),
+    ];
+
+    let mut lower = vec![-3. * equality, 0., f64::NEG_INFINITY];
+
+    let mut upper = vec![-3. * equality, f64::INFINITY, 0.];
+
+    for (j, [u, v, d]) in faces.into_iter().enumerate() {
+        let scale = if j == 0 { 5. } else { -2. };
+        let on = if j == 0 {
+            a + 1.
+        } else if shift {
+            b
+        } else {
+            1.
+        };
+        let gate = if j == 0 { -big } else { -sign * big };
+        let r = 3 + j;
+        entries.extend([
+            (r, 0, u * scale),
+            (r, 1, v * scale),
+            (r, 3 + j, gate * scale),
+        ]);
+        let side = (d + gate * on) * scale;
+        lower.push(if scale > 0. { side } else { f64::NEG_INFINITY });
+        upper.push(if scale < 0. { side } else { f64::INFINITY });
+    }
+
+    Problem::minimize(
+        vec![cost[0], cost[1], cost[2], 0., 0.],
+        Csr::from_triplets(5, 5, entries).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+        Bounds::new(
+            vec![0., 0., 0., a, b],
+            vec![4., 5., f64::INFINITY, a + 1., b + 1.],
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn signed_shifts_and_reversed_arm_order_preserve_the_price() {
+    for shift in [false, true] {
+        let mut faces = [[1., 1., 2.], [1., 0., 4.]];
+
+        for _ in 0..2 {
+            let p = two(faces, [1., 1., 10.], shift, 32.);
+            let mut found = 0;
+            let point = solve(&p, &[4, 3], || false, || found += 1).unwrap();
+            assert_eq!(found, 1);
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.objective, 12.);
+            assert_eq!(point.x[..3], [1., 1., 1.]);
+            let reversed = Problem::maximize(
+                p.objective().iter().map(|x| -x).collect(),
+                p.constraints().clone(),
+                p.row_bounds().clone(),
+                p.var_bounds().clone(),
+            )
+            .unwrap()
+            .with_offset(20.)
+            .unwrap();
+            assert_eq!(
+                solve(&reversed, &IDS, || false, || {}).unwrap().objective,
+                8.
+            );
+            faces.reverse();
+        }
+    }
+}
+
+#[test]
+fn a_cheaper_fractional_crease_prevents_an_integer_grid_certificate() {
+    // At x=y=7/5 the true price is 16.8. The unit grid needs T >= 2.
+    for offset in [0., 1e20, -1e20] {
+        let p = two([[2., 3., 7.], [1., 0., 4.]], [1., 1., 10.], true, 32.)
+            .with_offset(offset)
+            .unwrap();
+        let m = Extent::read(&p, &IDS).unwrap();
+        let point = grid::find(&m, &p, &IDS, &|| false).unwrap();
+        assert_eq!(point.x[2], 2.);
+        assert!(!proof::prove(&m, &point, &|| false));
+        assert!(solve(&p, &IDS, || false, || {}).is_none());
+    }
+}
+
+#[test]
+fn a_grid_point_must_satisfy_even_the_inactive_inequalities() {
+    // With M = 1 the inactive y >= 3 still enforces y >= 2.
+    let p = two([[1., 0., 2.], [0., 1., 3.]], [1., 1., 10.], false, 1.);
+    let m = Extent::read(&p, &IDS).unwrap();
+    assert!(grid::find(&m, &p, &IDS, &|| false).is_none());
+}
+
+#[test]
+fn no_certificate_on_interruption_or_a_nonintegral_pick_total() {
+    let p = two([[1., 1., 2.], [0., 1., 3.]], [1., 1., 10.], true, 32.);
+    let seen = Cell::new(false);
+    assert!(solve(&p, &IDS, || true, || panic!()).is_none());
+    assert!(solve(&p, &IDS, || seen.get(), || seen.set(true)).is_none());
+    assert!(seen.get());
+    assert!(Extent::read(&p, &[3, 3]).is_none());
+
+    let rows = p.row_bounds();
+    let mut lo = rows.lower().to_vec();
+    let mut hi = rows.upper().to_vec();
+    lo[0] = lo[0].next_up();
+    hi[0] = lo[0];
+    let wrong = Problem::minimize(
+        p.objective().to_vec(),
+        p.constraints().clone(),
+        Bounds::new(lo, hi).unwrap(),
+        p.var_bounds().clone(),
+    )
+    .unwrap();
+    assert!(Extent::read(&wrong, &IDS).is_none());
+}
+
+#[test]
+fn a_tight_peak_covers_savings_only_up_to_its_own_price() {
+    // Moving from (1,1) towards (0,2) saves three per unit of T.
+    for w in [3_f64.next_down(), 3., 3_f64.next_up()] {
+        let p = two([[1., 1., 2.], [1., 0., 4.]], [3., 0., w], false, 32.);
+        let m = Extent::read(&p, &IDS).unwrap();
+        let point = candidate(&p, vec![1., 1., 1., 1., 0.], &IDS, 0.).unwrap();
+        assert_eq!(proof::prove(&m, &point, &|| false), w >= 3.);
+    }
+}
+
+#[test]
+fn every_returned_certificate_agrees_with_half_unit_enumeration() {
+    // All nonzero two-row determinants have magnitude one or two.
+    let faces = [
+        [1., 1., 3.],
+        [1., -1., 2.],
+        [-1., 1., 1.],
+        [0., 1., 3.],
+        [1., 0., 2.],
+        [-1., -1., -3.],
+    ];
+
+    let mut count = 0;
+
+    for a in faces {
+        for b in faces {
+            for price in [[1., 4., 8.], [2., 1., 1.], [0., 0., 3.]] {
+                let p = two([a, b], price, false, 32.);
+                let Some(point) = solve(&p, &IDS, || false, || {}) else {
+                    continue;
+                };
+
+                count += 1;
+                let mut cost = f64::INFINITY;
+
+                for i in 0..=8 {
+                    for j in 0..=10 {
+                        let (x, y) = (f64::from(i) / 2., f64::from(j) / 2.);
+
+                        if [a, b].iter().any(|[u, v, d]| u * x + v * y >= *d) {
+                            cost = cost.min(price[0] * x + price[1] * y + price[2] * x.max(y));
+                        }
+                    }
+                }
+                assert_eq!(cost, point.objective, "{a:?} {b:?} {price:?}");
+            }
+        }
+    }
+    assert!(count >= 72, "{count} closed");
+}

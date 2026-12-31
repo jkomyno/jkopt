@@ -2038,6 +2038,23 @@ fn search(
         result.incumbent = Some(point);
     }
 
+    let mut placed = None;
+
+    if !nested
+        && indicators.is_none()
+        && result.incumbent.is_none()
+        && let Some(point) = disjunction::solve(
+            problem,
+            integer_columns,
+            || fraction_expired(2),
+            || placed = Some(start.elapsed()),
+        )
+        && sign * point.objective >= bound.max(pooled)
+    {
+        result.first_incumbent_time = placed;
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     if !nested
         && indicators.is_none()
         && result.incumbent.is_none()
