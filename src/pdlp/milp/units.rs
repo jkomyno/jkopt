@@ -53,6 +53,29 @@ pub(super) fn quotient(value: f64, scale: f64) -> Option<f64> {
     (e == f + r && i128::from(a) == i128::from(b) * i128::from(q)).then_some(ratio)
 }
 
+// Add exact multiples of equalities to a test objective. Every
+// feasible plan retains the same value after the offset adjustment.
+#[cfg(test)]
+pub(super) fn reprice(p: &Problem, mut weight: impl FnMut(usize) -> f64) -> Problem {
+    let mut c = p.objective().to_vec();
+    let mut base = p.offset();
+    let b = p.row_bounds();
+    for i in 0..p.num_rows() {
+        if b.lower()[i] == b.upper()[i] {
+            let w = weight(i);
+            let (cols, values) = p.constraints().row(i);
+            for (&j, &a) in cols.iter().zip(values) {
+                c[j as usize] += w * a;
+            }
+            base -= w * b.lower()[i];
+        }
+    }
+    let mut trial = p.clone();
+    trial.set_objective(c).unwrap();
+    trial.set_offset(base).unwrap();
+    trial
+}
+
 // Largest power of two no greater than one dividing all costs and
 // the offset. Shifting every nonzero input by the reciprocal is
 // exact provided the caller bounds the scaled result.

@@ -155,6 +155,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     }
 
     Some(Flow {
+        prices: super::Currency::direct(p.offset()),
         stages,
         starts: vec![0, n],
         width,

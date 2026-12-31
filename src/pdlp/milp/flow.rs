@@ -5,6 +5,8 @@
 mod cumulative;
 mod cyclic;
 mod intervals;
+mod prices;
+use prices::Currency;
 mod shared;
 mod transport;
 
@@ -39,6 +41,7 @@ impl Stage {
 }
 
 pub(super) struct Flow {
+    prices: Currency,
     stages: Vec<Stage>,
     starts: Vec<usize>,
     width: usize,
@@ -255,6 +258,20 @@ impl Costs {
 }
 
 impl Flow {
+    fn fits(stages: &[Stage]) -> bool {
+        let mut maximum = 0_u64;
+        for stage in stages {
+            let [_, cap, fixed, unit, hold, limit] = stage.data;
+            maximum += u64::from(fixed)
+                + u64::from(unit) * u64::from(cap)
+                + u64::from(hold) * u64::from(limit);
+            if maximum >= u64::from(INF) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn recognize(
         problem: &Problem,
         integers: &[usize],
@@ -264,7 +281,6 @@ impl Flow {
         let n = integers.len();
         let vars = problem.var_bounds();
         let rows = problem.row_bounds();
-        let costs = problem.objective();
         let a = problem.constraints();
         let m = problem.num_vars();
 
@@ -285,7 +301,6 @@ impl Flow {
         let mut next = vec![None; m];
         let mut roots = 0;
         let mut width = 1;
-        let mut maximum = 0_u64;
 
         for i in 0..2 * n {
             if i.is_multiple_of(128) && expired() {
@@ -335,21 +350,13 @@ impl Flow {
                 }
             }
 
-            let (fixed, unit) = (small(costs[y])?, small(costs[x])?);
-            let (hold, limit) = if let Some(s) = output {
-                (small(costs[s])?, small(vars.upper()[s])?)
+            let limit = if let Some(s) = output {
+                small(vars.upper()[s])?
             } else {
-                (0, 0)
+                0
             };
             width = width.max(limit as usize + 1);
-            maximum += u64::from(fixed)
-                + u64::from(unit) * u64::from(cap)
-                + u64::from(hold) * u64::from(limit);
-
-            if (width > 128 && device != Device::Cpu)
-                || width * n > 4_194_304
-                || maximum >= u64::from(INF)
-            {
+            if (width > 128 && device != Device::Cpu) || width * n > 4_194_304 {
                 return None;
             }
 
@@ -357,7 +364,7 @@ impl Flow {
                 produce: x as u16,
                 switch: y as u16,
                 stock: output.map(|j| j as u16),
-                data: [demand, cap, fixed, unit, hold, limit],
+                data: [demand, cap, 0, 0, 0, limit],
             };
 
             if let Some(k) = input {
@@ -394,7 +401,15 @@ impl Flow {
             }
         }
         starts.push(stages.len());
-        (stages.len() == n).then_some(Self {
+        if stages.len() != n {
+            return None;
+        }
+        let mut prices = Currency::new(problem)?;
+        for path in starts.windows(2) {
+            prices.costs(&mut stages[path[0]..path[1]], problem)?;
+        }
+        Self::fits(&stages).then_some(Self {
+            prices,
             stages,
             starts,
             width,
@@ -522,7 +537,7 @@ impl Flow {
     ) -> Result<(), MilpError> {
         let publish = |result: &mut MilpSolution, x, cost| {
             if let Some(point) = candidate(problem, x, integers, 0.)
-                .filter(|point| point.objective == f64::from(cost) + problem.offset())
+                .filter(|point| point.objective == self.prices.value(i64::from(cost)))
                 && !expired()
             {
                 result.best_bound = Some(point.objective);
@@ -636,6 +651,18 @@ mod tests {
                 Bounds::new(vec![0.; 8], vec![3., 3., 3., 1., 1., 1., 3., 3.]).unwrap(),
             )
             .unwrap();
+            let repriced = crate::pdlp::milp::units::reprice(&p, |i| [-7.5, 0.125, 3.25][i]);
+            let repriced_flow = Flow::recognize(&repriced, &ids, Device::Cpu, || false).unwrap();
+            let table = repriced_flow.cpu(|| false).unwrap();
+            let mut plan = [0.; 8];
+            let charge = repriced_flow
+                .point(&repriced, &table, &mut plan, || false)
+                .unwrap();
+            assert_eq!(repriced_flow.prices.value(i64::from(charge)), 7.);
+            assert_eq!(repriced.objective_value(&plan), 7.);
+            assert_eq!(p.objective_value(&plan), 7.);
+            assert!(candidate(&p, plan.to_vec(), &ids, 0.).is_some());
+
             let mut changed = p.constraints().clone();
             changed.row_mut(1).1[0] = changed.row(1).1[0].next_up();
             let bad = p.with_linear_rows(changed, p.row_bounds().clone()).unwrap();
@@ -646,6 +673,7 @@ mod tests {
             let mut x = vec![0.; 8];
             assert_eq!(flow.point(&p, &table, &mut x, || false), Some(7));
             assert_eq!(x, [3., 0., 0., 1., 0., 0., 3., 3.]);
+            assert_eq!(x, plan);
             assert!(candidate(&p, x, &ids, 0.).is_some());
         }
     }

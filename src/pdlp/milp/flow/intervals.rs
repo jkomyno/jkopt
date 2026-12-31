@@ -249,6 +249,7 @@ mod tests {
                 .collect::<Vec<_>>();
             let expected = enumerate(&stages);
             let flow = Flow {
+                prices: crate::pdlp::milp::flow::Currency::direct(0.),
                 stages: stages.clone(),
                 starts: vec![0, stages.len()],
                 width: 29,
