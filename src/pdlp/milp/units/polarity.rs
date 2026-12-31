@@ -114,9 +114,11 @@ fn mixed_degrees(p: &Problem, votes: &[Vote], degree: &mut [u8]) -> bool {
 fn orient_arcs(
     p: &Problem,
     votes: &mut [Vote],
-    degree: &[u8],
+    degree: &mut [u8],
     stop: &dyn Fn() -> bool,
 ) -> Option<()> {
+    const FORWARD: u8 = 1 << 2;
+    const REVERSE: u8 = 1 << 3;
     let b = p.row_bounds();
 
     for i in 0..p.num_rows() {
@@ -147,9 +149,24 @@ fn orient_arcs(
         for (&j, &v) in cols.iter().zip(a) {
             let j = j as usize;
 
-            if degree[j] == 2 {
-                votes[j].record(Signal::Assignment, (v < 0.) != direction);
+            // The low two bits hold the degree. Collect both possible
+            // directions before changing any choice. A conflicting pair
+            // of inequalities must leave independent evidence intact.
+            if degree[j] & 3 == 2 {
+                degree[j] |= if (v < 0.) != direction {
+                    REVERSE
+                } else {
+                    FORWARD
+                };
             }
+        }
+    }
+
+    for (vote, &d) in votes.iter_mut().zip(degree.iter()) {
+        match d & (FORWARD | REVERSE) {
+            FORWARD => vote.record(Signal::Assignment, false),
+            REVERSE => vote.record(Signal::Assignment, true),
+            _ => {}
         }
     }
     Some(())
@@ -439,7 +456,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
     }
 
     if flow {
-        orient_arcs(p, &mut votes, &degree, stop)?;
+        orient_arcs(p, &mut votes, &mut degree, stop)?;
     }
 
     votes.iter().any(|v| v.reverse()).then_some(votes)
@@ -823,6 +840,46 @@ mod tests {
             }
             assert_eq!(p.objective_value(&point), change.problem.offset());
         }
+    }
+
+    #[test]
+    fn conflicting_transfer_signs_preserve_independent_prices() {
+        // Choose a permutation with one diagonal entry. Diagonal bits
+        // occur in three equations, the others in two, as in a flow
+        // model. Two inequalities suggest opposite directions for
+        // three off-diagonal entries. Preserve their price signals.
+        let mut entries = Vec::new();
+
+        for j in 0..9 {
+            entries.push((j / 3, j, 1.));
+            entries.push((3 + j % 3, j, 1.));
+
+            if j % 4 == 0 {
+                entries.push((6, j, 1.));
+            }
+        }
+        for j in [0, 1, 5, 7] {
+            entries.push((7, j, 1.));
+            entries.push((8, j, if j == 0 { 1. } else { -1. }));
+        }
+
+        let mut lo = vec![1.; 9];
+        let mut hi = lo.clone();
+        lo[7..].fill(f64::NEG_INFINITY);
+        hi[7] = 2.;
+        hi[8] = -1.;
+        let p = Problem::minimize(
+            vec![1., -1., 1., 1., 1., -1., 1., -1., 1.],
+            Csr::from_triplets(9, 9, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(20.)
+        .unwrap();
+        let change = restore(&p, &[6, 8, 1, 3, 2, 0, 4, 7, 5], &|| false).unwrap();
+        assert_eq!(change.problem.objective(), &[1.; 9]);
+        assert_eq!(change.problem.offset(), 17.);
     }
 
     #[test]
