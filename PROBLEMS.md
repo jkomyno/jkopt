@@ -237,9 +237,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   reached 130,596 on `tr12-30` in all 116 trials without an LP.
   At one LP, [7,905 of 7,906 generated trials](benchmarks/milp-lines.md#generated-models)
   passed. The one miss found the optimum and left a 0.12% gap.
-- [ ] **Tighten bounds on competing orders.** Reduce the work needed
-  to prove optimality with several tight dates, including the 29-date
-  model `line_units-long-626189`. Check additional seeds and layouts.
+- [x] **Tighten bounds on competing orders.** On
+  [ten long schedules](benchmarks/milp-orders.md#where-the-proofs-improved)
+  the solver closed all 50 trials without an LP, up from zero.
+  The 29-date gap closed at 1,727,002. Across 8,246 generated
+  models, passes rose from 10,684 to 10,912 of 10,912 at one LP.
 - [x] **Close the ten remaining cover trials.** Across
   [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
   passes rose from 2,069 to 2,736. All finished without an LP,
@@ -249,7 +251,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed all 396 checks, up from 96. Across 351 generated inputs,
   passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-lines.md#sample-and-wider-controls)
+  [latest three rounds](benchmarks/milp-orders.md#sample-and-wider-controls)
   reached 55/72 supplied and 59/72 audited. Thirteen inputs timed out.
   Both signed copies alone and combined changes without copies reached
   59 audited. With both, `ran14x18-disj-8` timed out, leaving 58.

@@ -66,7 +66,9 @@ answers and repeats the sample 49 times per model.
 The [production line study](milp-lines.md) checks `tr12-30` and
 5,772 generated models, including larger orders and fractional
 capacity prices. It tracks the work spent finding a plan and
-verifying the bound.
+verifying the bound. The [competing orders study](milp-orders.md)
+checks the remaining gap, adds five families of price and demand
+patterns and measures the cost of proving optimality on 8,246 inputs.
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
