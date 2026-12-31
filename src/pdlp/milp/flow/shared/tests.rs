@@ -147,6 +147,51 @@ fn do_not_discard_profitable_surplus_on_one_product() {
 }
 
 #[test]
+fn shuffling_gates_preserves_the_order_of_each_product() {
+    let (p, ids) = instance(true, true);
+    let mut draw = crate::pdlp::milp::random_index(848583);
+    let mut order: Vec<_> = (0..p.num_rows()).collect();
+
+    for _ in 0..96 {
+        for i in 1..order.len() {
+            order.swap(i, draw(i + 1));
+        }
+
+        let mut entries = Vec::new();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+
+        for (i, &r) in order.iter().enumerate() {
+            let (cols, a) = p.constraints().row(r);
+            entries.extend(cols.iter().zip(a).map(|(&j, &v)| (i, j as usize, v)));
+            lo.push(p.row_bounds().lower()[r]);
+            hi.push(p.row_bounds().upper()[r]);
+        }
+
+        let q = p
+            .with_linear_rows(
+                Csr::from_triplets(p.num_rows(), p.num_vars(), entries).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+            )
+            .unwrap();
+
+        let model = Model::read(&q, &ids, &|| false).unwrap().0;
+
+        for path in model.lots.chunks_exact(2) {
+            let j = path[0].stage.switch;
+            assert!(j < 2);
+            assert_eq!(path[1].stage.switch, j + 2);
+        }
+
+        let mut x = vec![0.; p.num_vars()];
+        assert_eq!(stock::solve(&model, &mut x, &|| false), Some(19));
+        assert_eq!(candidate(&p, x, &ids, 0.).unwrap().objective, 19.);
+    }
+
+    assert!(Model::read(&p, &[0, 1, 1, 3], &|| false).is_none());
+}
+
+#[test]
 fn a_setup_must_use_the_same_resource_as_its_production() {
     let (p, ids) = instance(false, false);
     let mut triples = Vec::new();

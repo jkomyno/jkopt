@@ -194,7 +194,7 @@ fn read(p: &Problem, ids: &[usize]) -> Option<(Vec<Lane>, Vec<f64>)> {
                     return None;
                 }
             }
-        } else if let Some((flow, switch, cap)) = gate_bound(p, i, &binary) {
+        } else if let Some((flow, switch, cap)) = gate_bound(p, i, |j| binary[j]) {
             links[flow] = Some((switch, cap));
         }
     }

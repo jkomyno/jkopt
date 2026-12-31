@@ -4,7 +4,7 @@
 //! stock arcs to the next period. Integral capacities and demands give
 //! an integral optimum even for continuous production and inventory.
 
-use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
+use super::super::{Incumbent, Problem, candidate, units::quotient};
 use super::{Currency, MilpSolution, Stage, gate_bound, small};
 use crate::Sense;
 
@@ -40,12 +40,10 @@ struct Column {
     lot: Option<u16>,
     // Each stock has one producer and at most one consumer.
     defined: bool,
-    next: Option<u16>,
-}
-
-struct Supply {
-    lot: Lot,
-    line: Option<usize>,
+    binary: bool,
+    // For stock, the next lot. For production, the capacity
+    // row it uses. These roles are mutually exclusive.
+    link: Option<u16>,
 }
 
 impl Model {
@@ -70,10 +68,19 @@ impl Model {
             return None;
         }
 
-        let binary = binary_mask(vars, ids)?;
+        if ids.iter().any(|&j| vars.upper()[j] != 1.) {
+            return None;
+        }
 
         let mut cols = vec![Column::default(); p.num_vars()];
-        let mut supplies = Vec::with_capacity(n);
+
+        for &j in ids {
+            if std::mem::replace(&mut cols[j].binary, true) {
+                return None;
+            }
+        }
+
+        let mut lots = Vec::with_capacity(n);
         let mut lines = [0; PERIODS];
         let mut unused = lines[..periods].iter_mut();
 
@@ -82,35 +89,32 @@ impl Model {
                 continue;
             }
 
-            let Some((x, y, limit)) = gate_bound(p, i, &binary) else {
+            let Some((x, y, limit)) = gate_bound(p, i, |j| cols[j].binary) else {
                 *unused.next()? = i;
                 continue;
             };
 
-            let index = supplies.len() as u16;
+            let index = lots.len() as u16;
 
-            if supplies.len() == n
+            if lots.len() == n
                 || cols[x].lot.replace(index).is_some()
                 || cols[y].lot.replace(index).is_some()
             {
                 return None;
             }
 
-            supplies.push(Supply {
-                lot: Lot {
-                    stage: Stage {
-                        produce: x as u16,
-                        switch: y as u16,
-                        stock: None,
-                        data: [0, small(limit)?, 0, 0, 0, 0],
-                    },
-                    time: 0,
+            lots.push(Lot {
+                stage: Stage {
+                    produce: x as u16,
+                    switch: y as u16,
+                    stock: None,
+                    data: [0, small(limit)?, 0, 0, 0, 0],
                 },
-                line: None,
+                time: 0,
             });
         }
 
-        if supplies.len() != n || unused.len() != 0 || stop() {
+        if lots.len() != n || unused.len() != 0 || stop() {
             return None;
         }
 
@@ -129,7 +133,7 @@ impl Model {
             let k = js.iter().position(|&j| cols[j as usize].lot.is_some())?;
             let x = js[k] as usize;
             let index = cols[x].lot?;
-            let stage = &mut supplies[usize::from(index)].lot.stage;
+            let stage = &mut lots[usize::from(index)].stage;
 
             if x != usize::from(stage.produce) || std::mem::replace(&mut cols[x].defined, true) {
                 return None;
@@ -151,9 +155,9 @@ impl Model {
                     return None;
                 }
 
-                if v == unit && start && col.next.is_none() {
+                if v == unit && start && col.link.is_none() {
                     start = false;
-                    col.next = Some(index);
+                    col.link = Some(index);
                 } else if v == -unit && !col.defined && stage.stock.is_none() {
                     col.defined = true;
                     stage.stock = Some(j as u16);
@@ -170,13 +174,7 @@ impl Model {
             }
         }
 
-        if unused.len() != 0
-            || cols
-                .iter()
-                .zip(&binary)
-                .any(|(slot, &switch)| !switch && !slot.defined)
-            || stop()
-        {
+        if unused.len() != 0 || cols.iter().any(|slot| !slot.binary && !slot.defined) || stop() {
             return None;
         }
 
@@ -184,7 +182,7 @@ impl Model {
 
         for (t, &i) in lines[..periods].iter().enumerate() {
             let (js, values) = a.row(i);
-            let k = js.iter().position(|&j| !binary[j as usize])?;
+            let k = js.iter().position(|&j| !cols[j as usize].binary)?;
             let scale = values[k];
             let side = match (rows.lower()[i], rows.upper()[i]) {
                 (f64::NEG_INFINITY, hi) if scale > 0. => hi,
@@ -196,15 +194,15 @@ impl Model {
 
             for (&j, &v) in js.iter().zip(values) {
                 let j = j as usize;
-                let supply = &mut supplies[usize::from(cols[j].lot?)];
+                let lot = &mut lots[usize::from(cols[j].lot?)];
 
-                if binary[j] {
-                    if supply.lot.time != 0 {
+                if cols[j].binary {
+                    if lot.time != 0 {
                         return None;
                     }
-                    supply.lot.time = small(quotient(v, scale)?)?;
+                    lot.time = small(quotient(v, scale)?)?;
                 } else {
-                    if v != scale || supply.line.replace(t).is_some() {
+                    if v != scale || cols[j].link.replace(t as u16).is_some() {
                         return None;
                     }
 
@@ -215,7 +213,8 @@ impl Model {
             if count != products
                 || js.iter().any(|&j| {
                     let index = cols[j as usize].lot.unwrap();
-                    supplies[usize::from(index)].line != Some(t)
+                    let x = usize::from(lots[usize::from(index)].stage.produce);
+                    cols[x].link != Some(t as u16)
                 })
             {
                 return None;
@@ -226,15 +225,18 @@ impl Model {
         // chronological order of line capacities. Consume each lot once.
         let mut prices = Currency::shared(p)?;
         let mut slots = [0; PERIODS];
-        let mut lots = Vec::with_capacity(n);
 
         for (j, &root) in roots[..products].iter().enumerate() {
             let mut next = Some(root);
             let mut demand = 0;
 
-            for slot in &mut slots[..periods] {
-                let entry = &mut supplies[usize::from(next?)];
-                let t = entry.line.take()?;
+            for (k, slot) in slots[..periods].iter_mut().enumerate() {
+                let lot = &lots[usize::from(next?)];
+                let col = &mut cols[usize::from(lot.stage.produce)];
+                let t = usize::from(col.link.take()?);
+                // The gate lookup is dead. Store the destination in
+                // product order instead of allocating a second table.
+                col.lot = Some((j * periods + k) as u16);
 
                 if j == 0 {
                     *slot = t;
@@ -242,17 +244,31 @@ impl Model {
                     return None;
                 }
 
-                let lot = entry.lot;
                 demand += lot.stage.data[0];
-                next = lot.stage.stock.and_then(|s| cols[usize::from(s)].next);
-                lots.push(lot);
+                next = lot.stage.stock.and_then(|s| cols[usize::from(s)].link);
             }
-
-            prices.costs(lots[j * periods..].iter_mut().map(|lot| &mut lot.stage), p)?;
 
             if next.is_some() || demand > LIMIT || stop() {
                 return None;
             }
+        }
+
+        // Each swap puts one lot in its permanent slot. Following
+        // all stock chains above established a permutation of 0..n.
+        for i in 0..n {
+            loop {
+                let x = usize::from(lots[i].stage.produce);
+                let dest = usize::from(cols[x].lot?);
+
+                if i == dest {
+                    break;
+                }
+                lots.swap(i, dest);
+            }
+        }
+
+        for path in lots.chunks_exact_mut(periods) {
+            prices.costs(path.iter_mut().map(|lot| &mut lot.stage), p)?;
         }
 
         let capacity = slots[..periods].iter().map(|&t| limits[t]).collect();

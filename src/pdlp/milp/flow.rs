@@ -172,7 +172,7 @@ fn gates(p: &Problem, ids: &[usize], expired: &impl Fn() -> bool) -> Option<Gate
                 return None;
             }
         } else {
-            let (x, y, cap) = gate_bound(p, i, &binary)?;
+            let (x, y, cap) = gate_bound(p, i, |j| binary[j])?;
 
             if role[y] != Other {
                 return None;
@@ -225,7 +225,11 @@ fn exact_ratio(value: f64, weight: f64) -> Option<f64> {
     (lo == hi && lo.is_finite()).then_some(lo)
 }
 
-fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, usize, f64)> {
+fn gate_bound(
+    problem: &Problem,
+    i: usize,
+    binary: impl Fn(usize) -> bool,
+) -> Option<(usize, usize, f64)> {
     let (col, val) = problem.constraints().row(i);
     let rows = problem.row_bounds();
 
@@ -240,12 +244,12 @@ fn gate_bound(problem: &Problem, i: usize, binary: &[bool]) -> Option<(usize, us
     if col.len() != 2 {
         return None;
     }
-    let b = usize::from(binary[col[1] as usize]);
+    let b = usize::from(binary(col[1] as usize));
     let (y, x) = (col[b] as usize, col[1 - b] as usize);
 
     let weight = sign * val[1 - b];
 
-    if !binary[y] || binary[x] || weight <= 0. {
+    if !binary(y) || binary(x) || weight <= 0. {
         return None;
     }
     // The gate can provide a finite capacity even if the flow
