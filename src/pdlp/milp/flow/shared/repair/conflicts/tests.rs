@@ -49,7 +49,7 @@ fn a_truncated_inventory_is_never_an_exact_branch() {
         ([1, 4, 8, 2, 1, if t == 0 { 10 } else { 0 }], 0)
     });
     let mut work = Scratch::new(&m);
-    work.before.truncate(1);
+    work.rows.truncate(2);
     let mut x = [-1.; 12];
     let mut bound = 0;
     assert!(!improve(

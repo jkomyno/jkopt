@@ -118,7 +118,7 @@ pub(super) fn improve(
     for (i, lot) in model.lots.iter().enumerate() {
         let width = 1 + lot.stage.data[5] as usize;
 
-        if width > work.before.len() {
+        if width > work.width() {
             return false;
         }
 

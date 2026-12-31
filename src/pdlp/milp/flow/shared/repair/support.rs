@@ -88,7 +88,7 @@ pub(super) fn lower(
     let cells = model.lots.iter().map(|lot| lot.stage.data[5] as usize + 1);
 
     // A clipped row is fine for a proposal, never for a proof.
-    if best >= cost || cells.clone().any(|width| width > work.before.len()) || stop() {
+    if best >= cost || cells.clone().any(|width| width > work.width()) || stop() {
         return best;
     }
     let rounds = ((1 << 18) / cells.sum::<usize>()).min(48);

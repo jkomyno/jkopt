@@ -122,10 +122,8 @@ impl Plan {
 }
 
 struct Scratch {
-    before: Vec<i64>,
-    after: Vec<i64>,
-    pred: Vec<u16>,
-    queue: Vec<u16>,
+    rows: Vec<i64>,
+    indices: Vec<u16>,
     orders: [u16; PERIODS],
 }
 
@@ -145,20 +143,29 @@ impl Scratch {
     fn new(model: &Model) -> Self {
         // This truncation is only a primal heuristic. Its costs never
         // enter a lower bound or an infeasibility decision.
-        let limit = model
-            .lots
-            .iter()
-            .map(|lot| lot.stage.data[5])
-            .max()
-            .unwrap() as usize;
-        let width = (1 + limit).min(max_width(model));
+        // Reuse two cost rows for every path. Pack predecessor
+        // indices by actual row width and keep only the largest path.
+        let cap = max_width(model);
+        let mut width = 1;
+        let mut longest = 0;
+        for path in model.lots.chunks_exact(model.capacity.len()) {
+            let mut cells = 0;
+            for lot in path {
+                let size = cap.min(1 + lot.stage.data[5] as usize);
+                width = width.max(size);
+                cells += size;
+            }
+            longest = longest.max(cells);
+        }
         Self {
-            before: vec![0; width],
-            after: vec![0; width],
-            pred: vec![0; width * model.capacity.len()],
-            queue: vec![0; width],
+            rows: vec![0; 2 * width],
+            indices: vec![0; width + longest],
             orders: [0; PERIODS],
         }
+    }
+
+    fn width(&self) -> usize {
+        self.rows.len() / 2
     }
 
     fn price(
@@ -213,17 +220,21 @@ impl Scratch {
         mut history: Option<&mut Vec<i64>>,
         windows: impl Fn(usize, &Lot) -> (Window, Option<Window>),
     ) -> Option<i64> {
-        let stride = self.before.len();
+        let stride = self.width();
+        let (mut before, mut after) = self.rows.split_at_mut(stride);
+        let (queue, pred) = self.indices.split_at_mut(stride);
+        let mut used = 0;
         let mut width = 1;
-        self.before[0] = 0;
+        before[0] = 0;
 
         for (t, lot) in path.iter().enumerate() {
             let [d, _, _, _, hold, max_stock] = lot.stage.data;
             let (mut normal, excess) = windows(t, lot);
-            let from = &self.before[..width];
+            let from = &before[..width];
             width = stride.min(1 + max_stock as usize);
-            let row = &mut self.after[..width];
-            let back = &mut self.pred[t * stride..][..width];
+            let row = &mut after[..width];
+            let back = &mut pred[used..][..width];
+            used += width;
             let demand = d as usize;
 
             if normal.lo == 0 {
@@ -236,9 +247,9 @@ impl Scratch {
             } else {
                 row.fill(INF);
             }
-            normal.apply(demand, from, row, back, &mut self.queue);
+            normal.apply(demand, from, row, back, queue);
             if let Some(window) = excess {
-                window.apply(demand, from, row, back, &mut self.queue);
+                window.apply(demand, from, row, back, queue);
             }
 
             for (end, v) in row.iter_mut().enumerate() {
@@ -248,29 +259,30 @@ impl Scratch {
                 prefix.extend_from_slice(row);
             }
 
-            std::mem::swap(&mut self.before, &mut self.after);
+            std::mem::swap(&mut before, &mut after);
         }
 
-        if self.before[0] >= INF {
+        if before[0] >= INF {
             return None;
         }
 
         // A prefix table already contains every path price. Otherwise
         // retain just one product at a time for the caller to consume.
         if history.is_some() {
-            return Some(self.before[0]);
+            return Some(before[0]);
         }
 
         let mut end = 0;
 
         for t in (0..path.len()).rev() {
-            let s = usize::from(self.pred[t * stride + end]);
+            used -= stride.min(1 + path[t].stage.data[5] as usize);
+            let s = usize::from(pred[used + end]);
             self.orders[t] = (end + path[t].stage.data[0] as usize - s) as u16;
             end = s;
         }
         debug_assert_eq!(end, 0);
 
-        Some(self.before[0])
+        Some(before[0])
     }
 }
 
@@ -477,7 +489,7 @@ mod tests {
             amounts: vec![0, 2, 0, 2],
         };
         plan.load[1] = 4;
-        work.before.truncate(2);
+        work.rows.truncate(4);
         // Pricing this truncated table would falsely exclude cost zero.
         assert_eq!(
             support::lower(&model, &plan, &mut tolls, &mut work, 0, &|| false),

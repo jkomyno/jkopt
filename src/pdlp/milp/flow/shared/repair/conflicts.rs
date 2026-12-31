@@ -192,7 +192,7 @@ pub(super) fn improve(
     let n = model.capacity.len();
     for (i, lot) in model.lots.iter().enumerate() {
         let width = lot.stage.data[5] as usize + 1;
-        if width > work.before.len() {
+        if width > work.width() {
             return false;
         }
         cells[i / n] += width;
