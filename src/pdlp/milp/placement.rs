@@ -184,20 +184,15 @@ fn credit(w: u8, d: u32, s: u32) -> i64 {
     i64::from((w / d) * (d - s) + (w % d).min(d - s))
 }
 
-struct Rule {
-    divisor: u32,
-    weight: i64,
-}
-
 fn prepare(
     p: &Problem,
     jobs: &[Change],
     slack: &[i32],
     stop: &impl Fn() -> bool,
-) -> Option<(Vec<Item>, Vec<Resource>, Vec<Rule>)> {
+) -> Option<(Vec<Item>, Vec<Resource>, Vec<u32>)> {
     let mut items = Vec::with_capacity(2 * jobs.len());
     let mut rows = Vec::with_capacity(slack.len());
-    let mut rules = Vec::new();
+    let mut count = 0;
     for (i, &s) in slack.iter().enumerate() {
         if stop() {
             return None;
@@ -228,28 +223,42 @@ fn prepare(
             }
         }
         let end = items.len();
-        let first = rules.len();
-        // Prefer a small total charge on other resources. A larger
-        // released load has more influence on that estimate.
-        let high = u32::from(largest).max(s + 1);
-        let low = if s == 0 { high } else { s + 1 };
-        for d in low..=high {
-            let weight = items[split..end]
-                .iter()
-                .map(|v| i64::from(v.weight) * credit(v.weight, d, s))
-                .sum();
-            rules.push(Rule { divisor: d, weight });
-        }
+        // At zero slack every divisor gives the original weights.
+        // Otherwise test consecutive divisors starting just above
+        // the slack. Only the length of the interval is needed.
+        let first = count;
+        count += if s == 0 {
+            1
+        } else {
+            u32::from(largest).saturating_sub(s).max(1) as usize
+        };
         rows.push(Resource {
             start,
             split,
             end,
             slack: s,
             first,
-            last: rules.len(),
+            last: count,
         });
     }
-    Some((items, rows, rules))
+    // Prefer a small total charge on other resources. A larger
+    // released load has more influence on that estimate. The sum
+    // of at most JOBS products of bytes fits in 29 bits.
+    let mut weights = Vec::with_capacity(count);
+    for row in &rows {
+        if stop() {
+            return None;
+        }
+        for k in 0..row.last - row.first {
+            let d = row.slack + 1 + k as u32;
+            let weight = items[row.split..row.end]
+                .iter()
+                .map(|v| u32::from(v.weight) * credit(v.weight, d, row.slack) as u32)
+                .sum();
+            weights.push(weight);
+        }
+    }
+    Some((items, rows, weights))
 }
 
 // A job can save its current cost difference and the credit the
@@ -263,7 +272,7 @@ fn prepare(
 fn price(
     row: &Resource,
     items: &[Item],
-    rules: &[Rule],
+    weights: &[u32],
     need: &[i64],
     next: &mut [i64],
 ) -> Option<()> {
@@ -271,8 +280,9 @@ fn price(
     let mut choice = None;
     let mut critical = 0;
     let incoming = &items[row.start..row.split];
-    'trial: for rule in &rules[row.first..row.last] {
-        let d = rule.divisor;
+    'trial: for (k, &weight) in weights[row.first..row.last].iter().enumerate() {
+        let d = row.slack + 1 + k as u32;
+        let weight = i64::from(weight);
         let mut rate = 0;
         let first = critical;
         for k in 0..incoming.len() {
@@ -295,12 +305,12 @@ fn price(
                 }
                 rate = (cost + a - 1) / a;
                 critical = t;
-                if rate * rule.weight >= best {
+                if rate * weight >= best {
                     continue 'trial;
                 }
             }
         }
-        let score = rate * rule.weight;
+        let score = rate * weight;
         if score < best {
             best = score;
             choice = Some((rate, d));
@@ -321,7 +331,7 @@ fn price(
 }
 
 fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool) -> Option<()> {
-    let (items, rows, rules) = prepare(p, jobs, slack, stop)?;
+    let (items, rows, weights) = prepare(p, jobs, slack, stop)?;
     let mut need = vec![0_i64; jobs.len()];
     let mut next = vec![0_i64; jobs.len()];
     let mut room = 16_000_000usize;
@@ -334,7 +344,7 @@ fn proves(p: &Problem, jobs: &[Change], slack: &[i32], stop: &impl Fn() -> bool)
                 return None;
             }
             room = room.checked_sub((r.last - r.first) * (1 + r.split - r.start))?;
-            price(r, &items, &rules, &need, &mut next)?;
+            price(r, &items, &weights, &need, &mut next)?;
         }
         // Summing the priced inequalities cancels the previous
         // credits up to their increases. A feasible improvement
