@@ -11,7 +11,7 @@ struct Job {
 
 fn read(group: &[usize], loads: &[(Vec<u16>, usize)]) -> Option<Job> {
     let mut weight = None;
-    let mut choices = Vec::new();
+    let mut choices = Vec::with_capacity(group.len());
 
     for &j in group {
         let start = loads.iter().position(|(row, _)| row[j] > 0)?;
@@ -38,25 +38,28 @@ fn read(group: &[usize], loads: &[(Vec<u16>, usize)]) -> Option<Job> {
 // costs at least its charge, with the smallest possible total price.
 fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let n = fixed.len();
-    let mut edges = vec![vec![]; n];
-    let mut lengths = Vec::with_capacity(jobs.len());
-
-    for job in jobs {
-        let length = job.choices.iter().map(|(_, r)| r.len()).max().unwrap();
-        lengths.push(length);
-
+    // One forward list per period. The disjoint assignment
+    // groups contain at most 4096 columns across 256 periods.
+    let mut head = [0u16; 256];
+    let mut edges = Vec::with_capacity(jobs.iter().map(|j| j.choices.len()).sum());
+    let mut lengths = [0; 64];
+    for (job, d) in jobs.iter().zip(&mut lengths) {
+        *d = job.choices.iter().map(|(_, r)| r.len()).max().unwrap();
         for (_, r) in &job.choices {
-            edges[r.start].push((r.end, length));
+            edges.push((r.end as u16, *d as u16, head[r.start]));
+            head[r.start] = edges.len() as u16;
         }
     }
 
-    let mut prefix = vec![0; n + 1];
-
-    for (i, row) in edges.iter().enumerate() {
+    let mut prefix = [0; 257];
+    for (i, &first) in head[..n].iter().enumerate() {
         prefix[i + 1] = prefix[i + 1].max(prefix[i]);
-
-        for &(end, length) in row {
-            prefix[end] = prefix[end].max(prefix[i] + length);
+        let mut start = first;
+        while start != 0 {
+            let (end, length, next) = edges[usize::from(start) - 1];
+            let dest = usize::from(end);
+            prefix[dest] = prefix[dest].max(prefix[i] + usize::from(length));
+            start = next;
         }
     }
 
@@ -66,6 +69,7 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let mut best = max;
     let mut last = 0;
 
+    let mut load = Vec::with_capacity(jobs.len() + 1);
     for k in 1..=16 {
         let unit = max / k;
 
@@ -80,7 +84,8 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
         let total: usize = jobs.iter().zip(&lengths).map(|(j, &d)| score(j) * d).sum();
         let need = total.div_ceil(prefix[n]);
         // At most 64 jobs with scores below 32.
-        let mut load = vec![i64::MAX; need + 1];
+        load.clear();
+        load.resize(need + 1, i64::MAX);
         load[0] = 0;
 
         for job in jobs {
@@ -245,32 +250,35 @@ fn schedule(
 // path through the row supports, starting at the sparsest end. This is
 // only an ordering guess. read still verifies every interval and weight.
 fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<()> {
-    let mut support: Vec<Vec<u64>> = loads
-        .iter()
-        .map(|(row, _)| {
-            row.chunks(64)
-                .map(|part| part.iter().fold(0, |mask, &w| mask << 1 | u64::from(w > 0)))
-                .collect()
-        })
-        .collect();
+    let n = loads.len();
+    let width = loads[0].0.len().div_ceil(64);
+    // Keep an empty row at the end for the first distance.
+    let mut support = vec![0u64; (n + 1) * width];
 
-    let empty = vec![0; support[0].len()];
+    for ((row, _), bits) in loads.iter().zip(support.chunks_exact_mut(width)) {
+        for (src, word) in row.chunks(64).zip(bits) {
+            *word = src.iter().fold(0, |mask, &w| mask << 1 | u64::from(w > 0));
+        }
+    }
+    let row = |i: usize| &support[i * width..(i + 1) * width];
+    let mut order = std::array::from_fn::<_, 256, _>(|i| i);
+    let mut last = n;
 
-    for i in 0..loads.len() {
+    for i in 0..n {
         if stop() {
             return None;
         }
-
-        let prev = if i == 0 { &empty } else { &support[i - 1] };
-        let next = (i..loads.len()).min_by_key(|&j| {
-            support[j]
+        let prev = row(last);
+        let next = (i..n).min_by_key(|&j| {
+            row(order[j])
                 .iter()
                 .zip(prev)
                 .map(|(a, b)| (a ^ b).count_ones())
                 .sum::<u32>()
         })?;
-        support.swap(i, next);
+        order.swap(i, next);
         loads.swap(i, next);
+        last = order[i];
     }
     Some(())
 }
@@ -320,6 +328,18 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::{Bounds, Csr};
+
+    #[test]
+    fn overlap_uses_all_placements_at_the_storage_limits() {
+        let jobs: Vec<_> = (0..64)
+            .map(|k| Job {
+                weight: 65535,
+                choices: (0..64).rev().map(|j| (k * 64 + j, j..256)).collect(),
+            })
+            .collect();
+
+        assert_eq!(overlap(&jobs, &[1; 256], &|| false), 64 * 65535 + 1);
+    }
 
     #[test]
     fn weighted_prices_respect_all_overlapping_schedules() {
