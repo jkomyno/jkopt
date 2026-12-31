@@ -56,6 +56,7 @@ GENERATED = (
     "spacing",
     "separations",
     "affine-separations",
+    "dependencies",
     "load-moves",
     "full-cases",
     "transport",
@@ -242,6 +243,10 @@ def generated(seed, count, panel="generated"):
         import check_affine_separations
 
         families = [(check_affine_separations, suite) for suite in check_affine_separations.SUITES]
+    elif panel == "dependencies":
+        import check_dependencies
+
+        families = [(check_dependencies, suite) for suite in check_dependencies.SUITES]
     elif panel == "peak-loads":
         import check_peak_loads
 
