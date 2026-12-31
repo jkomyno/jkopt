@@ -1,0 +1,105 @@
+table	tool	baseline	candidate	options
+public-ordered	jkopt	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form ordered --nodes 1
+public-mixed-copies	jkopt	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-copies --nodes 1
+public-mixed-prices	jkopt	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-prices --nodes 1
+public-mixed-shifted	jkopt	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-shifted --nodes 1
+tasks-ordered	jkopt	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form ordered --orders 914747 --nodes 1
+tasks-mixed-copies	jkopt	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form mixed-copies --orders 914747 --nodes 1
+tasks-mixed-prices	jkopt	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form mixed-prices --orders 914747 --nodes 1
+extra-ordered	jkopt	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form ordered --orders 387219 --nodes 1
+extra-mixed-shifted	jkopt	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form mixed-shifted --orders 387219 --nodes 1
+extra-mixed-prices	jkopt	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form mixed-prices --orders 387219 --nodes 1
+tiles-original	jkopt	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form ordered --orders original --nodes 1
+tiles-ordered	jkopt	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form ordered --orders 724381 --nodes 1
+tiles-mixed-copies	jkopt	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form mixed-copies --orders 724381 --nodes 1
+tiles-mixed-prices	jkopt	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form mixed-prices --orders 724381 --nodes 1
+blocks-ordered	jkopt	099fb01d	73335373	--panel interval-tilings --seed 874347 --count 24 --form ordered --orders 413537 --nodes 1
+blocks-mixed-prices	jkopt	099fb01d	73335373	--panel interval-tilings --seed 874347 --count 24 --form mixed-prices --orders 413537 --nodes 1
+new-choices-ordered	jkopt	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form ordered --nodes 1
+new-choices-mixed-copies	jkopt	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form mixed-copies --nodes 1
+new-choices-mixed-prices	jkopt	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form mixed-prices --nodes 1
+new-tiles-ordered	jkopt	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form ordered --orders 331547 --nodes 1
+new-tiles-mixed-shifted	jkopt	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form mixed-shifted --orders 331547 --nodes 1
+new-tiles-mixed-prices	jkopt	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form mixed-prices --orders 331547 --nodes 1
+small-ordered	jkopt	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form ordered --nodes 1
+small-mixed-shifted	jkopt	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-shifted --nodes 1
+small-mixed-copies	jkopt	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-copies --nodes 1
+small-mixed-prices	jkopt	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-prices --nodes 1
+total-mixed-copies	jkopt	099fb01d	73335373	--panel compact --orders 823709 117719 319723 918473 138179 562139 683251 511597 371347 794439 --only sp98ir --form mixed-copies --nodes 1
+total-mixed-copies-more	jkopt	099fb01d	73335373	--panel compact --orders 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only sp98ir --form mixed-copies --nodes 64
+total-mixed-prices	jkopt	099fb01d	73335373	--panel compact --orders 823709 117719 319723 918473 138179 562139 683251 511597 371347 794439 --only sp98ir --form mixed-prices --nodes 1
+total-mixed-prices-more	jkopt	099fb01d	73335373	--panel compact --orders 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only sp98ir --form mixed-prices --nodes 64
+wide-mixed-copies	jkopt	099fb01d	73335373	--panel compact --orders 823709 --form mixed-copies --nodes 64
+wide-mixed-prices	jkopt	099fb01d	73335373	--panel compact --orders 823709 --form mixed-prices --nodes 64
+sample	jkopt	099fb01d	73335373	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	099fb01d	73335373	--panel sample --form mixed-shifted --orders 629413 391857 497159
+compact	jkopt	099fb01d	73335373	--panel compact --orders original --rounds 5
+fixed	jkopt	099fb01d	73335373	--panel compact --orders original --nodes 64
+copies	jkopt	099fb01d	73335373	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	099fb01d	73335373	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	099fb01d	73335373	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	099fb01d	73335373	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	099fb01d	73335373	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	099fb01d	73335373	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	099fb01d	73335373	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	099fb01d	73335373	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	099fb01d	73335373	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	099fb01d	73335373	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	099fb01d	73335373	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	099fb01d	73335373	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	099fb01d	73335373	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	099fb01d	73335373	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	099fb01d	73335373	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	099fb01d	73335373	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	099fb01d	73335373	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	099fb01d	73335373	--panel sample --form mixed-copies --orders 874231 852471
+new-shift	jkopt	099fb01d	73335373	--panel sample --form mixed-shifted --orders 971287 387715
+new-copy	jkopt	099fb01d	73335373	--panel sample --form mixed-copies --orders 971287 387715
+large-shift	jkopt	099fb01d	73335373	--panel compact --form mixed-shifted --orders 629413
+large-copy	jkopt	099fb01d	73335373	--panel compact --form mixed-copies --orders 794439
+pilot-prices	jkopt	099fb01d	73335373	--panel sample --form prices --orders 406399 971257 698581 426077 492551 645210 713989
+pilot-mixed-prices	jkopt	099fb01d	73335373	--panel sample --form mixed-prices --orders 406399 971257 698581 426077 492551 645210 713989
+fresh1-prices	jkopt	099fb01d	73335373	--panel sample --form prices --orders 821369 352879 928273 509863
+fresh1-mixed-prices	jkopt	099fb01d	73335373	--panel sample --form mixed-prices --orders 821369 352879 928273 509863
+fresh2-prices	jkopt	099fb01d	73335373	--panel sample --form prices --orders 725487 106331 279052 91865
+fresh2-mixed-prices	jkopt	099fb01d	73335373	--panel sample --form mixed-prices --orders 725487 106331 279052 91865
+fresh3-prices	jkopt	099fb01d	73335373	--panel sample --form prices --orders 570871 923201 674110 467525
+fresh3-mixed-prices	jkopt	099fb01d	73335373	--panel sample --form mixed-prices --orders 570871 923201 674110 467525
+holdout-prices	jkopt	099fb01d	73335373	--panel sample --form prices --orders 470033 870941 199139
+holdout-mixed-prices	jkopt	099fb01d	73335373	--panel sample --form mixed-prices --orders 470033 870941 199139
+heap-public-ordered	jkopt-heap	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form ordered --nodes 1
+heap-public-mixed-copies	jkopt-heap	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-copies --nodes 1
+heap-public-mixed-prices	jkopt-heap	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-prices --nodes 1
+heap-public-mixed-shifted	jkopt-heap	099fb01d	73335373	--panel compact --orders 794439 823709 174387 629413 371347 406399 698581 971287 387715 117719 319723 918473 138179 562139 683251 511597 584159 975123 872663 612937 912933 197331 34791 518099 584311 335711 --only bppc8-02 bppc4-08 --form mixed-shifted --nodes 1
+heap-tasks-ordered	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form ordered --orders 914747 --nodes 1
+heap-tasks-mixed-copies	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form mixed-copies --orders 914747 --nodes 1
+heap-tasks-mixed-prices	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 24 --seed 178927 --form mixed-prices --orders 914747 --nodes 1
+heap-extra-ordered	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form ordered --orders 387219 --nodes 1
+heap-extra-mixed-shifted	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form mixed-shifted --orders 387219 --nodes 1
+heap-extra-mixed-prices	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 96 --seed 441157 --form mixed-prices --orders 387219 --nodes 1
+heap-tiles-original	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form ordered --orders original --nodes 1
+heap-tiles-ordered	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form ordered --orders 724381 --nodes 1
+heap-tiles-mixed-copies	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form mixed-copies --orders 724381 --nodes 1
+heap-tiles-mixed-prices	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 249671 --count 8 --form mixed-prices --orders 724381 --nodes 1
+heap-blocks-ordered	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 874347 --count 24 --form ordered --orders 413537 --nodes 1
+heap-blocks-mixed-prices	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 874347 --count 24 --form mixed-prices --orders 413537 --nodes 1
+heap-new-choices-ordered	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form ordered --nodes 1
+heap-new-choices-mixed-copies	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form mixed-copies --nodes 1
+heap-new-choices-mixed-prices	jkopt-heap	099fb01d	73335373	--panel capacity-choices --count 32 --seed 887411 --orders 682055 --form mixed-prices --nodes 1
+heap-new-tiles-ordered	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form ordered --orders 331547 --nodes 1
+heap-new-tiles-mixed-shifted	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form mixed-shifted --orders 331547 --nodes 1
+heap-new-tiles-mixed-prices	jkopt-heap	099fb01d	73335373	--panel interval-tilings --seed 903817 --count 16 --form mixed-prices --orders 331547 --nodes 1
+heap-small-ordered	jkopt-heap	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form ordered --nodes 1
+heap-small-mixed-shifted	jkopt-heap	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-shifted --nodes 1
+heap-small-mixed-copies	jkopt-heap	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-copies --nodes 1
+heap-small-mixed-prices	jkopt-heap	099fb01d	73335373	--panel peak-loads --count 8 --seed 989879 --orders 279805 --form mixed-prices --nodes 1
+heap-fixed	jkopt-heap	099fb01d	73335373	--panel compact --orders original --nodes 64
+heap-reverse	jkopt-heap	099fb01d	73335373	--panel compact --orders reverse --nodes 32
+heap-sample	jkopt-heap	099fb01d	73335373	--panel sample --orders original reverse 174387 --nodes 10000
+heap-mixed	jkopt-heap	099fb01d	73335373	--panel sample --orders 629413 --form mixed-shifted --nodes 10000
+heap-copies	jkopt-heap	099fb01d	73335373	--panel sample --orders 794439 --form mixed-copies --nodes 10000
+heap-sample-prices	jkopt-heap	099fb01d	73335373	--panel sample --form prices --orders 406399 698581  --nodes 16
+heap-sample-mixed-prices	jkopt-heap	099fb01d	73335373	--panel sample --form mixed-prices --orders 406399 698581  --nodes 16
+heap-wide-prices	jkopt-heap	099fb01d	73335373	--panel compact --form prices --orders 823709 --nodes 64
+heap-replay-mixed-copies	jkopt-heap	099fb01d	73335373	--panel compact --orders 823709 --form mixed-copies --nodes 64 --only neos-1396125 neos-4954672-berkel ran14x18-disj-8 aligninq pigeon-08 22433 tr12-30
+heap-replay-mixed-prices	jkopt-heap	099fb01d	73335373	--panel compact --orders 823709 --form mixed-prices --nodes 64 --only neos-1396125 neos-4954672-berkel ran14x18-disj-8 aligninq pigeon-08 22433 tr12-30

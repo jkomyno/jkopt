@@ -315,6 +315,32 @@ class HeapRecord(unittest.TestCase):
                                            delta=1e-8 * max(1.0, abs(reference)), msg=tag)
         self.assertFalse(any(middle.values()))
 
+    def test_saved_loads_heap(self):
+        trials = lps = pivots = 0
+        for run, case, a, b in self.saved_pairs(
+            "loads", 36, (4254, 0, 0, 0)
+        ):
+            name = run["table"]
+            tag = (name, case["name"])
+            for key in FIELDS[7:]:
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if case["manifest"] == "generated" or name.startswith("heap-public-"):
+                trials += 1
+                self.assertEqual(b["status"], "Optimal", tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                self.assertEqual(b["objective"], b["bound"], tag)
+                reference = float(case["objective"])
+                self.assertAlmostEqual(float(b["objective"]), reference,
+                                       delta=1e-8 * max(1.0, abs(reference)), msg=tag)
+                lps += int(b["nodes"])
+                pivots += int(b["iterations"])
+            elif case["name"] in ("bppc4-08", "bppc8-02"):
+                self.assertEqual(b["status"], "Optimal", tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"))
+            else:
+                self.assertEqual(a, b, tag)
+        self.assertEqual((trials, lps, pivots), (3808, 1, 584))
+
     def test_saved_throughput_heap(self):
         self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
 

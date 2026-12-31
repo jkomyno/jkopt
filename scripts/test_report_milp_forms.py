@@ -200,6 +200,35 @@ class SavedComparisons(unittest.TestCase):
             if row["build"] == "jkopt":
                 self.assertTrue(0 < float(row["bound"]) <= float(row["reference"]))
 
+    def test_saved_loads(self):
+        import csv
+        from saved_milp import TABLES
+
+        self.check_saved_suite("loads", 68, (6574, 6710, 5214, 5350))
+        # A recovered point at the LP cap still scores zero. Check
+        # its price, residual and lower bound in the original problem.
+        recovered = trials = 0
+        for prefix in ("total", "wide"):
+            for table in (TABLES / "loads").glob(f"{prefix}-*.tsv"):
+                with table.open() as stream:
+                    rows = csv.DictReader(stream, delimiter="\t")
+                    for left, right in zip(rows, rows, strict=True):
+                        if left["name"] != "sp98ir":
+                            continue
+                        trials += 1
+                        a, b = sorted((left, right), key=lambda r: r["build"])
+                        if a["status"] == "NumericalError":
+                            self.assertFalse(a["objective"])
+                            recovered += 1
+                        self.assertEqual(b["status"], "NodeLimit")
+                        self.assertEqual(b["nodes"], b["node_limit"])
+                        for key in ("nodes", "iterations", "bound"):
+                            self.assertEqual(a[key], b[key])
+                        self.assertLessEqual(float(b["residual"]), 1e-8)
+                        self.assertLessEqual(float(b["bound"]), float(b["reference"]))
+                        self.assertLessEqual(float(b["reference"]), float(b["objective"]))
+        self.assertEqual((trials, recovered), (42, 26))
+
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"
         row = "panel\t1\t2\t0\t1\n"
