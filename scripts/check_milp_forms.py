@@ -52,6 +52,11 @@ GENERATED = (
     "returns",
     "line-units",
     "setup-prices",
+    "horizons",
+    "ties-short",
+    "ties-medium",
+    "ties-long",
+    "ties-dense",
     "line-prices",
     "line-profiles",
     "stock-bands",
@@ -313,6 +318,14 @@ def generated(seed, count, panel="generated"):
         import check_line_units
 
         families = [(check_line_units, suite) for suite in check_line_units.SUITES]
+    elif panel == "horizons" or panel.startswith("ties-"):
+        import check_horizons
+
+        suites = check_horizons.SUITES
+        if panel != "horizons":
+            size = panel.removeprefix("ties-")
+            suites = [f"{size}-{kind}" for kind in check_horizons.KINDS]
+        families = [(check_horizons, suite) for suite in suites]
     elif panel == "setup-prices":
         import check_setup_prices
 
