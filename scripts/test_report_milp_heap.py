@@ -258,6 +258,20 @@ class HeapRecord(unittest.TestCase):
                 # Restoring the eliminated columns can round a row activity.
                 self.assertLessEqual(abs(float(b["violation"])), 1e-12, name)
 
+    def test_saved_throughput_heap(self):
+        for run, case, a, b in self.saved_pairs(
+            "throughput", 12, (374, 0, 0, 0)
+        ):
+            name = case["name"]
+            if name == "flugplinf":
+                self.assertEqual((b["status"], b["nodes"], b["iterations"]),
+                                 ("Infeasible", "0", "0"), run["table"])
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (run["table"], name, key))
+            for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                self.assertLessEqual(int(b[key]), int(a[key]), (run["table"], name, key))
+
     def saved_pairs(self, suite, size, totals):
         for run, counts in saved_runs(self, suite, "jkopt-heap", size, totals):
             name = run["table"]
