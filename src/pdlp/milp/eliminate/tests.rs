@@ -312,3 +312,69 @@ fn different_fixed_prices_in_cutoffs_match_full_enumeration() {
     }
     assert!(counts.into_iter().all(|n| n > 20));
 }
+
+// Two balances meet at column 1. The last column is fixed and its
+// budget coefficient differs from the direct objective coefficient.
+fn balanced(maximize: bool, scale: f64, rhs: f64, first: f64) -> Problem {
+    let mut entries = vec![(0, 0, 1.), (0, 1, 1.), (0, 4, -1.), (1, 1, 1.), (1, 2, 1.)];
+    for (j, a) in [first, 2., 1., -2., 7.].into_iter().enumerate() {
+        entries.push((2, j, a * scale));
+    }
+    let build = if maximize {
+        Problem::maximize
+    } else {
+        Problem::minimize
+    };
+    let (lo, hi) = if maximize == (scale > 0.) {
+        (rhs * scale, f64::INFINITY)
+    } else {
+        (f64::NEG_INFINITY, rhs * scale)
+    };
+    build(
+        vec![3., 2., 1., -2., 4.],
+        Csr::from_triplets(3, 5, entries).unwrap(),
+        Bounds::new(vec![2., 1., lo], vec![2., 1., hi]).unwrap(),
+        Bounds::new(vec![-1., -1., -1., -1., 1.], vec![2., 2., 2., 2., 1.]).unwrap(),
+    )
+    .unwrap()
+    .with_offset(-1.125)
+    .unwrap()
+}
+
+#[test]
+fn transfer_cutoffs_through_equalities_in_both_senses() {
+    let mut counts = [0; 2];
+    for maximize in [false, true] {
+        for scale in [-0.5, 2.] {
+            for rhs in [4.5, 9., 11.25, 15., 21.] {
+                let base = balanced(maximize, scale, rhs, 3.);
+                let expected = enumerate(&base);
+                for a in [-2.5, 0., 1.25] {
+                    for b in [-3.25, 0., 2.] {
+                        let p = units::reprice(&base, |i| [a, b][i]);
+                        let result = solve(&p, &[0, 1, 2, 3], || false).unwrap();
+                        let got = match result {
+                            Proof::Empty => None,
+                            Proof::Optimal(pt) => {
+                                assert_eq!(pt.violation, 0.);
+                                assert_eq!(pt.objective, base.objective_value(&pt.x));
+                                Some(pt.objective)
+                            }
+                        };
+                        assert_eq!(got, expected);
+                        counts[usize::from(got.is_some())] += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(counts.into_iter().all(|count| count > 20));
+}
+
+#[test]
+fn reject_almost_proportional_cutoffs_after_transfers() {
+    for v in [3.125, 3f64.next_up(), 3f64.next_down()] {
+        let p = units::reprice(&balanced(false, 2., 10., v), |i| [-2.5, 0.25][i]);
+        assert!(solve(&p, &[0, 1, 2, 3], || false).is_none());
+    }
+}

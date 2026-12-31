@@ -235,7 +235,10 @@ impl<'a> Plan<'a> {
                 return None;
             }
             if cols.len() > 3 {
-                self.ceiling = self.ceiling.min(self.cap(i, cols, a)?);
+                let ceiling = self
+                    .cap(i, cols, a)
+                    .or_else(|| self.shifted_cap(i, cols, a))?;
+                self.ceiling = self.ceiling.min(ceiling);
                 continue;
             }
 
@@ -300,6 +303,95 @@ impl<'a> Plan<'a> {
         }
 
         Some(units::quotient(u, d.abs())?.floor() as i64)
+    }
+
+    // A dense budget may charge the same activity in different
+    // coordinates. Prove a = d * cost + w * A on the unfixed
+    // columns, using only small equality rows of A. A variable
+    // outside all such rows determines d. A variable in just
+    // one remaining row determines the next entry of w.
+    fn shifted_cap(&self, i: usize, cols: &[u32], a: &[f64]) -> Option<i64> {
+        let rows = self.p.row_bounds();
+        let matrix = self.p.constraints();
+        let mut degree = [0u16; MAX];
+        let mut index = [0u16; MAX];
+        for k in 0..self.p.num_rows() {
+            if rows.lower()[k] != rows.upper()[k] {
+                continue;
+            }
+            let col = matrix.row(k).0;
+            if col.len() > 3 {
+                continue;
+            }
+            for &j in col {
+                let j = j as usize;
+                degree[j] += 1;
+                index[j] ^= k as u16;
+            }
+        }
+        let (&first, &v) = cols.iter().zip(a).find(|&(&j, _)| {
+            let j = j as usize;
+            self.cost[j] != 0 && degree[j] == 0
+        })?;
+        let d = units::quotient(v, self.cost[first as usize] as f64)?;
+        let mut rhs = if d > 0. {
+            rows.upper()[i]
+        } else {
+            rows.lower()[i]
+        };
+        if !rhs.is_finite() || d == 0. {
+            return None;
+        }
+
+        let mut leaves = 0u128;
+        let mut diff = [0.; MAX];
+        for (&j, &v) in cols.iter().zip(a) {
+            diff[j as usize] = v;
+        }
+        let sub = |v, w, a| exact(sum(v, -exact(product(w, a))?));
+        for (j, v) in diff.iter_mut().enumerate().take(self.p.num_vars()) {
+            *v = sub(*v, d, self.cost[j] as f64)?;
+            if self.width[j] != 1 {
+                if degree[j] == 0 && *v != 0. {
+                    return None;
+                }
+                if degree[j] == 1 {
+                    leaves |= 1 << j;
+                }
+            }
+        }
+
+        // XORing the indices recovers the last remaining row
+        // without allocating a column adjacency list.
+        while leaves != 0 {
+            let j = leaves.trailing_zeros() as usize;
+            let k = index[j] as usize;
+            let (col, coef) = matrix.row(k);
+            let pivot = col.iter().position(|&id| id as usize == j)?;
+            let w = units::quotient(diff[j], coef[pivot])?;
+            rhs = sub(rhs, w, rows.lower()[k])?;
+            for (&id, &v) in col.iter().zip(coef) {
+                let id = id as usize;
+                diff[id] = sub(diff[id], w, v)?;
+                index[id] ^= k as u16;
+                degree[id] -= 1;
+                if degree[id] == 0 {
+                    leaves &= !(1 << id);
+                } else if degree[id] == 1 && self.width[id] != 1 {
+                    leaves |= 1 << id;
+                }
+            }
+        }
+
+        for (j, &v) in diff.iter().enumerate().take(self.p.num_vars()) {
+            if v != 0. {
+                if self.width[j] != 1 {
+                    return None;
+                }
+                rhs = sub(rhs, v, self.lo[j])?;
+            }
+        }
+        Some(units::quotient(rhs, d)?.floor() as i64)
     }
 
     // Remove continuous leaves first. Removing a variable joins its
