@@ -292,39 +292,82 @@ fn schedule(
     best
 }
 
-// Neighboring periods tend to change few active columns. Try a short
-// path through the row supports, starting at the sparsest end. This is
-// only an ordering guess. read still verifies every interval and weight.
+// From a valid endpoint, the other rows can only lose columns
+// active at that endpoint. Their intersections with it must nest.
+// Sorting by intersection size exposes a violation in adjacent rows.
+fn endpoint<'a>(row: impl Fn(usize) -> &'a [u64], start: usize, rest: &[usize]) -> bool {
+    let a = row(start);
+    let mut ranked = [(0u16, 0u16); 256];
+    for (&i, r) in rest.iter().zip(&mut ranked) {
+        let size = a
+            .iter()
+            .zip(row(i))
+            .map(|(x, y)| (x & y).count_ones() as u16)
+            .sum();
+        *r = (size, i as u16);
+    }
+    let ranks = &mut ranked[..rest.len()];
+    ranks.sort_unstable();
+    ranks.windows(2).all(|p| {
+        let b = row(usize::from(p[0].1));
+        let c = row(usize::from(p[1].1));
+        a.iter().zip(b).zip(c).all(|((&x, &y), &z)| x & y & !z == 0)
+    })
+}
+
+// A column that has appeared and is still present in the suffix
+// must occur in the next period. Prefer sparse rows, breaking ties
+// with the endpoint test. Always check the full intervals afterwards.
 fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<()> {
     let n = loads.len();
     let width = loads[0].0.len().div_ceil(64);
-    // Keep an empty row at the end for the first distance.
-    let mut support = vec![0u64; (n + 1) * width];
-
-    for ((row, _), bits) in loads.iter().zip(support.chunks_exact_mut(width)) {
+    let mut support = vec![0u64; n * width];
+    let mut sizes = [0u32; 256];
+    for (((row, _), bits), size) in loads
+        .iter()
+        .zip(support.chunks_exact_mut(width))
+        .zip(&mut sizes)
+    {
         for (src, word) in row.chunks(64).zip(bits) {
             *word = src.iter().fold(0, |mask, &w| mask << 1 | u64::from(w > 0));
+            *size += word.count_ones();
         }
     }
     let row = |i: usize| &support[i * width..(i + 1) * width];
     let mut order = std::array::from_fn::<_, 256, _>(|i| i);
-    let mut last = n;
+    let mut need = [0u64; 64];
+    let mut eligible = [0usize; 256];
 
     for i in 0..n {
         if stop() {
             return None;
         }
-        let prev = row(last);
-        let next = (i..n).min_by_key(|&j| {
-            row(order[j])
-                .iter()
-                .zip(prev)
-                .map(|(a, b)| (a ^ b).count_ones())
-                .sum::<u32>()
-        })?;
+        if i > 0 {
+            need[..width].fill(0);
+            for &j in &order[i..n] {
+                for (u, &r) in need.iter_mut().zip(row(j)) {
+                    *u |= r;
+                }
+            }
+            for (u, &r) in need.iter_mut().zip(row(order[i - 1])) {
+                *u &= r;
+            }
+        }
+        let mut count = 0;
+        for (j, &k) in order.iter().enumerate().take(n).skip(i) {
+            if row(k).iter().zip(&need).all(|(&x, &r)| r & !x == 0) {
+                eligible[count] = j;
+                count += 1;
+            }
+        }
+        let candidates = &mut eligible[..count];
+        candidates.sort_unstable_by_key(|&j| (sizes[order[j]], j));
+        let next = candidates
+            .iter()
+            .copied()
+            .find(|&j| count == 1 || endpoint(row, order[j], &order[i..n]))?;
         order.swap(i, next);
         loads.swap(i, next);
-        last = order[i];
     }
     Some(())
 }
@@ -488,6 +531,30 @@ mod tests {
     }
 
     #[test]
+    fn an_interior_row_can_tie_an_endpoint_for_the_smallest_support() {
+        // The middle row shares column 0 with one neighbor and column
+        // 4 with the other. Neither intersection contains the other.
+        let mut rows = vec![
+            (vec![1, 0, 1, 0, 1, 0], 0),
+            (vec![1, 0, 1, 0, 0, 1], 1),
+            (vec![1, 0, 0, 0, 1, 0], 2),
+            (vec![0, 0, 0, 1, 1, 0], 3),
+            (vec![0, 1, 1, 0, 0, 0], 4),
+        ];
+        for (row, _) in &mut rows {
+            // Also cover a partial last word in the support.
+            row.resize(128, 0);
+            row.swap(0, 124);
+            row.push(1);
+        }
+        reorder(&mut rows, &|| false).unwrap();
+        assert_ne!(rows[0].1, 2);
+        for j in [124, 1, 2, 3, 4, 5, 128] {
+            assert!(read(&[j], &rows).is_some());
+        }
+    }
+
+    #[test]
     fn reorder_retries_the_interval_check_and_keeps_fixed_loads_attached() {
         let mut rows = vec![
             (vec![0, 3, 0], 4),
@@ -511,7 +578,7 @@ mod tests {
         assert_eq!(rows, original);
 
         let mut impossible = vec![(vec![0, 2, 3], 0), (vec![1, 0, 3], 0), (vec![1, 2, 0], 0)];
-        reorder(&mut impossible, &|| false).unwrap();
+        assert!(reorder(&mut impossible, &|| false).is_none());
         assert!((0..3).any(|j| read(&[j], &impossible).is_none()));
     }
 
