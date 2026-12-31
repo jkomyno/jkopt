@@ -312,13 +312,8 @@ pub(super) fn trial(
         })?;
 
         // Feasibility tolerances are absolute in the original row units.
-        let checked = answer.postsolve_projection(
-            start,
-            setup,
-            problem,
-            ids,
-            settings.tolerance.min(1e-8),
-            |x, cost| {
+        let checked =
+            answer.postsolve_projection(start, setup, problem, ids, settings, |x, cost| {
                 let mut x = match reduced {
                     Some(r) => r.expand_at(target, x, Some(cost)),
                     None => x,
@@ -329,8 +324,7 @@ pub(super) fn trial(
                 }
 
                 x
-            },
-        );
+            });
 
         Ok(merge(prior, checked, problem.sense().sign(), bound))
     };

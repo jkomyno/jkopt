@@ -1,0 +1,135 @@
+use super::super::super::{Instant, MilpSolution, MilpStatus, Settings, candidate};
+use super::*;
+use crate::Bounds;
+use std::time::Duration;
+
+const RHS: f64 = 448_000_000.;
+const TOL: f64 = 1e-8;
+
+fn adjacent(price: f64) -> (Problem, Vec<f64>) {
+    let p = Problem::minimize(
+        vec![price, 0.],
+        Csr::from_triplets(2, 2, [(0, 0, 22_400.), (0, 1, 3.), (1, 0, 1.)]).unwrap(),
+        Bounds::new(
+            vec![RHS + 22_400. * 600., 500.],
+            vec![RHS + 22_400. * 600., 700.],
+        )
+        .unwrap(),
+        Bounds::nonnegative(2),
+    )
+    .unwrap();
+    (p, vec![600., RHS / 3.])
+}
+
+#[test]
+fn a_shared_float_can_recover_an_unrepresentable_private_quotient() {
+    let (p, x) = adjacent(0.);
+    assert!(candidate(&p, x.clone(), &[], TOL).is_none());
+    let fixed = repair(&p, &[], x.clone(), TOL, || false).unwrap();
+    assert!(fixed.violation <= TOL);
+    assert_ne!(fixed.x[0], x[0]);
+    assert!((fixed.x[0] - x[0]).abs() <= TOL);
+    assert_eq!(fixed.objective, 0.);
+    assert!(candidate(&p, fixed.x, &[], TOL).is_some());
+}
+
+#[test]
+fn respect_prices_integrality_and_interruption() {
+    let (priced, x) = adjacent(1.);
+    assert!(repair(&priced, &[], x.clone(), TOL, || false).is_none());
+    let (p, _) = adjacent(0.);
+    assert!(repair(&p, &[0], x.clone(), TOL, || false).is_none());
+    assert!(repair(&p, &[], x.clone(), 0., || false).is_none());
+    assert!(repair(&p, &[], x.clone(), TOL, || true).is_none());
+    assert!(repair(&p, &[], vec![f64::INFINITY, 0.], TOL, || false).is_none());
+    let calls = std::cell::Cell::new(0);
+    assert!(
+        repair(&p, &[], x, TOL, || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        })
+        .is_none()
+    );
+    assert!(calls.get() > 2);
+}
+
+#[test]
+fn exchanging_two_shifted_switches_can_avoid_a_coarse_slack() {
+    let p = Problem::minimize(
+        vec![0.; 3],
+        Csr::from_triplets(2, 3, [(0, 0, 1.), (0, 2, 3.), (1, 0, -1.), (1, 1, -1.)]).unwrap(),
+        Bounds::equal_to(vec![RHS - 3., -4.]).unwrap(),
+        Bounds::new(vec![-3., 6., 0.], vec![-2., 7., f64::INFINITY]).unwrap(),
+    )
+    .unwrap();
+
+    let x = vec![-3., 7., RHS / 3.];
+    let ids = [1, 0];
+    assert!(candidate(&p, x.clone(), &ids, TOL).is_none());
+    let fixed = repair(&p, &ids, x, TOL, || false).unwrap();
+    assert_eq!(fixed.x, [-2., 6., (RHS - 1.) / 3.]);
+    assert_eq!(fixed.violation, 0.);
+}
+
+#[test]
+fn repair_only_recovers_a_proved_price_and_never_promotes_a_limit() {
+    let (p, x) = adjacent(0.);
+    let project = |status, objective| {
+        let mut answer = MilpSolution::presolve(status, Duration::ZERO);
+        answer.best_bound = Some(objective);
+        answer.incumbent = Some(Incumbent {
+            x: vec![x[0]],
+            objective,
+            violation: 0.,
+        });
+        answer.postsolve_projection(
+            Instant::now(),
+            Duration::ZERO,
+            &p,
+            &[],
+            &Settings {
+                tolerance: TOL,
+                ..Default::default()
+            },
+            |_, _| x.clone(),
+        )
+    };
+    let answer = project(MilpStatus::Optimal, 0.);
+    assert_eq!(answer.status, MilpStatus::Optimal);
+    assert_eq!(answer.best_bound, Some(0.));
+    assert_eq!(answer.incumbent.unwrap().objective, 0.);
+
+    for failed in [
+        project(MilpStatus::Optimal, 1.),
+        project(MilpStatus::NodeLimit, 0.),
+    ] {
+        assert_eq!(failed.status, MilpStatus::NumericalError);
+        assert!(failed.incumbent.is_none());
+        assert!(failed.gap.is_none());
+    }
+}
+
+#[test]
+fn an_equal_cost_exchange_can_free_a_tight_shared_coordinate() {
+    // At x=5, u=1, v=0 the controlled inequality is tight. Changing
+    // both switches preserves their sum and opens five units of room.
+    let p = Problem::minimize(
+        vec![0.; 3],
+        Csr::from_triplets(
+            3,
+            3,
+            [(0, 0, 1.), (0, 1, -5.), (1, 1, 1.), (1, 2, 1.), (2, 0, 1.)],
+        )
+        .unwrap(),
+        Bounds::new(vec![0., 1., 0.], vec![f64::INFINITY, 1., 10.]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![10., 1., 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let mut x = vec![5., 1., 0.];
+    let ids = [1, 2];
+    let lift = Lift::new(&p, &ids, TOL).unwrap();
+    lift.exchange(&mut x, &|| false);
+    assert_eq!(x, [5., 0., 1.]);
+    assert!(candidate(&p, x, &ids, 0.).is_some());
+}

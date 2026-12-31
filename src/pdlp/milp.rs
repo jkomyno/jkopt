@@ -1161,16 +1161,27 @@ impl MilpSolution {
         setup: Duration,
         problem: &Problem,
         integers: &[usize],
-        tolerance: f64,
+        settings: &Settings,
         expand: impl FnOnce(Vec<f64>, &mut f64) -> Vec<f64>,
     ) -> Self {
+        let tolerance = settings.tolerance.min(1e-8);
         let bound = self.best_bound;
         let optimal = self.status == MilpStatus::Optimal;
         let mut adjusted = false;
         let mut answer = self.postsolve(start, setup, |point| {
             let mut cost = point.objective;
-            let x = expand(point.x, &mut cost);
-            let restored = candidate(problem, x, integers, tolerance)?;
+            let mut x = expand(point.x, &mut cost);
+            let restored =
+                take_candidate(problem, problem.row_bounds(), &mut x, integers, tolerance)
+                    .or_else(|| {
+                        if !optimal {
+                            return None;
+                        }
+
+                        repair::projected(problem, integers, x, tolerance, || {
+                            settings.expired(start)
+                        })
+                    })?;
 
             if restored.objective != cost {
                 return None;
@@ -2130,13 +2141,13 @@ fn search(
         && let Some(order) = units::Ordered::build(problem, integer_columns, expired)
     {
         let setup = start.elapsed();
-        let tolerance = settings.tolerance.min(1e-8);
-        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        settings.threads = threads;
+        let mut child = settings.clone();
+        child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        child.threads = threads;
         let answer = search(
             &order.problem,
             &order.ids,
-            settings,
+            child,
             node_limit,
             report,
             Origin::Ordered(&order),
@@ -2147,7 +2158,7 @@ fn search(
             setup,
             problem,
             integer_columns,
-            tolerance,
+            &settings,
             |x, cost| order.expand(x, cost),
         ));
     }
@@ -2214,9 +2225,10 @@ fn search(
             return Ok(result);
         }
 
-        settings.threads = threads;
-        settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
-        settings.iteration_limit -= result.iterations;
+        let mut child = settings.clone();
+        child.threads = threads;
+        child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        child.iteration_limit -= result.iterations;
         let reduced_hint = hint.and_then(|point| smaller.restrict(point));
 
         let hint = reduced_hint.as_ref();
@@ -2241,7 +2253,7 @@ fn search(
         let mut answer = search(
             &smaller.problem,
             &smaller.integers,
-            settings,
+            child,
             node_limit.saturating_sub(result.nodes),
             report,
             origin,
@@ -2258,7 +2270,7 @@ fn search(
             setup,
             problem,
             integer_columns,
-            tolerance,
+            &settings,
             |x, cost| smaller.expand_at(problem, x, Some(cost)),
         ));
     }

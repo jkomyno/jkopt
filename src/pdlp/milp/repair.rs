@@ -1,6 +1,10 @@
 //! Sparse local search for a first integer point when no basis is available.
 //! Only checked points leave the search. Scores never enter the proof.
 
+mod lift;
+
+pub(super) use lift::repair as projected;
+
 use super::{Incumbent, Problem, candidate, certificate::row_residual};
 
 pub(super) fn trial(

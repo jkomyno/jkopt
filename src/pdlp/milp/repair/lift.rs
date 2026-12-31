@@ -1,0 +1,327 @@
+//! Recover a representable point after undoing singleton equalities.
+//! Even the closest float to an auxiliary value can miss a tight row.
+//! Try alternative switches, then small integer moves measured in float
+//! spacings. These are primal proposals only. Neither the movement
+//! model nor its approximate propagation contributes to a bound.
+
+use super::super::{Incumbent, Problem, certificate::activity_minus, row_distance, take_candidate};
+use crate::Csr;
+
+struct Lift<'a> {
+    p: &'a Problem,
+    pivot: Vec<Option<(usize, f64)>>,
+    slot: Vec<usize>,
+    shared: Vec<usize>,
+    columns: Csr<f64>,
+    switches: Vec<bool>,
+    tol: f64,
+    interior: bool,
+}
+
+fn spacing(value: f64) -> f64 {
+    value.abs().next_up() - value.abs()
+}
+
+impl<'a> Lift<'a> {
+    fn new(p: &'a Problem, ids: &[usize], tol: f64) -> Option<Self> {
+        let mut switches = vec![false; p.num_vars()];
+
+        for &j in ids {
+            switches[j] = true;
+        }
+
+        let vars = p.var_bounds();
+        let mut lift = Self {
+            p,
+            columns: p.constraints().transpose(),
+            switches,
+            pivot: vec![None; p.num_rows()],
+            slot: vec![usize::MAX; p.num_vars()],
+            shared: Vec::new(),
+            tol,
+            interior: true,
+        };
+
+        for (j, switch) in lift.switches.iter_mut().enumerate() {
+            let lo = vars.lower()[j];
+            let hi = vars.upper()[j];
+
+            if *switch {
+                *switch = p.objective()[j] == 0.
+                    && lo.abs() < (1u64 << 52) as f64
+                    && lo.fract() == 0.
+                    && lo + 1. == hi;
+                continue;
+            }
+
+            let (rows, values) = lift.columns.row(j);
+
+            // Keep a private objective variable fixed. Its row then
+            // constrains changes to the variables it prices.
+            if lo == hi || rows.is_empty() || (p.objective()[j] != 0. && rows.len() == 1) {
+                continue;
+            }
+
+            if let &[i] = rows
+                && p.row_bounds().lower()[i as usize] == p.row_bounds().upper()[i as usize]
+                && values[0] != 0.
+                && lift.pivot[i as usize].is_none()
+            {
+                lift.pivot[i as usize] = Some((j, values[0]));
+            } else {
+                if lift.shared.len() == 64 {
+                    return None;
+                }
+                lift.slot[j] = lift.shared.len();
+                lift.shared.push(j);
+            }
+        }
+
+        Some(lift)
+    }
+
+    fn tolerance(&self, i: usize) -> f64 {
+        let scale = self
+            .p
+            .constraints()
+            .row(i)
+            .1
+            .iter()
+            .fold(0f64, |v, x| v.max(x.abs()));
+        self.tol * scale.min(1.)
+    }
+
+    fn set_slack(&self, i: usize, x: &mut [f64]) {
+        if let Some((j, a)) = self.pivot[i] {
+            let old = x[j];
+            let b = self.p.var_bounds();
+            let rhs = self.p.row_bounds().lower()[i];
+            x[j] = 0.;
+            let slack = -activity_minus(self.p, i, x, rhs) / a;
+            x[j] = slack.clamp(b.lower()[j], b.upper()[j]);
+
+            if !x[j].is_finite() {
+                x[j] = old;
+                return;
+            }
+            // Rounding the numerator before division can choose the
+            // wrong neighbor. Apply the residual of the rounded quotient.
+            let delta = -activity_minus(self.p, i, x, rhs) / a;
+            let corrected = (x[j] + delta).clamp(b.lower()[j], b.upper()[j]);
+
+            if corrected.is_finite() {
+                x[j] = corrected;
+            }
+        }
+    }
+
+    fn distance(&self, i: usize, x: &[f64]) -> f64 {
+        let rows = self.p.row_bounds();
+        row_distance(self.p, x, i, rows.lower()[i], rows.upper()[i])
+    }
+
+    fn tight(&self, i: usize, x: &[f64], tol: f64) -> bool {
+        if self
+            .p
+            .constraints()
+            .row(i)
+            .0
+            .iter()
+            .all(|&j| self.slot[j as usize] == usize::MAX)
+        {
+            return false;
+        }
+        if let Some((j, _)) = self.pivot[i] {
+            let b = self.p.var_bounds();
+            return x[j] == b.lower()[j] || x[j] == b.upper()[j];
+        }
+        let rows = self.p.row_bounds();
+        [rows.lower()[i], rows.upper()[i]]
+            .into_iter()
+            .any(|side| side.is_finite() && activity_minus(self.p, i, x, side).abs() <= tol)
+    }
+
+    // An interval wider than one float spacing is easy to hit after
+    // other coordinates change. Prefer exchanges that reduce the excess
+    // spacing, giving current violations higher priority.
+    fn penalty(&self, i: usize, x: &[f64]) -> Option<f64> {
+        let error = self.distance(i, x);
+        let tol = self.tolerance(i);
+
+        if !error.is_finite() || error > 32. * tol {
+            return None;
+        }
+        // A tight row using shared variables can prevent an otherwise
+        // small displacement. Favor a strictly slack option at equal price.
+        let term = if self.interior && self.tight(i, x, tol) {
+            16. * tol
+        } else {
+            0.
+        };
+
+        let Some((j, a)) = self.pivot[i] else {
+            return (error <= tol).then_some(term);
+        };
+        let width = spacing(x[j]) * a.abs();
+        let miss = if error > tol { 16. * error } else { 0. };
+        Some(term + miss + (width - 2. * tol).max(0.))
+    }
+
+    fn better<'b>(
+        &self,
+        j: usize,
+        k: usize,
+        x: &mut [f64],
+        scores: &[f64],
+        affected: impl Iterator<Item = &'b u32> + Clone,
+    ) -> bool {
+        let vars = self.p.var_bounds();
+        let other = |j: usize, value: f64| {
+            if value == vars.lower()[j] {
+                vars.upper()[j]
+            } else {
+                vars.lower()[j]
+            }
+        };
+
+        let old = (x[j], x[k]);
+        x[j] = other(j, x[j]);
+        x[k] = other(k, x[k]);
+        let change = affected.clone().try_fold(0., |sum, &r| {
+            let r = r as usize;
+            self.set_slack(r, x);
+            Some(sum + self.penalty(r, x)? - scores[r])
+        });
+
+        if change.is_some_and(|d| d < -0.01 * self.tol) {
+            return true;
+        }
+
+        (x[j], x[k]) = old;
+
+        for &r in affected {
+            self.set_slack(r as usize, x);
+        }
+
+        false
+    }
+
+    fn exchange(&self, x: &mut [f64], stop: &impl Fn() -> bool) {
+        let bit = &self.switches;
+        let columns = &self.columns;
+        let mut budget = 32_768usize;
+        let mut scores: Vec<_> = (0..self.p.num_rows())
+            .map(|i| self.penalty(i, x).unwrap_or(0.))
+            .collect();
+
+        'rows: for i in 0..self.p.num_rows() {
+            if scores[i] == 0. {
+                continue;
+            }
+
+            for &j in self.p.constraints().row(i).0 {
+                let j = j as usize;
+
+                if !bit[j] {
+                    continue;
+                }
+
+                for &link in columns.row(j).0 {
+                    for &k in self.p.constraints().row(link as usize).0 {
+                        let k = k as usize;
+
+                        if j == k || !bit[k] {
+                            continue;
+                        }
+                        let first = columns.row(j).0;
+                        let affected = first.iter().chain(
+                            columns
+                                .row(k)
+                                .0
+                                .iter()
+                                .filter(|r| first.binary_search(r).is_err()),
+                        );
+
+                        budget = budget.saturating_sub(first.len() + columns.row(k).0.len());
+
+                        if budget == 0 || stop() {
+                            return;
+                        }
+
+                        if self.better(j, k, x, &scores, affected.clone()) {
+                            for &r in affected {
+                                scores[r as usize] = self.penalty(r as usize, x).unwrap_or(0.);
+                            }
+
+                            continue 'rows;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(in super::super) fn repair(
+    p: &Problem,
+    ids: &[usize],
+    mut x: Vec<f64>,
+    tol: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    if !tol.is_finite()
+        || tol <= 0.
+        || p.num_vars() > 4096
+        || p.num_rows() > 4096
+        || p.constraints().nnz() > 32_768
+        || x.iter().any(|v| !v.is_finite())
+        || stop()
+    {
+        return None;
+    }
+    let vars = p.var_bounds();
+
+    if x.iter()
+        .enumerate()
+        .any(|(j, &v)| v < vars.lower()[j] || v > vars.upper()[j])
+    {
+        return None;
+    }
+    let price = super::super::point_objective(p, &x);
+
+    if !price.is_finite() {
+        return None;
+    }
+
+    let mut lift = Lift::new(p, ids, tol)?;
+
+    if !lift
+        .pivot
+        .iter()
+        .enumerate()
+        .any(|(i, a)| a.is_some() && lift.distance(i, &x) > lift.tolerance(i))
+    {
+        return None;
+    }
+
+    for i in 0..p.num_rows() {
+        lift.set_slack(i, &mut x);
+    }
+    if let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol) {
+        return (point.objective == price).then_some(point);
+    }
+
+    // Prefer a choice with room on all active inequalities. If that
+    // fails, score only coarse slacks and use the full row tolerance.
+    let base = x.clone();
+
+    if let Some(point) = moves::probe(&lift, x, ids, price, &stop) {
+        return Some(point);
+    }
+    lift.interior = false;
+    moves::probe(&lift, base, ids, price, &stop)
+}
+
+mod moves;
+#[cfg(test)]
+mod tests;
