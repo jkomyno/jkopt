@@ -1,0 +1,181 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	horizons-irregular-113293	Optimal	200041	200041	0	0	0	5	31984	25936
+1	ordered	original	1	baseline	horizons-irregular-113293	Optimal	200041	200041	0	1	237	7	48312	31176
+1	ordered	original	1	baseline	horizons-long-113293	NodeLimit	5363775	5189203	0	1	208	23	131620	44544
+1	ordered	original	1	jkopt	horizons-long-113293	Optimal	5189358	5189358	0	0	0	5	43864	35548
+1	ordered	original	1	jkopt	horizons-seasonal-113293	Optimal	17719405	17719405	0	0	0	5	103952	84152
+1	ordered	original	1	baseline	horizons-seasonal-113293	NodeLimit		17717965		1	39	12	205516	107672
+1	ordered	original	1	baseline	horizons-restricted-113293	NodeLimit		24075320		1	100	24	198670	63992
+1	ordered	original	1	jkopt	horizons-restricted-113293	Optimal	24083574	24083574	0	0	0	5	65348	52928
+1	ordered	original	1	jkopt	horizons-tied-113293	Optimal	9670660	9670660	0	0	0	5	26360	21392
+1	ordered	original	1	baseline	horizons-tied-113293	Optimal	9670660	9670660	0	1	210	7	40944	26408
+1	ordered	original	1	baseline	horizons-irregular-113294	Optimal	208651	208651	0	1	236	7	44350	28800
+1	ordered	original	1	jkopt	horizons-irregular-113294	Optimal	208651	208651	0	0	0	5	28298	23048
+1	ordered	original	1	jkopt	horizons-long-113294	Optimal	12758980	12758980	0	0	0	4	16818	12984
+1	ordered	original	1	baseline	horizons-long-113294	Optimal	12758980	12758980	0	0	0	5	19950	14262
+1	ordered	original	1	baseline	horizons-seasonal-113294	NodeLimit		8579529		1	39	12	218264	114336
+1	ordered	original	1	jkopt	horizons-seasonal-113294	Optimal	8579848	8579848	0	0	0	5	114444	92736
+1	ordered	original	1	jkopt	horizons-restricted-113294	Optimal	11312375	11312375	0	0	0	5	37348	30328
+1	ordered	original	1	baseline	horizons-restricted-113294	NodeLimit		11302994		1	232	23	116804	37848
+1	ordered	original	1	baseline	horizons-tied-113294	Optimal	13539358	13539358	0	1	217	10	85316	70140
+1	ordered	original	1	jkopt	horizons-tied-113294	Optimal	13539358	13539358	0	0	0	4	17692	13660
+1	ordered	original	1	jkopt	horizons-irregular-113295	Optimal	188950	188950	0	0	0	5	41104	33328
+1	ordered	original	1	baseline	horizons-irregular-113295	Optimal	188950	188950	0	1	270	7	62808	40776
+1	ordered	original	1	baseline	horizons-long-113295	Optimal	30273950	30273950	0	0	0	5	16912	11952
+1	ordered	original	1	jkopt	horizons-long-113295	Optimal	30273950	30273950	0	0	0	4	14112	10872
+1	ordered	original	1	jkopt	horizons-seasonal-113295	Optimal	22048495	22048495	0	0	0	5	75656	61256
+1	ordered	original	1	baseline	horizons-seasonal-113295	NodeLimit		22031074		1	53	24	235538	83048
+1	ordered	original	1	baseline	horizons-restricted-113295	NodeLimit		26687494		1	102	23	160572	60816
+1	ordered	original	1	jkopt	horizons-restricted-113295	Optimal	26711078	26711078	0	0	0	5	61654	49936
+1	ordered	original	1	jkopt	horizons-tied-113295	Optimal	5071740	5071740	0	0	0	5	52864	42820
+1	ordered	original	1	baseline	horizons-tied-113295	NodeLimit	5457180	5066278	0	1	119	23	151596	52812
+1	ordered	original	1	baseline	horizons-irregular-113296	Optimal	214228	214228	0	0	0	5	16410	11570
+1	ordered	original	1	jkopt	horizons-irregular-113296	Optimal	214228	214228	0	0	0	4	13638	10536
+1	ordered	original	1	jkopt	horizons-long-113296	Optimal	34499366	34499366	0	0	0	5	50894	41336
+1	ordered	original	1	baseline	horizons-long-113296	NodeLimit	35663903	34499126	0	1	186	23	142652	49936
+1	ordered	original	1	baseline	horizons-seasonal-113296	NodeLimit		27009509		1	86	23	175656	71980
+1	ordered	original	1	jkopt	horizons-seasonal-113296	Optimal	27028100	27028100	0	0	0	5	36364	29488
+1	ordered	original	1	jkopt	horizons-restricted-113296	Optimal	14802460	14802460	0	0	0	5	56560	45880
+1	ordered	original	1	baseline	horizons-restricted-113296	NodeLimit		14774116		1	114	23	152014	55960
+1	ordered	original	1	baseline	horizons-tied-113296	NodeLimit		8179437		1	186	23	142412	49936
+1	ordered	original	1	jkopt	horizons-tied-113296	Optimal	8182940	8182940	0	0	0	5	50894	41336
+1	ordered	original	1	jkopt	horizons-irregular-113297	Optimal	179444	179444	0	0	0	4	5056	3904
+1	ordered	original	1	baseline	horizons-irregular-113297	Optimal	179444	179444	0	0	0	5	6080	4288
+1	ordered	original	1	baseline	horizons-long-113297	NodeLimit		3812040		1	196	23	129190	45574
+1	ordered	original	1	jkopt	horizons-long-113297	Optimal	3812177	3812177	0	0	0	5	40992	33216
+1	ordered	original	1	jkopt	horizons-seasonal-113297	Optimal	37784166	37784166	0	0	0	5	98754	79944
+1	ordered	original	1	baseline	horizons-seasonal-113297	NodeLimit		37753024		1	37	12	202101	106728
+1	ordered	original	1	baseline	horizons-restricted-113297	Optimal	10070633	10070633	0	0	0	6	91006	65896
+1	ordered	original	1	jkopt	horizons-restricted-113297	Optimal	10070633	10070633	0	0	0	5	79234	64168
+1	ordered	original	1	jkopt	horizons-tied-113297	Optimal	7108784	7108784	0	0	0	4	5474	4232
+1	ordered	original	1	baseline	horizons-tied-113297	Optimal	7108784	7108784	0	1	115	11	38954	29876
+1	ordered	original	1	baseline	horizons-irregular-113298	Optimal	176678	176678	0	0	0	6	38056	27936
+1	ordered	original	1	jkopt	horizons-irregular-113298	Optimal	176678	176678	0	0	0	5	32536	26464
+1	ordered	original	1	jkopt	horizons-long-113298	Optimal	24453770	24453770	0	0	0	5	55988	45428
+1	ordered	original	1	baseline	horizons-long-113298	NodeLimit		24448503		1	128	23	153326	54780
+1	ordered	original	1	baseline	horizons-seasonal-113298	NodeLimit		30303736		1	31	12	225146	120804
+1	ordered	original	1	jkopt	horizons-seasonal-113298	Optimal	30308143	30308143	0	0	0	5	111196	90076
+1	ordered	original	1	jkopt	horizons-restricted-113298	Optimal	25074414	25074414	0	0	0	5	45536	36968
+1	ordered	original	1	baseline	horizons-restricted-113298	NodeLimit		25071921		1	182	23	129908	44392
+1	ordered	original	1	baseline	horizons-tied-113298	NodeLimit	5826960	5285525	0	1	82	24	213836	73594
+1	ordered	original	1	jkopt	horizons-tied-113298	Optimal	5286420	5286420	0	0	0	5	70492	57160
+1	ordered	original	1	jkopt	horizons-irregular-113299	Optimal	206555	206555	0	0	0	4	14630	11264
+1	ordered	original	1	baseline	horizons-irregular-113299	Optimal	206555	206555	0	0	0	5	17962	12386
+1	ordered	original	1	baseline	horizons-long-113299	Optimal	16471666	16471666	0	0	0	5	14268	10108
+1	ordered	original	1	jkopt	horizons-long-113299	Optimal	16471666	16471666	0	0	0	4	11932	9196
+1	ordered	original	1	jkopt	horizons-seasonal-113299	Optimal	24360027	24360027	0	0	0	5	56228	45536
+1	ordered	original	1	baseline	horizons-seasonal-113299	NodeLimit		24352040		1	66	23	179888	69656
+1	ordered	original	1	baseline	horizons-restricted-113299	Optimal	12232642	12232642	0	1	280	6	24762	19792
+1	ordered	original	1	jkopt	horizons-restricted-113299	Optimal	12232642	12232642	0	0	0	4	12214	9424
+1	ordered	original	1	jkopt	horizons-tied-113299	Optimal	4290489	4290489	0	0	0	4	9178	7072
+1	ordered	original	1	baseline	horizons-tied-113299	Optimal	4290489	4290489	0	0	0	5	11158	7774
+1	ordered	original	1	baseline	horizons-irregular-113300	Optimal	213236	213236	0	0	0	6	27412	20192
+1	ordered	original	1	jkopt	horizons-irregular-113300	Optimal	213236	213236	0	0	0	5	23308	18976
+1	ordered	original	1	jkopt	horizons-long-113300	Optimal	6276068	6276068	0	0	0	4	16844	13004
+1	ordered	original	1	baseline	horizons-long-113300	Optimal	6276068	6276068	0	0	0	5	19916	14284
+1	ordered	original	1	baseline	horizons-seasonal-113300	NodeLimit		28032151		1	124	39	235642	71148
+1	ordered	original	1	jkopt	horizons-seasonal-113300	Optimal	28043639	28043639	0	0	0	5	30116	24428
+1	ordered	original	1	jkopt	horizons-restricted-113300	Optimal	26300898	26300898	0	0	0	5	56356	45748
+1	ordered	original	1	baseline	horizons-restricted-113300	NodeLimit		26290905		1	148	23	148860	54972
+1	ordered	original	1	baseline	horizons-tied-113300	Optimal	4149614	4149614	0	0	0	6	54996	40116
+1	ordered	original	1	jkopt	horizons-tied-113300	Optimal	4149614	4149614	0	0	0	5	47508	38580
+1	ordered	original	1	jkopt	horizons-irregular-113301	Optimal	200428	200428	0	0	0	5	28394	23048
+1	ordered	original	1	baseline	horizons-irregular-113301	Optimal	200428	200428	0	0	0	6	33686	24776
+1	ordered	original	1	baseline	horizons-long-113301	Optimal	22718236	22718236	0	0	0	5	22448	15920
+1	ordered	original	1	jkopt	horizons-long-113301	Optimal	22718236	22718236	0	0	0	4	18800	14480
+1	ordered	original	1	jkopt	horizons-seasonal-113301	Optimal	29329033	29329033	0	0	0	5	78304	63400
+1	ordered	original	1	baseline	horizons-seasonal-113301	NodeLimit		29317949		1	55	24	235774	82632
+1	ordered	original	1	baseline	horizons-restricted-113301	Optimal	9200196	9200196	0	0	0	6	76600	55540
+1	ordered	original	1	jkopt	horizons-restricted-113301	Optimal	9200196	9200196	0	0	0	5	66512	53876
+1	ordered	original	1	jkopt	horizons-tied-113301	Optimal	1366160	1366160	0	0	0	5	25648	20788
+1	ordered	original	1	baseline	horizons-tied-113301	Optimal	1366160	1366160	0	0	0	6	29528	21428
+1	ordered	original	1	baseline	horizons-irregular-113302	Optimal	195807	195807	0	1	144	6	20824	15280
+1	ordered	original	1	jkopt	horizons-irregular-113302	Optimal	195807	195807	0	0	0	4	12776	9872
+1	ordered	original	1	jkopt	horizons-long-113302	Optimal	16375321	16375321	0	0	0	4	12552	9696
+1	ordered	original	1	baseline	horizons-long-113302	Optimal	16375321	16375321	0	0	0	5	14904	10648
+1	ordered	original	1	baseline	horizons-seasonal-113302	NodeLimit	14851123	13945123	0	1	244	37	184694	84774
+1	ordered	original	1	jkopt	horizons-seasonal-113302	Optimal	14005187	14005187	0	0	0	4	14480	11192
+1	ordered	original	1	jkopt	horizons-restricted-113302	Optimal	19143066	19143066	0	0	0	5	58808	47720
+1	ordered	original	1	baseline	horizons-restricted-113302	Optimal	19143066	19143066	0	0	0	6	67736	49256
+1	ordered	original	1	baseline	horizons-tied-113302	NodeLimit		4226795		1	161	23	148190	52632
+1	ordered	original	1	jkopt	horizons-tied-113302	Optimal	4227216	4227216	0	0	0	5	53908	43768
+1	ordered	original	1	jkopt	horizons-irregular-113303	Optimal	153913	153913	0	0	0	4	14630	11264
+1	ordered	original	1	baseline	horizons-irregular-113303	Optimal	153913	153913	0	0	0	5	17962	12386
+1	ordered	original	1	baseline	horizons-long-113303	NodeLimit		5303869		1	218	23	128800	44206
+1	ordered	original	1	jkopt	horizons-long-113303	Optimal	5304571	5304571	0	0	0	5	41874	33936
+1	ordered	original	1	jkopt	horizons-seasonal-113303	Optimal	7701637	7701637	0	0	0	5	120896	97856
+1	ordered	original	1	baseline	horizons-seasonal-113303	NodeLimit		7701489		1	27	12	245598	133504
+1	ordered	original	1	baseline	horizons-restricted-113303	NodeLimit		22760038		1	84	24	212296	71296
+1	ordered	original	1	jkopt	horizons-restricted-113303	Optimal	22776634	22776634	0	0	0	5	72704	58880
+1	ordered	original	1	jkopt	horizons-tied-113303	Optimal	6933365	6933365	0	0	0	4	14632	11284
+1	ordered	original	1	baseline	horizons-tied-113303	Optimal	6933365	6933365	0	0	0	5	17248	12400
+1	ordered	original	1	baseline	horizons-irregular-113304	Optimal	240995	240995	0	0	0	5	4522	3202
+1	ordered	original	1	jkopt	horizons-irregular-113304	Optimal	240995	240995	0	0	0	4	3766	2920
+1	ordered	original	1	jkopt	horizons-long-113304	Optimal	15701168	15701168	0	0	0	4	9740	7532
+1	ordered	original	1	baseline	horizons-long-113304	Optimal	15701168	15701168	0	0	0	5	11468	8268
+1	ordered	original	1	baseline	horizons-seasonal-113304	NodeLimit	16737464	16042663	0	1	83	23	165686	62658
+1	ordered	original	1	jkopt	horizons-seasonal-113304	Optimal	16058135	16058135	0	0	0	5	45068	36536
+1	ordered	original	1	jkopt	horizons-restricted-113304	Optimal	3349597	3349597	0	0	0	5	38468	31268
+1	ordered	original	1	baseline	horizons-restricted-113304	NodeLimit		3348893		1	287	23	118378	37804
+1	ordered	original	1	baseline	horizons-tied-113304	Optimal	11786460	11786460	0	0	0	6	56812	41472
+1	ordered	original	1	jkopt	horizons-tied-113304	Optimal	11786460	11786460	0	0	0	5	49012	39808
+1	ordered	original	1	jkopt	horizons-irregular-113305	Optimal	245363	245363	0	0	0	4	12056	9284
+1	ordered	original	1	baseline	horizons-irregular-113305	Optimal	245363	245363	0	0	0	5	14800	10208
+1	ordered	original	1	baseline	horizons-long-113305	Optimal	29070160	29070160	0	0	0	6	54700	39700
+1	ordered	original	1	jkopt	horizons-long-113305	Optimal	29070160	29070160	0	0	0	5	47420	38420
+1	ordered	original	1	jkopt	horizons-seasonal-113305	Optimal	2029799	2029799	0	0	0	5	108684	87984
+1	ordered	original	1	baseline	horizons-seasonal-113305	NodeLimit		2029659		1	40	12	209774	109512
+1	ordered	original	1	baseline	horizons-restricted-113305	Optimal	19759523	19759523	0	0	0	5	8476	5852
+1	ordered	original	1	jkopt	horizons-restricted-113305	Optimal	19759523	19759523	0	0	0	4	6908	5324
+1	ordered	original	1	jkopt	horizons-tied-113305	Optimal	5518991	5518991	0	0	0	5	43784	35468
+1	ordered	original	1	baseline	horizons-tied-113305	NodeLimit		5515244		1	135	27	293506	180684
+1	ordered	original	1	baseline	horizons-irregular-113306	Optimal	204965	204965	0	0	0	5	16938	11778
+1	ordered	original	1	jkopt	horizons-irregular-113306	Optimal	204965	204965	0	0	0	4	13878	10728
+1	ordered	original	1	jkopt	horizons-long-113306	Optimal	6563470	6563470	0	0	0	5	24564	19944
+1	ordered	original	1	baseline	horizons-long-113306	Optimal	6563470	6563470	0	1	296	7	38652	25992
+1	ordered	original	1	baseline	horizons-seasonal-113306	Optimal	32078812	32078812	0	0	0	6	31092	22512
+1	ordered	original	1	jkopt	horizons-seasonal-113306	Optimal	32078812	32078812	0	0	0	5	27276	22128
+1	ordered	original	1	jkopt	horizons-restricted-113306	Optimal	37045428	37045428	0	0	0	5	75940	61588
+1	ordered	original	1	baseline	horizons-restricted-113306	Optimal	37045428	37045428	0	0	0	6	87172	63252
+1	ordered	original	1	baseline	horizons-tied-113306	Optimal	5094050	5094050	0	0	0	5	14904	10648
+1	ordered	original	1	jkopt	horizons-tied-113306	Optimal	5094050	5094050	0	0	0	4	12552	9696
+1	ordered	original	1	jkopt	horizons-irregular-113307	Optimal	191710	191710	0	0	0	5	31984	25936
+1	ordered	original	1	baseline	horizons-irregular-113307	Optimal	191710	191710	0	0	0	6	37360	27280
+1	ordered	original	1	baseline	horizons-long-113307	Optimal	18691227	18691227	0	0	0	5	13544	9576
+1	ordered	original	1	jkopt	horizons-long-113307	Optimal	18691227	18691227	0	0	0	4	11304	8712
+1	ordered	original	1	jkopt	horizons-seasonal-113307	Optimal	28171579	28171579	0	0	0	5	80854	65464
+1	ordered	original	1	baseline	horizons-seasonal-113307	NodeLimit		28125724		1	55	24	238702	84248
+1	ordered	original	1	baseline	horizons-restricted-113307	NodeLimit		25354104		1	167	23	138516	48760
+1	ordered	original	1	jkopt	horizons-restricted-113307	Optimal	25381021	25381021	0	0	0	5	50186	40664
+1	ordered	original	1	jkopt	horizons-tied-113307	Optimal	8576061	8576061	0	0	0	5	49834	40384
+1	ordered	original	1	baseline	horizons-tied-113307	Optimal	8576061	8576061	0	0	0	6	57734	41984
+1	ordered	original	1	baseline	horizons-irregular-113308	Optimal	207039	207039	0	0	0	5	22354	15754
+1	ordered	original	1	jkopt	horizons-irregular-113308	Optimal	207039	207039	0	0	0	4	18574	14344
+1	ordered	original	1	jkopt	horizons-long-113308	Optimal	17852670	17852670	0	0	0	5	52612	42676
+1	ordered	original	1	baseline	horizons-long-113308	NodeLimit		17851521		1	119	23	150460	52668
+1	ordered	original	1	baseline	horizons-seasonal-113308	NodeLimit		33741244		1	53	24	235084	82920
+1	ordered	original	1	jkopt	horizons-seasonal-113308	Optimal	33756278	33756278	0	0	0	5	75432	61128
+1	ordered	original	1	jkopt	horizons-restricted-113308	Optimal	19454611	19454611	0	0	0	5	39034	31720
+1	ordered	original	1	baseline	horizons-restricted-113308	NodeLimit		19449427		1	268	23	119470	38176
+1	ordered	original	1	baseline	horizons-tied-113308	NodeLimit		8942831		1	232	23	122682	43726
+1	ordered	original	1	jkopt	horizons-tied-113308	Optimal	8945134	8945134	0	0	0	5	37348	30328
+1	ordered	original	1	jkopt	horizons-irregular-113309	Optimal	180653	180653	0	0	0	4	6908	5324
+1	ordered	original	1	baseline	horizons-irregular-113309	Optimal	180653	180653	0	0	0	5	8476	5852
+1	ordered	original	1	baseline	horizons-long-113309	Optimal	37554388	37554388	0	1	347	6	15552	12840
+1	ordered	original	1	jkopt	horizons-long-113309	Optimal	37554388	37554388	0	0	0	4	6664	5152
+1	ordered	original	1	jkopt	horizons-seasonal-113309	Optimal	27397229	27397229	0	0	0	5	78010	63160
+1	ordered	original	1	baseline	horizons-seasonal-113309	NodeLimit		27394593		1	47	24	244262	88920
+1	ordered	original	1	baseline	horizons-restricted-113309	NodeLimit		9225489		1	277	23	115378	37810
+1	ordered	original	1	jkopt	horizons-restricted-113309	Optimal	9246408	9246408	0	0	0	5	36116	29276
+1	ordered	original	1	jkopt	horizons-tied-113309	Optimal	1673387	1673387	0	0	0	5	25644	20784
+1	ordered	original	1	baseline	horizons-tied-113309	Optimal	1673387	1673387	0	0	0	6	29460	21360
+1	ordered	original	1	baseline	horizons-irregular-113310	Optimal	228304	228304	0	0	0	5	22396	15740
+1	ordered	original	1	jkopt	horizons-irregular-113310	Optimal	228304	228304	0	0	0	4	18556	14332
+1	ordered	original	1	jkopt	horizons-long-113310	Optimal	25593188	25593188	0	0	0	4	12552	9696
+1	ordered	original	1	baseline	horizons-long-113310	Optimal	25593188	25593188	0	1	237	6	22104	16896
+1	ordered	original	1	baseline	horizons-seasonal-113310	NodeLimit		37279343		1	124	39	240070	76442
+1	ordered	original	1	jkopt	horizons-seasonal-113310	Optimal	37331776	37331776	0	0	0	5	27502	22312
+1	ordered	original	1	jkopt	horizons-restricted-113310	Optimal	2008397	2008397	0	0	0	4	17948	13856
+1	ordered	original	1	baseline	horizons-restricted-113310	Optimal	2008397	2008397	0	0	0	5	21380	15220
+1	ordered	original	1	baseline	horizons-tied-113310	Optimal	4506125	4506125	0	0	0	6	53692	38972
+1	ordered	original	1	jkopt	horizons-tied-113310	Optimal	4506125	4506125	0	0	0	5	46780	37948

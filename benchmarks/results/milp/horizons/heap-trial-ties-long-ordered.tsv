@@ -1,0 +1,49 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	horizons-long-lots-183343	Optimal	1554938	1554938	0	0	0	8	64558	46908
+1	ordered	original	1	baseline	horizons-long-lots-183343	NodeLimit	1883309.9999999981	929685	0.00000000006548361852765083	1	15539	13801	201228393	4720444
+1	ordered	original	1	baseline	horizons-long-units-183343	NodeLimit		1129125		1	18101	20012	317105843	4907724
+1	ordered	original	1	jkopt	horizons-long-units-183343	Optimal	1849374	1849374	0	0	0	8	64924	46908
+1	ordered	original	1	jkopt	horizons-long-zero-183343	Optimal	54740	54740	0	0	0	8	65066	46908
+1	ordered	original	1	baseline	horizons-long-zero-183343	Optimal	54740	54740	0	0	0	9	73178	47676
+1	ordered	original	1	baseline	horizons-long-lots-183344	NodeLimit	2409425.999999998	1028679	0.00000000010231815394945443	1	19970	13282	191579802	4563096
+1	ordered	original	1	jkopt	horizons-long-lots-183344	Optimal	1808514	1808514	0	0	0	8	65236	45920
+1	ordered	original	1	jkopt	horizons-long-units-183344	Optimal	2078349	2078349	0	0	0	8	65216	45920
+1	ordered	original	1	baseline	horizons-long-units-183344	NodeLimit		1272595		1	15894	19802	312398755	4816400
+1	ordered	original	1	baseline	horizons-long-zero-183344	Optimal	66642	66642	0	0	0	9	73418	46560
+1	ordered	original	1	jkopt	horizons-long-zero-183344	Optimal	66642	66642	0	0	0	8	65618	45920
+1	ordered	original	1	jkopt	horizons-long-lots-183345	Optimal	786088	786088	0	0	0	8	85236	80826
+1	ordered	original	1	baseline	horizons-long-lots-183345	NodeLimit	911699.9999999973	464013	0.00000000041154635255225003	1	5017	8205	70933518	1919440
+1	ordered	original	1	baseline	horizons-long-units-183345	NodeLimit		623296		1	6087	14113	115792368	1922732
+1	ordered	original	1	jkopt	horizons-long-units-183345	Optimal	927908	927908	0	0	0	8	85238	80828
+1	ordered	original	1	jkopt	horizons-long-zero-183345	Optimal	59640	59640	0	0	0	7	24954	20544
+1	ordered	original	1	baseline	horizons-long-zero-183345	Optimal	59640	59640	0	0	0	8	28214	20544
+1	ordered	original	1	baseline	horizons-long-lots-183346	NodeLimit	1837404	735676	0.00000000004388311936054379	1	16295	12064	145280749	3486444
+1	ordered	original	1	jkopt	horizons-long-lots-183346	Optimal	1328940	1328940	0	0	0	8	48476	33724
+1	ordered	original	1	jkopt	horizons-long-units-183346	Optimal	2208660	2208660	0	0	0	8	48602	33724
+1	ordered	original	1	baseline	horizons-long-units-183346	NodeLimit	3213429.9999999986	1272790	0.000000000044565240386873484	1	9778	10391	87990292	3565268
+1	ordered	original	1	baseline	horizons-long-zero-183346	Optimal	32544	32544	0	0	0	9	54304	34236
+1	ordered	original	1	jkopt	horizons-long-zero-183346	Optimal	32544	32544	0	0	0	8	48544	33724
+1	ordered	479981	1	baseline	horizons-long-lots-183343	NodeLimit	1926331.9999999949	929685	0.00000000010913936421275139	1	16738	13519	195984061	4716068
+1	ordered	479981	1	jkopt	horizons-long-lots-183343	Optimal	1554938	1554938	0	0	0	8	64558	46908
+1	ordered	479981	1	jkopt	horizons-long-units-183343	Optimal	1849374	1849374	0	0	0	8	64924	46908
+1	ordered	479981	1	baseline	horizons-long-units-183343	NodeLimit		1129125		1	19294	19792	311293305	4890532
+1	ordered	479981	1	baseline	horizons-long-zero-183343	Optimal	54740	54740	0	0	0	9	73178	47676
+1	ordered	479981	1	jkopt	horizons-long-zero-183343	Optimal	54740	54740	0	0	0	8	65066	46908
+1	ordered	479981	1	jkopt	horizons-long-lots-183344	Optimal	1808514	1808514	0	0	0	8	65236	45920
+1	ordered	479981	1	baseline	horizons-long-lots-183344	NodeLimit	2493206.9999999963	1028679	0.00000000006002665031701326	1	21730	12686	168836330	4624320
+1	ordered	479981	1	baseline	horizons-long-units-183344	NodeLimit	3046211.9999999977	1272595	0.00000000014597389963455498	1	18478	19036	291135335	4772760
+1	ordered	479981	1	jkopt	horizons-long-units-183344	Optimal	2078349	2078349	0	0	0	8	65216	45920
+1	ordered	479981	1	jkopt	horizons-long-zero-183344	Optimal	66642	66642	0	0	0	8	65618	45920
+1	ordered	479981	1	baseline	horizons-long-zero-183344	Optimal	66642	66642	0	0	0	9	73418	46560
+1	ordered	479981	1	baseline	horizons-long-lots-183345	NodeLimit	906634.9999999973	464013	0.00000000019190338207408786	1	4817	7981	67819139	1916168
+1	ordered	479981	1	jkopt	horizons-long-lots-183345	Optimal	786088	786088	0	0	0	8	85236	80826
+1	ordered	479981	1	jkopt	horizons-long-units-183345	Optimal	927908	927908	0	0	0	8	85238	80828
+1	ordered	479981	1	baseline	horizons-long-units-183345	NodeLimit		623296		1	5921	14238	116192703	1927652
+1	ordered	479981	1	baseline	horizons-long-zero-183345	Optimal	59640	59640	0	0	0	8	28214	20544
+1	ordered	479981	1	jkopt	horizons-long-zero-183345	Optimal	59640	59640	0	0	0	7	24954	20544
+1	ordered	479981	1	jkopt	horizons-long-lots-183346	Optimal	1328940	1328940	0	0	0	8	48476	33724
+1	ordered	479981	1	baseline	horizons-long-lots-183346	NodeLimit	1800809.9999999988	735676	0.00000000014733814168721437	1	16221	11528	132678283	3495068
+1	ordered	479981	1	baseline	horizons-long-units-183346	NodeLimit	3033959.999999997	1272790	0.00000000008640199666842818	1	9581	10749	95443738	3567124
+1	ordered	479981	1	jkopt	horizons-long-units-183346	Optimal	2208660	2208660	0	0	0	8	48602	33724
+1	ordered	479981	1	jkopt	horizons-long-zero-183346	Optimal	32544	32544	0	0	0	8	48544	33724
+1	ordered	479981	1	baseline	horizons-long-zero-183346	Optimal	32544	32544	0	0	0	9	54304	34236

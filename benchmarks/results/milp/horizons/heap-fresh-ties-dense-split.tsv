@@ -1,0 +1,73 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	split	352981	1	jkopt	horizons-dense-lots-946119	Optimal	1121890	1121890	0	0	0	250	709576	253872
+1	split	352981	1	baseline	horizons-dense-lots-946119	NodeLimit	1125509	1119587	0	1	48	474	2163271	894175
+1	split	352981	1	baseline	horizons-dense-units-946119	NodeLimit				1	48	356	1741131	508528
+1	split	352981	1	jkopt	horizons-dense-units-946119	Optimal	1692783	1692783	0	0	0	250	716012	253872
+1	split	352981	1	jkopt	horizons-dense-zero-946119	Optimal	74776	74776	0	0	0	250	716084	253872
+1	split	352981	1	baseline	horizons-dense-zero-946119	Optimal	74776	74776	0	0	0	251	730004	253872
+1	split	352981	1	baseline	horizons-dense-lots-946120	NodeLimit		1329968		1	50	545	3310675	1354440
+1	split	352981	1	jkopt	horizons-dense-lots-946120	Optimal	1330776	1330776	0	0	0	258	750940	268714
+1	split	352981	1	jkopt	horizons-dense-units-946120	Optimal	1710234	1710234	0	0	0	258	757968	268714
+1	split	352981	1	baseline	horizons-dense-units-946120	NodeLimit	1722240	1708578	0	1	50	552	2358411	959541
+1	split	352981	1	baseline	horizons-dense-zero-946120	NodeLimit				1	50	358	1705690	512787
+1	split	352981	1	jkopt	horizons-dense-zero-946120	Optimal	98774	98774	0	0	0	258	757820	268714
+1	split	352981	1	jkopt	horizons-dense-lots-946121	Optimal	1090575	1090575	0	0	0	150	399024	140220
+1	split	352981	1	baseline	horizons-dense-lots-946121	NodeLimit	1101710	1088610	0	1	96	313	1525364	494708
+1	split	352981	1	baseline	horizons-dense-units-946121	NodeLimit	1692054	1685502	0	1	96	342	1364884	503540
+1	split	352981	1	jkopt	horizons-dense-units-946121	Optimal	1686321	1686321	0	0	0	150	402478	140220
+1	split	352981	1	jkopt	horizons-dense-zero-946121	Optimal	28728	28728	0	0	0	150	402562	140220
+1	split	352981	1	baseline	horizons-dense-zero-946121	Optimal	28728	28728	0	0	0	151	410362	140220
+1	split	352981	1	baseline	horizons-dense-lots-946122	NodeLimit	2177840	2131920	0	1	28	551	2633930	934922
+1	split	352981	1	jkopt	horizons-dense-lots-946122	Optimal	2135840	2135840	0	0	0	294	856292	308320
+1	split	352981	1	jkopt	horizons-dense-units-946122	Optimal	2400968	2400968	0	0	0	294	864212	308320
+1	split	352981	1	baseline	horizons-dense-units-946122	NodeLimit	2453892	2397300	0	1	28	619	2737220	954650
+1	split	352981	1	baseline	horizons-dense-zero-946122	NodeLimit	27920	25600	0	1	28	482	3123084	955106
+1	split	352981	1	jkopt	horizons-dense-zero-946122	Optimal	26880	26880	0	0	0	294	864356	308320
+1	split	352981	1	jkopt	horizons-dense-lots-946123	Optimal	1231236	1231236	0	0	0	246	662120	233700
+1	split	352981	1	baseline	horizons-dense-lots-946123	NodeLimit	1243656	1223784	0	1	58	468	2092717	822069
+1	split	352981	1	baseline	horizons-dense-units-946123	NodeLimit	2003547	2001399	0	1	58	520	2170517	836517
+1	split	352981	1	jkopt	horizons-dense-units-946123	Optimal	2001399	2001399	0	0	0	246	668314	233700
+1	split	352981	1	jkopt	horizons-dense-zero-946123	Optimal	29029	29029	0	0	0	246	668718	233700
+1	split	352981	1	baseline	horizons-dense-zero-946123	Optimal	29029	29029	0	0	0	247	681718	233700
+1	split	352981	1	baseline	horizons-dense-lots-946124	NodeLimit	1633749	1617123	0	1	32	487	2292765	949035
+1	split	352981	1	jkopt	horizons-dense-lots-946124	Optimal	1622991	1622991	0	0	0	255	756050	268632
+1	split	352981	1	jkopt	horizons-dense-units-946124	Optimal	2121276	2121276	0	0	0	255	762536	268632
+1	split	352981	1	baseline	horizons-dense-units-946124	NodeLimit	2133660	2115600	0	1	32	546	2381991	966171
+1	split	352981	1	baseline	horizons-dense-zero-946124	Optimal	23162	23162	0	0	0	256	777462	268632
+1	split	352981	1	jkopt	horizons-dense-zero-946124	Optimal	23162	23162	0	0	0	255	763206	268632
+1	split	352981	1	jkopt	horizons-dense-lots-946125	Optimal	1005048	1005048	0	0	0	270	807764	289788
+1	split	352981	1	baseline	horizons-dense-lots-946125	NodeLimit		1000536		1	47	559	3308393	1467242
+1	split	352981	1	baseline	horizons-dense-units-946125	NodeLimit		1556942		1	47	628	3389437	1496582
+1	split	352981	1	jkopt	horizons-dense-units-946125	Optimal	1570546	1570546	0	0	0	270	815090	289788
+1	split	352981	1	jkopt	horizons-dense-zero-946125	Optimal	114904	114904	0	0	0	270	814528	289788
+1	split	352981	1	baseline	horizons-dense-zero-946125	NodeLimit				1	47	373	1949097	609802
+1	split	352981	1	baseline	horizons-dense-lots-946126	NodeLimit	1538096	1493394	0	1	39	524	2474181	868797
+1	split	352981	1	jkopt	horizons-dense-lots-946126	Optimal	1509452	1509452	0	0	0	285	804730	287000
+1	split	352981	1	jkopt	horizons-dense-units-946126	Optimal	1911020	1911020	0	0	0	285	812378	287000
+1	split	352981	1	baseline	horizons-dense-units-946126	NodeLimit	1919152	1905456	0	1	39	592	2308561	885813
+1	split	352981	1	baseline	horizons-dense-zero-946126	Optimal	29256	29256	0	0	0	286	827884	287000
+1	split	352981	1	jkopt	horizons-dense-zero-946126	Optimal	29256	29256	0	0	0	285	812284	287000
+1	split	352981	1	jkopt	horizons-dense-lots-946127	Optimal	1061760	1061760	0	0	0	278	829186	297414
+1	split	352981	1	baseline	horizons-dense-lots-946127	NodeLimit	1072120	1057280	0	1	45	526	2275049	899927
+1	split	352981	1	baseline	horizons-dense-units-946127	NodeLimit				1	45	388	2106216	625101
+1	split	352981	1	jkopt	horizons-dense-units-946127	Optimal	1495698	1495698	0	0	0	278	836512	297414
+1	split	352981	1	jkopt	horizons-dense-zero-946127	Optimal	59013	59013	0	0	0	278	836374	297414
+1	split	352981	1	baseline	horizons-dense-zero-946127	NodeLimit	62331	57512	0	1	45	453	3024658	919631
+1	split	352981	1	baseline	horizons-dense-lots-946128	NodeLimit	1351191	1344276	0	1	50	446	2083282	818364
+1	split	352981	1	jkopt	horizons-dense-lots-946128	Optimal	1347503	1347503	0	0	0	228	657200	230748
+1	split	352981	1	jkopt	horizons-dense-units-946128	Optimal	2051500	2051500	0	0	0	228	662634	230748
+1	split	352981	1	baseline	horizons-dense-units-946128	Optimal	2051500	2051500	0	0	0	229	675234	230748
+1	split	352981	1	baseline	horizons-dense-zero-946128	Optimal	27918	27918	0	0	0	229	675170	230748
+1	split	352981	1	jkopt	horizons-dense-zero-946128	Optimal	27918	27918	0	0	0	228	662570	230748
+1	split	352981	1	jkopt	horizons-dense-lots-946129	Optimal	1220184	1220184	0	0	0	250	701854	247968
+1	split	352981	1	baseline	horizons-dense-lots-946129	NodeLimit	1226610	1219050	0	1	50	482	2202522	873820
+1	split	352981	1	baseline	horizons-dense-units-946129	NodeLimit	1568700	1556982	0	1	50	539	2286986	890332
+1	split	352981	1	jkopt	horizons-dense-units-946129	Optimal	1559628	1559628	0	0	0	250	708542	247968
+1	split	352981	1	jkopt	horizons-dense-zero-946129	Optimal	50688	50688	0	0	0	250	708392	247968
+1	split	352981	1	baseline	horizons-dense-zero-946129	Optimal	50688	50688	0	0	0	251	722024	247968
+1	split	352981	1	baseline	horizons-dense-lots-946130	NodeLimit	1574560	1537120	0	1	34	480	2776887	873413
+1	split	352981	1	jkopt	horizons-dense-lots-946130	Optimal	1553760	1553760	0	0	0	245	704870	246656
+1	split	352981	1	jkopt	horizons-dense-units-946130	Optimal	2198994	2198994	0	0	0	245	711436	246656
+1	split	352981	1	baseline	horizons-dense-units-946130	NodeLimit	2231138	2185218	0	1	34	532	2301785	889589
+1	split	352981	1	baseline	horizons-dense-zero-946130	Optimal	33920	33920	0	0	0	246	724984	246656
+1	split	352981	1	jkopt	horizons-dense-zero-946130	Optimal	33920	33920	0	0	0	245	711928	246656

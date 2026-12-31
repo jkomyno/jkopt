@@ -239,6 +239,10 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("purchases", 191, (24264, 24491, 9023, 9250))
         self.check_sample_layouts("purchases", 185, 180, faster={"qnet1"})
 
+    def test_saved_horizons(self):
+        self.check_saved_suite("horizons", 344, (33750, 33993, 29855, 30098))
+        self.check_sample_layouts("horizons", 201, 196)
+
     def check_sample_layouts(self, suite, repeats, distinct, faster=()):
         import csv
         from saved_milp import TABLES

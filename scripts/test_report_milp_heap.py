@@ -411,6 +411,39 @@ class HeapRecord(unittest.TestCase):
             self.check_optimum(case, b, tag)
         self.assertEqual((generated, fresh, coupled, tight), (19344, 1104, 72, 72))
 
+    def test_saved_horizons_heap(self):
+        trials = empty = holdout = public = 0
+        failures = []
+        for run, case, a, b in self.saved_pairs(
+            "horizons", 278, (28798, 0, 0, 0)
+        ):
+            name = run["table"]
+            tag = (name, case["name"])
+            for key in FIELDS[7:]:
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if a["status"] == "NumericalError":
+                failures.append(tag)
+            if case["manifest"] != "generated" and not name.startswith("heap-path-"):
+                public += 1
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (tag, key))
+                continue
+
+            trials += 1
+            holdout += name.startswith("heap-post-")
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            if case["status"] == "inf":
+                self.assertEqual(b["status"], "Infeasible", tag)
+                self.assertFalse(b["objective"], tag)
+                empty += 1
+            else:
+                self.check_optimum(case, b, tag)
+        self.assertEqual((trials, empty, holdout, public), (28534, 553, 680, 264))
+        self.assertEqual(
+            failures,
+            [("heap-post-ties-long-mixed-prices", "horizons-long-units-1249057")],
+        )
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)
