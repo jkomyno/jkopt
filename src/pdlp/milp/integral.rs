@@ -780,8 +780,8 @@ impl Cuts {
                 upper[i] = ((upper[i].floor() as i64).div_euclid(unit) * unit) as f64;
             }
 
-            if values.len() >= 2
-                && values.iter().any(|a| a.abs() > unit as f64)
+            let uneven = values.len() >= 2 && values.iter().any(|a| a.abs() > unit as f64);
+            if uneven
                 && let Some((k, l, h)) =
                     tighten_remainder(cols, values, lo, hi, &mut lower[i], &mut upper[i])
             {
@@ -796,7 +796,17 @@ impl Cuts {
                 continue;
             }
 
-            if (2..=WIDTH).contains(&cols.len()) && values.iter().any(|a| a.abs() > unit as f64) {
+            // With two unit coefficients, removing any one term
+            // leaves a unit. No column can have a nontrivial residue,
+            // so avoid building the prefix divisors for this row.
+            if uneven
+                && cols.len() <= WIDTH
+                && values
+                    .iter()
+                    .filter(|v| v.abs() == unit as f64)
+                    .nth(1)
+                    .is_none()
+            {
                 residues(cols, values, unit, lower[i] as i64, lo, hi, &mut domains)?;
             }
 
@@ -1179,6 +1189,27 @@ mod tests {
         assert_eq!(matrix.row(3), (&[0][..], &[-8.][..]));
         assert_eq!(cuts.rows.lower(), [8., 8., 4., -8.]);
         assert_eq!(cuts.rows.upper(), [8., 9., 12., f64::INFINITY]);
+    }
+
+    #[test]
+    fn one_unit_still_requires_a_residue_and_two_keep_all_domain_endpoints() {
+        for (row, expected) in [
+            ([3., -6., 15.], (0., 8.)),
+            ([3., -9., 18.], (1., 7.)),
+            ([3., -3., 12.], (0., 8.)),
+        ] {
+            let p = Problem::minimize(
+                vec![1.; 3],
+                Csr::from_triplets(1, 3, row.into_iter().enumerate().map(|(j, a)| (0, j, a)))
+                    .unwrap(),
+                Bounds::equal_to(vec![3.]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![8.; 3]).unwrap(),
+            )
+            .unwrap();
+            let (mut lo, mut hi) = ([0.; 3], [8.; 3]);
+            Cuts::derive(&p, &[0, 1, 2], &mut lo, &mut hi, || false).unwrap();
+            assert_eq!((lo[0], hi[0]), expected);
+        }
     }
 
     #[test]
