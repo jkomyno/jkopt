@@ -234,6 +234,7 @@ impl<'a> Plan<'a> {
             if cols.is_empty() {
                 return None;
             }
+
             if cols.len() > 3 {
                 let ceiling = self
                     .cap(i, cols, a)
@@ -315,11 +316,13 @@ impl<'a> Plan<'a> {
         let matrix = self.p.constraints();
         let mut degree = [0u16; MAX];
         let mut index = [0u16; MAX];
+
         for k in 0..self.p.num_rows() {
             if rows.lower()[k] != rows.upper()[k] {
                 continue;
             }
             let col = matrix.row(k).0;
+
             if col.len() > 3 {
                 continue;
             }
@@ -329,6 +332,7 @@ impl<'a> Plan<'a> {
                 index[j] ^= k as u16;
             }
         }
+
         let (&first, &v) = cols.iter().zip(a).find(|&(&j, _)| {
             let j = j as usize;
             self.cost[j] != 0 && degree[j] == 0
@@ -339,18 +343,23 @@ impl<'a> Plan<'a> {
         } else {
             rows.lower()[i]
         };
+
         if !rhs.is_finite() || d == 0. {
             return None;
         }
 
         let mut leaves = 0u128;
         let mut diff = [0.; MAX];
+
         for (&j, &v) in cols.iter().zip(a) {
             diff[j as usize] = v;
         }
+
         let sub = |v, w, a| exact(sum(v, -exact(product(w, a))?));
+
         for (j, v) in diff.iter_mut().enumerate().take(self.p.num_vars()) {
             *v = sub(*v, d, self.cost[j] as f64)?;
+
             if self.width[j] != 1 {
                 if degree[j] == 0 && *v != 0. {
                     return None;
@@ -370,11 +379,13 @@ impl<'a> Plan<'a> {
             let pivot = col.iter().position(|&id| id as usize == j)?;
             let w = units::quotient(diff[j], coef[pivot])?;
             rhs = sub(rhs, w, rows.lower()[k])?;
+
             for (&id, &v) in col.iter().zip(coef) {
                 let id = id as usize;
                 diff[id] = sub(diff[id], w, v)?;
                 index[id] ^= k as u16;
                 degree[id] -= 1;
+
                 if degree[id] == 0 {
                     leaves &= !(1 << id);
                 } else if degree[id] == 1 && self.width[id] != 1 {

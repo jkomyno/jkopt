@@ -156,9 +156,11 @@ impl Selection {
             if stop() {
                 return None;
             }
+
             for j in (self.required - left..=self.n - left).rev() {
                 let b = self.offset(left, j);
                 let prev = self.offset(left - 1, j + 1);
+
                 for i in 0..self.m {
                     let a = self.weights[j * self.m + i];
                     let take = self.suffix[prev + i];
@@ -293,6 +295,7 @@ pub(in crate::pdlp::milp) fn solve(
     } else {
         n + 1
     };
+
     let size = blocks * m;
 
     // Keep at most half a MiB of intervals. A stopped or incomplete
@@ -450,6 +453,7 @@ mod tests {
                 };
                 s.suffix[0] = Interval { lo: -2, hi: 3 };
                 s.prepare(&|| false).unwrap();
+
                 for left in 0..k {
                     for j in k - left..=n - left {
                         let sums = (0..1usize << (n - j))
@@ -462,6 +466,7 @@ mod tests {
                                     .map(|(_, a)| *a)
                                     .sum::<i32>()
                             });
+
                         let got = s.suffix[s.offset(left, j)];
                         assert_eq!(got.lo, -2 - sums.clone().max().unwrap());
                         assert_eq!(got.hi, 3 - sums.min().unwrap());

@@ -139,6 +139,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
     if width * n > 4_194_304 || size != m - 3 * n {
         return None;
     }
+
     let mut prices = Currency::new(p)?;
     let totals = if size == 0 {
         prices.costs(&mut stages, p)?;
@@ -148,6 +149,7 @@ pub(super) fn read(p: &Problem, integers: &[usize], expired: impl Fn() -> bool) 
         prices.path(&mut stages, |j| i64::from(rates[j]))?;
         totals
     };
+
     if !Flow::fits(&stages) {
         return None;
     }
@@ -191,8 +193,10 @@ fn costs(
             let (pos, _) = unknown.next()?;
             unknown.next().is_none().then_some((k, pos))
         })?;
+
         let i = bills[k];
         let (last, rest) = bills.split_last_mut()?;
+
         if k < rest.len() {
             rest[k] = *last;
         }
@@ -203,7 +207,9 @@ fn costs(
         if values[pos].abs() != 1. || p.var_bounds().upper()[s] != f64::INFINITY {
             return None;
         }
+
         let mut upper = 0u64;
+
         for (&j, &v) in cols.iter().zip(values) {
             if j as usize != s {
                 let units = small(-values[pos] * v)?;
@@ -215,6 +221,7 @@ fn costs(
         if upper >= 1 << 52 {
             return None;
         }
+
         known[s] = true;
         totals.push((i, pos));
         prices[s] = totals.len() as i32;
@@ -226,10 +233,12 @@ fn costs(
     }
 
     let mut budget = 1u64 << 52;
+
     for (column, &rate) in prices.iter_mut().zip(p.objective()) {
         let value = (rate / tick) as i32;
         budget = budget
             .checked_sub(u64::from(value.unsigned_abs()).checked_mul(limits[*column as usize])?)?;
+
         *column = value;
     }
     for &(i, pos) in totals.iter().rev() {
@@ -375,6 +384,7 @@ mod tests {
             // prefixes. One sign leaves the final bill unpriced.
             let shifted =
                 crate::pdlp::milp::units::reprice(&p, |i| [-2.5, 0., 1., 0.125, 0., 3.25, -0.5][i]);
+
             let ids = [3, 4, 5];
             let flow = read(&shifted, &ids, || false).unwrap_or_else(|| panic!("mask {mask}"));
             let table = flow.cpu(|| false).unwrap();
@@ -396,6 +406,7 @@ mod tests {
         c[6] -= 2.;
         shifted.set_objective(c).unwrap();
         assert!(read(&shifted, &[3, 4, 5], || false).is_none());
+
         for case in ["credit", "half", "bill", "negative", "broken"] {
             let shifted = crate::pdlp::milp::units::reprice(&plan(case), |i| i as f64 - 2.5);
             assert!(read(&shifted, &[3, 4, 5], || false).is_none(), "{case}");

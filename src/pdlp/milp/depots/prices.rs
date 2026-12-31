@@ -9,6 +9,7 @@ use crate::pdlp::milp::units::price_tick;
 
 pub(super) fn read(p: &Problem, stop: &dyn Fn() -> bool) -> Option<(Fleet, Charges)> {
     let sign = p.sense().sign();
+
     if p.objective()
         .iter()
         .all(|&v| v.fract() == 0. && (0.0..=u32::MAX as f64).contains(&(sign * v)))
@@ -29,12 +30,16 @@ pub(super) fn read(p: &Problem, stop: &dyn Fn() -> bool) -> Option<(Fleet, Charg
     // service row is an equality whose terms all equal its RHS.
     let rows = p.row_bounds();
     let mut customers = 0;
+
     for i in 0..p.num_rows() {
         let b = rows.lower()[i];
+
         if b != 0. && b == rows.upper()[i] {
             let (_, a) = p.constraints().row(i);
+
             if a.len() >= 2 && a.iter().all(|&v| v == b) {
                 customers += 1;
+
                 if customers > STOPS {
                     return None;
                 }
@@ -46,6 +51,7 @@ pub(super) fn read(p: &Problem, stop: &dyn Fn() -> bool) -> Option<(Fleet, Charg
     }
 
     let tick = price_tick(p)?;
+
     if (p.offset() / tick).abs() > (1u64 << 48) as f64
         || p.objective()
             .iter()
@@ -76,15 +82,19 @@ fn normalize(g: &Fleet, p: &Problem, tick: f64) -> Option<Charges> {
     // nodes. A further improvement signals a negative cycle.
     for pass in 0..VISITS {
         let mut changed = false;
+
         for (u, node) in g.nodes.iter().enumerate() {
             if node.customer != 0 {
                 continue;
             }
+
             for &j in p.constraints().row(node.row).0 {
                 let j = j as usize;
                 let arc = g.arcs[j];
+
                 if arc.from == u && g.nodes[arc.to].customer == 0 {
                     let proposal = potential[u] + raw(j);
+
                     if proposal < potential[arc.to] {
                         potential[arc.to] = proposal;
                         changed = true;
@@ -95,6 +105,7 @@ fn normalize(g: &Fleet, p: &Problem, tick: f64) -> Option<Charges> {
         if !changed {
             break;
         }
+
         if pass + 1 == VISITS {
             return None;
         }
@@ -103,21 +114,26 @@ fn normalize(g: &Fleet, p: &Problem, tick: f64) -> Option<Charges> {
     // Zero denotes a depot. All customer indices are one-based.
     let client = |i: usize| {
         let c = g.nodes[i].customer;
+
         if c == 0 {
             0
         } else {
             c.trailing_zeros() as usize + 1
         }
     };
+
     let adjusted = |j: usize, edge: &super::Arc| raw(j) + potential[edge.from] - potential[edge.to];
+
     for (j, edge) in g.arcs.iter().enumerate() {
         if edge.from == NONE {
             continue;
         }
         let c = adjusted(j, edge);
+
         if c < 0 {
             let u = client(edge.from);
             let v = client(edge.to);
+
             if u != 0 {
                 outbound[u] = outbound[u].min(c);
             } else if v != 0 {
@@ -131,6 +147,7 @@ fn normalize(g: &Fleet, p: &Problem, tick: f64) -> Option<Charges> {
     // Even two customer corrections and 4096 selected columns keep
     // the sum below 2^51, leaving room for the original offset.
     let mut cost = Vec::with_capacity(g.arcs.len());
+
     for (j, edge) in g.arcs.iter().enumerate() {
         let c = if edge.from == NONE {
             raw(j)
@@ -177,6 +194,7 @@ mod tests {
             allowed: vec![],
             size: 1,
         };
+
         for end in [0., 1., 2., 3., 5.] {
             let p = Problem::minimize(
                 vec![-5., 3., end],
@@ -198,6 +216,7 @@ mod tests {
             )
             .unwrap();
             let charges = normalize(&g, &p, 1.);
+
             if end < 2. {
                 assert!(charges.is_none());
             } else {

@@ -27,6 +27,7 @@ impl Currency {
         }
         let tick = price_tick(p)?;
         let base = p.offset() / tick;
+
         // The largest direct model has 4096 periods and three
         // prices per period. With quantities below 2^16,
         // even the sum of absolute contributions fits 53 bits.
@@ -37,6 +38,7 @@ impl Currency {
         {
             return None;
         }
+
         Some(Self {
             tick,
             base,
@@ -49,6 +51,7 @@ impl Currency {
     // only when the entire sum, including the offset, is exact.
     pub(super) fn shared(p: &Problem) -> Option<Self> {
         let prices = Self::new(p)?;
+
         if prices.plain && (p.offset().fract() != 0. || p.offset().abs() > (1u64 << 40) as f64) {
             return None;
         }
@@ -79,6 +82,7 @@ impl Currency {
     ) -> Option<()> {
         let get = |j| cost(usize::from(j));
         let small_price = |v| u16::try_from(v).ok().map(u32::from);
+
         if self.plain {
             for stage in stages {
                 stage.data[2] = small_price(get(stage.switch))?;
@@ -94,6 +98,7 @@ impl Currency {
         // Both reduced prices are nonnegative, and at least one is
         // zero. The charge left on terminal stock must be checked too.
         let mut carry: Option<(&mut Stage, i64)> = None;
+
         for stage in stages {
             let unit = get(stage.produce);
             let d = if let Some((prev, delivered)) = carry.take() {
@@ -103,16 +108,20 @@ impl Currency {
             } else {
                 unit
             };
+
             stage.data[2] = small_price(get(stage.switch))?;
             stage.data[3] = small_price(unit - d)?;
             let shift = d.checked_mul(i64::from(stage.data[0]))?;
+
             if shift.unsigned_abs() > 1 << 49 {
                 return None;
             }
             self.base += shift as f64;
+
             if self.base.abs() > (1u64 << 49) as f64 {
                 return None;
             }
+
             if let Some(stock) = stage.stock {
                 carry = Some((stage, d + get(stock)));
             }
@@ -168,11 +177,13 @@ mod tests {
                     let p = model([first, second, 3., 0.5, storage], -1.125);
                     let flow =
                         super::super::Flow::recognize(&p, &[2, 3], Device::Cpu, || false).unwrap();
+
                     let a = flow.stages[0].data;
                     let b = flow.stages[1].data;
                     assert_eq!(a[3], 0);
                     assert_eq!(a[4].min(b[3]), 0);
                     let mut minimum = f64::INFINITY;
+
                     for stock in 0..=2 {
                         let x = [
                             f64::from(1 + stock),
@@ -181,11 +192,13 @@ mod tests {
                             f64::from(stock != 2),
                             f64::from(stock),
                         ];
+
                         let cost =
                             a[2] + a[4] * stock + b[2] * u32::from(stock != 2) + b[3] * (2 - stock);
                         assert_eq!(flow.prices.value(i64::from(cost)), p.objective_value(&x));
                         minimum = minimum.min(p.objective_value(&x));
                     }
+
                     let table = flow.cpu(|| false).unwrap();
                     let mut x = [0.; 5];
                     let cost = flow.point(&p, &table, &mut x, || false).unwrap();
@@ -195,6 +208,7 @@ mod tests {
             }
         }
     }
+
     #[test]
     fn reject_negative_setup_and_unrepresentable_price_units() {
         use crate::Device;

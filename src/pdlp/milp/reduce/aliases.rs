@@ -547,6 +547,7 @@ mod tests {
         for sign in [1., -1.] {
             for x in 0..=1 {
                 let slack = 1 - x;
+
                 for i in 0..=1 {
                     // A free copy of x participates in a balance and
                     // defines a nonnegative slack. Keep the two uses

@@ -60,13 +60,16 @@ pub(super) fn reprice(p: &Problem, mut weight: impl FnMut(usize) -> f64) -> Prob
     let mut c = p.objective().to_vec();
     let mut base = p.offset();
     let b = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if b.lower()[i] == b.upper()[i] {
             let w = weight(i);
             let (cols, values) = p.constraints().row(i);
+
             for (&j, &a) in cols.iter().zip(values) {
                 c[j as usize] += w * a;
             }
+
             base -= w * b.lower()[i];
         }
     }

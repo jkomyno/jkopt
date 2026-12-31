@@ -199,6 +199,7 @@ pub(in crate::pdlp::milp) fn project(
             && !free(vars, j)
             && !unpriced(j)
     };
+
     let selection = continuous <= m && total.is_none() && super::super::cardinality::capped(p, ids);
     let bounded = selection
         || continuous <= m
@@ -327,6 +328,7 @@ pub(in crate::pdlp::milp) fn project(
 
     for pivot in &singletons {
         let price = p.objective()[pivot.column];
+
         if price != 0. {
             let (ratio, constant) = substitute(price, pivot.coefficient, lower[pivot.row], offset)?;
             offset = constant;
@@ -830,6 +832,7 @@ mod tests {
     #[test]
     fn reprice_several_resources_and_restore_each_private_quantity() {
         let ids = [4, 0, 2];
+
         for build in [Problem::minimize, Problem::maximize] {
             for a in [-2., 0.25] {
                 for b in [-0.5, 4.] {
@@ -890,9 +893,11 @@ mod tests {
                 (2, 1, 1.),
                 (2, 3, 2.),
             ];
+
             if shared {
                 entries.push((2, 2, 1.));
             }
+
             let p = Problem::minimize(
                 vec![1., 2., price, 4.],
                 Csr::from_triplets(3, 4, entries).unwrap(),

@@ -249,6 +249,7 @@ impl Model {
             }
 
             prices.costs(lots[j * periods..].iter_mut().map(|lot| &mut lot.stage), p)?;
+
             if next.is_some() || demand > LIMIT || stop() {
                 return None;
             }

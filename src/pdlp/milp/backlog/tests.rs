@@ -929,17 +929,21 @@ fn product_history_handles_more_trucks_than_the_subset_table() {
 fn shifted_dispatch_prices_match_enumeration_with_and_without_conflicts() {
     let ids = (8..14).collect::<Vec<_>>();
     let mut draw = crate::pdlp::milp::random_index(53651);
+
     for seed in 0..64 {
         for paired in 0..4 {
             let p = model(seed, paired, false);
             let mut prices = p.objective().to_vec();
+
             for c in &mut prices[..4] {
                 *c = p.sense().sign() * draw(20) as f64;
             }
+
             let mut base = p.clone();
             base.set_objective(prices).unwrap();
             let shifted =
                 crate::pdlp::milp::units::reprice(&base, |_| [-6.125, -0.5, 0.25, 8.5][draw(4)]);
+
             let point =
                 solve(&shifted, &ids, || false).unwrap_or_else(|| panic!("{seed} {paired}"));
             assert_eq!(point.violation, 0.);
@@ -956,12 +960,14 @@ fn shifted_dispatch_prices_match_enumeration_with_and_without_conflicts() {
 #[test]
 fn both_sides_of_a_delivery_recover_the_same_stock_and_demand_cost() {
     let mut draw = crate::pdlp::milp::random_index(89731);
+
     for seed in 0..40 {
         for fixed in [false, true] {
             let (p, ids, _) = vehicles(2, seed, fixed, false);
             let expected = solve(&p, &ids, || false).unwrap().objective;
             let shifted =
                 crate::pdlp::milp::units::reprice(&p, |_| [-8., -3.5, 0.125, 4.25][draw(4)]);
+
             let point = solve(&shifted, &ids, || false).unwrap_or_else(|| panic!("{seed} {fixed}"));
             assert_eq!(point.violation, 0.);
             assert_eq!(point.objective, expected);
@@ -978,6 +984,7 @@ fn no_shifted_solution_if_a_charge_is_lost_to_rounding() {
     let ids = (8..14).collect::<Vec<_>>();
     let p = model(2, 1, false);
     let shifted = crate::pdlp::milp::units::reprice(&p, |_| -1.25);
+
     for cost in [f64::from_bits(1), 0.125_f64.next_up(), -1.] {
         let mut trial = shifted.clone();
         let mut prices = trial.objective().to_vec();
@@ -985,6 +992,7 @@ fn no_shifted_solution_if_a_charge_is_lost_to_rounding() {
         trial.set_objective(prices).unwrap();
         assert!(solve(&trial, &ids, || false).is_none());
     }
+
     let trial = shifted.with_offset(1e30).unwrap();
     assert!(solve(&trial, &ids, || false).is_none());
 }

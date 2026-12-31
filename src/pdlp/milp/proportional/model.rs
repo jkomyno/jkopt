@@ -61,6 +61,7 @@ fn denominator(values: &[f64]) -> Option<usize> {
 fn has_balances(p: &Problem, mut jobs: usize, mut bins: usize) -> bool {
     let b = p.row_bounds();
     let width = bins;
+
     for (i, (&l, &r)) in b.lower().iter().zip(b.upper()).enumerate() {
         if l == r {
             if l == 1. && p.constraints().row(i).0.len() == width {
@@ -91,20 +92,26 @@ fn charges(
     // must depend only on its job, which is chosen exactly once.
     let mut fees = None;
     let mut transfer = [0.; 16];
+
     for (rate, &(_, [over, under], _)) in transfer.iter_mut().zip(losses) {
         let a = p.objective()[over];
         let b = p.objective()[under];
         let fee = exact(product(exact(sum(a, b))?, 0.5))?;
+
         if fee <= 0. || fees.replace(fee).is_some_and(|v| v != fee) {
             return None;
         }
+
         *rate = exact(sum(a, -fee))?;
     }
+
     let fee = fees?;
     let mut base = p.offset();
     let mut common = [None; super::JOBS];
+
     for &j in ids {
         let mut c = p.objective()[j];
+
         for (&w, &a) in transfer.iter().zip(&columns[j * m..][..m]) {
             if w != 0. && a != 0. {
                 c = exact(sum(c, -exact(product(w, a))?))?;
@@ -137,6 +144,7 @@ impl Model {
             return None;
         }
         let m = extra / 2;
+
         if !ids.len().is_multiple_of(m)
             || !(2..=super::JOBS).contains(&(ids.len() / m))
             || !has_balances(p, ids.len() / m, m)

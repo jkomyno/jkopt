@@ -86,12 +86,14 @@ fn capacities_keep_their_price_when_each_product_uses_its_own_balances() {
     for terminal in [false, true] {
         for mixed in [false, true] {
             let (p, ids) = instance(terminal, mixed);
+
             for mut pattern in 0..81 {
                 let shifted = reprice(&p, |_| {
                     let w = [-3.5, 0., 0.125][pattern % 3];
                     pattern /= 3;
                     w
                 });
+
                 let mut work = MilpSolution::presolve(
                     crate::MilpStatus::Infeasible,
                     std::time::Duration::ZERO,

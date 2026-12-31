@@ -79,20 +79,25 @@ fn mixed_degrees(p: &Problem, votes: &[Vote], degree: &mut [u8]) -> bool {
         return false;
     }
     let rows = p.row_bounds();
+
     for i in 0..p.num_rows() {
         if rows.lower()[i] != rows.upper()[i] {
             continue;
         }
         let (cols, a) = p.constraints().row(i);
+
         if cols.len() <= 1 || !cols.iter().all(|&j| votes[j as usize].binary) {
             continue;
         }
+
         if a[0] == 0. || !a.iter().all(|v| v.abs() == a[0].abs()) {
             return false;
         }
+
         for &j in cols {
             let d = &mut degree[j as usize];
             *d += 1;
+
             if *d > 3 {
                 return false;
             }
@@ -271,6 +276,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             if eq && flow && cols.iter().any(|&j| degree[j as usize] == 2) {
                 continue;
             }
+
             let low = side - min == a[0].abs();
             let high = max - side == a[0].abs();
 
@@ -717,14 +723,17 @@ mod tests {
             &[7, -3, -4, -5, -6],
             &[7, 4, 5],
         ];
+
         for mask in 0..128 {
             let reversed = |j: usize| mask & (1 << j) != 0;
             let mut entries = Vec::new();
             let mut lo = vec![1., 1., 0., 0., 0., 1.];
+
             for (i, &row) in rows.iter().enumerate() {
                 for &edge in row {
                     let j = edge.unsigned_abs() as usize - 1;
                     let sign = edge.signum() as f64;
+
                     if reversed(j) {
                         lo[i] -= sign;
                     }
@@ -741,6 +750,7 @@ mod tests {
             )
             .unwrap();
             let advice = advise(&p, &[6, 1, 3, 2, 0, 4, 5], &|| false);
+
             for j in 0..7 {
                 assert_eq!(
                     advice.as_ref().is_some_and(|v| v[j].reverse()),

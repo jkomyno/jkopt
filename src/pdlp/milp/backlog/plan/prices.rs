@@ -43,13 +43,17 @@ fn balance(
     integer: &[bool],
 ) -> Option<(usize, u16, i8)> {
     let sign = a[k];
+
     if sign.abs() != 1. || read::small(sign * rhs).is_none() {
         return None;
     }
+
     let mut end = None;
     let mut previous = NONE;
+
     for (&j, &v) in js.iter().zip(a) {
         let j = j as usize;
+
         if integer[j] {
             return None;
         }
@@ -73,9 +77,11 @@ fn balance(
 fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Column>, Signs)> {
     let n = p.num_vars();
     let mut integer = [false; MAX];
+
     for &j in ids {
         integer[j] = true;
     }
+
     let mut gated = [false; MAX];
     let mut links = None;
 
@@ -93,6 +99,7 @@ fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Co
 
     let rows = p.row_bounds();
     let mut count = 0;
+
     for i in 0..p.num_rows() {
         if rows.lower()[i] != rows.upper()[i] {
             continue;
@@ -104,14 +111,17 @@ fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Co
         let (j, previous, sign) = balance(js, a, k, rows.lower()[i], &gated, &integer)?;
         let (columns, roles) =
             links.get_or_insert_with(|| (vec![Column::EMPTY; n], Signs::new(n + 1)));
+
         if columns[j].index != NONE {
             return None;
         }
         columns[j].index = i as u16;
         columns[j].previous = previous;
         columns[j].direction = sign;
+
         if previous != NONE {
             let prev = previous as usize;
+
             if !std::mem::take(&mut columns[prev].last) || !roles.join(j, prev, false) {
                 return None;
             }
@@ -120,6 +130,7 @@ fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Co
         // Each delivery touches a demand and at most one supply.
         for &v in js {
             let flow = &mut columns[v as usize];
+
             if gated[v as usize] {
                 if flow.index == NONE {
                     flow.index = j as u16;
@@ -130,11 +141,14 @@ fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Co
                 }
             }
         }
+
         count += 1;
+
         if count > super::super::LIMIT || stop() {
             return None;
         }
     }
+
     if count < 2 {
         return None;
     }
@@ -151,6 +165,7 @@ fn paths(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Vec<Co
 fn sides(columns: &[Column], gated: &[bool], roles: &mut Signs) -> Option<()> {
     let n = columns.len();
     let mut balance = [0i16; MAX + 1];
+
     for (j, v) in columns.iter().enumerate() {
         if gated[j] && v.index != NONE && v.previous == NONE {
             if !roles.join(n, v.index as usize, false) {
@@ -169,6 +184,7 @@ fn sides(columns: &[Column], gated: &[bool], roles: &mut Signs) -> Option<()> {
     for (j, v) in columns.iter().enumerate() {
         if !gated[j] && v.last && v.index != NONE {
             let (r, _) = roles.root(j);
+
             if r != roles.root(n).0 {
                 roles.join(n, r, balance[r] < 0);
             }
@@ -182,6 +198,7 @@ fn sides(columns: &[Column], gated: &[bool], roles: &mut Signs) -> Option<()> {
 fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Problem, f64, f64)> {
     let n = p.num_vars();
     let rows = p.row_bounds();
+
     if n > MAX
         || ids.is_empty()
         || ids.len() == n
@@ -197,6 +214,7 @@ fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Pr
     let sign = p.sense().sign();
     let tick = price_tick(p)?;
     let mut constant = sign * p.offset() / tick;
+
     if constant.abs() > (1u64 << 48) as f64
         || ids
             .iter()
@@ -211,6 +229,7 @@ fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Pr
     let mut prices: Vec<_> = p.objective().iter().map(|&v| sign * v / tick).collect();
     let mut count = 0;
     let demand = roles.root(n).1;
+
     for backlog in [false, true] {
         for (j, c) in columns.iter().enumerate() {
             if !c.last
@@ -220,10 +239,13 @@ fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Pr
             {
                 continue;
             }
+
             if stop() {
                 return None;
             }
+
             let mut k = j;
+
             loop {
                 let v = columns[k];
                 let i = v.index as usize;
@@ -238,13 +260,17 @@ fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Pr
                 } else {
                     prices[k]
                 };
+
                 let charge = price * f64::from(v.direction);
                 constant = exact(sum(constant, exact(product(charge, rows.lower()[i]))?))?;
+
                 for (&id, &a) in js.iter().zip(a) {
                     let cost = &mut prices[id as usize];
                     *cost = exact(sum(*cost, -charge * a))?;
                 }
+
                 count += 1;
+
                 if v.previous == NONE {
                     break;
                 }
@@ -252,13 +278,16 @@ fn normalize(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<(Pr
             }
         }
     }
+
     if count == 0 || constant.abs() > (1u64 << 48) as f64 {
         return None;
     }
+
     for cost in &mut prices {
         read::small(*cost)?;
         *cost *= sign;
     }
+
     let mut q = p.clone().with_offset(0.).ok()?;
     q.set_objective(prices).ok()?;
     Some((q, sign * constant, tick))

@@ -121,6 +121,7 @@ fn absolute_deviations_match_all_feasible_assignments() {
 fn shared_fees_and_signed_transfers_keep_the_exhaustive_optimum() {
     for seed in 0..24 {
         let (p, ids, expected) = fixture(seed, 0.);
+
         for rate in [0.125, 2., 7.] {
             let mut scaled = p.clone();
             scaled
@@ -142,6 +143,7 @@ fn shared_fees_and_signed_transfers_keep_the_exhaustive_optimum() {
 #[test]
 fn different_fees_or_placement_charges_cannot_be_removed() {
     let (p, ids, _) = fixture(7, 0.);
+
     for column in [3, 18, 23] {
         let mut q = crate::pdlp::milp::units::reprice(&p, |i| i as f64 - 3.);
         let mut costs = q.objective().to_vec();
@@ -149,6 +151,7 @@ fn different_fees_or_placement_charges_cannot_be_removed() {
         q.set_objective(costs).unwrap();
         assert!(Model::read(&q, &ids).is_none());
     }
+
     for fee in [0., -1.] {
         let mut q = p.clone();
         q.set_objective(p.objective().iter().map(|&c| fee * c).collect())

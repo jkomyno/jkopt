@@ -148,6 +148,7 @@ fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(us
 // The first balance in a path has no incoming stock.
 pub(super) fn initial(p: &Problem, i: usize) -> Option<&[u32]> {
     let rows = p.row_bounds();
+
     if rows.lower()[i] != rows.upper()[i] {
         return None;
     }

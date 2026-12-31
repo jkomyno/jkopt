@@ -269,6 +269,7 @@ fn choose(
                 && p.objective()[j] == 0.
                 && p.var_bounds().lower()[j] == 0.
                 && p.var_bounds().upper()[j] == f64::INFINITY;
+
             let score = (
                 Reverse(merges),
                 !slack,

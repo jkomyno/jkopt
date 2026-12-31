@@ -317,9 +317,11 @@ fn different_fixed_prices_in_cutoffs_match_full_enumeration() {
 // budget coefficient differs from the direct objective coefficient.
 fn balanced(maximize: bool, scale: f64, rhs: f64, first: f64) -> Problem {
     let mut entries = vec![(0, 0, 1.), (0, 1, 1.), (0, 4, -1.), (1, 1, 1.), (1, 2, 1.)];
+
     for (j, a) in [first, 2., 1., -2., 7.].into_iter().enumerate() {
         entries.push((2, j, a * scale));
     }
+
     let build = if maximize {
         Problem::maximize
     } else {
@@ -330,6 +332,7 @@ fn balanced(maximize: bool, scale: f64, rhs: f64, first: f64) -> Problem {
     } else {
         (f64::NEG_INFINITY, rhs * scale)
     };
+
     build(
         vec![3., 2., 1., -2., 4.],
         Csr::from_triplets(3, 5, entries).unwrap(),
@@ -344,11 +347,13 @@ fn balanced(maximize: bool, scale: f64, rhs: f64, first: f64) -> Problem {
 #[test]
 fn transfer_cutoffs_through_equalities_in_both_senses() {
     let mut counts = [0; 2];
+
     for maximize in [false, true] {
         for scale in [-0.5, 2.] {
             for rhs in [4.5, 9., 11.25, 15., 21.] {
                 let base = balanced(maximize, scale, rhs, 3.);
                 let expected = enumerate(&base);
+
                 for a in [-2.5, 0., 1.25] {
                     for b in [-3.25, 0., 2.] {
                         let p = units::reprice(&base, |i| [a, b][i]);

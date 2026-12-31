@@ -6,7 +6,9 @@ mod cumulative;
 mod cyclic;
 mod intervals;
 mod prices;
+
 use prices::Currency;
+
 mod shared;
 mod transport;
 
@@ -270,11 +272,13 @@ impl Costs {
 impl Flow {
     fn fits(stages: &[Stage]) -> bool {
         let mut maximum = 0_u64;
+
         for stage in stages {
             let [_, cap, fixed, unit, hold, limit] = stage.data;
             maximum += u64::from(fixed)
                 + u64::from(unit) * u64::from(cap)
                 + u64::from(hold) * u64::from(limit);
+
             if maximum >= u64::from(INF) {
                 return false;
             }
@@ -366,6 +370,7 @@ impl Flow {
                 0
             };
             width = width.max(limit as usize + 1);
+
             if (width > 128 && device != Device::Cpu) || width * n > 4_194_304 {
                 return None;
             }
@@ -411,10 +416,13 @@ impl Flow {
             }
         }
         starts.push(stages.len());
+
         if stages.len() != n {
             return None;
         }
+
         let mut prices = Currency::new(problem)?;
+
         for path in starts.windows(2) {
             prices.costs(&mut stages[path[0]..path[1]], problem)?;
         }
@@ -450,10 +458,13 @@ impl Flow {
     // is filled. During recovery the same recurrence regenerates them.
     fn minimum(&self, mut visit: impl FnMut(usize, u32)) -> Option<usize> {
         let mut skip = 0;
+
         for pair in self.starts.windows(2) {
             let mut need = 0;
+
             for i in (pair[0]..pair[1]).rev() {
                 let [d, cap, _, _, _, limit] = self.stages[i].data;
+
                 if need > limit {
                     return None;
                 }
@@ -488,9 +499,11 @@ impl Flow {
         let mut data = vec![INF; size + width];
         let (rows, choices) = data.split_at_mut(size);
         let (offsets, mut rest) = rows.split_at_mut(first);
+
         if skip != 0 {
             self.minimum(|i, lo| offsets[i] = lo)?;
         }
+
         let mut sizes = self.widths();
 
         for pair in self.starts.windows(2) {
@@ -539,6 +552,7 @@ impl Flow {
                 } else {
                     0
                 };
+
                 let before: &[u32] = if i == pair[0] { &[0] } else { table.row(i - 1) };
 
                 let start = (required.saturating_sub(cap)
@@ -802,6 +816,7 @@ mod tests {
     fn mandatory_stock_matches_an_uncompressed_table_on_disjoint_paths() {
         let mut draw = crate::pdlp::milp::random_index(612517);
         let mut counts = [0; 3];
+
         for _ in 0..1024 {
             let mut flow = Flow {
                 prices: Currency::direct(0.),
@@ -810,6 +825,7 @@ mod tests {
                 width: 9,
                 totals: Vec::new(),
             };
+
             for i in 0..8u16 {
                 flow.stages.push(Stage {
                     produce: i,
@@ -832,15 +848,18 @@ mod tests {
                 stride: Some(9),
                 data: vec![INF; 9 * 8],
             };
+
             for pair in flow.starts.windows(2) {
                 for i in pair[0]..pair[1] {
                     let [d, cap, fixed, unit, hold, limit] = flow.stages[i].data;
+
                     for end in 0..=limit {
                         let prev = if i == pair[0] {
                             &[0][..]
                         } else {
                             full.row(i - 1)
                         };
+
                         let best = prev
                             .iter()
                             .enumerate()
@@ -860,10 +879,12 @@ mod tests {
             let table = flow.cpu(|| false).unwrap();
             let impossible = |t: &Costs| flow.starts[1..].iter().any(|&v| t.row(v - 1)[0] == INF);
             assert_eq!(impossible(&full), impossible(&table));
+
             if impossible(&table) {
                 counts[0] += 1;
                 continue;
             }
+
             let mut a = [0.; 24];
             let mut b = [0.; 24];
             let cost = flow.recover(&full, &mut a, || false).unwrap();
