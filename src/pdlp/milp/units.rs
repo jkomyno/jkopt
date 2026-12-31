@@ -310,6 +310,29 @@ fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     p.with_linear_rows(a, Bounds::new(lo, hi).ok()?)
 }
 
+// Try a compact integer order directly. If splitting or scaling
+// equalities hid the count rows, one merge can expose them. Both
+// attempts must still pass the original model checks on expansion.
+pub(super) fn orders(
+    p: &Problem,
+    ids: &[usize],
+    limit: u64,
+    stop: impl Fn() -> bool,
+) -> Option<super::Incumbent> {
+    if ids.len() != p.num_vars()
+        || ids.len().max(p.num_rows()) > u128::BITS as usize
+        || limit == 0
+        || stop()
+    {
+        return None;
+    }
+
+    purchases::solve(p, ids, limit, &stop).or_else(|| {
+        let q = restore(p, &stop)?;
+        purchases::solve(&q, ids, limit, stop)
+    })
+}
+
 // A projected model normally owns the first LP. A coupled
 // capacity network can benefit from ordering after normalization.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -359,6 +382,7 @@ pub(super) fn trial(
         let (model, columns) = reduced
             .as_ref()
             .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
+
         // A pending projection can expose more parallel rows. Let
         // it merge them before starting the tree unless recovering a
         // sparse price here supplied information that it would lose.
@@ -575,6 +599,43 @@ fn merge(result: &mut MilpSolution, mut trial: MilpSolution, sign: f64, bound: &
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn compact_orders_use_the_merged_rows_and_keep_the_original_budget() {
+        // Exact duplicates obscure a private lot. One order needs
+        // four units, the other only two. The available lots hold three.
+        let p = Problem::minimize(
+            vec![1., 2., 4.],
+            Csr::from_triplets(
+                3,
+                3,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (1, 0, 4.),
+                    (1, 1, 2.),
+                    (1, 2, -3.),
+                    (2, 0, -12.),
+                    (2, 1, -6.),
+                    (2, 2, 9.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., f64::NEG_INFINITY, 0.], vec![1., 0., f64::INFINITY]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1., 1., 2.]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1, 2];
+        assert!(purchases::solve(&p, &ids, 100, || false).is_none());
+        assert!(orders(&p, &ids, 0, || false).is_none());
+        assert!(orders(&p, &ids, 100, || true).is_none());
+        assert!(orders(&p, &ids[..2], 100, || false).is_none());
+        let point = orders(&p, &ids, 100, || false).unwrap();
+        assert_eq!(point.x, [0., 1., 1.]);
+        assert_eq!(point.objective, 6.);
+        assert_eq!(point.violation, 0.);
+    }
 
     #[test]
     fn repriced_choices_can_start_one_tree_in_normalized_coordinates() {

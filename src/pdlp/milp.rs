@@ -2254,13 +2254,41 @@ fn search(
         ));
     }
 
+    // A block of private slacks can expose the whole order problem.
+    // Try its actual prices before allocating normalized and repriced
+    // copies, using the same postsolve checks as a projected search.
+    let shared_prices = projection.is_some() && units::shared_costs(problem);
+
+    if shared_prices
+        && learning.is_none()
+        && result.nodes == 0
+        && result.iterations == 0
+        && let Some(r) = &projection
+        && let Some(point) =
+            units::orders(&r.problem, &r.integers, settings.iteration_limit, || {
+                fraction_expired(5)
+            })
+        && !expired()
+        && let Some(smaller) = projection
+    {
+        return Ok(result
+            .presolved(point, start.elapsed())
+            .postsolve_projection(
+                start,
+                Duration::ZERO,
+                problem,
+                integer_columns,
+                &settings,
+                |x, cost| smaller.expand_at(problem, x, Some(cost)),
+            ));
+    }
     // Keep the native basis and cuts for the general LP when only
     // changing units. Even a failed retry must debit all budgets.
     // A price transfer can cancel the cost of a private slack.
     // Inspect its balance before projection erases the equality.
     if can_reduce
         && indicators.is_none()
-        && (projection.is_none() || units::shared_costs(problem))
+        && (projection.is_none() || shared_prices)
         && result.nodes < node_limit
         && result.iterations < settings.iteration_limit
     {
