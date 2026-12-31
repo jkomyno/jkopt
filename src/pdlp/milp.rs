@@ -1522,6 +1522,14 @@ fn search(
     };
 
     if indicators.is_none()
+        && let Some(point) =
+            cardinality::cover::solve(problem, integer_columns, || fraction_expired(5))
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
+    if indicators.is_none()
         && let Some(outcome) = cardinality::select(
             problem,
             integer_columns,

@@ -1,0 +1,187 @@
+use super::*;
+use crate::{Bounds, Csr, pdlp::milp::random_index};
+
+#[test]
+fn priced_decisions_match_every_cardinality() {
+    let mut draw = random_index(123456);
+
+    for trial in 0..192 {
+        let n = 2 + draw(10);
+        let count = 2 + draw(15);
+        let mut storage = Vec::new();
+
+        for _ in 0..count {
+            let forced = draw(n);
+            let mut entries = Vec::new();
+
+            for j in 0..n {
+                if j == forced || draw(3) != 0 {
+                    entries.push((j as u8, (1 + draw(10)) as u16));
+                }
+            }
+
+            let sum = entries.iter().map(|&(_, w)| usize::from(w)).sum::<usize>();
+            let d = 1 + draw(sum);
+            storage.push((entries, d, 1. / (1. + (sum - d) as f64)));
+        }
+
+        let mut rows = storage
+            .iter()
+            .map(|(terms, d, w)| Row {
+                terms,
+                demand: *d as i64,
+                weight: *w,
+                ..Row::default()
+            })
+            .collect::<Vec<_>>();
+
+        let feasible = |m: usize| {
+            storage.iter().all(|(terms, d, _)| {
+                terms
+                    .iter()
+                    .filter(|&&(j, _)| m & (1 << j) != 0)
+                    .map(|&(_, w)| usize::from(w))
+                    .sum::<usize>()
+                    >= *d
+            })
+        };
+
+        let expected = (0usize..1 << n)
+            .filter(|&m| feasible(m))
+            .map(usize::count_ones)
+            .min()
+            .unwrap() as usize;
+
+        for k in 0..=n {
+            let mut x = [false; WIDTH];
+            let mut work = 1 << 24;
+            let possible = improve(&mut rows, n, k, &mut x, &mut work, &|| false).unwrap();
+            assert_eq!(possible, k >= expected, "{trial} {k}");
+
+            if possible {
+                let mask = (0..n).fold(0, |m, j| m | (usize::from(x[j]) << j));
+                assert_eq!(mask.count_ones() as usize, k);
+                assert!(feasible(mask));
+            }
+        }
+    }
+}
+
+#[test]
+fn arbitrary_cost_signs_row_units_and_rounding_preserve_optima() {
+    let mut draw = random_index(730131);
+
+    for trial in 0..128 {
+        let n = 3 + draw(8);
+        let m = 2 + draw(12);
+        let sign = if trial % 2 == 0 { 1. } else { -1. };
+        let cost = (0..n)
+            .map(|_| if draw(2) == 0 { -1.25 } else { 1.25 })
+            .collect::<Vec<_>>();
+
+        let mut entries = Vec::new();
+
+        let mut lo = vec![f64::NEG_INFINITY; m];
+
+        let mut hi = vec![f64::INFINITY; m];
+
+        for i in 0..m {
+            let unit = [-3., 0.125, -0.0625, 5.][draw(4)];
+            let mut total = 0;
+            let mut offset = 0;
+            let mandatory = draw(n);
+
+            for (j, &c) in cost.iter().enumerate() {
+                if j != mandatory && draw(3) == 0 {
+                    continue;
+                }
+                let w = 1 + draw(11);
+                total += w;
+                let coefficient = if c * sign < 0. {
+                    offset += w;
+                    -unit
+                } else {
+                    unit
+                };
+                entries.push((i, j, coefficient * w as f64));
+            }
+            let side = unit * (draw(total) as f64 + 0.5 - offset as f64);
+
+            if unit > 0. {
+                lo[i] = side;
+            } else {
+                hi[i] = side;
+            }
+        }
+
+        let make = if sign > 0. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+
+        let mut p = make(
+            cost,
+            Csr::from_triplets(m, n, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+        p.set_offset(5.5).unwrap();
+
+        let ids = (0..n).rev().collect::<Vec<_>>();
+        let expected = (0..1 << n)
+            .filter_map(|mask| {
+                let x = (0..n)
+                    .map(|j| f64::from(mask & (1 << j) != 0))
+                    .collect::<Vec<_>>();
+                (0..m)
+                    .all(|i| {
+                        let (cols, a) = p.constraints().row(i);
+                        let value = cols
+                            .iter()
+                            .zip(a)
+                            .map(|(&j, &v)| v * x[j as usize])
+                            .sum::<f64>();
+                        (p.row_bounds().lower()[i]..=p.row_bounds().upper()[i]).contains(&value)
+                    })
+                    .then(|| sign * p.objective_value(&x))
+            })
+            .reduce(f64::min)
+            .unwrap();
+
+        let answer = solve(&p, &ids, || false).unwrap();
+        assert_eq!(answer.violation, 0.);
+        assert_eq!(sign * answer.objective, expected);
+    }
+}
+
+#[test]
+fn checks_opposite_sides_and_abstains_on_incomplete_proofs() {
+    // The unique single switch that covers both rows violates the
+    // upper side. The two other switches give a feasible larger cover.
+    let mut p = Problem::minimize(
+        vec![1.; 3],
+        Csr::from_triplets(2, 3, [(0, 0, 3.), (0, 1, 1.), (1, 0, 1.), (1, 2, 1.)]).unwrap(),
+        Bounds::new(vec![1.; 2], vec![1., f64::INFINITY]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+    )
+    .unwrap();
+
+    let ids = [0, 1, 2];
+    assert!(solve(&p, &ids, || false).is_none());
+    assert!(candidate(&p, vec![0., 1., 1.], &ids, 0.).is_some());
+    assert!(solve(&p, &ids, || true).is_none());
+    assert!(solve(&p, &ids[..2], || false).is_none());
+    p.set_objective(vec![1., 1., 1f64.next_up()]).unwrap();
+    assert!(solve(&p, &ids, || false).is_none());
+    let rows = [Row {
+        terms: &[(0, 1)],
+        demand: 1,
+        ..Row::default()
+    }];
+
+    let mut x = [true; WIDTH];
+    assert!(finish(&rows, &[0], 0, &mut x, &mut 0, &|| false).is_none());
+    assert!(finish(&rows, &[0], 0, &mut x, &mut 16, &|| true).is_none());
+}

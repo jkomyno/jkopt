@@ -2,6 +2,7 @@
 
 use super::{Problem, rounding::quotient};
 
+pub(super) mod cover;
 mod packed;
 mod selection;
 

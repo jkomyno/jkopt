@@ -1,0 +1,425 @@
+//! Minimum cardinality binary covers. Complement the switches that
+//! lower cost and cap each contribution at the amount required.
+//! To beat a cover of size s, it suffices to test size s - 1. Adding
+//! switches preserves every retained requirement, so even a smaller
+//! solution could be padded to this size. Check the original rows on
+//! the final point, including any upper limits omitted in this test.
+
+use super::super::{Incumbent, Problem, binary, candidate, units};
+
+#[cfg(test)]
+mod tests;
+
+const WIDTH: usize = 256;
+const ROWS: usize = 1024;
+const TERMS: usize = 32768;
+
+type Set = [bool; WIDTH];
+type Term = (u8, u16);
+
+// There are at most 2^15 terms. Each weight is below 2^16 and a
+// demand never exceeds the sum of its weights. Prices up to 2^25
+// keep all exact sums below 2^56, including the cost of all columns.
+const PRICE_LIMIT: i64 = 1 << 25;
+const INITIAL: f64 = (1 << 20) as f64;
+
+#[derive(Default, Clone, Copy)]
+struct Row<'a> {
+    terms: &'a [Term],
+    demand: i64,
+    weight: f64,
+    price: i64,
+    change: f64,
+}
+
+impl Row<'_> {
+    fn missing(&self, bits: &Set) -> i64 {
+        let mut need = self.demand;
+
+        for &(j, w) in self.terms {
+            if bits[j as usize] {
+                need -= i64::from(w);
+            }
+        }
+        need
+    }
+}
+
+// Use the gain still available in each row. A unit matters more
+// when there are few alternatives left to supply it.
+fn greedy(rows: &[Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<(Set, usize)> {
+    let mut x = [false; WIDTH];
+    let mut order = [0; WIDTH];
+
+    for k in 0..=n {
+        if stop() {
+            return None;
+        }
+
+        let mut scores = [0f64; WIDTH];
+        let mut done = true;
+
+        for row in rows {
+            let need = row.missing(&x);
+
+            if need <= 0 {
+                continue;
+            }
+
+            done = false;
+
+            let mut room = -need;
+
+            for &(j, w) in row.terms {
+                if !x[j as usize] {
+                    room += i64::from(w).min(need);
+                }
+            }
+            let weight = 1. / (1. + room as f64);
+
+            for &(j, w) in row.terms {
+                if !x[j as usize] {
+                    scores[j as usize] += weight * i64::from(w).min(need) as f64;
+                }
+            }
+        }
+
+        if done {
+            let mut count = k;
+
+            for &j in order[..k].iter().rev() {
+                x[j] = false;
+
+                if rows.iter().all(|r| r.missing(&x) <= 0) {
+                    count -= 1;
+                } else {
+                    x[j] = true;
+                }
+            }
+
+            return Some((x, count));
+        }
+
+        let j = (0..n).max_by(|&i, &j| scores[i].total_cmp(&scores[j]))?;
+
+        if scores[j] == 0. {
+            return None;
+        }
+
+        *order.get_mut(k)? = j;
+        x[j] = true;
+    }
+    None
+}
+
+// Undecided columns start at one. If even this completion fails a
+// row the entire subtree fails. No interrupted search proves a bound.
+fn finish(
+    rows: &[Row<'_>],
+    free: &[usize],
+    left: usize,
+    x: &mut Set,
+    work: &mut usize,
+    stop: &impl Fn() -> bool,
+) -> Option<bool> {
+    if stop() {
+        return None;
+    }
+
+    for r in rows {
+        *work = work.checked_sub(r.terms.len() + 1)?;
+
+        if r.missing(x) > 0 {
+            return Some(false);
+        }
+    }
+
+    if left == free.len() {
+        return Some(true);
+    }
+    let (&j, others) = free.split_first()?;
+
+    if left > 0 && finish(rows, others, left - 1, x, work, stop)? {
+        return Some(true);
+    }
+    x[j] = false;
+
+    if finish(rows, others, left, x, work, stop)? {
+        return Some(true);
+    }
+    x[j] = true;
+    Some(false)
+}
+
+// The floating point steps only suggest nonnegative integer prices.
+// Increase prices of missed rows and damp the previous step. The small
+// extra term keeps prices moving when the aggregate is tight.
+fn reprice(rows: &mut [Row<'_>], residual: &[i64], gap: i64, last: i64) {
+    let mut norm = 0.;
+
+    for (row, &v) in rows.iter().zip(residual) {
+        if row.price > 0 || v > 0 {
+            norm += row.weight * (v as f64).powi(2);
+        }
+    }
+    let gain = 1.5 * (gap as f64 + 0.001 * last as f64) / norm;
+
+    for (row, &v) in rows.iter_mut().zip(residual) {
+        row.change *= 0.9;
+
+        if row.price > 0 || v > 0 {
+            row.change += gain * row.weight * v as f64;
+        }
+        row.change = row.change.round();
+        row.price = (row.price as f64 + row.change).clamp(0., PRICE_LIMIT as f64) as i64;
+    }
+}
+
+// Seek a cover using exactly remaining columns. Some(false) is a
+// proof that no such cover exists. None leaves the decision open.
+fn improve(
+    rows: &mut [Row<'_>],
+    n: usize,
+    mut remaining: usize,
+    best: &mut Set,
+    work: &mut usize,
+    stop: &impl Fn() -> bool,
+) -> Option<bool> {
+    for row in rows.iter_mut() {
+        row.price = (row.weight * INITIAL).round() as i64;
+        row.change = 0.;
+    }
+
+    let width = n + rows.iter().map(|r| 1 + r.terms.len()).sum::<usize>();
+    let mut fixed = [false; WIDTH];
+    let mut ones = [false; WIDTH];
+
+    for pass in 0..128 {
+        *work = work.checked_sub(width)?;
+
+        if stop() {
+            return None;
+        }
+
+        let mut score = [0i64; WIDTH];
+        let mut required = 0;
+
+        for row in rows.iter() {
+            required += row.price * row.demand;
+
+            for &(j, w) in row.terms {
+                score[j as usize] += row.price * i64::from(w);
+            }
+        }
+
+        let mut free = [0usize; WIDTH];
+        let mut len = 0;
+        let mut maximum = 0;
+
+        for j in 0..n {
+            if ones[j] {
+                maximum += score[j];
+            } else if !fixed[j] {
+                free[len] = j;
+                len += 1;
+            }
+        }
+
+        // Every completion needs weighted activity at least required.
+        // Take the largest remaining contributions, ignoring all rows.
+        let mut x = ones;
+        let free = &mut free[..len];
+
+        if remaining > len {
+            return Some(false);
+        }
+        let used = remaining;
+
+        if used < len && used > 0 {
+            free.select_nth_unstable_by_key(used, |&j| (-score[j], j));
+        }
+
+        let mut last = i64::MAX;
+
+        for &j in &free[..used] {
+            x[j] = true;
+            last = last.min(score[j]);
+            maximum += score[j];
+        }
+        let gap = maximum - required;
+
+        if gap < 0 {
+            return Some(false);
+        }
+
+        let mut residual = [0i64; ROWS];
+        let mut feasible = true;
+
+        for (r, row) in rows.iter().enumerate() {
+            let v = row.missing(&x);
+            residual[r] = v;
+            feasible &= v <= 0;
+        }
+
+        if feasible {
+            *best = x;
+            return Some(true);
+        }
+
+        if used == 0 || used == len {
+            return Some(false);
+        }
+
+        if pass >= 8 && (len <= 8 || len <= 16 && (n <= 16 || pass >= 64)) {
+            for &j in free.iter() {
+                x[j] = true;
+            }
+
+            free.sort_unstable_by_key(|&j| (-score[j], j));
+
+            if finish(rows, free, used, &mut x, work, stop)? {
+                *best = x;
+                return Some(true);
+            }
+            return Some(false);
+        }
+
+        // With no positive scores this step cannot move any prices.
+        if maximum == 0 && len > 16 {
+            return None;
+        }
+
+        // Removing a chosen column gains at most the best unchosen
+        // score. Adding an unchosen column sacrifices at least the last
+        // chosen score. A loss greater than the surplus is impossible.
+        let next = score[free[used]];
+
+        for &j in free.iter() {
+            if score[j] > next + gap {
+                if remaining == 0 {
+                    return Some(false);
+                }
+
+                fixed[j] = true;
+                ones[j] = true;
+                remaining -= 1;
+            } else if score[j] < last - gap {
+                fixed[j] = true;
+            }
+        }
+
+        reprice(rows, &residual, gap, last);
+    }
+    None
+}
+
+fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
+    let (mut best, mut size) = greedy(rows, n, stop)?;
+    // Bound all pricing and enumeration work across successive covers.
+    let mut work = 1 << 22;
+
+    while size > 0 && improve(rows, n, size - 1, &mut best, &mut work, stop)? {
+        size -= 1;
+    }
+    Some(best)
+}
+
+pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let n = p.num_vars();
+    let nnz = p.constraints().nnz();
+
+    if !(1..=WIDTH).contains(&n) || ids.len() != n || p.num_rows() > ROWS || nnz > TERMS || stop() {
+        return None;
+    }
+    let costs = p.objective();
+    let unit = costs[0].abs();
+
+    if unit == 0. || costs.iter().any(|c| c.abs() != unit) || !binary(p, ids) {
+        return None;
+    }
+
+    let reversed = |j: usize| costs[j] * p.sense().sign() < 0.;
+    let mut rows = [Row::default(); ROWS];
+    let mut storage = [(0u8, 0u16); 2048];
+    let mut buffer;
+    let mut data = if nnz > storage.len() {
+        buffer = vec![(0u8, 0u16); nnz];
+        buffer.as_mut_slice()
+    } else {
+        &mut storage[..]
+    };
+
+    let mut count = 0;
+
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+        let sign = a.first()?.signum() * if reversed(cols[0] as usize) { -1. } else { 1. };
+        let lower = if sign > 0. {
+            p.row_bounds().lower()[i]
+        } else {
+            -p.row_bounds().upper()[i]
+        };
+
+        if !lower.is_finite() {
+            return None;
+        }
+        let scale = units::divisor(a, lower, f64::INFINITY);
+        let bound = units::quotient(lower, scale)?;
+
+        if bound.abs() > (1u64 << 40) as f64 {
+            return None;
+        }
+        let mut d = bound.ceil() as i64;
+        let (items, rest) = data.split_at_mut(cols.len());
+        data = rest;
+
+        for ((&j, &a), term) in cols.iter().zip(a).zip(items.iter_mut()) {
+            let v = sign * units::quotient(a, scale)?;
+
+            if v.fract() != 0.
+                || v.abs() > f64::from(u16::MAX)
+                || v == 0.
+                || (v < 0.) != reversed(j as usize)
+            {
+                return None;
+            }
+            if v < 0. {
+                d -= v as i64;
+            }
+
+            *term = (j as u8, v.abs() as u16);
+        }
+
+        if d <= 0 {
+            continue;
+        }
+        let mut room = -d;
+
+        for (_, w) in items.iter_mut() {
+            *w = d.min(i64::from(*w)) as u16;
+            room += i64::from(*w);
+        }
+
+        if room < 0 {
+            return None;
+        }
+        let weight = 1. / (1. + room as f64);
+        rows[count] = Row {
+            terms: items,
+            demand: d,
+            weight,
+            ..Row::default()
+        };
+
+        count += 1;
+    }
+
+    let bits = minimum(&mut rows[..count], n, &stop)?;
+    let x = (0..n).map(|j| f64::from(bits[j] != reversed(j))).collect();
+
+    candidate(p, x, ids, 0.)
+}
