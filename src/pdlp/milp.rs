@@ -294,9 +294,25 @@ fn binary_mask(vars: &Bounds, integers: &[usize]) -> Option<Vec<bool>> {
 }
 
 fn binary(p: &Problem, integers: &[usize]) -> bool {
-    (1..=131072).contains(&p.num_vars())
-        && integers.len() == p.num_vars()
-        && binary_mask(p.var_bounds(), integers).is_some()
+    let n = p.num_vars();
+
+    if integers.len() != n || !(1..=131072).contains(&n) {
+        return false;
+    }
+
+    let vars = p.var_bounds();
+
+    // In column order uniqueness is implicit. This check is shared
+    // by the independent binary readers, most of which need no map.
+    if integers.iter().copied().eq(0..n) {
+        return vars
+            .lower()
+            .iter()
+            .zip(vars.upper())
+            .all(|(&lo, &hi)| lo == 0. && hi == 1.);
+    }
+
+    binary_mask(vars, integers).is_some()
 }
 
 // A point rediscovered by the solver must have the same price as its hint.
@@ -1397,14 +1413,18 @@ fn search(
     let mut result = MilpSolution::presolve(Infeasible, Duration::ZERO);
     result.incumbent = incumbent;
 
-    if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
-        return Err(MilpError::InvalidColumn(j));
-    }
-
     let unique;
-    let integer_columns = if integer_columns.windows(2).all(|pair| pair[0] < pair[1]) {
+    let integer_columns = if integer_columns
+        .last()
+        .is_none_or(|&j| j < problem.num_vars())
+        && integer_columns.windows(2).all(|pair| pair[0] < pair[1])
+    {
         integer_columns
     } else {
+        if let Some(&j) = integer_columns.iter().find(|&&j| j >= problem.num_vars()) {
+            return Err(MilpError::InvalidColumn(j));
+        }
+
         let mut seen = vec![false; problem.num_vars()];
         unique = integer_columns
             .iter()
@@ -3998,6 +4018,38 @@ mod tests {
 
         for columns in [[0, 0], [1, 0], [2, 3]] {
             assert!(binary_mask(&vars, &columns).is_none());
+        }
+    }
+
+    #[test]
+    fn ordered_and_permuted_binary_lists_require_the_same_domains() {
+        let mut p = Problem::minimize(
+            vec![1.; 4],
+            Csr::from_triplets(1, 4, [(0, 1, 1.)]).unwrap(),
+            Bounds::at_least(vec![0.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap();
+
+        let ordered = [0, 1, 2, 3];
+        let shuffled = [2, 3, 1, 0];
+        assert!(binary(&p, &ordered) && binary(&p, &shuffled));
+        assert!(!binary(&p, &[0, 1, 3, 3]));
+        assert!(!binary(&p, &[0, 1, 2]));
+
+        for ids in [[0, 1, 4, 5], [0, 4, 2, 3], [4, 4, 2, 0]] {
+            assert_eq!(
+                solve_milp(&p, &ids, Settings::default(), 0).unwrap_err(),
+                MilpError::InvalidColumn(4)
+            );
+        }
+
+        for j in 0..4 {
+            let mut hi = vec![1.; 4];
+            hi[j] = 2.;
+            p.set_var_bounds(Bounds::new(vec![0.; 4], hi).unwrap())
+                .unwrap();
+            assert!(!binary(&p, &ordered) && !binary(&p, &shuffled));
         }
     }
 
