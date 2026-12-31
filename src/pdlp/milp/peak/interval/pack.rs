@@ -51,23 +51,28 @@ fn choose(
 ) -> Option<Join> {
     let mut best = None;
     let mut high = -1;
+
     for (i, &a) in parts.iter().enumerate() {
         for (j, &b) in parts[..i].iter().enumerate() {
             for serial in [false, true] {
                 let block = a.join(b, serial);
+
                 if block.width > width || block.height > height {
                     continue;
                 }
                 let gap = block.area() - a.area() - b.area();
+
                 if gap > room {
                     continue;
                 }
+
                 let full = block.width == width || block.height == height;
                 let preferred = match turn % 3 {
                     0 => true,
                     1 => serial,
                     _ => !serial,
                 };
+
                 let priority = 2 * i64::from(full) + i64::from(preferred);
                 let sample = next(1 << 20) as i64;
                 let score = if turn % 6 < 3 {
@@ -75,6 +80,7 @@ fn choose(
                 } else {
                     (sample << priority) / (1 + gap)
                 };
+
                 if score > high {
                     high = score;
                     best = Some(Join {
@@ -105,10 +111,12 @@ pub(super) fn place(
     let width = fixed.len();
     let mut blocks = [Block::default(); 64];
     let mut slack = height * width as i64;
+
     for (i, j) in jobs.iter().enumerate() {
         // Require every start exactly once at one duration. Each final
         // start then addresses the corresponding placement directly.
         let d = j.choices[0].1.len();
+
         if j.weight > height
             || j.choices.len() != width + 1 - d
             || !j
@@ -126,16 +134,20 @@ pub(super) fn place(
         };
         slack -= blocks[i].area();
     }
+
     if slack < 0 {
         return false;
     }
+
     let mut next = crate::pdlp::milp::random_index(42);
     // Each remaining pair is scored at most twice in one round.
     let mut work = TRIES * 32;
+
     'plans: for turn in 0..96 {
         let mut room = slack;
         let mut parts = blocks;
         let mut start = [0; 64];
+
         for k in (2..=jobs.len()).rev() {
             if stop() || work < k * (k - 1) {
                 return false;
@@ -151,15 +163,18 @@ pub(super) fn place(
             else {
                 continue 'plans;
             };
+
             if serial {
                 // Every job in the right block shifts by the width of
                 // the left one. Parallel jobs keep their start times.
                 let mut right = parts[j].jobs;
+
                 while right != 0 {
                     start[right.trailing_zeros() as usize] += parts[i].width;
                     right &= right - 1;
                 }
             }
+
             room -= gap;
             parts[j] = block;
             parts[i] = parts[k - 1];
@@ -171,9 +186,11 @@ pub(super) fn place(
     }
     false
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn jobs(periods: usize, sizes: &[(i64, usize)]) -> Vec<Job> {
         let mut j = 0;
         sizes
@@ -189,6 +206,7 @@ mod tests {
             })
             .collect()
     }
+
     #[test]
     fn combine_simultaneous_and_serial_jobs_at_a_fixed_base() {
         let jobs = jobs(6, &[(3, 4), (2, 4), (5, 2)]);
@@ -200,10 +218,12 @@ mod tests {
         assert!(place(&jobs, &[1; 6], 6, &mut x, &|| false));
         check(&jobs, &x, 6, 5);
     }
+
     #[test]
     fn skip_missing_duplicated_or_irregular_starts() {
         for irregular in 0..3 {
             let mut jobs = jobs(5, &[(5, 2), (4, 2)]);
+
             match irregular {
                 0 => {
                     jobs[1].choices.remove(2);
@@ -214,8 +234,10 @@ mod tests {
             assert!(!place(&jobs, &[0; 5], 9, &mut [0.; 8], &|| false));
         }
     }
+
     fn check(jobs: &[Job], x: &[f64], n: usize, peak: i64) {
         let mut load = vec![0; n];
+
         for job in jobs {
             let mut active = job.choices.iter().filter(|(j, _)| x[*j] == 1.);
             let (_, r) = active.next().unwrap();
@@ -226,10 +248,12 @@ mod tests {
         }
         assert!(load.into_iter().all(|v| v <= peak));
     }
+
     #[test]
     fn verify_each_placement_after_multiple_joins() {
         let mut next = crate::pdlp::milp::random_index(568311);
         let mut found = 0;
+
         for i in 0..128 {
             let periods = 8 + next(16);
             let scale = if i % 2 == 0 { 1 } else { 4096 };
@@ -239,8 +263,10 @@ mod tests {
             let jobs = jobs(periods, &sizes);
             let mut x = vec![0.; jobs.iter().map(|j| j.choices.len()).sum()];
             let height = scale * (10 + next(40)) as i64;
+
             if place(&jobs, &vec![0; periods], height, &mut x, &|| false) {
                 found += 1;
+
                 check(&jobs, &x, periods, height);
             } else {
                 assert!(x.iter().all(|&v| v == 0.));
@@ -248,6 +274,7 @@ mod tests {
         }
         assert!(found > 0);
     }
+
     #[test]
     fn every_job_can_shift_including_the_last_bit() {
         let jobs = jobs(64, &[(65535, 1); 64]);

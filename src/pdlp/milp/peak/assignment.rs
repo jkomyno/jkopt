@@ -19,6 +19,7 @@ impl State {
         if self.peak + weight < limit {
             return 0;
         }
+
         let mut mask = 0;
 
         for (i, &r) in self.load[..n].iter().enumerate() {
@@ -30,6 +31,7 @@ impl State {
     fn charge(&mut self, job: usize, weight: usize, mask: u64) {
         let mut extra = mask & !self.reserved[job];
         self.reserved[job] |= mask;
+
         while extra != 0 {
             let i = extra.trailing_zeros() as usize;
             self.load[i] += weight;
@@ -69,6 +71,7 @@ impl Choices<'_> {
             let mut branch = Step::Complete;
             let mut score = usize::MAX;
             let mut open = node.open;
+
             while open != 0 {
                 let k = open.trailing_zeros() as usize;
                 open &= open - 1;
@@ -83,6 +86,7 @@ impl Choices<'_> {
                 };
                 let mut common = self.mask[first];
                 let mut count = 1;
+
                 for j in available {
                     common &= self.mask[j];
                     count += 1;
@@ -99,6 +103,7 @@ impl Choices<'_> {
                     score = count * 65536 / weight;
                 }
             }
+
             if !changed {
                 return branch;
             }
@@ -117,6 +122,7 @@ impl Choices<'_> {
         if node.peak >= search.limit {
             return true;
         }
+
         if search.left == 0 || stop() {
             return false;
         }
@@ -133,16 +139,20 @@ impl Choices<'_> {
         node.open &= !(1 << k);
         let weight = self.weight[k];
         let blocked = node.blocked(self.periods, weight, search.limit) & !node.reserved[k];
+
         for &j in &self.groups[k] {
             if self.mask[j] & blocked != 0 {
                 continue;
             }
+
             let mut next = node;
             next.charge(k, weight, self.mask[j]);
             selected[k] = j;
+
             if !self.place(next, selected, search, stop) {
                 return false;
             }
+
             if search.limit == search.lower || node.peak >= search.limit {
                 break;
             }
@@ -162,23 +172,28 @@ pub(super) fn minimum(
 ) -> Option<(usize, [usize; 64])> {
     let count = groups.iter().fold(1usize, |v, g| v.saturating_mul(g.len()));
     let small = count <= TRIES * 64;
+
     if lower == 0 && !small {
         return None;
     }
+
     let mut node = State {
         load: [0; 64],
         peak: 0,
         reserved: [0; 64],
         open: u64::MAX >> (64 - groups.len()),
     };
+
     for (r, (_, fixed)) in node.load.iter_mut().zip(loads) {
         *r = *fixed;
         node.peak = node.peak.max(*fixed);
     }
     let mut mask = vec![0u64; loads[0].0.len()];
     let mut weight = [0; 64];
+
     for (k, group) in groups.iter_mut().enumerate() {
         let mut w = 0;
+
         for &j in group.iter() {
             for (i, (load, _)) in loads.iter().enumerate() {
                 if load[j] != 0 {
@@ -200,6 +215,7 @@ pub(super) fn minimum(
         mask,
         weight,
     };
+
     let mut selected = [0; 64];
     let mut search = Search {
         limit: lower + 1,
@@ -208,12 +224,15 @@ pub(super) fn minimum(
         plan: [0; 64],
     };
     choices.place(node, &mut selected, &mut search, &stop);
+
     if search.limit != lower {
         if !small || stop() {
             return None;
         }
+
         search.limit = usize::MAX;
         search.left = TRIES;
+
         if !choices.place(node, &mut selected, &mut search, &stop) {
             return None;
         }
@@ -230,10 +249,12 @@ mod tests {
     #[test]
     fn tightening_the_peak_matches_all_assignments() {
         let mut next = super::super::super::random_index(285679);
+
         for case in 0..192 {
             let mut groups: Vec<_> = (0..6)
                 .map(|k| (3 * k..3 * k + 3).collect::<Vec<_>>())
                 .collect();
+
             let weights: [u16; 6] = std::array::from_fn(|_| (1 + next(65535)) as u16);
             let loads: Vec<_> = (0..1 + next(12))
                 .map(|_| {
@@ -249,6 +270,7 @@ mod tests {
                     (row, next(65536))
                 })
                 .collect();
+
             let cost = |plan: &[usize]| {
                 loads
                     .iter()
@@ -258,6 +280,7 @@ mod tests {
                     .max()
                     .unwrap()
             };
+
             let best = (0..3_usize.pow(6))
                 .map(|mut code| {
                     let plan: [usize; 6] = std::array::from_fn(|k| {
@@ -269,10 +292,12 @@ mod tests {
                 })
                 .min()
                 .unwrap();
+
             for lower in [0, best / 2, best] {
                 let (value, plan) = minimum(&mut groups, &loads, lower, || false).unwrap();
                 assert_eq!(value, best, "case {case}");
                 assert_eq!(cost(&plan[..6]), best);
+
                 for (i, g) in groups.iter().enumerate() {
                     assert!(g.contains(&plan[i]));
                 }
@@ -311,6 +336,7 @@ mod tests {
         let mut jobs: Vec<_> = (0..16).map(|k| vec![2 * k, 2 * k + 1]).collect();
         let mut a = vec![0; 32];
         let mut b = a.clone();
+
         for k in 0..13 {
             a[k * 2] = u16::MAX;
             b[k * 2 + 1] = u16::MAX;

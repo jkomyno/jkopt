@@ -9,6 +9,7 @@ const TOL: f64 = 1e-8;
 // z + N b - a y = -2^-24, y = x. The optimum has b=1, x=0.
 // No binary64 z meets the row there when y is rounded to zero.
 const N: f64 = 1_073_741_824.;
+
 fn total_model(sign: f64, a: f64, link: f64) -> Problem {
     let build = if sign > 0. {
         Problem::minimize

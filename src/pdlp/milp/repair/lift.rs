@@ -41,6 +41,7 @@ pub(in super::super) fn balance(
     if tol <= 0. {
         return None;
     }
+
     let total = super::super::reduce::total_column(p)?;
     let vars = p.var_bounds();
     let rows = p.row_bounds();
@@ -53,6 +54,7 @@ pub(in super::super) fn balance(
         let Ok(k) = cols.binary_search(&(total as u32)) else {
             continue;
         };
+
         let miss = activity_minus(p, i, x, rows.lower()[i]);
 
         if !miss.is_finite()
@@ -61,10 +63,12 @@ pub(in super::super) fn balance(
         {
             continue;
         }
+
         // Prefer a small move. The fused operation only screens
         // proposals. Recompute the full residual before accepting.
         let moves = cols.iter().zip(vs).filter_map(|(&j, &a)| {
             let j = j as usize;
+
             if j == total || vars.lower()[j].is_finite() || vars.upper()[j].is_finite() {
                 return None;
             }
@@ -78,6 +82,7 @@ pub(in super::super) fn balance(
             ))
         });
         let (j, next, _) = moves.min_by(|a, b| a.2.total_cmp(&b.2))?;
+
         if ids.contains(&j) {
             return None;
         }

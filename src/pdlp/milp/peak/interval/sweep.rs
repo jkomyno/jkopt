@@ -23,11 +23,14 @@ impl Sweep<'_> {
         if need >= 64 || slack >= need {
             return true;
         }
+
         let mut bits = 1u64;
+
         while active != 0 {
             let i = active.trailing_zeros() as usize;
             active &= active - 1;
             let w = self.jobs[self.order[i]].weight;
+
             if w <= need {
                 bits |= bits << w;
             }
@@ -48,12 +51,14 @@ impl Sweep<'_> {
         if open == 0 {
             return true;
         }
+
         while self.left > 0 {
             if stop() {
                 self.left = 0;
                 return false;
             }
             self.left -= 1;
+
             while t < self.periods && self.room[t] == 0 {
                 t += 1;
                 starts = u64::MAX;
@@ -63,6 +68,7 @@ impl Sweep<'_> {
             }
             starts &= open & self.start[t];
             let need = self.room[t];
+
             if open & self.expired[t + 1] & !starts != 0 || !self.possible(starts, need, slack) {
                 return false;
             }
@@ -74,9 +80,11 @@ impl Sweep<'_> {
                 let i = ((next + self.first) % 64) as usize;
                 starts ^= 1 << i;
                 let job = &self.jobs[self.order[i]];
+
                 if job.weight > need {
                     continue;
                 }
+
                 let (j, span) = if self.backward {
                     // Equal ends may be separated by longer placements
                     // in the ordering by start. Take the latest start.
@@ -92,9 +100,11 @@ impl Sweep<'_> {
                     let (j, r) = &job.choices[k];
                     (j, r.clone())
                 };
+
                 if self.room[span.clone()].iter().any(|&v| v < job.weight) {
                     continue;
                 }
+
                 for v in &mut self.room[span.clone()] {
                     *v -= job.weight;
                 }
@@ -102,6 +112,7 @@ impl Sweep<'_> {
                     x[*j] = 1.;
                     return true;
                 }
+
                 for v in &mut self.room[span.clone()] {
                     *v += job.weight;
                 }
@@ -110,11 +121,14 @@ impl Sweep<'_> {
             // might need an interior start, so retain the main fallback.
             while t < self.periods && self.room[t] == need {
                 slack -= need;
+
                 if slack < 0 {
                     return false;
                 }
+
                 t += 1;
             }
+
             starts = u64::MAX;
         }
         false
@@ -165,24 +179,29 @@ fn search(
         first: 0,
         backward,
     };
+
     for (&v, c) in fixed.iter().zip(&mut tab.room) {
         if v > target {
             return false;
         }
+
         *c = target - v;
     }
     if backward {
         tab.room[..fixed.len()].reverse();
     }
     let mut slack = tab.room[..fixed.len()].iter().sum::<i64>();
+
     if !heavy {
         tab.order[..jobs.len()]
             .sort_unstable_by_key(|&i| (jobs[i].choices.len(), std::cmp::Reverse(jobs[i].weight)));
     }
+
     for (i, &j) in tab.order[..jobs.len()].iter().enumerate() {
         let job = &jobs[j];
         let mut last = 0;
         let mut shortest = fixed.len();
+
         for (_, r) in &job.choices {
             let t = if backward {
                 fixed.len() - r.end
@@ -199,18 +218,22 @@ fn search(
     if slack < 0 {
         return false;
     }
+
     for i in 1..=fixed.len() {
         tab.expired[i] |= tab.expired[i - 1];
     }
+
     let open = u64::MAX >> (64 - jobs.len());
     let rounds = if !heavy && slack > 0 {
         jobs.len().min(16)
     } else {
         1
     };
+
     for turn in 0..rounds {
         tab.first = turn as u32;
         tab.left = TRIES / rounds;
+
         if tab.visit(0, open, u64::MAX, slack, x, stop) {
             return true;
         }
@@ -220,9 +243,11 @@ fn search(
     }
     false
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn exact_fills_include_the_last_period_and_sixty_fourth_job() {
         let jobs: Vec<_> = (0..64)
@@ -231,6 +256,7 @@ mod tests {
                 choices: vec![(k, 255..256)],
             })
             .collect();
+
         let target = 1023 * 64;
         let mut fixed = [target; 256];
         fixed[255] = 0;
@@ -247,6 +273,7 @@ mod tests {
             weight: 6,
             choices: vec![(0, 1..3), (1, 2..4), (2, 3..4)],
         }];
+
         let fixed = [0; 4];
         let mut x = [0.; 3];
         assert!(!search(&jobs, &fixed, 6, &mut x, &|| false, Pass::Windows));
@@ -260,6 +287,7 @@ mod tests {
             weight: 4,
             choices: vec![(0, 1..2)],
         }];
+
         let mut x = [0.];
         assert!(!fill(&jobs, &[1, 0], 3, &mut x, &|| false));
         assert_eq!(x, [0.]);
@@ -279,6 +307,7 @@ mod tests {
                 choices: vec![(1, 0..2), (2, 2..4)],
             },
         ];
+
         let mut x = [0.; 3];
         let calls = std::cell::Cell::new(0);
         let stop = || {
@@ -294,6 +323,7 @@ mod tests {
     #[test]
     fn every_reported_plan_respects_the_enumerated_minimum() {
         let mut next = crate::pdlp::milp::random_index(853499);
+
         for case in 0..256 {
             let n = 3 + next(9);
             let fixed: Vec<_> = (0..n).map(|_| next(32) as i64).collect();
@@ -301,10 +331,12 @@ mod tests {
             let jobs: Vec<_> = (0..5)
                 .map(|i| {
                     let mut choices = Vec::new();
+
                     for k in 0..3 {
                         let t = next(n);
                         choices.push((i * 3 + k, t..t + 1 + next(n - t)));
                     }
+
                     choices.sort_unstable_by_key(|(_, r)| (r.start, r.end));
                     Job {
                         weight: scale * (next(20) as i64 + 1),
@@ -312,15 +344,19 @@ mod tests {
                     }
                 })
                 .collect();
+
             let peak = |plan: &[usize]| {
                 let mut load = fixed.clone();
+
                 for (j, &k) in jobs.iter().zip(plan) {
                     for v in &mut load[j.choices[k].1.clone()] {
                         *v += j.weight;
                     }
                 }
+
                 *load.iter().max().unwrap()
             };
+
             let best = (0..3usize.pow(5))
                 .map(|mut code| {
                     let plan: [usize; 5] = std::array::from_fn(|_| {
@@ -332,8 +368,10 @@ mod tests {
                 })
                 .min()
                 .unwrap();
+
             for target in [best - 1, best] {
                 let mut x = [0.; 15];
+
                 if fill(&jobs, &fixed, target, &mut x, &|| false) {
                     let plan: [usize; 5] = std::array::from_fn(|i| {
                         jobs[i]

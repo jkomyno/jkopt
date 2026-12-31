@@ -998,6 +998,7 @@ fn solve(
     } else {
         None
     };
+
     let setup = start.elapsed();
     let mut child = settings.clone();
     child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
@@ -1007,6 +1008,7 @@ fn solve(
     let (active, columns) = combined
         .as_ref()
         .map_or((model, ids), |r| (&r.problem, r.integers.as_slice()));
+
     let mut result = search(
         active,
         columns,
@@ -1048,6 +1050,7 @@ fn solve(
             &settings,
             |mut x, cost| {
                 let base = copies.as_ref().map_or(problem, |q| &q.problem);
+
                 if let Some(r) = combined {
                     x = r.expand_at(translated.as_ref().unwrap_or(base), x, Some(cost));
                 }
@@ -1065,6 +1068,7 @@ fn solve(
             if indicators.is_empty() {
                 return Some(point);
             }
+
             point.x.truncate(problem.num_vars());
             indicator::verify(problem, integer_columns, indicators, point.x, tolerance)
         })
@@ -1198,6 +1202,7 @@ impl MilpSolution {
                         if let Some(point) = repair::balance(problem, integers, &mut x, tolerance) {
                             return Some(point);
                         }
+
                         if !optimal {
                             return None;
                         }

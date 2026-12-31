@@ -24,9 +24,11 @@ fn split(left: usize, right: usize, shared: &[usize]) -> usize {
 
     for &w in shared {
         let (words, shift) = (w / 64, w % 64);
+
         for i in (0..=end / 64).rev() {
             let v = bits[i];
             bits[i + words] |= v << shift;
+
             if shift != 0 {
                 bits[i + words + 1] |= v >> (64 - shift);
             }
@@ -58,6 +60,7 @@ fn pair(groups: &[Vec<usize>], a: &[u16], b: &[u16], mut left: usize, mut right:
             l = l.min(a[j]);
             r = r.min(b[j]);
             weight = weight.min(a[j].max(b[j]));
+
             if weight == 0 {
                 break;
             }
@@ -290,6 +293,7 @@ pub(super) fn evaluate(
     let Some((value, plan)) = assignment::minimum(&mut groups, &loads, best, stop) else {
         return (best != 0).then_some((best as f64, None));
     };
+
     let mut x = vec![0.; n];
 
     for &j in &plan[..groups.len()] {
@@ -433,12 +437,14 @@ mod tests {
             &[4096],
             &[63, 63, 64, 1, 1, 1, 65, 65, 4, 8],
         ];
+
         for &shared in cases {
             for left in [0, 1, 63, 64, 129, 4095, 65535] {
                 for right in [0, 1, 64, 68, 99, 3136, 65535] {
                     let best = (0..1 << shared.len())
                         .map(|mask| {
                             let (mut a, mut b) = (left, right);
+
                             for (i, &w) in shared.iter().enumerate() {
                                 if mask & (1 << i) == 0 { a += w } else { b += w }
                             }
@@ -454,6 +460,7 @@ mod tests {
                 }
             }
         }
+
         // Past the packed range even the worst fit must remain
         // a lower bound. Keep the rounded mean.
         assert_eq!(split(0, 0, &[4097]), 2049);

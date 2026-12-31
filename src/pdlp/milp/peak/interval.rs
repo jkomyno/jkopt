@@ -52,8 +52,10 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let mut head = [0u16; 256];
     let mut edges = Vec::with_capacity(jobs.iter().map(|j| j.choices.len()).sum());
     let mut lengths = [0; 64];
+
     for (job, d) in jobs.iter().zip(&mut lengths) {
         *d = job.duration();
+
         for (_, r) in &job.choices {
             edges.push((r.end as u16, *d as u16, head[r.start]));
             head[r.start] = edges.len() as u16;
@@ -61,9 +63,11 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     }
 
     let mut prefix = [0; 257];
+
     for (i, &first) in head[..n].iter().enumerate() {
         prefix[i + 1] = prefix[i + 1].max(prefix[i]);
         let mut start = first;
+
         while start != 0 {
             let (end, length, next) = edges[usize::from(start) - 1];
             let dest = usize::from(end);
@@ -79,6 +83,7 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
     let mut last = 0;
 
     let mut load = Vec::with_capacity(jobs.len() + 1);
+
     for k in 1..=16 {
         let unit = max / k;
 
@@ -92,6 +97,7 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
         let score = |j: &Job| (j.weight / unit) as usize;
         let total: usize = jobs.iter().zip(&lengths).map(|(j, &d)| score(j) * d).sum();
         let need = total.div_ceil(prefix[n]);
+
         // At most 64 jobs with scores below 32.
         load.clear();
         load.resize(need + 1, i64::MAX);
@@ -114,11 +120,13 @@ fn overlap(jobs: &[Job], fixed: &[i64], stop: &impl Fn() -> bool) -> i64 {
         .zip(&lengths)
         .map(|(j, &d)| j.weight * d as i64)
         .sum();
+
     let used: i64 = fixed
         .iter()
         .zip(prefix.windows(2))
         .map(|(&w, p)| w * (p[1] - p[0]) as i64)
         .sum();
+
     let sum = prefix[n] as i64;
     let average = (area + used + sum - 1) / sum;
     (best + fixed.iter().min().unwrap())
@@ -193,11 +201,14 @@ fn price(jobs: &[Job], fixed: &[i64], mut best: i64, stop: &impl Fn() -> bool) -
 // Frequent resets limit how far repairs move jobs from this order.
 fn priority(jobs: &[Job]) -> [usize; 64] {
     let mut area = [0; 64];
+
     for (size, job) in area.iter_mut().zip(jobs) {
         *size = job.weight * job.duration() as i64;
     }
+
     let mut order = std::array::from_fn(|i| i);
     order[..jobs.len()].sort_unstable_by_key(|&i| std::cmp::Reverse(area[i]));
+
     order
 }
 
@@ -299,6 +310,7 @@ fn schedule(
 fn endpoint<'a>(row: impl Fn(usize) -> &'a [u64], start: usize, rest: &[usize]) -> bool {
     let a = row(start);
     let mut ranked = [(0u16, 0u16); 256];
+
     for (&i, r) in rest.iter().zip(&mut ranked) {
         let size = a
             .iter()
@@ -309,6 +321,7 @@ fn endpoint<'a>(row: impl Fn(usize) -> &'a [u64], start: usize, rest: &[usize]) 
     }
     let ranks = &mut ranked[..rest.len()];
     ranks.sort_unstable();
+
     ranks.windows(2).all(|p| {
         let b = row(usize::from(p[0].1));
         let c = row(usize::from(p[1].1));
@@ -324,6 +337,7 @@ fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<
     let width = loads[0].0.len().div_ceil(64);
     let mut support = vec![0u64; n * width];
     let mut sizes = [0u32; 256];
+
     for (((row, _), bits), size) in loads
         .iter()
         .zip(support.chunks_exact_mut(width))
@@ -334,6 +348,7 @@ fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<
             *size += word.count_ones();
         }
     }
+
     let row = |i: usize| &support[i * width..(i + 1) * width];
     let mut order = std::array::from_fn::<_, 256, _>(|i| i);
     let mut need = [0u64; 64];
@@ -343,24 +358,30 @@ fn reorder(loads: &mut [(Vec<u16>, usize)], stop: &impl Fn() -> bool) -> Option<
         if stop() {
             return None;
         }
+
         if i > 0 {
             need[..width].fill(0);
+
             for &j in &order[i..n] {
                 for (u, &r) in need.iter_mut().zip(row(j)) {
                     *u |= r;
                 }
             }
+
             for (u, &r) in need.iter_mut().zip(row(order[i - 1])) {
                 *u &= r;
             }
         }
+
         let mut count = 0;
+
         for (j, &k) in order.iter().enumerate().take(n).skip(i) {
             if row(k).iter().zip(&need).all(|(&x, &r)| r & !x == 0) {
                 eligible[count] = j;
                 count += 1;
             }
         }
+
         let candidates = &mut eligible[..count];
         candidates.sort_unstable_by_key(|&j| (sizes[order[j]], j));
         let next = candidates
@@ -404,6 +425,7 @@ pub(super) fn trial(
     // Meeting the overlap bound also settles every weighted
     // average. Price further only after the guided search misses.
     let mut lower = overlap(&jobs, &fixed, &stop);
+
     let mut x = vec![0.; p.num_vars()];
     let mut peak = if pack::place(&jobs, &fixed, lower, &mut x, &stop) {
         lower
@@ -418,6 +440,7 @@ pub(super) fn trial(
             &stop,
         )
     };
+
     if peak > lower && !stop() && sweep::fill(&jobs, &fixed, lower, &mut x, &stop) {
         peak = lower;
     }
@@ -546,14 +569,17 @@ mod tests {
             (vec![0, 0, 0, 1, 1, 0], 3),
             (vec![0, 1, 1, 0, 0, 0], 4),
         ];
+
         for (row, _) in &mut rows {
             // Also cover a partial last word in the support.
             row.resize(128, 0);
             row.swap(0, 124);
             row.push(1);
         }
+
         reorder(&mut rows, &|| false).unwrap();
         assert_ne!(rows[0].1, 2);
+
         for j in [124, 1, 2, 3, 4, 5, 128] {
             assert!(read(&[j], &rows).is_some());
         }
@@ -626,6 +652,7 @@ mod tests {
             weight: 5,
             choices: vec![(0, 0..2), (1, 2..4)],
         }];
+
         let fixed = [0, 5, 0, 5];
         // Each two-period span must pay two price units. The last
         // period of each span carries both, so 30/4 rounds up to 8.

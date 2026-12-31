@@ -104,11 +104,13 @@ pub(in crate::pdlp::milp) fn project_discrete_total(
         let Ok(k) = cols.binary_search(&(j as u32)) else {
             continue;
         };
+
         let vars = p.var_bounds();
         let mut size = b.lower()[i].abs();
 
         for (&q, &a) in cols.iter().zip(values) {
             let q = q as usize;
+
             if j != q {
                 let m = vars.lower()[q].abs().max(vars.upper()[q].abs());
                 size += a.abs() * m;
@@ -119,6 +121,7 @@ pub(in crate::pdlp::milp) fn project_discrete_total(
         if !quantity.is_finite() || (quantity.next_up() - quantity) * values[k].abs() <= tol {
             return None;
         }
+
         // This order matters when no priced quantity can absorb a rounding
         // error in the reduced model. Keep continuous prices available
         // for its usual postsolve.
