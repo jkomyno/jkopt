@@ -116,6 +116,40 @@ class FormsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad.splitlines())
 
+    def test_purchased_capacity_references_match_an_independent_integer_solve(self):
+        import highspy
+
+        seen = set()
+        for panel, count in (
+            ("purchases", 8),
+            ("networks", 6),
+            ("signed-orders", 3),
+            ("allowances", 3),
+        ):
+            cases = list(generated(571811, 1, panel))
+            self.assertEqual(len(cases), count)
+            for case, _ in cases:
+                with self.subTest(case=case["name"]):
+                    self.assertNotIn(case["name"], seen)
+                    seen.add(case["name"])
+                    self.model.write_text(case["original"])
+                    for style in ("mixed-prices", "mixed-complement"):
+                        changed, _ = form(self.model, self.changed, style, 684592)
+                        h = highspy.Highs()
+                        h.setOptionValue("output_flag", False)
+                        h.setOptionValue("threads", 1)
+                        h.setOptionValue("mip_rel_gap", 0.0)
+                        self.assertEqual(
+                            h.readModel(str(changed)), highspy.HighsStatus.kOk
+                        )
+                        self.assertEqual(h.run(), highspy.HighsStatus.kOk)
+                        self.assertEqual(
+                            h.getModelStatus(), highspy.HighsModelStatus.kOptimal
+                        )
+                        self.assertAlmostEqual(
+                            h.getObjectiveValue(), float(case["objective"]), places=6
+                        )
+
     def test_generated_placements_survive_moved_costs_and_new_columns(self):
         for panel in ("separations", "dependencies", "affine-separations"):
             changed = 0
