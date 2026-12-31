@@ -45,6 +45,7 @@ GENERATED = (
     "line-units",
     "setup-prices",
     "line-prices",
+    "line-profiles",
     "costed-covers",
     "adjacent-covers",
     "tree-choices",
@@ -264,6 +265,10 @@ def generated(seed, count, panel="generated"):
         import check_setup_prices
 
         families = [(check_setup_prices, suite) for suite in check_setup_prices.SUITES]
+    elif panel == "line-profiles":
+        import check_line_profiles
+
+        families = [(check_line_profiles, suite) for suite in check_line_profiles.SUITES]
     elif panel == "line-prices":
         import check_line_prices
 
