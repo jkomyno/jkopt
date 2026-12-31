@@ -391,11 +391,12 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         &mut large[..]
     };
     read(p, slack, jobs)?;
-    if n <= choices::SIZE {
+    if n <= choices::SIZE
+        || assign(p, jobs, slack, &stop)
+            .and_then(|()| proves(p, jobs, slack, &stop))
+            .is_none()
+    {
         choices::solve(jobs, slack, &stop)?;
-    } else {
-        assign(p, jobs, slack, &stop)?;
-        proves(p, jobs, slack, &stop)?;
     }
     candidate(
         p,

@@ -111,6 +111,30 @@ fn prices_never_prove_an_inferior_assignment() {
         let mut slack = vec![0; p.num_rows()];
         let mut jobs = vec![Change::default(); ids.len()];
         read(&p, &mut slack, &mut jobs).unwrap();
+        // Use the entire price range, including prices that push
+        // the search away from the least expensive assignment. Each
+        // successful restricted solve must still be globally optimal.
+        let mut order = vec![choices::Choice::default(); ids.len()];
+        for price in [0, SCALE / 3, SCALE, LIMIT] {
+            let prices: Vec<_> = (0..p.num_rows())
+                .map(|i| if i % 3 == 0 { price / 2 } else { price })
+                .collect();
+            let mut rows = slack.clone();
+            let mut trial = jobs.clone();
+            for size in 0..=ids.len() {
+                let proof =
+                    choices::restricted(size, &mut trial, &mut rows, &prices, &mut order, &|| {
+                        false
+                    });
+                if proof.is_some() {
+                    let x = trial.iter().map(|j| f64::from(j.selected)).collect();
+                    let point = candidate(&p, x, &ids, 0.).unwrap();
+                    assert_eq!(sign * point.objective, optimum);
+                } else {
+                    assert!(size < ids.len());
+                }
+            }
+        }
         let mut proposal = jobs.clone();
         let mut room = slack.clone();
         if assign(&p, &mut proposal, &mut room, &|| false).is_some()
