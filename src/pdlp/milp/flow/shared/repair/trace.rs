@@ -63,6 +63,8 @@ pub(super) fn compact(model: &Model) -> bool {
     true
 }
 
+type Bucket = ([u32; 2], [i64; 2]);
+
 struct Trace<'a> {
     model: &'a Model,
     tolls: &'a [i64],
@@ -74,8 +76,7 @@ struct Trace<'a> {
     best: [u16; LOTS],
     ceiling: i64,
     goal: i64,
-    cache: bool,
-    seen: [([u32; 2], [i64; 2]); BUCKETS],
+    seen: Option<[Bucket; BUCKETS]>,
     fuel: usize,
     stop: &'a dyn Fn() -> bool,
 }
@@ -85,6 +86,9 @@ impl Trace<'_> {
     // vector and date determine every remaining choice. Check the exact
     // packed key on a hit. Collisions only evict old entries.
     fn dominated(&mut self, t: usize, paid: i64) -> bool {
+        let Some(seen) = &mut self.seen else {
+            return false;
+        };
         // A date has at most WORK joint states. Encode its stocks
         // in mixed radix, then append the date and reserve zero.
         let n = self.tolls.len();
@@ -94,7 +98,7 @@ impl Trace<'_> {
             state = state * width + u32::from(self.end[j]);
         }
         let key = state * n as u32 + t as u32 + 1;
-        let (keys, costs) = &mut self.seen[key as usize % BUCKETS];
+        let (keys, costs) = &mut seen[key as usize % BUCKETS];
         if (keys[0] == key && costs[0] <= paid) || (keys[1] == key && costs[1] <= paid) {
             return true;
         }
@@ -110,7 +114,7 @@ impl Trace<'_> {
     // One frame per lot at most. A true result has reached the global
     // bound. False excludes cheaper completions. None means interrupted.
     fn visit(&mut self, t: usize, pos: usize, free: u32, paid: i64) -> Option<bool> {
-        if pos == 0 && self.cache && self.dominated(t, paid) {
+        if pos == 0 && self.dominated(t, paid) {
             return Some(false);
         }
         let j = self.order[pos];
@@ -216,10 +220,26 @@ pub(super) fn improve(
         return false;
     }
 
-    let mut prefix = Vec::with_capacity(cells);
+    // Typical price paths fit in 8 KiB. Larger tables still pay
+    // for exactly the reachable prefix entries.
+    let mut local = [0_i64; 1024];
+    let mut large;
+    let prefix = if cells <= local.len() {
+        &mut local[..cells]
+    } else {
+        large = vec![0; cells];
+        &mut large[..]
+    };
     let mut price = 0;
     for j in 0..m {
-        let Some(cost) = work.price(model, j, plan, tolls, Some(0), Some(&mut prefix)) else {
+        let Some(cost) = work.price(
+            model,
+            j,
+            plan,
+            tolls,
+            Some(0),
+            Some(&mut prefix[offset[j * n]..]),
+        ) else {
             return false;
         };
         price += cost;
@@ -236,15 +256,14 @@ pub(super) fn improve(
         model,
         tolls,
         order,
-        prefix: &prefix,
+        prefix,
         offset,
         end: [0; PRODUCTS],
         path: [0; LOTS],
         best: [0; LOTS],
         goal: *lower * SCALE,
         ceiling,
-        seen: [([0; 2], [0; 2]); BUCKETS],
-        cache: matches!(pass, Pass::Finish),
+        seen: matches!(pass, Pass::Finish).then(|| [([0; 2], [0; 2]); BUCKETS]),
         fuel: pass.budget(work.compact),
         stop,
     };
@@ -294,6 +313,37 @@ mod tests {
         },
     };
     use std::cell::Cell;
+
+    #[test]
+    fn small_and_large_history_buffers_keep_product_offsets_separate() {
+        // Two products and two nonterminal stocks can fall on either
+        // side of the inline prefix length. Each date needs both lots.
+        for stock in [254, 255, 256] {
+            let model = line(vec![2; 3], 2, |j, t| {
+                (
+                    [1, 1, j as u32 + 2, 3, 1, if t == 2 { 0 } else { stock }],
+                    0,
+                )
+            });
+            let mut plan = Plan {
+                load: [0; PERIODS],
+                amounts: vec![0; 6],
+            };
+            let mut x = [0.; 18];
+            let mut lower = 0;
+            assert!(improve(
+                (&mut Scratch::new(&model), &mut plan),
+                &model,
+                &[11, 0, 49],
+                &[1, 0],
+                &mut lower,
+                (Pass::Recover, INF, &mut x),
+                &|| false
+            ));
+            assert_eq!(lower, 33);
+            assert_eq!(value(&model, &x), 33);
+        }
+    }
 
     #[test]
     fn large_joint_layers_leave_the_work_for_individual_orders() {

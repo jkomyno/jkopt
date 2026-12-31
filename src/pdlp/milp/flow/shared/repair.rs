@@ -183,7 +183,7 @@ impl Scratch {
         plan: &Plan,
         tolls: &[i64],
         penalty: Option<i64>,
-        history: Option<&mut Vec<i64>>,
+        history: Option<&mut [i64]>,
     ) -> Option<i64> {
         let n = model.capacity.len();
         let path = &model.lots[j * n..][..n];
@@ -227,7 +227,7 @@ impl Scratch {
     fn minimize(
         &mut self,
         path: &[Lot],
-        mut history: Option<&mut Vec<i64>>,
+        mut history: Option<&mut [i64]>,
         windows: impl Fn(usize, &Lot) -> (Window, Option<Window>),
     ) -> Option<i64> {
         let stride = self.width();
@@ -268,7 +268,7 @@ impl Scratch {
                 *v += SCALE * i64::from(hold) * end as i64;
             }
             if let Some(prefix) = &mut history {
-                prefix.extend_from_slice(row);
+                prefix[used - width..used].copy_from_slice(row);
             }
 
             std::mem::swap(&mut before, &mut after);
