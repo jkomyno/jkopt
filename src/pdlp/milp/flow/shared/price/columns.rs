@@ -13,6 +13,9 @@
 use super::super::{LIMIT, PRODUCTS};
 use super::{Line, Lot, Model, PERIODS, SCALE, orders};
 
+mod dilation;
+pub(in super::super) use dilation::support;
+
 const ROWS: usize = PERIODS + PRODUCTS;
 
 // The basic price sweep uses coarser tolls. For a supporting price

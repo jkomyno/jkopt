@@ -155,3 +155,72 @@ fn successive_price_limits_keep_the_two_most_valuable_early_orders() {
         }
     }
 }
+
+#[test]
+fn separate_price_changes_miss_a_shared_order() {
+    // At unit scale, date one must serve two units of each item.
+    // A buys its last two units on date three. B fills date two,
+    // carrying its last unit. This costs 5+5 for A and 14+16 for B.
+    // Prices (4,0,2) support both plans, and the priced dates are full.
+    let items = [
+        [[2, 3, 1, 0], [0, 7, 4, 2], [2, 1, 2, 1]],
+        [[2, 6, 4, 2], [2, 5, 3, 2], [1, 4, 0, 0]],
+    ];
+
+    for units in [3000, 4201, 10000] {
+        for (rate, reverse) in [(1, false), (1, true), (31, false)] {
+            let mut model = line(vec![4 * units, 3 * units, 2 * units], 2, |j, t| {
+                let j = if reverse { 1 - j } else { j };
+                let [d, fee, unit, hold] = items[j][t];
+                let limit = if j == 0 { 4 * units } else { 5 * units };
+                (
+                    [
+                        d * units,
+                        limit,
+                        fee * units * rate,
+                        unit * rate,
+                        hold * rate,
+                        limit,
+                    ],
+                    0,
+                )
+            });
+            model.tighten().unwrap();
+            let cost = 40 * i64::from(units * rate);
+            let mut x = [-1.; 18];
+            let mut lower = 0;
+            let calls = std::cell::Cell::new(0);
+            let stopped = support(&model, &[0; 3], &mut lower, &mut x, &|| {
+                let n = calls.get();
+                calls.set(n + 1);
+                n == 1
+            });
+            assert!(!stopped && lower <= cost * SCALE);
+            assert_eq!(x, [-1.; 18]);
+
+            assert!(support(&model, &[0; 3], &mut lower, &mut x, &|| false));
+            assert_eq!(super::super::rounded(lower), cost);
+            assert_eq!(value(&model, &x), cost);
+            if units > 4096 {
+                assert!(super::super::super::repair::clipped(&model));
+                assert_eq!(
+                    super::super::lower(&model, &mut [0; 3], &mut x, &|| false),
+                    (cost, true)
+                );
+                assert_eq!(value(&model, &x), cost);
+            }
+        }
+    }
+}
+
+#[test]
+fn projected_prices_cannot_override_a_private_production_limit() {
+    // With no private limits, supplying both dates at the first
+    // setup is free. The first order is limited to one unit here.
+    let model = line(vec![4, 4], 2, |_, t| ([1, 1, 0, 5 * t as u32, 0, 2], 0));
+    let mut x = [-1.; 12];
+    let mut bound = 0;
+    assert!(!support(&model, &[0; 2], &mut bound, &mut x, &|| false));
+    assert_eq!(x, [-1.; 12]);
+    assert_eq!(bound, 0);
+}

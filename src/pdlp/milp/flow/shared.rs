@@ -420,6 +420,16 @@ pub(in crate::pdlp::milp) fn solve(
             best = Some(cost(&mut x));
         }
     }
+    // If every stock row fits, try its exact repair before joint
+    // pricing. Clipped paths already tried joint prices in lower.
+    if !clipped && best != Some(bound) {
+        let mut lower = bound * price::SCALE;
+        let found = price::columns::support(&model, &tolls[..n], &mut lower, &mut x, &stop);
+        bound = price::rounded(lower);
+        if found {
+            best = Some(cost(&mut x));
+        }
+    }
     if best != Some(bound) && orders::improve(&model, &tolls[..n], &mut bound, best, &mut x, &stop)
     {
         best = Some(cost(&mut x));

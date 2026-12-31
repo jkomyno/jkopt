@@ -141,7 +141,7 @@ fn choose(changes: &mut [(u32, u32)], mut room: i64, center: bool) -> i64 {
 }
 
 // Fixed switches leave a network with integral data and charges.
-fn rounded(value: i64) -> i64 {
+pub(super) fn rounded(value: i64) -> i64 {
     (value + SCALE - 1).max(0) / SCALE
 }
 
@@ -320,6 +320,9 @@ pub(super) fn lower(
     };
 
     let mut best = 0;
+    let mut peak = [0; PERIODS];
+    let peak = &mut peak[..n];
+    let mut tried = false;
 
     // Extra sweeps can resolve price ties across several dates. Limit
     // the work by the number of possible order arcs on all paths.
@@ -353,7 +356,7 @@ pub(super) fn lower(
 
         let mut previous = 0;
 
-        for _ in 0..count {
+        for round in 0..count {
             if stop() {
                 break;
             }
@@ -370,6 +373,19 @@ pub(super) fn lower(
                 return (target, true);
             }
 
+            if value > best {
+                best = value;
+                peak.copy_from_slice(tolls);
+            }
+            // A stalled coordinate sweep can move the same load back
+            // and forth. Try changing all prices before restarting.
+            if !tried && extra > 0 && (round + 1 == count.min(6) || value <= previous) {
+                tried = true;
+                if columns::support(model, peak, &mut best, x, stop) {
+                    return (rounded(best), true);
+                }
+            }
+
             if value <= previous {
                 stale += 1;
 
@@ -379,7 +395,6 @@ pub(super) fn lower(
             } else {
                 stale = 0;
             }
-            best = best.max(value);
             previous = value;
         }
     }

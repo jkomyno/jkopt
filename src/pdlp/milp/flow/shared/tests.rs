@@ -331,6 +331,21 @@ fn line_prices_never_exclude_split_supply_or_zero_demand() {
             "mask {mask}, lower {bound}, optimum {cost}"
         );
 
+        // Variable metric steps can generate arbitrary nonnegative
+        // prices. Even interrupted attempts must keep valid bounds.
+        let mut scaled = bound * price::SCALE;
+        let stopped = std::cell::Cell::new(0);
+        let budget = 1 + mask % 8;
+        let accepted = price::columns::support(&model, &tolls, &mut scaled, &mut plan, &|| {
+            let count = stopped.get();
+            stopped.set(count + 1);
+            count == budget
+        });
+        assert!(scaled <= cost as i64 * price::SCALE);
+        if accepted {
+            assert_eq!(price::rounded(scaled), cost as i64);
+        }
+
         if bound == cost as i64 {
             closed += 1;
         } else {
