@@ -6,6 +6,7 @@
 use super::{Change, Extra, LIMIT, RESOURCES, SCALE};
 
 pub(super) const SIZE: usize = 20;
+const WIDTH: usize = u32::BITS as usize;
 
 #[derive(Clone, Copy)]
 struct Choice {
@@ -45,7 +46,7 @@ impl Search<'_> {
         let Some(&choice) = self.choices.get(pos) else {
             // Gap above the common box minimum in units of 1/SCALE.
             // There are at most 256 capacities, each below 2^22
-            // with prices <= 2^32, and at most 20 penalties < 2^48.
+            // with prices <= 2^32, and at most 32 penalties < 2^48.
             let gap = self
                 .prices
                 .iter()
@@ -96,7 +97,7 @@ pub(super) fn restricted(
 ) -> Option<()> {
     // Select in batches so every job sees the cutoff from the last
     // batch, without allocating space proportional to all jobs.
-    let mut order = [Choice { job: 0, penalty: 0 }; 2 * u32::BITS as usize];
+    let mut order = [Choice { job: 0, penalty: 0 }; 2 * WIDTH];
     let n = jobs.len();
     let mut count = 0;
     let mut cutoff = i64::MAX;
@@ -166,7 +167,7 @@ pub(super) fn solve(
     // prices have been proposed is independent of these estimates.
     let mut width = jobs.iter().map(|j| f64::from(j.saving.abs())).sum::<f64>() / jobs.len() as f64;
     width = width.max(1.);
-    for pass in 0..24 {
+    for pass in 0..32 {
         if stop() {
             return None;
         }
@@ -197,7 +198,11 @@ pub(super) fn solve(
             *p = (*p as f64 + step).round().clamp(0., LIMIT as f64) as i64;
         }
         if pass % 2 == 1 {
-            if restricted(SIZE, jobs, slack, extra, prices, stop).is_some() {
+            // Once the prices have settled, several nearly tied
+            // moves can still block a proof. Use the rest of the
+            // mask for these, keeping the same search budget.
+            let size = if pass < 16 { SIZE } else { WIDTH };
+            if restricted(size, jobs, slack, extra, prices, stop).is_some() {
                 return Some(());
             }
             width = (0.6 * width).max(0.01);

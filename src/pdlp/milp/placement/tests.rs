@@ -249,3 +249,26 @@ fn first_excluded_loss_survives_multiple_batches_and_ties() {
         }
     }
 }
+
+#[test]
+fn full_mask_cancels_without_certifying_an_unfinished_search() {
+    // At least seventeen jobs must move but at most sixteen fit.
+    let mut jobs = [Change {
+        release: Load { row: 0, weight: 1 },
+        take: Load { row: 1, weight: 1 },
+        saving: -1,
+        ..Default::default()
+    }; 32];
+    let mut room = [-17, 16];
+    let stopped = std::cell::Cell::new(false);
+    assert!(
+        choices::restricted(32, &mut jobs, &mut room, &[], &[0, 0], &|| {
+            stopped.set(true);
+            true
+        })
+        .is_none()
+    );
+    assert!(stopped.get());
+    assert!(!jobs.iter().any(|j| j.selected));
+    assert_eq!(room, [-17, 16]);
+}
