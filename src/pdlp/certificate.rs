@@ -207,16 +207,7 @@ fn separation_gap((gap, magnitude): (f64, f64)) -> bool {
 }
 
 pub(super) fn lower_bound(problem: &Problem, vars: &Bounds, y: &[f64]) -> Option<f64> {
-    refined_bound(problem, vars, y, &[])
-}
-
-pub(super) fn refined_bound(
-    problem: &Problem,
-    vars: &Bounds,
-    y: &[f64],
-    tail: &[f64],
-) -> Option<f64> {
-    let (bound, _) = box_minimum(problem, vars, y, tail, Some(problem.sense().sign()));
+    let (bound, _) = box_minimum(problem, vars, y, &[], Some(problem.sense().sign()));
     bound.is_finite().then_some(bound)
 }
 

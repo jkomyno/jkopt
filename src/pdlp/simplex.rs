@@ -2915,8 +2915,17 @@ impl Simplex {
             // deciding whether to discard a correction. Large opposing
             // prices can reverse the ordering of the two rounded gaps.
             if kkt.gap.max(refined.gap) > 1e-13 {
-                Self::reprice(problem, &y, &[], &mut kkt);
-                Self::reprice(problem, trial_y, activity, &mut refined);
+                // Both KKT checks have finished. The transpose buffers and
+                // the leading reduced costs can price both points in place.
+                products.qx.resize(x.len(), 0.);
+                let mut prices = certificate::BoxPrices([
+                    &mut self.work.reduced,
+                    &mut products.aty,
+                    &mut products.qx,
+                ]);
+                Self::reprice(&mut prices, problem, &y, &[], &mut kkt);
+                Self::reprice(&mut prices, problem, trial_y, activity, &mut refined);
+                products.qx.clear();
             }
 
             // Cancellation in the dual objective can make a slightly
@@ -2972,8 +2981,14 @@ impl Simplex {
         (state.z, y, kkt)
     }
 
-    fn reprice(problem: &Problem, y: &[f64], tail: &[f64], kkt: &mut kkt::Kkt) {
-        if let Some(bound) = certificate::refined_bound(problem, problem.var_bounds(), y, tail) {
+    fn reprice(
+        prices: &mut certificate::BoxPrices<'_>,
+        problem: &Problem,
+        y: &[f64],
+        tail: &[f64],
+        kkt: &mut kkt::Kkt,
+    ) {
+        if let Some(bound) = prices.refined_bound(problem, problem.var_bounds(), y, tail) {
             kkt.dual_objective = bound;
             kkt.gap = (kkt.primal_objective - bound).abs()
                 / (1. + kkt.primal_objective.abs() + bound.abs());

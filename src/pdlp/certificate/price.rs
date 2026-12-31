@@ -97,7 +97,17 @@ impl BoxPrices<'_> {
         vars: &Bounds,
         y: &[f64],
     ) -> Option<f64> {
-        let (bound, _) = self.minimum(p, vars, y, Some(p.sense().sign()));
+        self.refined_bound(p, vars, y, &[])
+    }
+
+    pub(in crate::pdlp) fn refined_bound(
+        &mut self,
+        p: &Problem,
+        vars: &Bounds,
+        y: &[f64],
+        tail: &[f64],
+    ) -> Option<f64> {
+        let (bound, _) = self.minimum(p, vars, y, tail, Some(p.sense().sign()));
         bound.is_finite().then_some(bound)
     }
 
@@ -115,19 +125,43 @@ impl BoxPrices<'_> {
         }
 
         let y = super::checked_ray(ray, |y| {
-            super::separation_gap(self.minimum(p, vars, y, None))
+            super::separation_gap(self.minimum(p, vars, y, &[], None))
         })?;
         Some(crate::Certificate::Infeasible { y })
     }
 
-    fn minimum(&mut self, p: &Problem, vars: &Bounds, y: &[f64], cost: Option<f64>) -> (f64, f64) {
-        if self.0.iter().any(|v| v.len() < p.num_vars()) {
-            return box_minimum(p, vars, y, &[], cost);
+    fn minimum(
+        &mut self,
+        p: &Problem,
+        vars: &Bounds,
+        y: &[f64],
+        tail: &[f64],
+        cost: Option<f64>,
+    ) -> (f64, f64) {
+        let n = p.num_vars();
+
+        if self.0.iter().any(|v| v.len() < n) {
+            return box_minimum(p, vars, y, tail, cost);
         }
 
-        let rates = self.0.each_mut().map(|v| &mut **v);
-        let (estimate, magnitude) = minimum::<true>(p, vars, y, &[], cost, rates);
-        (resolve(p, vars, y, &[], cost, estimate), magnitude)
+        // A Farkas ray starts from zero. For an objective bound
+        // the signed costs overwrite all leading sums.
+        debug_assert!(cost.is_none_or(|v| v == p.sense().sign()));
+        let [sums, errors, remainders] = self.0.each_mut().map(|v| &mut v[..n]);
+
+        if cost.is_none() {
+            sums.fill(0.);
+        }
+
+        errors.fill(0.);
+        remainders.fill(0.);
+        let rates = [sums, errors, remainders];
+        let (estimate, magnitude) = if tail.is_empty() {
+            minimum::<true>(p, vars, y, tail, cost, rates)
+        } else {
+            minimum::<false>(p, vars, y, tail, cost, rates)
+        };
+        (resolve(p, vars, y, tail, cost, estimate), magnitude)
     }
 }
 
@@ -148,7 +182,7 @@ fn resolve(
         .unwrap_or(f64::NEG_INFINITY)
 }
 
-fn minimum<const BORROWED: bool>(
+fn minimum<const NO_TAIL: bool>(
     p: &Problem,
     vars: &Bounds,
     y: &[f64],
@@ -159,18 +193,6 @@ fn minimum<const BORROWED: bool>(
     const UNBOUNDED: (Option<f64>, f64) = (Some(f64::NEG_INFINITY), f64::INFINITY);
     let n = p.num_vars();
     let [sums, errors, remainders] = rates.map(|v| &mut v[..n]);
-
-    if BORROWED {
-        // A Farkas ray starts from zero. For an objective bound
-        // the signed costs below overwrite all leading sums.
-        debug_assert!(tail.is_empty() && cost.is_none_or(|v| v == p.sense().sign()));
-        if cost.is_none() {
-            sums.fill(0.);
-        }
-
-        errors.fill(0.);
-        remainders.fill(0.);
-    }
 
     let size = n + p.num_rows();
     let factor = FilteredDot::factor(size);
@@ -200,7 +222,7 @@ fn minimum<const BORROWED: bool>(
     let mut magnitude = 0.;
 
     for (i, &v) in y.iter().enumerate() {
-        let low = if BORROWED {
+        let low = if NO_TAIL {
             0.
         } else {
             tail.get(i).copied().unwrap_or(0.)
@@ -581,14 +603,16 @@ mod tests {
                 [1., 1., 1., 1., 0.],
                 [-1., 0., -1., 1., 1.],
             ] {
-                let v = box_minimum(&p, p.var_bounds(), &y, &[], Some(p.sense().sign())).0;
-                let found = work.lower_bound(&p, p.var_bounds(), &y).unwrap();
-                assert_eq!(found.to_bits(), v.to_bits());
-                let exact = exact_minimum(&p, p.var_bounds(), &y, &[], p.sense().sign(), |terms| {
-                    rounded_dot(terms)
-                })
-                .unwrap();
-                assert_eq!(found.to_bits(), exact.to_bits());
+                for tail in [&[][..], &[tiny, 0., 0.], &[0., 1e-18, 0., 1., -1.]] {
+                    let b = p.var_bounds();
+                    let cost = p.sense().sign();
+                    let v = box_minimum(&p, b, &y, tail, Some(cost)).0;
+                    let found = work.refined_bound(&p, b, &y, tail).unwrap();
+                    assert_eq!(found.to_bits(), v.to_bits());
+                    let exact =
+                        exact_minimum(&p, b, &y, tail, cost, |terms| rounded_dot(terms)).unwrap();
+                    assert_eq!(found.to_bits(), exact.to_bits());
+                }
             }
         }
     }
