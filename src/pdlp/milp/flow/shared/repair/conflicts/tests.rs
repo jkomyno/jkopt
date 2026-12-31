@@ -104,6 +104,7 @@ fn conflict_partitions_match_joint_inventory_even_when_orders_must_grow() {
         let mut order: Vec<_> = (0..items).collect();
 
         let prices: Vec<_> = (0..n).map(|t| (t + items) as i64 * 5 * SCALE + 1).collect();
+
         for tolls in [&[0; PERIODS][..n], &prices, &[65535 * SCALE; PERIODS][..n]] {
             for _ in 0..2 {
                 order.reverse();
@@ -174,6 +175,7 @@ fn unused_priced_time_can_require_opening_an_order() {
             2 * t as u32,
         )
     });
+
     let tolls = [100 * SCALE, 10 * SCALE];
     assert_eq!(bottleneck(&m, &tolls), (1, 5 * SCALE));
     let mut work = Scratch::new(&m);
@@ -197,8 +199,10 @@ fn a_load_split_partitions_quantities_even_across_the_setup_jump() {
     for setup in [0, 1, 4, 65535] {
         let m = line(vec![8, 8], 2, |_, _| ([0, 5, 0, 0, 0, 0], setup));
         let lot = &m.lots[0];
+
         for lo in 0..=5 {
             let range = Range { lo, hi: 5 };
+
             for q in lo..=5 {
                 for step in [1, 2, 4, 6, 65536] {
                     for increase in [false, true] {
@@ -209,8 +213,10 @@ fn a_load_split_partitions_quantities_even_across_the_setup_jump() {
                                 usage(lot, z) + step <= usage(lot, q)
                             }
                         };
+
                         let split = range.split(lot, q, step, increase);
                         assert_eq!(split.is_some(), (lo..=5).any(changes));
+
                         if let Some((branch, rest)) = split {
                             for z in 0..=6 {
                                 let inside = (lo..=5).contains(&z);
@@ -235,6 +241,7 @@ fn the_line_price_scales_with_possible_overload_in_any_units() {
             let limit = if t == 0 { 3 * unit } else { 2 * unit };
             ([unit, limit, 0, 1, 1, unit], 0)
         });
+
         let prices = [SCALE, 5 * SCALE];
         // Period one can exceed capacity by two units. Give it half
         // the price. With six units of excess the price is capped.

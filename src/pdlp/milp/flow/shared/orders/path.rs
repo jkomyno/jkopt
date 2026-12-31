@@ -151,10 +151,12 @@ impl Search<'_> {
             parent: self.period as u16,
             ..root
         });
+
         while let Some(state) = self.table.pop() {
             if state.parent == 0 {
                 return Some(false);
             }
+
             if WORK - self.fuel >= WORK / 64 {
                 return None;
             }
@@ -260,6 +262,7 @@ pub(super) fn run(
         next: [n as u8; ITEMS],
         ..State::default()
     };
+
     let mut search = Search {
         model,
         prices,
@@ -275,10 +278,12 @@ pub(super) fn run(
         stop,
         fuel: WORK,
     };
+
     if probing {
         if stop() {
             return None;
         }
+
         if let Some(excluded) = search.excludes(root) {
             return excluded.then_some(Pass {
                 lower: upper,
@@ -286,9 +291,11 @@ pub(super) fn run(
                 relaxed_upper: HIGH,
             });
         }
+
         if stop() {
             return None;
         }
+
         search.probing = false;
         search.batch = batch;
         search.table.clear();

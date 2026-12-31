@@ -440,6 +440,7 @@ mod tests {
                     )
                 });
                 model.tighten().unwrap();
+
                 let mut tolls = [0; 5];
                 let mut lower = 0;
                 let mut x = [0.; 45];
@@ -448,6 +449,7 @@ mod tests {
                     checks.set(checks.get() + 1);
                     false
                 });
+
                 (tolls, lower, found.then(|| value(&model, &x)), checks.get())
             };
             let expected = solve([0, 1, 2]);

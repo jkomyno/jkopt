@@ -45,14 +45,18 @@ pub(super) fn compact(model: &Model) -> bool {
     if model.lots.len() > LOTS {
         return false;
     }
+
     let n = model.capacity.len();
     let mut budget = WORK / (model.lots.len() / n);
     let mut cells = CELLS;
+
     for t in 0..n {
         let mut states = 1usize;
+
         for path in model.lots.chunks_exact(n) {
             let width = 1 + path[t].stage.data[5] as usize;
             states = states.saturating_mul(width);
+
             if states > budget || width > cells {
                 return false;
             }
@@ -93,12 +97,14 @@ impl Trace<'_> {
         // in mixed radix, then append the date and reserve zero.
         let n = self.tolls.len();
         let mut state = 0;
+
         for &j in self.order {
             let width = self.model.lots[j * n + t].stage.data[5] + 1;
             state = state * width + u32::from(self.end[j]);
         }
         let key = state * n as u32 + t as u32 + 1;
         let (keys, costs) = &mut seen[key as usize % BUCKETS];
+
         if (keys[0] == key && costs[0] <= paid) || (keys[1] == key && costs[1] <= paid) {
             return true;
         }
@@ -129,12 +135,16 @@ impl Trace<'_> {
         } else {
             self.model.lots[index - 1].stage.data[5]
         };
+
         let first = required.saturating_sub(stocked);
+
         if first > last {
             return Some(false);
         }
+
         let before = self.fuel;
         self.fuel = before.checked_sub((last - first + 1) as usize)?;
+
         if self.fuel / 2048 != before / 2048 && (self.stop)() {
             return None;
         }
@@ -147,6 +157,7 @@ impl Trace<'_> {
         } else {
             &self.prefix[self.offset[index - 1]..]
         };
+
         let load = |q| if q > 0 { q + lot.time } else { 0 };
         let cost = |q: u32| {
             let start = prior[(required - q) as usize];
@@ -155,20 +166,25 @@ impl Trace<'_> {
                 i64::from(unit) * i64::from(q) + if q > 0 { i64::from(setup) } else { 0 };
             start + SCALE * (production + i64::from(hold) * i64::from(end)) + toll * i64::from(line)
         };
+
         // A cheap first choice can tighten the incumbent for the rest
         // of the date. There is no need to sort or store other choices.
         let cheapest = (first..=last).min_by_key(|&q| cost(q))?;
+
         for q in std::iter::once(cheapest).chain((first..=last).filter(|&q| q != cheapest)) {
             let total = cost(q);
+
             if total >= INF {
                 continue;
             }
             debug_assert!(total >= priced);
             let next = paid + (total - priced);
+
             if next > self.ceiling - SCALE {
                 continue;
             }
             self.path[index] = q as u16;
+
             if closing && t == 0 {
                 debug_assert!(next >= self.goal && next % SCALE == 0);
                 self.ceiling = next;
@@ -183,6 +199,7 @@ impl Trace<'_> {
                 self.visit(t, pos + 1, free - load(q), next)?
             };
             self.end[j] = end;
+
             if done {
                 return Some(true);
             }
@@ -204,18 +221,22 @@ pub(super) fn improve(
     let m = order.len();
     let mut offset = [0; LOTS];
     let mut cells = 0;
+
     if model.lots.len() > LOTS || *lower * SCALE >= ceiling || stop() {
         return false;
     }
     for (i, lot) in model.lots.iter().enumerate() {
         let stock = lot.stage.data[5];
         let width = 1 + stock as usize;
+
         if width > work.width() {
             return false;
         }
+
         offset[i] = cells;
         cells += width;
     }
+
     if cells > CELLS || (matches!(pass, Pass::Finish) && !work.compact) {
         return false;
     }
@@ -230,7 +251,9 @@ pub(super) fn improve(
         large = vec![0; cells];
         &mut large[..]
     };
+
     let mut price = 0;
+
     for j in 0..m {
         let Some(cost) = work.price(
             model,
@@ -247,7 +270,9 @@ pub(super) fn improve(
     for (t, &limit) in model.capacity.iter().enumerate() {
         price -= tolls[t] * i64::from(limit);
     }
+
     *lower = (*lower).max((price + SCALE - 1) / SCALE);
+
     if *lower * SCALE >= ceiling {
         return false;
     }
@@ -267,17 +292,20 @@ pub(super) fn improve(
         fuel: pass.budget(work.compact),
         stop,
     };
+
     // A recovery probe starts at the first possible integral value.
     // Double the span only after excluding every cheaper plan. Keep
     // labels within a single cutoff, since a wider cutoff could allow
     // a completion that was excluded before.
     let mut span = SCALE;
+
     loop {
         let limit = match pass {
             Pass::Recover => ceiling.min(search.goal + span),
             Pass::Finish => ceiling,
         };
         search.ceiling = limit;
+
         if search
             .visit(n - 1, 0, model.capacity[n - 1], price)
             .is_none()
@@ -285,16 +313,20 @@ pub(super) fn improve(
         {
             return false;
         }
+
         *lower = search.ceiling / SCALE;
+
         if search.ceiling < limit {
             break;
         }
         if limit == ceiling {
             return false;
         }
+
         span = (span * 2).min(INF / 2);
         search.goal = limit;
     }
+
     for (j, quantities) in search.best[..model.lots.len()].chunks_exact(n).enumerate() {
         plan.replace(model, j, quantities);
     }
@@ -325,10 +357,12 @@ mod tests {
                     0,
                 )
             });
+
             let mut plan = Plan {
                 load: [0; PERIODS],
                 amounts: vec![0; 6],
             };
+
             let mut x = [0.; 18];
             let mut lower = 0;
             assert!(improve(
@@ -439,6 +473,7 @@ mod tests {
                             load[i % 3] += q as u32 + on as u32 * step.time;
                             cost +=
                                 q * f64::from(unit) + on * f64::from(setup) + end * f64::from(hold);
+
                             start = end;
                         }
                         assert!(load.iter().zip(&model.capacity).all(|(a, b)| a <= b));
@@ -463,7 +498,9 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 8) % range
         };
+
         let (mut verified, mut improved, mut tight) = (0, 0, 0);
+
         for case in 0..512 {
             let n = 2 + draw(5) as usize;
             let m = 2 + draw(3) as usize;
@@ -481,30 +518,37 @@ mod tests {
                     draw(4),
                 )
             });
+
             let mut plan = Plan {
                 load: [0; PERIODS],
                 amounts: vec![0; model.lots.len()],
             };
+
             for j in 0..m {
                 let due: Vec<_> = (0..n)
                     .map(|t| model.at(j, t).stage.data[0] as u16)
                     .collect();
                 plan.replace(&model, j, &due);
             }
+
             for (cap, &used) in model.capacity.iter_mut().zip(&plan.load) {
                 *cap = used + draw(3);
             }
+
             let mut x = vec![0.; n * m * 3];
             let Some(optimum) = stock::solve(&model, &mut x, &|| false) else {
                 continue;
             };
             let optimum = optimum as i64;
+
             plan.write(&model, &mut x);
             let ceiling = value(&model, &x);
             let mut order: Vec<_> = (0..m).collect();
+
             if case % 2 == 0 {
                 order.reverse();
             }
+
             let tolls: Vec<_> = (0..n).map(|_| i64::from(draw(12 * SCALE as u32))).collect();
             let mut lower = 0;
             let found = improve(

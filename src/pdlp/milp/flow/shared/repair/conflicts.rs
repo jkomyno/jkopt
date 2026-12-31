@@ -36,7 +36,9 @@ impl Range {
         } else {
             load.checked_sub(step)?
         };
+
         let hi = u16::try_from(last.saturating_sub(lot.time)).ok()?;
+
         if !(self.lo..self.hi).contains(&hi) {
             return None;
         }
@@ -53,15 +55,19 @@ impl Range {
 fn bottleneck(model: &Model, tolls: &[i64]) -> (usize, i64) {
     let n = model.capacity.len();
     let mut load = [0; PERIODS];
+
     for path in model.lots.chunks_exact(n) {
         for (total, lot) in load.iter_mut().zip(path) {
             *total += usage(lot, lot.stage.data[1] as u16);
         }
     }
+
     let mut best = 0;
     let mut choice = (0, 0);
+
     for (t, &price) in tolls.iter().enumerate() {
         let score = price * i64::from(load[t].saturating_sub(model.capacity[t]));
+
         if score > best {
             best = score;
             let capacity = i64::from(model.capacity[t].max(1));
@@ -124,6 +130,7 @@ impl Search<'_> {
 
         for &j in self.order {
             self.cost[j] = self.minimum(j)?;
+
             if self.cost[j] == INF {
                 return Some(());
             }
@@ -187,6 +194,7 @@ impl Search<'_> {
         // Every strict improvement saves at least one full cost unit.
         // A zero toll already closes the gap here.
         let allowance = self.best - SCALE - total;
+
         if allowance < 0 || self.best <= self.goal {
             return Some(());
         }
@@ -199,6 +207,7 @@ impl Search<'_> {
                 self.plan.amounts[i] < self.bounds[i].hi
             })
             .count() as u32;
+
         if movable == 0 {
             return Some(());
         }
@@ -217,6 +226,7 @@ impl Search<'_> {
         if depth == DEPTH {
             return None;
         }
+
         let n = self.model.capacity.len();
         let saved = self.reserved[t];
         let mut original = [Range::default(); PRODUCTS];
@@ -238,6 +248,7 @@ impl Search<'_> {
             let Some((branch, rest)) = old.split(lot, self.plan.amounts[i], step, increase) else {
                 continue;
             };
+
             let others = self.reserved[t] - usage(lot, old.lo);
             self.bounds[i] = branch;
             self.reserved[t] = others + usage(lot, branch.lo);
@@ -302,6 +313,7 @@ pub(super) fn improve(
         cells[i / n] += width;
         bounds[i].hi = lot.stage.data[1] as u16;
     }
+
     // With many priced dates, one conflict at a time may lose
     // most of the price bound. Try to realize it directly if the
     // horizon is widely priced or we still need a feasible plan.
@@ -309,6 +321,7 @@ pub(super) fn improve(
     let priced = tolls.iter().filter(|&&price| price > 0).count();
     let probe = ceiling == INF || (!joint && priced * 4 >= n);
     let mut left = JOINT_WORK;
+
     if probe {
         if trace::improve(
             (work, plan),
@@ -324,6 +337,7 @@ pub(super) fn improve(
         if *lower * SCALE >= ceiling || stop() {
             return false;
         }
+
         left -= Pass::Recover.budget(joint);
     }
     if joint {
@@ -331,6 +345,7 @@ pub(super) fn improve(
     } else if !probe {
         left -= trace::PROBE;
     }
+
     let (date, toll) = bottleneck(model, tolls);
     let mut search = Search {
         date,

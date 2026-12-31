@@ -175,6 +175,7 @@ pub(super) fn lower(
                 }
                 norms[t] += slope * slope;
                 let mut change = step * slope / norms[t].sqrt();
+
                 if !work.compact && change * previous[t] > 0. {
                     change += previous[t];
                 }
