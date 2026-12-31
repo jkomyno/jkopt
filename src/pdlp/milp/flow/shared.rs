@@ -8,6 +8,7 @@ use super::super::{Incumbent, Problem, binary_mask, candidate, units::quotient};
 use super::{Stage, gate_bound, small};
 use crate::Sense;
 
+mod orders;
 mod price;
 mod repair;
 mod stock;
@@ -324,9 +325,12 @@ pub(in crate::pdlp::milp) fn solve(
     }
 
     let mut tolls = [0; PERIODS];
-    let tolls = &mut tolls[..model.capacity.len()];
-    let mut bound = price::lower(&model, tolls, &stop);
-    let found = repair::schedule(&model, tolls, &mut bound, &mut x, &stop);
+    let n = model.capacity.len();
+    let mut bound = price::lower(&model, &mut tolls[..n], &stop);
+    let mut trial = tolls;
+    let mut found = repair::schedule(&model, &mut trial[..n], &mut bound, &mut x, &stop);
+    let upper = found.then(|| (p.objective_value(&x) - p.offset()) as i64);
+    found |= orders::improve(&model, &tolls[..n], &mut bound, upper, &mut x, &stop);
     let lower = p.offset() + bound as f64;
     let point = if found {
         let point = candidate(p, x, ids, 0.)?;
