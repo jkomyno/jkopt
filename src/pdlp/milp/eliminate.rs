@@ -4,7 +4,7 @@
 
 use super::{
     Incumbent, Problem, candidate,
-    rounding::{product, quotient, sum},
+    rounding::{product, sum},
     units,
 };
 
@@ -62,6 +62,17 @@ impl Search<'_> {
     }
 }
 
+// A row after scheduling. The two coefficients refer to the same
+// neighbors as the step. Missing terms have zero coefficient.
+#[derive(Clone, Copy, Default)]
+struct Band {
+    low: i32,
+    high: i32,
+    pivot: i32,
+    weight: [i32; 2],
+    next: u16,
+}
+
 struct Plan<'a> {
     p: &'a Problem,
     cost: [i64; MAX],
@@ -69,7 +80,7 @@ struct Plan<'a> {
     hi: [f64; MAX + 1],
     width: [usize; MAX + 1],
     continuous: u128,
-    next: [u16; ROWS],
+    band: [Band; ROWS],
     order: [usize; MAX],
     step: [Step; MAX],
     size: usize,
@@ -91,7 +102,7 @@ impl<'a> Plan<'a> {
             hi: [0.; MAX + 1],
             width: [1; MAX + 1],
             continuous: all,
-            next: [u16::MAX; ROWS],
+            band: [Band::default(); ROWS],
             order: [0; MAX],
             step: [Step {
                 near: [MAX; 2],
@@ -186,18 +197,8 @@ impl<'a> Plan<'a> {
             let mask = cols.iter().fold(0u128, |m, &j| m | (1 << j));
             let free = mask & plan.continuous;
 
-            if free != 0 {
-                if !free.is_power_of_two() {
-                    return None;
-                }
-
-                let pivot = a[cols.iter().position(|&j| j == free.trailing_zeros())?];
-
-                for &v in a.iter().chain([&bounds.lower()[i], &bounds.upper()[i]]) {
-                    if v.is_finite() && !small(units::quotient(v, pivot)?) {
-                        return None;
-                    }
-                }
+            if free.count_ones() > 1 {
+                return None;
             }
 
             for &j in cols {
@@ -298,7 +299,7 @@ impl<'a> Plan<'a> {
 
             if cols.len() <= 3 {
                 let j = *cols.iter().min_by_key(|&&k| rank[k as usize])? as usize;
-                self.next[i] = self.step[j].first;
+                self.band[i] = self.compile(i, j)?;
                 self.step[j].first = i as u16;
                 self.step[j].effort += 1;
             }
@@ -306,69 +307,123 @@ impl<'a> Plan<'a> {
         Some(())
     }
 
-    // Substituting at most two known coordinates leaves a single
-    // interval. Enclose each subtraction and division outwards so the
-    // rounded endpoints can only enlarge the feasible set.
-    fn range(&self, j: usize, x: &Point) -> Option<(f64, f64)> {
-        let mut i = self.step[j].first as usize;
-        let mut low = self.lo[j];
-        let mut high = self.hi[j];
-        let bounds = self.p.row_bounds();
+    // Convert a row once. A continuous pivot must give exactly
+    // integral endpoints for every integral neighbor assignment.
+    // For integer rows, leave room for rounding errors on every term.
+    fn compile(&self, i: usize, j: usize) -> Option<Band> {
+        let (cols, a) = self.p.constraints().row(i);
+        let b = self.p.row_bounds();
+        let pivot = a[cols.iter().position(|&k| k as usize == j)?];
+        let (mut l, mut h) = (b.lower()[i], b.upper()[i]);
 
-        while i < ROWS {
-            let (cols, a) = self.p.constraints().row(i);
-            let mut l = bounds.lower()[i];
-            let mut h = bounds.upper()[i];
-            let mut pivot = 0.;
+        if pivot < 0. {
+            (l, h) = (-h, -l);
+        }
 
-            for (&k, &v) in cols.iter().zip(a) {
-                if k as usize == j {
-                    pivot = v;
-                    continue;
-                }
-                let (u, w) = product(-v, x[k as usize] as f64);
+        let real = self.continuous & (1 << j) != 0;
+        let unit = if real {
+            pivot.abs()
+        } else {
+            let greatest = a
+                .iter()
+                .copied()
+                .chain([l, h])
+                .filter(|v| v.is_finite())
+                .map(f64::abs)
+                .fold(0., f64::max);
+            // An exact power of two preserves dyadic coefficients.
+            let exponent = (greatest.to_bits() >> 52).checked_sub(29)?;
+            f64::from_bits(exponent << 52)
+        };
 
-                if !u.is_finite() || !w.is_finite() {
-                    return None;
-                }
+        let rescale = |v: f64| {
+            if v.is_infinite() {
+                return Some(v);
+            }
+            let w = units::quotient(v, unit)?;
+            (w.abs() <= (1 << 30) as f64 && (!real || w.fract() == 0.)).then_some(w)
+        };
+        l = rescale(l)?;
+        h = rescale(h)?;
+        let mut band = Band {
+            next: self.step[j].first,
+            ..Band::default()
+        };
+
+        for (&k, &v) in cols.iter().zip(a) {
+            let k = k as usize;
+            let w = rescale(v * pivot.signum())?;
+            let a = w.round();
+
+            if k == j {
+                band.pivot = a as i32;
+            } else {
+                let pos = self.step[j].near.iter().position(|&t| t == k)?;
+                band.weight[pos] = a as i32;
+            }
+
+            if a != w {
+                // a - w is exact by Sterbenz (or subtraction from
+                // zero). Enclose its contribution over the whole box.
+                // This only relaxes the row. The original model still
+                // has to accept the reconstructed optimum.
+                let (x, y) = if a > w {
+                    (self.lo[k], self.hi[k])
+                } else {
+                    (self.hi[k], self.lo[k])
+                };
+
                 if l.is_finite() {
-                    l = sum(l, u).0;
+                    l = sum(l, product(a - w, x).0).0;
                 }
 
                 if h.is_finite() {
-                    h = sum(h, w).1;
+                    h = sum(h, product(a - w, y).1).1;
                 }
             }
-            if l.is_nan() || h.is_nan() || pivot == 0. {
-                return None;
-            }
-            if pivot < 0. {
-                (l, h, pivot) = (-h, -l, -pivot);
-            }
-            if l.is_finite() {
-                let a = quotient(l, pivot).0;
+        }
 
-                if !a.is_finite() {
-                    return None;
-                }
-                low = low.max(a.ceil());
+        if band.pivot <= 0 {
+            return None;
+        }
+
+        // Finite sides stay strictly inside the two infinity sentinels.
+        // Each of at most three coefficients moves by at most 1/2,
+        // and each coordinate has magnitude at most 2^20.
+        band.low = l.ceil() as i32;
+        band.high = h.floor() as i32;
+        Some(band)
+    }
+
+    // Each product fits in 51 bits. The divisor is positive, so
+    // Euclidean division rounds toward negative infinity even for
+    // negative numerators. Add pivot - 1 for the ceiling.
+    fn range(&self, j: usize, x: &Point) -> (i64, i64) {
+        let step = &self.step[j];
+        let [a, b] = step.near.map(|k| x[k]);
+        let mut i = step.first as usize;
+        let mut low = self.lo[j] as i64;
+        let mut high = self.hi[j] as i64;
+
+        while i < ROWS {
+            let band = &self.band[i];
+            let pivot = i64::from(band.pivot);
+            let other = i64::from(band.weight[0]) * a + i64::from(band.weight[1]) * b;
+
+            if band.low != i32::MIN {
+                low = low.max((i64::from(band.low) - other + pivot - 1).div_euclid(pivot));
             }
 
-            if h.is_finite() {
-                let b = quotient(h, pivot).1;
-
-                if !b.is_finite() {
-                    return None;
-                }
-                high = high.min(b.floor());
+            if band.high != i32::MAX {
+                high = high.min((i64::from(band.high) - other).div_euclid(pivot));
             }
             if low > high {
                 break;
             }
 
-            i = self.next[i] as usize;
+            i = band.next as usize;
         }
-        Some((low, high))
+        (low, high)
     }
 
     fn cached(&self, j: usize, work: &mut Search<'_>) -> Option<i64> {
@@ -392,7 +447,7 @@ impl<'a> Plan<'a> {
     fn price(&self, j: usize, work: &mut Search<'_>) -> Option<(i64, i64)> {
         let step = self.step[j];
         work.charge(step.effort)?;
-        let (lo, hi) = self.range(j, &work.x)?;
+        let (lo, hi) = self.range(j, &work.x);
 
         if lo > hi {
             return Some((INF, 0));
@@ -409,20 +464,20 @@ impl<'a> Plan<'a> {
             } else if price < 0 {
                 hi
             } else {
-                0_f64.clamp(lo, hi)
+                0_i64.clamp(lo, hi)
             };
 
-            if !small(v) {
+            if v.unsigned_abs() > LIMIT as u64 {
                 return None;
             }
-            return Some((price * v as i64, v as i64));
+            return Some((price * v, v));
         }
 
-        work.charge((hi - lo + 1.) as usize * (prev.count_ones() as usize))?;
+        work.charge((hi - lo + 1) as usize * (prev.count_ones() as usize))?;
 
         let mut best = (INF, 0);
 
-        'value: for v in lo as i64..=hi as i64 {
+        'value: for v in lo..=hi {
             work.x[j] = v;
             let mut sum = v * price;
 

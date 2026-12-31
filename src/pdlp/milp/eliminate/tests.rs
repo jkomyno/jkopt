@@ -179,3 +179,70 @@ fn rejects_wide_or_unrelated_rows_and_nonintegral_continuous_endpoints() {
     .unwrap();
     assert!(solve(&dense, ids, || false).is_none());
 }
+
+#[test]
+fn rounding_a_signed_row_only_relaxes_it_and_the_witness_must_still_pass() {
+    // At this precision, distinct faces can coincide in the compiled
+    // row. Compare every interval to exact arithmetic in the input units.
+    let mut draw = super::super::random_index(48152);
+    let mut solved = 0;
+
+    for seed in 0..512 {
+        let mut weight = || {
+            let base = (draw(4) as i64 + 1) << 40;
+            let v = base + draw(1024) as i64;
+
+            if draw(2) == 0 { v } else { -v }
+        };
+        let w = [weight(), weight(), weight()];
+        let point = [draw(4) as i64 - 2, draw(4) as i64 - 2, draw(4) as i64 - 2];
+        let dot = |[x, y, z]: [i64; 3]| w[0] * x + w[1] * y + w[2] * z;
+        let rhs = dot(point) + i64::from(seed % 3) - 1;
+        let scale = 2f64.powi((seed % 17 - 8) * 80);
+        let p = Problem::minimize(
+            vec![-2., 3., 1.],
+            Csr::from_triplets(
+                1,
+                3,
+                w.into_iter()
+                    .enumerate()
+                    .map(|(j, a)| (0, j, a as f64 * scale)),
+            )
+            .unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY], vec![rhs as f64 * scale]).unwrap(),
+            Bounds::new(vec![-2.; 3], vec![1.; 3]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1, 2];
+        let plan = Plan::new(&p, &ids).unwrap();
+        let pivot = plan.order[0];
+        let mut best = None;
+        let mut values = [0; MAX + 1];
+
+        for code in 0..64 {
+            let [x, y, z] = [code % 4 - 2, (code / 4) % 4 - 2, code / 16 - 2];
+
+            if dot([x, y, z]) > rhs {
+                continue;
+            }
+            values[..3].copy_from_slice(&[x, y, z]);
+            let (lo, hi) = plan.range(pivot, &values);
+            assert!((lo..=hi).contains(&values[pivot]));
+            let cost = -2 * x + 3 * y + z;
+            best = Some(best.map_or(cost, |v: i64| v.min(cost)));
+        }
+
+        match plan.solve(&ids, &|| false) {
+            Some(Proof::Empty) => assert!(best.is_none()),
+            Some(Proof::Optimal(pt)) => {
+                let x = std::array::from_fn(|j| pt.x[j] as i64);
+                assert!(dot(x) <= rhs);
+                assert_eq!(Some(pt.objective as i64), best);
+                solved += 1;
+            }
+            None => {}
+        }
+    }
+    assert!(solved > 250 && solved < 512);
+}
