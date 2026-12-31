@@ -67,7 +67,9 @@ fn path_step(m: &Extent) -> Option<f64> {
     if m.faces.iter().any(|f| f.difference.is_none()) {
         return None;
     }
+
     let mut exponent = 0;
+
     for x in m
         .axes
         .iter()
@@ -81,6 +83,7 @@ fn path_step(m: &Extent) -> Option<f64> {
             exponent = exponent.min(units::parts(x).1);
         }
     }
+
     (exponent >= -1022).then(|| 2f64.powi(exponent))
 }
 
@@ -89,10 +92,12 @@ fn sides(mid: f64, step: Option<f64>) -> (f64, f64) {
     // Split adjacent integers only when both are exactly representable.
     if let Some(unit) = step {
         let q = (mid / unit).floor();
+
         if q.abs() < (1_u64 << 52) as f64 {
             return (q * unit, (q + 1.) * unit);
         }
     }
+
     (mid, mid)
 }
 
@@ -190,17 +195,22 @@ impl Domain {
             if first > last {
                 return false;
             }
+
             let spare = sum(target, -lower).1;
+
             for (j, v) in m.axes.iter().enumerate() {
                 let lo = self.lo[j];
                 let mut h = self.hi[j];
+
                 if v.tail.is_finite() {
                     let end = sum(last, -v.tail).1;
+
                     if end < lo {
                         return false;
                     }
                     if end <= h {
                         h = end;
+
                         if v.cost > 0. && end > lo {
                             // The cap from T ignores the extra cost of x.
                             // For prices p of T and c of x, improvement
@@ -224,6 +234,7 @@ impl Domain {
                 if h < lo {
                     return false;
                 }
+
                 if h < self.hi[j] {
                     self.hi[j] = h;
                     changed |= 1 << j;
@@ -381,7 +392,9 @@ impl Domain {
             if score <= best {
                 continue;
             }
+
             let (left, right) = sides(mid, step);
+
             if left >= self.lo[j] && left < self.hi[j] && right > self.lo[j] && right <= self.hi[j]
             {
                 best = score;
@@ -450,21 +463,20 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, mut stop: impl FnMut() -> boo
             continue;
         }
 
-        let Some(branch) = stack.pop() else {
-            break;
+        let Some((previous, &[level, branch])) = stack.split_last_chunk() else {
+            return stack.is_empty();
         };
         dirty = branch;
-        depth = stack.pop().unwrap();
+        depth = level;
         let k = bounds.len() - 2 * n;
         d.lo[..n].copy_from_slice(&bounds[k..k + n]);
         d.hi[..n].copy_from_slice(&bounds[k + n..]);
         bounds.truncate(k);
 
-        let tail = stack.len() - groups;
-        d.live[..groups].copy_from_slice(&stack[tail..]);
+        let tail = previous.len() - groups;
+        d.live[..groups].copy_from_slice(&previous[tail..]);
         stack.truncate(tail);
     }
-    true
 }
 
 #[cfg(test)]
@@ -544,6 +556,7 @@ mod tests {
                 objective: 44.,
                 violation: 0.,
             };
+
             let y = Incumbent {
                 x: vec![4., 1., 6.],
                 objective: 44.,
@@ -559,6 +572,7 @@ mod tests {
     #[test]
     fn a_final_change_can_leave_a_single_point_without_a_split() {
         let mut m = chain(3);
+
         for (j, a) in m.axes.iter_mut().enumerate() {
             a.hi = j as f64;
         }
@@ -568,6 +582,7 @@ mod tests {
             objective: 6.,
             violation: 0.,
         };
+
         let mut checks = 0;
         assert!(prove(&m, &point, || {
             checks += 1;

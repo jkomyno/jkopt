@@ -70,6 +70,7 @@ impl Search {
         mut work: u128,
     ) -> bool {
         let limit = if self.differences { m.axes.len() } else { 48 };
+
         for _ in 0..limit {
             let mut changed = 0u128;
 
@@ -82,6 +83,7 @@ impl Search {
                 let Some(next) = increase(m, g, k, lo) else {
                     return false;
                 };
+
                 if next != lo {
                     for (&j, &value) in g.axes[..g.support.count_ones() as usize].iter().zip(&next)
                     {
@@ -93,6 +95,7 @@ impl Search {
                 }
             }
             work = changed & assigned;
+
             if work == 0 {
                 return true;
             }
@@ -119,6 +122,7 @@ impl Search {
             return;
         }
         self.budget -= 1;
+
         if !self.propagate(m, x, assigned, pending) {
             return;
         }
@@ -127,6 +131,7 @@ impl Search {
 
         for (j, v) in m.axes.iter().enumerate() {
             cost = sum(cost, product(v.cost, x[j]).0).0;
+
             if v.tail.is_finite() {
                 peak = peak.max(sum(x[j], v.tail).0);
             }
@@ -146,11 +151,13 @@ impl Search {
             if assigned & (1 << t) != 0 {
                 continue;
             }
+
             let lo = g.axes.map(|j| x[j]);
             let mut active = 0u32;
             let mut first = 0;
             let mut gain = f64::INFINITY;
             let mut second = f64::INFINITY;
+
             for k in g.arms.clone() {
                 let Some(next) = increase(m, g, k, lo) else {
                     continue;
@@ -167,10 +174,12 @@ impl Search {
 
                 for i in 0..g.support.count_ones() as usize {
                     let v = m.axes[g.axes[i]];
+
                     if next[i] > lo[i] {
                         if v.tail.is_finite() {
                             finish = finish.max(sum(next[i], v.tail).0);
                         }
+
                         price = sum(price, product(v.cost, sum(next[i], -lo[i]).0).0).0;
                     }
                 }
@@ -180,7 +189,9 @@ impl Search {
                 if price >= self.cost {
                     continue;
                 }
+
                 active |= 1 << (k - g.arms.start);
+
                 if price < gain {
                     second = gain;
                     gain = price;
@@ -213,6 +224,7 @@ impl Search {
         // Try the cheapest move first. The child propagates that arm
         // together with all earlier choices before the next decision.
         let mut choice = first;
+
         while active != 0 && self.budget > 0 {
             active &= !(1 << choice);
             let mut next = *x;
@@ -241,6 +253,7 @@ pub(super) fn find(
     for (j, v) in m.axes.iter().enumerate() {
         x[j] = v.lo;
     }
+
     // When the peak dominates the total individual prices, fixing its
     // value can sharply restrict many coordinates at once. Switch to
     // that search earlier. Otherwise let propagation spend up to three

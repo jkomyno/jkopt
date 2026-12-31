@@ -279,6 +279,7 @@ fn propagate_past_a_cheap_cycle_to_the_least_feasible_order() {
     // The cheap arms form a positive cycle. Raising one unit at a
     // time would run past the depth limit before trying the other arm.
     let mut rows = vec![(0, 0, -1.), (0, 2, 1.), (1, 1, -1.), (1, 2, 1.)];
+
     for j in 0..4 {
         let a = usize::from(j == 1 || j == 2);
         rows.extend([
@@ -288,6 +289,7 @@ fn propagate_past_a_cheap_cycle_to_the_least_feasible_order() {
             (4 + j, 3 + j, -512.),
         ]);
     }
+
     let inf = f64::INFINITY;
     let p = Problem::minimize(
         vec![1., 2., 3., 0., 0., 0., 0.],
@@ -300,6 +302,7 @@ fn propagate_past_a_cheap_cycle_to_the_least_feasible_order() {
         Bounds::new(vec![0.; 7], vec![inf, inf, inf, 1., 1., 1., 1.]).unwrap(),
     )
     .unwrap();
+
     let ids = [3, 4, 5, 6];
     let m = Extent::read(&p, &ids).unwrap();
     let (point, lower) = raise::find(&m, &p, &ids, || false).unwrap();

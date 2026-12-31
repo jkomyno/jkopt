@@ -179,6 +179,7 @@ impl Extent {
                 return None;
             };
             let (j, k) = (j as usize, k as usize);
+
             if rows.lower()[r] == rows.upper()[r]
                 || roles[j] == Role::Switch
                 || roles[k] == Role::Switch
@@ -186,6 +187,7 @@ impl Extent {
             {
                 return None;
             }
+
             Some(if (values[0] > 0.) == rows.lower()[r].is_finite() {
                 j
             } else {
@@ -196,6 +198,7 @@ impl Extent {
         if bounds.upper()[peak].is_finite() || sign * cost[peak] <= 0. {
             return None;
         }
+
         let mut axes = Vec::with_capacity(n - ids.len() - 1);
 
         for (j, role) in roles.iter_mut().enumerate() {
