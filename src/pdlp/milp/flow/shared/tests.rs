@@ -176,7 +176,6 @@ fn shuffling_gates_preserves_the_order_of_each_product() {
             .unwrap();
 
         let model = Model::read(&q, &ids, &|| false).unwrap().0;
-
         let (paths, rest) = model.lots.as_chunks::<2>();
         assert!(rest.is_empty());
         assert_eq!(paths.len(), 2);
