@@ -68,7 +68,7 @@ def optimum(case):
     )
 
 
-def mps(case, order=None):
+def mps(case, order=None, *, exclusive=()):
     rows = {}
     columns = {f"open{j}": {"obj": c} for j, c in enumerate(case.fees)}
     bounds = dict.fromkeys(columns)
@@ -95,6 +95,12 @@ def mps(case, order=None):
             bounds[setup] = None
             if limit in rows and i < 2:
                 columns[setup][limit] = 1
+    for i, group in enumerate(exclusive):
+        name = f"choose{i}"
+        sign = 1 if i % 2 == 0 else -1
+        rows[name] = ("L" if sign == 1 else "G", sign)
+        for j in group:
+            columns[f"open{j}"][name] = sign
     if case.suite == "billed":
         rows["cost"] = ("E", 0)
         for terms in columns.values():

@@ -40,6 +40,8 @@ GENERATED = (
     "renewal",
     "limits",
     "cycles",
+    "stock-cycles",
+    "supplier-choices",
     "inventory",
     "stock-prices",
     "shared-lots",
@@ -363,6 +365,11 @@ def generated(seed, count, panel="generated"):
             else check_lot_flows.PRICE_SUITES
         )
         families = [(check_lot_flows, suite) for suite in suites]
+    elif panel in ("stock-cycles", "supplier-choices"):
+        import check_stock_cycles as stock
+
+        suites = stock.SUITES if panel == "stock-cycles" else stock.EXCLUSIVE
+        families = [(stock, suite) for suite in suites]
     elif panel == "cycles":
         families = [(check_networks, suite) for suite in check_networks.CYCLES]
     elif panel == "limits":
