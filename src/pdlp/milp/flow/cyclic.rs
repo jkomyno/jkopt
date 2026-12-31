@@ -480,12 +480,12 @@ pub(in crate::pdlp::milp) fn solve(
             }
         }
 
-        for &(i, j, sign) in &model.bills {
+        for &(i, j, pivot) in &model.bills {
             let (cols, values) = p.constraints().row(i);
             x[j] = rounded_dot(
                 cols.iter()
                     .zip(values)
-                    .map(|(&k, &a)| [-sign * a, x[k as usize]]),
+                    .map(|(&k, &a)| [-a / pivot, x[k as usize]]),
             );
         }
 

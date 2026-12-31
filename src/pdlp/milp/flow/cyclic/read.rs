@@ -1,6 +1,6 @@
 //! Read a relaxation. Every discarded condition is checked on the lift.
 
-use super::super::super::links::gated_columns;
+use super::super::super::{links::gated_columns, rounding::product, units};
 use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, effort};
 
 const MAX_FEES: usize = u16::BITS as usize;
@@ -139,8 +139,9 @@ fn balances(
     Some(next)
 }
 
-// Substitute a linear cost total used only by its defining row.
-// A nonnegative sum always fits the total's unbounded upper end.
+// Replace each private bill by its defining linear form. The other
+// variables can be priced directly as well. Insist on exact ratios
+// and products before adding the two prices in fixed point.
 fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, Vec<Bill>)> {
     let mut rates = p
         .objective()
@@ -169,31 +170,43 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
             let Some(k) = cols.iter().position(|&j| {
                 let j = j as usize;
                 count[j] == 1
-                    && rates[j] == PRICE as i128
                     && !binary[j]
                     && vars.lower()[j] <= 0.
                     && vars.upper()[j] == f64::INFINITY
             }) else {
                 continue;
             };
-            let sign = values[k];
-
-            if sign.abs() != 1. {
-                return None;
-            }
+            let pivot = values[k];
+            let cost = p.objective()[cols[k] as usize] * p.sense().sign();
 
             for (&j, &v) in cols.iter().zip(values) {
-                if j != cols[k] {
-                    let rate = &mut rates[j as usize];
+                if j == cols[k] {
+                    continue;
+                }
 
-                    if *rate != 0 {
-                        return None;
-                    }
+                let ratio = -units::quotient(v, pivot.abs())? * pivot.signum();
 
-                    *rate = scaled(-sign * v, PRICE, 80)?;
+                // A nonnegative bill should be implied by its inputs. Leave
+                // private capacity slacks to the inequality projector.
+                if vars.lower()[cols[k] as usize] == 0.
+                    && (ratio < 0. || vars.lower()[j as usize] < 0.)
+                {
+                    return None;
+                }
+                let (lo, hi) = product(cost, ratio);
+
+                if lo != hi {
+                    return None;
+                }
+
+                let r = &mut rates[j as usize];
+                *r += scaled(lo, PRICE, 80)?;
+
+                if r.abs() > 1 << 80 {
+                    return None;
                 }
             }
-            bills.push((i, cols[k] as usize, sign));
+            bills.push((i, cols[k] as usize, pivot));
         }
     }
 

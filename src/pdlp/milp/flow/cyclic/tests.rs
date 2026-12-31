@@ -4,6 +4,10 @@ use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
 // Both periods draw from the same supplier. Buying the entire unit in
 // period two covers the first half-unit of demand after wraparound.
 fn example(billed: bool, maximize: bool) -> Problem {
+    scaled_bill(billed, maximize, 1.)
+}
+
+fn scaled_bill(billed: bool, maximize: bool, unit: f64) -> Problem {
     let mut terms = vec![
         (0, 0, 1.),
         (0, 2, 1.),
@@ -34,10 +38,10 @@ fn example(billed: bool, maximize: bool) -> Problem {
     if billed {
         for (j, a) in costs.iter_mut().enumerate() {
             if *a != 0. {
-                terms.push((8, j, std::mem::take(a)));
+                terms.push((8, j, unit * std::mem::take(a)));
             }
         }
-        terms.push((8, 7, -1.));
+        terms.push((8, 7, -unit));
         lower.push(0.);
         upper.push(0.);
         costs.push(1.);
@@ -76,6 +80,37 @@ fn charge_shared_and_repeated_gates_once() {
             assert_eq!(&point.x[..7], &[0., 1., 0.5, 0., 0., 1., 1.]);
         }
     }
+}
+
+#[test]
+fn rescaled_bill_and_direct_prices_can_share_an_order() {
+    for maximize in [false, true] {
+        for unit in [-3., 0.125, 1., 5., 8.] {
+            let p = scaled_bill(true, maximize, unit);
+
+            for weight in [-2., 0., 1., 4.] {
+                let trial =
+                    crate::pdlp::milp::units::reprice(&p, |i| if i == 8 { weight } else { -1. });
+                let solved = solve(&trial, &[4, 5, 6], 1e-8, || false).unwrap();
+                assert_eq!(solved.x[7], 10.);
+                assert_eq!(solved.violation, 0.);
+                assert_eq!(solved.objective, p.objective_value(&solved.x));
+                assert_eq!(solved.objective, if maximize { -9.875 } else { 10.125 });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rounded_bill_ratio_or_product_does_not_certify_an_optimum() {
+    let ids = [4, 5, 6];
+    let inexact = scaled_bill(true, false, 1f64.next_up());
+    assert!(Inventory::read(&inexact, &ids, &|| false).is_none());
+    let mut p = example(true, false);
+    let mut cost = p.objective().to_vec();
+    cost[7] = 1f64.next_up();
+    p.set_objective(cost).unwrap();
+    assert!(Inventory::read(&p, &ids, &|| false).is_none());
 }
 
 #[test]
