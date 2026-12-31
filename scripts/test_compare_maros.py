@@ -1,12 +1,14 @@
 """Check the Maros reader and every solver's dual mapping against the shared KKT check."""
 
+import io
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from compare_maros import SOLVERS, problem, score, solve
+from compare_maros import SOLVERS, main, problem, score, solve
 from verify_maros import load
 
 # min x1^2/2 + x2^2/2 + x3^2/2 - 3 x1 + x2 - 2 x3 + 5 x4 with x4 fixed at 0.5,
@@ -60,6 +62,22 @@ class MarosTest(unittest.TestCase):
         a = self.lp.a_matrix_
         tiny = self.lp.row_names_.index("TINY")
         self.assertEqual(a.value_[a.start_[tiny]:a.start_[tiny + 1]], [1e-20, 1e-9])
+
+    def test_two_frozen_builds_alternate_without_rebuilding(self):
+        argv = ["compare", "--only", "aug2d", "--solvers", "jkopt", "--rounds", "2",
+                "--baseline", "old", "--candidate", "new"]
+        with (
+            patch("sys.argv", argv),
+            patch("sys.stdout", new_callable=io.StringIO),
+            patch("sys.stderr", new_callable=io.StringIO),
+            patch("compare_maros.bench_binary.build") as build,
+            patch("compare_maros.read", return_value=(self.solver, self.lp)),
+            patch("compare_maros.run_jkopt", return_value=("TimeLimit", False, 10, None, None)) as run,
+        ):
+            main()
+        build.assert_not_called()
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [Path(n).resolve() for n in ("old", "new", "new", "old")])
 
     def check(self, name, flip=False):
         status, ok, seconds, x, y = solve(name, problem(self.lp, self.hessian), 1e-8, 0.0, 10.0)

@@ -381,8 +381,13 @@ def main():
     parser.add_argument("--solvers", nargs="+", choices=(*SOLVERS, "gurobi"), default=list(SOLVERS),
                         help="include Gurobi via uv run --with gurobipy")
     parser.add_argument("--baseline", type=Path, help="also run a saved Maros bench executable")
+    parser.add_argument("--candidate", type=Path, help="use a saved executable for jkopt")
     options = parser.parse_args()
     binaries = {}
+    if options.candidate:
+        if "jkopt" not in options.solvers:
+            parser.error("--candidate requires jkopt in --solvers")
+        binaries["jkopt"] = options.candidate.resolve()
     if options.baseline:
         binaries["baseline"] = options.baseline.resolve()
         options.solvers.insert(0, "baseline")
@@ -408,7 +413,7 @@ def main():
     workers = {name: Worker(name) for name in versions}
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        if "jkopt" in options.solvers:
+        if "jkopt" in options.solvers and "jkopt" not in binaries:
             binaries["jkopt"] = bench_binary.build(directory, "maros", ["direct"])
         for trial in range(options.rounds):
             for index, case in enumerate(cases):
