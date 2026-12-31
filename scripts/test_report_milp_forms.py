@@ -230,32 +230,45 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual((trials, recovered), (42, 26))
 
     def test_saved_balances(self):
-        import csv
-        from saved_milp import TABLES
-
         self.check_saved_suite("balances", 192, (20972, 21123, 12667, 12818))
         # The conflicting transfer hints used to erase an independent
         # price signal. Check every presentation of the full sample.
+        self.check_sample_layouts("balances", 113, 108)
+
+    def test_saved_purchases(self):
+        self.check_saved_suite("purchases", 191, (24264, 24491, 9023, 9250))
+        self.check_sample_layouts("purchases", 185, 180, faster={"qnet1"})
+
+    def check_sample_layouts(self, suite, repeats, distinct, faster=()):
+        import csv
+        from saved_milp import TABLES
+
         trials = supplied = 0
         forms = set()
-        with (TABLES / "balances" / "runs.tsv").open() as manifest:
+        with (TABLES / suite / "runs.tsv").open() as manifest:
             for run in csv.DictReader(manifest, delimiter="\t"):
-                if run["tool"] != "jkopt" or "--panel sample" not in run["options"]:
+                if (run["tool"] != "jkopt" or "--panel sample" not in run["options"]
+                        or "--only" in run["options"].split()):
                     continue
-                with (TABLES / "balances" / (run["table"] + ".tsv")).open() as stream:
+                with (TABLES / suite / (run["table"] + ".tsv")).open() as stream:
                     rows = csv.DictReader(stream, delimiter="\t")
                     for left, right in zip(rows, rows, strict=True):
                         a, b = sorted((left, right), key=lambda r: r["build"])
                         tag = (run["table"], b["name"], b["order"])
-                        for key in ("status", "objective", "bound", "residual", "nodes", "iterations"):
-                            self.assertEqual(a[key], b[key], (tag, key))
+                        if b["name"] in faster:
+                            self.assertEqual(a["audited"], "1", tag)
+                            for key in ("nodes", "iterations"):
+                                self.assertLess(int(b[key]), int(a[key]), (tag, key))
+                        else:
+                            for key in ("status", "objective", "bound", "residual", "nodes", "iterations"):
+                                self.assertEqual(a[key], b[key], (tag, key))
                         self.assertEqual(b["audited"], "1", tag)
                         self.assertEqual(b["accepted"] == "0", b["name"] == "ic97_potential", tag)
                         forms.add((b["form"], b["order"]))
                         trials += 1
                         supplied += int(b["accepted"])
-        self.assertEqual((trials, supplied), (113 * 24, 113 * 23))
-        self.assertEqual(len(forms), 108)
+        self.assertEqual((trials, supplied), (repeats * 24, repeats * 23))
+        self.assertEqual(len(forms), distinct)
 
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"

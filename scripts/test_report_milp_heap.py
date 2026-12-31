@@ -359,12 +359,7 @@ class HeapRecord(unittest.TestCase):
                     self.assertFalse(b["objective"], tag)
                     empty += 1
                     continue
-                self.assertEqual(b["status"], "Optimal", tag)
-                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
-                reference = float(case["objective"])
-                for key in ("objective", "bound"):
-                    self.assertAlmostEqual(float(b[key]), reference,
-                                           delta=1e-8 * max(1.0, abs(reference)), msg=tag)
+                self.check_optimum(case, b, tag)
             elif name == "heap-transfer-control" or (
                 name == "heap-wide-prices" and case["name"] in ("mad", "tr12-30", "supportcase20")
             ):
@@ -378,6 +373,45 @@ class HeapRecord(unittest.TestCase):
                 for key in FIELDS[:7]:
                     self.assertEqual(a[key], b[key], (tag, key))
         self.assertEqual((trials, empty, lps, pivots), (17832, 553, 32, 1274))
+
+    def test_saved_purchases_heap(self):
+        generated = fresh = coupled = tight = 0
+        for run, case, a, b in self.saved_pairs(
+            "purchases", 151, (19752, 0, 0, 0)
+        ):
+            name = run["table"]
+            tag = (name, case["name"])
+            if case["manifest"] == "generated":
+                generated += 1
+                fresh += name.startswith("heap-transfer-")
+                for key in FIELDS[7:]:
+                    self.assertLess(int(b[key]), int(a[key]), (tag, key))
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            elif case["name"] == "qnet1":
+                coupled += name.startswith("heap-coupled-")
+                tight += name.startswith("heap-limit-")
+                for key in FIELDS[5:]:
+                    self.assertLess(int(b[key]), int(a[key]), (tag, key))
+                if name.startswith("heap-limit-"):
+                    self.assertEqual(a["status"], "NodeLimit", tag)
+                    self.assertEqual((b["nodes"], b["iterations"]), ("29", "1757"), tag)
+                elif name.startswith("heap-coupled-"):
+                    self.assertEqual((b["nodes"], b["iterations"]), ("31", "1795"), tag)
+            else:
+                for key in FIELDS[:7]:
+                    self.assertEqual(a[key], b[key], (tag, key))
+                continue
+
+            self.check_optimum(case, b, tag)
+        self.assertEqual((generated, fresh, coupled, tight), (19344, 1104, 72, 72))
+
+    def check_optimum(self, case, row, tag):
+        self.assertEqual(row["status"], "Optimal", tag)
+        self.assertLessEqual(float(row["violation"]), 1e-8, tag)
+        reference = float(case["objective"])
+        for key in ("objective", "bound"):
+            self.assertAlmostEqual(float(row[key]), reference,
+                                   delta=1e-8 * max(1.0, abs(reference)), msg=tag)
 
     def test_saved_throughput_heap(self):
         self.check_simplex_heap("throughput", 12, (374, 0, 0, 0))
