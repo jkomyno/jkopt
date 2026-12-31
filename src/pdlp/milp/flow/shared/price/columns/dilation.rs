@@ -6,6 +6,7 @@
 //! costs and checked plan alone decide whether to close the gap.
 
 use super::super::{MAX_TOLL, rounded};
+use super::ties::{self, Outcome};
 use super::{Column, Model, PERIODS, PRODUCTS, SCALE, dot, priced};
 
 // Store only the lower triangle. P starts at r² I. Keep P times
@@ -150,7 +151,10 @@ pub(in super::super::super) fn support(
     }
     let damping = (1 + active.min(16)) as f64;
 
-    for _ in 0..96 {
+    let mut high = i64::MIN;
+    let mut saved = [0; PERIODS];
+    let rounds = if n <= 24 { 96 } else { 160 };
+    for round in 0..rounds {
         if stop() {
             return false;
         }
@@ -164,6 +168,30 @@ pub(in super::super::super) fn support(
         let target = rounded(*best);
         if slope.iter().all(|&d| d <= 0.) && model.accept(amounts, target..=target, x).is_some() {
             return true;
+        }
+
+        let improved = value > high;
+        if improved {
+            high = value;
+            saved[..n].copy_from_slice(&tolls[..n]);
+        }
+        let gap = target * SCALE - high;
+        // Exact ties can settle a full line immediately. Otherwise
+        // try the best prices partway through and once at the end.
+        if improved && gap == 0 || round == 47 && gap > 0 {
+            match ties::balance(
+                model,
+                &saved[..n],
+                amounts,
+                (target, gap),
+                x,
+                stop,
+                if gap == 0 { 1 << 16 } else { 1 << 12 },
+            ) {
+                Outcome::Found => return true,
+                Outcome::Interrupted => return false,
+                Outcome::Miss => {}
+            }
         }
 
         if let Some(old) = previous {
@@ -195,5 +223,9 @@ pub(in super::super::super) fn support(
         }
         previous = Some(value);
     }
-    false
+    let target = rounded(*best);
+    let gap = target * SCALE - high;
+    gap > 0
+        && ties::balance(model, &saved[..n], amounts, (target, gap), x, stop, 1 << 16)
+            == Outcome::Found
 }

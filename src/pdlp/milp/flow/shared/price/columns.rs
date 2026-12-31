@@ -15,6 +15,7 @@ use super::{Line, Lot, Model, PERIODS, SCALE, orders};
 use crate::pdlp::milp::flow::intervals::crossing;
 
 mod dilation;
+mod ties;
 pub(in super::super) use dilation::support;
 
 const ROWS: usize = PERIODS + PRODUCTS;

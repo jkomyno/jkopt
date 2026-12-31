@@ -74,6 +74,16 @@ fn interrupted_and_complete_prices_bound_every_joint_stock_optimum() {
         };
         let exact = exact as i64;
 
+        let mut priced_bound = 0;
+        x.fill(-1.);
+        let witness = support(&model, &vec![0; n], &mut priced_bound, &mut x, &|| false);
+        assert!(super::super::rounded(priced_bound) <= exact);
+        if witness {
+            assert_eq!(super::super::rounded(priced_bound), exact);
+            assert_eq!(value(&model, &x), exact);
+        } else {
+            assert!(x.iter().all(|&v| v == -1.));
+        }
         for mut budget in [0, 1, 3, 200] {
             let mut lower = 0;
 
@@ -233,6 +243,76 @@ fn closed_dates_avoid_a_sequence_of_prices_at_idle_setups() {
         assert_eq!(lower, 58 * SCALE);
         assert_eq!(value(&model, &x), 58);
     }
+}
+
+#[test]
+fn matching_a_scarce_date_can_require_backtracking_over_an_earlier_skip() {
+    // Any product may be made early at the same adjusted price.
+    // Only the 70-unit product fills the line. The two 40-unit
+    // products together overload it and either alone wastes capacity.
+    for time in [0, 3] {
+        for demands in [[70, 40, 40], [40, 70, 40], [40, 40, 70]] {
+            let model = line(vec![70 + time, 180], 3, |j, t| {
+                let now = t as u32;
+                ([now * demands[j], 70, 1 + now * time, now, 0, 70], time)
+            });
+            let cost = i64::from(83 + 2 * time);
+            let mut x = [-1.; 18];
+            let mut amounts = [0; 6];
+            for price in [SCALE, SCALE - 1] {
+                let gap = (SCALE - price) * i64::from(80 + 2 * time);
+                let mut run = |budget, visits, interrupt, x: &mut [f64]| {
+                    ties::balance(
+                        &model,
+                        &[price, 0],
+                        &mut amounts,
+                        (cost, budget),
+                        x,
+                        &|| interrupt,
+                        visits,
+                    )
+                };
+                x.fill(-1.);
+                assert_eq!(run(gap, 128, true, &mut x), ties::Outcome::Interrupted);
+                assert_eq!(run(gap, 1, false, &mut x), ties::Outcome::Miss);
+                if gap > 0 {
+                    assert_eq!(run(gap - 1, 128, false, &mut x), ties::Outcome::Miss);
+                }
+                assert_eq!(x, [-1.; 18]);
+                assert_eq!(run(gap, 128, false, &mut x), ties::Outcome::Found);
+                assert_eq!(value(&model, &x), cost);
+                for (j, &d) in demands.iter().enumerate() {
+                    assert_eq!(x[6 * j], if d == 70 { 70. } else { 0. });
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn interrupt_matching_after_the_first_complete_date() {
+    // All singletons are affordable. Cancel inside the search once
+    // it has committed more than one date, including tied branches.
+    let model = line(vec![PRODUCTS as u32; PERIODS], PRODUCTS, |_, _| {
+        ([1, PERIODS as u32, 0, 0, 0, PERIODS as u32], 0)
+    });
+    let calls = std::cell::Cell::new(0);
+    let mut x = vec![-1.; 3 * model.lots.len()];
+    let status = ties::balance(
+        &model,
+        &[0; PERIODS],
+        &mut vec![0; model.lots.len()],
+        (0, 0),
+        &mut x,
+        &|| {
+            let i = calls.get();
+            calls.set(i + 1);
+            i == PRODUCTS + 1
+        },
+        1 << 16,
+    );
+    assert_eq!(status, ties::Outcome::Interrupted);
+    assert!(x.iter().all(|&v| v == -1.));
 }
 
 #[test]
