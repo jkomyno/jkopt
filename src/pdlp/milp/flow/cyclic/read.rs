@@ -3,6 +3,10 @@
 use super::super::super::{links::gated_columns, rounding::product, units};
 use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, effort};
 
+// Up to 1,024 switches, 1,024 order and stock pairs and sixteen bills.
+const MAX_SWITCHES: usize = 1024;
+const MAX_CONTINUOUS: usize = 2 * 1024 + 16;
+const MAX_COLUMNS: usize = MAX_SWITCHES + MAX_CONTINUOUS;
 const MAX_FEES: usize = u16::BITS as usize;
 const MAX_MASKS: usize = 1 << 22;
 const MAX_WORK: u64 = 1 << 24;
@@ -19,9 +23,9 @@ fn amount(v: f64) -> Option<u32> {
 // A production order can imply one or more binary switches. For an
 // inequality sum(a_j x_j) <= M z we need only that the terms are
 // nonnegative and M > 0. The lift will check the actual capacity.
-fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<(u16, u16)> {
-    // At most 1,024 switches and 2,064 continuous variables.
-    let mut switches = Vec::new();
+fn links(p: &Problem, binary: &[bool], order: &[bool], reserve: usize) -> Vec<(u16, u16)> {
+    // Reserve space for one local and one shared switch per order.
+    let mut switches = Vec::with_capacity(reserve);
 
     for i in 0..p.num_rows() {
         if let Some((gate, columns)) = gated_columns(p, binary, i) {
@@ -36,6 +40,14 @@ fn links(p: &Problem, binary: &[bool], order: &[bool]) -> Vec<(u16, u16)> {
     switches
 }
 
+#[derive(Clone, Copy)]
+struct Balance {
+    next: u16,
+    order: u16,
+    demand: u32,
+    capacity: u32,
+}
+
 // Identify the two inputs in each balance before matching its capacity.
 // A missing capacity stays at zero and fails the positive demand check.
 fn balances(
@@ -43,14 +55,17 @@ fn balances(
     binary: &[bool],
     m: usize,
     order: &mut [bool],
-) -> Option<Vec<Option<(usize, Period)>>> {
+) -> Option<Vec<Option<Balance>>> {
     let n = p.num_vars();
     let vars = p.var_bounds();
     let rows = p.row_bounds();
     let a = p.constraints();
 
-    let mut stock = vec![false; n];
-    let mut balances = Vec::new();
+    // Save the defining row of each stock. The input columns can
+    // be classified once all output stocks are known. At most
+    // 8,192 rows, numbered from one here to leave zero unused.
+    let mut incoming = [0u16; MAX_COLUMNS];
+    let mut count = 0;
 
     for i in 0..p.num_rows() {
         let (cols, values) = a.row(i);
@@ -75,26 +90,32 @@ fn balances(
 
         if values[j] != values[h]
             || values[j] != lo.signum()
-            || std::mem::replace(&mut stock[t], true)
+            || std::mem::replace(&mut incoming[t], i as u16 + 1) != 0
         {
             return None;
         }
-        balances.push((t, cols[j] as usize, cols[h] as usize, amount(lo.abs())?));
+
+        count += 1;
     }
 
-    if !(2..=1024).contains(&balances.len())
-        || !(2 * balances.len()..=2 * balances.len() + 16).contains(&m)
-    {
+    if !(2..=1024).contains(&count) || !(2 * count..=2 * count + 16).contains(&m) {
         return None;
     }
 
-    let mut next = (0..n).map(|_| None).collect::<Vec<_>>();
+    let mut next = vec![None; n];
 
-    for (t, a, b, demand) in balances {
-        let (s, x) = if stock[a] { (a, b) } else { (b, a) };
+    for (t, &index) in incoming[..n].iter().enumerate() {
+        if index == 0 {
+            continue;
+        }
+        let i = usize::from(index - 1);
+        let (cols, _) = a.row(i);
+        let mut inputs = cols.iter().map(|&j| j as usize).filter(|&j| j != t);
+        let (a, b) = (inputs.next()?, inputs.next()?);
+        let (s, x) = if incoming[a] != 0 { (a, b) } else { (b, a) };
 
-        if !stock[s]
-            || stock[x]
+        if incoming[s] == 0
+            || incoming[x] != 0
             || std::mem::replace(&mut order[x], true)
             || next[s].is_some()
             || vars.lower()[s] < 0.
@@ -102,15 +123,12 @@ fn balances(
         {
             return None;
         }
-        next[s] = Some((
-            t,
-            Period {
-                stock: s,
-                order: x,
-                demand,
-                ..Period::default()
-            },
-        ));
+        next[s] = Some(Balance {
+            next: t as u16,
+            order: x as u16,
+            demand: amount(rows.lower()[i].abs())?,
+            capacity: 0,
+        });
     }
 
     for i in 0..p.num_rows() {
@@ -122,15 +140,19 @@ fn balances(
             continue;
         }
 
-        let (s, x) = if stock[u as usize] { (u, v) } else { (v, u) };
+        let (s, x) = if incoming[u as usize] != 0 {
+            (u, v)
+        } else {
+            (v, u)
+        };
         let cap = if a == 1. {
             rows.upper()[i]
         } else {
             -rows.lower()[i]
         };
 
-        if let Some((_, stage)) = &mut next[s as usize]
-            && stage.order == x as usize
+        if let Some(stage) = &mut next[s as usize]
+            && u32::from(stage.order) == x
             && let Some(value) = amount(cap)
         {
             stage.capacity = value;
@@ -143,11 +165,11 @@ fn balances(
 // variables can be priced directly as well. Insist on exact ratios
 // and products before adding the two prices in fixed point.
 fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, Vec<Bill>)> {
-    let mut rates = p
-        .objective()
-        .iter()
-        .map(|&v| scaled(p.sense().sign() * v, PRICE, 80))
-        .collect::<Option<Vec<_>>>()?;
+    let mut rates = Vec::with_capacity(p.num_vars());
+
+    for &v in p.objective() {
+        rates.push(scaled(p.sense().sign() * v, PRICE, 80)?);
+    }
 
     let mut bills = Vec::new();
 
@@ -156,7 +178,8 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
         let vars = p.var_bounds();
         let rows = p.row_bounds();
 
-        let mut count = vec![0; p.num_vars()];
+        // At most 8,192 rows with one entry per column in each.
+        let mut count = [0u16; MAX_COLUMNS];
 
         for &j in a.col_idx() {
             count[j as usize] += 1;
@@ -300,8 +323,8 @@ impl Inventory {
         let n = p.num_vars();
         let m = n.checked_sub(ids.len())?;
 
-        if !(1..=1024).contains(&ids.len())
-            || !(4..=2064).contains(&m)
+        if !(1..=MAX_SWITCHES).contains(&ids.len())
+            || !(4..=MAX_CONTINUOUS).contains(&m)
             || p.num_rows() > 8192
             || p.constraints().nnz() > 65536
             || stop()
@@ -311,14 +334,15 @@ impl Inventory {
 
         let binary = binary_mask(p.var_bounds(), ids)?;
 
-        let mut order = vec![false; n];
-        let mut next = balances(p, &binary, m, &mut order)?;
+        let mut flags = [false; MAX_COLUMNS];
+        let order = &mut flags[..n];
+        let mut next = balances(p, &binary, m, order)?;
         let outputs = m - 2 * order.iter().filter(|&&b| b).count();
         let (rates, bills) = charges(p, &binary, outputs)?;
-        let switches = links(p, &binary, &order);
+        let switches = links(p, &binary, order, m - outputs);
 
         // After deduplication a gate can serve at most 1,024 orders.
-        let mut uses = vec![0u16; n];
+        let mut uses = [0u16; MAX_COLUMNS];
 
         for &(_, gate) in &switches {
             uses[usize::from(gate)] += 1;
@@ -326,7 +350,7 @@ impl Inventory {
 
         let mut fees = Vec::new();
 
-        let mut bits = vec![0u16; n];
+        let mut bits = [0u16; MAX_COLUMNS];
 
         for &j in ids {
             if uses[j] > 1 && rates[j] > 0 {
@@ -351,7 +375,15 @@ impl Inventory {
             let mut j = first;
 
             loop {
-                let (t, mut stage) = next[j].take()?;
+                let link = next[j].take()?;
+                let t = usize::from(link.next);
+                let mut stage = Period {
+                    stock: j,
+                    order: usize::from(link.order),
+                    demand: link.demand,
+                    capacity: link.capacity,
+                    ..Period::default()
+                };
 
                 if stage.capacity < stage.demand {
                     return None;
