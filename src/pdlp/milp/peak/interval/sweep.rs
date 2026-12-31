@@ -13,6 +13,7 @@ struct Sweep<'a> {
     periods: usize,
     left: usize,
     first: u32,
+    backward: bool,
 }
 
 impl Sweep<'_> {
@@ -76,8 +77,21 @@ impl Sweep<'_> {
                 if job.weight > need {
                     continue;
                 }
-                let k = job.choices.partition_point(|(_, r)| r.start < t);
-                let (j, span) = &job.choices[k];
+                let (j, span) = if self.backward {
+                    // Equal ends may be separated by longer placements
+                    // in the ordering by start. Take the latest start.
+                    let (j, r) = job
+                        .choices
+                        .iter()
+                        .rev()
+                        .find(|(_, r)| r.end == self.periods - t)
+                        .unwrap();
+                    (j, t..self.periods - r.start)
+                } else {
+                    let k = job.choices.partition_point(|(_, r)| r.start < t);
+                    let (j, r) = &job.choices[k];
+                    (j, r.clone())
+                };
                 if self.room[span.clone()].iter().any(|&v| v < job.weight) {
                     continue;
                 }
@@ -114,6 +128,32 @@ pub(super) fn fill(
     x: &mut [f64],
     stop: &impl Fn() -> bool,
 ) -> bool {
+    // The tight end of a schedule may be last. A reverse pass puts
+    // heavier jobs first. Varying fixed loads can also leave only a
+    // few feasible slots for them near the front.
+    search(jobs, fixed, target, x, stop, Pass::Windows)
+        || (!stop() && search(jobs, fixed, target, x, stop, Pass::Last))
+        || (!stop()
+            && fixed.iter().any(|&v| v != fixed[0])
+            && search(jobs, fixed, target, x, stop, Pass::First))
+}
+
+enum Pass {
+    Windows,
+    Last,
+    First,
+}
+
+fn search(
+    jobs: &[Job],
+    fixed: &[i64],
+    target: i64,
+    x: &mut [f64],
+    stop: &impl Fn() -> bool,
+    pass: Pass,
+) -> bool {
+    let backward = matches!(pass, Pass::Last);
+    let heavy = !matches!(pass, Pass::Windows);
     let mut tab = Sweep {
         jobs,
         order: std::array::from_fn(|i| i),
@@ -123,6 +163,7 @@ pub(super) fn fill(
         expired: [0; 257],
         left: 0,
         first: 0,
+        backward,
     };
     for (&v, c) in fixed.iter().zip(&mut tab.room) {
         if v > target {
@@ -130,17 +171,29 @@ pub(super) fn fill(
         }
         *c = target - v;
     }
+    if backward {
+        tab.room[..fixed.len()].reverse();
+    }
     let mut slack = tab.room[..fixed.len()].iter().sum::<i64>();
-    tab.order[..jobs.len()]
-        .sort_unstable_by_key(|&i| (jobs[i].choices.len(), std::cmp::Reverse(jobs[i].weight)));
+    if !heavy {
+        tab.order[..jobs.len()]
+            .sort_unstable_by_key(|&i| (jobs[i].choices.len(), std::cmp::Reverse(jobs[i].weight)));
+    }
     for (i, &j) in tab.order[..jobs.len()].iter().enumerate() {
         let job = &jobs[j];
-        tab.expired[job.choices.last().unwrap().1.start + 1] |= 1 << i;
+        let mut last = 0;
         let mut shortest = fixed.len();
         for (_, r) in &job.choices {
-            tab.start[r.start] |= 1 << i;
+            let t = if backward {
+                fixed.len() - r.end
+            } else {
+                r.start
+            };
+            last = last.max(t);
+            tab.start[t] |= 1 << i;
             shortest = shortest.min(r.len());
         }
+        tab.expired[last + 1] |= 1 << i;
         slack -= job.weight * shortest as i64;
     }
     if slack < 0 {
@@ -150,7 +203,11 @@ pub(super) fn fill(
         tab.expired[i] |= tab.expired[i - 1];
     }
     let open = u64::MAX >> (64 - jobs.len());
-    let rounds = if slack > 0 { jobs.len().min(16) } else { 1 };
+    let rounds = if !heavy && slack > 0 {
+        jobs.len().min(16)
+    } else {
+        1
+    };
     for turn in 0..rounds {
         tab.first = turn as u32;
         tab.left = TRIES / rounds;
@@ -182,6 +239,19 @@ mod tests {
         assert_eq!(x, [0.; 64]);
         assert!(fill(&jobs, &fixed, target, &mut x, &|| false));
         assert_eq!(x, [1.; 64]);
+    }
+
+    #[test]
+    fn a_restricted_job_can_start_at_the_other_end_of_an_idle_run() {
+        let jobs = [Job {
+            weight: 6,
+            choices: vec![(0, 1..3), (1, 2..4), (2, 3..4)],
+        }];
+        let fixed = [0; 4];
+        let mut x = [0.; 3];
+        assert!(!search(&jobs, &fixed, 6, &mut x, &|| false, Pass::Windows));
+        assert!(fill(&jobs, &fixed, 6, &mut x, &|| false));
+        assert_eq!(x, [0., 0., 1.]);
     }
 
     #[test]
