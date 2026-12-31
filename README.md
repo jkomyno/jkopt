@@ -151,70 +151,34 @@ All 24 MILPs finished within one second each. The supplied references
 accepted **23/24**. An [independent integer proof](benchmarks/milp-sample.md#why-the-scores-differ)
 confirms the disputed objective, giving **24/24** with audited references.
 
-When the benchmark [split variables across columns](benchmarks/milp-copies.md),
-jkopt recovered all 144 audited passes, up from 19. The supplied
-references accepted 138. Across the 144 solves, time fell from 127.24
-to 9.47 seconds. On [two wider routing problems](benchmarks/milp-routes.md),
-passes rose from 110 to 196 of 196. All 196 finished before the first LP.
+The [latest MILP comparison](benchmarks/milp-throughput.md#sample-and-wider-controls)
+used one CPU thread and the same one-second limit. Each trial checked
+the returned point against the input and the original model.
 
-The [latest sample comparison](benchmarks/milp-orders.md#sample-and-wider-controls)
-kept 1,176/1,176 audited and 1,127/1,176 supplied passes over 49 trials
-per model. Every solve finished in under 490 ms.
-On [seven wider models](benchmarks/milp-groups.md#public-models)
-all 329 trials finished before the first LP. On [33 layouts of `aligninq`](benchmarks/milp-choices.md#public-models)
-the solver closed every gap in under 601 ms. All 33 had previously
-timed out.
+| MILP panel | Supplied checks | Audited checks |
+| --- | ---: | ---: |
+| 24 models, 49 trials each | 1,127/1,176 | 1,176/1,176 |
+| Four extra rewrites per model | 92/96 | 96/96 |
+| 72 models, each of five rounds | 55/72 | 59/72 |
+| 72 models with signed copies and other changes | 54/72 | 58/72 |
 
-On the wider panel, supplied passes rose from [33 to 51](benchmarks/milp-sample.md),
-then [52](benchmarks/milp-fleet.md#public-controls),
-[53](benchmarks/milp-transport.md) and [54 of 72](benchmarks/milp-choices.md#sample-and-wider-controls).
-The [latest three rounds](benchmarks/milp-orders.md#sample-and-wider-controls)
-each reached 55 supplied and 59 audited passes with 13 timeouts.
-Combined rewrites reached 59 audited passes without copies and 58 with
-copies.
-At a 64-LP cap, [requested memory](benchmarks/milp-lines.md#allocation-counts)
-fell from 519 to 480 MB and allocations from 499,541 to 420,985.
-On six [equal-work controls](benchmarks/milp-coordinates.md#allocation-counts)
-with identical pivot counts, Rust allocation requests fell 81.3%
-and requested bytes fell 55.3%.
+The 49 trials per model used 73,657 fewer LP solves and 175,009 fewer
+pivots than `99393f81`. All of those savings came from proving
+`flugplinf` infeasible before the first LP. On [1,862 generated models](benchmarks/milp-elimination.md),
+the same method raised coverage from 686 to 2,846 of 2,846 trials
+at limits of one or 64 LPs.
 
-At the one-LP cap jkopt matched every independent reference in
-[1,200 small delivery trials](benchmarks/milp-delivery.md),
-[1,800 shared-vehicle trials](benchmarks/milp-fleet.md),
-[784 longer or rescaled schedules](benchmarks/milp-calendars.md),
-[1,504 trials including shifted integer domains](benchmarks/milp-coordinates.md),
-[2,816 transport trials](benchmarks/milp-transport.md#generated-models),
-[1,536 inventory trials](benchmarks/milp-inventory.md#generated-models),
-[3,868 route and control trials](benchmarks/milp-routes.md#generated-models),
-[2,808 scheduling trials](benchmarks/milp-shifts.md#generated-models),
-[2,812 grouping, scheduling and binary choice trials](benchmarks/milp-groups.md#generated-models)
-and [1,748 selection and production trials](benchmarks/milp-choices.md#generated-models).
-Across [2,736 cover and tree trials](benchmarks/milp-frontiers.md#generated-models)
-at caps of one or 64 LPs, passes rose from 2,069 to 2,736. The solver
-skipped all 11,362 LPs and 470,772 pivots in the earlier run.
-On [six public models](benchmarks/milp-restored.md#public-models), passes
-rose from 96 to 396 of 396 at a one-LP cap. On [351 independently
-checked inputs](benchmarks/milp-restored.md#generated-models) passes
-rose from 1,063 to 3,678 of 3,678. All finished before the first LP.
-On [shared production lines](benchmarks/milp-lines.md), `tr12-30`
-reached 130,596 in 116/116 trials without an LP. At a limit of one LP,
-passes on 5,772 generated inputs rose from 4,778 to 7,905 of 7,906.
-The [next comparison](benchmarks/milp-orders.md#generated-models) closed
-that gap and matched all 10,912 references on 8,246 inputs. Pivots
-fell from 27,494 to 13,745. On the [generated allocation probes](benchmarks/milp-orders.md#allocation-counts)
-requested bytes fell from 462.05 to 419.41 MB.
-On a 300-period schedule in 13 formulations and three orders each,
-passes rose from 12/39 to 39/39. [Peak live memory](benchmarks/milp-inventory.md#allocation-counts)
-on the combined rewrite fell from 83.64 to 2.66 MB.
-On `neos-4954672-berkel` it closed a 20.60% gap at 2,612,710.
-Reusing resource prices then cut the median from 38.54 to 9.85 ms
-and the relaxation count from 2,909 to 206.
+The wider panel still had 13 timeouts per round. Among the 65
+unfinished searches, 30 bounds improved and five weakened. On
+[14 fixed-work controls](benchmarks/milp-throughput.md#allocation-counts),
+the solver requested 541.14 MB across 771,772 allocations, down from
+682.08 MB across 901,429. The number of pivots stayed the same.
 
-On [60 periodic timetable trials](benchmarks/milp-windings.md),
-CPU instructions fell from 581.31 to 563.88 billion at the same pivot count.
-On `timtab1` the solver requested 8.12 MB in 117 allocations, down
-from 11.47 MB in 266. At matched limits every unfinished schedule
-in a separate 77-pair comparison gained a tighter lower bound.
+The [MILP studies](benchmarks/README.md#run-a-benchmark) cover price
+changes, shifts in integer domains, scheduling, transport and
+independent checks on generated models. On [periodic timetables](benchmarks/milp-windings.md)
+the solver still needs 169,133 pivots for `timtab1` in its original
+formulation.
 
 ### December 28 regression comparison
 

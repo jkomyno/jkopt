@@ -242,6 +242,17 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   the solver closed all 50 trials without an LP, up from zero.
   The 29-date gap closed at 1,727,002. Across 8,246 generated
   models, passes rose from 10,684 to 10,912 of 10,912 at one LP.
+- [x] **Eliminate bounded integer decisions with shared neighbors.**
+  [Stock balances and overlapping cost groups](benchmarks/milp-elimination.md#generated-models)
+  rose from 686 to 2,846 passes on 1,862 distinct inputs.
+  All finished before the first LP, including 1,692 extra trials.
+  On `flugplinf` all 50 layouts now prove infeasibility without an LP.
+- [x] **Reuse simplex work across branch relaxations.**
+  [Six rounds on 14 controls](benchmarks/milp-throughput.md#fixed-work)
+  kept every bound, objective, residual and pivot count. Retired
+  instructions fell 1.90% on the sum of per-model medians.
+  [Allocation requests](benchmarks/milp-throughput.md#allocation-counts)
+  fell from 901,429 to 771,772 on one pass through these controls.
 - [x] **Close the ten remaining cover trials.** Across
   [2,736 checks on 1,014 models](benchmarks/milp-frontiers.md#generated-models),
   passes rose from 2,069 to 2,736. All finished without an LP,
@@ -251,7 +262,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed all 396 checks, up from 96. Across 351 generated inputs,
   passes rose from 1,063 to 3,678 of 3,678. All finished without an LP.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-orders.md#sample-and-wider-controls)
+  [latest five rounds](benchmarks/milp-throughput.md#sample-and-wider-controls)
   reached 55/72 supplied and 59/72 audited. Thirteen inputs timed out.
   Both signed copies alone and combined changes without copies reached
   59 audited. With both, `ran14x18-disj-8` timed out, leaving 58.

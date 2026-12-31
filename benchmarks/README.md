@@ -21,54 +21,25 @@ explains the error estimates, limits and solver choices.
 
 ## Run a benchmark
 
-The [December 30 MILP comparison](milp-sample.md) includes the
-24-model sample, the 72-model panel, transformed formulations,
-independently enumerated inputs and memory traces.
-[Recount the supplied and audited scores](milp-sample.md#reproduce-the-comparison)
-from the saved rows or rerun the comparisons on new binaries.
-The [delivery comparison](milp-delivery.md) adds eight families with
-stock limits, dispatch charges and competing suppliers.
-The [shared-vehicle study](milp-fleet.md) measures divisible loads,
-longer calendars and a public delivery model at several search limits.
-The [follow-up](milp-calendars.md) tests reused prices, longer
-schedules and changes to physical units.
-The [coordinate study](milp-coordinates.md) shifts binary choices
-to consecutive integers, varies shared production limits and measures
-Rust allocation requests inside each solve.
-The [transport and cycle study](milp-transport.md) compares shipment
-prices, exact reference checks, CPU work and memory. It also examines
-a public model whose cheapest plan passes only within tolerance.
-The [inventory study](milp-inventory.md) checks direct and cumulative
-balances, changing tariffs and tight capacity against exhaustive
-stock transitions. The [periodic timetable study](milp-windings.md)
-measures CPU work on complete solves and lower bounds on interrupted
-searches. It also checks 192 schedules by exhaustive enumeration.
-The [signed column study](milp-copies.md) splits a decision across
-two variables. It checks projected points, exact generated optima
-and cumulative allocation counts across three builds.
-The [route study](milp-routes.md) checks fixed fees, bottlenecks
-and optional reserves against independent enumeration, then measures
-how much search and memory the solver saves on rewritten inputs.
-The [shift study](milp-shifts.md) checks changing workloads, due dates
-and resource scales against an independent enumeration of future loads.
-The [grouping study](milp-groups.md) compares schedules, partitions,
-allocations and binary products on 518 generated models. It also checks
-the quality of unfinished searches at fixed LP limits.
-The [binary choice and production study](milp-choices.md) revisits
-those limits, checks 364 generated models and reports which changes
-increased allocation counts, peak memory or search work.
-The [binary frontier study](milp-frontiers.md) checks independent
-answers on 1,014 cover and tree models, reports partial bounds and
-measures allocation reuse across 842 paired solves.
-The [load and scheduling study](milp-restored.md) checks six public
-models in 66 layouts each, compares 351 generated inputs with independent
-answers and repeats the sample 49 times per model.
-The [production line study](milp-lines.md) checks `tr12-30` and
-5,772 generated models, including larger orders and fractional
-capacity prices. It tracks the work spent finding a plan and
-verifying the bound. The [competing orders study](milp-orders.md)
-checks the remaining gap, adds five families of price and demand
-patterns and measures the cost of proving optimality on 8,246 inputs.
+The [MILP sample study](milp-sample.md) explains the 24-model sample and
+72-model panel. [Recount both scores](milp-sample.md#reproduce-the-comparison)
+using the supplied references or the separately audited ones.
+Each study below links to its paired measurements and reproduction commands.
+
+| MILP study | What changes across runs |
+| --- | --- |
+| [Delivery](milp-delivery.md) and [shared vehicles](milp-fleet.md) | Stock limits, dispatch charges, divisible loads and competing suppliers |
+| [Calendars](milp-calendars.md) and [shifts](milp-shifts.md) | Schedule length, workload, due dates, resource units and price reuse |
+| [Integer coordinates](milp-coordinates.md) and [signed copies](milp-copies.md) | Binary origins and decisions split across linked columns, with heap counters |
+| [Transport](milp-transport.md) and [routes](milp-routes.md) | Shipment prices, route structure and a cheapest plan that passes only within tolerance |
+| [Inventory](milp-inventory.md) | Direct and cumulative balances, changing tariffs and tight capacity |
+| [Periodic timetables](milp-windings.md) | CPU work on complete solves, bounds at fixed limits and 192 exhaustively checked schedules |
+| [Groups](milp-groups.md) and [binary choices](milp-choices.md) | Schedules, partitions, products, resource use and quality at fixed LP limits |
+| [Covers and trees](milp-frontiers.md) | Independent answers on 1,014 models and heap use across 842 paired solves |
+| [Load and scheduling](milp-restored.md) | Six public models in 66 layouts each and 351 independently checked inputs |
+| [Production lines](milp-lines.md) and [competing orders](milp-orders.md) | Setup costs and prices, demand histories and the work of closing the last gap |
+| [Local balances and costs](milp-elimination.md) | Signed rates, overlapping groups, continuous surcharges and infeasible budgets |
+| [LP throughput](milp-throughput.md) | MILP search at fixed LP limits and deadlines, allocation reuse and independent LP and QP checks |
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
