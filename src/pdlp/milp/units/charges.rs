@@ -10,7 +10,8 @@ use super::{Problem, parts, quotient};
 
 #[derive(Clone, Copy, Default)]
 struct Column {
-    degree: u32,
+    // At most one occurrence per row and at most 32768 rows.
+    degree: u16,
     integer: bool,
 }
 
@@ -18,17 +19,41 @@ struct Column {
 // that removes its price. Prefer a strict majority. Two disagreeing
 // votes can come from opposite charges with one variable fixed to
 // zero. Center the pair instead of choosing one orientation.
-fn proposal(votes: &mut [f64], fixed: bool) -> f64 {
-    if fixed && let [a, b] = votes {
-        return *a * 0.5 + *b * 0.5;
-    }
-    let (_, mid, _) = votes.select_nth_unstable_by(votes.len() / 2, f64::total_cmp);
-    let price = *mid;
+fn proposal(mut votes: impl Iterator<Item = (f64, bool)> + Clone) -> Option<f64> {
+    let check = votes.clone();
+    let (a, fixed) = votes.next()?;
+    let Some((b, other)) = votes.next() else {
+        return Some(a);
+    };
 
-    if votes.iter().filter(|&&v| v == price).count() > votes.len() / 2 {
-        price
+    // Cancel unequal pairs. A strict majority survives. When the
+    // remaining count alone is inconclusive, verify with one scan.
+    let mut choice = a;
+    let mut support = if a == b { 2 } else { 0 };
+    let mut n = 2;
+    for (price, _) in votes {
+        n += 1;
+
+        if support == 0 {
+            choice = price;
+            support = 1;
+        } else if price == choice {
+            support += 1;
+        } else {
+            support -= 1;
+        }
+    }
+
+    if n == 2 && (fixed || other) {
+        return Some(a * 0.5 + b * 0.5);
+    }
+    if support != 0
+        && choice != 0.
+        && (support > n / 2 || check.filter(|&(v, _)| v == choice).count() > n / 2)
+    {
+        Some(choice)
     } else {
-        0.
+        Some(0.)
     }
 }
 
@@ -93,7 +118,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
             continue;
         }
 
-        rows.push(i);
+        rows.push(i as u16);
 
         for &j in js {
             col[j as usize].degree += 1;
@@ -103,7 +128,6 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     let mut cost = p.objective().to_vec();
     let mut offset = p.offset();
     let mut tail = 0.;
-    let mut votes = Vec::new();
     let mut left = 1_048_576usize;
 
     // Unpriced switches can leave costs on continuous flows. Give
@@ -119,7 +143,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
             let mut progress = false;
 
             for processed in 0..rows.len() {
-                let row = rows[first];
+                let row = usize::from(rows[first]);
                 let (js, coeff) = a.row(row);
                 left = left.checked_sub(js.len())?;
 
@@ -127,24 +151,13 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     return None;
                 }
 
-                votes.clear();
-
-                let mut fixed = false;
-                let mut pairs = 0;
-
-                for (&j, &value) in js.iter().zip(coeff) {
+                let votes = js.iter().zip(coeff).filter_map(|(&j, &value)| {
                     let j = j as usize;
-
-                    if integers && !col[j].integer {
-                        continue;
-                    }
-                    if col[j].degree == 2 {
-                        pairs += 1;
-                    }
                     if col[j].degree != 1
+                        || (integers && !col[j].integer)
                         || (vars.lower()[j].is_infinite() && vars.upper()[j].is_infinite())
                     {
-                        continue;
+                        return None;
                     }
 
                     // Ignore fine residuals that would spread long
@@ -152,20 +165,20 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     let q = quotient(cost[j], value)
                         .filter(|&v| compact(v))
                         .unwrap_or(0.);
-                    votes.push(q);
-                    fixed |= vars.lower()[j] == 0. && vars.upper()[j] == 0.;
-                }
+                    Some((q, vars.lower()[j] == 0. && vars.upper()[j] == 0.))
+                });
 
-                if votes.is_empty() {
-                    if pairs > anchor.0 {
-                        anchor = (pairs, first);
+                let Some(choice) = proposal(votes) else {
+                    if !integers {
+                        let pairs = js.iter().filter(|&&j| col[j as usize].degree == 2).count();
+                        if pairs > anchor.0 {
+                            anchor = (pairs, first);
+                        }
                     }
 
                     first += 1;
                     continue;
-                }
-
-                let choice = proposal(&mut votes, fixed);
+                };
 
                 if choice != 0. {
                     // Intermediate offsets can need one more bit
@@ -199,7 +212,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     break;
                 }
 
-                for &j in a.row(rows.swap_remove(anchor.1)).0 {
+                for &j in a.row(usize::from(rows.swap_remove(anchor.1))).0 {
                     col[j as usize].degree -= 1;
                 }
             }
@@ -522,6 +535,32 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_finds_only_strict_majorities() {
+        assert_eq!(proposal(std::iter::empty()), None);
+        for n in 1..=8 {
+            for mut code in 0..3_usize.pow(n) {
+                let votes: Vec<_> = (0..n)
+                    .map(|_| {
+                        let v = [-2., 0., 3.][code % 3];
+                        code /= 3;
+                        v
+                    })
+                    .collect();
+                let expected = votes
+                    .iter()
+                    .copied()
+                    .find(|&v| votes.iter().filter(|&&x| x == v).count() > votes.len() / 2)
+                    .unwrap_or(0.);
+                assert_eq!(
+                    proposal(votes.iter().map(|&v| (v, false))),
+                    Some(expected),
+                    "{votes:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn skip_inequalities_and_ambiguous_prices() {
         let p = chain(0.);
         let q = p
@@ -531,8 +570,7 @@ mod tests {
             )
             .unwrap();
         assert!(restore(&q, &[0, 1], || false).is_none());
-        assert_eq!(proposal(&mut [3., 7.], false), 0.);
-        assert_eq!(proposal(&mut [3., 7.], true), 5.);
-        assert_eq!(proposal(&mut [3., 7., 3.], false), 3.);
+        assert_eq!(proposal([(3., false), (7., false)].into_iter()), Some(0.));
+        assert_eq!(proposal([(3., false), (7., true)].into_iter()), Some(5.));
     }
 }
