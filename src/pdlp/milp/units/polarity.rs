@@ -107,6 +107,54 @@ fn mixed_degrees(p: &Problem, votes: &[Vote], degree: &mut [u8]) -> bool {
     !used.contains(&1) && used.contains(&2) && used.contains(&3)
 }
 
+// Reversing the price of an arc can give it a misleading orientation.
+// If the assigned arcs in a one-sided row have a common direction,
+// try that same direction for the other arcs in the row. Intersect
+// the evidence across rows. The model reader checks all balances.
+fn orient_arcs(
+    p: &Problem,
+    votes: &mut [Vote],
+    degree: &[u8],
+    stop: &dyn Fn() -> bool,
+) -> Option<()> {
+    let b = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(256) && stop() {
+            return None;
+        }
+        if b.lower()[i].is_finite() == b.upper()[i].is_finite() {
+            continue;
+        }
+        let (cols, a) = p.constraints().row(i);
+        let mut signs = cols.iter().zip(a).filter_map(|(&j, &v)| {
+            let j = j as usize;
+
+            if degree[j] == 3 && votes[j].level >= Signal::Assignment {
+                votes[j].direction.map(|reverse| (v < 0.) != reverse)
+            } else {
+                None
+            }
+        });
+        let Some(direction) = signs.next() else {
+            continue;
+        };
+
+        if signs.any(|s| s != direction) {
+            continue;
+        }
+
+        for (&j, &v) in cols.iter().zip(a) {
+            let j = j as usize;
+
+            if degree[j] == 2 {
+                votes[j].record(Signal::Assignment, (v < 0.) != direction);
+            }
+        }
+    }
+    Some(())
+}
+
 fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vote>> {
     let vars = p.var_bounds();
     let bit = |j| consecutive(vars.lower()[j], vars.upper()[j]);
@@ -388,6 +436,10 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
                 }
             }
         }
+    }
+
+    if flow {
+        orient_arcs(p, &mut votes, &degree, stop)?;
     }
 
     votes.iter().any(|v| v.reverse()).then_some(votes)
@@ -711,28 +763,32 @@ mod tests {
     }
 
     #[test]
-    fn one_incoming_edge_is_not_a_complemented_service_choice() {
-        // Two services and one depot. Node 0 has three outgoing
-        // choices and just one incoming edge, the last column. A
-        // cover gives its direction even when every bit can flip.
+    fn oriented_service_choices_identify_transfers_despite_repricing() {
+        // Two services and two depots. Service 0 has three outgoing
+        // choices and just one incoming edge, column 7. The last two
+        // arcs connect the depots. Neither of the four-term capacity
+        // rows gives their orientation without the service choices.
         let rows: &[&[i32]] = &[
             &[1, 2, 3],
             &[4, 5, 6],
             &[1, 2, 3, -7],
             &[4, 5, 6, -1, -2],
-            &[7, -3, -4, -5, -6],
+            &[7, 8, -3, -9],
+            &[9, -4, -5, -6, -8],
             &[7, 4, 5],
+            &[1, 2, 7, 8],
+            &[-3, -4, -5, -9],
         ];
 
-        for mask in 0..128 {
+        for mask in 0..512 {
             let reversed = |j: usize| mask & (1 << j) != 0;
             let mut entries = Vec::new();
-            let mut lo = vec![1., 1., 0., 0., 0., 1.];
+            let mut lo = vec![1., 1., 0., 0., 0., 0., 1., 2., -2.];
 
             for (i, &row) in rows.iter().enumerate() {
                 for &edge in row {
                     let j = edge.unsigned_abs() as usize - 1;
-                    let sign = edge.signum() as f64;
+                    let sign = f64::from(edge.signum());
 
                     if reversed(j) {
                         lo[i] -= sign;
@@ -741,23 +797,31 @@ mod tests {
                 }
             }
             let mut hi = lo.clone();
-            hi[5] = f64::INFINITY;
+            hi[6] = f64::INFINITY;
+            lo[7] = f64::NEG_INFINITY;
+            hi[8] = f64::INFINITY;
             let p = Problem::minimize(
-                vec![0.; 7],
-                Csr::from_triplets(6, 7, entries).unwrap(),
+                vec![-1.; 9],
+                Csr::from_triplets(9, 9, entries).unwrap(),
                 Bounds::new(lo, hi).unwrap(),
-                Bounds::new(vec![0.; 7], vec![1.; 7]).unwrap(),
+                Bounds::new(vec![0.; 9], vec![1.; 9]).unwrap(),
             )
+            .unwrap()
+            .with_offset(20.)
             .unwrap();
-            let advice = advise(&p, &[6, 1, 3, 2, 0, 4, 5], &|| false);
+            let result = restore(&p, &[6, 8, 1, 3, 2, 0, 4, 7, 5], &|| false);
+            let Some(change) = result else {
+                assert_eq!(mask, 0);
+                continue;
+            };
 
-            for j in 0..7 {
-                assert_eq!(
-                    advice.as_ref().is_some_and(|v| v[j].reverse()),
-                    reversed(j),
-                    "mask {mask}, column {j}"
-                );
+            let mut point = [0.; 9];
+            change.expand(&mut point);
+
+            for (j, &value) in point.iter().enumerate() {
+                assert_eq!(value, f64::from(reversed(j)), "mask {mask}, column {j}");
             }
+            assert_eq!(p.objective_value(&point), change.problem.offset());
         }
     }
 
