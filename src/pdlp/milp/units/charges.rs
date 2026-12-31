@@ -1,0 +1,297 @@
+//! A price on a balance can obscure the original pattern of zero costs.
+//! Look for a sparse representative of the objective modulo equalities.
+//! The choice of multiplier is heuristic. The substitution itself is exact.
+
+use super::super::{
+    reduce::exact,
+    rounding::{product, sum},
+};
+use super::{Problem, parts, quotient};
+
+#[derive(Clone, Copy, Default)]
+struct Column {
+    degree: u32,
+    integer: bool,
+}
+
+// A column in just one remaining equation nominates the multiplier
+// that removes its price. Prefer a strict majority. Two disagreeing
+// votes can come from opposite charges with one variable fixed to
+// zero. Center the pair instead of choosing one orientation.
+fn proposal(votes: &mut [f64], fixed: bool) -> f64 {
+    if fixed && let [a, b] = votes {
+        return *a * 0.5 + *b * 0.5;
+    }
+    let (_, mid, _) = votes.select_nth_unstable_by(votes.len() / 2, f64::total_cmp);
+    let price = *mid;
+
+    if votes.iter().filter(|&&v| v == price).count() > votes.len() / 2 {
+        price
+    } else {
+        0.
+    }
+}
+
+// Short significands are common in changes of units. Two 26-bit
+// inputs can be multiplied without losing a significand bit. All
+// operations still need an explicit exactness check.
+fn compact(v: f64) -> bool {
+    v.is_normal() && parts(v).0 < 1 << 26
+}
+
+fn update(old: f64, weight: f64, value: f64) -> Option<f64> {
+    exact(sum(old, exact(product(weight, value))?))
+}
+
+pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Problem> {
+    let a = p.constraints();
+    let bounds = p.row_bounds();
+    let vars = p.var_bounds();
+    let equations = || (0..p.num_rows()).filter(|&i| bounds.lower()[i] == bounds.upper()[i]);
+    let priced = |prices: &[f64]| prices.iter().filter(|&&v| v != 0.).count();
+    if p.num_vars() > 32768 || p.num_rows() > 32768 || a.nnz() > 262144 || stop() {
+        return None;
+    }
+    // Look for a balance with a majority of compact nonzero costs
+    // before allocating incidence counts. Isolated prices alone give
+    // little evidence for a shared charge.
+    if !equations().any(|i| {
+        let js = a.row(i).0;
+        js.len() >= 2
+            && js
+                .iter()
+                .filter(|&&j| compact(p.objective()[j as usize]))
+                .count()
+                > js.len() / 2
+    }) {
+        return None;
+    }
+
+    let mut col = vec![Column::default(); p.num_vars()];
+    for &j in ids {
+        col[j].integer = true;
+    }
+
+    let mut rows = Vec::with_capacity(equations().count());
+    for i in equations() {
+        let js = a.row(i).0;
+        // A singleton equation can price the endpoint of a chain.
+        // Count it so that endpoint cannot vote on the adjacent link.
+        if js.is_empty() {
+            continue;
+        }
+        rows.push(i);
+        for &j in js {
+            col[j as usize].degree += 1;
+        }
+    }
+
+    let mut cost = p.objective().to_vec();
+    let mut offset = p.offset();
+    let mut votes = Vec::new();
+    let mut left = 1_048_576usize;
+    // Unpriced switches can leave costs on continuous flows. Give
+    // integer leaves the first opportunity to reveal that pattern.
+    for integers in [true, false] {
+        while !rows.is_empty() {
+            if stop() {
+                return None;
+            }
+            let mut first = 0;
+            let mut anchor = (0, 0);
+            let mut progress = false;
+            for processed in 0..rows.len() {
+                let row = rows[first];
+                let (js, coeff) = a.row(row);
+                left = left.checked_sub(js.len())?;
+                if processed.is_multiple_of(256) && stop() {
+                    return None;
+                }
+                votes.clear();
+                let mut fixed = false;
+                let mut pairs = 0;
+                for (&j, &value) in js.iter().zip(coeff) {
+                    let j = j as usize;
+                    if integers && !col[j].integer {
+                        continue;
+                    }
+                    if col[j].degree == 2 {
+                        pairs += 1;
+                    }
+                    if col[j].degree != 1
+                        || (vars.lower()[j].is_infinite() && vars.upper()[j].is_infinite())
+                    {
+                        continue;
+                    }
+                    // Ignore fine residuals that would spread long
+                    // significands to the rest of the equality.
+                    let q = quotient(cost[j], value)
+                        .filter(|&v| compact(v))
+                        .unwrap_or(0.);
+                    votes.push(q);
+                    fixed |= vars.lower()[j] == 0. && vars.upper()[j] == 0.;
+                }
+
+                if votes.is_empty() {
+                    if pairs > anchor.0 {
+                        anchor = (pairs, first);
+                    }
+                    first += 1;
+                    continue;
+                }
+
+                let choice = proposal(&mut votes, fixed);
+                if choice != 0. {
+                    offset = update(offset, choice, bounds.lower()[row])?;
+                }
+                for (&j, &value) in js.iter().zip(coeff) {
+                    let j = j as usize;
+                    col[j].degree -= 1;
+                    if choice != 0. {
+                        cost[j] = update(cost[j], -choice, value)?;
+                    }
+                }
+                rows.swap_remove(first);
+                progress = true;
+            }
+            if !progress {
+                // In a closed network only potential differences
+                // matter. Set one price to zero where this exposes
+                // the most new leaves. It is safe to do so even
+                // outside networks since no coefficient changes.
+                if integers || anchor.0 == 0 {
+                    break;
+                }
+                for &j in a.row(rows.swap_remove(anchor.1)).0 {
+                    col[j as usize].degree -= 1;
+                }
+            }
+        }
+    }
+    if priced(&cost) >= priced(p.objective()) || stop() {
+        return None;
+    }
+    let mut q = p.clone().with_offset(offset).ok()?;
+    q.set_objective(cost).ok()?;
+    Some(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    fn chain(offset: f64) -> Problem {
+        Problem::minimize(
+            vec![-0.5, -0.5, 1.5, 4., 5.],
+            Csr::from_triplets(
+                2,
+                5,
+                [(0, 0, 1.), (0, 1, 1.), (0, 2, 1.), (1, 2, 1.), (1, 3, 2.)],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![1., 1.]).unwrap(),
+            Bounds::new(vec![0.; 5], vec![1.; 5]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(offset)
+        .unwrap()
+    }
+
+    #[test]
+    fn integer_leaves_expose_exact_flow_prices_with_an_offset() {
+        let p = chain(-1.5);
+        let q = restore(&p, &[0, 1], || false).unwrap();
+        assert_eq!(q.objective(), &[0., 0., 0., 0., 5.]);
+        assert_eq!(q.offset(), 0.);
+        for mut x in [
+            [1., 0., 0., 0.5, 0.],
+            [0., 1., 0., 0.5, 0.],
+            [0., 0., 1., 0., 0.],
+        ] {
+            for y in [0., 0.25, 1.] {
+                x[4] = y;
+                assert_eq!(q.objective_value(&x), p.objective_value(&x));
+            }
+        }
+        assert!(restore(&q, &[0, 1], || false).is_none());
+    }
+
+    #[test]
+    fn an_endpoint_fixed_by_an_equation_does_not_vote_on_its_neighbor() {
+        let p = Problem::minimize(
+            vec![7., -3., 1.],
+            Csr::from_triplets(2, 3, [(0, 0, -1.), (0, 1, 1.), (1, 0, 1.)]).unwrap(),
+            Bounds::equal_to(vec![1., 1.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![4.; 3]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-1.)
+        .unwrap();
+        let q = restore(&p, &[2], || false).unwrap();
+        assert_eq!(q.objective(), &[0., 0., 1.]);
+        assert_eq!(q.offset(), 0.);
+        for y in 0..=4 {
+            assert_eq!(
+                q.objective_value(&[1., 2., y as f64]),
+                p.objective_value(&[1., 2., y as f64])
+            );
+        }
+    }
+
+    #[test]
+    fn a_cycle_needs_only_price_differences() {
+        let p = Problem::maximize(
+            vec![3., -5., 2., -7.],
+            Csr::from_triplets(
+                3,
+                4,
+                [
+                    (0, 0, 1.),
+                    (0, 2, -1.),
+                    (1, 0, -1.),
+                    (1, 1, 1.),
+                    (2, 1, -1.),
+                    (2, 2, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![0.; 3]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(9.)
+        .unwrap();
+        let q = restore(&p, &[2, 0, 1], || false).unwrap();
+        assert_eq!(q.objective(), &[0., 0., 0., -7.]);
+        for x in [[1., 1., 1., 0.], [0., 0., 0., 1.]] {
+            assert_eq!(q.objective_value(&x), p.objective_value(&x));
+        }
+    }
+
+    #[test]
+    fn interruption_and_loss_of_a_single_bit_leave_the_model_unchanged() {
+        let p = chain((1_u64 << 54) as f64);
+        assert!(restore(&p, &[0, 1], || false).is_none());
+        assert_eq!(p.objective(), &[-0.5, -0.5, 1.5, 4., 5.]);
+        assert!(restore(&chain(0.), &[0, 1], || true).is_none());
+        assert!(update(1., 1., f64::EPSILON / 2.).is_none());
+        assert!(update(0., 3., 1_f64.next_up()).is_none());
+        assert!(update(0., 0.5, f64::from_bits(1)).is_none());
+    }
+
+    #[test]
+    fn skip_inequalities_and_ambiguous_prices() {
+        let p = chain(0.);
+        let q = p
+            .with_linear_rows(
+                p.constraints().clone(),
+                Bounds::at_most(vec![1., 1.]).unwrap(),
+            )
+            .unwrap();
+        assert!(restore(&q, &[0, 1], || false).is_none());
+        assert_eq!(proposal(&mut [3., 7.], false), 0.);
+        assert_eq!(proposal(&mut [3., 7.], true), 5.);
+        assert_eq!(proposal(&mut [3., 7., 3.], false), 3.);
+    }
+}

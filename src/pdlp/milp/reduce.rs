@@ -78,7 +78,7 @@ impl Reduced {
     }
 }
 
-fn exact((l, u): (f64, f64)) -> Option<f64> {
+pub(super) fn exact((l, u): (f64, f64)) -> Option<f64> {
     (l == u && l.is_finite()).then_some(l)
 }
 
