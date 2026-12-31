@@ -14,6 +14,7 @@
 //! to an exactly feasible point at the same cost on all original rows.
 
 mod calendar;
+mod prices;
 mod vehicles;
 
 pub(super) use vehicles::trial;
@@ -405,6 +406,15 @@ fn activate(p: &Problem, integer: &[bool], x: &mut [f64]) {
 }
 
 pub(in crate::pdlp::milp) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    tolerance: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    direct(p, ids, tolerance, &stop).or_else(|| prices::solve(p, ids, tolerance, &stop))
+}
+
+fn direct(
     p: &Problem,
     ids: &[usize],
     tolerance: f64,

@@ -145,22 +145,25 @@ fn balance(p: &Problem, i: usize, link: &[Link], integer: &[bool]) -> Option<(us
 // A finite chain must start with an equality containing a priced
 // backlog and one or more deliveries, all on the same side.
 // Rule out unrelated models before allocating column maps.
-fn starts(p: &Problem, unit_rates: bool) -> bool {
+// The first balance in a path has no incoming stock.
+pub(super) fn initial(p: &Problem, i: usize) -> Option<&[u32]> {
     let rows = p.row_bounds();
+    if rows.lower()[i] != rows.upper()[i] {
+        return None;
+    }
+    let (cols, a) = p.constraints().row(i);
+    (cols.len() >= 2
+        && a[0].abs() == 1.
+        && a.iter().all(|&v| v == a[0])
+        && small(a[0] * rows.lower()[i]).is_some())
+    .then_some(cols)
+}
+
+fn starts(p: &Problem, unit_rates: bool) -> bool {
     (0..p.num_rows()).any(|i| {
-        if rows.lower()[i] != rows.upper()[i] {
+        let Some(cols) = initial(p, i) else {
             return false;
-        }
-        let (cols, a) = p.constraints().row(i);
-
-        if cols.len() < 2
-            || a[0].abs() != 1.
-            || !a.iter().all(|&v| v == a[0])
-            || small(a[0] * rows.lower()[i]).is_none()
-        {
-            return false;
-        }
-
+        };
         let mut priced = cols
             .iter()
             .map(|&j| p.objective()[j as usize])
