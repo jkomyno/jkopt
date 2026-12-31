@@ -2,7 +2,7 @@
 //! Infer blocks from the groups that use each coordinate. With at most
 //! two blocks per group, a choice in one block filters the other by AND.
 
-use super::{AXES, Axis, Extent, Group, Incumbent, Problem, WIDTH, candidate, units};
+use super::{AXES, Axis, Extent, Group, Incumbent, Problem, WIDTH, choice, point, units};
 
 #[derive(Clone, Copy)]
 struct Cell {
@@ -45,14 +45,6 @@ fn step(m: &Extent) -> f64 {
     }
 
     units::divisor(&values, 0., 0.)
-}
-
-fn choice(m: &Extent, g: &Group, at: [f64; WIDTH]) -> Option<usize> {
-    g.arms.clone().find(|&k| {
-        m.faces[m.arms[k].faces.clone()]
-            .iter()
-            .all(|face| face.a.iter().zip(at).map(|(a, x)| a * x).sum::<f64>() >= face.rhs)
-    })
 }
 
 impl Grid {
@@ -277,29 +269,10 @@ impl Search<'_> {
             return None;
         }
 
-        let mut x = p.var_bounds().lower().to_vec();
-        let mut peak = m.peak.lo;
-
-        for (j, v) in m.axes.iter().enumerate() {
+        point(m, p, ids, |j| {
             let at = self.grid.slot[j];
-            x[v.column] = self.grid.cells[self.best[at / 2]].position[at % 2];
-            peak = peak.max(x[v.column] + v.tail);
-        }
-        x[m.peak.column] = peak;
-
-        for arm in &m.arms {
-            x[arm.switch] = arm.off;
-        }
-
-        for g in &m.groups {
-            let k = choice(m, g, g.axes.map(|j| x[m.axes[j].column]))?;
-            let arm = &m.arms[k];
-            x[arm.switch] = arm.on;
-        }
-
-        // Recompute the price and check even the inactive faces on
-        // the input matrix. No approximate grid test is a certificate.
-        candidate(p, x, ids, 0.)
+            self.grid.cells[self.best[at / 2]].position[at % 2]
+        })
     }
 }
 

@@ -1,5 +1,5 @@
 //! Minimize a priced maximum and the individual coordinates under
-//! disjunctions of affine inequalities. The grid only supplies a point.
+//! disjunctions of affine inequalities. Both primal searches only supply points.
 //! Bounds on the full continuous domain have to justify its price.
 
 use super::super::{
@@ -11,6 +11,7 @@ use std::ops::Range;
 
 mod grid;
 mod proof;
+mod raise;
 
 #[cfg(test)]
 mod tests;
@@ -403,6 +404,44 @@ impl Extent {
     }
 }
 
+fn choice(m: &Extent, g: &Group, at: [f64; WIDTH]) -> Option<usize> {
+    g.arms.clone().find(|&k| {
+        m.faces[m.arms[k].faces.clone()]
+            .iter()
+            .all(|face| face.a.iter().zip(at).map(|(a, x)| a * x).sum::<f64>() >= face.rhs)
+    })
+}
+
+fn point(
+    m: &Extent,
+    p: &Problem,
+    ids: &[usize],
+    value: impl Fn(usize) -> f64,
+) -> Option<Incumbent> {
+    let mut x = p.var_bounds().lower().to_vec();
+    let mut peak = m.peak.lo;
+
+    for (j, v) in m.axes.iter().enumerate() {
+        x[v.column] = value(j);
+        peak = peak.max(x[v.column] + v.tail);
+    }
+    x[m.peak.column] = peak;
+
+    for arm in &m.arms {
+        x[arm.switch] = arm.off;
+    }
+
+    for g in &m.groups {
+        let k = choice(m, g, g.axes.map(|j| x[m.axes[j].column]))?;
+        let arm = &m.arms[k];
+        x[arm.switch] = arm.on;
+    }
+
+    // Recompute the price and check even the inactive faces on
+    // the input matrix. The proposal may have used rounded arithmetic.
+    candidate(p, x, ids, 0.)
+}
+
 pub(in super::super) fn solve(
     p: &Problem,
     ids: &[usize],
@@ -414,7 +453,7 @@ pub(in super::super) fn solve(
     }
 
     let m = Extent::read(p, ids)?;
-    let point = grid::find(&m, p, ids, &stop)?;
+    let point = raise::find(&m, p, ids, &stop).or_else(|| grid::find(&m, p, ids, &stop))?;
 
     found();
 

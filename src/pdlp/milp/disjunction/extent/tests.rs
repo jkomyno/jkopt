@@ -185,3 +185,77 @@ fn every_returned_certificate_agrees_with_half_unit_enumeration() {
     }
     assert!(count >= 72, "{count} closed");
 }
+
+#[test]
+fn jumps_follow_fractional_thresholds_and_skip_joint_repairs() {
+    let p = two([[2., -3., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
+    let m = Extent::read(&p, &IDS).unwrap();
+    let x = raise::find(&m, &p, &IDS, &|| false).unwrap();
+    assert_eq!(x.x[..3], [1.5, 0., 1.5]);
+    assert!(proof::prove(&m, &x, &|| false));
+    assert!(raise::find(&m, &p, &IDS, &|| true).is_none());
+    let p = two([[2., 1., 3.], [-1., 2., 5.]], [1., 1., 10.], true, 32.);
+    let m = Extent::read(&p, &IDS).unwrap();
+    assert!(raise::find(&m, &p, &IDS, &|| false).is_none());
+}
+
+#[test]
+fn an_alternative_can_require_several_inputs_at_once() {
+    // x >= y + 2z + 1 or y >= 2x + z + 2. A separate pick forces z >= 1.
+    let p = Problem::minimize(
+        vec![1., 2., 3., 5., 0., 0., 0., 0.],
+        Csr::from_triplets(
+            9,
+            8,
+            [
+                (0, 0, -1.),
+                (0, 3, 1.),
+                (1, 1, -1.),
+                (1, 3, 1.),
+                (2, 2, -1.),
+                (2, 3, 1.),
+                (3, 4, 1.),
+                (3, 5, 1.),
+                (4, 6, 1.),
+                (4, 7, 1.),
+                (5, 0, 1.),
+                (5, 1, -1.),
+                (5, 2, -2.),
+                (5, 4, -32.),
+                (6, 0, -2.),
+                (6, 1, 1.),
+                (6, 2, -1.),
+                (6, 5, -32.),
+                (7, 2, 1.),
+                (7, 6, -32.),
+                (8, 2, 1.),
+                (8, 7, -32.),
+            ],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![0., 0., 0., 1., 1., -31., -30., -31., -29.],
+            vec![
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::INFINITY,
+                1.,
+                1.,
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::INFINITY,
+            ],
+        )
+        .unwrap(),
+        Bounds::new(vec![0.; 8], vec![8., 8., 8., f64::INFINITY, 1., 1., 1., 1.]).unwrap(),
+    )
+    .unwrap();
+
+    let ids = [4, 5, 6, 7];
+    let m = Extent::read(&p, &ids).unwrap();
+    assert!(grid::find(&m, &p, &ids, &|| false).is_none());
+    let point = solve(&p, &ids, || false, || {}).unwrap();
+    assert_eq!(point.x, [3., 0., 1., 3., 1., 0., 1., 0.]);
+    assert_eq!(point.objective, 21.);
+}
