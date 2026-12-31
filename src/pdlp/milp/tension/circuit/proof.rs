@@ -110,6 +110,7 @@ impl Row {
         let add = |t: &Term| x[t.col as usize] * f64::from(t.coeff);
         let mut value = -0.;
         let mut terms = self.entries();
+
         while let [a, b, c, d, tail @ ..] = terms {
             value += add(a);
             value += add(b);
@@ -126,6 +127,35 @@ impl Row {
     #[inline]
     fn violation(&self, x: &Point) -> f64 {
         (f64::from(self.rhs) - self.activity(x)) * self.norm
+    }
+}
+
+// The first row wins ties. The two bounds for each duration
+// precede all general cuts in the pricing order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Violation {
+    distance: f64,
+    row: Option<usize>,
+}
+
+impl Violation {
+    const NONE: Self = Self {
+        distance: 1e-6,
+        row: None,
+    };
+
+    #[inline]
+    fn consider(&mut self, row: usize, distance: f64) {
+        if distance > self.distance {
+            self.distance = distance;
+            self.row = Some(row);
+        }
+    }
+
+    #[inline]
+    fn duration(&mut self, i: usize, value: f64, width: f64) {
+        let distance = (-value).max(value - width);
+        self.consider(2 * i + usize::from(value > 0.), distance);
     }
 }
 
@@ -250,23 +280,6 @@ impl Model {
             period: graph.period,
             edges,
         }
-    }
-
-    // The box forms the first two rows per duration, in lower then
-    // upper order. Compare them directly before pricing general cuts.
-    fn violated_bound(&self, x: &Point) -> (f64, Option<usize>) {
-        let mut most = 1e-6;
-        let mut index = None;
-
-        for (i, (&value, edge)) in x.iter().zip(&self.edges).enumerate() {
-            let distance = (-value).max(value - f64::from(edge.width));
-
-            if distance > most {
-                most = distance;
-                index = Some(2 * i + usize::from(value > 0.));
-            }
-        }
-        (most, index)
     }
 
     fn bounds(&self, extra: usize) -> Vec<Row> {

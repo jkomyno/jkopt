@@ -3,7 +3,7 @@
 //! inverse is the change in all durations when we relax one equality.
 //! Undo nested pivots by saving just the rows that change.
 
-use super::{Budget, MAX, Model, Point, Row};
+use super::{Budget, MAX, Model, Point, Row, Violation};
 
 const SCALE: i128 = 1 << 20;
 const BLOCK_ROWS: usize = MAX;
@@ -52,6 +52,8 @@ pub(super) struct Basis {
     tight: [u16; MAX],
     n: usize,
     inverse: Vec<f64>,
+    // Immutable across every branch and rollback.
+    widths: Point,
     pitch: usize,
 }
 
@@ -61,10 +63,12 @@ impl Basis {
         let pitch = n.next_multiple_of(8);
         let mut inverse = vec![0.; n * pitch];
         let mut price = [0.; MAX];
+        let mut widths = [0.; MAX];
 
         for (i, e) in model.edges.iter().enumerate() {
             inverse[i * pitch + i] = 1.;
             price[i] = f64::from(e.price);
+            widths[i] = f64::from(e.width);
         }
 
         Self {
@@ -75,6 +79,7 @@ impl Basis {
             price,
             tight: std::array::from_fn(|i| (2 * i) as u16),
             n,
+            widths,
             inverse,
             pitch,
         }
@@ -322,6 +327,15 @@ impl Basis {
         self.z >= target as f64 - 0.5
     }
 
+    pub(super) fn violated_bound(&self) -> Violation {
+        let mut worst = Violation::NONE;
+
+        for i in 0..self.n {
+            worst.duration(i, self.x[i], self.widths[i]);
+        }
+        worst
+    }
+
     pub(super) fn replace(
         &mut self,
         a: &mut Point,
@@ -330,7 +344,7 @@ impl Basis {
         stride: u8,
         k: usize,
         target: Option<i64>,
-    ) {
+    ) -> Violation {
         let cost = self.price[k];
         let scale = 1. / a[k];
         let dx = delta * scale;
@@ -354,7 +368,7 @@ impl Basis {
         // The caller must certify and then restore or discard this basis
         // before reading the primal point or pivoting again.
         if target.is_some_and(|t| self.at_cutoff(t)) {
-            return;
+            return Violation::NONE;
         }
 
         // Separate the scan down the pivot column from the contiguous
@@ -362,9 +376,14 @@ impl Basis {
         let mut list = [0_u8; MAX];
         let mut count = 0;
 
+        // Price both bounds as each new duration becomes available.
+        // Consume this result at the next pivot, never across a rollback.
+        let mut worst = Violation::NONE;
+
         for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
             let q = r[k];
             self.x[i] += q * dx;
+            worst.duration(i, self.x[i], self.widths[i]);
             list[count] = i as u8;
             count += usize::from(q.abs() >= 1e-12);
         }
@@ -380,6 +399,8 @@ impl Basis {
                 *v += s * q;
             }
         }
+
+        worst
     }
 
     pub(super) fn solve(
@@ -396,19 +417,13 @@ impl Basis {
         let mut work = Direction::new();
         let a = &mut work.0;
 
+        let mut worst = self.violated_bound();
+
         for _ in 0..4096 {
-            let (mut most, mut next) = model.violated_bound(&self.x);
-
             for j in cuts.clone() {
-                let r = &rows[j];
-                let v = r.violation(&self.x);
-
-                if v > most {
-                    most = v;
-                    next = Some(j);
-                }
+                worst.consider(j, rows[j].violation(&self.x));
             }
-            let Some(j) = next else {
+            let Some(j) = worst.row else {
                 return Some(());
             };
 
@@ -416,7 +431,7 @@ impl Basis {
 
             self.direction(&rows[j], a);
             let k = self.leaving(&a[..n])?;
-            self.replace(a, most / rows[j].norm, j, rows[j].stride, k, None);
+            worst = self.replace(a, worst.distance / rows[j].norm, j, rows[j].stride, k, None);
         }
         None
     }
@@ -485,6 +500,37 @@ mod tests {
                 .filter(|&j| basis.price[j] <= ratio * a[j])
                 .max_by(|&i, &j| a[i].total_cmp(&a[j]));
             assert_eq!(basis.leaving(&a[..n]), expected, "trial {trial}");
+        }
+    }
+
+    #[test]
+    fn bound_pricing_matches_a_fresh_scan_after_pivots_and_rollback() {
+        let mut draw = crate::pdlp::milp::random_index(7093);
+
+        for n in 1..=MAX {
+            let mut basis = basis_with_size(n);
+            let mut a = [0.; MAX];
+
+            for i in 0..n {
+                basis.x[i] = draw(91) as f64 / 8. - 3.;
+                basis.widths[i] = draw(10) as f64;
+            }
+            let before = basis.violated_bound();
+            basis.save();
+
+            for step in 0..5 {
+                let k = draw(n);
+
+                for q in &mut a[..n] {
+                    *q = draw(5) as f64 - 2.;
+                }
+                a[k] = 1.;
+                let found = basis.replace(&mut a, 1.5, 2 * n + step, 1, k, None);
+                assert_eq!(found, basis.violated_bound());
+            }
+
+            basis.restore();
+            assert_eq!(basis.violated_bound(), before);
         }
     }
 

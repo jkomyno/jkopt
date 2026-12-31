@@ -409,6 +409,8 @@ fn direct_box_scan_matches_the_first_most_violated_row() {
         let model = sample(157 * seed);
         let rows = model.bounds(0);
 
+        let mut basis = Basis::new(&model);
+
         for step in [-4., -1e-6, -0.5e-6, 0., 1., 4.] {
             let mut x = [0.; MAX];
 
@@ -429,7 +431,10 @@ fn direct_box_scan_matches_the_first_most_violated_row() {
                     worst = (d, Some(j));
                 }
             }
-            assert_eq!(model.violated_bound(&x), worst);
+
+            basis.x = x;
+            let bound = basis.violated_bound();
+            assert_eq!((bound.distance, bound.row), worst);
         }
     }
 }
@@ -439,12 +444,14 @@ fn pricing_keeps_the_ordered_sum_for_every_row_length() {
     let mut draw = random_index(57701);
     let mut x = [0.; MAX];
     x[..6].copy_from_slice(&[1e18, 1., -1e18, -0., f64::from_bits(1), -f64::from_bits(1)]);
+
     for value in &mut x[6..] {
         *value = (draw(101) as f64 - 50.) / 9.;
     }
 
     for trial in 0..=128 {
         let mut row = Row::new(0);
+
         for i in 0..=TERMS {
             let expected: f64 = row
                 .entries()
@@ -452,6 +459,7 @@ fn pricing_keeps_the_ordered_sum_for_every_row_length() {
                 .map(|t| x[t.col as usize] * f64::from(t.coeff))
                 .sum();
             assert_eq!(row.activity(&x).to_bits(), expected.to_bits());
+
             if i < TERMS {
                 let (j, c) = if trial == 0 {
                     (i, 1)

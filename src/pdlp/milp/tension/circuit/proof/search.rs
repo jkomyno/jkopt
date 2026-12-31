@@ -3,7 +3,7 @@
 //! can change freely since each terminal decision is checked against
 //! its actual basis rows and the current branch path.
 
-use super::{Basis, Budget, Model, Phases, Row, project, split};
+use super::{Basis, Budget, Model, Phases, Row, Violation, project, split};
 
 struct Pool {
     rows: Vec<Row>,
@@ -45,9 +45,8 @@ impl Pool {
 
     // Let recent cuts compete with the bounds and branch path on every
     // pivot. Allow one pass over the entire pool per child.
-    fn violated(&self, model: &Model, basis: &Basis, scan: &mut bool) -> Option<usize> {
+    fn violated(&self, mut worst: Violation, basis: &Basis, scan: &mut bool) -> Option<usize> {
         let x = &basis.x;
-        let (mut most, mut index) = model.violated_bound(x);
 
         for &j in &self.front {
             let row = &self.rows[j];
@@ -58,40 +57,25 @@ impl Pool {
                 continue;
             }
 
-            let v = row.violation(x);
-
-            if v > most {
-                most = v;
-                index = Some(j);
-            }
+            worst.consider(j, row.violation(x));
         }
         for (j, r) in self.rows[self.end..].iter().enumerate() {
             if basis.tight(r.slot as usize) == self.end + j {
                 continue;
             }
 
-            let v = r.violation(x);
-
-            if v > most {
-                most = v;
-                index = Some(self.end + j);
-            }
+            worst.consider(self.end + j, r.violation(x));
         }
 
-        if index.is_none() && *scan {
+        if worst.row.is_none() && *scan {
             *scan = false;
 
             for (j, row) in self.rows[self.start..self.end].iter().enumerate() {
-                let v = row.violation(x);
-
-                if v > most {
-                    most = v;
-                    index = Some(self.start + j);
-                }
+                worst.consider(self.start + j, row.violation(x));
             }
         }
 
-        index
+        worst.row
     }
 
     // Some(true) is a checked cutoff, Some(false) asks for another
@@ -110,6 +94,12 @@ impl Pool {
         let mut work = super::basis::Direction::new();
         let a = &mut work.0;
 
+        let mut bounds = if first_child {
+            Violation::NONE
+        } else {
+            basis.violated_bound()
+        };
+
         for pivot in 0..4096 {
             if basis.at_cutoff(target) {
                 return (basis.certify(model, &self.rows) >= target).then_some(true);
@@ -123,7 +113,7 @@ impl Pool {
             let row = if pivot == 0 && first_child && self.rows[last].violation(&basis.x) > 1e-6 {
                 Some(last)
             } else {
-                self.violated(model, basis, &mut scan)
+                self.violated(bounds, basis, &mut scan)
             };
             let Some(j) = row else {
                 return Some(false);
@@ -138,7 +128,7 @@ impl Pool {
             };
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
-            basis.replace(a, delta, j, r.stride, k, Some(target));
+            bounds = basis.replace(a, delta, j, r.stride, k, Some(target));
             self.rows[j].slot = k as u8;
         }
         None
@@ -341,7 +331,10 @@ mod tests {
             basis.restore();
             assert_ne!(basis.tight(1), index);
             let mut scan = false;
-            assert_eq!(pool.violated(&model, &basis, &mut scan), Some(index));
+            assert_eq!(
+                pool.violated(basis.violated_bound(), &basis, &mut scan),
+                Some(index)
+            );
 
             // The very same pivot now proves the cutoff. Leave the
             // primal point alone and certify from the new dual basis.
