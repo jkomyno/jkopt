@@ -285,7 +285,7 @@ impl Domain {
         no_earlier && savings <= m.peak.cost
     }
 
-    fn split(&mut self, m: &Extent) -> Option<(Self, u32)> {
+    fn split(&self, m: &Extent) -> Option<(usize, f64)> {
         // Favor wide intervals involved in several nearly decided
         // choices. A bounded coordinate gets a little extra weight
         // because tightening T already restricts unbounded ones.
@@ -314,13 +314,7 @@ impl Domain {
                 which = Some((j, mid));
             }
         }
-        let (j, mid) = which?;
-        // These are continuous coordinates. Include the midpoint on
-        // both sides, even if it lies between the grid coordinates.
-        let mut other = *self;
-        self.hi[j] = mid;
-        other.lo[j] = mid;
-        Some((other, 1 << j))
+        which
     }
 }
 
@@ -333,37 +327,69 @@ pub(super) fn prove(m: &Extent, point: &Incumbent, stop: &impl Fn() -> bool) -> 
         target = sum(target, product(v.cost, point.x[v.column]).1).1;
     }
 
-    let mut stack = Vec::with_capacity(32);
-    stack.push((Domain::root(m), u32::MAX, 0_u32));
-
+    // Save only the used coordinates and live masks. A root proof
+    // needs no heap storage, even for the largest recognized shape.
+    let n = m.axes.len();
+    let groups = m.groups.len();
+    let mut bounds = Vec::new();
+    let mut stack = Vec::new();
     let mut visited = 0;
+    let mut d = Domain::root(m);
+    let mut depth = 0u32;
+    let mut dirty = u32::MAX;
 
-    while let Some((mut d, dirty, depth)) = stack.pop() {
+    loop {
         visited += 1;
 
         if visited > 32_768 || stop() {
             return false;
         }
 
-        if !d.open(m, target, dirty) {
-            continue;
-        }
-
-        if (depth >= m.axes.len() as u32
-            || d.live[..m.groups.len()].iter().all(|v| v.is_power_of_two()))
-            && d.supported(m, point)
+        if d.open(m, target, dirty)
+            && !((depth >= n as u32 || d.live[..groups].iter().all(|v| v.is_power_of_two()))
+                && d.supported(m, point))
         {
+            if depth >= 64 {
+                return false;
+            }
+
+            let Some((j, mid)) = d.split(m) else {
+                return false;
+            };
+
+            depth += 1;
+            dirty = 1 << j;
+
+            if bounds.capacity() == 0 {
+                let levels = (2 * n).min(32);
+                bounds.reserve_exact(2 * n * levels);
+                stack.reserve_exact((groups + 2) * levels);
+            }
+            // Include the midpoint on both sides. Continue with the
+            // lower half and keep only the upper half on the stack.
+            let k = bounds.len();
+            bounds.extend_from_slice(&d.lo[..n]);
+            bounds[k + j] = mid;
+            bounds.extend_from_slice(&d.hi[..n]);
+            stack.extend_from_slice(&d.live[..groups]);
+            stack.extend([depth, dirty]);
+            d.hi[j] = mid;
             continue;
         }
-        let Some((other, dirty)) = d.split(m) else {
-            return false;
-        };
 
-        if depth >= 64 {
-            return false;
-        }
-        stack.push((other, dirty, depth + 1));
-        stack.push((d, dirty, depth + 1));
+        let Some(branch) = stack.pop() else {
+            break;
+        };
+        dirty = branch;
+        depth = stack.pop().unwrap();
+        let k = bounds.len() - 2 * n;
+        d.lo[..n].copy_from_slice(&bounds[k..k + n]);
+        d.hi[..n].copy_from_slice(&bounds[k + n..]);
+        bounds.truncate(k);
+
+        let tail = stack.len() - groups;
+        d.live[..groups].copy_from_slice(&stack[tail..]);
+        stack.truncate(tail);
     }
     true
 }
