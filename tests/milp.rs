@@ -3107,3 +3107,45 @@ fn aggregate_cost_exposes_private_bills_before_the_first_lp() {
         assert_eq!(&point.x[6..], &[2., 0., 4., 0., 4. / scale]);
     }
 }
+
+#[test]
+fn merge_capacity_duplicates_after_removing_their_private_slacks() {
+    let mut rows = three_orders();
+    // Row 5 repeats an order, row 6 repeats a capacity with a slack,
+    // and row 7 requires one unit of supply per order across both lots.
+    rows.extend([
+        (5, 0, 2.),
+        (5, 1, 2.),
+        (6, 0, 1.),
+        (6, 2, 2.),
+        (6, 4, 3.),
+        (6, 6, -3.),
+        (6, 8, 1.),
+        (7, 6, 3.),
+        (7, 7, 4.),
+        (7, 9, -1.),
+    ]);
+    let p = Problem::minimize(
+        vec![0., 0., 0., 0., 0., 0., 2., 3., 0., 0.],
+        Csr::from_triplets(8, 10, rows).unwrap(),
+        Bounds::new(
+            vec![1., 1., 1., f64::NEG_INFINITY, f64::NEG_INFINITY, 2., 0., 3.],
+            vec![1., 1., 1., 0., 0., 2., 0., 3.],
+        )
+        .unwrap(),
+        Bounds::new(
+            vec![0.; 10],
+            vec![1., 1., 1., 1., 1., 1., 3., 3., f64::INFINITY, f64::INFINITY],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[0, 1, 2, 3, 4, 5, 6, 7], Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!((result.nodes, result.iterations), (0, 0));
+    assert_eq!(result.best_bound, Some(4.));
+    let point = result.incumbent.unwrap();
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, 4.);
+    assert_eq!(&point.x[6..], &[2., 0., 0., 3.]);
+}

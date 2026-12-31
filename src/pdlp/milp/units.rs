@@ -359,7 +359,10 @@ pub(super) fn trial(
         let (model, columns) = reduced
             .as_ref()
             .map_or((target, ids), |r| (&r.problem, r.integers.as_slice()));
-        let coupled = permitted != Tree::Disabled
+        // A pending projection can expose more parallel rows. Let
+        // it merge them before starting the tree unless recovering a
+        // sparse price here supplied information that it would lose.
+        let coupled = (permitted == Tree::Any || permitted == Tree::Coupled && sparse.is_some())
             && columns.len() == model.num_vars()
             && purchases::network(model) == Some(purchases::Network::Coupled);
 
