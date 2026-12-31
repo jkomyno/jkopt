@@ -80,6 +80,62 @@ pub(in crate::pdlp::milp) fn total_column(p: &Problem) -> Option<usize> {
     single_cost(p).filter(|&j| free(p.var_bounds(), j))
 }
 
+// Restoring the total before its continuous copies can miss a row
+// that admits a representable point in the full model. In that case
+// eliminate it now so both maps can be undone before validation.
+// The magnitude estimate only selects a processing order.
+pub(in crate::pdlp::milp) fn project_discrete_total(
+    p: &Problem,
+    ids: &[usize],
+    tol: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Reduced> {
+    let j = total_column(p)?;
+    let b = p.row_bounds();
+
+    for i in 0..p.num_rows() {
+        if i % 512 == 0 && stop() {
+            return None;
+        }
+        if b.lower()[i] != b.upper()[i] {
+            continue;
+        }
+        let (cols, values) = p.constraints().row(i);
+        let Ok(k) = cols.binary_search(&(j as u32)) else {
+            continue;
+        };
+        let vars = p.var_bounds();
+        let mut size = b.lower()[i].abs();
+
+        for (&q, &a) in cols.iter().zip(values) {
+            let q = q as usize;
+            if j != q {
+                let m = vars.lower()[q].abs().max(vars.upper()[q].abs());
+                size += a.abs() * m;
+            }
+        }
+        let quantity = size / values[k].abs();
+
+        if !quantity.is_finite() || (quantity.next_up() - quantity) * values[k].abs() <= tol {
+            return None;
+        }
+        // This order matters when no priced quantity can absorb a rounding
+        // error in the reduced model. Keep continuous prices available
+        // for its usual postsolve.
+        let discrete = ids
+            .iter()
+            .filter(|&&id| cols.binary_search(&(id as u32)).is_ok())
+            .count();
+
+        if discrete + 1 != cols.len() {
+            return None;
+        }
+
+        return project(p, ids, stop).filter(|r| r.columns.binary_search(&j).is_err());
+    }
+    None
+}
+
 fn free(bounds: &Bounds, j: usize) -> bool {
     bounds.lower()[j].is_infinite() && bounds.upper()[j].is_infinite()
 }

@@ -991,27 +991,40 @@ fn solve(
         &reformulated
     };
 
+    // Undo copies and a coarse price column together. Keep the
+    // regular path for warm starts in the caller's coordinates.
+    let combined = if copies.is_some() && cutoff.is_none() && learning.is_none() {
+        reduce::project_discrete_total(model, ids, tolerance, || settings.expired(start))
+    } else {
+        None
+    };
     let setup = start.elapsed();
-    settings.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+    let mut child = settings.clone();
+    child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
     let gates = (!indicators.is_empty() && problem.num_vars() == model.num_vars())
         .then_some((problem, indicators));
 
+    let (active, columns) = combined
+        .as_ref()
+        .map_or((model, ids), |r| (&r.problem, r.integers.as_slice()));
     let mut result = search(
-        model,
-        ids,
-        settings,
+        active,
+        columns,
+        child,
         node_limit,
         &report,
         Origin::Original {
-            project: true,
+            project: combined.is_none(),
             indicators: gates,
             hint: seed.as_ref(),
             learning: learning.filter(|_| base.num_vars() == model.num_vars()),
         },
     )
-    .map_err(|error| match &copies {
-        Some(r) => r.expand_error(error),
-        None => error,
+    .map_err(|mut error| {
+        for r in [&combined, &copies].into_iter().flatten() {
+            error = r.expand_error(error);
+        }
+        error
     })?;
 
     if result.status == MilpStatus::TimeLimit && control.as_ref().is_some_and(Control::is_cancelled)
@@ -1019,35 +1032,43 @@ fn solve(
         result.status = MilpStatus::Interrupted;
     }
 
-    if translated.is_some() {
-        if copies.is_none()
-            && let Some(seed) = &mut hint
-        {
-            reduce::move_point(model, problem, &mut seed.x);
-        }
-
-        if let Some(point) = &mut result.incumbent {
-            reduce::move_point(model, base, &mut point.x);
-        }
+    if translated.is_some()
+        && copies.is_none()
+        && let Some(seed) = &mut hint
+    {
+        reduce::move_point(model, problem, &mut seed.x);
     }
 
-    result = result.postsolve(start, setup, |mut point| {
-        if copies.is_some() || translated.is_some() {
-            if let Some(r) = copies {
-                point.x = r.expand(problem, point.x);
+    result = if copies.is_some() || translated.is_some() {
+        result.postsolve_projection(
+            start,
+            setup,
+            problem,
+            integer_columns,
+            &settings,
+            |mut x, cost| {
+                let base = copies.as_ref().map_or(problem, |q| &q.problem);
+                if let Some(r) = combined {
+                    x = r.expand_at(translated.as_ref().unwrap_or(base), x, Some(cost));
+                }
+                if let Some(translated) = &translated {
+                    reduce::move_point(translated, base, &mut x);
+                }
+                match copies {
+                    Some(q) => q.expand(problem, x),
+                    None => x,
+                }
+            },
+        )
+    } else {
+        result.postsolve(start, setup, |mut point| {
+            if indicators.is_empty() {
+                return Some(point);
             }
-
-            return candidate(problem, point.x, integer_columns, tolerance)
-                .filter(|restored| restored.objective == point.objective);
-        }
-
-        if indicators.is_empty() {
-            return Some(point);
-        }
-
-        point.x.truncate(problem.num_vars());
-        indicator::verify(problem, integer_columns, indicators, point.x, tolerance)
-    });
+            point.x.truncate(problem.num_vars());
+            indicator::verify(problem, integer_columns, indicators, point.x, tolerance)
+        })
+    };
 
     if let Some(mut seed) = hint {
         result.first_incumbent_time = first;

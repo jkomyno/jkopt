@@ -69,6 +69,45 @@ fn an_unpriced_copy_can_absorb_the_rounding_of_a_large_price() {
     }
 }
 
+#[test]
+fn undoing_both_maps_exposes_the_free_coordinate_without_changing_the_bound() {
+    use crate::solve_milp;
+    for sign in [1., -1.] {
+        let p = total_model(sign, 1_048_576., 1.);
+        let ids = [3, 1];
+        let answer = solve_milp(
+            &p,
+            &ids,
+            Settings {
+                tolerance: TOL,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal, "{answer:?}");
+        assert_eq!(answer.best_bound, Some(-sign * N));
+        let point = answer.incumbent.unwrap();
+        assert_eq!(point.objective, -sign * N);
+        assert_eq!(point.x, [-N, 0., 2f64.powi(-44), 1.]);
+        assert!(candidate(&p, point.x, &ids, TOL).is_some());
+
+        let q = total_model(sign, 1_048_576., 1_048_576.);
+        let failed = solve_milp(
+            &q,
+            &ids,
+            Settings {
+                tolerance: TOL,
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(failed.status, MilpStatus::NumericalError, "{failed:?}");
+        assert!(failed.incumbent.is_none());
+    }
+}
+
 fn adjacent(price: f64) -> (Problem, Vec<f64>) {
     let p = Problem::minimize(
         vec![price, 0.],
