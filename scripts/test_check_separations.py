@@ -37,6 +37,15 @@ class Separations(unittest.TestCase):
         self.assertIn("BV bnd rule0_0", model)
         self.assertIn("rhs pick0 1", model)
 
+    def test_priority_can_change_the_best_order(self):
+        cases = [generate(seed, "priority") for seed in range(50)]
+        self.assertTrue(any(c.peak == max(c.prices) for c in cases))
+        self.assertTrue(any(c.peak < max(c.prices) for c in cases))
+        # Paying to delay the expensive job gives an earlier finish.
+        c = Case((1, 4), (), (9, 1), 1, ((((0, 1, 2),), ((1, 0, 1),)),), 1)
+        self.assertEqual(optimum(c), 8)
+        self.assertEqual(optimum(c._replace(peak=10)), 49)
+
     def test_reject_unknown_suite(self):
         with self.assertRaisesRegex(ValueError, "separation"):
             generate(1, "other")

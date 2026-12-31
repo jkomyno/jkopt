@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from mps_order import binary_mps
 
-SUITES = ("delays", "lanes", "coupled", "fractional")
+SUITES = ("delays", "lanes", "coupled", "fractional", "priority")
 Arc = tuple[int, int, int]
 Rule = tuple[Arc, ...]
 
@@ -29,13 +29,17 @@ def generate(seed, suite):
     if suite not in SUITES:
         raise ValueError(f"unknown separation family {suite}")
     rng = Random(seed)
-    line = suite in ("delays", "fractional")
+    line = suite in ("delays", "fractional", "priority")
     n = rng.randint(3, 5 if line else 4)
     scale = rng.choice((2, 4)) if suite == "fractional" else 1
     tails = tuple(rng.randint(1, 6) for _ in range(n))
     heights = () if line else tuple(rng.randint(2, 7) for _ in range(n))
     prices = tuple(rng.randint(1, 9) for _ in range(n + len(heights)))
-    peak = rng.choice((1, 3, 10, 100)) * sum(prices)
+    if suite == "priority":
+        # The cost of the maximum can tie or be below a start cost.
+        peak = rng.choice((min(prices), max(prices), 1))
+    else:
+        peak = rng.choice((1, 3, 10, 100)) * sum(prices)
     groups = []
     for i, j in combinations(range(n), 2):
         rules = []
