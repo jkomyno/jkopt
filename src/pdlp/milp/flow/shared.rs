@@ -34,16 +34,31 @@ struct Model {
     capacity: Vec<u32>,
 }
 
+// The largest identifier is below PRODUCTS * PERIODS. Reserving
+// zero for a missing edge keeps both references in four bytes.
+#[derive(Clone, Copy, Default)]
+struct Link(u16);
+
+impl Link {
+    fn get(self) -> Option<u16> {
+        self.0.checked_sub(1)
+    }
+
+    fn replace(&mut self, value: u16) -> Option<u16> {
+        std::mem::replace(self, Self(value + 1)).get()
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Column {
     // Both the switch and its production column point to the same lot.
-    lot: Option<u16>,
+    lot: Link,
     // Each stock has one producer and at most one consumer.
     defined: bool,
     binary: bool,
     // For stock, the next lot. For production, the capacity
     // row it uses. These roles are mutually exclusive.
-    link: Option<u16>,
+    link: Link,
 }
 
 impl Model {
@@ -143,9 +158,11 @@ impl Model {
 
             // Prior stock + production - closing stock = demand.
             let (js, values) = a.row(i);
-            let k = js.iter().position(|&j| cols[j as usize].lot.is_some())?;
+            let k = js
+                .iter()
+                .position(|&j| cols[j as usize].lot.get().is_some())?;
             let x = js[k] as usize;
-            let index = cols[x].lot?;
+            let index = cols[x].lot.get()?;
             let stage = &mut lots[usize::from(index)].stage;
 
             if x != usize::from(stage.produce) || std::mem::replace(&mut cols[x].defined, true) {
@@ -164,13 +181,13 @@ impl Model {
                 }
                 let col = &mut cols[j];
 
-                if col.lot.is_some() {
+                if col.lot.get().is_some() {
                     return None;
                 }
 
-                if v == unit && start && col.link.is_none() {
+                if v == unit && start && col.link.get().is_none() {
                     start = false;
-                    col.link = Some(index);
+                    col.link.replace(index);
                 } else if v == -unit && !col.defined && stage.stock.is_none() {
                     col.defined = true;
                     stage.stock = Some(j as u16);
@@ -208,7 +225,7 @@ impl Model {
 
             for (&j, &v) in js.iter().zip(values) {
                 let j = j as usize;
-                let lot = &mut lots[usize::from(cols[j].lot?)];
+                let lot = &mut lots[usize::from(cols[j].lot.get()?)];
 
                 if cols[j].binary {
                     if lot.time != 0 {
@@ -227,9 +244,9 @@ impl Model {
 
             if count != products
                 || js.iter().any(|&j| {
-                    let index = cols[j as usize].lot.unwrap();
+                    let index = cols[j as usize].lot.get().unwrap();
                     let x = usize::from(lots[usize::from(index)].stage.produce);
-                    cols[x].link != Some(t as u16)
+                    cols[x].link.get() != Some(t as u16)
                 })
             {
                 return None;
@@ -248,10 +265,10 @@ impl Model {
             for (k, slot) in slots[..periods].iter_mut().enumerate() {
                 let lot = &lots[usize::from(next?)];
                 let col = &mut cols[usize::from(lot.stage.produce)];
-                let t = usize::from(col.link.take()?);
+                let t = usize::from(std::mem::take(&mut col.link).get()?);
                 // The gate lookup is dead. Store the destination in
                 // product order instead of allocating a second table.
-                col.lot = Some((j * periods + k) as u16);
+                col.lot.replace((j * periods + k) as u16);
 
                 if j == 0 {
                     *slot = t;
@@ -260,7 +277,10 @@ impl Model {
                 }
 
                 demand += lot.stage.data[0];
-                next = lot.stage.stock.and_then(|s| cols[usize::from(s)].link);
+                next = lot
+                    .stage
+                    .stock
+                    .and_then(|s| cols[usize::from(s)].link.get());
             }
 
             largest = largest.max(demand);
@@ -274,7 +294,7 @@ impl Model {
         for i in 0..n {
             loop {
                 let x = usize::from(lots[i].stage.produce);
-                let dest = usize::from(cols[x].lot?);
+                let dest = usize::from(cols[x].lot.get()?);
 
                 if i == dest {
                     break;
