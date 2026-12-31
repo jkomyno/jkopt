@@ -155,17 +155,13 @@ impl Scratch {
         plan: &Plan,
         tolls: &[i64],
         penalty: Option<i64>,
-        mut history: Option<&mut Vec<i64>>,
+        history: Option<&mut Vec<i64>>,
     ) -> Option<i64> {
         let n = model.capacity.len();
         let path = &model.lots[j * n..][..n];
         let amounts = &plan.amounts[j * n..][..n];
-        let stride = self.before.len();
-        let mut width = 1;
-        self.before[0] = 0;
-
-        for (t, lot) in path.iter().enumerate() {
-            let [d, limit, setup, unit, hold, max_stock] = lot.stage.data;
+        self.minimize(path, history, |t, lot| {
+            let [_, limit, setup, unit, _, _] = lot.stage.data;
             let others = plan.load[t] - usage(lot, amounts[t]);
             let free = model.capacity[t].saturating_sub(others);
             let room = if penalty == Some(0) {
@@ -178,35 +174,58 @@ impl Scratch {
             let unit = SCALE * i64::from(unit) + toll;
             let fee = SCALE * i64::from(setup) + toll * i64::from(lot.time);
 
+            let normal = Window {
+                lo: 0,
+                hi: room,
+                unit,
+                fee,
+            };
+            // For q above the free interval the surcharge is
+            // rate*(q + setup time - remaining line time).
+            let excess = penalty.map(|rate| Window {
+                lo: room + 1,
+                hi: limit as usize,
+                unit: unit + rate,
+                fee: fee + rate * (i64::from(lot.time) - i64::from(free)),
+            });
+            (normal, excess)
+        })
+    }
+
+    // Minimize one path with one or two consecutive affine segments
+    // of order costs. A permitted zero order pays no setup or toll.
+    fn minimize(
+        &mut self,
+        path: &[Lot],
+        mut history: Option<&mut Vec<i64>>,
+        windows: impl Fn(usize, &Lot) -> (Window, Option<Window>),
+    ) -> Option<i64> {
+        let stride = self.before.len();
+        let mut width = 1;
+        self.before[0] = 0;
+
+        for (t, lot) in path.iter().enumerate() {
+            let [d, _, _, _, hold, max_stock] = lot.stage.data;
+            let (mut normal, excess) = windows(t, lot);
             let from = &self.before[..width];
             width = stride.min(1 + max_stock as usize);
             let row = &mut self.after[..width];
             let back = &mut self.pred[t * stride..][..width];
             let demand = d as usize;
 
-            for (end, v) in row.iter_mut().enumerate() {
-                let required = demand + end;
-                *v = from.get(required).copied().unwrap_or(INF);
-                back[end] = required as u16;
-            }
-            Window {
-                lo: 1,
-                hi: room,
-                unit,
-                fee,
-            }
-            .apply(demand, from, row, back, &mut self.queue);
-
-            if let Some(rate) = penalty {
-                // For q above the free interval the surcharge is
-                // rate*(q + setup time - remaining line time).
-                Window {
-                    lo: room + 1,
-                    hi: limit as usize,
-                    unit: unit + rate,
-                    fee: fee + rate * (i64::from(lot.time) - i64::from(free)),
+            if normal.lo == 0 {
+                for (end, v) in row.iter_mut().enumerate() {
+                    let required = demand + end;
+                    *v = from.get(required).copied().unwrap_or(INF);
+                    back[end] = required as u16;
                 }
-                .apply(demand, from, row, back, &mut self.queue);
+                normal.lo = 1;
+            } else {
+                row.fill(INF);
+            }
+            normal.apply(demand, from, row, back, &mut self.queue);
+            if let Some(window) = excess {
+                window.apply(demand, from, row, back, &mut self.queue);
             }
 
             for (end, v) in row.iter_mut().enumerate() {
@@ -231,7 +250,7 @@ impl Scratch {
 
         let mut end = 0;
 
-        for t in (0..n).rev() {
+        for t in (0..path.len()).rev() {
             let s = usize::from(self.pred[t * stride + end]);
             self.orders[t] = (end + path[t].stage.data[0] as usize - s) as u16;
             end = s;
