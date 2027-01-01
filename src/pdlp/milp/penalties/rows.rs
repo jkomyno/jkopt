@@ -1,4 +1,4 @@
-//! A paid switch can release a strict inequality in nonnegative
+//! A paid switch can release an inequality in nonnegative
 //! distances from variable bounds. Keep one such necessary condition
 //! per switch. Other constraints remain in the model.
 
@@ -63,10 +63,14 @@ fn requirement(
         }
     }
 
-    (need > 0. && need.is_finite() && unit != 0.).then_some(Gate {
+    if !need.is_finite() || unit == 0. {
+        return None;
+    }
+    let margin = quotient(need, unit).0;
+    margin.is_finite().then_some(Gate {
         column,
         price: c.abs(),
-        margin: quotient(need, unit).0,
+        margin,
         reversed,
         terms,
         conflicts: 0,
@@ -75,18 +79,18 @@ fn requirement(
 
 pub(super) struct Layout {
     pub side: usize,
-    pub base: f64,
     pub columns: [usize; 64],
     pub count: usize,
     pub pivot: usize,
 }
 
-pub(super) fn read(
+fn read(
     p: &Problem,
     ids: &[usize],
     gates: &mut [Gate],
     stop: &impl Fn() -> bool,
-) -> Option<Layout> {
+    strict: bool,
+) -> Option<([usize; 64], usize)> {
     let v = p.var_bounds();
     let mut rank = [0u16; COLUMNS];
 
@@ -119,6 +123,7 @@ pub(super) fn read(
         if gates[slot].price == 0.
             && bits.next().is_none()
             && let Some(gate) = requirement(p, i, pivot, j as usize, &mut features, &mut count)
+            && (!strict || gate.margin > 0.)
         {
             gates[slot] = gate;
             missing -= 1;
@@ -130,6 +135,28 @@ pub(super) fn read(
     }
 
     if missing > 0 {
+        return None;
+    }
+
+    let mut columns = [0; 64];
+
+    for (j, &mask) in features[..p.num_vars()].iter().enumerate() {
+        if mask != 0 {
+            columns[mask.trailing_zeros() as usize] = j;
+        } else if !strict && rank[j] == 0 {
+            // A coordinate outside the selected rows can still have
+            // a tighter limit elsewhere in the input.
+            *columns.get_mut(count)? = j;
+            count += 1;
+        }
+    }
+
+    Some((columns, count))
+}
+
+fn partition(gates: &mut [Gate]) -> Option<(usize, usize)> {
+    // Only positive margins let signs alone imply a conflict.
+    if gates.iter().any(|g| g.margin <= 0.) {
         return None;
     }
 
@@ -162,14 +189,54 @@ pub(super) fn read(
         }
     }
 
+    Some((side, bit.trailing_zeros() as usize))
+}
+
+pub(super) fn cover(
+    p: &Problem,
+    ids: &[usize],
+    gates: &mut [Gate],
+    stop: &impl Fn() -> bool,
+) -> Option<Layout> {
+    let (columns, count) = read(p, ids, gates, stop, false)?;
+    let (side, pivot) = if let Some(pair) = partition(gates) {
+        pair
+    } else {
+        // With no sign partition, start from an empty cover.
+        // The most frequent coordinate is just a primal trial.
+        let mut frequency = [0u8; 64];
+
+        for g in gates {
+            for j in super::bits(g.terms.positive | g.terms.negative) {
+                frequency[j] += 1;
+            }
+        }
+
+        let pivot = (0..count).max_by_key(|&j| frequency[j])?;
+        (0, pivot)
+    };
+    Some(Layout {
+        side,
+        pivot,
+        columns,
+        count,
+    })
+}
+
+pub(super) fn split(
+    p: &Problem,
+    ids: &[usize],
+    gates: &mut [Gate],
+    stop: &impl Fn() -> bool,
+) -> Option<(usize, f64)> {
+    let (columns, count) = read(p, ids, gates, stop, true)?;
+    let (side, _) = partition(gates)?;
+    let v = p.var_bounds();
+
     // A price moved onto a balance can make the box bound infinite
     // even when that entire charge cancels. Recover the base cost
     // only if all the switch prices used above remain unchanged.
-    let priced = p
-        .objective()
-        .iter()
-        .zip(features.iter())
-        .any(|(&c, &mask)| c != 0. && mask != 0);
+    let priced = columns[..count].iter().any(|&j| p.objective()[j] != 0.);
 
     let restored = if priced {
         super::super::units::restore_prices(p, ids, stop)
@@ -194,18 +261,5 @@ pub(super) fn read(
         base = sum(base, product(price, end).0).0;
     }
 
-    let mut columns = [0; 64];
-
-    for (j, &mask) in features[..p.num_vars()].iter().enumerate() {
-        if mask != 0 {
-            columns[mask.trailing_zeros() as usize] = j;
-        }
-    }
-    base.is_finite().then_some(Layout {
-        side,
-        base,
-        columns,
-        count,
-        pivot: bit.trailing_zeros() as usize,
-    })
+    base.is_finite().then_some((side, base))
 }

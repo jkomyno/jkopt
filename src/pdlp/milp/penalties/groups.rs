@@ -192,7 +192,7 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut storage = [Gate::default(); masks::WIDTH];
     let gates = &mut storage[..n];
-    let layout = rows::read(p, ids, gates, &stop)?;
+    let layout = rows::cover(p, ids, gates, &stop)?;
     let tick = units::price_unit(gates.iter().map(|g| Some(g.price)))?;
     let mut cost = [0; masks::WIDTH];
 

@@ -366,7 +366,7 @@ pub(super) fn split(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
     let mut store = [Gate::default(); MAX_ROWS];
     let gates = &mut store[..ids.len()];
-    let rows::Layout { side, base, .. } = rows::read(p, ids, gates, &stop)?;
+    let (side, base) = rows::split(p, ids, gates, &stop)?;
     let (left, right) = gates.split_at(side);
 
     if right.iter().all(|g| g.conflicts == 0) {

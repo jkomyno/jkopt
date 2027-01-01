@@ -292,7 +292,7 @@ mod tests {
             let gates: [Gate; 7] = std::array::from_fn(|_| {
                 let pos = sample() & 7;
                 let neg = sample() & !pos & 7;
-                gate(pos, neg, 0.5 * (1 + sample() % 6) as f64)
+                gate(pos, neg, 0.5 * (sample() % 9) as f64 - 1.)
             });
 
             // For a fixed point every feasible payment must include

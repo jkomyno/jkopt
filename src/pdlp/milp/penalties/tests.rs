@@ -470,3 +470,46 @@ fn the_restricted_lp_gets_conditional_edges_in_the_original_coordinates() {
         assert_eq!(exact.incumbent.unwrap().objective, 4.);
     }
 }
+
+#[test]
+fn scattered_requirements_admit_zero_margins_and_independent_limits() {
+    // x >= 1, y >= x, z >= y + 1 and t >= z + 1 are impossible
+    // in the two-unit box. Releasing just y >= x restores feasibility.
+    let ids = [5, 6, 7, 8];
+    let mut entries = vec![(4, 4, 1.)];
+
+    for i in 0..4 {
+        entries.extend([(i, i, 1.), (i, 5 + i, 4.)]);
+
+        if i != 0 {
+            entries.push((i, i - 1, -1.));
+        }
+    }
+
+    let mut hi = vec![1.; 9];
+    hi[..5].fill(2.);
+    let p = Problem::minimize(
+        vec![0., 0., 0., 0., 0., 5., 1., 3., 4.],
+        Csr::from_triplets(5, 9, entries).unwrap(),
+        Bounds::at_least(vec![1., 0., 1., 1., 2.]).unwrap(),
+        Bounds::new(vec![0.; 9], hi).unwrap(),
+    )
+    .unwrap();
+    assert!(split(&p, &ids, || false).is_none());
+    let point = groups::solve(&p, &ids, || false).unwrap();
+    assert_eq!(point.objective, 1.);
+    assert_eq!(point.x[4], 2.);
+    assert_eq!(point.x[6], 1.);
+    assert_eq!(point.violation, 0.);
+}
+
+#[test]
+fn opposing_nonstrict_rows_need_no_payment_at_equality() {
+    let mut p = example(false, 0, false);
+    p.set_row_bounds(Bounds::at_least(vec![0.; 5]).unwrap())
+        .unwrap();
+    let point = groups::solve(&p, &IDS, || false).unwrap();
+    assert_eq!(point.objective, 11.);
+    assert_eq!(&point.x[3..], &[0.; 5]);
+    assert!(split(&p, &IDS, || false).is_none());
+}
