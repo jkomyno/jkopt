@@ -163,13 +163,12 @@ impl Model {
     }
 
     pub(super) fn search(
-        mut self,
-        p: &Problem,
-        ids: &[usize],
-        tol: f64,
+        &mut self,
+        super::Target { p, ids, tol }: super::Target<'_>,
         prices: &Prices,
         stop: impl Fn() -> bool,
         mut found: impl FnMut(),
+        cap: usize,
     ) -> Option<(Incumbent, f64)> {
         for d in &mut self.demands {
             d.routes.sort_unstable_by_key(|&j| prices.unit[j]);
@@ -190,7 +189,7 @@ impl Model {
         let mut head = None;
         let mut points = vec![];
         let feeding = Supports {
-            model: &self,
+            model: self,
             prices,
             end: self.feeding,
             limit,
@@ -199,8 +198,11 @@ impl Model {
             stop: &stop,
         };
         feeding.visit(0, &mut |plan| {
+            if work.calls >= cap {
+                return None;
+            }
             if plan.excess < best
-                && let Some(domain) = work.prepare(&self, prices, plan, false)
+                && let Some(domain) = work.prepare(self, prices, plan, false)
             {
                 work.cutpoints(domain, &mut points, &[]);
 
@@ -226,10 +228,14 @@ impl Model {
         let mut gap = i64::MAX / 4;
         let mut incumbent = None;
         let mut try_plan = |plan: &Plan, t: Option<i64>, gap: &mut i64| {
+            if work.calls >= cap {
+                return;
+            }
+
             if plan.excess >= *gap {
                 return;
             }
-            let Some(domain) = work.prepare(&self, prices, plan, true) else {
+            let Some(domain) = work.prepare(self, prices, plan, true) else {
                 return;
             };
 
@@ -287,7 +293,7 @@ impl Model {
             let _ = single.visit(0, &mut |plan| {
                 try_plan(plan, None, &mut gap);
                 visits += 1;
-                (visits < 8192).then_some(())
+                (visits < 8192.min(2 * cap)).then_some(())
             });
         }
 
@@ -301,7 +307,7 @@ impl Model {
             truncate: None,
             ..feeding
         };
-        let lower = if gap > 0 && self.certify(all, &mut work, &margins).is_some() {
+        let lower = if gap > 0 && self.certify(all, &mut work, &margins, cap).is_some() {
             threshold
         } else {
             prices.lower
@@ -314,13 +320,17 @@ impl Model {
         all: Supports<'_>,
         work: &mut Workspace,
         margins: &[Margin<'_>],
+        cap: usize,
     ) -> Option<()> {
         let prices = all.prices;
         let gap = all.limit;
         let mut kept = Vec::new();
         all.visit(0, &mut |plan| {
+            if work.calls >= cap {
+                return None;
+            }
             if let Some(domain) = work.prepare(self, prices, plan, false) {
-                let v = work.refine(&[], domain, gap, work.calls + 256);
+                let v = work.refine(&[], domain, gap, (work.calls + 256).min(cap));
 
                 if v < gap {
                     if kept.len() >= 4096 {
@@ -352,14 +362,15 @@ impl Model {
                         break;
                     }
 
-                    if work.calls > 1_000_000 || (all.stop)() {
+                    if work.calls >= cap || (all.stop)() {
                         return None;
                     }
 
                     let plan = head.join(tail, self.feeding)?;
 
                     if let Some(domain) = work.prepare(self, prices, &plan, true) {
-                        let value = work.refine(&prices.kinks, domain, gap, work.calls + 8192);
+                        let value =
+                            work.refine(&prices.kinks, domain, gap, (work.calls + 8192).min(cap));
 
                         if value < gap {
                             return None;

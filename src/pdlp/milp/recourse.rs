@@ -96,6 +96,16 @@ impl Prices {
     }
 }
 
+const PROJECTED_WORK: usize = 1_000_000;
+const ESTIMATE_WORK: usize = 1024;
+
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    p: &'a Problem,
+    ids: &'a [usize],
+    tol: f64,
+}
+
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
@@ -105,15 +115,56 @@ pub(super) fn trial(
     mut solve: impl FnMut(&Problem) -> Option<super::super::Solution>,
 ) -> Option<(Incumbent, f64)> {
     let mut model = Model::read(p, ids)?;
-    model.split_tariffs(p)?;
-    let projection = model.projection(p)?;
+    let target = Target { p, ids, tol };
+    let mut first = Some(found);
+    let mut note = || {
+        if let Some(mut found) = first.take() {
+            found();
+        }
+    };
 
-    if stop() {
-        return None;
+    // An estimate often suffices for small supports. It changes the
+    // prices only. The same proof and original-row checks apply.
+    let effort = model.demands.iter().fold(p.constraints().nnz(), |n, d| {
+        n.saturating_mul(d.routes.len())
+    });
+
+    let initial = if effort <= 2_000_000 && !stop() {
+        model
+            .prices(p, None)
+            .and_then(|prices| model.search(target, &prices, &stop, &mut note, ESTIMATE_WORK))
+    } else {
+        None
+    };
+
+    if stop()
+        || initial.as_ref().is_some_and(|(point, lower)| {
+            let gap = point.objective - lower;
+            gap >= 0. && gap <= tol * point.objective.abs().max(1.)
+        })
+    {
+        return initial;
     }
 
-    let prices = model.prices(p, &solve(&projection)?.x)?;
-    model.search(p, ids, tol, &prices, stop, found)
+    let mut project = || {
+        model.split_tariffs(p)?;
+        let projection = model.projection(p)?;
+
+        if stop() {
+            return None;
+        }
+
+        let prices = model.prices(p, Some(&solve(&projection)?.x))?;
+        model.search(target, &prices, &stop, &mut note, PROJECTED_WORK)
+    };
+
+    match (initial, project()) {
+        (Some((a, lo)), Some((b, hi))) => {
+            let point = if a.objective < b.objective { a } else { b };
+            Some((point, lo.max(hi)))
+        }
+        (a, b) => a.or(b),
+    }
 }
 
 #[cfg(test)]

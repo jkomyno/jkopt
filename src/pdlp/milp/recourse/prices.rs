@@ -149,7 +149,7 @@ impl Model {
         .ok()
     }
 
-    pub(super) fn prices(&self, p: &Problem, theta: &[f64]) -> Option<Prices> {
+    pub(super) fn prices(&self, p: &Problem, theta: Option<&[f64]>) -> Option<Prices> {
         let n = self.column.len();
         let mut unit = vec![0; n + 1];
 
@@ -175,12 +175,6 @@ impl Model {
 
         for (i, z) in self.charges.iter().enumerate() {
             let weighted = |v| ticks(rounding::product(p.objective()[z.col], v).0);
-            let f = *theta.get(i)?;
-
-            if !f.is_finite() {
-                return None;
-            }
-            let fraction = (f.clamp(0., 1.) * ONE as f64).round() as i64;
             let a = weighted(rhs(p, z.faces[0]))?;
             let b = weighted(rhs(p, z.faces[1]))?;
             let threshold = a - b;
@@ -200,6 +194,15 @@ impl Model {
                 }
             }
 
+            let f = match theta {
+                Some(x) => *x.get(i)?,
+                None => self.estimate(i, &first, slope, threshold)?,
+            };
+
+            if !f.is_finite() {
+                return None;
+            }
+            let fraction = (f.clamp(0., 1.) * ONE as f64).round() as i64;
             // Recover steeper faces on the same load axis. A single
             // coefficient ratio valid for every nonnegative flow gives
             // face_t >= face_1 + ratio * load - offset.
@@ -264,7 +267,7 @@ impl Model {
             let mut active: Option<Resource> = None;
 
             for row in &r.limits {
-                let v = theta.get(index).copied().unwrap_or(0.);
+                let v = theta.and_then(|x| x.get(index)).copied().unwrap_or(0.);
                 index += 1;
 
                 if !v.is_finite() {
@@ -444,5 +447,28 @@ impl Model {
             }
         }
         Some(())
+    }
+}
+
+// Treat every route of a demand and every branch of a response as
+// equally likely. The expected load suggests which face to price.
+// Feasibility and optimality do not rely on that distribution.
+impl Model {
+    fn estimate(&self, i: usize, base: &[i64], next: &[i64], threshold: i64) -> Option<f64> {
+        let r = self.responses.iter().find(|r| r.charges.contains(&i))?;
+        let delta = |j: usize| (next[j] - base[j]) as f64;
+        let rate = r.branches.iter().map(|&j| delta(j)).sum::<f64>() / r.branches.len() as f64;
+        let mut load = 0.;
+
+        for d in &self.demands {
+            let sum = d
+                .routes
+                .iter()
+                .map(|&j| delta(j) + r.takes[j] as f64 * rate)
+                .sum::<f64>();
+            load += sum * d.amount as f64 / d.routes.len() as f64;
+        }
+
+        Some(if load >= threshold as f64 { 1. } else { 0. })
     }
 }

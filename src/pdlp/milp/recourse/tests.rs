@@ -3,6 +3,14 @@ use crate::{Csr, MilpStatus, Settings, solve_milp};
 
 const IDS: &[usize] = &[6, 7, 8, 9, 10, 11];
 
+fn target(p: &Problem) -> Target<'_> {
+    Target {
+        p,
+        ids: IDS,
+        tol: 1e-8,
+    }
+}
+
 fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
     fixture(limit, sign, exclusive, false)
 }
@@ -76,10 +84,10 @@ fn continuous_splits_close_under_arbitrary_prices_and_both_row_signs() {
             let p = instance(x, s, true);
 
             for tilt in [-3., 0., 0.183, 0.75, 1., 2.] {
-                let model = Model::read(&p, IDS).unwrap();
-                let prices = model.prices(&p, &[tilt]).unwrap();
+                let mut model = Model::read(&p, IDS).unwrap();
+                let prices = model.prices(&p, Some(&[tilt])).unwrap();
                 let (point, bound) = model
-                    .search(&p, IDS, 1e-8, &prices, || false, || {})
+                    .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
                     .unwrap_or_else(|| panic!("sign={s} x={x} tilt={tilt}"));
 
                 let target = optimum(x);
@@ -95,13 +103,13 @@ fn continuous_splits_close_under_arbitrary_prices_and_both_row_signs() {
 fn response_must_be_exclusive_and_work_must_finish() {
     assert!(Model::read(&instance(2.5, 1., false), IDS).is_none());
     let p = instance(2.5, -1., true);
-    let model = Model::read(&p, IDS).unwrap();
-    assert!(model.prices(&p, &[f64::NAN]).is_none());
-    assert!(model.prices(&p, &[]).is_none());
-    let prices = model.prices(&p, &[0.1]).unwrap();
+    let mut model = Model::read(&p, IDS).unwrap();
+    assert!(model.prices(&p, Some(&[f64::NAN])).is_none());
+    assert!(model.prices(&p, Some(&[])).is_none());
+    let prices = model.prices(&p, Some(&[0.1])).unwrap();
     assert!(
         model
-            .search(&p, IDS, 1e-8, &prices, || true, || panic!())
+            .search(target(&p), &prices, || true, || panic!(), PROJECTED_WORK)
             .is_none()
     );
     let settings = Settings {
@@ -147,11 +155,17 @@ fn compression_shares_the_projection_budget() {
 #[test]
 fn keep_a_checked_point_when_the_proof_is_interrupted() {
     let p = instance(2.5, 1., true);
-    let model = Model::read(&p, IDS).unwrap();
-    let prices = model.prices(&p, &[0.]).unwrap();
+    let mut model = Model::read(&p, IDS).unwrap();
+    let prices = model.prices(&p, Some(&[0.])).unwrap();
     let stop = std::cell::Cell::new(false);
     let (point, bound) = model
-        .search(&p, IDS, 1e-8, &prices, || stop.get(), || stop.set(true))
+        .search(
+            target(&p),
+            &prices,
+            || stop.get(),
+            || stop.set(true),
+            PROJECTED_WORK,
+        )
         .unwrap();
     assert_eq!(point.objective, optimum(2.5));
     assert_eq!(bound, (prices.lower as f64 / Q).next_down());
@@ -167,7 +181,7 @@ fn shared_capacity_slack_can_disappear_when_a_later_demand_is_assigned() {
     // capacity of two units is entirely taken by the second demand.
     let mut dual = vec![0.; model.projection(&p).unwrap().num_vars()];
     *dual.last_mut().unwrap() = 1.5;
-    let prices = model.prices(&p, &dual).unwrap();
+    let prices = model.prices(&p, Some(&dual)).unwrap();
     assert!(prices.capacity[0].is_some());
     let mut plan = Plan::default();
     plan.anchor[0] = 0;
@@ -257,9 +271,9 @@ fn separate_ordered_tariff_changes_for_independent_prices() {
                 assert_eq!(model.charges.len(), 2);
                 assert!(!model.charges[0].increment);
                 assert!(model.charges[1].increment);
-                let prices = model.prices(&p, &weights).unwrap();
+                let prices = model.prices(&p, Some(&weights)).unwrap();
                 let (point, bound) = model
-                    .search(&p, IDS, 1e-8, &prices, || false, || {})
+                    .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
                     .unwrap();
 
                 let exact = optimum(amount);
@@ -283,12 +297,48 @@ fn a_later_face_can_skip_an_intermediate_rate() {
     model.split_tariffs(&p).unwrap();
     assert_eq!(model.charges.len(), 1);
     assert_eq!(model.charges[0].faces.len(), 3);
-    let prices = model.prices(&p, &[0.75]).unwrap();
+    let prices = model.prices(&p, Some(&[0.75])).unwrap();
     let (point, bound) = model
-        .search(&p, IDS, 1e-8, &prices, || false, || {})
+        .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
         .unwrap();
 
     let expected = optimum(2.5) + 2.5;
     assert_eq!(point.objective, expected);
     assert!(bound <= expected);
+}
+
+#[test]
+fn prove_a_fractional_split_without_projecting() {
+    let p = instance(2.5, 1., true);
+    let mut offers = 0;
+    let (point, bound) = trial(
+        &p,
+        IDS,
+        1e-8,
+        || false,
+        || offers += 1,
+        |_| panic!("unnecessary projection"),
+    )
+    .unwrap();
+    assert_eq!(offers, 1);
+    assert_eq!(point.objective, optimum(2.5));
+    assert!(bound <= point.objective && point.objective - bound <= 1e-8 * point.objective);
+}
+
+#[test]
+fn interruption_after_the_first_offer_avoids_the_projection() {
+    let p = instance(2.5, -1., true);
+    let stop = std::cell::Cell::new(false);
+    let (point, bound) = trial(
+        &p,
+        IDS,
+        1e-8,
+        || stop.get(),
+        || stop.set(true),
+        |_| panic!("stopped"),
+    )
+    .unwrap();
+    assert!(stop.get());
+    assert_eq!(point.objective, optimum(2.5));
+    assert!(bound < point.objective - 1.);
 }
