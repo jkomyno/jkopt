@@ -438,6 +438,9 @@ impl<'a> Batch<'a> {
     }
 }
 
+const ROUNDS: usize = 40;
+const KEEP: usize = 128;
+
 pub(super) fn generate(
     model: &Model,
     budget: &mut Budget<'_>,
@@ -448,7 +451,12 @@ pub(super) fn generate(
     }
 
     let mut basis = Basis::new(model);
-    let mut rows = model.bounds(0);
+    // Dense event graphs start with many two- and three-link walks.
+    // Leave room for three of each link's two orientations. Sparse
+    // graphs can start with just the duration bounds.
+    let links = model.edges.len();
+    let extra = if links >= 2 * model.n { 6 * links } else { 0 };
+    let mut rows = model.bounds(extra);
     let mut paths = Paths::new(model);
     paths.seed(model, &mut rows);
 
@@ -468,7 +476,7 @@ pub(super) fn generate(
 
     let mut active: Vec<usize> = (first..rows.len()).collect();
 
-    for round in 0..40 {
+    for round in 0..ROUNDS {
         let solved = basis.solve(model, &rows, active.iter().copied(), budget);
         // Even an interrupted solve supplies candidate multipliers.
         // Recompute the bound from integer combinations and box
@@ -476,8 +484,13 @@ pub(super) fn generate(
         *lower = (*lower).max(basis.certify(model, &rows));
         solved?;
 
-        if round == 39 || budget.nodes == 0 {
+        if round + 1 == ROUNDS || budget.nodes == 0 {
             break;
+        }
+
+        // A one-LP search never needs a second batch.
+        if round == 0 {
+            more.reserve(links.next_power_of_two());
         }
 
         let mut batch = Batch::new(&mut more, &basis.x);
@@ -509,7 +522,17 @@ pub(super) fn generate(
         let limit = -f64::from(model.period) / 10.;
         active.extend((first..rows.len()).filter(|&j| rows[j].violation(&basis.x) > limit));
         let start = rows.len();
-        rows.extend(more.iter().take(128).copied());
+        // Each later LP can admit at most KEEP rows. If geometric
+        // growth would exceed the remaining budget, this is the last
+        // time the cut pool needs to grow.
+        let rounds = budget.nodes.min((ROUNDS - round - 1) as u64) as usize;
+        let remaining = KEEP * rounds;
+        let capacity = rows.capacity();
+
+        if start + more.len().min(KEEP) > capacity && start + remaining < 2 * capacity {
+            rows.reserve_exact(remaining);
+        }
+        rows.extend(more.iter().take(KEEP).copied());
         active.extend(start..rows.len());
     }
 
