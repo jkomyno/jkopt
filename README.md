@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [297 trials per model](benchmarks/milp-optional-paths.md#results-on-public-models),
+Across [471 trials per model](benchmarks/milp-origins.md#results-on-public-models),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -156,9 +156,16 @@ CPU thread. Every run passed **24/24 audited checks** and
 puts the optimum of `ic97_potential` at 3,942. The supplied reference
 differs by more than the scoring tolerance.
 
+With 466 distinct combinations of formulation and order, audited
+passes rose from 10,236 to 11,304. LP solves fell 76.77%, pivots
+fell 55.13% and total solve time fell 64.19%. In 6,032 pairs
+the new solve took longer. On 1,671 separate [allocation checks](benchmarks/milp-origins.md#allocation-counts)
+the solver requested 71.05% fewer bytes. Its maximum peak stayed
+at 18,014,136 bytes.
+
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [297 trials each](benchmarks/milp-optional-paths.md#results-on-public-models) | 6,831/7,128 | 7,128/7,128 |
+| 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
 | 72 models, each of five rounds | 57/72 | 61/72 |
 | 72 with shifts and other changes | 57/72 | 61/72 |
 | 72 with signed copies and other changes | 56/72 | 60/72 |
@@ -181,6 +188,7 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Overlapping binary costs](benchmarks/milp-origins.md#eliminating-a-binary-choice) | 671 → 2,016 | 0 |
 | [Optional reservations and inventory](benchmarks/milp-optional-paths.md) | 3,804 → 21,700 | 0 |
 | [Shared switches](benchmarks/milp-branches.md) | 8,030 → 15,888 | 0 |
 | [Large private slacks](benchmarks/milp-slacks.md) | 314 → 10,152 | 0 |

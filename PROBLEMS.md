@@ -345,6 +345,20 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   fell 85.74% on 4,704 matched generated pairs. The sample passed
   24/24 audited and 23/24 supplied across 297 trials per model.
   Two price transfers on `neos-3627168-kasai` stopped timing out.
+- [x] **Recover shifted clocks and binary charges.** Across
+  [471 trials per sample model](benchmarks/milp-origins.md),
+  10,236 audited passes rose to 11,304. The supplied checks
+  accepted 10,833. LPs fell 76.77% and pivots fell 55.13%.
+  On 2,016 generated binary cost trials, 671 passes rose to
+  2,016 without LPs. The largest peak allocation stayed unchanged
+  across 1,671 separate measurements.
+- [ ] **Reduce the remaining translation costs.** The
+  [large slack study](benchmarks/milp-origins.md#large-floating-point-spacings)
+  still has 34 numerical errors on 1,133 layouts of `glass4`.
+  Distinguish representable points from incompatible binary64
+  spacings. Check original rows after repair. Instructions rose
+  1.34% on the 10,152 private-slack controls. At one LP,
+  22 of 95 difficult covers still need a stronger bound or a point.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-optional-paths.md#wider-controls)
   reached 57/72 supplied and 61/72 audited. `berlin_5_8_0` finished

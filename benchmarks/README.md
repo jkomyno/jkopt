@@ -52,6 +52,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Shared switches](milp-branches.md) | Cyclic inventory, weighted covers, network paths and 225 trials per sample model |
 | [Timetable branch bounds](milp-dual-checks.md) | Both sides of a branch at fixed time, LP and pivot limits on 42 fresh inputs |
 | [Optional reservations and inventory](milp-optional-paths.md) | Shared bookings, bill prices, 21,700 generated trials and 297 trials per sample model |
+| [Clock origins and binary costs](milp-origins.md) | 471 trials per MILP sample model, 1,671 allocation checks and 1,230 timetable comparisons |
 
 The [December 26 results by problem](hillclimb.md#results-by-problem)
 link to the paired comparisons, failed checks and reproduction
