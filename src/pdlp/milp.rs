@@ -368,11 +368,21 @@ fn point_objective(p: &Problem, x: &[f64]) -> f64 {
 // Subtract the side before rounding. Otherwise a rejected hint can
 // reappear as an apparently feasible point in the LP relaxation.
 fn row_distance(p: &Problem, x: &[f64], i: usize, lower: f64, upper: f64) -> f64 {
+    row_distance_by(p, |j| x[j], i, lower, upper)
+}
+
+fn row_distance_by(
+    p: &Problem,
+    value: impl Fn(usize) -> f64 + Copy,
+    i: usize,
+    lower: f64,
+    upper: f64,
+) -> f64 {
     let (indices, values) = p.constraints().row(i);
     let terms = indices
         .iter()
         .zip(values)
-        .map(|(&j, &a)| [a, x[j as usize]]);
+        .map(|(&j, &a)| [a, value(j as usize)]);
     let dot = rounding::FilteredDot::from_terms(terms.clone().filter(|[_, v]| *v != 0.));
 
     // If every product and addition is exact, subtraction rounds
@@ -477,43 +487,57 @@ fn assess_point(
         violation = violation.max(distance);
     }
 
+    let needs_projection = violation > 0.;
+    violation = violation.max(check_rows(problem, rows, |j| x[j], tolerance)?);
+
     // A small box violation can satisfy a row with a large coefficient.
     // In that case also check the projection onto the box.
-    let projected: Option<Vec<_>> = (violation > 0.).then(|| {
-        x.iter()
-            .zip(vars.lower().iter().zip(vars.upper()))
-            .map(|(v, (&l, &u))| v.clamp(l, u))
-            .collect()
-    });
-
-    for point in std::iter::once(&*x).chain(projected.as_deref()) {
-        for i in 0..problem.num_rows() {
-            let distance = row_distance(problem, point, i, rows.lower()[i], rows.upper()[i]);
-
-            if distance == 0. {
-                continue;
-            }
-
-            // Scaling can only tighten the tolerance. Only a small,
-            // nonzero residual needs a second pass over the coefficients.
-            if !distance.is_finite() || distance > tolerance {
-                return None;
-            }
-
-            let (_, values) = problem.constraints().row(i);
-            let scale = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
-
-            if distance > tolerance * scale {
-                return None;
-            }
-
-            violation = violation.max(distance);
-        }
+    if needs_projection {
+        violation = violation.max(check_rows(
+            problem,
+            rows,
+            |j| x[j].clamp(vars.lower()[j], vars.upper()[j]),
+            tolerance,
+        )?);
     }
 
     let objective = point_objective(problem, x);
 
     objective.is_finite().then_some((objective, violation))
+}
+
+fn check_rows(
+    problem: &Problem,
+    rows: &Bounds,
+    value: impl Fn(usize) -> f64 + Copy,
+    tolerance: f64,
+) -> Option<f64> {
+    let mut violation = 0.0_f64;
+
+    for i in 0..problem.num_rows() {
+        let distance = row_distance_by(problem, value, i, rows.lower()[i], rows.upper()[i]);
+
+        if distance == 0. {
+            continue;
+        }
+
+        // Scaling can only tighten the tolerance. Only a small,
+        // nonzero residual needs a second pass over the coefficients.
+        if !distance.is_finite() || distance > tolerance {
+            return None;
+        }
+
+        let (_, values) = problem.constraints().row(i);
+        let scale = values.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+
+        if distance > tolerance * scale {
+            return None;
+        }
+
+        violation = violation.max(distance);
+    }
+
+    Some(violation)
 }
 
 // In uniform set packing, the first primal step can hit many identical
@@ -4568,6 +4592,27 @@ mod tests {
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(candidate(&p, vec![v], &[], 1e-8).is_none());
         }
+    }
+
+    #[test]
+    fn projected_row_checks_keep_the_original_point_and_price() {
+        let step = 1. / (1_u64 << 30) as f64;
+        // Both coordinates miss their box in opposite directions. The
+        // projected point has the larger row residual but a different cost.
+        let p = Problem::minimize(
+            vec![1., -1.],
+            Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, -2.)]).unwrap(),
+            Bounds::equal_to(vec![-4. * step]).unwrap(),
+            Bounds::new(vec![0., -1.], vec![1., 0.]).unwrap(),
+        )
+        .unwrap();
+
+        let x = vec![-step, step];
+        let accepted = candidate(&p, x.clone(), &[], 4. * step).unwrap();
+        assert_eq!(accepted.x, x);
+        assert_eq!(accepted.objective, -2. * step);
+        assert_eq!(accepted.violation, 4. * step);
+        assert!(candidate(&p, x, &[], 3. * step).is_none());
     }
 
     #[test]
