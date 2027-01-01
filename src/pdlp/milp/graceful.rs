@@ -33,11 +33,19 @@ impl Labeling {
         for j in 0..p.num_vars() {
             let (lo, hi) = (bounds.lower()[j], bounds.upper()[j]);
 
-            if lo == 1. && (3.0..=63.).contains(&hi) && hi.fract() == 0. {
-                if n != 0 && n != hi as usize {
+            let width = hi - lo;
+
+            if (2.0..=62.).contains(&width)
+                && lo.fract() == 0.
+                && hi.fract() == 0.
+                && lo.abs() <= (1_u64 << 52) as f64
+            {
+                let size = width as usize + 1;
+
+                if n != 0 && n != size {
                     return None;
                 }
-                n = hi as usize;
+                n = size;
                 index[j] = Some(labels.len());
                 labels.push(j);
             } else if lo == f64::NEG_INFINITY && hi == f64::INFINITY {
@@ -57,7 +65,7 @@ impl Labeling {
 
         for i in 0..p.num_rows() {
             let (cols, values) = p.constraints().row(i);
-            let rhs = rows.lower()[i];
+            let mut rhs = rows.lower()[i];
 
             if rhs != rows.upper()[i]
                 || !(2..=3).contains(&cols.len())
@@ -92,9 +100,14 @@ impl Labeling {
                     &mut from
                 };
 
-                if slot.replace(index[j as usize]?).is_some() {
+                let j = j as usize;
+
+                if slot.replace(index[j]?).is_some() {
                     return None;
                 }
+                // Restore one-based labels before reading a fixed
+                // endpoint or checking an ordinary difference.
+                rhs = super::reduce::shift(rhs, values[l] * (bounds.lower()[j] - 1.))?;
             }
 
             if rhs != 0. {
@@ -234,7 +247,7 @@ impl Labeling {
         let mut x = vec![0.; p.num_vars()];
 
         for (&j, &v) in self.labels.iter().zip(labels) {
-            x[j] = v as f64;
+            x[j] = p.var_bounds().lower()[j] + (v - 1) as f64;
         }
         for edge in &self.edges {
             x[edge.column] = labels[edge.from] as f64 - labels[edge.to] as f64;
@@ -355,6 +368,31 @@ mod tests {
 
         assert!(solve(&p, &ids, || true).is_none());
         assert!(solve(&star(true), &ids, || false).is_none());
+    }
+
+    #[test]
+    fn unrelated_integer_origins_preserve_the_fixed_center() {
+        let mut p = star(false);
+        let ids = (0..p.num_vars()).collect::<Vec<_>>();
+        let mut lo = p.var_bounds().lower().to_vec();
+        let mut hi = p.var_bounds().upper().to_vec();
+        let mut rhs = p.row_bounds().lower().to_vec();
+
+        for (j, delta) in [-17., 7., -1.].into_iter().enumerate() {
+            lo[j] += delta;
+            hi[j] += delta;
+            rhs[4 * j] -= delta;
+            rhs[4 * j + 2] += delta;
+        }
+        p.set_var_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+        p.set_row_bounds(Bounds::equal_to(rhs).unwrap()).unwrap();
+        let point = solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        let mut labels: Vec<_> = (0..3)
+            .map(|j| point.x[j] - p.var_bounds().lower()[j] + 1.)
+            .collect();
+        labels.sort_by(f64::total_cmp);
+        assert_eq!(labels, [2., 3., 4.]);
     }
 
     #[test]
