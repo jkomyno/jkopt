@@ -58,6 +58,8 @@ GENERATED = (
     "grouped-covers",
     "overlap-covers",
     "linked-covers",
+    "penalty-small",
+    "penalty-groups",
     "inventory",
     "stock-prices",
     "shared-lots",
@@ -423,6 +425,11 @@ def generated(seed, count, panel="generated"):
             "linked-covers": covers.LINKED,
         }[panel]
         families = [(covers, suite) for suite in suites]
+    elif panel in ("penalty-small", "penalty-groups"):
+        import check_penalties as penalties
+
+        suites = penalties.SMALL if panel == "penalty-small" else penalties.GROUPS
+        families = [(penalties, suite) for suite in suites]
     elif panel in ("switch-paths", "branched-paths", "mesh-paths"):
         import check_switch_paths as paths
 
