@@ -276,26 +276,78 @@ impl Model {
                 bits += 1;
             }
         }
-        // Every integral difference network has integral potentials,
-        // so clocks can be continuous or general integer variables.
-        let clocks = n - bits;
-
-        if !(1..MAX).contains(&clocks) || !(1..=64).contains(&priced) || priced == bits {
+        if !(1..=64).contains(&priced) || priced == bits || n - bits >= MAX {
             return None;
         }
 
-        // Reject unrelated mixed models before allocating the graph.
+        let mut logic = [false; COLS];
+        let mut marks = priced;
+
+        for &j in ids {
+            logic[j] = binary[j] && p.objective()[j] != 0.;
+        }
+
+        for i in 0..p.num_rows() {
+            let js = p.constraints().row(i).0;
+
+            if js
+                .iter()
+                .any(|&j| logic[j as usize] && p.objective()[j as usize] != 0.)
+            {
+                if js.len() > 64 + OPTIONS {
+                    return None;
+                }
+                for &j in js {
+                    if !binary[j as usize] {
+                        return None;
+                    }
+                    if !std::mem::replace(&mut logic[j as usize], true) {
+                        marks += 1;
+                    }
+                }
+            }
+        }
+
+        // A two-value integer clock can look binary after an origin
+        // change. The bits occurring together with a priced bit must
+        // be logical variables. Try that interpretation first, then
+        // accommodate switches used only in mandatory groups.
+        if marks > priced
+            && marks < bits
+            && n - marks < MAX
+            && let Some(model) = Self::parse(p, ids, stop, &logic, marks, priced)
+        {
+            return Some(model);
+        }
+
+        Self::parse(p, ids, stop, &binary, bits, priced)
+    }
+
+    fn parse(
+        p: &Problem,
+        ids: &[usize],
+        stop: &impl Fn() -> bool,
+        binary: &[bool],
+        bits: usize,
+        priced: usize,
+    ) -> Option<Self> {
+        let n = p.num_vars();
+        let bounds = p.var_bounds();
+        let clocks = n - bits;
+
+        if !(1..MAX).contains(&clocks) || stop() {
+            return None;
+        }
+
         let mut rows = 0;
 
         for i in 0..p.num_rows() {
             let js = p.constraints().row(i).0;
 
-            if js.iter().any(|&j| !binary[j as usize]) {
-                if js.len() > 3 {
-                    return None;
-                }
-            } else {
+            if js.iter().all(|&j| binary[j as usize]) {
                 rows += 1;
+            } else if js.len() > 3 {
+                return None;
             }
         }
 

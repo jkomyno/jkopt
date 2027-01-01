@@ -391,3 +391,51 @@ fn the_latest_potential_is_rechecked_after_propagation() {
     assert!(!optimizer.supports(choices.options[0].edge));
     assert!(optimizer.supports(choices.options[1].edge));
 }
+
+// Both integer times have two possible values. Translating either
+// origin makes them look like switches in the variable bounds.
+#[test]
+fn binary_time_windows_match_shifted_integer_clocks() {
+    let ids = [0, 1, 2, 3, 4, 5];
+
+    for start in [-9., 0., 4.] {
+        for lag in [1., 2.] {
+            let p = Problem::maximize(
+                vec![0., 0., 5., 7., 0., 0.],
+                Csr::from_triplets(
+                    3,
+                    6,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, -1.),
+                        (0, 4, -lag - 1.),
+                        (1, 0, -1.),
+                        (1, 1, 1.),
+                        (1, 5, -lag - 1.),
+                        (2, 2, -1.),
+                        (2, 3, -1.),
+                        (2, 4, 1.),
+                        (2, 5, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::at_least(vec![-1.; 3]).unwrap(),
+                Bounds::new(
+                    vec![start, start, 0., 0., 0., 0.],
+                    vec![start + 1., start + 1., 1., 1., 1., 1.],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+            let expected = if lag == 1. { 12. } else { 7. };
+            let point = solve(&p, &ids, || false).unwrap();
+            assert_eq!(point.objective, expected);
+            let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+            assert_eq!(result.status, crate::MilpStatus::Optimal);
+            assert_eq!(result.best_bound, Some(expected));
+            assert_eq!((result.nodes, result.iterations), (0, 0));
+            assert_eq!(result.incumbent.unwrap().violation, 0.);
+        }
+    }
+}
