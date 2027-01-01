@@ -149,15 +149,16 @@ impl Supports<'_> {
             if first == 0 {
                 plan.anchor[i] = j as u16;
             } else {
-                let excluded = &self.model.conflicts[self.model.gate[j]];
-                let conflicts = |l| excluded.contains(&self.model.gate[l]);
+                if let Some(excluded) = self.model.conflicts.get(j) {
+                    let conflicts = |l: usize| excluded.contains(&(l as u16));
 
-                if conflicts(plan.anchor(i))
-                    || plan.shifts[..plan.len]
-                        .iter()
-                        .any(|s| s.group() == i && conflicts(s.route()))
-                {
-                    continue;
+                    if conflicts(plan.anchor(i))
+                        || plan.shifts[..plan.len]
+                            .iter()
+                            .any(|s| s.group() == i && conflicts(s.route()))
+                    {
+                        continue;
+                    }
                 }
 
                 *plan.shifts.get_mut(plan.len)? = Split {

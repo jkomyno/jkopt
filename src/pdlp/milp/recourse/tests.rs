@@ -618,3 +618,42 @@ fn recover_every_choice_of_reversed_fee_and_response_switches() {
         }
     }
 }
+
+#[test]
+fn primary_exclusions_use_route_slots_even_when_switch_ids_are_larger() {
+    let source = instance(2.5, 1., true);
+    assert!(Model::read(&source, IDS).unwrap().conflicts.is_empty());
+    let m = source.num_rows();
+    let mut a = Vec::new();
+
+    for i in 0..m {
+        a.extend(read::entries(&source, i).map(|(j, v)| (i, j, v)));
+    }
+    a.extend([(m, 6, 1.), (m, 7, 1.)]);
+
+    let mut lo = source.row_bounds().lower().to_vec();
+    let mut hi = source.row_bounds().upper().to_vec();
+
+    lo.push(f64::NEG_INFINITY);
+    hi.push(1.);
+    let p = Problem::minimize(
+        source.objective().to_vec(),
+        Csr::from_triplets(m + 1, source.num_vars(), a).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        source.var_bounds().clone(),
+    )
+    .unwrap()
+    .with_offset(source.offset())
+    .unwrap();
+    let model = Model::read(&p, IDS).unwrap();
+    assert_eq!(model.conflicts.len(), IDS.len());
+    assert_eq!(model.conflicts[0], [1]);
+    assert_eq!(model.conflicts[1], [0]);
+    assert!(model.conflicts[2..].iter().all(Vec::is_empty));
+
+    // The cheaper route cannot serve all six units. Only its
+    // alternative can open, saving the first route's fixed fee.
+    let result = solve_milp(&p, IDS, Settings::default(), 1).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, optimum(0.) - 1.);
+}

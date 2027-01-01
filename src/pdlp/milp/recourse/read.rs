@@ -148,7 +148,10 @@ impl Model {
 
         for (j, &k) in gate.iter().enumerate() {
             if k != n {
+                // Flow and switch share a slot. The original columns
+                // remain separate when we reconstruct a primal point.
                 slot[j] = column.len();
+                slot[k] = column.len();
                 column.push(j);
             }
         }
@@ -164,7 +167,7 @@ impl Model {
         let mut primary = vec![false; n];
         let mut switches = Vec::new();
 
-        let mut conflicts = vec![vec![]; n];
+        let mut conflicts = Vec::new();
 
         for i in 0..p.num_rows() {
             let b = rows.lower()[i];
@@ -215,7 +218,10 @@ impl Model {
                     for (j, a) in entries(p, i).filter(|&(j, _)| primary[j]) {
                         for (k, v) in entries(p, i) {
                             if primary[k] && j != k && rounding::sum(a.abs(), v.abs()).0 > cap {
-                                conflicts[j].push(k);
+                                if conflicts.is_empty() {
+                                    conflicts.resize_with(count, Vec::new);
+                                }
+                                conflicts[slot[j]].push(slot[k] as u16);
                             }
                         }
                     }
