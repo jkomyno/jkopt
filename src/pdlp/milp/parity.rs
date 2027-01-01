@@ -5,60 +5,7 @@
 
 use super::{Incumbent, Problem, candidate};
 
-fn minimize(terms: &[(u64, i64)], stop: impl Fn() -> bool) -> Option<u64> {
-    let mut groups = Vec::<u64>::new();
-
-    for &(mut mask, _) in terms {
-        if mask == 0 {
-            continue;
-        }
-
-        groups.retain(|&g| {
-            if g & mask == 0 {
-                true
-            } else {
-                mask |= g;
-                false
-            }
-        });
-        groups.push(mask);
-    }
-
-    let mut answer = 0;
-    let mut work = 4_000_000usize;
-
-    for g in groups {
-        if g.count_ones() > 18 {
-            return None;
-        }
-
-        let local: Vec<_> = terms.iter().copied().filter(|&(m, _)| m & g != 0).collect();
-        work = work.checked_sub(local.len() << g.count_ones())?;
-        let mut best = (i64::MAX, 0);
-        let mut bits = g;
-
-        loop {
-            if stop() {
-                return None;
-            }
-
-            let cost = local
-                .iter()
-                .map(|&(mask, c)| i64::from((mask & bits).count_ones() & 1) * c)
-                .sum::<i64>();
-            best = best.min((cost, bits));
-
-            if bits == 0 {
-                break;
-            }
-            bits = (bits - 1) & g;
-        }
-
-        answer |= best.1;
-    }
-
-    Some(answer)
-}
+mod price;
 
 // A known column is the parity of the selected inputs, possibly
 // complemented. The phase needs no extra slot in the input mask.
@@ -228,15 +175,6 @@ impl Cost {
         }
     }
 
-    fn price(&self, bits: u64) -> i64 {
-        self.fixed
-            + self
-                .terms
-                .iter()
-                .map(|&(mask, c)| i64::from((mask & bits).count_ones() & 1) * c)
-                .sum::<i64>()
-    }
-
     // The total may be either sign of a free column, with other
     // charges billed directly. Expand one defining equation exactly.
     fn expand(&mut self, p: &Problem, known: &[Option<Bit>], h: usize, rate: i64) -> Option<()> {
@@ -301,8 +239,8 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     if let Some((j, rate)) = total {
         cost.expand(p, &known, j, rate)?;
     }
-    let bits = minimize(&cost.terms, stop)?;
-    let lower = cost.price(bits) as f64;
+    let (bits, variable) = price::minimize(cost.terms, stop)?;
+    let lower = (cost.fixed + variable) as f64;
     let mut x: Vec<_> = known
         .into_iter()
         .map(|v| v.map_or(0., |bit| bit.value(bits) as f64))
@@ -475,9 +413,13 @@ mod tests {
                 .sum::<i64>()
         };
 
-        let bits = minimize(&terms, || false).unwrap();
+        let (bits, minimum) = price::minimize(terms.to_vec(), || false).unwrap();
+        assert_eq!(cost(bits), minimum);
         assert_eq!(cost(bits), (0..64).map(cost).min().unwrap());
-        assert!(minimize(&terms, || true).is_none());
-        assert!(minimize(&[(u64::MAX, 1)], || false).is_none());
+        assert!(price::minimize(terms.to_vec(), || true).is_none());
+        // Even a full-width parity is a single independent choice.
+        let (x, price) = price::minimize(vec![(u64::MAX, -1)], || false).unwrap();
+        assert_eq!(x.count_ones() & 1, 1);
+        assert_eq!(price, -1);
     }
 }
