@@ -73,7 +73,8 @@ pub(super) struct Decision {
 }
 
 pub(super) struct Brancher {
-    scores: Vec<f64>,
+    // Reuse storage proportional to the largest fractional set seen.
+    candidates: Vec<(usize, f64)>,
     prices: Vec<Costs>,
     average: Costs,
     prior: Vec<Option<[f64; 2]>>,
@@ -115,7 +116,7 @@ impl Brancher {
         };
         Ok(Self {
             prices: vec![Costs::default(); n],
-            scores: vec![0.; n],
+            candidates: Vec::new(),
             average: Costs::default(),
             prior: Vec::new(),
             transfer: Transfer::Drift,
@@ -250,20 +251,14 @@ impl Brancher {
 
         let b = p.var_bounds();
         let x = &lp.x;
-        let mut candidates = ids
-            .iter()
-            .copied()
-            .filter(|&j| {
-                b.lower()[j] < b.upper()[j]
-                    && x[j] > b.lower()[j]
-                    && x[j] < b.upper()[j]
-                    && (x[j] - x[j].round()).abs() > 1e-6
-            })
-            .collect::<Vec<_>>();
-
-        if candidates.len() < 2 {
-            return None;
-        }
+        let mut candidates = ids.iter().copied().filter(|&j| {
+            b.lower()[j] < b.upper()[j]
+                && x[j] > b.lower()[j]
+                && x[j] < b.upper()[j]
+                && (x[j] - x[j].round()).abs() > 1e-6
+        });
+        let first = candidates.next()?;
+        let second = candidates.next()?;
 
         // Reserve early work for finding an incumbent. Once we have
         // one, count only multi-candidate decisions in this tree.
@@ -279,11 +274,14 @@ impl Brancher {
 
         // Selection and sorting revisit the same candidates. Evaluate
         // their pseudocosts once, preserving the order of tied splits.
-        for &j in &candidates {
-            self.scores[j] = self.score(j, x[j]);
+        self.candidates.clear();
+
+        for j in [first, second].into_iter().chain(candidates) {
+            self.candidates.push((j, self.score(j, x[j])));
         }
 
-        let rank = |&j: &usize, &k: &usize| self.scores[k].total_cmp(&self.scores[j]);
+        let candidates = &mut self.candidates;
+        let rank = |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1);
 
         // When each fractional column could receive an initial probe,
         // try one disjunction at a time. A single pair of child bounds
@@ -314,7 +312,7 @@ impl Brancher {
         let mut probes = [Probe::default(); 2 * SPLITS];
         let mut count = 0;
 
-        for &j in &candidates {
+        for &(j, _) in candidates.iter() {
             for up in [false, true] {
                 if count < self.remaining
                     && (count as u64) < spare
@@ -390,7 +388,7 @@ impl Brancher {
                         incumbent = Some(point);
                     }
 
-                    let k = candidates.iter().position(|&j| j == v.j).unwrap();
+                    let k = self.candidates.iter().position(|&(j, _)| j == v.j).unwrap();
                     sides[k][usize::from(v.up)] = trial.lower;
 
                     if sequential
@@ -403,9 +401,10 @@ impl Brancher {
 
             // Each split covers every integer point. Either child may
             // contain the optimum, so only the weaker bound transfers.
-            for (&j, [down, up]) in candidates.iter().zip(sides) {
+            for (k, [down, up]) in sides.into_iter().take(self.candidates.len()).enumerate() {
+                let j = self.candidates[k].0;
                 // A probe changes the averages even for an unprobed column.
-                self.scores[j] = self.score(j, x[j]);
+                self.candidates[k].1 = self.score(j, x[j]);
                 lower = lower.max(down.min(up));
 
                 if down >= best || up >= best {
@@ -414,10 +413,11 @@ impl Brancher {
             }
         }
 
-        let (index, j) = candidates
-            .into_iter()
+        let (index, &(j, _)) = self
+            .candidates
+            .iter()
             .enumerate()
-            .max_by(|&(_, j), &(_, k)| self.scores[j].total_cmp(&self.scores[k]))?;
+            .max_by(|(_, a), (_, b)| a.1.total_cmp(&b.1))?;
 
         Some(Decision {
             column: j,
@@ -633,6 +633,64 @@ mod tests {
         brancher.observe(0, 3., false, 100.);
         brancher.observe(0, 4. - 1e-9, true, 100.);
         assert_eq!(brancher.prices[0].count, [1, 1]);
+    }
+
+    #[test]
+    fn ranking_reuses_only_current_fractional_columns_and_respects_ties() {
+        let n = 48;
+        let p = Problem::maximize(
+            vec![1.; n],
+            Csr::from_triplets(n, n, (0..n).map(|j| (j, j, 1.))).unwrap(),
+            Bounds::at_most(vec![0.5; n]).unwrap(),
+            Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings::default();
+        let mut parent = Simplex::new(&p).unwrap();
+        let lp = parent.solve(&p, &settings);
+        assert!(lp.x.iter().all(|&x| x == 0.5));
+
+        let mut brancher = Brancher::new(n, 1).unwrap();
+        brancher.remaining = 0;
+
+        for up in [false, true] {
+            for _ in 0..RELIABLE {
+                brancher.observe(n - 1, 0.5, up, 4.);
+                brancher.observe(0, 0.5, up, 0.);
+            }
+        }
+
+        let mut choose = |ids: &[usize]| {
+            let mut result = MilpSolution::presolve(MilpStatus::NodeLimit, Duration::ZERO);
+            let decision = brancher.choose(
+                &p,
+                &parent,
+                &lp,
+                ids,
+                Limits {
+                    collect_history: false,
+                    original: &p,
+                    bound: -lp.objective,
+                    start: Instant::now(),
+                    objective_step: None,
+                    settings: &settings,
+                    nodes: 1,
+                    result: &mut result,
+                },
+            );
+            assert_eq!(result.nodes, 0);
+            decision.map(|d| d.column)
+        };
+
+        let all: Vec<_> = (0..n).collect();
+        assert_eq!(choose(&all), Some(n - 1));
+        assert_eq!(choose(&[0]), None);
+        // Equal scores retain the last candidate after stable sorting.
+        assert_eq!(choose(&[1, 2, 3]), Some(3));
+        assert_eq!(choose(&[2, 1]), Some(1));
+        assert_eq!(choose(&[1, 0]), Some(1));
+        assert_eq!(choose(&all), Some(n - 1));
     }
 
     #[test]
