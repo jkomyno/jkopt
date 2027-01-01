@@ -259,14 +259,15 @@ impl Distances {
     // occur inside one connected component. Join the endpoints of every
     // alternative of a clause, since the clause itself can link components.
     // With a fixed reward set each block then admits its own witness.
-    fn separate(&self, choices: &mut Choices) {
+    fn separate(&mut self, choices: &mut Choices) {
         let mut label: [u8; PORTS] = std::array::from_fn(|i| i as u8);
-        let mut join = |a: u16, b: u16| {
+        let n = self.n;
+        let join = |label: &mut [u8; PORTS], a: u16, b: u16| {
             let from = label[usize::from(a)];
             let to = label[usize::from(b)];
 
             if from != to {
-                for v in &mut label[1..self.n] {
+                for v in &mut label[1..n] {
                     if *v == from {
                         *v = to;
                     }
@@ -277,10 +278,12 @@ impl Distances {
         for (i, row) in self.d.chunks_exact(self.n).enumerate().skip(1) {
             for (j, &d) in row.iter().enumerate().skip(1) {
                 if d != UNREACHED {
-                    join(i as u16, j as u16);
+                    join(&mut label, i as u16, j as u16);
                 }
             }
         }
+
+        self.recenter(&label, choices);
 
         for i in 0..choices.clauses.len() {
             let mut vertices = choices
@@ -291,7 +294,7 @@ impl Distances {
             let first = vertices.next().unwrap_or(0);
 
             for v in vertices {
-                join(first, v);
+                join(&mut label, first, v);
             }
 
             choices.clauses[i].block = first as u8;
@@ -301,5 +304,85 @@ impl Distances {
         }
 
         choices.clauses.sort_unstable_by_key(|g| (g.block, g.start));
+    }
+
+    // A component touched only by internal arcs can be translated
+    // freely in the projection. Its closure retains every bound on
+    // differences from the old origin. Fixing another vertex to zero
+    // therefore preserves feasibility for every subset of its arcs.
+    // If all distances factor through one clock, keep only the
+    // bounds relative to that clock. Restore the original absolute
+    // bounds by closing the full graph with the selected arcs.
+    fn recenter(&mut self, label: &[u8; PORTS], choices: &Choices) {
+        let n = self.n;
+        let mut linked = [false; PORTS];
+
+        for arm in &choices.options {
+            let a = label[usize::from(arm.edge.from)];
+            let b = label[usize::from(arm.edge.to)];
+
+            if a != b {
+                linked[usize::from(a)] = true;
+                linked[usize::from(b)] = true;
+            }
+        }
+
+        let mut members = [0; PORTS];
+
+        for r in 1..n {
+            if usize::from(label[r]) != r || linked[r] {
+                continue;
+            }
+
+            let mut count = 0;
+
+            for (i, &v) in label[..n].iter().enumerate() {
+                if usize::from(v) == r {
+                    members[count] = i;
+                    count += 1;
+                }
+            }
+            if count < 3 {
+                continue;
+            }
+            let group = &members[..count];
+
+            if group
+                .iter()
+                .any(|&i| group.iter().any(|&j| self.d[i * n + j] == UNREACHED))
+            {
+                continue;
+            }
+
+            // In a star the hub minimizes the sum of round-trip widths.
+            let k = *group
+                .iter()
+                .min_by_key(|&&i| {
+                    group
+                        .iter()
+                        .map(|&j| -i64::from(self.d[i * n + j]) - i64::from(self.d[j * n + i]))
+                        .sum::<i64>()
+                })
+                .expect("nonempty component");
+
+            if group.iter().any(|&i| {
+                group
+                    .iter()
+                    .any(|&j| i != j && self.d[i * n + k] + self.d[k * n + j] != self.d[i * n + j])
+            }) {
+                continue;
+            }
+            for &i in group {
+                self.d[i * n] = self.d[i * n + k];
+                self.d[i] = self.d[k * n + i];
+            }
+            for &i in group {
+                for &j in group {
+                    if i != j {
+                        self.d[i * n + j] = UNREACHED;
+                    }
+                }
+            }
+        }
     }
 }

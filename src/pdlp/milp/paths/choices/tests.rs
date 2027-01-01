@@ -677,3 +677,95 @@ fn overloads_survive_clock_shifts_and_independent_enumeration() {
         "{excluded} exclusions, {partial} smaller sets"
     );
 }
+
+#[test]
+fn local_origins_preserve_subsets_and_respect_external_references() {
+    // Hub 2 is free to translate in a large box. Every pair of
+    // leaves inherits its tightest bounds through the hub.
+    let mut draw = random_index(219013);
+
+    for seed in 0..48 {
+        let mut graph = Distances::new(6);
+        let mut options = Vec::new();
+
+        for v in 1..=5 {
+            graph.insert(Arc {
+                from: 0,
+                to: v,
+                lag: -100,
+            });
+            graph.insert(Arc {
+                from: v,
+                to: 0,
+                lag: -100,
+            });
+
+            if v != 2 {
+                graph.insert(Arc {
+                    from: 2,
+                    to: v,
+                    lag: draw(6) as i32,
+                });
+                graph.insert(Arc {
+                    from: v,
+                    to: 2,
+                    lag: -10,
+                });
+            }
+
+            options.push(OptionArc {
+                edge: Arc {
+                    from: v,
+                    to: v % 5 + 1,
+                    lag: draw(16) as i32 - 8,
+                },
+                column: 0,
+            });
+        }
+
+        if seed % 3 == 1 {
+            options.push(OptionArc {
+                edge: Arc {
+                    from: 0,
+                    to: 2,
+                    lag: 50,
+                },
+                column: 0,
+            });
+        } else if seed % 3 == 2 {
+            graph.insert(Arc {
+                from: 1,
+                to: 3,
+                lag: 2,
+            });
+        }
+
+        graph.close(&|| false).unwrap();
+        let mut choices = Choices {
+            clauses: Vec::new(),
+            options: options.clone(),
+            all: 0,
+            weights: [0; 64],
+        };
+        let reduced = graph.project(&mut choices, &|| false).unwrap();
+        assert_eq!(reduced.fixed(0, 2), seed % 3 == 0);
+
+        for mask in 0..1 << options.len() {
+            let feasible = |base: &Distances| {
+                let mut d = Distances {
+                    n: base.n,
+                    d: base.d.clone(),
+                };
+
+                for (j, a) in options.iter().enumerate() {
+                    if mask & (1 << j) != 0 {
+                        d.insert(a.edge);
+                    }
+                }
+
+                d.close(&|| false).is_some()
+            };
+            assert_eq!(feasible(&graph), feasible(&reduced));
+        }
+    }
+}
