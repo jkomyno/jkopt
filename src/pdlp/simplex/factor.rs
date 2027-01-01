@@ -514,6 +514,7 @@ impl Factor {
         slots.clear();
 
         let mut stride = 0;
+        let mut factor_nnz = 0;
 
         for left in (1..=matrix.columns.len()).rev() {
             let Some((k, p)) = matrix.choose() else {
@@ -533,6 +534,7 @@ impl Factor {
 
             let col = &mut matrix.columns[k];
             let (row, diagonal) = col.entries.swap_remove(p);
+            factor_nnz += col.entries.len() + col.upper.len();
             matrix.buckets.remove(k, col.entries.len() + 1);
             pivots.push((row, diagonal));
             basic[row] = col.variable;
@@ -593,7 +595,23 @@ impl Factor {
             }
         }
 
+        self.factor_nnz = factor_nnz;
         self.transpose.clear();
+
+        // When the factors are as large as the entire input, growing
+        // each half independently can leave a second matrix worth of
+        // unused capacity. Size for both halves and keep geometric growth.
+        if factor_nnz >= columns.nnz() {
+            fn reserve<T>(v: &mut Vec<T>, count: usize) {
+                if count > v.capacity() {
+                    v.reserve_exact(count.max(v.capacity() + v.capacity() / 2));
+                }
+            }
+
+            reserve(&mut self.transpose.rows, factor_nnz);
+            reserve(&mut self.transpose.values, factor_nnz);
+        }
+
         transpose_into(
             upper,
             pivots.iter().copied(),
@@ -623,7 +641,6 @@ impl Factor {
             first.clear();
         }
         self.factors.extend(upper.drain(..).rev());
-        self.factor_nnz = self.factors.iter().map(|e| e.entries.len()).sum();
         true
     }
 }
@@ -1239,6 +1256,48 @@ mod tests {
                             .enumerate()
                             .all(|(i, &v)| v == 0. || touched.binary_search(&i).is_ok())
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fill_counts_only_retained_entries_on_both_sides_of_each_pivot() {
+        let mut factor = Factor::default();
+
+        for n in [64, 13, 96] {
+            // A circulant with distant diagonals fills both triangular
+            // factors. Replacing basic columns with slacks reduces fill.
+            let columns = Csr::from_triplets(
+                n,
+                n,
+                (0..n).flat_map(|i| {
+                    [
+                        (i, i, 8.),
+                        (i, (i + 1) % n, -1.),
+                        (i, (i + 7) % n, 2.),
+                        (i, (i + 11) % n, 1.),
+                    ]
+                }),
+            )
+            .unwrap();
+
+            for slacks in [0, n / 2, n] {
+                let mut basic: Vec<_> =
+                    (0..n).map(|i| if i < slacks { n + i } else { i }).collect();
+                assert!(factor.rebuild(&columns, &mut basic, &mut vec![1.; n]));
+
+                let count: usize = factor.factors.iter().map(|e| e.entries.len()).sum();
+                assert_eq!(factor.factor_nnz, count);
+                assert_eq!(factor.transpose.rows.len(), count);
+                assert_eq!(factor.transpose.values.len(), count);
+
+                if slacks == 0 && n >= 64 {
+                    assert!(count > columns.nnz());
+                }
+
+                if slacks == n {
+                    assert_eq!(count, 0);
                 }
             }
         }
