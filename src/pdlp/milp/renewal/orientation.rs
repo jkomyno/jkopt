@@ -23,6 +23,16 @@ pub(in crate::pdlp::milp) fn orientations(
     if !shape(p, ids) || p.objective().iter().filter(|&&c| c != 0.).take(4).count() < 4 {
         return None;
     }
+    // No directions can change if there are neither switches
+    // nor movable counters. Avoid building a period table then.
+    let vars = p.var_bounds();
+    if !ids.iter().any(|&j| {
+        let (l, h) = (vars.lower()[j], vars.upper()[j]);
+        consecutive(l, h) || movable(l, h)
+    }) {
+        return None;
+    }
+
     let rows = p.row_bounds();
     let a = p.constraints();
     let price = p.objective();
@@ -101,7 +111,6 @@ pub(in crate::pdlp::milp) fn orientations(
         cols[old].next = Some(kept as u16);
     }
 
-    let vars = p.var_bounds();
     // Translate wider counters only by their lower endpoint. Only
     // switches have a second orientation. Use exactly the same map
     // in the opening balance and in the final column selection.
