@@ -594,9 +594,7 @@ impl Basis {
         let mut candidates = [0u8; MAX];
         let mut count = 0;
 
-        for (j, &q) in a.iter().enumerate() {
-            let w = self.price[j];
-
+        for (j, (&q, &w)) in a.iter().zip(&self.price).enumerate() {
             if w <= q * ratio && q > 1e-6 && self.stride[j] != 0 {
                 candidates[count] = j as u8;
                 count += 1;
