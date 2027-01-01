@@ -735,3 +735,71 @@ fn enforce_capacity_when_the_last_demand_is_added() {
         assert_eq!(model.routes[work.selected[1]].switch(), 11);
     }
 }
+
+fn crossing_prices(sign: f64) -> Problem {
+    // Replace the last three rows by a charge of max(0,3y-3,3x-6).
+    // Add (x0+x1)/8 to each face and subtract its constant from the offset.
+    // The remaining flow cost is 8-x-y. At x=2,y=1 all three
+    // faces meet. Dropping a route saves at most 1/8 per switch.
+    let p = instance(5., sign, true);
+    let mut terms = Vec::new();
+    let mut lo = p.row_bounds().lower().to_vec();
+    let mut hi = p.row_bounds().upper().to_vec();
+
+    for i in 0..11 {
+        terms.extend(read::entries(&p, i).map(|(j, a)| (i, j, a)));
+    }
+
+    for (i, b) in [(11, 0.), (12, -3.), (13, -6.)] {
+        terms.extend([
+            (
+                i,
+                0,
+                if i == 13 {
+                    -3.125 * sign
+                } else {
+                    -0.125 * sign
+                },
+            ),
+            (i, 1, -0.125 * sign),
+            (i, 12, sign),
+        ]);
+
+        if sign > 0. {
+            lo[i] = b;
+        } else {
+            hi[i] = -b;
+        }
+    }
+    terms.push((12, 2, -3. * sign));
+
+    Problem::minimize(
+        vec![
+            0., 1., 0., 1., 0., 3., 0.125, 0.125, 0.125, 0.125, 0., 0., 1.,
+        ],
+        Csr::from_triplets(14, 13, terms).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        p.var_bounds().clone(),
+    )
+    .unwrap()
+    .with_offset(-0.75)
+    .unwrap()
+}
+
+#[test]
+fn prove_a_joint_split_at_crossing_prices() {
+    for s in [-1., 1.] {
+        let p = crossing_prices(s);
+        let mut model = Model::read(&p, IDS).unwrap();
+
+        for tilt in [0., 0.25, 0.5, 1.] {
+            let prices = model.prices(&p, Some(&[tilt])).unwrap();
+            let (point, bound) = model
+                .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
+                .unwrap();
+            assert_eq!(point.x[..4], [2., 4., 1., 1.]);
+            assert_eq!(point.objective, 5.5);
+            assert!(bound <= 5.5 && 5.5 - bound <= 5.5e-8, "{s} {tilt} {bound}");
+        }
+    }
+}

@@ -258,9 +258,23 @@ impl Workspace {
             add(line, 1, 0, 1)?;
         }
 
-        for (line, i) in &self.charges {
-            let k = &kinks[*i];
+        for t in &self.charges {
+            let line = &t.line;
+            let k = &kinks[usize::from(t.id)];
             add(line, 1, k.threshold, 1)?;
+
+            // All competing planes pay the same affine price.
+            // Their intersections are independent of its fraction.
+            let extra = t.extra(&self.planes);
+
+            for (i, h) in extra.iter().enumerate() {
+                add(h, 1, 0, 1)?;
+                add(&h.add(*line, -1), 1, -k.threshold, 1)?;
+
+                for other in &extra[..i] {
+                    add(&h.add(*other, -1), 1, 0, 1)?;
+                }
+            }
 
             for &(f, a) in &k.higher {
                 add(line, f, a, ONE)?;

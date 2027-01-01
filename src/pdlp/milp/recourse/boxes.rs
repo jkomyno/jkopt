@@ -88,6 +88,39 @@ impl Kink {
     }
 }
 
+// Let g be the second plane minus the first, and h any later
+// plane minus the first. After pricing fraction t of g the remaining
+// cost is max(-t g, (1-t)g, h-t g, ...). It need not be a function
+// of g alone. The extra planes occupy one contiguous workspace.
+struct Term {
+    line: Form,
+    id: u16,
+    len: u16,
+    start: u32,
+}
+
+impl Term {
+    fn extra<'a>(&self, forms: &'a [Form]) -> &'a [Form] {
+        let start = self.start as usize;
+        &forms[start..start + usize::from(self.len)]
+    }
+
+    fn cost(&self, kinks: &[Kink], forms: &[Form], d: &Region) -> i64 {
+        let kink = &kinks[usize::from(self.id)];
+        let (lo, hi) = self.line.range(d);
+        let mut value = kink.residual(lo, hi);
+
+        if self.len > 0 {
+            let paid = super::prices::mix(kink.threshold - hi, kink.fraction);
+
+            for plane in self.extra(forms) {
+                value = value.max(plane.range(d).0 + paid);
+            }
+        }
+        value
+    }
+}
+
 struct Branch {
     j: usize,
     rate: Form,
@@ -100,7 +133,8 @@ pub(super) struct Workspace {
     linear: Form,
     common: Vec<Form>,
     limits: Vec<Form>,
-    charges: Vec<(Form, usize)>,
+    charges: Vec<Term>,
+    planes: Vec<Form>,
     branches: Vec<Branch>,
     ends: Vec<usize>,
     pub selected: [usize; 32],
@@ -122,6 +156,7 @@ impl Workspace {
     ) -> Option<Region> {
         self.limits.clear();
         self.charges.clear();
+        self.planes.clear();
         self.branches.clear();
         self.ends.clear();
 
@@ -243,10 +278,33 @@ impl Workspace {
                     let line = line.add(volume, prices.slope(z)[j]);
                     let (lo, hi) = line.range(&domain);
 
-                    if lo == hi {
+                    let start = self.planes.len();
+
+                    if let Some(r) = prices.groups.get(z) {
+                        for row in prices.planes[r.clone()].chunks_exact(prices.unit.len() + 1) {
+                            let mut plane = form(&row[1..]).add(volume, row[j + 1]);
+                            plane.base += row[0];
+
+                            // If h never exceeds max(0,g) on this box,
+                            // it cannot raise the lower envelope here.
+                            if plane.range(&domain).1 > (lo - kink.threshold).max(0) {
+                                self.planes.push(plane);
+                            }
+                        }
+                    }
+                    // At most MAX_CHARGES planes per branch and at most
+                    // MAX_ROUTES switches plus the shared branch.
+                    let len = self.planes.len() - start;
+
+                    if len == 0 && lo == hi {
                         rate.base += kink.residual(lo, hi);
-                    } else if kink.active(lo, hi) {
-                        self.charges.push((line, z));
+                    } else if len != 0 || kink.active(lo, hi) {
+                        self.charges.push(Term {
+                            line,
+                            id: z as u16,
+                            len: len as u16,
+                            start: start as u32,
+                        });
                     }
                 }
                 self.branches.push(Branch {
@@ -285,8 +343,9 @@ impl Workspace {
         for line in &self.limits {
             add(line, 0.);
         }
-        for (line, z) in &self.charges {
-            let kink = &kinks[*z];
+        for t in &self.charges {
+            let line = &t.line;
+            let kink = &kinks[usize::from(t.id)];
             add(line, kink.threshold as f64);
 
             for &(factor, offset) in &kink.higher {
@@ -322,9 +381,8 @@ impl Workspace {
                 if value >= best || limits.iter().any(|line| line.raw_range(domain).0 > 0) {
                     continue;
                 }
-                for (line, i) in charges {
-                    let (lo, hi) = line.range(domain);
-                    value += kinks[*i].residual(lo, hi);
+                for t in charges {
+                    value += t.cost(kinks, &self.planes, domain);
                 }
                 if value < best {
                     best = value;

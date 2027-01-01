@@ -16,8 +16,42 @@ pub(super) fn ticks(v: f64) -> Option<i64> {
     (v.abs() <= MAX as f64).then_some(v as i64)
 }
 
-fn mix(value: i64, fraction: i64) -> i64 {
+pub(super) fn mix(value: i64, fraction: i64) -> i64 {
     ((value as i128 * fraction as i128) >> BITS) as i64
+}
+
+// For slopes a,b,c find the greatest capped f with c-b >= f*(b-a)
+// componentwise. On a common load axis every ratio is the same.
+// Compare by cross multiplication and round down only once.
+fn ratio(first: &[i64], second: &[i64], last: &[i64]) -> (i64, bool) {
+    let mut least: Option<(i128, i128)> = None;
+    let mut aligned = true;
+
+    for ((&a, &b), &c) in first.iter().zip(second).zip(last) {
+        if c < b || b < a {
+            return (0, false);
+        }
+        if a == b {
+            aligned &= b == c;
+            continue;
+        }
+        let x = i128::from(c - b);
+        let y = i128::from(b - a);
+
+        if let Some((u, v)) = least {
+            aligned &= x * v == y * u;
+
+            if x * v >= y * u {
+                continue;
+            }
+        }
+        least = Some((x, y));
+    }
+    let Some((x, y)) = least else {
+        return (0, aligned);
+    };
+    let f = (x * i128::from(ONE) / y).min(64 * i128::from(ONE));
+    (f as i64, aligned && x <= 64 * y)
 }
 
 impl Kink {
@@ -78,6 +112,14 @@ impl Model {
         }
 
         let mut slopes = vec![0; (n + 1) * self.charges.len()];
+        let mut planes = Vec::new();
+        let mut groups = Vec::new();
+        let allow = self
+            .charges
+            .iter()
+            .map(|z| z.faces.len() - 1)
+            .sum::<usize>()
+            <= super::MAX_CHARGES;
 
         let mut first = vec![0; n + 1];
         let mut face = first.clone();
@@ -116,7 +158,9 @@ impl Model {
             // coefficient ratio valid for every nonnegative flow gives
             // face_t >= face_1 + ratio * load - offset.
             let mut higher = vec![];
+            let start = planes.len();
             let mut peak = *slope.iter().max()?;
+            let mut oblique = false;
 
             for &(row, s) in &z.faces[2..] {
                 face.fill(0);
@@ -126,23 +170,52 @@ impl Model {
                         face[usize::from(self.slot[j])] = weighted(-v / s)?;
                     }
                 }
+                let (factor, aligned) = ratio(&first, slope, &face);
+                oblique |= !aligned;
 
-                let mut factor = 64 * ONE as i128;
-
-                for ((&a0, &a1), &at) in first.iter().zip(slope.iter()).zip(&face) {
-                    if at < a1 || a1 < a0 {
-                        factor = 0;
-                        break;
-                    }
-                    if a1 > a0 {
-                        factor = factor.min((at - a1) as i128 * ONE as i128 / (a1 - a0) as i128);
-                    }
+                if allow && oblique {
+                    break;
                 }
+
                 if factor > 0 {
-                    higher.push((factor as i64, b - weighted(rhs(p, (row, s)))?));
+                    if higher.is_empty() {
+                        higher.reserve_exact(z.faces.len() - 2);
+                    }
+                    higher.push((factor, b - weighted(rhs(p, (row, s)))?));
                     peak = peak.max(*face.iter().max()?);
                 }
             }
+
+            // Keep a second load axis only when a scalar ratio would
+            // lose information. Beyond the storage budget the scalar
+            // prices still give a valid lower bound.
+            if allow && oblique {
+                if groups.is_empty() {
+                    groups.resize(self.charges.len(), 0..0);
+                }
+
+                higher = Vec::new();
+                planes.reserve((z.faces.len() - 2) * (n + 2));
+
+                for &(row, s) in &z.faces[2..] {
+                    let offset = weighted(rhs(p, (row, s)))? - a;
+                    magnitude += i128::from(offset).abs();
+                    planes.push(offset);
+                    let begin = planes.len();
+                    planes.extend(first.iter().map(|&v| -v));
+
+                    for (j, v) in entries(p, row) {
+                        if j != z.col {
+                            let rate = weighted(-v / s)?;
+                            peak = peak.max(rate);
+                            planes[begin + usize::from(self.slot[j])] += rate;
+                        }
+                    }
+                }
+
+                groups[i] = start..planes.len();
+            }
+
             magnitude += (a.abs() + b.abs()) as i128 + 2 * total * peak as i128;
 
             if magnitude > MAX {
@@ -263,6 +336,8 @@ impl Model {
             excess,
             kinks,
             slopes,
+            planes,
+            groups,
         })
     }
 }

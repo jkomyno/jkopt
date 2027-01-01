@@ -116,6 +116,11 @@ struct Prices {
     excess: Vec<i64>,
     kinks: Vec<Kink>,
     slopes: Vec<i64>,
+    // Each additional face is stored relative to the first one,
+    // with an intercept followed by one slope per route and the
+    // sentinel. The ranges stay empty on single-axis problems.
+    planes: Vec<i64>,
+    groups: Vec<std::ops::Range<usize>>,
 }
 
 impl Prices {

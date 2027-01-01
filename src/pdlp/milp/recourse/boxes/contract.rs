@@ -115,9 +115,8 @@ impl Workspace {
                     if rem <= 0 {
                         continue;
                     }
-                    for (f, i) in charges {
-                        let (l, h) = f.range(&d);
-                        rem -= kinks[*i].residual(l, h);
+                    for t in charges {
+                        rem -= t.cost(kinks, &self.planes, &d);
 
                         if rem <= 0 {
                             continue 'branch;
@@ -126,12 +125,23 @@ impl Workspace {
                     if !b.rate.limit(&mut d, (fee + rem) as i128, true) {
                         continue;
                     }
-                    for (f, i) in charges {
-                        let (l, h) = f.range(&d);
-                        let charge = &kinks[*i];
+                    for t in charges {
+                        let charge = &kinks[usize::from(t.id)];
+                        let cost = rem + t.cost(kinks, &self.planes, &d);
 
-                        if !charge.clamp(f, &mut d, rem + charge.residual(l, h)) {
+                        if !charge.clamp(&t.line, &mut d, cost) {
                             continue 'branch;
+                        }
+
+                        if t.len != 0 {
+                            let above = charge.threshold - t.line.range(&d).1;
+                            let limit = cost - super::super::prices::mix(above, charge.fraction);
+
+                            for h in t.extra(&self.planes) {
+                                if !h.limit(&mut d, i128::from(limit), true) {
+                                    continue 'branch;
+                                }
+                            }
                         }
                     }
                     if let Some(m) = &mut merged {
@@ -184,6 +194,65 @@ mod tests {
     }
 
     #[test]
+    fn intersect_all_competing_planes_and_keep_every_improvement() {
+        // The three affine functions x+y-6, 6-x and 6-y add to six.
+        // Their maximum has the unique minimum two at (4,4).
+        let mut work = Workspace {
+            branches: vec![Branch {
+                j: 0,
+                rate: Form::default(),
+                limits: 0,
+                charges: 1,
+            }],
+            ends: vec![1],
+            charges: vec![super::super::Term {
+                line: line(0, 1, 1),
+                id: 0,
+                start: 0,
+                len: 2,
+            }],
+            planes: vec![line(6, -1, 0), line(6, 0, -1)],
+            ..Workspace::default()
+        };
+
+        let mut kinks = [Kink {
+            threshold: 6,
+            fraction: 0,
+            higher: vec![],
+        }];
+
+        let mut seen = false;
+        let bound = work.vertices(&kinks, &square(), 100, &|| false, |x, _| {
+            seen |= x[..2] == [4., 4.];
+            100
+        });
+        assert!(seen);
+        assert_eq!(bound, Some(2));
+
+        for fraction in [0, 1, ONE / 4, ONE / 2, ONE - 1, ONE] {
+            kinks[0].fraction = fraction;
+
+            for cut in 1..=16 {
+                let mut d = square();
+                let keep = work.contract(&kinks, &mut d, cut, 12);
+
+                for x in 0i64..=10 {
+                    for y in 0..=10 {
+                        let g = x + y - 6;
+                        let price = g.max(0).max(6 - x).max(6 - y);
+
+                        if price * ONE - fraction * g < cut * ONE {
+                            assert!(keep);
+                            assert!((d.lo[0]..=d.hi[0]).contains(&(x * SCALE)));
+                            assert!((d.lo[1]..=d.hi[1]).contains(&(y * SCALE)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn extreme_allowances_do_not_wrap() {
         let mut d = square();
         let f = line(0, 1, -1);
@@ -201,7 +270,15 @@ mod tests {
         let mut work = Workspace {
             linear: line(0, 1, 1),
             limits: vec![line(-2, 1, 0), line(8, -1, 0)],
-            charges: vec![(line(0, 1, 2), 0), (line(10, -1, 2), 0)],
+            charges: [line(0, 1, 2), line(10, -1, 2)]
+                .into_iter()
+                .map(|line| super::super::Term {
+                    line,
+                    id: 0,
+                    start: 0,
+                    len: 0,
+                })
+                .collect(),
             branches: vec![
                 Branch {
                     j: 0,
