@@ -154,7 +154,8 @@ pub(in crate::pdlp::milp) fn solve(
     let n = ids.len();
 
     if !(4..=masks::WIDTH).contains(&n)
-        || p.num_rows() != n
+        || !(n..=4096).contains(&p.num_rows())
+        || p.constraints().nnz() > 65536
         || !(n + 1..=n + 64).contains(&p.num_vars())
         || p.quadratic().is_some()
         || !p.cones().is_empty()

@@ -1,4 +1,6 @@
-//! Eliminate a private step or linear penalty in each inequality.
+//! Keep one inequality per private step or linear penalty. This
+//! relaxation gives a lower bound. Check every original row before
+//! accepting its optimum, including any duplicate or extra constraints.
 //! The remaining function of at most three bounded coordinates is
 //! affine on each cell cut out by the thresholds and capacities.
 //! At a cell boundary a step can only get cheaper. Some optimum is
@@ -157,8 +159,8 @@ pub(in crate::pdlp::milp) fn solve(
     let n = p.num_vars();
     let m = p.num_rows();
 
-    if !(1..=ROWS).contains(&m)
-        || !(m + 1..=m + 3).contains(&n)
+    if !(2..=ROWS + 3).contains(&n)
+        || !(n.saturating_sub(3)..=1024).contains(&m)
         || ids.is_empty()
         || ids.len() > m
         || p.quadratic().is_some()
@@ -178,14 +180,14 @@ pub(in crate::pdlp::milp) fn solve(
 
     for (j, &c) in p.objective().iter().enumerate() {
         if c == 0. {
-            if step[j] || d == n - m {
+            if step[j] || d == shared.len() {
                 return None;
             }
             shared[d] = j;
             d += 1;
         }
     }
-    if d != n - m || stop() {
+    if d == 0 || n - d > ROWS.min(m) || stop() {
         return None;
     }
     let axes = &shared[..d];
@@ -213,18 +215,33 @@ pub(in crate::pdlp::milp) fn solve(
     }
 
     let mut storage = [Bill::default(); ROWS];
-    let rows = &mut storage[..m];
+    let rows = &mut storage[..n - d];
     let tick = units::price_tick(p)?;
     let mut used = 0u64;
+    let mut filled = 0;
 
-    for (i, bill) in rows.iter_mut().enumerate() {
-        *bill = read(p, i, axes, &step, tick)?;
+    for i in 0..m {
+        let Some(bill) = read(p, i, axes, &step, tick) else {
+            continue;
+        };
         let bit = 1u64 << bill.column;
 
         if used & bit != 0 {
-            return None;
+            continue;
         }
         used |= bit;
+        rows[filled] = bill;
+        filled += 1;
+
+        if filled == rows.len() {
+            break;
+        }
+    }
+    if filled < rows.len() {
+        return None;
+    }
+
+    for bill in rows.iter() {
         let Plane { a, b } = bill.edge;
         let min = dot(
             a,

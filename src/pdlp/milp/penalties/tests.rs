@@ -346,3 +346,44 @@ fn an_irreducible_four_row_conflict_requires_one_payment() {
     let p = Problem::minimize(cost, matrix, rows, vars).unwrap();
     assert!(groups::solve(&p, &ids, || false).is_none());
 }
+
+#[test]
+fn copies_and_extra_inequalities_are_checked_on_the_lifted_point() {
+    let source = example(false, 13, false);
+    let mut entries = Vec::new();
+    let mut lo = Vec::new();
+    let mut hi = Vec::new();
+
+    for (k, i) in [2, 0, 2, 1, 1, 4, 0, 3].into_iter().enumerate() {
+        let (cols, a) = source.constraints().row(i);
+        let factor = if k % 2 == 0 { 3. } else { -2. };
+        entries.extend(
+            cols.iter()
+                .zip(a)
+                .map(|(&j, &v)| (k, j as usize, factor * v)),
+        );
+        let b = source.row_bounds().lower()[i] * factor;
+        lo.push(if factor > 0. { b } else { f64::NEG_INFINITY });
+        hi.push(if factor > 0. { f64::INFINITY } else { b });
+    }
+
+    entries.push((8, 0, 1.));
+    lo.push(f64::NEG_INFINITY);
+    hi.push(10.);
+    let p = source
+        .with_linear_rows(
+            Csr::from_triplets(9, 8, entries).unwrap(),
+            Bounds::new(lo.clone(), hi.clone()).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(groups::solve(&p, &IDS, || false).unwrap().objective, 15.);
+    assert_eq!(vertices::solve(&p, &IDS, || false).unwrap().objective, 15.);
+    let mut q = p;
+    hi[8] = 0.;
+    q.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+    assert!(groups::solve(&q, &IDS, || false).is_none());
+    assert!(vertices::solve(&q, &IDS, || false).is_none());
+    let result = solve_milp(&q, &IDS, Settings::default(), 100).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal);
+    assert_eq!(result.incumbent.unwrap().objective, 19.);
+}
