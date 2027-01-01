@@ -769,3 +769,61 @@ fn local_origins_preserve_subsets_and_respect_external_references() {
         }
     }
 }
+
+#[test]
+fn propagating_the_chosen_switches_matches_full_closure() {
+    use super::Column;
+
+    let mut draw = random_index(973221);
+    let mut feasible = 0;
+
+    for k in 0..180 {
+        let n = 3 + draw(16);
+        let mut base = Distances::new(n);
+        let edge = |from: usize, to: usize, slack: i32| Arc {
+            from: from as u16,
+            to: to as u16,
+            lag: to as i32 - from as i32 - slack,
+        };
+
+        for _ in 0..2 * n {
+            base.insert(edge(draw(n), draw(n), draw(8) as i32));
+        }
+
+        base.close(&|| false).unwrap();
+        let mut full = Distances {
+            n,
+            d: base.d.clone(),
+        };
+
+        let mut columns = Vec::new();
+
+        for _ in 0..3 * n {
+            let from = draw(n);
+            let to = draw(n);
+            let active = draw(4) != 0;
+            let slack = if !active || k % 2 != 0 {
+                draw(10) as i32 - 5
+            } else {
+                draw(6) as i32
+            };
+
+            let arc = edge(from, to, slack);
+            columns.push(Column::Switch {
+                arc,
+                active,
+                one: false,
+            });
+
+            if active {
+                full.insert(arc);
+            }
+        }
+
+        let expected = full.close(&|| false).map(|_| full.potentials());
+        feasible += usize::from(expected.is_some());
+        assert_eq!(base.lift(&columns, &|| false), expected);
+        assert!(base.lift(&columns, &|| true).is_none());
+    }
+    assert!((90..180).contains(&feasible));
+}

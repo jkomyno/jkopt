@@ -47,6 +47,7 @@ enum Column {
     Switch {
         arc: Arc,
         one: bool,
+        active: bool,
     },
 }
 
@@ -101,7 +102,7 @@ impl Choices {
                 Column::Reward { bit, one } if one != positive => {
                     requires |= bit;
                 }
-                Column::Switch { arc, one } if one == positive => {
+                Column::Switch { arc, one, .. } if one == positive => {
                     self.options.push(OptionArc {
                         edge: arc,
                         column: j as u16,
@@ -305,14 +306,22 @@ fn difference(
             let one = coef < 0;
             edge.lag = lag.max(shifted);
 
-            if let Column::Switch { arc, one: previous } = columns[j] {
+            if let Column::Switch {
+                arc, one: previous, ..
+            } = columns[j]
+            {
                 if arc.from != from || arc.to != to || previous != one {
                     return None;
                 }
 
                 edge.lag = edge.lag.max(arc.lag);
             }
-            columns[j] = Column::Switch { arc: edge, one };
+            columns[j] = Column::Switch {
+                arc: edge,
+                one,
+                active: false,
+            };
+
             edge.lag = lag.min(shifted);
         }
         graph.insert(edge);
@@ -445,7 +454,9 @@ impl Model {
         }
 
         let mut choices = rewards(p, ids, &mut columns)?;
-        let mut groups = Vec::with_capacity(rows);
+        // clock_units counted these rows and checked the capacity.
+        let mut groups = [0u16; GROUPS];
+        let mut len = 0;
 
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
@@ -453,14 +464,17 @@ impl Model {
             if let Some(k) = js.iter().position(|&j| !binary[j as usize]) {
                 difference(p, i, vs[k].abs(), tick, &mut columns, &mut graph)?;
             } else {
-                groups.push(i);
+                groups[len] = i as u16;
+                len += 1;
             }
         }
 
-        choices.clauses.reserve(groups.len());
+        choices.clauses.reserve(rows);
         choices.options.reserve(bits - priced);
 
-        for i in groups {
+        for &row in &groups[..len] {
+            let i = usize::from(row);
+
             for (sign, side) in sides(p, i) {
                 choices.add(p, i, &columns, sign, side)?;
             }
@@ -493,20 +507,9 @@ impl Model {
         let mut optimizer = Optimizer::new(&self.choices, graph, stop);
         let mask = optimizer.maximum()?;
 
-        let mut x = vec![0.; p.num_vars()];
-
-        for &j in ids {
-            let bit = match self.columns[j] {
-                Column::Reward { bit, one } => (mask & bit != 0) == one,
-                Column::Switch { one, .. } => !one,
-                _ => false,
-            };
-            x[j] = f64::from(bit);
-        }
-
         // Every selected switch is supported by the same solution
-        // of the projected graph. Restore its original inequalities
-        // and reconstruct all omitted clocks in one pass.
+        // of the projected graph. Mark the original switches before
+        // freeing the search buffers and allocating the final point.
         for &group in &self.choices.clauses {
             if group.requires & mask != group.requires {
                 continue;
@@ -520,23 +523,27 @@ impl Model {
                     .column,
             );
 
-            let Column::Switch { one, arc } = self.columns[j] else {
+            let Column::Switch { active, .. } = &mut self.columns[j] else {
                 return None;
             };
-            x[j] = f64::from(one);
-            self.distances.insert(arc);
+            *active = true;
         }
 
         drop(optimizer);
 
-        self.distances.close(stop)?;
-        let point = self.distances.potentials();
+        let point = self.distances.lift(&self.columns, stop)?;
 
-        for (j, col) in self.columns.iter().enumerate() {
-            if let Column::Clock(i) = *col {
-                x[j] = self.tick * f64::from(point[usize::from(i)] - point[0]);
-            }
-        }
+        let x = self
+            .columns
+            .iter()
+            .map(|&col| match col {
+                Column::Clock(i) => self.tick * f64::from(point[usize::from(i)] - point[0]),
+                Column::Reward { bit, one } => f64::from((mask & bit != 0) == one),
+                Column::Switch { one, active, .. } => f64::from(active == one),
+                Column::Free => 0.,
+            })
+            .collect();
+
         candidate(p, x, ids, 0.)
     }
 }

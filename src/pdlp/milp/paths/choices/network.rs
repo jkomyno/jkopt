@@ -2,7 +2,7 @@
 //! A positive cycle is a contradiction. Keep only the endpoints of
 //! optional arcs during search and restore all potentials at the end.
 
-use super::{Arc, Choices, MAX, PORTS, SPAN, UNREACHED};
+use super::{Arc, Choices, Column, MAX, PORTS, SPAN, UNREACHED};
 
 pub(super) struct Distances {
     pub(super) n: usize,
@@ -90,6 +90,56 @@ impl Distances {
         }
 
         values
+    }
+
+    // Start from the closed mandatory graph. Each improved switch
+    // needs just one row of this closure to propagate its new bound
+    // to every reachable clock. A longest simple path uses at most
+    // n-1 switches. An improvement on pass n signals a positive cycle.
+    pub(super) fn lift(&self, columns: &[Column], stop: &impl Fn() -> bool) -> Option<[i32; MAX]> {
+        let mut x = self.potentials();
+
+        for _ in 0..self.n {
+            if stop() {
+                return None;
+            }
+
+            let mut changed = false;
+
+            for &col in columns {
+                let Column::Switch {
+                    active: true, arc, ..
+                } = col
+                else {
+                    continue;
+                };
+                let from = usize::from(arc.from);
+                let to = usize::from(arc.to);
+                let bound = x[from] + arc.lag;
+
+                if bound <= x[to] {
+                    continue;
+                }
+                let row = &self.d[to * self.n..(to + 1) * self.n];
+
+                for (value, &step) in x.iter_mut().zip(row) {
+                    if step != UNREACHED && bound + step > *value {
+                        if bound + step > SPAN {
+                            return None;
+                        }
+
+                        *value = bound + step;
+                    }
+                }
+
+                changed = true;
+            }
+
+            if !changed {
+                return Some(x);
+            }
+        }
+        None
     }
 
     // Some arcs can be made equalities without restricting any
