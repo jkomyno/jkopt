@@ -65,7 +65,7 @@ impl Merge {
 
         let mut release = vars.lower().to_vec();
 
-        let mut lag = vec![0.; n];
+        let mut lag = vec![f64::NEG_INFINITY; n];
 
         let mut next = vec![None; n];
 
@@ -125,8 +125,7 @@ impl Merge {
                     let bit = usize::from(a < 0.);
                     let delay = sum(rhs, -a.min(0.));
 
-                    if delay.0 <= 0.
-                        || !delay.0.is_finite()
+                    if !delay.0.is_finite()
                         || !delay.1.is_finite()
                         || switches[k][bit]
                             .replace(Arc {
@@ -151,8 +150,7 @@ impl Merge {
                     record(to, from, -a, super::units::quotient(-upper, unit)?)?;
                 }
             } else {
-                if cols.len() != 2 || rhs <= 0. || lag[to] != 0. || next[from].replace(to).is_some()
-                {
+                if cols.len() != 2 || lag[to].is_finite() || next[from].replace(to).is_some() {
                     return None;
                 }
                 lag[to] = rhs;
@@ -162,7 +160,7 @@ impl Merge {
         let mut chains = [Vec::new(), Vec::new()];
 
         let mut side = vec![None; n];
-        let mut roots = (0..n).filter(|&j| index[j].is_none() && lag[j] == 0.);
+        let mut roots = (0..n).filter(|&j| index[j].is_none() && !lag[j].is_finite());
 
         for (s, chain) in chains.iter_mut().enumerate() {
             let mut job = Some(roots.next()?);
@@ -235,24 +233,32 @@ impl Merge {
         self.pairs[left * self.chains[1].len() + right]
     }
 
-    // If the separation into each job never decreases along the
-    // opposite sequence, only its last predecessor can be binding.
+    // Place j among consecutive jobs k and k+1 on the other chain.
+    // The switches must form a prefix if j -> k -> k+1 -> j has
+    // strictly positive length at every boundary. These triangles
+    // rule out every non-merge orientation, even on shifted clocks.
+    // When k -> k+1 -> j also implies k -> j, only the most recent
+    // predecessor needs a place in the state.
     fn local(&self) -> Option<bool> {
+        let mut local = true;
+
         for s in 0..2 {
             for j in 0..self.chains[s].len() {
-                let mut prev = 0.;
+                let mut prev = self.crossing(s, j, 0)?;
 
-                for k in 0..self.chains[1 - s].len() {
-                    let delay = self.crossing(s, j, k)?.delay[s];
+                for (k, &column) in self.chains[1 - s].iter().enumerate().skip(1) {
+                    let next = self.crossing(s, j, k)?;
+                    let through = sum(self.lag[column], next.delay[s]).0;
 
-                    if delay < prev {
-                        return Some(false);
+                    if !through.is_finite() || through <= -prev.delay[1 - s] {
+                        return None;
                     }
-                    prev = delay;
+                    local &= through >= prev.delay[s];
+                    prev = next;
                 }
             }
         }
-        Some(true)
+        Some(local)
     }
 }
 
@@ -734,6 +740,47 @@ mod tests {
             }
         }
         assert!(modes.into_iter().all(|n| n > 40));
+    }
+
+    #[test]
+    fn zero_or_negative_triangle_cannot_certify_a_merge() {
+        let mut p = instance(0, false, false);
+
+        for weight in [0., -1., 0.25] {
+            let mut rhs = p.row_bounds().lower().to_vec();
+            // Job 2 before 0, 0 before 1, 1 before 2.
+            rhs[3] = weight - rhs[0] - (rhs[6] + 100.);
+            p.set_row_bounds(Bounds::new(rhs, vec![f64::INFINITY; 10]).unwrap())
+                .unwrap();
+            assert_eq!(trial(&p, &IDS, || false).is_some(), weight > 0.);
+        }
+    }
+
+    #[test]
+    fn independent_clocks_allow_zero_precedence_and_negative_switch_delays() {
+        let mut p = instance(0, false, false);
+        let price = enumerate(&p);
+        let lo = [2., 0., 0., 12., 0., 0., 0., 0.];
+        let mut rhs = p.row_bounds().lower().to_vec();
+
+        for (i, side) in rhs.iter_mut().enumerate() {
+            let (cols, a) = p.constraints().row(i);
+
+            for (&j, &v) in cols.iter().zip(a) {
+                *side += lo[j as usize] * v;
+            }
+        }
+        assert_eq!(rhs[0], 0.);
+        p.set_row_bounds(Bounds::new(rhs, vec![f64::INFINITY; 10]).unwrap())
+            .unwrap();
+        p.set_var_bounds(Bounds::new(lo.to_vec(), p.var_bounds().upper().to_vec()).unwrap())
+            .unwrap();
+        let model = Merge::read(&p, &IDS).unwrap();
+        assert_eq!(model.local(), Some(true));
+        let (point, bound) = trial(&p, &IDS, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, price + 40.);
+        assert_eq!(bound, Some(point.objective));
     }
 
     #[test]
