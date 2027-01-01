@@ -736,11 +736,16 @@ fn enforce_capacity_when_the_last_demand_is_added() {
     }
 }
 
-fn crossing_prices(sign: f64) -> Problem {
-    // Replace the last three rows by a charge of max(0,3y-3,3x-6).
-    // Add (x0+x1)/8 to each face and subtract its constant from the offset.
-    // The remaining flow cost is 8-x-y. At x=2,y=1 all three
-    // faces meet. Dropping a route saves at most 1/8 per switch.
+fn crossing_prices(sign: f64, discount: bool) -> Problem {
+    // All three faces meet at x=2,y=1. In the second tariff the
+    // price of x falls when the y-only face becomes active.
+    let (planes, cx, cy) = if discount {
+        ([(1., 2., 0.), (0., 5., -1.), (3., 1., -3.)], 1.25, 2.5)
+    } else {
+        ([(0., 0., 0.), (0., 3., -3.), (3., 0., -6.)], 1., 1.)
+    };
+
+    // Add (x0+x1)/8 to each face and subtract it from the offset.
     let p = instance(5., sign, true);
     let mut terms = Vec::new();
     let mut lo = p.row_bounds().lower().to_vec();
@@ -750,20 +755,17 @@ fn crossing_prices(sign: f64) -> Problem {
         terms.extend(read::entries(&p, i).map(|(j, a)| (i, j, a)));
     }
 
-    for (i, b) in [(11, 0.), (12, -3.), (13, -6.)] {
+    for (k, (x, y, b)) in planes.into_iter().enumerate() {
+        let i = k + 11;
         terms.extend([
-            (
-                i,
-                0,
-                if i == 13 {
-                    -3.125 * sign
-                } else {
-                    -0.125 * sign
-                },
-            ),
+            (i, 0, -(x + 0.125) * sign),
             (i, 1, -0.125 * sign),
             (i, 12, sign),
         ]);
+
+        if y != 0. {
+            terms.push((i, 2, -y * sign));
+        }
 
         if sign > 0. {
             lo[i] = b;
@@ -771,11 +773,10 @@ fn crossing_prices(sign: f64) -> Problem {
             hi[i] = -b;
         }
     }
-    terms.push((12, 2, -3. * sign));
 
     Problem::minimize(
         vec![
-            0., 1., 0., 1., 0., 3., 0.125, 0.125, 0.125, 0.125, 0., 0., 1.,
+            0., cx, 0., cy, 0., 3., 0.125, 0.125, 0.125, 0.125, 0., 0., 1.,
         ],
         Csr::from_triplets(14, 13, terms).unwrap(),
         Bounds::new(lo, hi).unwrap(),
@@ -789,17 +790,22 @@ fn crossing_prices(sign: f64) -> Problem {
 #[test]
 fn prove_a_joint_split_at_crossing_prices() {
     for s in [-1., 1.] {
-        let p = crossing_prices(s);
-        let mut model = Model::read(&p, IDS).unwrap();
+        for (discount, objective) in [(false, 5.5_f64), (true, 12.)] {
+            let p = crossing_prices(s, discount);
+            let mut model = Model::read(&p, IDS).unwrap();
 
-        for tilt in [0., 0.25, 0.5, 1.] {
-            let prices = model.prices(&p, Some(&[tilt])).unwrap();
-            let (point, bound) = model
-                .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
-                .unwrap();
-            assert_eq!(point.x[..4], [2., 4., 1., 1.]);
-            assert_eq!(point.objective, 5.5);
-            assert!(bound <= 5.5 && 5.5 - bound <= 5.5e-8, "{s} {tilt} {bound}");
+            for tilt in [0., 0.25, 0.5, 1.] {
+                let prices = model.prices(&p, Some(&[tilt])).unwrap();
+                let (point, bound) = model
+                    .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
+                    .unwrap();
+                assert_eq!(point.x[..4], [2., 4., 1., 1.]);
+                assert_eq!(point.objective, objective);
+                assert!(
+                    bound <= objective && objective - bound <= objective * 1e-8,
+                    "{s} {discount} {tilt} {bound}"
+                );
+            }
         }
     }
 }

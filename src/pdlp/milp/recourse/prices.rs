@@ -159,7 +159,7 @@ impl Model {
             // face_t >= face_1 + ratio * load - offset.
             let mut higher = vec![];
             let start = planes.len();
-            let mut peak = *slope.iter().max()?;
+            let mut peak = *slope.iter().chain(&first).max()?;
             let mut oblique = false;
 
             for &(row, s) in &z.faces[2..] {
@@ -225,10 +225,12 @@ impl Model {
             lower += if z.increment { 0 } else { a } + mix(-threshold, fraction);
 
             for ((delta, &start), u) in slope.iter_mut().zip(&first).zip(&mut unit) {
-                if *delta < start || start < 0 {
+                if *delta < 0 || start < 0 {
                     return None;
                 }
 
+                // Both slopes charge nonnegative flow. Their difference
+                // can have either sign when routes are priced differently.
                 *delta -= start;
                 *u += if z.increment { 0 } else { start } + mix(*delta, fraction);
             }

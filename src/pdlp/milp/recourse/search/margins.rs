@@ -141,7 +141,7 @@ impl Model {
         }
 
         let shift = SCALE.trailing_zeros();
-        let l = ((l >> shift) as i64).max(0);
+        let l = (l >> shift) as i64;
         let h = -((-h >> shift) as i64);
         (l, h.max(l))
     }
@@ -232,7 +232,7 @@ impl Model {
             for m in margins.iter() {
                 let a = m.slope;
                 let mut low = i64::MAX;
-                let mut high = 0;
+                let mut high = i64::MIN;
 
                 for &j in &d.routes {
                     if cheap(j) {
@@ -249,7 +249,7 @@ impl Model {
 
                 for &j in &d.routes {
                     if active[j] != 0 {
-                        l = (l - active[j] * (low - a[j]).max(0)).max(0);
+                        l = l.saturating_sub(active[j] * (low - a[j]).max(0));
                         h = h.saturating_add(active[j] * (a[j] - high).max(0));
                         x = x.min(a[j]);
                         y = y.max(a[j]);
@@ -279,7 +279,7 @@ impl Model {
         let end = self.demands.len();
 
         for m in &table.terms {
-            let mut range = (i64::MAX, 0);
+            let mut range = (i64::MAX, i64::MIN);
 
             for (_, head, region) in heads {
                 let (l, h) = self.restricted(head, m, region);
@@ -300,10 +300,13 @@ impl Model {
                 // to check first. Pruning always uses the full range.
                 table.terms.sort_unstable_by_key(|m| {
                     let (l, h) = table.rows[m.slot].suffix;
+                    let l = i128::from(l);
+                    let h = i128::from(h);
                     let sample = [(3 * l + h) / 4, (h + l) / 2, (3 * h + l) / 4];
+
                     std::cmp::Reverse(
                         sample
-                            .map(|v| m.kink.residual(v, v).min(limit))
+                            .map(|v| m.kink.residual(v as i64, v as i64).min(limit))
                             .into_iter()
                             .sum::<i64>(),
                     )
