@@ -341,7 +341,11 @@ impl Model {
             }
         }
 
-        let volume = self.bounds(first)?;
+        let mut volume = first;
+
+        if !self.fits(Some(&mut volume)) {
+            return None;
+        }
         Some(Prices {
             volume,
             capacity,
@@ -478,11 +482,16 @@ impl Model {
     // resource, including its response. A unit sent on route j must
     // pay the difference from this minimum. Round the resulting volume
     // limit outward so that fractional assignments remain covered.
-    fn bounds(&self, mut volume: Vec<i64>) -> Option<Vec<i64>> {
+    // With no output buffer this only tests feasibility. Return
+    // false exclusively on a proved violation of a resource limit.
+    #[inline]
+    pub(super) fn fits(&self, mut volume: Option<&mut [i64]>) -> bool {
         use super::boxes::SCALE;
-        for d in &self.demands {
-            for &j in &d.routes {
-                volume[j] = d.amount * SCALE;
+        if let Some(volume) = volume.as_deref_mut() {
+            for d in &self.demands {
+                for &j in &d.routes {
+                    volume[j] = d.amount * SCALE;
+                }
             }
         }
 
@@ -491,18 +500,23 @@ impl Model {
         for r in &self.responses {
             for row in &r.limits {
                 let a = self.load(row);
-                let branch = r.branches.iter().map(|&j| a[j]).min()? as i64;
+                let branch = r.branches.iter().map(|&j| a[j]).min().unwrap_or(0) as i64;
                 let rate = |j: usize| a[j] as i64 + branch * r.takes[j];
                 let mut free = i64::from(row.capacity);
 
                 for (d, base) in self.demands.iter().zip(&mut minima) {
-                    *base = d.routes.iter().map(|&j| rate(j)).min()?;
+                    *base = d.routes.iter().map(|&j| rate(j)).min().unwrap_or(0);
                     free -= d.amount * *base;
                 }
 
                 if free < 0 {
-                    return None;
+                    return false;
                 }
+
+                let Some(volume) = volume.as_deref_mut() else {
+                    continue;
+                };
+
                 let room = free * SCALE;
 
                 for (d, &base) in self.demands.iter().zip(&minima) {
@@ -517,6 +531,6 @@ impl Model {
             }
         }
 
-        Some(volume)
+        true
     }
 }

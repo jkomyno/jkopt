@@ -81,6 +81,10 @@ impl Search<'_> {
     }
 
     fn child(&mut self, m: &mut Model, lp: &Problem, j: usize, floor: f64) -> Option<f64> {
+        if !m.fits(None) {
+            return Some(f64::INFINITY);
+        }
+
         self.left -= 1;
         let mut child = lp.clone();
         let mut upper = lp.row_bounds().upper().to_vec();
@@ -331,8 +335,10 @@ mod tests {
             feasible: vec![],
             direction: ray,
         };
+        assert!(model.fits(None));
         assert!(!model.overloaded(&witness));
         model.responses[0].limits[1].capacity -= 1;
+        assert!(model.fits(None));
         assert!(model.overloaded(&witness));
         let mut direction = vec![0; 6];
         direction[4] = 1;
@@ -390,6 +396,9 @@ mod tests {
                 best: None,
             };
             let bound = s.split(&mut model, &lp, pair, 16.);
+            // With the second route removed the first can carry
+            // only 2.5 of the six units. No second solve is needed.
+            assert_eq!(s.left, left - 1);
             assert_eq!(model.demands[0].routes, [0, 1]);
             assert_eq!(s.best.unwrap().objective, 23.5);
 
