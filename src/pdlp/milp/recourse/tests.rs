@@ -848,3 +848,34 @@ fn pricing_the_second_and_third_faces_preserves_the_original_first() {
         assert!(bound <= 12. && 12. - bound <= 12e-8);
     }
 }
+
+#[test]
+fn no_charge_on_some_switches_does_not_prevent_splits() {
+    for s in [-1., 1.] {
+        for mask in 1..15 {
+            let mut p = instance(2.5, s, true);
+            let mut cost = p.objective().to_vec();
+            let mut expected = optimum(2.5);
+
+            for (j, fee) in cost[6..10].iter_mut().enumerate() {
+                if mask & (1 << j) != 0 {
+                    if j != 3 {
+                        expected -= *fee;
+                    }
+
+                    *fee = 0.;
+                }
+            }
+
+            // The fourth route can itself become cheaper to open.
+            // Every unit on it still pays more than it can save.
+            p.set_objective(cost).unwrap();
+            let (point, lower) = trial(&p, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+            assert_eq!(point.objective, expected, "mask={mask}");
+            assert!(
+                lower <= expected && expected - lower <= expected * 1e-8,
+                "mask={mask}"
+            );
+        }
+    }
+}

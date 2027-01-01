@@ -201,7 +201,7 @@ impl Model {
                     let s = usize::from(slot[j]);
                     let route = routes[s];
 
-                    if columns[j].primary || route.fee(c) <= 0. {
+                    if columns[j].primary || route.fee(c) < 0. {
                         return None;
                     }
 

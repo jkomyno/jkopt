@@ -132,6 +132,9 @@ impl Prices {
 
 const PROJECTED_WORK: usize = 1_000_000;
 const ESTIMATE_WORK: usize = 1024;
+// Free switches do not consume the fee allowance. Limit time spent
+// on additional splits when that allowance cannot prune the tree.
+const MIXED_WORK: usize = 8192;
 
 #[derive(Clone, Copy)]
 struct Target<'a> {
@@ -149,6 +152,15 @@ pub(super) fn trial(
     mut solve: impl FnMut(&Problem) -> Option<super::super::Solution>,
 ) -> Option<(Incumbent, f64)> {
     let mut model = Model::read(p, ids)?;
+    let mut primaries = model.demands.iter().flat_map(|d| &d.routes);
+    let free = |&j: &usize| model.routes[j].fee(p.objective()) == 0.;
+    let has_free = primaries.clone().any(free);
+    let all_free = has_free && primaries.all(free);
+
+    if all_free {
+        return None;
+    }
+
     let target = Target { p, ids, tol };
     let mut first = Some(found);
     let mut note = || {
@@ -203,7 +215,8 @@ pub(super) fn trial(
         let prices = model.prices(p, Some(&weights))?;
         drop(weights);
 
-        model.search(target, &prices, &stop, &mut note, PROJECTED_WORK)
+        let budget = if has_free { MIXED_WORK } else { PROJECTED_WORK };
+        model.search(target, &prices, &stop, &mut note, budget)
     };
 
     match (initial, project()) {
