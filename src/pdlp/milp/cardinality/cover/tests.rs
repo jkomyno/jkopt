@@ -684,3 +684,60 @@ fn large_weight_patterns_keep_the_bound_when_the_label_overflows() {
         propose::grouped(&rows[..4], &mut [0.5; 4], &overlap, &mut 65536, &|| false).unwrap();
     assert!(rows.iter().all(|row| row.missing(&point) <= 0));
 }
+
+#[test]
+fn nested_widths_recover_unequal_groups_with_repeated_weights() {
+    // Every column contributes two in one row and one in another.
+    // The groups have sizes 2, 3 and 4. No single width covers them.
+    let mut rows = [
+        Row {
+            terms: &[(0, 2), (1, 2), (2, 1), (3, 1), (4, 1)],
+            demand: 3,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1), (3, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(2, 2), (3, 2), (4, 2), (5, 1), (6, 1), (7, 1), (8, 1)],
+            demand: 3,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(0, 1), (1, 1), (5, 2), (6, 2), (7, 2), (8, 2)],
+            demand: 3,
+            ..Row::default()
+        },
+    ];
+
+    for _ in 0..rows.len() {
+        let overlap = repeated_bound(&rows, 9);
+        assert_eq!(overlap.bound, 3);
+        assert_eq!(overlap.tight().len(), 3);
+        let x = propose::grouped(&rows, &mut [0.5; 9], &overlap, &mut 65536, &|| false).unwrap();
+        assert_eq!(x[..9].iter().filter(|&&b| b).count(), 3);
+        assert!(rows.iter().all(|row| row.missing(&x) <= 0));
+        rows.rotate_right(1);
+    }
+}
+
+#[test]
+fn total_capacity_comparison_handles_all_terms_on_one_column() {
+    // Multiplying the largest column sum by n exceeds 32 bits.
+    let mut terms = [(0, 1u16); 32];
+
+    for (i, t) in terms.iter_mut().enumerate() {
+        t.0 = i as u8;
+    }
+    terms[0].1 = u16::MAX;
+    let rows = [Row {
+        terms: &terms,
+        demand: i64::from(u16::MAX),
+        ..Row::default()
+    }; ROWS];
+    let best = repeated_bound(&rows, WIDTH);
+    assert_eq!(best.bound, 1);
+    assert!(best.tight().is_empty());
+}

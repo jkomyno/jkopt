@@ -432,6 +432,57 @@ impl Overlap {
         hits
     }
 
+    // Scan nested families from the longest rows down. The sum of
+    // column contributions equals n times their maximum precisely
+    // when all columns contribute equally. Revisit only that prefix.
+    fn nested(&mut self, rows: &[Row<'_>], n: usize, need: &[u16]) {
+        let mut start = [0u16; WIDTH + 1];
+        let mut next = [0u16; ROWS];
+
+        // The linked lists use one-based row numbers, with zero for empty.
+        for (i, r) in rows.iter().enumerate() {
+            let slot = &mut start[r.terms.len()];
+            next[i] = *slot;
+            *slot = (i + 1) as u16;
+        }
+
+        let mut hits = [0u32; WIDTH];
+        let mut total = 0_u32;
+        let mut top = 0;
+
+        for width in (1..=n).rev() {
+            let mut j = start[width];
+
+            if j == 0 {
+                continue;
+            }
+
+            while j != 0 {
+                let i = usize::from(j - 1);
+                let r = &rows[i];
+                let unit = need[i];
+
+                for &(col, w) in r.terms {
+                    let amount = if unit == 0 { u32::from(w) } else { 1 };
+                    let value = &mut hits[usize::from(col)];
+                    *value += amount;
+                    top = top.max(*value);
+                    total += amount;
+                }
+
+                j = next[i];
+            }
+
+            if u64::from(total) == u64::from(top) * n as u64 {
+                self.consider::<true>(rows, n, need, |r| r.terms.len() >= width);
+
+                if self.len > 0 {
+                    return;
+                }
+            }
+        }
+    }
+
     fn exposed<const WEIGHTED: bool>(
         &mut self,
         rows: &[Row<'_>],
@@ -517,6 +568,9 @@ fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
         }
     }
 
+    if best.len == 0 {
+        best.nested(rows, n, &need);
+    }
     best
 }
 
