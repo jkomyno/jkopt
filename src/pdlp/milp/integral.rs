@@ -424,23 +424,25 @@ pub(super) enum CostStep {
 
 // Each pair imposes a relative sign on two rows (or two columns).
 // The parent link records whether to negate on the way to the root.
-// Halving a path combines those two sign changes.
-pub(super) struct Signs(Vec<(usize, bool)>);
+// Halving a path combines those two sign changes. Keep the sign
+// in the low bit. Every valid index in a vector of machine words
+// fits in the remaining bits.
+pub(super) struct Signs(Vec<usize>);
 
 impl Signs {
     pub(super) fn new(n: usize) -> Self {
-        Self((0..n).map(|j| (j, false)).collect())
+        Self((0..n).map(|j| j << 1).collect())
     }
 
     pub(super) fn root(&mut self, mut j: usize) -> (usize, bool) {
         let mut flip = false;
 
-        while self.0[j].0 != j {
-            let (k, a) = self.0[j];
-            let (root, b) = self.0[k];
-            self.0[j] = (root, a ^ b);
-            flip ^= a ^ b;
-            j = root;
+        while self.0[j] >> 1 != j {
+            let link = self.0[j];
+            let next = self.0[link >> 1] ^ (link & 1);
+            self.0[j] = next;
+            flip ^= next & 1 != 0;
+            j = next >> 1;
         }
         (j, flip)
     }
@@ -453,7 +455,7 @@ impl Signs {
         if j == k {
             return !flip;
         }
-        self.0[j.max(k)] = (j.min(k), flip);
+        self.0[j.max(k)] = (j.min(k) << 1) | usize::from(flip);
         true
     }
 }
@@ -930,6 +932,35 @@ impl Cuts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signs_survive_path_halving_and_rejected_cycles() {
+        let mut draw = super::super::random_index(537641);
+
+        for n in [1, 2, 31, 64, 129, 2049] {
+            let expected: Vec<_> = (0..n).map(|_| draw(2) != 0).collect();
+            let mut forest = Signs::new(n);
+
+            // Join in reverse order to force a path of length n-1.
+            for j in (1..n).rev() {
+                assert!(forest.join(j, j - 1, expected[j] != expected[j - 1]));
+            }
+            assert_eq!(forest.root(n - 1), (0, expected[n - 1] != expected[0]));
+
+            for _ in 0..4 * n {
+                let (j, k) = (draw(n), draw(n));
+                let flip = draw(2) != 0;
+                assert_eq!(
+                    forest.join(j, k, flip),
+                    flip == (expected[j] != expected[k])
+                );
+            }
+
+            for j in 0..n {
+                assert_eq!(forest.root(j), (0, expected[j] != expected[0]));
+            }
+        }
+    }
 
     #[test]
     fn priced_totals_share_the_discrete_cost_grid() {
