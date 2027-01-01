@@ -389,3 +389,53 @@ fn reserve_other_demands_and_round_the_capacity_outward() {
         .unwrap();
     assert_eq!(seen, [(0, 1), (1, 0)]);
 }
+
+#[test]
+fn three_caps_tight_only_at_the_upper_endpoints() {
+    // Six units can use three cheap routes with capacity two apiece
+    // or an expensive fourth route. The best low-dimensional offer
+    // uses the expensive route. At the optimum all three cheap routes
+    // are tight, even though no box endpoint violates a capacity.
+    let inf = f64::INFINITY;
+    let mut lo = vec![];
+    let mut hi = vec![];
+    let mut entries = vec![];
+    let mut row = |l, h, terms: &[(usize, f64)]| {
+        let i = lo.len();
+        lo.push(l);
+        hi.push(h);
+        entries.extend(terms.iter().map(|&(j, a)| (i, j, a)));
+    };
+
+    for j in 0..6 {
+        row(-inf, 0., &[(j, 1.), (j + 6, -10.)]);
+    }
+
+    row(6., 6., &[(0, 1.), (1, 1.), (2, 1.), (3, 1.)]);
+    row(1., 1., &[(4, 1.)]);
+    row(0., 0., &[(0, -1.), (5, 1.)]);
+    row(1., 1., &[(11, 1.)]);
+
+    for j in 0..3 {
+        row(-inf, 2., &[(j, 1.)]);
+    }
+
+    row(0., inf, &[(4, -1.), (12, 1.)]);
+    row(-1., inf, &[(4, -2.), (12, 1.)]);
+    let mut low = vec![0.; 13];
+    low[12] = -inf;
+
+    let mut high = vec![inf; 13];
+    high[6..12].fill(1.);
+    let p = Problem::minimize(
+        vec![0., 0., 0., 0., 0., 0., 1., 1., 1., 19., 1., 0., 1.],
+        Csr::from_triplets(lo.len(), 13, entries).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+        Bounds::new(low, high).unwrap(),
+    )
+    .unwrap();
+    let (point, bound) = trial(&p, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+    assert_eq!(point.objective, 5.);
+    assert_eq!(point.x[..4], [2., 2., 2., 0.]);
+    assert!(bound <= 5. && 5. - bound <= 5e-8);
+}

@@ -3,6 +3,7 @@
 //! with no exact fixed-point representation.
 
 mod contract;
+mod levels;
 
 use super::support::Plan;
 use super::{Kink, Model, Prices, SPLITS};
@@ -73,6 +74,20 @@ impl Form {
     }
 }
 
+impl Kink {
+    // Test the unrounded minorant. A charge smaller than one tick
+    // can still define an edge of the continuous problem.
+    fn active(&self, lo: i64, hi: i64) -> bool {
+        use super::prices::ONE;
+        (lo < self.threshold && self.fraction > 0)
+            || (hi > self.threshold
+                && (self.fraction < ONE
+                    || self.higher.iter().any(|&(f, a)| {
+                        i128::from(f) * i128::from(hi) > i128::from(a) * i128::from(ONE)
+                    })))
+    }
+}
+
 struct Branch {
     j: usize,
     rate: Form,
@@ -91,6 +106,7 @@ pub(super) struct Workspace {
     pub selected: [usize; 32],
     // Last minimum per response, valid after a complete lower pass.
     minima: [i64; 32],
+    levels: Vec<levels::Level>,
     pub calls: usize,
 }
 
@@ -204,7 +220,9 @@ impl Workspace {
                         self.limits.truncate(initial);
                         continue 'branch;
                     }
-                    if h > 0 {
+                    // A row that is tight only at the upper endpoint
+                    // can still define a vertex of the optimal face.
+                    if h >= 0 {
                         self.limits.push(line);
                     }
                 }
@@ -219,7 +237,7 @@ impl Workspace {
 
                     if lo == hi {
                         rate.base += kink.residual(lo, hi);
-                    } else if kink.residual(lo, lo) != 0 || kink.residual(hi, hi) != 0 {
+                    } else if kink.active(lo, hi) {
                         self.charges.push((line, z));
                     }
                 }
@@ -275,7 +293,7 @@ impl Workspace {
         points.dedup();
     }
 
-    fn lower(&mut self, kinks: &[Kink], domain: &Region, cut: i64) -> i64 {
+    pub fn lower(&mut self, kinks: &[Kink], domain: &Region, cut: i64) -> i64 {
         self.calls += 1;
         let mut cost = self.linear.range(domain).0;
         let (mut li, mut ci, mut first) = (0, 0, 0);

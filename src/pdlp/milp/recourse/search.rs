@@ -2,6 +2,8 @@
 //! resources. Add the separate bounds only when they charge disjoint
 //! costs. Reprice surviving pairs together on the original resources.
 
+mod certify;
+
 use super::boxes::{SCALE, Workspace};
 use super::prices::ticks;
 use super::read::{entries, rhs};
@@ -116,16 +118,15 @@ impl Model {
         score
     }
 
-    fn expand(&self, p: &Problem, plan: &Plan, x: i64, selected: &[usize]) -> Vec<f64> {
+    fn expand(&self, p: &Problem, plan: &Plan, values: &[f64], selected: &[usize]) -> Vec<f64> {
         let mut point = vec![0.; p.num_vars()];
 
         for (d, j) in self.demands.iter().zip(plan.anchors(0)) {
             point[self.column[j]] = d.amount as f64;
             point[self.gate[j]] = 1.;
         }
-        if plan.len == 1 {
-            let s = plan.shifts[0];
-            point[self.column[s.route()]] = x as f64 / SCALE as f64;
+        for (s, &x) in plan.shifts[..plan.len].iter().zip(values) {
+            point[self.column[s.route()]] = x;
             point[self.column[plan.anchor(s.group())]] -= point[self.column[s.route()]];
             point[self.gate[s.route()]] = 1.;
         }
@@ -249,8 +250,12 @@ impl Model {
 
             for &t in &points {
                 if work.point(&prices.kinks, t, *gap) < *gap
-                    && let Some(point) =
-                        candidate(p, self.expand(p, plan, t, &work.selected), ids, tol)
+                    && let Some(point) = candidate(
+                        p,
+                        self.expand(p, plan, &[t as f64 / SCALE as f64], &work.selected),
+                        ids,
+                        tol,
+                    )
                     && let Some(cost) = ticks(point.objective)
                     && cost - prices.lower < *gap
                 {
@@ -283,7 +288,7 @@ impl Model {
             .iter()
             .fold(1usize, |n, d| n.saturating_mul(d.routes.len()));
 
-        if gap == i64::MAX / 4 || count.saturating_mul(p.constraints().nnz()) <= 2_000_000 {
+        if gap > 2 * max_fee || count.saturating_mul(p.constraints().nnz()) <= 2_000_000 {
             let single = Supports {
                 limit: gap,
                 truncate: Some(1),
@@ -294,13 +299,15 @@ impl Model {
             let _ = single.visit(0, &mut |plan| {
                 try_plan(plan, None, &mut gap);
                 visits += 1;
-                (visits < 8192.min(2 * cap)).then_some(())
+                (visits < 65536.min(2 * cap)).then_some(())
             });
         }
 
-        let point = incumbent?;
-        let threshold = ticks(point.objective - 0.5 * tol * point.objective.abs().max(1.))?;
-        let gap = threshold - prices.lower;
+        let mut point = incumbent?;
+        let target = |candidate: &Incumbent| {
+            ticks(candidate.objective - 0.5 * tol * candidate.objective.abs().max(1.))
+        };
+        let mut gap = target(&point)? - prices.lower;
         // An interrupted enumeration leaves the root bound and the
         // independently checked incumbent intact.
         let all = Supports {
@@ -308,87 +315,25 @@ impl Model {
             truncate: None,
             ..feeding
         };
-        let lower = if gap > 0 && self.certify(all, &mut work, &margins, cap).is_some() {
-            threshold
-        } else {
-            prices.lower
-        };
-        Some((point, (lower as f64 / Q).next_down()))
-    }
 
-    fn certify(
-        &self,
-        all: Supports<'_>,
-        work: &mut Workspace,
-        margins: &[Margin<'_>],
-        cap: usize,
-    ) -> Option<()> {
-        let prices = all.prices;
-        let gap = all.limit;
-        let mut kept = Vec::new();
-        all.visit(0, &mut |plan| {
-            if work.calls >= cap {
-                return None;
+        let mut lower = prices.lower;
+
+        if gap > 0 {
+            let improved = self.certify(all, &mut work, &margins, cap, |plan, values, selected| {
+                if let Some(new) = candidate(p, self.expand(p, plan, &values, selected), ids, tol)
+                    && new.objective < point.objective
+                    && let Some(level) = target(&new)
+                {
+                    point = new;
+                    gap = level - prices.lower;
+                }
+                gap
+            });
+            if let Some(v) = improved {
+                lower += v.min(gap).max(0);
             }
-            if let Some(domain) = work.prepare(self, prices, plan, false) {
-                let mut domain = domain;
-
-                if domain.n != 0 && !work.contract(&[], &mut domain, gap, 8) {
-                    return Some(());
-                }
-                let v = work.refine(&[], domain, gap, (work.calls + 256).min(cap));
-
-                if v < gap {
-                    if kept.len() >= 4096 {
-                        return None;
-                    }
-                    kept.push((v, *plan));
-                }
-            }
-            Some(())
-        })?;
-        kept.sort_unstable_by_key(|&(v, _)| v);
-
-        if let Some(&(least, _)) = kept.first() {
-            let others = Supports {
-                limit: gap - least,
-                truncate: None,
-                end: self.demands.len(),
-                ..all
-            };
-
-            let skip = |plan: &Plan, end: usize| {
-                end > self.feeding && self.penalty(plan, end, margins, gap - least) >= gap - least
-            };
-            others.filtered(self.feeding, skip, &mut |tail| {
-                let b = self.penalty(tail, self.demands.len(), margins, gap - least);
-
-                for (price, head) in &kept {
-                    if b + price >= gap {
-                        break;
-                    }
-
-                    if work.calls >= cap || (all.stop)() {
-                        return None;
-                    }
-
-                    let plan = head.join(tail, self.feeding)?;
-
-                    if let Some(mut domain) = work.prepare(self, prices, &plan, true) {
-                        if domain.n != 0 && !work.contract(&prices.kinks, &mut domain, gap, 12) {
-                            continue;
-                        }
-                        let value =
-                            work.refine(&prices.kinks, domain, gap, (work.calls + 8192).min(cap));
-
-                        if value < gap {
-                            return None;
-                        }
-                    }
-                }
-                Some(())
-            })?;
         }
-        Some(())
+
+        Some((point, (lower as f64 / Q).next_down()))
     }
 }

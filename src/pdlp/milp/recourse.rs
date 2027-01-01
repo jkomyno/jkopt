@@ -16,7 +16,7 @@ mod support;
 
 const GROUPS: usize = 24;
 const MAX_CHARGES: usize = 256;
-const SPLITS: usize = 4;
+const SPLITS: usize = 12;
 const Q: f64 = (1_u64 << 41) as f64;
 
 struct Demand {
