@@ -12,7 +12,7 @@ mod singletons;
 
 pub(super) use aliases::aliases;
 pub(super) use order::schedule;
-pub(super) use origins::{consecutive, move_point, shifted, translate};
+pub(super) use origins::{consecutive, movable, move_point, shifted, translate};
 
 pub(super) use singletons::{
     COMPLETION_LIMIT, complete, project, project_discrete_total, total_column,

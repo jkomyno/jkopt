@@ -1,8 +1,8 @@
-//! Infer the direction of binary stock, purchase and resale columns
+//! Infer the origins of stock, purchase and resale columns
 //! from their incidence in service and spending rows. These hints
 //! select coordinates only. The reader still checks the entire model.
 
-use super::super::reduce::{consecutive, shifted};
+use super::super::reduce::{consecutive, movable, shifted};
 use super::{LIFE, Problem, model::shape};
 
 // The reader caps both dimensions at 2048 and service life at LIFE.
@@ -102,6 +102,19 @@ pub(in crate::pdlp::milp) fn orientations(
     }
 
     let vars = p.var_bounds();
+    // Translate wider counters only by their lower endpoint. Only
+    // switches have a second orientation. Use exactly the same map
+    // in the opening balance and in the final column selection.
+    let direction = move |j: usize, item: &Item| {
+        let (l, h) = (vars.lower()[j], vars.upper()[j]);
+
+        if consecutive(l, h) {
+            Some(item.reverse)
+        } else {
+            movable(l, h).then_some(false)
+        }
+    };
+
     let mut opening = None;
     let mut credits = 0_u16;
 
@@ -135,9 +148,8 @@ pub(in crate::pdlp::milp) fn orientations(
         if sale
             && !previous[usize::from(t)]
             && cols[active].period == Some(t)
-            && !cols[other].reverse
             && vars.lower()[other] > 0.
-            && consecutive(vars.lower()[other], vars.upper()[other])
+            && direction(other, &cols[other]) == Some(false)
         {
             // A mandatory sale of opening stock can keep its original
             // origin. In later periods the preceding stock is variable.
@@ -169,10 +181,12 @@ pub(in crate::pdlp::milp) fn orientations(
             .find(|&mask| {
                 let terms = ix.iter().zip(w).filter_map(|(&j, &v)| {
                     let j = j as usize;
-                    let (l, h) = (vars.lower()[j], vars.upper()[j]);
-                    let origin = if cols[j].reverse { h } else { l };
-                    (origin != 0. && consecutive(l, h) && cols[j].credit & mask == 0)
-                        .then_some([origin, v])
+                    let origin = if direction(j, &cols[j])? {
+                        vars.upper()[j]
+                    } else {
+                        vars.lower()[j]
+                    };
+                    (origin != 0. && cols[j].credit & mask == 0).then_some([origin, v])
                 });
                 shifted(side, terms).is_some()
             })?;
@@ -180,6 +194,7 @@ pub(in crate::pdlp::milp) fn orientations(
 
     Some(
         cols.into_iter()
-            .map(move |c| (c.credit & keep == 0).then_some(c.reverse)),
+            .enumerate()
+            .map(move |(j, c)| direction(j, &c).filter(|_| c.credit & keep == 0)),
     )
 }

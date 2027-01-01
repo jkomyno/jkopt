@@ -24,7 +24,9 @@ enum Signal {
 
 #[derive(Default, Clone, Copy)]
 struct Vote {
-    binary: bool,
+    // Shift this domain to start at zero. General votes apply to
+    // switches. Renewal can also select a wider inventory range.
+    anchored: bool,
     level: Signal,
     direction: Option<bool>,
 }
@@ -54,12 +56,12 @@ impl Change<'_> {
     pub(super) fn expand(&self, x: &mut [f64]) {
         for (j, (v, choice)) in x.iter_mut().zip(&self.votes).enumerate() {
             if choice.reverse() {
-                *v = if choice.binary {
+                *v = if choice.anchored {
                     self.source.upper()[j] - *v
                 } else {
                     -*v
                 };
-            } else if choice.binary {
+            } else if choice.anchored {
                 *v += self.source.lower()[j];
             }
         }
@@ -86,7 +88,7 @@ fn mixed_degrees(p: &Problem, votes: &[Vote], degree: &mut [u8]) -> bool {
         }
         let (cols, a) = p.constraints().row(i);
 
-        if cols.len() <= 1 || !cols.iter().all(|&j| votes[j as usize].binary) {
+        if cols.len() <= 1 || !cols.iter().all(|&j| votes[j as usize].anchored) {
             continue;
         }
 
@@ -185,6 +187,21 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             && vars.upper()[j] == f64::INFINITY
     };
 
+    if let Some(signs) = super::super::renewal::orientations(p, ids, stop) {
+        let votes: Vec<_> = signs
+            .map(|direction| Vote {
+                anchored: direction.is_some(),
+                direction,
+                ..Vote::default()
+            })
+            .collect();
+
+        return ids
+            .iter()
+            .any(|&j| votes[j].reverse() || (votes[j].anchored && vars.lower()[j] != 0.))
+            .then_some(votes);
+    }
+
     if !ids.iter().any(|&j| bit(j)) && !(0..c.len()).any(reverse_free) {
         return None;
     }
@@ -210,26 +227,12 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
 
     for &j in ids {
         if bit(j) {
-            votes[j].binary = true;
+            votes[j].anchored = true;
 
             if c[j].is_sign_negative() != base.is_sign_negative() {
                 shift += c[j];
             }
         }
-    }
-
-    if let Some(signs) = super::super::renewal::orientations(p, ids, stop) {
-        for (vote, reverse) in votes.iter_mut().zip(signs) {
-            if vote.binary {
-                vote.binary = reverse.is_some();
-                vote.direction = reverse;
-            }
-        }
-
-        return ids
-            .iter()
-            .any(|&j| votes[j].reverse() || (votes[j].binary && vars.lower()[j] != 0.))
-            .then_some(votes);
     }
 
     // Give direct prices priority when reorienting them removes the
@@ -243,7 +246,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         };
 
         for &j in ids {
-            if votes[j].binary && c[j] != 0. {
+            if votes[j].anchored && c[j] != 0. {
                 votes[j].record(signal, c[j].is_sign_negative() != base.is_sign_negative());
             }
         }
@@ -267,7 +270,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         for (&j, &v) in cols.iter().zip(a) {
             let vote = &mut votes[j as usize];
 
-            if vote.binary {
+            if vote.anchored {
                 // A zero-price bit that always relaxes the same side
                 // can start at its favorable endpoint. A second side
                 // or an opposite occurrence cancels this weak signal.
@@ -303,7 +306,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         // each option. More specific choice and switch votes prevail.
         if !eq
             && count + 1 == cols.len()
-            && let Some(k) = cols.iter().position(|&j| !votes[j as usize].binary)
+            && let Some(k) = cols.iter().position(|&j| !votes[j as usize].anchored)
         {
             let price = c[cols[k] as usize] * p.sense().sign();
             let upper = hi.is_finite();
@@ -326,7 +329,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
                 for (&j, &v) in cols.iter().zip(a) {
                     let j = j as usize;
 
-                    if votes[j].binary && c[j] == 0. {
+                    if votes[j].anchored && c[j] == 0. {
                         votes[j].record(Signal::Load, (v < 0.) == upper);
                     }
                 }
@@ -379,7 +382,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             let mut large = cols
                 .iter()
                 .zip(a)
-                .filter(|&(&j, w)| votes[j as usize].binary && w.abs() >= limit);
+                .filter(|&(&j, w)| votes[j as usize].anchored && w.abs() >= limit);
             let Some((&j, &w)) = large.next() else {
                 continue;
             };
@@ -398,7 +401,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
         for (&j, &v) in cols.iter().zip(a) {
             let vote = &mut votes[j as usize];
 
-            if vote.binary {
+            if vote.anchored {
                 let negative = if gate == Some(j) { !negate } else { negate };
                 vote.record(level, (v < 0.) != negative);
             }
@@ -420,7 +423,7 @@ fn advise(p: &Problem, ids: &[usize], stop: &dyn Fn() -> bool) -> Option<Vec<Vot
             let &[j, k] = cols else { continue };
             let (j, k) = (j as usize, k as usize);
 
-            if !votes[j].binary || !votes[k].binary || a[0].abs() != a[1].abs() || a[0] == 0. {
+            if !votes[j].anchored || !votes[k].anchored || a[0].abs() != a[1].abs() || a[0] == 0. {
                 continue;
             }
 
@@ -482,7 +485,7 @@ pub(super) fn restore<'a>(
         } else {
             vars.lower()[j]
         };
-        (v.binary && anchor != 0. && x != 0.).then_some([anchor, x])
+        (v.anchored && anchor != 0. && x != 0.).then_some([anchor, x])
     };
 
     let offset = shifted(p.offset(), ids.iter().filter_map(|&j| term(j, -prices[j])))?;
@@ -535,15 +538,15 @@ pub(super) fn restore<'a>(
 
     if ids
         .iter()
-        .any(|&j| votes[j].binary && vars.lower()[j] != 0.)
+        .any(|&j| votes[j].anchored && vars.lower()[j] != 0.)
     {
         let mut lo = vars.lower().to_vec();
         let mut hi = vars.upper().to_vec();
 
         for &j in ids {
-            if votes[j].binary {
+            if votes[j].anchored {
+                hi[j] -= lo[j];
                 lo[j] = 0.;
-                hi[j] = 1.;
             }
         }
         problem.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;

@@ -453,6 +453,12 @@ fn an_empty_complete_period_proves_infeasibility_but_a_cutoff_does_not() {
 
 #[test]
 fn keep_only_the_opening_credit_that_would_round_the_budget() {
+    for width in [1., 2., 9.] {
+        selective_credit(width);
+    }
+}
+
+fn selective_credit(width: f64) {
     // At a zero balance, moving the paid switch costs 3 * 0.1. Of
     // the two opening credits (1 and 9 times that unit), only moving
     // the first alone leaves a representable balance, -2 * 0.1.
@@ -464,7 +470,7 @@ fn keep_only_the_opening_credit_that_would_round_the_budget() {
 
     for (j, start) in [(3, 1.), (5, 3.), (10, 9.)] {
         lower[j] = start;
-        upper[j] = start + 1.;
+        upper[j] = start + if j == 5 { 1. } else { width };
     }
 
     for (r, side) in hi.iter_mut().enumerate() {
@@ -497,6 +503,65 @@ fn keep_only_the_opening_credit_that_would_round_the_budget() {
     assert_eq!(flags[5], Some(false));
     assert_eq!(flags[10], None);
     assert!(super::orientations(&p, &ids, &|| true).is_none());
+}
+
+#[test]
+fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
+    // An extra ulp of credit per sale cannot pay for an extra unit
+    // of integer spending. Removing all three compulsory sales would
+    // make the opening budget inexact. The shifted purchase must still
+    // recover its full range of zero through two units.
+    for seed in 3..17 {
+        let p = fixture(seed, false);
+        let mut a = p.constraints().clone();
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+        let mut lower = p.var_bounds().lower().to_vec();
+        let mut upper = p.var_bounds().upper().to_vec();
+        lower[0] = -7.;
+        upper[0] = -5.;
+        upper[2] = 1.;
+        lower[3] = 3.;
+        upper[3] = 5.;
+
+        for r in 0..p.num_rows() {
+            let (cols, vs) = a.row_mut(r);
+
+            for (&j, v) in cols.iter().zip(vs) {
+                let delta = match j {
+                    0 => -7.,
+                    3 => 3.,
+                    _ => continue,
+                };
+                lo[r] += *v * delta;
+                hi[r] += *v * delta;
+
+                if j == 3 && *v < 0. {
+                    *v = v.next_down();
+                }
+            }
+        }
+        let p = Problem::minimize(
+            p.objective().to_vec(),
+            a,
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+        )
+        .unwrap();
+        let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
+        let expected = enumerate(seed, 0, [1, 0, 1, 0], [[4, 4], [3, 3]]) as f64;
+        let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+        assert_eq!(
+            result.status,
+            crate::MilpStatus::Optimal,
+            "seed {seed} {result:?}"
+        );
+        assert_eq!(result.nodes, 0);
+        assert_eq!(result.best_bound, Some(expected));
+        let point = result.incumbent.unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected);
+    }
 }
 
 #[test]
