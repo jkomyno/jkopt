@@ -91,7 +91,7 @@ impl Pool {
         budget.begin()?;
 
         let mut scan = true;
-        let mut pending = super::basis::Pending::new();
+        let mut pending = super::basis::Pending::new(Some(target));
         let mut work = super::basis::Direction::new();
         let a = &mut work.0;
 
@@ -130,7 +130,7 @@ impl Pool {
             };
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
-            bounds = basis.replace(a, delta, j, r.stride, k, Some((target, &mut pending)));
+            bounds = basis.replace(a, delta, j, r.stride, k, Some(&mut pending));
             self.rows[j].slot = k as u8;
         }
         None

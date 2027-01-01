@@ -43,42 +43,85 @@ impl Direction {
     }
 }
 
-// A pivot adds a column times a row to the inverse. Hold one such
-// update locally while we price the next constraint. Both updates
-// can then share a pass over the inverse and the rollback log.
+// A pivot adds a column times a row to the inverse. While pricing
+// another constraint, rebuild only the rows it reads. Write back
+// up to three updates in one visit to each modified inverse row.
 #[repr(align(128))]
-pub(super) struct Pending {
-    active: bool,
+struct Update {
     row: Point,
     column: Point,
 }
 
-impl Pending {
-    pub(super) fn new() -> Self {
+impl Update {
+    fn new() -> Self {
         Self {
-            active: false,
             row: [0.; MAX],
             column: [0.; MAX],
         }
     }
+}
+
+pub(super) struct Pending {
+    first: Update,
+    second: Update,
+    len: usize,
+    cutoff: Option<i64>,
+}
+
+impl Pending {
+    pub(super) fn new(cutoff: Option<i64>) -> Self {
+        Self {
+            first: Update::new(),
+            second: Update::new(),
+            cutoff,
+            len: 0,
+        }
+    }
+
+    fn updates(&self) -> (Option<&Update>, Option<&Update>) {
+        (
+            (self.len != 0).then_some(&self.first),
+            (self.len == 2).then_some(&self.second),
+        )
+    }
 
     pub(super) fn direction(&self, basis: &Basis, r: &Row, a: &mut Point) {
-        basis.project(r, a, self.active.then_some(self));
+        let (first, second) = self.updates();
+        basis.project(r, a, first, second);
     }
 
     pub(super) fn finish(self, basis: &mut Basis) {
-        if !self.active {
+        if self.len == 0 {
             return;
         }
 
-        let mut list = [0u8; MAX];
+        let mut list = [0; MAX];
         let mut count = 0;
+        let paired = self.len == 2;
 
-        for (i, &q) in self.column[..basis.n].iter().enumerate() {
+        for (i, &q) in self.first.column[..basis.n].iter().enumerate() {
             list[count] = i as u8;
-            count += usize::from(q != 0.);
+            count += usize::from(q != 0. || paired && self.second.column[i] != 0.);
         }
-        basis.apply(&list[..count], &self.row, &self.column, None);
+        let (prior, last) = if paired {
+            (Some(&self.first), &self.second)
+        } else {
+            (None, &self.first)
+        };
+        basis.apply(&list[..count], &last.row, &last.column, prior, None);
+    }
+}
+
+fn add_two(r: &mut [f64], a: f64, x: &[f64], b: f64, y: &[f64]) {
+    if a == 0. {
+        add_scaled(r, y, b);
+    } else if b == 0. {
+        add_scaled(r, x, a);
+    } else {
+        for ((v, &u), &w) in r.iter_mut().zip(x).zip(y) {
+            *v += a * u;
+            *v += b * w;
+        }
     }
 }
 
@@ -318,10 +361,10 @@ impl Basis {
     }
 
     pub(super) fn direction(&self, r: &Row, a: &mut Point) {
-        self.project(r, a, None);
+        self.project(r, a, None, None);
     }
 
-    fn project(&self, r: &Row, a: &mut Point, first: Option<&Pending>) {
+    fn project(&self, r: &Row, a: &mut Point, first: Option<&Update>, second: Option<&Update>) {
         let n = self.pitch;
         let a = &mut a[..n];
         a.fill(0.);
@@ -330,19 +373,28 @@ impl Basis {
             let i = t.col as usize;
             let row = &self.inverse[i * n..(i + 1) * n];
             let c = f64::from(t.coeff);
+            let one = first.filter(|u| u.column[i] != 0.);
+            let two = second.filter(|u| u.column[i] != 0.);
 
-            // Recreate only entries read by this row, in the same
-            // arithmetic order as an immediate update.
-            if let Some(first) = first
-                && first.column[i] != 0.
-            {
-                let col = first.column[i];
+            match (one, two) {
+                (Some(x), Some(y)) => {
+                    let p = x.column[i];
+                    let q = y.column[i];
 
-                for ((v, &b), &u) in a.iter_mut().zip(row).zip(&first.row[..n]) {
-                    *v += (b + u * col) * c;
+                    for (((v, &b), &u), &w) in
+                        a.iter_mut().zip(row).zip(&x.row[..n]).zip(&y.row[..n])
+                    {
+                        *v += (b + u * p + w * q) * c;
+                    }
                 }
-            } else {
-                add_scaled(a, row, c);
+                (Some(x), None) | (None, Some(x)) => {
+                    let p = x.column[i];
+
+                    for ((v, &b), &u) in a.iter_mut().zip(row).zip(&x.row[..n]) {
+                        *v += (b + u * p) * c;
+                    }
+                }
+                (None, None) => add_scaled(a, row, c),
             }
         }
     }
@@ -404,7 +456,7 @@ impl Basis {
         row: usize,
         stride: u8,
         k: usize,
-        target: Option<(i64, &mut Pending)>,
+        mut pending: Option<&mut Pending>,
     ) -> Violation {
         let cost = self.price[k];
         let scale = 1. / a[k];
@@ -428,27 +480,38 @@ impl Basis {
         // A terminal step needs only the new dual basis. The caller
         // certifies and rolls back or discards it before using the
         // primal or inverse again. Any pending update dies with it.
-        let mut pair = match target {
-            Some((cutoff, _)) if self.at_cutoff(cutoff) => return Violation::NONE,
-            Some((_, pair)) => Some(pair),
-            None => None,
-        };
+        if let Some(target) = pending.as_ref().and_then(|block| block.cutoff)
+            && self.at_cutoff(target)
+        {
+            return Violation::NONE;
+        }
 
         let mut worst = Violation::NONE;
 
-        // The first step updates the primal and checks both bounds
-        // immediately. Only the inverse row writes can wait.
-        if let Some(first) = pair.as_mut()
-            && !first.active
+        // Update the primal immediately, even for entries below the
+        // inverse threshold. A later column sees every prior pivot.
+        if let Some(block) = pending.as_mut()
+            && block.len < 2
         {
+            let (prior, next) = if block.len == 0 {
+                (None, &mut block.first)
+            } else {
+                (Some(&block.first), &mut block.second)
+            };
+
             for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
-                let q = r[k];
+                let mut q = r[k];
+
+                if let Some(p) = prior {
+                    q += p.column[i] * p.row[k];
+                }
                 self.x[i] += q * dx;
                 worst.duration(i, self.x[i], self.widths[i]);
-                first.column[i] = if q.abs() >= 1e-12 { q } else { 0. };
+                next.column[i] = if q.abs() >= 1e-12 { q } else { 0. };
             }
-            first.row[..self.pitch].copy_from_slice(&a[..self.pitch]);
-            first.active = true;
+            next.row[..self.pitch].copy_from_slice(&a[..self.pitch]);
+            block.len += 1;
+
             return worst;
         }
 
@@ -456,16 +519,15 @@ impl Basis {
         let mut count = 0;
         let mut column = Direction::new();
 
-        // Keep the pivot column in the same order as the primal.
-        // Price both bounds even for entries below the update cutoff.
         for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
-            let (q, prior) = if let Some(first) = &pair
-                && first.column[i] != 0.
-            {
-                (r[k] + first.column[i] * first.row[k], true)
-            } else {
-                (r[k], false)
-            };
+            let mut q = r[k];
+            let mut prior = false;
+
+            if let Some(p) = &pending {
+                q += p.first.column[i] * p.first.row[k];
+                q += p.second.column[i] * p.second.row[k];
+                prior = (p.first.column[i] != 0.) | (p.second.column[i] != 0.);
+            }
             self.x[i] += q * dx;
             worst.duration(i, self.x[i], self.widths[i]);
             column.0[i] = if q.abs() >= 1e-12 { q } else { 0. };
@@ -473,40 +535,65 @@ impl Basis {
             count += usize::from(prior || q.abs() >= 1e-12);
         }
 
-        if let Some(first) = &mut pair {
-            first.active = false;
+        if let Some(p) = pending {
+            p.len = 0;
+            self.apply(
+                &list[..count],
+                a,
+                &column.0,
+                Some(&p.first),
+                Some(&p.second),
+            );
+        } else {
+            self.apply(&list[..count], a, &column.0, None, None);
         }
-
-        self.apply(&list[..count], a, &column.0, pair.as_deref());
 
         worst
     }
 
-    fn apply(&mut self, list: &[u8], row: &Point, column: &Point, first: Option<&Pending>) {
+    fn apply(
+        &mut self,
+        list: &[u8],
+        row: &Point,
+        column: &Point,
+        first: Option<&Update>,
+        second: Option<&Update>,
+    ) {
         self.preserve(list);
         let n = self.pitch;
+        let z = &row[..n];
 
         for &i in list {
             let i = i as usize;
             let r = &mut self.inverse[i * n..(i + 1) * n];
-            let q = column[i];
+            let c = column[i];
 
-            if let Some(first) = first
-                && first.column[i] != 0.
-            {
-                let p = first.column[i];
-                let prior = &first.row[..n];
+            let Some(x) = first else {
+                add_scaled(r, z, c);
+                continue;
+            };
+            let a = x.column[i];
+            let x = &x.row[..n];
 
-                if q == 0. {
-                    add_scaled(r, prior, p);
-                } else {
-                    for ((v, &u), &w) in r.iter_mut().zip(prior).zip(&row[..n]) {
-                        *v += p * u;
-                        *v += q * w;
-                    }
-                }
+            let Some(y) = second else {
+                add_two(r, a, x, c, z);
+                continue;
+            };
+            let b = y.column[i];
+            let y = &y.row[..n];
+
+            if a == 0. {
+                add_two(r, b, y, c, z);
+            } else if b == 0. {
+                add_two(r, a, x, c, z);
+            } else if c == 0. {
+                add_two(r, a, x, b, y);
             } else {
-                add_scaled(r, &row[..n], q);
+                for (((v, &u), &w), &t) in r.iter_mut().zip(x).zip(y).zip(z) {
+                    *v += a * u;
+                    *v += b * w;
+                    *v += c * t;
+                }
             }
         }
     }
@@ -523,6 +610,7 @@ impl Basis {
         let n = model.edges.len();
 
         let mut work = Direction::new();
+        let mut pending = Pending::new(None);
         let a = &mut work.0;
 
         let mut worst = self.violated_bound();
@@ -532,14 +620,22 @@ impl Basis {
                 worst.consider(j, rows[j].violation(&self.x));
             }
             let Some(j) = worst.row else {
+                pending.finish(self);
                 return Some(());
             };
 
             budget.pivot()?;
 
-            self.direction(&rows[j], a);
+            pending.direction(self, &rows[j], a);
             let k = self.leaving(&a[..n])?;
-            worst = self.replace(a, worst.distance / rows[j].norm, j, rows[j].stride, k, None);
+            worst = self.replace(
+                a,
+                worst.distance / rows[j].norm,
+                j,
+                rows[j].stride,
+                k,
+                Some(&mut pending),
+            );
         }
         None
     }
@@ -643,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn paired_directions_match_immediate_pivots_and_nested_rollback() {
+    fn batched_directions_match_immediate_pivots_and_nested_rollback() {
         let mut draw = crate::pdlp::milp::random_index(11753);
         let same = |a: &Basis, b: &Basis| {
             assert_eq!(a.x, b.x);
@@ -670,11 +766,13 @@ mod tests {
             let mut left = [0.; MAX];
             let mut right = [0.; MAX];
 
-            for pivots in [3, 4, 5] {
+            let batches = [4, 5, 6, 8];
+
+            for pivots in batches {
                 a.save();
                 b.save();
 
-                let mut pending = Pending::new();
+                let mut pending = Pending::new(None);
 
                 for step in 0..pivots {
                     let k = if step == 0 { 0 } else { draw(n) };
@@ -700,26 +798,25 @@ mod tests {
                     let delta = (draw(37) as f64 - 18.) / 13.;
                     let j = 2 * n + step;
                     let first = a.replace(&mut left, delta, j, 1, k, None);
-                    let second =
-                        b.replace(&mut right, delta, j, 1, k, Some((i64::MAX, &mut pending)));
+                    let second = b.replace(&mut right, delta, j, 1, k, Some(&mut pending));
                     assert_eq!(first, second);
                     assert_eq!(a.x, b.x);
                     assert_eq!(a.price, b.price);
 
-                    if !pending.active {
+                    if pending.len == 0 {
                         same(&a, &b);
                     }
                 }
 
-                // A cutoff discards the last deferred update, while
+                // A cutoff discards the last deferred updates, while
                 // a feasible basis must publish it before descending.
-                if pivots != 5 {
+                if pivots != 8 {
                     pending.finish(&mut b);
                     same(&a, &b);
                 }
             }
 
-            for _ in 0..3 {
+            for _ in batches {
                 a.restore();
                 b.restore();
                 same(&a, &b);
