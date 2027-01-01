@@ -94,7 +94,8 @@ impl Choices {
         let unit = values.first()?.abs();
         let mut requires = 0;
         let mut threshold = 1;
-        let start = self.options.len();
+        let mut arms = [OptionArc::default(); OPTIONS];
+        let mut len = 0;
 
         // One true literal suffices. Each negative coefficient
         // represents 1 - x, so move its constant to the right.
@@ -110,10 +111,12 @@ impl Choices {
                     requires |= bit;
                 }
                 Column::Switch { arc, one, .. } if one == positive => {
-                    self.options.push(OptionArc {
+                    *arms.get_mut(len)? = OptionArc {
                         edge: arc,
                         column: j as u16,
-                    });
+                    };
+
+                    len += 1;
                 }
                 _ => return None,
             }
@@ -121,20 +124,36 @@ impl Choices {
 
         // All listed rewards together require at least one switch.
         // With any one absent, the inequality is automatic.
-        let len = self.options.len() - start;
-
-        if len > OPTIONS
-            || self.clauses.len() == GROUPS
-            || units::quotient(sign * rhs, unit)? != f64::from(threshold)
-        {
+        if units::quotient(sign * rhs, unit)? != f64::from(threshold) {
             return None;
         }
+
+        // Repeated rows in different units still describe one
+        // exclusion. CSR column order and the switch polarities
+        // checked above give a canonical list of alternatives.
+        let arms = &arms[..len];
+
+        if self.clauses.iter().any(|&old| {
+            old.requires == requires
+                && self
+                    .arms(old)
+                    .iter()
+                    .map(|r| r.column)
+                    .eq(arms.iter().map(|r| r.column))
+        }) {
+            return Some(());
+        }
+        if self.clauses.len() == GROUPS {
+            return None;
+        }
+
         self.clauses.push(Clause {
             requires,
-            start: start as u16,
+            start: self.options.len() as u16,
             block: 0,
             len: len as u8,
         });
+        self.options.extend_from_slice(arms);
         Some(())
     }
 }
@@ -183,7 +202,7 @@ fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64, bool)> {
         }
     }
 
-    if !(1..=GROUPS).contains(&rows) {
+    if rows == 0 {
         return None;
     }
 
@@ -527,31 +546,35 @@ impl Model {
         }
 
         let mut choices = rewards(p, ids, &mut columns)?;
-        // clock_units counted these rows and checked the capacity.
-        let mut groups = [0u16; GROUPS];
-        let mut len = 0;
 
         for i in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(i);
 
             if let Some(k) = js.iter().position(|&j| !binary[j as usize]) {
                 difference(p, i, vs[k].abs(), tick, &mut columns, &mut graph)?;
-            } else {
-                groups[len] = i as u16;
-                len += 1;
             }
         }
 
-        choices.clauses.reserve(rows);
+        choices.clauses.reserve(rows.min(GROUPS));
         choices.options.reserve(bits - priced);
 
-        for &row in &groups[..len] {
-            let i = usize::from(row);
+        // Count distinct implications only after checking all
+        // physical switches, including repeated or rescaled rows.
+        for i in 0..p.num_rows() {
+            if p.constraints()
+                .row(i)
+                .0
+                .iter()
+                .any(|&j| !binary[j as usize])
+            {
+                continue;
+            }
 
             for (sign, side) in sides(p, i) {
                 choices.add(p, i, &columns, sign, side)?;
             }
         }
+
         if choices.options.is_empty() {
             return None;
         }

@@ -621,6 +621,73 @@ fn blocks_share_rewards_but_only_coupled_clocks_share_a_search() {
 }
 
 #[test]
+fn rescaled_duplicates_count_as_one_exclusion_in_a_tight_window() {
+    // At most two of three unit jobs fit. A repeated disjunction
+    // must not hide that overload, even above the distinct group cap.
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+    let mut entries = Vec::new();
+
+    for (pair, (a, b)) in [(0, 1), (0, 2), (1, 2)].into_iter().enumerate() {
+        let start = 6 + 2 * pair;
+
+        for (u, v, gate) in [(a, b, start), (b, a, start + 1)] {
+            let i = lower.len();
+            entries.extend([(i, v, 1.), (i, u, -1.), (i, gate, -2.)]);
+            lower.push(-1.);
+            upper.push(f64::INFINITY);
+        }
+        for j in 0..=super::GROUPS / 3 {
+            let i = lower.len();
+            let scale = [3., -0.5, 1., -7.][j % 4];
+            entries.extend([
+                (i, start, scale),
+                (i, start + 1, scale),
+                (i, 3 + a, -scale),
+                (i, 3 + b, -scale),
+            ]);
+            lower.push(if scale > 0. {
+                -scale
+            } else {
+                f64::NEG_INFINITY
+            });
+            upper.push(if scale < 0. { -scale } else { f64::INFINITY });
+        }
+    }
+
+    let ids = (3..12).collect::<Vec<_>>();
+    let make = |upper| {
+        let mut cost = vec![0.; 12];
+        cost[3..6].copy_from_slice(&[1., 2., 4.]);
+        Problem::maximize(
+            cost,
+            Csr::from_triplets(lower.len(), 12, entries.iter().copied()).unwrap(),
+            Bounds::new(lower.clone(), upper).unwrap(),
+            Bounds::new(vec![0.; 12], vec![1.; 12]).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let p = make(upper.clone());
+    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let graph = model
+        .distances
+        .project(&mut model.choices, &|| false)
+        .unwrap();
+    assert_eq!(model.choices.clauses.len(), 3);
+    assert_eq!(model.choices.options.len(), 6);
+    assert_eq!(
+        super::capacity::conflict(&model.choices, &graph, &[1, 2, 3], &[0, 1, 2]),
+        Some(7)
+    );
+    assert_eq!(solve(&p, &ids, || false).unwrap().objective, 6.);
+
+    // Check the threshold before ignoring a repeated support.
+    upper[3] = 0.;
+    assert!(Model::read(&make(upper), &ids, &|| false).is_none());
+}
+
+#[test]
 fn overloads_survive_clock_shifts_and_independent_enumeration() {
     use super::capacity::conflict;
 
