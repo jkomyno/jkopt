@@ -1,0 +1,81 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-copies	3330600	1	jkopt	switch_paths-branch-513328	Optimal	4	4	0.000000000000003552713678800501	0	0	52	27336	19732
+1	mixed-copies	3330600	1	baseline	switch_paths-branch-513328	NodeLimit	5	3	0.000000000000003552713678800501	1	42	400	167806	90234
+1	mixed-copies	3330600	1	baseline	switch_paths-ladder-513328	NodeLimit	8	5	0.000000000000014210854715202004	1	31	434	142413	68388
+1	mixed-copies	3330600	1	jkopt	switch_paths-ladder-513328	Optimal	7	7	0.00000000000002842170943040401	0	0	57	25692	17440
+1	mixed-copies	3330600	1	jkopt	switch_paths-tree-513328	Optimal	4	4	0	0	0	55	17956	12184
+1	mixed-copies	3330600	1	baseline	switch_paths-tree-513328	NodeLimit	5	3	0	1	22	299	88141	37804
+1	mixed-copies	3330600	1	baseline	switch_paths-diamonds-513328	NodeLimit	8	4	0.0000000000000008881784197001252	1	73	547	248325	128794
+1	mixed-copies	3330600	1	jkopt	switch_paths-diamonds-513328	Optimal	6	6	0.0000000000000008881784197001252	0	0	52	32484	22900
+1	mixed-copies	3330600	1	jkopt	switch_paths-braid-513328	Optimal	3	3	0.0000000000000017763568394002505	0	0	55	18272	12644
+1	mixed-copies	3330600	1	baseline	switch_paths-braid-513328	NodeLimit		2		1	30	346	99916	54319
+1	mixed-copies	3330600	1	baseline	switch_paths-varied-513328	NodeLimit		8		1	52	429	213411	110630
+1	mixed-copies	3330600	1	jkopt	switch_paths-varied-513328	Optimal	8	8	0.000000000000007105427357601002	0	0	52	43292	30228
+1	mixed-copies	3330600	1	jkopt	switch_paths-stepped-513328	Optimal	6	6	0.000000000000014210854715202004	0	0	55	20996	14340
+1	mixed-copies	3330600	1	baseline	switch_paths-stepped-513328	NodeLimit	6	5	0.000000000000014210854715202004	1	39	382	130433	64020
+1	mixed-copies	3330600	1	baseline	switch_paths-powers-513328	NodeLimit		9		1	37	362	208232	112160
+1	mixed-copies	3330600	1	jkopt	switch_paths-powers-513328	Optimal	9	9	0.000000000000005329070518200751	0	0	53	50692	35732
+1	mixed-copies	3330600	1	jkopt	switch_paths-unpriced-513328	Optimal	7	7	0.0000000000000017763568394002505	0	0	52	36220	25412
+1	mixed-copies	3330600	1	baseline	switch_paths-unpriced-513328	NodeLimit	8	5	0.000000000000003552713678800501	1	69	471	227640	116659
+1	mixed-copies	3330600	1	baseline	switch_paths-signed-513328	NodeLimit		4		1	57	433	173688	96160
+1	mixed-copies	3330600	1	jkopt	switch_paths-signed-513328	Optimal	5	5	0.00000000000000016653345369377348	0	0	52	29164	20576
+1	mixed-copies	3330600	1	jkopt	switch_paths-branch-513329	Optimal	4	4	0.000000000000014210854715202004	0	0	52	37088	27352
+1	mixed-copies	3330600	1	baseline	switch_paths-branch-513329	NodeLimit		4		1	60	476	246180	142056
+1	mixed-copies	3330600	1	baseline	switch_paths-ladder-513329	NodeLimit	9	6	0.000000000000014210854715202004	1	88	555	285064	148044
+1	mixed-copies	3330600	1	jkopt	switch_paths-ladder-513329	Optimal	8	8	0.000000000000007105427357601002	0	0	52	41064	29588
+1	mixed-copies	3330600	1	jkopt	switch_paths-tree-513329	Optimal	5	5	0.000000000000007105427357601002	0	0	52	28316	19636
+1	mixed-copies	3330600	1	baseline	switch_paths-tree-513329	NodeLimit		4		1	20	322	128789	56488
+1	mixed-copies	3330600	1	baseline	switch_paths-diamonds-513329	NodeLimit	9	6	0.000000000000003552713678800501	1	57	480	205273	107128
+1	mixed-copies	3330600	1	jkopt	switch_paths-diamonds-513329	Optimal	7	7	0.00000000000000033306690738754696	0	0	52	31884	22436
+1	mixed-copies	3330600	1	jkopt	switch_paths-braid-513329	Optimal	9	9	0.0000000000000017763568394002505	0	0	53	53004	37452
+1	mixed-copies	3330600	1	baseline	switch_paths-braid-513329	NodeLimit	11	8	0.000000000000003552713678800501	1	93	571	389648	205384
+1	mixed-copies	3330600	1	baseline	switch_paths-varied-513329	NodeLimit		6		1	18	255	73635	32642
+1	mixed-copies	3330600	1	jkopt	switch_paths-varied-513329	Optimal	6	6	0.0000000000000017763568394002505	0	0	55	18604	12640
+1	mixed-copies	3330600	1	jkopt	switch_paths-stepped-513329	Optimal	6	6	0.00000000000000016653345369377348	0	0	52	30612	21152
+1	mixed-copies	3330600	1	baseline	switch_paths-stepped-513329	NodeLimit	9	6	0.00000000000000011102230246251565	1	60	477	205797	102722
+1	mixed-copies	3330600	1	baseline	switch_paths-powers-513329	NodeLimit	10	7	0.000000000000007105427357601002	1	65	495	226408	116313
+1	mixed-copies	3330600	1	jkopt	switch_paths-powers-513329	Optimal	9	9	0.0000000000000013322676295501878	0	0	52	35540	25012
+1	mixed-copies	3330600	1	jkopt	switch_paths-unpriced-513329	Optimal	8	8	0.000000000000007105427357601002	0	0	52	45000	32024
+1	mixed-copies	3330600	1	baseline	switch_paths-unpriced-513329	NodeLimit	11	7	0.000000000000007105427357601002	1	72	560	297918	153723
+1	mixed-copies	3330600	1	baseline	switch_paths-signed-513329	NodeLimit		6		1	71	467	237994	135681
+1	mixed-copies	3330600	1	jkopt	switch_paths-signed-513329	Optimal	7	7	0.000000000000007105427357601002	0	0	52	39528	28172
+1	mixed-copies	3330600	1	jkopt	switch_paths-branch-513330	Optimal	6	6	0.000000000000014210854715202004	0	0	57	26580	18400
+1	mixed-copies	3330600	1	baseline	switch_paths-branch-513330	NodeLimit		5		1	36	433	154668	82137
+1	mixed-copies	3330600	1	baseline	switch_paths-ladder-513330	NodeLimit		4		1	22	287	77009	35487
+1	mixed-copies	3330600	1	jkopt	switch_paths-ladder-513330	Optimal	5	5	0	0	0	55	16836	11688
+1	mixed-copies	3330600	1	jkopt	switch_paths-tree-513330	Optimal	5	5	0.0000000000000008881784197001252	0	0	55	23876	16364
+1	mixed-copies	3330600	1	baseline	switch_paths-tree-513330	NodeLimit	6	4	0.0000000000000008881784197001252	1	29	386	135718	65962
+1	mixed-copies	3330600	1	baseline	switch_paths-diamonds-513330	NodeLimit		4		1	32	356	139682	78248
+1	mixed-copies	3330600	1	jkopt	switch_paths-diamonds-513330	Optimal	6	6	0.0000000000000008881784197001252	0	0	52	26772	18920
+1	mixed-copies	3330600	1	jkopt	switch_paths-braid-513330	Optimal	9	9	0.000000000000003552713678800501	0	0	53	51824	36736
+1	mixed-copies	3330600	1	baseline	switch_paths-braid-513330	NodeLimit	10	7	0.000000000000003552713678800501	1	123	720	430340	221292
+1	mixed-copies	3330600	1	baseline	switch_paths-varied-513330	NodeLimit		7		1	24	326	119771	61780
+1	mixed-copies	3330600	1	jkopt	switch_paths-varied-513330	Optimal	8	8	0.00000000000002842170943040401	0	0	51	25156	17672
+1	mixed-copies	3330600	1	jkopt	switch_paths-stepped-513330	Optimal	5	5	0	0	0	55	19504	13236
+1	mixed-copies	3330600	1	baseline	switch_paths-stepped-513330	NodeLimit		4		1	40	359	108264	56210
+1	mixed-copies	3330600	1	baseline	switch_paths-powers-513330	NodeLimit	7	4	0	1	53	473	213889	111858
+1	mixed-copies	3330600	1	jkopt	switch_paths-powers-513330	Optimal	6	6	0.000000000000003552713678800501	0	0	52	31012	21976
+1	mixed-copies	3330600	1	jkopt	switch_paths-unpriced-513330	Optimal	6	6	0.0000000000000008881784197001252	0	0	57	25352	17100
+1	mixed-copies	3330600	1	baseline	switch_paths-unpriced-513330	NodeLimit	6	5	0.0000000000000008881784197001252	1	48	420	154373	79248
+1	mixed-copies	3330600	1	baseline	switch_paths-signed-513330	NodeLimit	6	3	0.0000000000000026645352591003757	1	43	378	131244	68196
+1	mixed-copies	3330600	1	jkopt	switch_paths-signed-513330	Optimal	5	5	0	0	0	55	20920	14524
+1	mixed-copies	3330600	1	jkopt	switch_paths-branch-513331	Optimal	6	6	0.0000000000000008881784197001252	0	0	52	35564	25840
+1	mixed-copies	3330600	1	baseline	switch_paths-branch-513331	NodeLimit	7	5	0.000000000000014210854715202004	1	69	567	258323	123956
+1	mixed-copies	3330600	1	baseline	switch_paths-ladder-513331	NodeLimit	9	7	0.000000000000003552713678800501	1	90	584	388482	202864
+1	mixed-copies	3330600	1	jkopt	switch_paths-ladder-513331	Optimal	8	8	0.000000000000014210854715202004	0	0	53	51744	36756
+1	mixed-copies	3330600	1	jkopt	switch_paths-tree-513331	Optimal	6	6	0.000000000000010658141036401503	0	0	52	29180	20280
+1	mixed-copies	3330600	1	baseline	switch_paths-tree-513331	NodeLimit		5		1	40	360	153088	83207
+1	mixed-copies	3330600	1	baseline	switch_paths-diamonds-513331	NodeLimit	8	6	0.000000000000007105427357601002	1	54	526	236545	112641
+1	mixed-copies	3330600	1	jkopt	switch_paths-diamonds-513331	Optimal	8	8	0.000000000000007105427357601002	0	0	52	32684	23024
+1	mixed-copies	3330600	1	jkopt	switch_paths-braid-513331	Optimal	9	9	0.000000000000003552713678800501	0	0	52	40400	28724
+1	mixed-copies	3330600	1	baseline	switch_paths-braid-513331	NodeLimit		7		1	47	372	209099	113552
+1	mixed-copies	3330600	1	baseline	switch_paths-varied-513331	NodeLimit	6	5	0	1	29	376	147909	72751
+1	mixed-copies	3330600	1	jkopt	switch_paths-varied-513331	Optimal	5	5	0	0	0	52	28356	19580
+1	mixed-copies	3330600	1	jkopt	switch_paths-stepped-513331	Optimal	4	4	0	0	0	51	23828	16800
+1	mixed-copies	3330600	1	baseline	switch_paths-stepped-513331	NodeLimit		4		1	36	356	128579	68044
+1	mixed-copies	3330600	1	baseline	switch_paths-powers-513331	NodeLimit		6		1	37	357	168220	92460
+1	mixed-copies	3330600	1	jkopt	switch_paths-powers-513331	Optimal	7	7	0.0000000000000026645352591003757	0	0	52	33232	23580
+1	mixed-copies	3330600	1	jkopt	switch_paths-unpriced-513331	Optimal	4	4	0.000000000000014210854715202004	0	0	55	20400	14172
+1	mixed-copies	3330600	1	baseline	switch_paths-unpriced-513331	NodeLimit	6	4	0.000000000000003552713678800501	1	44	394	132758	70580
+1	mixed-copies	3330600	1	baseline	switch_paths-signed-513331	NodeLimit	8	5	0	1	40	376	152931	78678
+1	mixed-copies	3330600	1	jkopt	switch_paths-signed-513331	Optimal	7	7	0	0	0	52	26724	18680

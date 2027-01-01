@@ -466,6 +466,38 @@ class HeapRecord(unittest.TestCase):
             (generated, holdout, public, single), (10152, 2376, 264, 6804)
         )
 
+    def test_saved_branches_heap(self):
+        preliminary = stopped = generated = holdout = public = single = 0
+        for run, case, a, b in self.saved_pairs("branches", 189, (21560, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, case["name"])
+            if case["manifest"] != "generated":
+                public += 1
+                for key in ("status", "objective", "bound", "violation"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+                for key in ("nodes", "iterations"):
+                    if case["name"] == "neos-3610040-iskar":
+                        self.assertGreater(int(a[key]), 0, tag)
+                        self.assertEqual(b[key], "0", tag)
+                    else:
+                        self.assertEqual(a[key], b[key], (tag, key))
+                continue
+
+            if name.startswith("heap-pre-"):
+                preliminary += 1
+                if b["status"] == "NodeLimit":
+                    self.assertEqual(b["nodes"], "1", tag)
+                    stopped += 1
+                    continue
+            else:
+                generated += 1
+                holdout += name.startswith("heap-holdout-")
+                single += b["allocations"] == "1"
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+        self.assertEqual((preliminary, stopped), (5408, 520))
+        self.assertEqual((generated, holdout, public, single), (15888, 5792, 264, 5474))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

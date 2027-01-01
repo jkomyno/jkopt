@@ -249,6 +249,10 @@ class SavedComparisons(unittest.TestCase):
             "slacks", 217, 212, improved={"neos-3610040-iskar": 20, "prod1": 15}
         )
 
+    def test_saved_branches(self):
+        self.check_saved_suite("branches", 238, (21656, 21923, 13798, 14065))
+        self.check_sample_layouts("branches", 225, 220, faster={"neos-3610040-iskar"})
+
     def check_sample_layouts(self, suite, repeats, distinct, faster=(), improved=None):
         import csv
         from collections import Counter

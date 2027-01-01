@@ -1,0 +1,428 @@
+table	tool	baseline	candidate	options
+second-ordered	jkopt	9100a613	7fe4c338	--panel sample --form ordered --orders 2339857 2024333
+second-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed --orders 2339857 2024333
+second-mixed-objective	jkopt	9100a613	7fe4c338	--panel sample --form mixed-objective --orders 2339857 2024333
+second-mixed-shifted	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 2339857 2024333
+second-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 2339857 2024333
+second-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 2339857 2024333
+second-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 2339857 2024333
+second-objective	jkopt	9100a613	7fe4c338	--panel sample --form objective --orders 2339857 2024333
+latest-ordered	jkopt	9100a613	7fe4c338	--panel sample --form ordered --orders 134509 867299
+latest-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed --orders 134509 867299
+latest-mixed-objective	jkopt	9100a613	7fe4c338	--panel sample --form mixed-objective --orders 134509 867299
+latest-mixed-shifted	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 134509 867299
+latest-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 134509 867299
+latest-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 134509 867299
+latest-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 134509 867299
+latest-objective	jkopt	9100a613	7fe4c338	--panel sample --form objective --orders 134509 867299
+resampling-ordered	jkopt	9100a613	7fe4c338	--panel sample --form ordered --orders 647963 851327 309773 491407
+resampling-signed	jkopt	9100a613	7fe4c338	--panel sample --form signed --orders 647963 851327 309773 491407
+resampling-redundant	jkopt	9100a613	7fe4c338	--panel sample --form redundant --orders 647963 851327 309773 491407
+resampling-split	jkopt	9100a613	7fe4c338	--panel sample --form split --orders 647963 851327 309773 491407
+resampling-odd	jkopt	9100a613	7fe4c338	--panel sample --form odd --orders 647963 851327 309773 491407
+resampling-slack	jkopt	9100a613	7fe4c338	--panel sample --form slack --orders 647963 851327 309773 491407
+resampling-expanded	jkopt	9100a613	7fe4c338	--panel sample --form expanded --orders 647963 851327 309773 491407
+resampling-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed --orders 647963 851327 309773 491407
+resampling-objective	jkopt	9100a613	7fe4c338	--panel sample --form objective --orders 647963 851327 309773 491407
+resampling-mixed-objective	jkopt	9100a613	7fe4c338	--panel sample --form mixed-objective --orders 647963 851327 309773 491407
+resampling-complement	jkopt	9100a613	7fe4c338	--panel sample --form complement --orders 647963 851327 309773 491407
+resampling-mixed-complement	jkopt	9100a613	7fe4c338	--panel sample --form mixed-complement --orders 647963 851327 309773 491407
+resampling-shifted	jkopt	9100a613	7fe4c338	--panel sample --form shifted --orders 647963 851327 309773 491407
+resampling-mixed-shifted	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 647963 851327 309773 491407
+resampling-copies	jkopt	9100a613	7fe4c338	--panel sample --form copies --orders 647963 851327 309773 491407
+resampling-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 647963 851327 309773 491407
+resampling-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 647963 851327 309773 491407
+resampling-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 647963 851327 309773 491407
+sample	jkopt	9100a613	7fe4c338	--panel sample --orders original reverse 174387 --rounds 2
+sample-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 629413 391857 497159
+copies	jkopt	9100a613	7fe4c338	--panel sample --form copies --orders 683251 511597 371347
+mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 683251 511597 371347
+broad-ordered	jkopt	9100a613	7fe4c338	--panel sample --form ordered --orders original reverse 874231 852471
+broad-signed	jkopt	9100a613	7fe4c338	--panel sample --form signed --orders 874231 852471
+broad-redundant	jkopt	9100a613	7fe4c338	--panel sample --form redundant --orders 874231 852471
+broad-split	jkopt	9100a613	7fe4c338	--panel sample --form split --orders 874231 852471
+broad-odd	jkopt	9100a613	7fe4c338	--panel sample --form odd --orders 874231 852471
+broad-slack	jkopt	9100a613	7fe4c338	--panel sample --form slack --orders 874231 852471
+broad-expanded	jkopt	9100a613	7fe4c338	--panel sample --form expanded --orders 874231 852471
+broad-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed --orders 874231 852471
+broad-objective	jkopt	9100a613	7fe4c338	--panel sample --form objective --orders 874231 852471
+broad-mixed-objective	jkopt	9100a613	7fe4c338	--panel sample --form mixed-objective --orders 874231 852471
+broad-complement	jkopt	9100a613	7fe4c338	--panel sample --form complement --orders 874231 852471
+broad-mixed-complement	jkopt	9100a613	7fe4c338	--panel sample --form mixed-complement --orders 874231 852471
+broad-shifted	jkopt	9100a613	7fe4c338	--panel sample --form shifted --orders 874231 852471
+broad-mixed-shifted	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 874231 852471
+broad-copies	jkopt	9100a613	7fe4c338	--panel sample --form copies --orders 874231 852471
+broad-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 874231 852471
+new-shift	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 971287 387715
+new-copy	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 971287 387715
+pilot-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 406399 971257 698581 426077 492551 645210 713989
+pilot-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 406399 971257 698581 426077 492551 645210 713989
+fresh1-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 821369 352879 928273 509863
+fresh1-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 821369 352879 928273 509863
+fresh2-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 725487 106331 279052 91865
+fresh2-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 725487 106331 279052 91865
+fresh3-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 570871 923201 674110 467525
+fresh3-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 570871 923201 674110 467525
+holdout-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 470033 870941 199139
+holdout-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 470033 870941 199139
+blind-prices	jkopt	9100a613	7fe4c338	--panel sample --form prices --orders 398317 846923 741551 167175
+blind-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 398317 846923 741551 167175
+blind-mixed	jkopt	9100a613	7fe4c338	--panel sample --form mixed --orders 256937 810563
+blind-mixed-objective	jkopt	9100a613	7fe4c338	--panel sample --form mixed-objective --orders 256937 810563
+blind-mixed-shifted	jkopt	9100a613	7fe4c338	--panel sample --form mixed-shifted --orders 256937 810563
+blind-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 256937 810563
+extra-ordered	jkopt	9100a613	7fe4c338	--panel sample --form ordered --orders 13821000 17053000
+extra-expanded	jkopt	9100a613	7fe4c338	--panel sample --form expanded --orders 13821000 17053000
+extra-mixed-copies	jkopt	9100a613	7fe4c338	--panel sample --form mixed-copies --orders 13821000 17053000
+extra-mixed-prices	jkopt	9100a613	7fe4c338	--panel sample --form mixed-prices --orders 13821000 17053000
+review-stock-ordered	jkopt	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+review-stock-expanded	jkopt	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+review-stock-mixed-copies	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+review-stock-mixed-prices	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+review-supplier-ordered	jkopt	9100a613	7fe4c338	--panel supplier-choices --form ordered --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+review-supplier-expanded	jkopt	9100a613	7fe4c338	--panel supplier-choices --form expanded --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+review-supplier-mixed-copies	jkopt	9100a613	7fe4c338	--panel supplier-choices --form mixed-copies --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+review-supplier-mixed-prices	jkopt	9100a613	7fe4c338	--panel supplier-choices --form mixed-prices --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+holdout-stock-ordered	jkopt	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+holdout-stock-expanded	jkopt	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+holdout-stock-mixed-copies	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+holdout-stock-mixed-prices	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+holdout-path-ordered	jkopt	9100a613	7fe4c338	--panel switch-paths --form ordered --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+holdout-path-expanded	jkopt	9100a613	7fe4c338	--panel switch-paths --form expanded --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+holdout-path-mixed-copies	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-copies --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+holdout-path-mixed-prices	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-prices --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+holdout-branch-ordered	jkopt	9100a613	7fe4c338	--panel branched-paths --form ordered --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+holdout-branch-expanded	jkopt	9100a613	7fe4c338	--panel branched-paths --form expanded --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+holdout-branch-mixed-copies	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-copies --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+holdout-branch-mixed-prices	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-prices --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+holdout-small-ordered	jkopt	9100a613	7fe4c338	--panel covers --form ordered --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+holdout-small-expanded	jkopt	9100a613	7fe4c338	--panel covers --form expanded --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+holdout-small-mixed-copies	jkopt	9100a613	7fe4c338	--panel covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+holdout-small-mixed-prices	jkopt	9100a613	7fe4c338	--panel covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+holdout-groups-ordered	jkopt	9100a613	7fe4c338	--panel grouped-covers --form ordered --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+holdout-groups-expanded	jkopt	9100a613	7fe4c338	--panel grouped-covers --form expanded --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+holdout-groups-mixed-copies	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+holdout-groups-mixed-prices	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+holdout-overlap-ordered	jkopt	9100a613	7fe4c338	--panel overlap-covers --form ordered --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+holdout-overlap-expanded	jkopt	9100a613	7fe4c338	--panel overlap-covers --form expanded --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+holdout-overlap-mixed-copies	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+holdout-overlap-mixed-prices	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+holdout-supplier-ordered	jkopt	9100a613	7fe4c338	--panel supplier-choices --form ordered --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+holdout-supplier-expanded	jkopt	9100a613	7fe4c338	--panel supplier-choices --form expanded --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+holdout-supplier-mixed-copies	jkopt	9100a613	7fe4c338	--panel supplier-choices --form mixed-copies --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+holdout-supplier-mixed-prices	jkopt	9100a613	7fe4c338	--panel supplier-choices --form mixed-prices --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+holdout-mesh-ordered	jkopt	9100a613	7fe4c338	--panel mesh-paths --form ordered --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+holdout-mesh-expanded	jkopt	9100a613	7fe4c338	--panel mesh-paths --form expanded --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+holdout-mesh-mixed-copies	jkopt	9100a613	7fe4c338	--panel mesh-paths --form mixed-copies --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+holdout-mesh-mixed-prices	jkopt	9100a613	7fe4c338	--panel mesh-paths --form mixed-prices --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+holdout-incentives-ordered	jkopt	9100a613	7fe4c338	--panel stock-incentives --form ordered --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+holdout-incentives-expanded	jkopt	9100a613	7fe4c338	--panel stock-incentives --form expanded --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+holdout-incentives-mixed-copies	jkopt	9100a613	7fe4c338	--panel stock-incentives --form mixed-copies --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+holdout-incentives-mixed-prices	jkopt	9100a613	7fe4c338	--panel stock-incentives --form mixed-prices --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+stock-ordered	jkopt	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 3241400 --count 16 --seed 223812 --nodes 1
+stock-signed	jkopt	9100a613	7fe4c338	--panel stock-cycles --form signed --orders 3241400 --count 16 --seed 223812 --nodes 1
+stock-redundant	jkopt	9100a613	7fe4c338	--panel stock-cycles --form redundant --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-split	jkopt	9100a613	7fe4c338	--panel stock-cycles --form split --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-odd	jkopt	9100a613	7fe4c338	--panel stock-cycles --form odd --orders 3241400 --count 16 --seed 223812 --nodes 1
+stock-slack	jkopt	9100a613	7fe4c338	--panel stock-cycles --form slack --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-expanded	jkopt	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed-objective	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-objective --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-objective	jkopt	9100a613	7fe4c338	--panel stock-cycles --form objective --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-complement	jkopt	9100a613	7fe4c338	--panel stock-cycles --form complement --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed-complement	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-complement --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-shifted	jkopt	9100a613	7fe4c338	--panel stock-cycles --form shifted --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed-shifted	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-shifted --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed-copies	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-mixed-prices	jkopt	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 3241400 --count 16 --seed 223812 --nodes 1
+stock-copies	jkopt	9100a613	7fe4c338	--panel stock-cycles --form copies --orders 3241400 --count 4 --seed 223812 --nodes 1
+stock-prices	jkopt	9100a613	7fe4c338	--panel stock-cycles --form prices --orders 3241400 --count 4 --seed 223812 --nodes 1
+path-ordered	jkopt	9100a613	7fe4c338	--panel switch-paths --form ordered --orders 6027000 --count 24 --seed 415320 --nodes 1
+path-signed	jkopt	9100a613	7fe4c338	--panel switch-paths --form signed --orders 6027000 --count 24 --seed 415320 --nodes 1
+path-redundant	jkopt	9100a613	7fe4c338	--panel switch-paths --form redundant --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-split	jkopt	9100a613	7fe4c338	--panel switch-paths --form split --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-odd	jkopt	9100a613	7fe4c338	--panel switch-paths --form odd --orders 6027000 --count 24 --seed 415320 --nodes 1
+path-slack	jkopt	9100a613	7fe4c338	--panel switch-paths --form slack --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-expanded	jkopt	9100a613	7fe4c338	--panel switch-paths --form expanded --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed-objective	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-objective --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-objective	jkopt	9100a613	7fe4c338	--panel switch-paths --form objective --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-complement	jkopt	9100a613	7fe4c338	--panel switch-paths --form complement --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed-complement	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-complement --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-shifted	jkopt	9100a613	7fe4c338	--panel switch-paths --form shifted --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed-shifted	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-shifted --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed-copies	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-copies --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-mixed-prices	jkopt	9100a613	7fe4c338	--panel switch-paths --form mixed-prices --orders 6027000 --count 24 --seed 415320 --nodes 1
+path-copies	jkopt	9100a613	7fe4c338	--panel switch-paths --form copies --orders 6027000 --count 4 --seed 415320 --nodes 1
+path-prices	jkopt	9100a613	7fe4c338	--panel switch-paths --form prices --orders 6027000 --count 4 --seed 415320 --nodes 1
+branch-ordered	jkopt	9100a613	7fe4c338	--panel branched-paths --form ordered --orders 3330600 --count 24 --seed 513328 --nodes 1
+branch-signed	jkopt	9100a613	7fe4c338	--panel branched-paths --form signed --orders 3330600 --count 24 --seed 513328 --nodes 1
+branch-redundant	jkopt	9100a613	7fe4c338	--panel branched-paths --form redundant --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-split	jkopt	9100a613	7fe4c338	--panel branched-paths --form split --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-odd	jkopt	9100a613	7fe4c338	--panel branched-paths --form odd --orders 3330600 --count 24 --seed 513328 --nodes 1
+branch-slack	jkopt	9100a613	7fe4c338	--panel branched-paths --form slack --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-expanded	jkopt	9100a613	7fe4c338	--panel branched-paths --form expanded --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed-objective	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-objective --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-objective	jkopt	9100a613	7fe4c338	--panel branched-paths --form objective --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-complement	jkopt	9100a613	7fe4c338	--panel branched-paths --form complement --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed-complement	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-complement --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-shifted	jkopt	9100a613	7fe4c338	--panel branched-paths --form shifted --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed-shifted	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-shifted --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed-copies	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-copies --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-mixed-prices	jkopt	9100a613	7fe4c338	--panel branched-paths --form mixed-prices --orders 3330600 --count 24 --seed 513328 --nodes 1
+branch-copies	jkopt	9100a613	7fe4c338	--panel branched-paths --form copies --orders 3330600 --count 4 --seed 513328 --nodes 1
+branch-prices	jkopt	9100a613	7fe4c338	--panel branched-paths --form prices --orders 3330600 --count 4 --seed 513328 --nodes 1
+small-ordered	jkopt	9100a613	7fe4c338	--panel covers --form ordered --orders 6868800 --count 48 --seed 773514 --nodes 1
+small-signed	jkopt	9100a613	7fe4c338	--panel covers --form signed --orders 6868800 --count 48 --seed 773514 --nodes 1
+small-redundant	jkopt	9100a613	7fe4c338	--panel covers --form redundant --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-split	jkopt	9100a613	7fe4c338	--panel covers --form split --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-odd	jkopt	9100a613	7fe4c338	--panel covers --form odd --orders 6868800 --count 48 --seed 773514 --nodes 1
+small-slack	jkopt	9100a613	7fe4c338	--panel covers --form slack --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-expanded	jkopt	9100a613	7fe4c338	--panel covers --form expanded --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed	jkopt	9100a613	7fe4c338	--panel covers --form mixed --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed-objective	jkopt	9100a613	7fe4c338	--panel covers --form mixed-objective --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-objective	jkopt	9100a613	7fe4c338	--panel covers --form objective --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-complement	jkopt	9100a613	7fe4c338	--panel covers --form complement --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed-complement	jkopt	9100a613	7fe4c338	--panel covers --form mixed-complement --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-shifted	jkopt	9100a613	7fe4c338	--panel covers --form shifted --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed-shifted	jkopt	9100a613	7fe4c338	--panel covers --form mixed-shifted --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed-copies	jkopt	9100a613	7fe4c338	--panel covers --form mixed-copies --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-mixed-prices	jkopt	9100a613	7fe4c338	--panel covers --form mixed-prices --orders 6868800 --count 48 --seed 773514 --nodes 1
+small-copies	jkopt	9100a613	7fe4c338	--panel covers --form copies --orders 6868800 --count 4 --seed 773514 --nodes 1
+small-prices	jkopt	9100a613	7fe4c338	--panel covers --form prices --orders 6868800 --count 4 --seed 773514 --nodes 1
+groups-ordered	jkopt	9100a613	7fe4c338	--panel grouped-covers --form ordered --orders 5824000 --count 20 --seed 923406 --nodes 1
+groups-signed	jkopt	9100a613	7fe4c338	--panel grouped-covers --form signed --orders 5824000 --count 20 --seed 923406 --nodes 1
+groups-redundant	jkopt	9100a613	7fe4c338	--panel grouped-covers --form redundant --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-split	jkopt	9100a613	7fe4c338	--panel grouped-covers --form split --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-odd	jkopt	9100a613	7fe4c338	--panel grouped-covers --form odd --orders 5824000 --count 20 --seed 923406 --nodes 1
+groups-slack	jkopt	9100a613	7fe4c338	--panel grouped-covers --form slack --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-expanded	jkopt	9100a613	7fe4c338	--panel grouped-covers --form expanded --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed-objective	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-objective --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-objective	jkopt	9100a613	7fe4c338	--panel grouped-covers --form objective --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-complement	jkopt	9100a613	7fe4c338	--panel grouped-covers --form complement --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed-complement	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-complement --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-shifted	jkopt	9100a613	7fe4c338	--panel grouped-covers --form shifted --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed-shifted	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-shifted --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed-copies	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-copies --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-mixed-prices	jkopt	9100a613	7fe4c338	--panel grouped-covers --form mixed-prices --orders 5824000 --count 20 --seed 923406 --nodes 1
+groups-copies	jkopt	9100a613	7fe4c338	--panel grouped-covers --form copies --orders 5824000 --count 4 --seed 923406 --nodes 1
+groups-prices	jkopt	9100a613	7fe4c338	--panel grouped-covers --form prices --orders 5824000 --count 4 --seed 923406 --nodes 1
+overlap-ordered	jkopt	9100a613	7fe4c338	--panel overlap-covers --form ordered --orders 3652000 --count 20 --seed 662314 --nodes 1
+overlap-signed	jkopt	9100a613	7fe4c338	--panel overlap-covers --form signed --orders 3652000 --count 20 --seed 662314 --nodes 1
+overlap-redundant	jkopt	9100a613	7fe4c338	--panel overlap-covers --form redundant --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-split	jkopt	9100a613	7fe4c338	--panel overlap-covers --form split --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-odd	jkopt	9100a613	7fe4c338	--panel overlap-covers --form odd --orders 3652000 --count 20 --seed 662314 --nodes 1
+overlap-slack	jkopt	9100a613	7fe4c338	--panel overlap-covers --form slack --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-expanded	jkopt	9100a613	7fe4c338	--panel overlap-covers --form expanded --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed-objective	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-objective --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-objective	jkopt	9100a613	7fe4c338	--panel overlap-covers --form objective --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-complement	jkopt	9100a613	7fe4c338	--panel overlap-covers --form complement --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed-complement	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-complement --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-shifted	jkopt	9100a613	7fe4c338	--panel overlap-covers --form shifted --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed-shifted	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-shifted --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed-copies	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-copies --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-mixed-prices	jkopt	9100a613	7fe4c338	--panel overlap-covers --form mixed-prices --orders 3652000 --count 20 --seed 662314 --nodes 1
+overlap-copies	jkopt	9100a613	7fe4c338	--panel overlap-covers --form copies --orders 3652000 --count 4 --seed 662314 --nodes 1
+overlap-prices	jkopt	9100a613	7fe4c338	--panel overlap-covers --form prices --orders 3652000 --count 4 --seed 662314 --nodes 1
+compact	jkopt	9100a613	7fe4c338	--panel compact --orders original --rounds 5
+fixed	jkopt	9100a613	7fe4c338	--panel compact --orders original --nodes 64
+large-shift	jkopt	9100a613	7fe4c338	--panel compact --form mixed-shifted --orders 629413
+large-copy	jkopt	9100a613	7fe4c338	--panel compact --form mixed-copies --orders 794439
+wide-prices	jkopt	9100a613	7fe4c338	--panel compact --form prices --orders 823709
+wide-mixed-prices	jkopt	9100a613	7fe4c338	--panel compact --form mixed-prices --orders 823709
+reverse	jkopt	9100a613	7fe4c338	--panel compact --orders reverse --nodes 32
+effort-128	jkopt	9100a613	7fe4c338	--panel compact --orders original --rounds 5 --nodes 128 --only neos-1396125 sp98ir
+effort-2048	jkopt	9100a613	7fe4c338	--panel compact --orders original --rounds 5 --nodes 2048 --only berlin_5_8_0 gmu-35-40 gmu-35-50 neos17
+effort-16384	jkopt	9100a613	7fe4c338	--panel compact --orders original --rounds 5 --nodes 16384 --only gen-ip002 gen-ip054 gen-ip021 mas74 mas76 pk1
+heap-fixed	jkopt-heap	9100a613	7fe4c338	--panel compact --orders original --nodes 64
+heap-reverse	jkopt-heap	9100a613	7fe4c338	--panel compact --orders reverse --nodes 32
+heap-sample	jkopt-heap	9100a613	7fe4c338	--panel sample --orders original reverse 174387 --nodes 10000
+heap-mixed	jkopt-heap	9100a613	7fe4c338	--panel sample --orders 629413 --form mixed-shifted --nodes 10000
+heap-copies	jkopt-heap	9100a613	7fe4c338	--panel sample --orders 794439 --form mixed-copies --nodes 10000
+heap-review-stock-ordered	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-review-stock-expanded	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-review-stock-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-review-stock-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-review-supplier-ordered	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form ordered --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-review-supplier-expanded	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form expanded --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-review-supplier-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form mixed-copies --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-review-supplier-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form mixed-prices --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-holdout-stock-ordered	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+heap-holdout-stock-expanded	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+heap-holdout-stock-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+heap-holdout-stock-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 13592000 11941000 --count 10 --seed 11559000 --nodes 1
+heap-holdout-path-ordered	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form ordered --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+heap-holdout-path-expanded	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form expanded --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+heap-holdout-path-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-copies --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+heap-holdout-path-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-prices --orders 13592000 11941000 --count 10 --seed 14704000 --nodes 1
+heap-holdout-branch-ordered	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form ordered --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+heap-holdout-branch-expanded	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form expanded --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+heap-holdout-branch-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-copies --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+heap-holdout-branch-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-prices --orders 13592000 11941000 --count 10 --seed 9772000 --nodes 1
+heap-holdout-small-ordered	jkopt-heap	9100a613	7fe4c338	--panel covers --form ordered --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+heap-holdout-small-expanded	jkopt-heap	9100a613	7fe4c338	--panel covers --form expanded --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+heap-holdout-small-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+heap-holdout-small-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 12164000 --nodes 1
+heap-holdout-groups-ordered	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form ordered --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+heap-holdout-groups-expanded	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form expanded --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+heap-holdout-groups-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+heap-holdout-groups-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 11016000 --nodes 1
+heap-holdout-overlap-ordered	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form ordered --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+heap-holdout-overlap-expanded	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form expanded --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+heap-holdout-overlap-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-copies --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+heap-holdout-overlap-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-prices --orders 13592000 11941000 --count 10 --seed 17703000 --nodes 1
+heap-holdout-supplier-ordered	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form ordered --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+heap-holdout-supplier-expanded	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form expanded --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+heap-holdout-supplier-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form mixed-copies --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+heap-holdout-supplier-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel supplier-choices --form mixed-prices --orders 13592000 11941000 --count 16 --seed 13917000 --nodes 1
+heap-holdout-mesh-ordered	jkopt-heap	9100a613	7fe4c338	--panel mesh-paths --form ordered --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+heap-holdout-mesh-expanded	jkopt-heap	9100a613	7fe4c338	--panel mesh-paths --form expanded --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+heap-holdout-mesh-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel mesh-paths --form mixed-copies --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+heap-holdout-mesh-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel mesh-paths --form mixed-prices --orders 13592000 11941000 --count 16 --seed 14788000 --nodes 1
+heap-holdout-incentives-ordered	jkopt-heap	9100a613	7fe4c338	--panel stock-incentives --form ordered --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+heap-holdout-incentives-expanded	jkopt-heap	9100a613	7fe4c338	--panel stock-incentives --form expanded --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+heap-holdout-incentives-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel stock-incentives --form mixed-copies --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+heap-holdout-incentives-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel stock-incentives --form mixed-prices --orders 13592000 11941000 --count 16 --seed 10505000 --nodes 1
+heap-stock-ordered	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form ordered --orders 3241400 --count 16 --seed 223812 --nodes 1
+heap-stock-signed	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form signed --orders 3241400 --count 16 --seed 223812 --nodes 1
+heap-stock-redundant	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form redundant --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-split	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form split --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-odd	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form odd --orders 3241400 --count 16 --seed 223812 --nodes 1
+heap-stock-slack	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form slack --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-expanded	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form expanded --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-objective --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-objective	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form objective --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-complement	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form complement --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-complement --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-shifted	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form shifted --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-shifted --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-copies --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form mixed-prices --orders 3241400 --count 16 --seed 223812 --nodes 1
+heap-stock-copies	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form copies --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-stock-prices	jkopt-heap	9100a613	7fe4c338	--panel stock-cycles --form prices --orders 3241400 --count 4 --seed 223812 --nodes 1
+heap-path-ordered	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form ordered --orders 6027000 --count 24 --seed 415320 --nodes 1
+heap-path-signed	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form signed --orders 6027000 --count 24 --seed 415320 --nodes 1
+heap-path-redundant	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form redundant --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-split	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form split --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-odd	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form odd --orders 6027000 --count 24 --seed 415320 --nodes 1
+heap-path-slack	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form slack --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-expanded	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form expanded --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-objective --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-objective	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form objective --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-complement	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form complement --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-complement --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-shifted	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form shifted --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-shifted --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-copies --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form mixed-prices --orders 6027000 --count 24 --seed 415320 --nodes 1
+heap-path-copies	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form copies --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-path-prices	jkopt-heap	9100a613	7fe4c338	--panel switch-paths --form prices --orders 6027000 --count 4 --seed 415320 --nodes 1
+heap-branch-ordered	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form ordered --orders 3330600 --count 24 --seed 513328 --nodes 1
+heap-branch-signed	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form signed --orders 3330600 --count 24 --seed 513328 --nodes 1
+heap-branch-redundant	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form redundant --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-split	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form split --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-odd	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form odd --orders 3330600 --count 24 --seed 513328 --nodes 1
+heap-branch-slack	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form slack --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-expanded	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form expanded --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-objective --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-objective	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form objective --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-complement	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form complement --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-complement --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-shifted	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form shifted --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-shifted --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-copies --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form mixed-prices --orders 3330600 --count 24 --seed 513328 --nodes 1
+heap-branch-copies	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form copies --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-branch-prices	jkopt-heap	9100a613	7fe4c338	--panel branched-paths --form prices --orders 3330600 --count 4 --seed 513328 --nodes 1
+heap-small-ordered	jkopt-heap	9100a613	7fe4c338	--panel covers --form ordered --orders 6868800 --count 48 --seed 773514 --nodes 1
+heap-small-signed	jkopt-heap	9100a613	7fe4c338	--panel covers --form signed --orders 6868800 --count 48 --seed 773514 --nodes 1
+heap-small-redundant	jkopt-heap	9100a613	7fe4c338	--panel covers --form redundant --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-split	jkopt-heap	9100a613	7fe4c338	--panel covers --form split --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-odd	jkopt-heap	9100a613	7fe4c338	--panel covers --form odd --orders 6868800 --count 48 --seed 773514 --nodes 1
+heap-small-slack	jkopt-heap	9100a613	7fe4c338	--panel covers --form slack --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-expanded	jkopt-heap	9100a613	7fe4c338	--panel covers --form expanded --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-objective --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-objective	jkopt-heap	9100a613	7fe4c338	--panel covers --form objective --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-complement	jkopt-heap	9100a613	7fe4c338	--panel covers --form complement --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-complement --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-shifted	jkopt-heap	9100a613	7fe4c338	--panel covers --form shifted --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-shifted --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-copies --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel covers --form mixed-prices --orders 6868800 --count 48 --seed 773514 --nodes 1
+heap-small-copies	jkopt-heap	9100a613	7fe4c338	--panel covers --form copies --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-small-prices	jkopt-heap	9100a613	7fe4c338	--panel covers --form prices --orders 6868800 --count 4 --seed 773514 --nodes 1
+heap-groups-ordered	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form ordered --orders 5824000 --count 20 --seed 923406 --nodes 1
+heap-groups-signed	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form signed --orders 5824000 --count 20 --seed 923406 --nodes 1
+heap-groups-redundant	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form redundant --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-split	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form split --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-odd	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form odd --orders 5824000 --count 20 --seed 923406 --nodes 1
+heap-groups-slack	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form slack --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-expanded	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form expanded --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-objective --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-objective	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form objective --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-complement	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form complement --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-complement --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-shifted	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form shifted --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-shifted --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-copies --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form mixed-prices --orders 5824000 --count 20 --seed 923406 --nodes 1
+heap-groups-copies	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form copies --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-groups-prices	jkopt-heap	9100a613	7fe4c338	--panel grouped-covers --form prices --orders 5824000 --count 4 --seed 923406 --nodes 1
+heap-overlap-ordered	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form ordered --orders 3652000 --count 20 --seed 662314 --nodes 1
+heap-overlap-signed	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form signed --orders 3652000 --count 20 --seed 662314 --nodes 1
+heap-overlap-redundant	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form redundant --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-split	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form split --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-odd	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form odd --orders 3652000 --count 20 --seed 662314 --nodes 1
+heap-overlap-slack	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form slack --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-expanded	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form expanded --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed-objective	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-objective --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-objective	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form objective --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-complement	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form complement --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed-complement	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-complement --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-shifted	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form shifted --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed-shifted	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-shifted --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed-copies	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-copies --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-mixed-prices	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form mixed-prices --orders 3652000 --count 20 --seed 662314 --nodes 1
+heap-overlap-copies	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form copies --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-overlap-prices	jkopt-heap	9100a613	7fe4c338	--panel overlap-covers --form prices --orders 3652000 --count 4 --seed 662314 --nodes 1
+heap-pre-stock-ordered	jkopt-heap	9100a613	8f8c6566	--panel stock-cycles --form ordered --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-pre-stock-expanded	jkopt-heap	9100a613	8f8c6566	--panel stock-cycles --form expanded --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-pre-stock-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel stock-cycles --form mixed-copies --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-pre-stock-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel stock-cycles --form mixed-prices --orders 4625400 4347000 --count 10 --seed 7049200 --nodes 1
+heap-pre-path-ordered	jkopt-heap	9100a613	8f8c6566	--panel switch-paths --form ordered --orders 4625400 4347000 --count 10 --seed 4454200 --nodes 1
+heap-pre-path-expanded	jkopt-heap	9100a613	8f8c6566	--panel switch-paths --form expanded --orders 4625400 4347000 --count 10 --seed 4454200 --nodes 1
+heap-pre-path-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel switch-paths --form mixed-copies --orders 4625400 4347000 --count 10 --seed 4454200 --nodes 1
+heap-pre-path-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel switch-paths --form mixed-prices --orders 4625400 4347000 --count 10 --seed 4454200 --nodes 1
+heap-pre-branch-ordered	jkopt-heap	9100a613	8f8c6566	--panel branched-paths --form ordered --orders 4625400 4347000 --count 10 --seed 4379200 --nodes 1
+heap-pre-branch-expanded	jkopt-heap	9100a613	8f8c6566	--panel branched-paths --form expanded --orders 4625400 4347000 --count 10 --seed 4379200 --nodes 1
+heap-pre-branch-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel branched-paths --form mixed-copies --orders 4625400 4347000 --count 10 --seed 4379200 --nodes 1
+heap-pre-branch-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel branched-paths --form mixed-prices --orders 4625400 4347000 --count 10 --seed 4379200 --nodes 1
+heap-pre-small-ordered	jkopt-heap	9100a613	8f8c6566	--panel covers --form ordered --orders 4625400 4347000 --count 10 --seed 5696600 --nodes 1
+heap-pre-small-expanded	jkopt-heap	9100a613	8f8c6566	--panel covers --form expanded --orders 4625400 4347000 --count 10 --seed 5696600 --nodes 1
+heap-pre-small-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel covers --form mixed-copies --orders 4625400 4347000 --count 10 --seed 5696600 --nodes 1
+heap-pre-small-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel covers --form mixed-prices --orders 4625400 4347000 --count 10 --seed 5696600 --nodes 1
+heap-pre-groups-ordered	jkopt-heap	9100a613	8f8c6566	--panel grouped-covers --form ordered --orders 4625400 4347000 --count 10 --seed 6703200 --nodes 1
+heap-pre-groups-expanded	jkopt-heap	9100a613	8f8c6566	--panel grouped-covers --form expanded --orders 4625400 4347000 --count 10 --seed 6703200 --nodes 1
+heap-pre-groups-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel grouped-covers --form mixed-copies --orders 4625400 4347000 --count 10 --seed 6703200 --nodes 1
+heap-pre-groups-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel grouped-covers --form mixed-prices --orders 4625400 4347000 --count 10 --seed 6703200 --nodes 1
+heap-pre-overlap-ordered	jkopt-heap	9100a613	8f8c6566	--panel overlap-covers --form ordered --orders 4625400 4347000 --count 10 --seed 3303200 --nodes 1
+heap-pre-overlap-expanded	jkopt-heap	9100a613	8f8c6566	--panel overlap-covers --form expanded --orders 4625400 4347000 --count 10 --seed 3303200 --nodes 1
+heap-pre-overlap-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel overlap-covers --form mixed-copies --orders 4625400 4347000 --count 10 --seed 3303200 --nodes 1
+heap-pre-overlap-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel overlap-covers --form mixed-prices --orders 4625400 4347000 --count 10 --seed 3303200 --nodes 1
+heap-pre-supplier-ordered	jkopt-heap	9100a613	8f8c6566	--panel supplier-choices --form ordered --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-pre-supplier-expanded	jkopt-heap	9100a613	8f8c6566	--panel supplier-choices --form expanded --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-pre-supplier-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel supplier-choices --form mixed-copies --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-pre-supplier-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel supplier-choices --form mixed-prices --orders 4625400 4347000 --count 16 --seed 5714600 --nodes 1
+heap-pre-mesh-ordered	jkopt-heap	9100a613	8f8c6566	--panel mesh-paths --form ordered --orders 4625400 4347000 --count 16 --seed 3283200 --nodes 1
+heap-pre-mesh-expanded	jkopt-heap	9100a613	8f8c6566	--panel mesh-paths --form expanded --orders 4625400 4347000 --count 16 --seed 3283200 --nodes 1
+heap-pre-mesh-mixed-copies	jkopt-heap	9100a613	8f8c6566	--panel mesh-paths --form mixed-copies --orders 4625400 4347000 --count 16 --seed 3283200 --nodes 1
+heap-pre-mesh-mixed-prices	jkopt-heap	9100a613	8f8c6566	--panel mesh-paths --form mixed-prices --orders 4625400 4347000 --count 16 --seed 3283200 --nodes 1

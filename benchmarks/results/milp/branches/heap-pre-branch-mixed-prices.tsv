@@ -1,0 +1,401 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379200	Optimal	8	8	0.000000000000010658141036401503	0	0	57	53231	37808
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379200	NodeLimit	8	7	0.000000000000005329070518200751	1	73	570	345778	183794
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379200	NodeLimit	9	6	0.0000000000000017763568394002505	1	59	479	268196	135738
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379200	Optimal	7	7	0.0000000000000006661338147750939	0	0	59	43059	28460
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379200	Optimal	4	4	0.00000000000000033306690738754696	0	0	62	24174	15152
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379200	NodeLimit		4		1	24	345	115674	58570
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379200	NodeLimit		5		1	26	358	98748	51177
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379200	Optimal	6	6	0.00000000000000016653345369377348	0	0	62	20326	12872
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379200	Optimal	9	9	0.000000000000003552713678800501	0	0	59	39337	25692
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379200	NodeLimit	10	7	0.000000000000003552713678800501	1	74	556	277562	139654
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379200	NodeLimit		5		1	19	241	92167	41835
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379200	Optimal	6	6	0	0	0	58	25162	16152
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379200	Optimal	3	3	0	0	0	58	26029	16708
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379200	NodeLimit		3		1	36	350	123650	62872
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379200	NodeLimit		7		1	57	460	241068	127822
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379200	Optimal	8	8	0.00000000000004263256414560601	0	0	59	41463	27268
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379200	Optimal	7	7	0.000000000000003552713678800501	0	0	59	31834	20520
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379200	NodeLimit	7	5	0.0000000000000017763568394002505	1	44	394	161410	80834
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379200	Optimal	4	4	0.00000000000004263256414560601	1	54	436	210736	110655
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379200	Optimal	4	4	0.00000000000002842170943040401	0	0	59	42527	27920
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379201	Optimal	6	6	0.0000000000000004440892098500626	0	0	61	22916	15524
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379201	NodeLimit		6		1	15	247	77687	40683
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379201	NodeLimit	8	6	0.00000000000002842170943040401	1	78	626	321112	159178
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379201	Optimal	7	7	0.000000000000014210854715202004	0	0	59	39744	26272
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379201	Optimal	3	3	0.0000000000000013322676295501878	0	0	62	23399	14664
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379201	NodeLimit	5	3	0.0000000000000017763568394002505	1	31	440	144485	64474
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379201	NodeLimit		5		1	68	534	221132	117973
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379201	Optimal	6	6	0.000000000000014210854715202004	0	0	59	34797	22800
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379201	Optimal	5	5	0.0000000000000004440892098500626	0	0	59	31709	20480
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379201	NodeLimit	7	5	0.0000000000000013322676295501878	1	52	489	199546	100968
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379201	NodeLimit		7		1	41	371	186801	92436
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379201	Optimal	8	8	0.0000000000000017763568394002505	0	0	59	43665	27928
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379201	Optimal	4	4	0.000000000000000003469446951953614	0	0	62	20927	12920
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379201	NodeLimit	5	3	0.000000000000000003469446951953614	1	34	380	114856	53134
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379201	NodeLimit	9	6	0.0000000000000013322676295501878	1	81	589	328250	166456
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379201	Optimal	8	8	0.0000000000000017763568394002505	0	0	60	53119	34172
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379201	Optimal	8	8	0.000000000000007105427357601002	0	0	59	43741	28560
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379201	NodeLimit	8	6	0.000000000000005329070518200751	1	78	557	295295	149360
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379201	NodeLimit		5		1	25	330	101496	52890
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379201	Optimal	5	5	0	0	0	62	20787	13256
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379202	Optimal	7	7	0	0	0	56	34556	25124
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379202	NodeLimit		6		1	23	341	164382	78883
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379202	NodeLimit	6	4	0.0000000000000004440892098500626	1	61	500	263334	140170
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379202	Optimal	5	5	0.0000000000000017763568394002505	0	0	59	41842	27772
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379202	Optimal	5	5	0	0	0	62	23071	14320
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379202	NodeLimit	5	4	0.000000000000003552713678800501	1	30	434	138896	58945
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379202	NodeLimit	6	5	0.0000000000000006661338147750939	1	49	401	156797	78070
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379202	Optimal	5	5	0.0000000000000002220446049250313	0	0	62	24483	15740
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379202	Optimal	4	4	0.0000000000000000026020852139652106	0	0	65	17564	10400
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379202	NodeLimit		3		1	25	365	87548	45019
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379202	NodeLimit		4		1	21	262	58432	24612
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379202	Optimal	4	4	0	0	0	63	14270	8564
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379202	Optimal	7	7	0	0	0	62	23600	14676
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379202	NodeLimit	8	5	0.00000000000000004163336342344337	1	41	382	128100	60604
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379202	Optimal	3	3	0.000000000000000005204170427930421	1	20	245	77400	35405
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379202	Optimal	3	3	0.000000000000000005204170427930421	0	0	62	20792	13136
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379202	Optimal	5	5	0.000000000000007105427357601002	0	0	64	27198	16920
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379202	NodeLimit		5		1	38	361	123185	65732
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379202	NodeLimit		7		1	72	543	341653	182876
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379202	Optimal	9	9	0.000000000000014210854715202004	0	0	60	55534	35928
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379203	Optimal	7	7	0.000000000000014210854715202004	0	0	56	39132	28072
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379203	NodeLimit	7	5	0	1	64	512	256945	135937
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379203	NodeLimit	7	5	0.000000000000014210854715202004	1	120	760	398679	189274
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379203	Optimal	6	6	0.000000000000014210854715202004	0	0	60	49206	32024
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379203	Optimal	6	6	0	0	0	58	24950	16004
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379203	NodeLimit	6	4	0.0000000000000008881784197001252	1	31	382	138352	66427
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379203	NodeLimit	7	5	0.0000000000000002220446049250313	1	54	459	200936	101706
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379203	Optimal	5	5	0.0000000000000004440892098500626	0	0	59	30279	19664
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379203	Optimal	8	8	0.000000000000003552713678800501	0	0	60	53792	34752
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379203	NodeLimit	9	6	0.000000000000003552713678800501	1	83	655	358103	171606
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379203	NodeLimit		5		1	28	353	114149	55648
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379203	Optimal	5	5	0.000000000000010658141036401503	0	0	62	25153	15756
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379203	Optimal	4	4	0.0000000000000004440892098500626	0	0	62	22408	13896
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379203	NodeLimit	5	3	0.0000000000000004440892098500626	1	36	385	120985	56112
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379203	NodeLimit		7		1	41	368	160222	87386
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379203	Optimal	9	9	0.0000000000000008881784197001252	0	0	59	32681	21476
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379203	Optimal	7	7	0.0000000000000004440892098500626	0	0	59	29316	19044
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379203	NodeLimit		4		1	40	349	141599	78872
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379203	NodeLimit		6		1	38	364	171537	90678
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379203	Optimal	6	6	0.0000000000000008881784197001252	0	0	59	35127	22904
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379204	Optimal	8	8	0.0000000000000008881784197001252	0	0	56	37217	26884
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379204	NodeLimit	9	6	0.0000000000000017763568394002505	1	67	481	241853	128465
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379204	NodeLimit		7		1	45	370	172130	95104
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379204	Optimal	8	8	0	0	0	59	34812	22916
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379204	Optimal	7	7	0.000000000000003552713678800501	0	0	59	34454	21912
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379204	NodeLimit	7	5	0.0000000000000008881784197001252	1	43	418	190700	90864
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379204	NodeLimit		4		1	34	392	97956	47828
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379204	Optimal	4	4	0.0000000000000006661338147750939	0	0	62	17047	10712
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379204	Optimal	8	8	0.0000000000000026645352591003757	0	0	59	42926	27992
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379204	NodeLimit	9	7	0.0000000000000008881784197001252	1	77	557	287967	144847
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379204	NodeLimit		5		1	46	363	152725	76950
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379204	Optimal	5	5	0	0	0	59	32952	20960
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379204	Optimal	5	5	0	0	0	62	23122	14416
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379204	NodeLimit		4		1	37	352	112592	56359
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379204	NodeLimit		7		1	41	386	211098	112907
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379204	Optimal	9	9	0.00000000000002842170943040401	0	0	59	44594	29288
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379204	Optimal	6	6	0.00000000000000033306690738754696	0	0	59	29257	18836
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379204	NodeLimit	7	4	0	1	60	459	189595	95410
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379204	NodeLimit		4		1	53	436	183296	97924
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379204	Optimal	6	6	0	0	0	59	28834	18732
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379205	Optimal	6	6	0.00000000000002842170943040401	0	0	56	35261	25188
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379205	NodeLimit	6	5	0.00000000000002842170943040401	1	63	553	235549	113081
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379205	NodeLimit	6	5	0.0000000000000026645352591003757	1	30	393	144568	72924
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379205	Optimal	6	6	0.0000000000000017763568394002505	0	0	64	27971	17576
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379205	Optimal	5	5	0	0	0	62	23146	14528
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379205	NodeLimit		4		1	26	353	117714	59816
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379205	NodeLimit	7	5	0.000000000000003552713678800501	1	54	482	216308	109492
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379205	Optimal	6	6	0.0000000000000017763568394002505	0	0	59	33019	21596
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379205	Optimal	7	7	0.0000000000000013322676295501878	0	0	59	34464	22528
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379205	NodeLimit	7	6	0.0000000000000004440892098500626	1	65	472	224648	113398
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379205	NodeLimit	6	4	0	1	35	390	113835	52354
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379205	Optimal	5	5	0.0000000000000017763568394002505	0	0	62	20510	12612
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379205	Optimal	5	5	0	0	0	59	30688	19496
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379205	NodeLimit		5		1	50	412	177485	90320
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379205	NodeLimit		3		1	33	369	123048	66791
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379205	Optimal	4	4	0	0	0	64	27237	17060
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379205	Optimal	4	4	0.000000000000005329070518200751	0	0	59	34919	22720
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379205	NodeLimit		3		1	44	369	173406	94605
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379205	NodeLimit		6		1	34	340	136185	71602
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379205	Optimal	7	7	0.00000000000011368683772161603	0	0	59	31049	20224
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379206	Optimal	5	5	0.0000000000000013322676295501878	0	0	56	34466	24844
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379206	NodeLimit		4		1	61	467	220641	124083
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379206	NodeLimit		6		1	52	425	181367	96578
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379206	Optimal	6	6	0	0	0	59	29688	19392
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379206	Optimal	8	8	0.0000000000000017763568394002505	0	0	59	41008	26252
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379206	NodeLimit	8	6	0.0000000000000008881784197001252	1	61	502	253707	122144
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379206	NodeLimit		4		1	44	359	161026	86176
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379206	Optimal	5	5	0.00000000000000011102230246251565	0	0	59	31318	20424
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379206	Optimal	5	5	0.0000000000000017763568394002505	0	0	59	35250	23152
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379206	NodeLimit		4		1	43	378	175261	94710
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379206	Optimal	4	4	0.000000000000021316282072803006	1	25	366	93112	43622
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379206	Optimal	4	4	0	0	0	65	18662	10892
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379206	Optimal	5	5	0	0	0	65	18300	10624
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379206	NodeLimit	5	4	0	1	23	302	81687	31618
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379206	NodeLimit		8		1	25	359	156169	83124
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379206	Optimal	9	9	0	0	0	59	36984	24264
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379206	Optimal	6	6	0	0	0	59	40124	26240
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379206	NodeLimit	6	5	0.0000000000000017763568394002505	1	49	434	211654	111202
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379206	NodeLimit		4		1	39	366	125124	70324
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379206	Optimal	5	5	0.000000000000005329070518200751	0	0	62	22772	14776
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379207	Optimal	7	7	0.000000000000003552713678800501	0	0	56	36608	26528
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379207	NodeLimit		7		1	39	471	224526	121603
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379207	NodeLimit	7	6	0.000000000000005329070518200751	1	35	403	173232	87614
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379207	Optimal	6	6	0.0000000000000017763568394002505	0	0	59	33170	21872
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379207	Optimal	7	7	0.00000000000000011102230246251565	0	0	59	35032	22288
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379207	NodeLimit	7	5	0	1	43	409	196900	95648
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379207	NodeLimit		4		1	51	440	186508	100092
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379207	Optimal	4	4	0.0000000000000002220446049250313	0	0	59	30126	19628
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379207	Optimal	6	6	0.0000000000000017763568394002505	0	0	59	30223	19608
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379207	NodeLimit		5		1	37	357	136518	72986
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379207	NodeLimit		4		1	45	345	113205	55952
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379207	Optimal	4	4	0.00000000000005684341886080802	0	0	62	22408	13896
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379207	Optimal	7	7	0.0000000000000008881784197001252	0	0	59	30524	19324
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379207	NodeLimit	8	6	0.0000000000000008881784197001252	1	50	445	179545	87300
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379207	NodeLimit		8		1	51	425	192424	100552
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379207	Optimal	9	9	0.0000000000000006661338147750939	0	0	59	37536	24388
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379207	Optimal	6	6	0.0000000000000026645352591003757	0	0	59	33306	21580
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379207	NodeLimit	6	5	0.000000000000012434497875801753	1	54	460	199955	101353
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379207	NodeLimit		6		1	53	456	230693	122656
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379207	Optimal	7	7	0.0000000000000004440892098500626	0	0	59	44988	29480
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379208	Optimal	4	4	0.000000000000010658141036401503	0	0	56	27286	19480
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379208	NodeLimit		3		1	34	411	138982	73267
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379208	NodeLimit	10	7	0.000000000000003552713678800501	1	100	641	421255	214511
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379208	Optimal	8	8	0.0000000000000026645352591003757	0	0	60	60290	39496
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379208	Optimal	6	6	0.0000000000000026645352591003757	0	0	62	19920	12304
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379208	NodeLimit		4		1	23	256	82050	35220
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379208	NodeLimit	10	7	0.0000000000000008881784197001252	1	116	649	402808	204142
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379208	Optimal	9	9	0.0000000000000008881784197001252	0	0	60	56209	36284
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379208	Optimal	4	4	0.0000000000000026645352591003757	0	0	62	17914	11268
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379208	NodeLimit	6	4	0.0000000000000002220446049250313	1	38	340	99251	46870
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379208	NodeLimit	9	5	0	1	44	376	141133	66202
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379208	Optimal	7	7	0	0	0	58	27182	17340
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379208	Optimal	5	5	0.00000000000000011102230246251565	0	0	62	21766	13464
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379208	NodeLimit	6	4	0.00000000000000033306690738754696	1	42	395	124633	57654
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379208	NodeLimit		9		1	55	468	241293	126950
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379208	Optimal	11	11	0.000000000000014210854715202004	0	0	60	51372	33116
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379208	Optimal	8	8	0.0000000000000008881784197001252	0	0	60	51904	33276
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379208	NodeLimit	9	6	0.0000000000000008881784197001252	1	76	584	341693	174802
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379208	NodeLimit		6		1	49	461	240283	127202
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379208	Optimal	7	7	0.000000000000014210854715202004	0	0	59	40990	26904
+1	mixed-prices	4625400	1	jkopt	switch_paths-branch-4379209	Optimal	3	3	0.000000000000007105427357601002	0	0	61	25291	17164
+1	mixed-prices	4625400	1	baseline	switch_paths-branch-4379209	Optimal	3	3	0.0000000000000017763568394002505	1	48	347	152148	86798
+1	mixed-prices	4625400	1	baseline	switch_paths-ladder-4379209	NodeLimit	9	6	0.0000000000000017763568394002505	1	96	642	327590	164506
+1	mixed-prices	4625400	1	jkopt	switch_paths-ladder-4379209	Optimal	7	7	0	0	0	59	39163	25776
+1	mixed-prices	4625400	1	jkopt	switch_paths-tree-4379209	Optimal	7	7	0	0	0	59	36677	23420
+1	mixed-prices	4625400	1	baseline	switch_paths-tree-4379209	NodeLimit	8	6	0.000000000000003552713678800501	1	52	470	233766	111656
+1	mixed-prices	4625400	1	baseline	switch_paths-diamonds-4379209	NodeLimit		5		1	54	450	196530	105614
+1	mixed-prices	4625400	1	jkopt	switch_paths-diamonds-4379209	Optimal	6	6	0.0000000000000004440892098500626	0	0	59	36089	23680
+1	mixed-prices	4625400	1	jkopt	switch_paths-braid-4379209	Optimal	5	5	0.00000000000000033306690738754696	0	0	59	31932	20844
+1	mixed-prices	4625400	1	baseline	switch_paths-braid-4379209	NodeLimit		4		1	41	364	160344	88515
+1	mixed-prices	4625400	1	baseline	switch_paths-varied-4379209	NodeLimit		6		1	23	258	123763	56085
+1	mixed-prices	4625400	1	jkopt	switch_paths-varied-4379209	Optimal	6	6	0.0000000000000004440892098500626	0	0	59	33052	21060
+1	mixed-prices	4625400	1	jkopt	switch_paths-stepped-4379209	Optimal	6	6	0.0000000000000017763568394002505	0	0	59	39017	24904
+1	mixed-prices	4625400	1	baseline	switch_paths-stepped-4379209	NodeLimit	9	5	0.0000000000000017763568394002505	1	75	527	258640	125678
+1	mixed-prices	4625400	1	baseline	switch_paths-powers-4379209	NodeLimit		9		1	51	430	251972	131216
+1	mixed-prices	4625400	1	jkopt	switch_paths-powers-4379209	Optimal	10	10	0.0000000000000004440892098500626	0	0	60	56603	36460
+1	mixed-prices	4625400	1	jkopt	switch_paths-unpriced-4379209	Optimal	4	4	0.0000000000000017763568394002505	0	0	62	20078	12624
+1	mixed-prices	4625400	1	baseline	switch_paths-unpriced-4379209	NodeLimit		4		1	24	341	100412	51129
+1	mixed-prices	4625400	1	baseline	switch_paths-signed-4379209	NodeLimit		4		1	32	381	97528	48837
+1	mixed-prices	4625400	1	jkopt	switch_paths-signed-4379209	Optimal	5	5	0.0000000000000008881784197001252	0	0	62	19239	12088
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379200	NodeLimit	10	7	0.000000000000007105427357601002	1	78	579	349849	185546
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379200	Optimal	8	8	0.000000000000007105427357601002	0	0	55	53038	37808
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379200	Optimal	7	7	0.0000000000000017763568394002505	0	0	55	43098	29744
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379200	NodeLimit	9	6	0.0000000000000002220446049250313	1	54	482	243365	125654
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379200	NodeLimit		4		1	23	248	100444	48687
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379200	Optimal	4	4	0	0	0	54	24368	16588
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379200	Optimal	6	6	0	0	0	57	20070	13724
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379200	NodeLimit		5		1	26	349	100050	54011
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379200	NodeLimit	10	7	0.000000000000003552713678800501	1	75	564	270922	139186
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379200	Optimal	9	9	0.000000000000003552713678800501	0	0	54	36808	25768
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379200	Optimal	6	6	0	0	0	54	25726	17516
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379200	NodeLimit		5		1	19	243	97047	46046
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379200	NodeLimit		3		1	42	350	127900	68025
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379200	Optimal	3	3	0.0000000000000008881784197001252	0	0	54	26396	17944
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379200	Optimal	8	8	0.000000000000014210854715202004	0	0	54	38668	27216
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379200	NodeLimit		7		1	56	473	211445	115442
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379200	NodeLimit	7	5	0.0000000000000017763568394002505	1	43	401	159757	83090
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379200	Optimal	7	7	0.0000000000000017763568394002505	0	0	54	30142	20888
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379200	Optimal	4	4	0.00000000000005684341886080802	0	0	54	39512	27740
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379200	Optimal	4	4	0.00000000000005684341886080802	1	51	430	201996	109115
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379201	NodeLimit	7	6	0.0000000000000013322676295501878	1	17	245	80945	41978
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379201	Optimal	6	6	0.00000000000000011102230246251565	0	0	59	23390	15868
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379201	Optimal	7	7	0.000000000000007105427357601002	0	0	54	36972	26152
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379201	NodeLimit	8	6	0.0000000000000013322676295501878	1	74	626	318550	157418
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379201	NodeLimit	4	3	0	1	28	444	149464	69562
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379201	Optimal	3	3	0.000000000000014210854715202004	0	0	53	22392	15528
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379201	Optimal	6	6	0.000000000000005329070518200751	0	0	54	32764	23004
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379201	NodeLimit		5		1	73	566	230337	119033
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379201	NodeLimit	7	5	0.0000000000000004440892098500626	1	57	466	196778	102354
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379201	Optimal	5	5	0.0000000000000002220446049250313	0	0	54	30016	20824
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379201	Optimal	8	8	0.0000000000000004440892098500626	0	0	54	40538	27936
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379201	NodeLimit		7		1	43	356	178523	92060
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379201	NodeLimit	4	3	0.000000000000000027755575615628914	1	41	387	127274	62524
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379201	Optimal	4	4	0	0	0	57	20684	13900
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379201	Optimal	8	8	0.0000000000000017763568394002505	0	0	55	49292	34104
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379201	NodeLimit	9	6	0.0000000000000008881784197001252	1	83	577	353875	183054
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379201	NodeLimit	8	6	0.000000000000003552713678800501	1	81	551	284024	147124
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379201	Optimal	8	8	0.000000000000014210854715202004	0	0	55	43494	29804
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379201	Optimal	5	5	0.000000000000003552713678800501	0	0	57	20664	14248
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379201	NodeLimit		5		1	25	337	102234	55860
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379202	NodeLimit		6		1	24	462	200876	103338
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379202	Optimal	7	7	0.000000000000003552713678800501	0	0	54	34478	24956
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379202	Optimal	5	5	0.0000000000000008881784197001252	0	0	55	42162	29136
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379202	NodeLimit	7	4	0.0000000000000004440892098500626	1	78	554	325472	168620
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379202	NodeLimit	5	4	0	1	28	430	136523	61835
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379202	Optimal	5	5	0	0	0	57	22700	15324
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379202	Optimal	5	5	0.00000000000000011102230246251565	0	0	59	25592	16976
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379202	NodeLimit	6	5	0.0000000000000002220446049250313	1	40	330	128997	67722
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379202	NodeLimit		3		1	30	353	86310	47151
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379202	Optimal	4	4	0	0	0	57	16826	11260
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379202	Optimal	4	4	0	0	0	60	15204	9428
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379202	NodeLimit		4		1	21	261	57844	25619
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379202	NodeLimit	8	5	0.00000000000000033306690738754696	1	46	372	133653	65682
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379202	Optimal	7	7	0.00000000000000033306690738754696	0	0	57	23150	15656
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379202	Optimal	3	3	0.0000000000000002220446049250313	0	0	57	20618	14116
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379202	Optimal	3	3	0.0000000000000002220446049250313	1	20	240	76500	37398
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379202	NodeLimit		5		1	44	361	133258	75092
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379202	Optimal	5	5	0.000000000000003552713678800501	0	0	59	25776	17184
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379202	Optimal	9	9	0.00000000000002842170943040401	0	0	55	51152	35536
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379202	NodeLimit		7		1	73	556	326383	176378
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379203	NodeLimit	7	5	0.000000000000003552713678800501	1	75	563	280306	147440
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379203	Optimal	7	7	0.000000000000003552713678800501	0	0	55	41950	29300
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379203	Optimal	6	6	0.000000000000021316282072803006	0	0	55	45652	31768
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379203	NodeLimit	7	5	0.00000000000004263256414560601	1	98	716	380199	194050
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379203	NodeLimit	6	4	0.0000000000000008881784197001252	1	32	382	149576	74624
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379203	Optimal	6	6	0.0000000000000008881784197001252	0	0	54	25376	17300
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379203	Optimal	5	5	0.00000000000000005551115123125783	0	0	54	28430	19800
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379203	NodeLimit	7	5	0.0000000000000004440892098500626	1	53	459	184189	96546
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379203	NodeLimit	8	6	0.000000000000007105427357601002	1	104	679	395674	194326
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379203	Optimal	8	8	0.000000000000014210854715202004	0	0	55	49952	34624
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379203	Optimal	5	5	0.000000000000007105427357601002	0	0	54	24984	16984
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379203	NodeLimit		5		1	28	343	113930	59590
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379203	NodeLimit	5	3	0	1	34	379	122187	60076
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379203	Optimal	4	4	0	0	0	57	21922	14748
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379203	Optimal	9	9	0.0000000000000004440892098500626	0	0	54	31108	21816
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379203	NodeLimit		7		1	40	365	155887	89034
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379203	NodeLimit		4		1	40	353	143542	82756
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379203	Optimal	7	7	0	0	0	54	27782	19340
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379203	Optimal	6	6	0	0	0	54	33048	23108
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379203	NodeLimit		6		1	36	361	146612	81727
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379204	NodeLimit	9	6	0.0000000000000017763568394002505	1	48	491	253292	133973
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379204	Optimal	8	8	0.0000000000000017763568394002505	0	0	55	40044	28112
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379204	Optimal	8	8	0.0000000000000002220446049250313	0	0	54	32802	23120
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379204	NodeLimit		7		1	41	357	166060	94520
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379204	NodeLimit	7	5	0.0000000000000008881784197001252	1	47	404	191989	96944
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379204	Optimal	7	7	0.0000000000000013322676295501878	0	0	54	32434	22244
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379204	Optimal	4	4	0	0	0	57	17054	11504
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379204	NodeLimit		4		1	31	392	97424	49908
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379204	NodeLimit	9	7	0.0000000000000017763568394002505	1	88	547	277585	143099
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379204	Optimal	8	8	0.0000000000000017763568394002505	0	0	54	39970	27940
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379204	Optimal	5	5	0	0	0	54	30804	21096
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379204	NodeLimit		5		1	46	364	147351	76884
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379204	NodeLimit		4		1	41	353	117383	62901
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379204	Optimal	5	5	0	0	0	57	22718	15396
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379204	Optimal	9	9	0.00000000000002842170943040401	0	0	55	44362	30516
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379204	NodeLimit		7		1	44	397	201547	109963
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379204	NodeLimit	7	4	0	1	54	451	180947	92483
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379204	Optimal	6	6	0.0000000000000004440892098500626	0	0	54	27302	18820
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379204	Optimal	6	6	0	0	0	54	26972	18740
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379204	NodeLimit		4		1	54	445	180697	98484
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379205	NodeLimit	7	5	0.000000000000014210854715202004	1	73	594	267479	128651
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379205	Optimal	6	6	0.000000000000007105427357601002	0	0	54	35570	25344
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379205	Optimal	6	6	0	0	0	59	26664	17908
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379205	NodeLimit	6	5	0	1	31	373	140320	72624
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379205	NodeLimit		4		1	27	345	119012	63108
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379205	Optimal	5	5	0	0	0	53	22162	15392
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379205	Optimal	6	6	0.0000000000000017763568394002505	0	0	54	31400	21936
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379205	NodeLimit	6	5	0.0000000000000017763568394002505	1	63	458	211087	109488
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379205	NodeLimit	8	6	0	1	54	482	208397	108396
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379205	Optimal	7	7	0.0000000000000017763568394002505	0	0	54	32858	22996
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379205	Optimal	5	5	0	0	0	57	20180	13536
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379205	NodeLimit	5	4	0	1	37	386	119970	57362
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379205	NodeLimit		5		1	52	407	158039	84092
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379205	Optimal	5	5	0.0000000000000004440892098500626	0	0	54	28862	19700
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379205	Optimal	4	4	0.00000000000000005551115123125783	0	0	59	25838	17324
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379205	NodeLimit		3		1	37	349	119832	66919
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379205	NodeLimit		3		1	55	416	182617	100642
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379205	Optimal	4	4	0	0	0	54	32982	22980
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379205	Optimal	7	7	0.00000000000004263256414560601	0	0	54	29420	20556
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379205	NodeLimit		6		1	35	341	132303	72262
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379206	NodeLimit		4		1	59	473	249229	142507
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379206	Optimal	5	5	0.00000000000000033306690738754696	0	0	54	34348	24724
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379206	Optimal	6	6	0	0	0	54	27908	19528
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379206	NodeLimit		6		1	53	399	162571	88218
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379206	NodeLimit	8	6	0.00000000000000016653345369377348	1	56	477	257158	127984
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379206	Optimal	8	8	0.00000000000000005551115123125783	0	0	54	38032	26236
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379206	Optimal	5	5	0.0000000000000013322676295501878	0	0	54	29666	20756
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379206	NodeLimit		4		1	40	361	153887	88196
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379206	NodeLimit		4		1	43	386	174425	95800
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379206	Optimal	5	5	0.000000000000014210854715202004	0	0	54	33360	23436
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379206	Optimal	4	4	0	0	0	57	17724	11752
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379206	Optimal	4	4	0.00000000000002842170943040401	1	26	356	91151	45898
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379206	NodeLimit	6	4	0	1	25	381	103309	48502
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379206	Optimal	5	5	0.00000000000000016653345369377348	0	0	60	18495	11484
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379206	Optimal	9	9	0	0	0	54	34524	24272
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379206	NodeLimit		8		1	25	354	149640	82512
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379206	NodeLimit	6	5	0.000000000000024868995751603507	1	56	442	207454	112814
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379206	Optimal	6	6	0.000000000000003552713678800501	0	0	54	37494	26284
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379206	Optimal	5	5	0.0000000000000026645352591003757	0	0	59	24170	16140
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379206	NodeLimit		4		1	51	397	154988	84848
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379207	NodeLimit		7		1	48	528	249368	127327
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379207	Optimal	7	7	0.000000000000014210854715202004	0	0	55	39438	27756
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379207	Optimal	6	6	0.0000000000000004440892098500626	0	0	54	31702	22340
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379207	NodeLimit	7	6	0.0000000000000017763568394002505	1	34	381	167439	87435
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379207	NodeLimit	7	5	0.0000000000000002220446049250313	1	41	402	198553	97857
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379207	Optimal	7	7	0.0000000000000002220446049250313	0	0	54	32938	22608
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379207	Optimal	4	4	0.0000000000000006661338147750939	0	0	54	28438	19832
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379207	NodeLimit		4		1	54	427	184896	101488
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379207	NodeLimit		5		1	39	347	132083	73218
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379207	Optimal	6	6	0	0	0	54	28374	19744
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379207	Optimal	4	4	0.000000000000014210854715202004	0	0	57	21922	14748
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379207	NodeLimit		4		1	44	352	116899	60224
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379207	NodeLimit	8	6	0	1	53	443	173944	87473
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379207	Optimal	7	7	0	0	0	54	28826	19656
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379207	Optimal	9	9	0.000000000000007105427357601002	0	0	54	35250	24592
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379207	NodeLimit		8		1	49	422	187570	101228
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379207	NodeLimit	6	5	0.000000000000024868995751603507	1	58	464	197073	102925
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379207	Optimal	6	6	0.0000000000000008881784197001252	0	0	54	31618	21920
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379207	Optimal	7	7	0.0000000000000026645352591003757	0	0	55	44738	30720
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379207	NodeLimit		6		1	50	442	220397	120262
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379208	NodeLimit		3		1	39	417	148689	78485
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379208	Optimal	4	4	0.000000000000007105427357601002	0	0	54	27714	19812
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379208	Optimal	8	8	0.0000000000000017763568394002505	0	0	55	56164	39496
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379208	NodeLimit	10	7	0.0000000000000026645352591003757	1	89	604	400601	212166
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379208	NodeLimit		4		1	25	346	100832	52405
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379208	Optimal	6	6	0	0	0	57	19664	13240
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379208	Optimal	9	9	0.000000000000003552713678800501	0	0	55	51758	35892
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379208	NodeLimit	10	7	0.000000000000003552713678800501	1	123	683	403789	209854
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379208	NodeLimit	5	4	0.0000000000000002220446049250313	1	39	341	108326	56380
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379208	Optimal	4	4	0.00000000000000033306690738754696	0	0	57	17842	12120
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379208	Optimal	7	7	0	0	0	54	27434	18576
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379208	NodeLimit	8	5	0.0000000000000013322676295501878	1	49	432	158916	78724
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379208	NodeLimit	6	4	0	1	40	378	127938	62180
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379208	Optimal	5	5	0	0	0	57	21482	14456
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379208	Optimal	11	11	0.000000000000014210854715202004	0	0	55	47588	32860
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379208	NodeLimit		9		1	54	442	231135	126206
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379208	NodeLimit	9	6	0.0000000000000013322676295501878	1	76	573	336139	174967
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379208	Optimal	8	8	0.0000000000000013322676295501878	0	0	55	48098	33160
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379208	Optimal	7	7	0.0000000000000017763568394002505	0	0	54	38108	26796
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379208	NodeLimit		6		1	49	448	200473	110476
+1	mixed-prices	4347000	1	baseline	switch_paths-branch-4379209	NodeLimit	5	3	0.0000000000000026645352591003757	1	46	363	158009	88418
+1	mixed-prices	4347000	1	jkopt	switch_paths-branch-4379209	Optimal	3	3	0.0000000000000013322676295501878	0	0	59	25600	17368
+1	mixed-prices	4347000	1	jkopt	switch_paths-ladder-4379209	Optimal	7	7	0.0000000000000017763568394002505	0	0	54	36542	25784
+1	mixed-prices	4347000	1	baseline	switch_paths-ladder-4379209	NodeLimit	9	6	0.000000000000007105427357601002	1	97	640	290882	139698
+1	mixed-prices	4347000	1	baseline	switch_paths-tree-4379209	NodeLimit	7	6	0.000000000000003552713678800501	1	51	457	216371	105984
+1	mixed-prices	4347000	1	jkopt	switch_paths-tree-4379209	Optimal	7	7	0.000000000000003552713678800501	0	0	54	34616	23748
+1	mixed-prices	4347000	1	jkopt	switch_paths-diamonds-4379209	Optimal	6	6	0.0000000000000002220446049250313	0	0	54	33964	23884
+1	mixed-prices	4347000	1	baseline	switch_paths-diamonds-4379209	NodeLimit		5		1	53	443	208467	114306
+1	mixed-prices	4347000	1	baseline	switch_paths-braid-4379209	NodeLimit		4		1	35	356	148511	83198
+1	mixed-prices	4347000	1	jkopt	switch_paths-braid-4379209	Optimal	5	5	0	0	0	54	30262	21188
+1	mixed-prices	4347000	1	jkopt	switch_paths-varied-4379209	Optimal	6	6	0	0	0	54	31042	21264
+1	mixed-prices	4347000	1	baseline	switch_paths-varied-4379209	NodeLimit		6		1	28	355	140478	74454
+1	mixed-prices	4347000	1	baseline	switch_paths-stepped-4379209	NodeLimit	9	5	0.0000000000000013322676295501878	1	75	522	250221	125486
+1	mixed-prices	4347000	1	jkopt	switch_paths-stepped-4379209	Optimal	6	6	0.00000000000000011102230246251565	0	0	54	36552	25120
+1	mixed-prices	4347000	1	jkopt	switch_paths-powers-4379209	Optimal	10	10	0.0000000000000008881784197001252	0	0	55	52106	36068
+1	mixed-prices	4347000	1	baseline	switch_paths-powers-4379209	NodeLimit		9		1	41	366	216839	116892
+1	mixed-prices	4347000	1	baseline	switch_paths-unpriced-4379209	Optimal	4	4	0	1	27	339	101194	54070
+1	mixed-prices	4347000	1	jkopt	switch_paths-unpriced-4379209	Optimal	4	4	0.000000000000007105427357601002	0	0	57	19794	13464
+1	mixed-prices	4347000	1	jkopt	switch_paths-signed-4379209	Optimal	5	5	0	0	0	57	19180	13068
+1	mixed-prices	4347000	1	baseline	switch_paths-signed-4379209	NodeLimit		4		1	32	352	97774	52855

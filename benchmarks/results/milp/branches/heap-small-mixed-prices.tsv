@@ -1,0 +1,769 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773514	Optimal	3	3	0.00000000000000011102230246251565	0	0	24	2700	2460
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773514	Optimal	3	3	0.00000000000000011102230246251565	0	0	24	2700	2460
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773514	NodeLimit		3		1	19	237	58506	33002
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773514	Optimal	3	3	0.0000000000000026645352591003757	0	0	56	11258	8924
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773514	Optimal	-3	-3	0.000000000000010658141036401503	0	0	56	8144	6116
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773514	Optimal	-3	-3	0.000000000000010658141036401503	1	10	253	36660	21296
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773514	NodeLimit		-3		1	12	268	52138	29904
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773514	Optimal	-2	-2	0.000000000000014210854715202004	0	0	61	11452	7908
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773514	Optimal	3	3	0.0000000000000017763568394002505	0	0	53	5548	4272
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773514	Optimal	3	3	0.000000000000003552713678800501	1	7	211	24906	13055
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773514	NodeLimit		5		1	14	247	40780	22438
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773514	Optimal	5	5	0.0000000000000004440892098500626	0	0	61	9338	5976
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773514	Optimal	2	2	0	0	0	51	4344	3196
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773514	Optimal	2	2	0	1	2	196	17050	9206
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773514	NodeLimit		-4		1	13	281	69470	39886
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773514	Optimal	-4	-4	0	0	0	63	14254	10256
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773515	Optimal	3	3	0.0000000000000002220446049250313	0	0	53	6649	4836
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773515	Optimal	3	3	0.0000000000000002220446049250313	0	0	55	7881	5932
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773515	Optimal	6	6	0.000000000000014210854715202004	0	0	100	104251	71868
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773515	Optimal	6	6	0.0000000000000026645352591003757	0	0	63	16024	11560
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773515	Optimal	-1	-1	0.000000000000010658141036401503	0	0	63	16660	11880
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773515	NodeLimit		-2		1	22	228	71005	42655
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773515	Optimal	-2	-2	0.0000000000000026645352591003757	0	0	122	22950	13504
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773515	Optimal	-2	-2	0.00000000000000011102230246251565	0	0	51	5212	3748
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773515	Optimal	3	3	0.0000000000000013322676295501878	0	0	61	14268	10344
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773515	Optimal	3	3	0.00000000000002842170943040401	0	0	164	40619	18352
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773515	NodeLimit		5		1	15	246	40992	22881
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773515	Optimal	5	5	0.0000000000000008881784197001252	0	0	61	9346	5984
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773515	Optimal	5	5	0.000000000000005329070518200751	0	0	63	17164	12384
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773515	NodeLimit		4		1	16	292	93426	50671
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773515	NodeLimit		-3		1	10	200	26080	15021
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773515	Optimal	-2	-2	0.000000000000014210854715202004	0	0	55	6102	4664
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773516	Optimal	5	5	0	0	0	63	12598	8600
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773516	Optimal	5	5	0	0	0	67	16744	12536
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773516	NodeLimit		3		1	8	271	29272	13045
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773516	Optimal	3	3	0.0000000000000008881784197001252	0	0	51	5676	4212
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773516	Optimal	-5	-5	0.0000000000000026645352591003757	0	0	53	7035	5440
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773516	NodeLimit		-5		1	7	293	39259	17213
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773516	NodeLimit		-1		1	10	273	53854	28911
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773516	Optimal	-1	-1	0.00000000000005684341886080802	0	0	63	13824	9692
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773516	Optimal	3	3	0.0000000000000004440892098500626	0	0	51	5848	4268
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773516	Optimal	3	3	0.0000000000000017763568394002505	0	0	81	205711	132032
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773516	Optimal	5	5	0.0000000000000004440892098500626	1	11	230	34434	19238
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773516	Optimal	5	5	0.0000000000000008881784197001252	0	0	61	8394	5412
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773516	Optimal	3	3	0.000000000000003552713678800501	0	0	54	6752	5260
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773516	Optimal	3	3	0.000000000000003552713678800501	0	0	152	21096	9492
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773516	NodeLimit		-7		1	15	242	77114	47481
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773516	Optimal	-6	-6	0.000000000000021316282072803006	0	0	63	16426	11780
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773517	Optimal	6	6	0.00000000000000016653345369377348	0	0	61	12156	8612
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773517	Optimal	6	6	0.00000000000000016653345369377348	0	0	65	15996	12252
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773517	NodeLimit		5		1	10	214	22807	12365
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773517	Optimal	5	5	0.0000000000000006661338147750939	0	0	53	5594	4100
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773517	Optimal	-5	-5	0.000000000000005329070518200751	0	0	61	11676	8132
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773517	Optimal	-5	-5	0.000000000000005329070518200751	1	11	328	61334	27255
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773517	Optimal	-2	-2	0.000000000000003552713678800501	0	0	185	34164	15064
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773517	Optimal	-2	-2	0.00000000000002842170943040401	0	0	61	11138	7728
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773517	Optimal	2	2	0.000000000000003552713678800501	0	0	56	10030	7884
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773517	Optimal	2	2	0.000000000000003552713678800501	0	0	97	316383	214596
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773517	Optimal	3	3	0.000000000000003552713678800501	1	10	242	34274	18908
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773517	Optimal	3	3	0.000000000000003552713678800501	0	0	61	8032	5184
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773517	Optimal	2	2	0	0	0	53	6736	5024
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773517	Optimal	2	2	0	0	0	84	309407	210948
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773517	Optimal	-3	-3	0.00000000000005684341886080802	0	0	102	320159	215972
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773517	Optimal	-3	-3	0.00000000000002842170943040401	0	0	61	12634	8892
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773518	Optimal	2	2	0	0	0	53	6090	4596
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773518	Optimal	2	2	0	0	0	55	7490	5884
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773518	NodeLimit		2		1	10	224	33538	19686
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773518	Optimal	2	2	0.000000000000007105427357601002	0	0	54	7410	5816
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773518	Optimal	0	0	0.0000000000000004440892098500626	0	0	53	6160	4448
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773518	Optimal	0	0	0.0000000000000002220446049250313	0	0	83	210239	136356
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773518	Optimal	-4	-4	0.000000000000014210854715202004	1	9	221	28967	15465
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773518	Optimal	-4	-4	0.000000000000014210854715202004	0	0	53	7057	5244
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773518	Optimal	3	3	0.000000000000005329070518200751	0	0	53	5889	4496
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773518	Optimal	3	3	0.0000000000000026645352591003757	0	0	145	18183	7840
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773518	Optimal	7	7	0.000000000000005329070518200751	0	0	87	26802	17664
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773518	Optimal	7	7	0.000000000000005329070518200751	0	0	63	13060	8280
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773518	Optimal	3	3	0.0000000000000017763568394002505	0	0	61	9160	6312
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773518	Optimal	3	3	0.000000000000007105427357601002	0	0	162	25635	11356
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773518	NodeLimit		2		1	7	191	20536	11374
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773518	Optimal	2	2	0	0	0	54	6536	5044
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773519	Optimal	5	5	0	0	0	63	14756	10560
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773519	Optimal	5	5	0	0	0	67	19228	14812
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773519	NodeLimit		2		1	9	220	27744	15627
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773519	Optimal	2	2	0.0000000000000013322676295501878	0	0	53	6050	4556
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773519	Optimal	-2	-2	0.0000000000000026645352591003757	0	0	53	6723	5128
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773519	Optimal	-2	-2	0.000000000000005329070518200751	0	0	216	26294	9272
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773519	Optimal	-2	-2	0.000000000000007105427357601002	1	8	189	19187	11224
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773519	Optimal	-2	-2	0.000000000000007105427357601002	0	0	53	5193	3800
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773519	Optimal	4	4	0.000000000000005329070518200751	0	0	61	12618	9256
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773519	NodeLimit		3		1	13	230	53560	29059
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773519	NodeLimit		4		1	12	229	34260	18847
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773519	Optimal	4	4	0.000000000000007105427357601002	0	0	61	8600	5420
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773519	Optimal	4	4	0.0000000000000006661338147750939	0	0	61	8286	5572
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773519	Optimal	4	4	0.0000000000000006661338147750939	1	9	234	33694	17499
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773519	Optimal	-5	-5	0.00000000000005684341886080802	0	0	87	165483	115232
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773519	Optimal	-5	-5	0.000000000000014210854715202004	0	0	56	9464	7232
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773520	Optimal	5	5	0.0000000000000004440892098500626	0	0	61	12274	8532
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773520	Optimal	5	5	0.0000000000000004440892098500626	0	0	65	15924	11972
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773520	Optimal	2	2	0.0000000000000026645352591003757	1	12	238	35554	20767
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773520	Optimal	2	2	0.0000000000000026645352591003757	0	0	61	8214	5500
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773520	Optimal	-3	-3	0.0000000000000002220446049250313	0	0	51	4192	3044
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773520	NodeLimit		-3		1	8	190	15809	9647
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773520	NodeLimit		0		1	18	252	47412	26180
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773520	Optimal	0	0	0.00000000000002842170943040401	0	0	61	9494	6448
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773520	Optimal	3	3	0.000000000000007105427357601002	0	0	53	7696	5984
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773520	Optimal	3	3	0.000000000000003552713678800501	0	0	84	310771	212216
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773520	Optimal	5	5	0.000000000000003552713678800501	1	16	334	54432	25266
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773520	Optimal	5	5	0.000000000000003552713678800501	0	0	63	11184	7052
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773520	Optimal	4	4	0.0000000000000008881784197001252	0	0	61	11644	8100
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773520	NodeLimit		4		1	11	334	65682	31988
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773520	NodeLimit		-1		1	14	270	54754	30959
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773520	Optimal	-1	-1	0.000000000000021316282072803006	0	0	61	11748	8204
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773521	Optimal	3	3	0.0000000000000008881784197001252	0	0	61	7774	5060
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773521	Optimal	3	3	0	0	0	108	13862	8415
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773521	Optimal	2	2	0.0000000000000013322676295501878	1	8	217	22645	12639
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773521	Optimal	2	2	0.0000000000000013322676295501878	0	0	53	5321	3928
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773521	Optimal	-3	-3	0.000000000000003552713678800501	0	0	54	8092	6176
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773521	NodeLimit		-3		1	21	224	38226	22090
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773521	Optimal	-4	-4	0.000000000000021316282072803006	0	0	84	309739	211184
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773521	Optimal	-4	-4	0.0000000000000013322676295501878	0	0	53	7000	5288
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773521	Optimal	6	6	0.00000000000002842170943040401	0	0	63	16888	12424
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773521	Optimal	6	6	0.00000000000002842170943040401	0	0	104	229331	147024
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773521	NodeLimit		3		1	4	218	18358	9837
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773521	Optimal	3	3	0	0	0	51	4612	3248
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773521	Optimal	2	2	0.0000000000000006661338147750939	0	0	53	7008	5296
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773521	Optimal	2	2	0.0000000000000006661338147750939	0	0	84	309847	211356
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773521	NodeLimit		-1		1	15	273	64102	38710
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773521	Optimal	-1	-1	0	0	0	63	13078	9080
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773522	Optimal	7	7	0.000000000000003552713678800501	0	0	61	11940	8016
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773522	Optimal	7	7	0.000000000000007105427357601002	0	0	65	15504	11360
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773522	Optimal	2	2	0	0	0	84	309451	210960
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773522	Optimal	2	2	0	0	0	53	6744	5032
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773522	Optimal	-2	-2	0.000000000000003552713678800501	0	0	61	10450	7088
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773522	NodeLimit		-3		1	13	226	39911	24356
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773522	Optimal	-5	-5	0.00000000000002842170943040401	0	0	102	319799	215792
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773522	Optimal	-5	-5	0.000000000000003552713678800501	0	0	61	12522	8780
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773522	Optimal	3	3	0.0000000000000017763568394002505	0	0	61	12994	9632
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773522	NodeLimit		2		1	18	246	67428	38941
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773522	NodeLimit	4	3	0.0000000000000013322676295501878	1	7	207	16186	8223
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773522	Optimal	3	3	0.0000000000000013322676295501878	0	0	51	3880	2732
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773522	Optimal	3	3	0.000000000000003552713678800501	0	0	61	10554	7144
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773522	Optimal	3	3	0.0000000000000026645352591003757	0	0	244	40611	14328
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773522	NodeLimit		-3		1	9	238	32768	16627
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773522	Optimal	-3	-3	0.00000000000002842170943040401	0	0	61	9330	6348
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773523	Optimal	3	3	0.0000000000000006661338147750939	0	0	56	10456	8224
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773523	Optimal	3	3	0	0	0	60	13612	11180
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773523	NodeLimit		3		1	12	287	36351	16797
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773523	Optimal	3	3	0.000000000000005329070518200751	0	0	53	6651	5056
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773523	Optimal	0	0	0.000000000000007105427357601002	0	0	61	10232	7052
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773523	NodeLimit		0		1	13	248	47840	26779
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773523	NodeLimit		-3		1	10	235	40684	21263
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773523	Optimal	-2	-2	0.00000000000002842170943040401	0	0	61	10016	6836
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773523	Optimal	4	4	0.0000000000000004440892098500626	0	0	61	14316	10772
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773523	Optimal	4	4	0.0000000000000004440892098500626	0	0	254	61278	22084
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773523	Optimal	4	4	0.0000000000000013322676295501878	1	6	226	27234	14771
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773523	Optimal	4	4	0.0000000000000002220446049250313	0	0	61	7398	4684
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773523	Optimal	4	4	0.0000000000000017763568394002505	0	0	61	10218	7236
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773523	NodeLimit		4		1	7	233	42870	22822
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773523	NodeLimit		-1		1	12	236	33484	17689
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773523	Optimal	-1	-1	0.00000000000004263256414560601	0	0	56	8776	6748
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773524	Optimal	6	6	0.0000000000000017763568394002505	0	0	63	16530	11884
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773524	NodeLimit		6		1	12	247	69664	36920
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773524	NodeLimit		5		1	9	212	28984	15369
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773524	Optimal	5	5	0.000000000000014210854715202004	0	0	53	6642	5148
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773524	Optimal	1	1	0.000000000000010658141036401503	0	0	56	7558	5632
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773524	NodeLimit		1		1	10	240	34546	18924
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773524	NodeLimit		0		1	14	250	41476	22268
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773524	Optimal	0	0	0.0000000000000017763568394002505	0	0	56	8816	6788
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773524	Optimal	2	2	0.000000000000003552713678800501	0	0	61	13956	10032
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773524	Optimal	2	2	0.00000000000002842170943040401	0	0	188	46041	18429
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773524	NodeLimit	5	4	0.000000000000003552713678800501	1	11	244	34576	18999
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773524	Optimal	4	4	0.0000000000000006661338147750939	0	0	61	8576	5396
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773524	Optimal	3	3	0	0	0	51	5800	4220
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773524	Optimal	3	3	0	0	0	82	308039	209784
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773524	NodeLimit		4		1	8	227	34384	19137
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773524	Optimal	4	4	0.000000000000014210854715202004	0	0	61	9992	6764
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773525	Optimal	3	3	0.0000000000000013322676295501878	0	0	61	9304	6456
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773525	Optimal	3	3	0.0000000000000013322676295501878	0	0	65	11540	8532
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773525	Optimal	4	4	0.0000000000000017763568394002505	0	0	84	309019	210528
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773525	Optimal	4	4	0.000000000000005329070518200751	0	0	53	6456	4744
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773525	Optimal	-2	-2	0.0000000000000008881784197001252	0	0	61	11330	7588
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773525	Optimal	-2	-2	0.0000000000000008881784197001252	0	0	93	167907	115832
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773525	NodeLimit		-2		1	11	272	57354	33309
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773525	Optimal	-1	-1	0.0000000000000017763568394002505	0	0	61	12556	9012
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773525	Optimal	7	7	0.0000000000000008881784197001252	0	0	61	14860	10936
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773525	NodeLimit		6		1	18	242	74794	41275
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773525	Optimal	5	5	0	0	0	76	10030	6156
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773525	Optimal	5	5	0	0	0	54	6532	4616
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773525	Optimal	5	5	0.000000000000003552713678800501	0	0	63	16360	11848
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773525	Optimal	5	5	0.000000000000003552713678800501	1	11	245	76400	43334
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773525	NodeLimit		-2		1	9	180	17942	10822
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773525	Optimal	-1	-1	0	0	0	51	4932	3668
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773526	Optimal	3	3	0	0	0	61	9064	6216
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773526	Optimal	3	3	0	0	0	65	11300	8292
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773526	NodeLimit		5		1	10	239	32794	18559
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773526	Optimal	5	5	0.000000000000003552713678800501	0	0	61	7974	5260
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773526	Optimal	-1	-1	0.0000000000000017763568394002505	0	0	61	11352	8172
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773526	Optimal	-1	-1	0.0000000000000017763568394002505	0	0	146	30663	15380
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773526	NodeLimit		-1		1	8	225	32292	18133
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773526	Optimal	0	0	0.000000000000003552713678800501	0	0	61	9494	6448
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773526	Optimal	6	6	0	0	0	63	15334	11336
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773526	NodeLimit		5		1	13	337	89294	44166
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773526	Optimal	6	6	0.000000000000007105427357601002	0	0	89	37578	24280
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773526	Optimal	6	6	0.000000000000007105427357601002	0	0	63	11968	7456
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773526	Optimal	3	3	0.000000000000003552713678800501	0	0	56	10898	8564
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773526	Optimal	3	3	0	0	0	183	39910	16404
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773526	NodeLimit		-2		1	10	204	26531	16843
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773526	Optimal	-2	-2	0	0	0	54	6202	4828
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773527	Optimal	5	5	0	0	0	51	6296	4616
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773527	Optimal	5	5	0	1	10	226	29382	12881
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773527	NodeLimit		2		1	9	220	22386	11718
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773527	Optimal	3	3	0.0000000000000004440892098500626	0	0	51	5036	3672
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773527	Optimal	-4	-4	0	0	0	61	10056	6828
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773527	NodeLimit		-4		1	10	222	37869	23329
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773527	Optimal	-2	-2	0	1	1	168	11550	6634
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773527	Optimal	-2	-2	0	0	0	51	3920	2772
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773527	Optimal	2	2	0.000000000000005329070518200751	0	0	61	12882	9520
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773527	NodeLimit		2		1	11	243	58140	33011
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773527	Optimal	2	2	0.0000000000000002220446049250313	1	8	202	16854	8331
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773527	Optimal	2	2	0.0000000000000002220446049250313	0	0	51	4356	2992
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773527	Optimal	3	3	0.0000000000000017763568394002505	0	0	63	15808	11344
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773527	Optimal	3	3	0.0000000000000017763568394002505	0	0	104	325291	219144
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773527	Optimal	-4	-4	0.000000000000021316282072803006	0	0	104	326143	219912
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773527	Optimal	-4	-4	0.00000000000011368683772161603	0	0	63	16150	11820
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773528	Optimal	3	3	0	0	0	61	9280	6432
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773528	Optimal	3	3	0	0	0	65	11516	8508
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773528	Optimal	3	3	0	0	0	84	308903	210444
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773528	Optimal	3	3	0	0	0	53	6400	4688
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773528	Optimal	-1	-1	0	0	0	61	11282	7920
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773528	Optimal	-1	-1	0.0000000000000026645352591003757	0	0	147	31304	15556
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773528	NodeLimit		-6		1	8	256	55419	27946
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773528	Optimal	-5	-5	0.000000000000003552713678800501	0	0	56	11282	8948
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773528	Optimal	4	4	0.00000000000002842170943040401	0	0	63	16942	12612
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773528	Optimal	4	4	0.000000000000014210854715202004	0	0	104	327559	221016
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773528	Optimal	7	7	0	0	0	85	18534	11700
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773528	Optimal	7	7	0	0	0	63	11534	7156
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773528	Optimal	3	3	0.000000000000003552713678800501	0	0	54	5722	4348
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773528	NodeLimit		3		1	9	229	26806	15415
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773528	NodeLimit		-1		1	9	215	34437	21883
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773528	Optimal	-1	-1	0.00000000000005684341886080802	0	0	56	8382	6456
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773529	Optimal	6	6	0.000000000000014210854715202004	0	0	61	11916	7992
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773529	Optimal	6	6	0.000000000000014210854715202004	0	0	65	15480	11336
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773529	NodeLimit		6		1	27	348	92540	54264
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773529	Optimal	7	7	0	0	0	63	14918	10540
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773529	Optimal	-4	-4	0.000000000000014210854715202004	0	0	61	9414	6368
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773529	NodeLimit		-4		1	10	249	41116	22253
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773529	Optimal	-1	-1	0.0000000000000008881784197001252	0	0	116	7693	3763
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773529	Optimal	-1	-1	0.0000000000000008881784197001252	0	0	51	3928	2780
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773529	Optimal	4	4	0	0	0	51	4812	3548
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773529	NodeLimit		4		1	12	209	21388	11954
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773529	Optimal	5	5	0.0000000000000017763568394002505	0	0	86	28615	19548
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773529	Optimal	5	5	0.0000000000000026645352591003757	0	0	61	9866	6124
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773529	Optimal	3	3	0.0000000000000006661338147750939	0	0	53	5489	4096
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773529	NodeLimit		3		1	9	207	23113	12695
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773529	NodeLimit		-3		1	10	276	50880	24997
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773529	Optimal	-3	-3	0.000000000000007105427357601002	0	0	61	12444	8900
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773530	Optimal	3	3	0.0000000000000004440892098500626	0	0	61	10986	7624
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773530	Optimal	3	3	0.0000000000000004440892098500626	0	0	65	14104	10552
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773530	NodeLimit		3		1	10	296	40600	19166
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773530	Optimal	3	3	0.0000000000000008881784197001252	0	0	54	7492	5796
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773530	Optimal	-3	-3	0.0000000000000004440892098500626	0	0	61	10996	7452
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773530	NodeLimit		-3		1	13	271	51110	28956
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773530	NodeLimit		-3		1	14	298	45216	20622
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773530	Optimal	-2	-2	0.00000000000002842170943040401	0	0	54	7900	6204
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773530	Optimal	3	3	0.0000000000000013322676295501878	0	0	53	5644	4368
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773530	Optimal	3	3	0.0000000000000006661338147750939	0	0	149	18264	7848
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773530	Optimal	5	5	0.0000000000000008881784197001252	0	0	75	10670	7020
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773530	Optimal	5	5	0.0000000000000008881784197001252	0	0	54	6604	4688
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773530	Optimal	4	4	0.0000000000000004440892098500626	0	0	61	11828	8284
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773530	Optimal	4	4	0	1	9	317	59922	28238
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773530	Optimal	-2	-2	0.00000000000011368683772161603	1	7	214	30994	18532
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773530	Optimal	-2	-2	0.00000000000011368683772161603	0	0	56	7596	5772
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773531	Optimal	3	3	0.0000000000000013322676295501878	0	0	53	4988	3712
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773531	Optimal	3	3	0	0	0	98	10334	6539
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773531	Optimal	3	3	0.00000000000000011102230246251565	0	0	77	77771	53260
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773531	Optimal	3	3	0.0000000000000002220446049250313	0	0	51	5196	3632
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773531	Optimal	-6	-6	0	0	0	51	4852	3488
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773531	Optimal	-6	-6	0	1	4	206	18711	10025
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773531	Optimal	-2	-2	0.00000000000002842170943040401	1	7	214	29008	17241
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773531	Optimal	-2	-2	0.00000000000002842170943040401	0	0	61	9230	6184
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773531	Optimal	4	4	0.0000000000000026645352591003757	0	0	61	15524	11600
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773531	NodeLimit		4		1	14	246	76918	44465
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773531	NodeLimit		4		1	9	237	28918	16147
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773531	Optimal	4	4	0.0000000000000026645352591003757	0	0	61	7254	4540
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773531	Optimal	3	3	0.0000000000000004440892098500626	0	0	61	10818	7456
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773531	Optimal	3	3	0.0000000000000004440892098500626	1	10	229	43220	23891
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773531	NodeLimit		-1		1	11	236	30307	16716
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773531	Optimal	-1	-1	0.00000000000004263256414560601	0	0	53	6195	4600
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773532	Optimal	3	3	0.00000000000000011102230246251565	0	0	56	7772	5948
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773532	Optimal	3	3	0.00000000000000011102230246251565	0	0	60	9852	7868
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773532	NodeLimit		3		1	12	246	48720	24226
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773532	Optimal	3	3	0.000000000000014210854715202004	0	0	54	8980	7064
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773532	Optimal	-1	-1	0.000000000000007105427357601002	0	0	63	15384	10920
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773532	Optimal	-1	-1	0.00000000000002842170943040401	0	0	101	128155	83472
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773532	NodeLimit		-4		1	11	216	25988	14487
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773532	Optimal	-4	-4	0.00000000000002842170943040401	0	0	54	6000	4508
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773532	Optimal	2	2	0.000000000000005329070518200751	0	0	53	5900	4624
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773532	Optimal	2	2	0.000000000000005329070518200751	1	9	216	28374	16485
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773532	Optimal	3	3	0	0	0	100	9875	5184
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773532	Optimal	3	3	0.0000000000000004440892098500626	0	0	53	5115	3520
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773532	Optimal	4	4	0.0000000000000017763568394002505	0	0	61	12244	8700
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773532	NodeLimit		4		1	12	327	68398	31861
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773532	Optimal	-3	-3	0.00000000000002842170943040401	1	7	231	29539	16101
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773532	Optimal	-3	-3	0	0	0	53	6627	5032
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773533	Optimal	4	4	0.0000000000000006661338147750939	0	0	61	8598	5884
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773533	Optimal	4	4	0.0000000000000002220446049250313	0	0	65	10484	7620
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773533	NodeLimit		4		1	12	219	24481	13723
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773533	Optimal	4	4	0	0	0	53	5321	3928
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773533	Optimal	-2	-2	0.0000000000000008881784197001252	0	0	61	12996	9072
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773533	Optimal	-2	-2	0.0000000000000026645352591003757	0	0	161	38314	17608
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773533	Optimal	-4	-4	0.000000000000003552713678800501	0	0	128	15565	7624
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773533	Optimal	-4	-4	0.000000000000010658141036401503	0	0	53	5673	4280
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773533	Optimal	3	3	0.00000000000004263256414560601	0	0	54	9220	7304
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773533	NodeLimit		2		1	15	259	48992	24738
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773533	NodeLimit		4		1	7	203	16252	8099
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773533	Optimal	4	4	0	0	0	51	4080	2832
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773533	Optimal	4	4	0.0000000000000017763568394002505	0	0	61	11120	7940
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773533	Optimal	4	4	0.0000000000000004440892098500626	0	0	164	33762	15276
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773533	Optimal	-1	-1	0.000000000000005329070518200751	1	2	162	11421	6442
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773533	Optimal	-1	-1	0.000000000000005329070518200751	0	0	51	4216	3068
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773534	Optimal	3	3	0.00000000000000011102230246251565	0	0	51	5228	3964
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773534	Optimal	3	3	0	0	0	53	5996	4636
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773534	NodeLimit		6		1	15	343	80000	40074
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773534	Optimal	7	7	0.00000000000000033306690738754696	0	0	63	14520	10388
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773534	Optimal	-2	-2	0.000000000000003552713678800501	0	0	54	8322	6508
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773534	Optimal	-2	-2	0.000000000000014210854715202004	0	0	95	313727	212824
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773534	NodeLimit		2		1	3	185	17148	9719
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773534	Optimal	2	2	0.0000000000000004440892098500626	0	0	51	4812	3548
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773534	Optimal	5	5	0.0000000000000006661338147750939	0	0	61	14938	11196
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773534	Optimal	5	5	0.00000000000000011102230246251565	0	0	102	324695	219308
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773534	Optimal	4	4	0.0000000000000002220446049250313	0	0	73	7792	4208
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773534	Optimal	4	4	0.0000000000000002220446049250313	0	0	51	5212	3548
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773534	Optimal	2	2	0.0000000000000026645352591003757	0	0	56	9126	6980
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773534	Optimal	2	2	0.0000000000000026645352591003757	0	0	89	312603	213360
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773534	Optimal	-2	-2	0.000000000000014210854715202004	1	8	190	15945	9148
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773534	Optimal	-2	-2	0.00000000000004263256414560601	0	0	53	5193	3800
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773535	Optimal	3	3	0.0000000000000017763568394002505	0	0	54	6192	4700
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773535	Optimal	3	3	0.0000000000000017763568394002505	0	0	58	7756	6124
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773535	Optimal	4	4	0.000000000000005329070518200751	0	0	97	314919	213384
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773535	Optimal	4	4	0.0000000000000026645352591003757	0	0	56	9126	6980
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773535	Optimal	-1	-1	0.000000000000003552713678800501	0	0	61	13348	9424
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773535	NodeLimit		-2		1	33	346	93300	54442
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773535	NodeLimit		-4		1	11	196	25947	15369
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773535	Optimal	-4	-4	0.000000000000014210854715202004	0	0	53	6210	4716
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773535	Optimal	3	3	0.0000000000000004440892098500626	0	0	56	10182	8036
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773535	Optimal	3	3	0.0000000000000017763568394002505	0	0	97	316767	214836
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773535	Optimal	4	4	0.0000000000000008881784197001252	0	0	134	34320	22132
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773535	Optimal	4	4	0.0000000000000008881784197001252	0	0	56	6872	4844
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773535	Optimal	4	4	0	0	0	63	14398	10400
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773535	NodeLimit		4		1	13	328	73566	34342
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773535	Optimal	-5	-5	0.00000000000002842170943040401	0	0	91	212003	136692
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773535	Optimal	-5	-5	0.000000000000007105427357601002	0	0	53	6384	4672
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773536	Optimal	6	6	0.0000000000000013322676295501878	0	0	56	9448	7200
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773536	Optimal	6	6	0.0000000000000013322676295501878	1	7	251	41528	19999
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773536	NodeLimit		3		1	13	282	32921	14620
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773536	Optimal	3	3	0.0000000000000008881784197001252	0	0	53	6409	4596
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773536	Optimal	-1	-1	0.0000000000000008881784197001252	0	0	56	7476	5652
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773536	NodeLimit		-1		1	8	197	27414	16988
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773536	NodeLimit		-7		1	7	212	20507	11178
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773536	Optimal	-7	-7	0.0000000000000002220446049250313	0	0	51	4916	3552
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773536	Optimal	2	2	0	0	0	51	4136	2988
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773536	Optimal	2	2	0	1	6	206	16760	9008
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773536	Optimal	4	4	0.0000000000000006661338147750939	0	0	74	8509	4928
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773536	Optimal	4	4	0.0000000000000006661338147750939	0	0	53	5745	3932
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773536	Optimal	4	4	0.000000000000007105427357601002	0	0	61	9438	6392
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773536	NodeLimit		4		1	6	249	39512	21365
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773536	NodeLimit		-1		1	18	242	82354	50729
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773536	Optimal	-1	-1	0.000000000000014210854715202004	0	0	63	16738	12092
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773537	Optimal	3	3	0	0	0	53	5634	4140
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773537	Optimal	3	3	0	0	0	55	6614	5008
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773537	NodeLimit		4		1	11	212	23505	12288
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773537	Optimal	4	4	0.0000000000000004440892098500626	0	0	53	5289	3896
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773537	Optimal	-3	-3	0.000000000000014210854715202004	0	0	63	16794	12148
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773537	NodeLimit		-3		1	16	240	74592	44672
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773537	NodeLimit		-1		1	13	232	51245	31151
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773537	Optimal	0	0	0.00000000000005684341886080802	0	0	61	11330	7968
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773537	Optimal	5	5	0.0000000000000017763568394002505	0	0	61	10838	7792
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773537	NodeLimit		5		1	16	242	49736	27916
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773537	Optimal	4	4	0.000000000000003552713678800501	1	9	226	26388	14770
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773537	Optimal	4	4	0.000000000000003552713678800501	0	0	54	5768	4276
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773537	Optimal	2	2	0.0000000000000008881784197001252	0	0	56	7918	5992
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773537	Optimal	2	2	0.0000000000000008881784197001252	0	0	155	23597	10732
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773537	NodeLimit		0		1	9	220	35423	22251
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773537	Optimal	0	0	0.000000000000003552713678800501	0	0	61	9538	6556
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773538	Optimal	3	3	0	0	0	54	6058	4684
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773538	Optimal	3	3	0	0	0	58	7476	5972
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773538	NodeLimit		5		1	12	294	40507	17965
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773538	Optimal	6	6	0.0000000000000013322676295501878	0	0	53	6867	5272
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773538	Optimal	-4	-4	0.0000000000000017763568394002505	0	0	54	7474	5660
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773538	Optimal	-4	-4	0.000000000000007105427357601002	0	0	87	310435	211672
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773538	Optimal	-7	-7	0.0000000000000017763568394002505	0	0	82	161671	112332
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773538	Optimal	-7	-7	0.000000000000003552713678800501	0	0	53	6528	4816
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773538	Optimal	2	2	0.0000000000000017763568394002505	0	0	53	6579	4984
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773538	NodeLimit		2		1	15	278	35839	16264
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773538	Optimal	4	4	0.0000000000000004440892098500626	0	0	73	7684	4320
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773538	Optimal	4	4	0.0000000000000008881784197001252	0	0	51	5012	3448
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773538	Optimal	5	5	0.0000000000000008881784197001252	0	0	61	11450	7708
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773538	Optimal	5	5	0.0000000000000008881784197001252	0	0	92	167855	115988
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773538	NodeLimit		-2		1	14	273	53068	29264
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773538	Optimal	-2	-2	0.00000000000005684341886080802	0	0	61	11138	7728
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773539	Optimal	3	3	0.000000000000007105427357601002	0	0	61	9898	6916
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773539	Optimal	3	3	0.000000000000003552713678800501	0	0	65	12252	9100
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773539	Optimal	4	4	0.000000000000014210854715202004	1	12	236	37154	19685
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773539	Optimal	4	4	0.000000000000003552713678800501	0	0	61	8840	5992
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773539	Optimal	-1	-1	0	0	0	61	10820	7276
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773539	NodeLimit		-2		1	11	264	48022	27269
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773539	Optimal	-1	-1	0	1	8	192	21199	11900
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773539	Optimal	-1	-1	0.000000000000003552713678800501	0	0	53	5610	4116
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773539	Optimal	3	3	0.0000000000000017763568394002505	0	0	61	14396	10472
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773539	NodeLimit		3		1	12	245	64862	37484
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773539	Optimal	7	7	0.00000000000000016653345369377348	0	0	87	25338	16648
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773539	Optimal	7	7	0.00000000000000016653345369377348	0	0	63	12016	7504
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773539	Optimal	3	3	0	0	0	53	6472	4760
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773539	Optimal	3	3	0	0	0	85	309239	210476
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773539	NodeLimit		-5		1	6	197	18168	10511
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773539	Optimal	-5	-5	0.000000000000021316282072803006	0	0	51	4636	3372
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773540	Optimal	3	3	0.00000000000000016653345369377348	0	0	63	15334	11004
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773540	Optimal	3	3	0.00000000000000016653345369377348	0	0	67	20136	15576
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773540	NodeLimit		4		1	10	303	36632	16438
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773540	Optimal	4	4	0.0000000000000008881784197001252	0	0	54	6956	5260
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773540	Optimal	-5	-5	0.00000000000000016653345369377348	0	0	61	13804	9880
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773540	NodeLimit		-5		1	12	265	63645	30054
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773540	NodeLimit		-1		1	9	232	36818	21401
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773540	Optimal	-1	-1	0.00000000000002842170943040401	0	0	61	9438	6392
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773540	Optimal	4	4	0.000000000000007105427357601002	0	0	54	6514	5140
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773540	NodeLimit		4		1	12	220	31086	16783
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773540	Optimal	4	4	0.0000000000000013322676295501878	1	13	223	28830	15535
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773540	Optimal	4	4	0.0000000000000013322676295501878	0	0	56	6750	4824
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773540	Optimal	4	4	0.000000000000007105427357601002	0	0	63	17114	12468
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773540	Optimal	4	4	0.000000000000007105427357601002	0	0	173	56371	26276
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773540	NodeLimit		1		1	12	241	42112	24870
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773540	Optimal	1	1	0.000000000000014210854715202004	0	0	56	9482	7148
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773541	Optimal	3	3	0.0000000000000006661338147750939	0	0	56	9760	7512
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773541	NodeLimit		3		1	10	248	43232	21199
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773541	Optimal	2	2	0	1	9	216	21453	11740
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773541	Optimal	2	2	0	0	0	53	5049	3656
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773541	Optimal	-2	-2	0.0000000000000002220446049250313	0	0	53	4796	3520
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773541	NodeLimit		-2		1	8	217	20922	11652
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773541	NodeLimit		-2		1	9	182	15504	9279
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773541	Optimal	-2	-2	0.0000000000000026645352591003757	0	0	53	4235	3044
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773541	Optimal	5	5	0.000000000000010658141036401503	0	0	61	13154	9412
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773541	Optimal	5	5	0.000000000000007105427357601002	0	0	103	321183	216668
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773541	Optimal	6	6	0.000000000000010658141036401503	0	0	85	22178	15040
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773541	Optimal	6	6	0.000000000000010658141036401503	0	0	63	12138	7492
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773541	Optimal	6	6	0.000000000000007105427357601002	0	0	61	9678	6632
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773541	NodeLimit	6	5	0.0000000000000026645352591003757	1	9	232	37116	19557
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773541	NodeLimit		-4		1	18	262	57807	33291
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773541	Optimal	-4	-4	0.00000000000004263256414560601	0	0	56	10242	7908
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773542	Optimal	4	4	0.0000000000000006661338147750939	0	0	61	12828	8904
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773542	Optimal	4	4	0.000000000000007105427357601002	0	0	65	16392	12248
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773542	Optimal	2	2	0	0	0	124	94096	67028
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773542	Optimal	2	2	0	0	0	51	5412	3948
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773542	Optimal	-5	-5	0.000000000000007105427357601002	0	0	63	15424	10912
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773542	NodeLimit		-5		1	14	242	68146	42442
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773542	Optimal	-1	-1	0.000000000000014210854715202004	0	0	135	21381	11756
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773542	Optimal	-1	-1	0.000000000000007105427357601002	0	0	61	9586	6604
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773542	Optimal	3	3	0.000000000000007105427357601002	0	0	61	11376	8148
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773542	NodeLimit		3		1	10	247	50494	28041
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773542	NodeLimit		3		1	6	223	23531	13550
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773542	Optimal	3	3	0	0	0	54	5490	4116
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773542	Optimal	2	2	0	0	0	53	6299	4704
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773542	Optimal	2	2	0	0	0	223	26660	8544
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773542	NodeLimit		-4		1	13	231	40423	23427
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773542	Optimal	-4	-4	0.00000000000005684341886080802	0	0	55	8436	6408
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773543	Optimal	6	6	0	0	0	63	14798	10420
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773543	Optimal	6	6	0	0	0	67	19596	14988
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773543	NodeLimit		3		1	14	347	72626	34010
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773543	Optimal	4	4	0	0	0	63	12766	8768
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773543	Optimal	-2	-2	0	0	0	54	8404	6488
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773543	Optimal	-2	-2	0.000000000000003552713678800501	1	12	227	39378	21882
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773543	Optimal	1	1	0.000000000000014210854715202004	1	11	217	30487	17929
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773543	Optimal	1	1	0.000000000000014210854715202004	0	0	61	9102	6056
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773543	Optimal	4	4	0.0000000000000002220446049250313	0	0	51	5892	4428
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773543	NodeLimit		4		1	9	281	32784	15217
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773543	Optimal	5	5	0.0000000000000008881784197001252	0	0	83	14906	8728
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773543	Optimal	5	5	0.0000000000000008881784197001252	0	0	61	9956	6032
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773543	Optimal	2	2	0.000000000000003552713678800501	0	0	61	9414	6368
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773543	Optimal	2	2	0.000000000000003552713678800501	0	0	169	27513	11536
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773543	NodeLimit		-3		1	7	240	36000	20103
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773543	Optimal	-3	-3	0	0	0	56	7940	6116
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773544	Optimal	3	3	0	0	0	61	10770	7028
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773544	Optimal	3	3	0	0	0	93	162891	110848
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773544	NodeLimit		4		1	9	220	25761	13967
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773544	Optimal	4	4	0.000000000000003552713678800501	0	0	53	5660	4384
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773544	Optimal	-2	-2	0.000000000000010658141036401503	0	0	54	6138	4764
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773544	Optimal	-2	-2	0.000000000000010658141036401503	1	13	197	25619	15630
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773544	NodeLimit		-3		1	13	234	46633	26023
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773544	Optimal	-2	-2	0.000000000000005329070518200751	0	0	61	12036	8112
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773544	Optimal	3	3	0.0000000000000017763568394002505	0	0	53	6928	5216
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773544	Optimal	3	3	0.0000000000000004440892098500626	0	0	84	309695	211236
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773544	Optimal	4	4	0	1	9	235	30338	16799
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773544	Optimal	4	4	0	0	0	56	6822	4896
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773544	Optimal	5	5	0.0000000000000002220446049250313	0	0	61	12388	8844
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773544	Optimal	5	5	0.0000000000000008881784197001252	0	0	252	49013	16932
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773544	Optimal	-3	-3	0.00000000000011368683772161603	0	0	87	165207	114956
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773544	Optimal	-3	-3	0.00000000000005684341886080802	0	0	56	9224	6992
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773545	Optimal	6	6	0.000000000000003552713678800501	0	0	61	10256	7076
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773545	Optimal	6	6	0.0000000000000006661338147750939	0	0	65	12852	9492
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773545	Optimal	2	2	0.0000000000000013322676295501878	1	9	216	24364	13655
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773545	Optimal	2	2	0.0000000000000013322676295501878	0	0	53	5834	4340
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773545	Optimal	-1	-1	0.000000000000003552713678800501	0	0	61	10344	7164
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773545	NodeLimit		-2		1	12	236	45720	26251
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773545	Optimal	-1	-1	0.000000000000010658141036401503	1	10	229	40978	24118
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773545	Optimal	-1	-1	0.000000000000010658141036401503	0	0	61	10168	6988
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773545	Optimal	6	6	0.00000000000005684341886080802	0	0	61	13290	9548
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773545	Optimal	6	6	0.00000000000005684341886080802	0	0	100	173735	118568
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773545	Optimal	5	5	0	1	7	246	33366	17136
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773545	Optimal	5	5	0.000000000000003552713678800501	0	0	61	8456	5228
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773545	Optimal	2	2	0.0000000000000017763568394002505	0	0	54	5986	4612
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773545	Optimal	2	2	0.0000000000000017763568394002505	0	0	152	19112	8548
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773545	NodeLimit		-1		1	9	180	17380	10342
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773545	Optimal	-1	-1	0.00000000000000011102230246251565	0	0	51	4692	3428
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773546	Optimal	3	3	0.00000000000000011102230246251565	0	0	24	2208	2008
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773546	Optimal	3	3	0.00000000000000011102230246251565	0	0	24	2208	2008
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773546	Optimal	2	2	0.000000000000003552713678800501	0	0	142	19100	9468
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773546	Optimal	2	2	0.000000000000007105427357601002	0	0	54	6728	5236
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773546	Optimal	-1	-1	0.000000000000003552713678800501	0	0	54	7316	5620
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773546	NodeLimit		-2		1	10	246	36160	20703
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773546	NodeLimit		-1		1	15	257	69402	43200
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773546	Optimal	0	0	0.000000000000014210854715202004	0	0	63	15666	11020
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773546	Optimal	4	4	0	0	0	51	6800	5120
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773546	NodeLimit		4		1	11	223	33434	16521
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773546	Optimal	2	2	0.0000000000000002220446049250313	1	6	190	12814	6253
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773546	Optimal	2	2	0.0000000000000002220446049250313	0	0	51	3732	2600
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773546	Optimal	5	5	0.0000000000000017763568394002505	0	0	61	12906	9164
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773546	Optimal	5	5	0.0000000000000017763568394002505	0	0	101	173151	117896
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773546	Optimal	-2	-2	0.00000000000017053025658242404	0	0	84	310087	211532
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773546	Optimal	-2	-2	0.00000000000017053025658242404	0	0	53	7216	5504
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773547	Optimal	5	5	0.000000000000003552713678800501	0	0	54	6946	5352
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773547	Optimal	5	5	0.0000000000000017763568394002505	0	0	58	8656	6912
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773547	Optimal	4	4	0.000000000000014210854715202004	1	14	250	43274	23757
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773547	Optimal	4	4	0.000000000000014210854715202004	0	0	61	9984	6756
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773547	Optimal	1	1	0.000000000000007105427357601002	0	0	61	11074	7712
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773547	NodeLimit		0		1	15	253	54336	30792
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773547	Optimal	-3	-3	0.0000000000000017763568394002505	1	10	243	34610	18831
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773547	Optimal	-3	-3	0	0	0	61	8310	5596
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773547	Optimal	4	4	0.0000000000000004440892098500626	0	0	51	4336	3188
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773547	NodeLimit		3		1	9	199	19194	10351
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773547	Optimal	4	4	0.000000000000005329070518200751	1	4	206	19717	10437
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773547	Optimal	4	4	0.000000000000005329070518200751	0	0	53	5130	3636
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773547	Optimal	3	3	0.0000000000000026645352591003757	0	0	56	9496	7248
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773547	NodeLimit		3		1	11	279	53568	25911
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773547	NodeLimit		-4		1	11	231	58612	35858
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773547	Optimal	-3	-3	0.000000000000014210854715202004	0	0	61	13380	9456
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773548	Optimal	2	2	0	0	0	54	7708	6012
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773548	Optimal	2	2	0	1	10	260	38444	18206
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773548	NodeLimit		3		1	13	315	62606	29918
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773548	Optimal	3	3	0.000000000000003552713678800501	0	0	61	12540	8616
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773548	Optimal	-4	-4	0.0000000000000004440892098500626	0	0	51	5092	3628
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773548	Optimal	-4	-4	0	0	0	115	174004	127988
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773548	NodeLimit		-3		1	17	243	75524	46494
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773548	Optimal	-2	-2	0.00000000000002842170943040401	0	0	63	16072	11560
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773548	Optimal	4	4	0	0	0	53	6483	4888
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773548	Optimal	4	4	0.0000000000000008881784197001252	0	0	219	26639	8916
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773548	Optimal	2	2	0.0000000000000002220446049250313	1	6	214	15966	8307
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773548	Optimal	2	2	0	0	0	51	3904	2756
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773548	Optimal	2	2	0.0000000000000017763568394002505	0	0	54	7176	5684
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773548	NodeLimit		2		1	11	229	34860	19639
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773548	Optimal	-4	-4	0.00000000000002842170943040401	1	7	207	32387	18803
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773548	Optimal	-4	-4	0.00000000000002842170943040401	0	0	56	9328	7080
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773549	Optimal	3	3	0.0000000000000004440892098500626	0	0	56	7894	5968
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773549	Optimal	3	3	0.0000000000000008881784197001252	0	0	60	10028	7932
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773549	Optimal	6	6	0	1	19	248	73772	46412
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773549	Optimal	6	6	0	0	0	63	14894	10516
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773549	Optimal	-2	-2	0.0000000000000026645352591003757	0	0	53	5252	3976
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773549	Optimal	-2	-2	0.0000000000000026645352591003757	1	7	207	21962	12157
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773549	NodeLimit		1		1	8	229	42659	25418
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773549	Optimal	1	1	0.000000000000010658141036401503	0	0	61	9930	6948
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773549	Optimal	3	3	0.000000000000005329070518200751	0	0	63	19876	15096
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773549	Optimal	3	3	0.000000000000007105427357601002	0	0	171	62233	29248
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773549	NodeLimit		4		1	10	223	22754	12617
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773549	Optimal	4	4	0.0000000000000013322676295501878	0	0	53	4796	3520
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773549	Optimal	4	4	0.000000000000010658141036401503	0	0	54	8130	6316
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773549	Optimal	4	4	0.000000000000010658141036401503	0	0	95	313511	212620
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773549	NodeLimit		-3		1	5	180	16685	9827
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773549	Optimal	-3	-3	0.0000000000000017763568394002505	0	0	51	4740	3376
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773550	Optimal	3	3	0.00000000000000011102230246251565	0	0	51	4472	3324
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773550	Optimal	3	3	0	1	6	169	15816	8229
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773550	NodeLimit		7		1	11	256	84740	49000
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773550	Optimal	7	7	0.00000000000002842170943040401	0	0	63	18172	13392
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773550	Optimal	-2	-2	0.0000000000000017763568394002505	0	0	51	4812	3548
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773550	NodeLimit		-2		1	4	188	16379	9136
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773550	NodeLimit		1		1	8	211	20432	10438
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773550	Optimal	1	1	0.00000000000000011102230246251565	0	0	51	4668	3404
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773550	Optimal	3	3	0.000000000000007105427357601002	0	0	53	6201	4808
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773550	NodeLimit		3		1	8	209	27025	15133
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773550	Optimal	3	3	0	0	0	73	9175	5560
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773550	Optimal	3	3	0	0	0	53	5925	4128
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773550	Optimal	4	4	0.000000000000003552713678800501	0	0	61	10568	7388
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773550	NodeLimit		4		1	13	234	46168	24799
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773550	NodeLimit		-2		1	13	265	45393	23890
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773550	Optimal	-1	-1	0.000000000000007105427357601002	0	0	61	12540	8616
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773551	Optimal	4	4	0.0000000000000006661338147750939	0	0	53	5753	4360
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773551	Optimal	4	4	0.0000000000000013322676295501878	0	0	55	6777	5280
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773551	Optimal	3	3	0	1	5	200	14746	7488
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773551	Optimal	3	3	0	0	0	51	3776	2628
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773551	Optimal	-1	-1	0.0000000000000006661338147750939	0	0	64	8984	6024
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773551	NodeLimit		-1		1	9	233	37247	21592
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773551	NodeLimit		1		1	13	229	40229	23264
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773551	Optimal	1	1	0.00000000000005684341886080802	0	0	61	10016	6788
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773551	Optimal	5	5	0.000000000000010658141036401503	0	0	53	6236	4960
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773551	NodeLimit		5		1	13	225	31498	17529
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773551	Optimal	3	3	0	0	0	100	9571	5080
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773551	Optimal	3	3	0	0	0	51	4808	3360
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773551	Optimal	2	2	0.0000000000000017763568394002505	0	0	54	6504	5012
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773551	Optimal	2	2	0.0000000000000017763568394002505	0	0	152	20407	9116
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773551	NodeLimit		-3		1	6	181	15947	9661
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773551	Optimal	-3	-3	0.0000000000000017763568394002505	0	0	51	4376	3228
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773552	Optimal	6	6	0.0000000000000008881784197001252	0	0	61	10368	7188
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773552	Optimal	6	6	0.0000000000000008881784197001252	0	0	65	13220	9860
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773552	NodeLimit		3		1	8	208	22913	12829
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773552	Optimal	3	3	0.000000000000005329070518200751	0	0	53	5625	4232
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773552	Optimal	-4	-4	0.000000000000003552713678800501	0	0	54	8170	6356
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773552	Optimal	-4	-4	0.000000000000007105427357601002	0	0	88	311651	212680
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773552	Optimal	-2	-2	0.0000000000000017763568394002505	0	0	89	311551	212340
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773552	Optimal	-2	-2	0.0000000000000017763568394002505	0	0	56	8422	6276
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773552	Optimal	6	6	0.000000000000007105427357601002	0	0	53	7249	5436
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773552	NodeLimit		6		1	11	208	31937	17420
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773552	Optimal	4	4	0.0000000000000004440892098500626	0	0	85	22563	15000
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773552	Optimal	4	4	0.0000000000000017763568394002505	0	0	61	9898	6156
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773552	Optimal	3	3	0	0	0	53	5092	3816
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773552	NodeLimit		3		1	8	218	22646	11783
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773552	Optimal	-7	-7	0.000000000000005329070518200751	0	0	97	314823	213324
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773552	Optimal	-7	-7	0.000000000000014210854715202004	0	0	56	9102	6956
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773553	Optimal	4	4	0.0000000000000017763568394002505	0	0	56	9522	7188
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773553	Optimal	4	4	0.0000000000000006661338147750939	0	0	60	12732	10188
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773553	Optimal	4	4	0.000000000000014210854715202004	0	0	162	30518	13784
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773553	Optimal	4	4	0.000000000000014210854715202004	0	0	61	9998	6952
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773553	Optimal	-3	-3	0.0000000000000013322676295501878	0	0	61	13404	9480
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773553	NodeLimit		-3		1	14	228	55650	33042
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773553	NodeLimit		-2		1	6	195	21339	12533
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773553	Optimal	-2	-2	0.00000000000002842170943040401	0	0	53	5564	4288
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773553	Optimal	2	2	0.000000000000005329070518200751	0	0	56	12194	9860
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773553	Optimal	2	2	0.000000000000005329070518200751	0	0	159	37874	17700
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773553	Optimal	5	5	0.00000000000000033306690738754696	0	0	83	16839	10820
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773553	Optimal	5	5	0.00000000000000033306690738754696	0	0	61	10090	6348
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773553	Optimal	3	3	0.000000000000003552713678800501	0	0	54	5914	4540
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773553	Optimal	3	3	0.000000000000003552713678800501	0	0	154	18924	8476
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773553	Optimal	-3	-3	0.00000000000022737367544323206	0	0	102	319511	215600
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773553	Optimal	-3	-3	0.00000000000011368683772161603	0	0	61	12426	8684
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773554	Optimal	6	6	0.0000000000000004440892098500626	0	0	61	11780	8236
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773554	Optimal	6	6	0.0000000000000002220446049250313	0	0	65	15316	11572
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773554	Optimal	5	5	0.0000000000000026645352591003757	1	6	218	26959	12759
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773554	Optimal	5	5	0.0000000000000026645352591003757	0	0	61	8912	6064
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773554	Optimal	-2	-2	0.000000000000021316282072803006	0	0	61	10866	7504
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773554	NodeLimit		-2		1	15	255	55328	31491
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773554	Optimal	-6	-6	0.000000000000010658141036401503	1	9	233	53976	32767
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773554	Optimal	-6	-6	0.000000000000010658141036401503	0	0	61	13324	9400
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773554	Optimal	2	2	0.0000000000000017763568394002505	0	0	61	14090	10348
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773554	Optimal	2	2	0.0000000000000017763568394002505	0	0	102	322703	218000
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773554	NodeLimit		5		1	14	245	38604	21447
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773554	Optimal	5	5	0.0000000000000017763568394002505	0	0	61	9090	5728
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773554	Optimal	2	2	0.00000000000000011102230246251565	0	0	51	5340	3876
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773554	Optimal	2	2	0.00000000000000011102230246251565	0	0	118	92839	66976
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773554	Optimal	-3	-3	0	0	0	143	23477	11708
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773554	Optimal	-3	-3	0	0	0	61	9538	6556
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773555	Optimal	3	3	0.00000000000000016653345369377348	0	0	63	15142	10812
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773555	Optimal	3	3	0.000000000000003552713678800501	0	0	67	19944	15384
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773555	Optimal	2	2	0.0000000000000004440892098500626	1	8	208	20092	10199
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773555	Optimal	2	2	0.0000000000000002220446049250313	0	0	51	4660	3396
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773555	Optimal	2	2	0.000000000000003552713678800501	0	0	61	10080	6852
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773555	Optimal	2	2	0.000000000000003552713678800501	1	11	231	36064	17782
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773555	Optimal	-3	-3	0.000000000000003552713678800501	1	2	172	12569	7053
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773555	Optimal	-3	-3	0	0	0	53	4580	3304
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773555	Optimal	2	2	0.0000000000000026645352591003757	0	0	61	12308	8764
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773555	Optimal	2	2	0.000000000000005329070518200751	0	0	244	45901	16244
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773555	Optimal	4	4	0	0	0	96	9487	5000
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773555	Optimal	4	4	0	0	0	51	4860	3396
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773555	Optimal	3	3	0.0000000000000017763568394002505	0	0	54	6186	4812
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773555	Optimal	3	3	0	0	0	152	19777	8864
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773555	NodeLimit		-1		1	8	211	26875	16235
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773555	Optimal	-1	-1	0.00000000000022737367544323206	0	0	54	6178	4804
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773556	Optimal	3	3	0	0	0	51	4248	3100
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773556	Optimal	3	3	0.00000000000000011102230246251565	0	0	53	4828	3592
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773556	NodeLimit		4		1	12	333	63846	31708
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773556	Optimal	4	4	0.00000000000000033306690738754696	0	0	61	11796	8252
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773556	Optimal	-5	-5	0.000000000000005329070518200751	0	0	61	9968	6740
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773556	NodeLimit		-5		1	11	239	39602	22664
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773556	NodeLimit		-2		1	12	247	48210	26225
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773556	Optimal	-2	-2	0.00000000000004263256414560601	0	0	61	12452	8528
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773556	Optimal	2	2	0.0000000000000017763568394002505	0	0	61	10040	7192
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773556	Optimal	2	2	0.0000000000000017763568394002505	0	0	162	30022	13656
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773556	NodeLimit		4		1	7	210	19009	10155
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773556	Optimal	4	4	0.0000000000000006661338147750939	0	0	53	4789	3412
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773556	Optimal	4	4	0.00000000000000011102230246251565	0	0	51	4572	3308
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773556	Optimal	4	4	0.00000000000000011102230246251565	1	11	203	19500	10206
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773556	NodeLimit		-4		1	6	219	24505	14073
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773556	Optimal	-4	-4	0.00000000000004263256414560601	0	0	53	5745	4352
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773557	Optimal	6	6	0.000000000000003552713678800501	0	0	63	15658	11012
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773557	Optimal	6	6	0.0000000000000002220446049250313	0	0	67	20988	16092
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773557	Optimal	2	2	0.0000000000000008881784197001252	0	0	83	206071	132188
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773557	Optimal	2	2	0.0000000000000008881784197001252	0	0	53	6112	4400
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773557	Optimal	-3	-3	0.00000000000002842170943040401	0	0	63	15930	11284
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773557	Optimal	-3	-3	0.000000000000014210854715202004	1	19	253	79506	50480
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773557	Optimal	-3	-3	0.00000000000000011102230246251565	1	9	196	16836	9623
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773557	Optimal	-3	-3	0.00000000000000011102230246251565	0	0	51	4204	2940
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773557	Optimal	2	2	0	0	0	51	4756	3492
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773557	Optimal	2	2	0.00000000000000011102230246251565	0	0	140	13515	5660
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773557	Optimal	4	4	0.0000000000000008881784197001252	1	7	218	26899	13918
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773557	Optimal	4	4	0.0000000000000008881784197001252	0	0	61	8984	5804
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773557	Optimal	4	4	0.0000000000000002220446049250313	0	0	51	4540	3276
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773557	NodeLimit		4		1	4	208	18948	10271
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773557	NodeLimit		-3		1	12	248	37225	19167
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773557	Optimal	-3	-3	0.00000000000004263256414560601	0	0	56	8536	6508
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773558	Optimal	3	3	0.00000000000000008326672684688674	0	0	61	11850	8488
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773558	Optimal	3	3	0.00000000000000008326672684688674	0	0	65	15388	11836
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773558	Optimal	4	4	0.00000000000000011102230246251565	1	11	221	19384	10523
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773558	Optimal	4	4	0	0	0	51	4468	3204
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773558	Optimal	-1	-1	0.000000000000003552713678800501	0	0	61	10002	7020
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773558	NodeLimit		-2		1	9	232	45511	26814
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773558	NodeLimit		-2		1	26	350	78363	46502
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773558	Optimal	-1	-1	0.000000000000007105427357601002	0	0	61	12940	9016
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773558	Optimal	5	5	0.000000000000014210854715202004	0	0	61	10426	7444
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773558	NodeLimit		4		1	8	228	42378	22647
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773558	Optimal	3	3	0.0000000000000002220446049250313	1	6	201	16190	7967
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773558	Optimal	3	3	0.0000000000000002220446049250313	0	0	51	4256	2908
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773558	Optimal	4	4	0.0000000000000008881784197001252	0	0	63	15120	10656
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773558	Optimal	4	4	0.00000000000000016653345369377348	0	0	103	176987	119940
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773558	Optimal	-4	-4	0.00000000000002842170943040401	0	0	99	122615	80012
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773558	Optimal	-4	-4	0.00000000000004263256414560601	0	0	61	11986	8244
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773559	Optimal	4	4	0.0000000000000017763568394002505	0	0	63	17548	12768
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773559	Optimal	4	4	0.0000000000000017763568394002505	0	0	67	23584	18544
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773559	NodeLimit		4		1	6	235	28328	14625
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773559	Optimal	5	5	0.000000000000014210854715202004	0	0	61	8230	5516
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773559	Optimal	-4	-4	0	0	0	63	13438	9440
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773559	NodeLimit		-4		1	9	343	72354	34186
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773559	NodeLimit		-2		1	15	261	55396	33774
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773559	Optimal	-1	-1	0.00000000000002842170943040401	0	0	56	10442	8108
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773559	Optimal	3	3	0.000000000000014210854715202004	0	0	54	8876	6960
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773559	Optimal	3	3	0.000000000000007105427357601002	1	16	254	49858	27367
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773559	Optimal	3	3	0.0000000000000004440892098500626	0	0	74	7972	4644
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773559	Optimal	3	3	0.0000000000000004440892098500626	0	0	53	5388	3692
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773559	Optimal	5	5	0.000000000000003552713678800501	0	0	63	15592	11128
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773559	Optimal	5	5	0.0000000000000004440892098500626	0	0	104	226835	145128
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773559	NodeLimit		-4		1	10	216	29818	18507
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773559	Optimal	-4	-4	0.000000000000014210854715202004	0	0	56	7148	5324
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773560	Optimal	2	2	0.0000000000000006661338147750939	0	0	61	10208	7028
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773560	Optimal	2	2	0.000000000000003552713678800501	0	0	65	12804	9444
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773560	NodeLimit		3		1	5	199	16037	8065
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773560	Optimal	3	3	0.0000000000000026645352591003757	0	0	51	4288	3140
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773560	Optimal	-2	-2	0.0000000000000004440892098500626	0	0	61	13378	9636
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773560	Optimal	-2	-2	0.0000000000000004440892098500626	0	0	99	125159	81896
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773560	Optimal	-3	-3	0.0000000000000026645352591003757	1	9	242	27569	14690
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773560	Optimal	-3	-3	0	0	0	53	6531	4936
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773560	Optimal	3	3	0.0000000000000004440892098500626	0	0	51	6016	4436
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773560	Optimal	3	3	0.0000000000000004440892098500626	0	0	82	308363	210108
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773560	Optimal	4	4	0.0000000000000017763568394002505	0	0	78	13143	9060
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773560	Optimal	4	4	0.0000000000000017763568394002505	0	0	56	7246	5100
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773560	Optimal	2	2	0	0	0	51	4424	3276
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773560	Optimal	2	2	0	1	4	200	18078	9629
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773560	Optimal	-1	-1	0	0	0	102	320687	216284
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773560	Optimal	-1	-1	0.000000000000007105427357601002	0	0	61	12842	9100
+1	mixed-prices	6868800	1	jkopt	switch_covers-uniform-773561	Optimal	3	3	0	0	0	61	9106	6124
+1	mixed-prices	6868800	1	baseline	switch_covers-uniform-773561	Optimal	3	3	0	0	0	65	11460	8308
+1	mixed-prices	6868800	1	baseline	switch_covers-weighted-773561	NodeLimit		4		1	7	200	17413	9155
+1	mixed-prices	6868800	1	jkopt	switch_covers-weighted-773561	Optimal	5	5	0.0000000000000002220446049250313	0	0	53	4905	3512
+1	mixed-prices	6868800	1	jkopt	switch_covers-affine-773561	Optimal	-5	-5	0.0000000000000002220446049250313	0	0	51	5808	4228
+1	mixed-prices	6868800	1	baseline	switch_covers-affine-773561	Optimal	-5	-5	0.0000000000000002220446049250313	0	0	80	156531	107396
+1	mixed-prices	6868800	1	baseline	switch_covers-unequal-773561	Optimal	-3	-3	0.000000000000005329070518200751	0	0	100	172103	117128
+1	mixed-prices	6868800	1	jkopt	switch_covers-unequal-773561	Optimal	-3	-3	0.0000000000000017763568394002505	0	0	61	12154	8412
+1	mixed-prices	6868800	1	jkopt	switch_covers-dense-773561	Optimal	6	6	0.0000000000000017763568394002505	0	0	61	15572	11648
+1	mixed-prices	6868800	1	baseline	switch_covers-dense-773561	NodeLimit		6		1	14	235	72790	40409
+1	mixed-prices	6868800	1	baseline	switch_covers-rare-773561	NodeLimit		4		1	13	243	36914	20447
+1	mixed-prices	6868800	1	jkopt	switch_covers-rare-773561	Optimal	4	4	0.0000000000000006661338147750939	0	0	61	8906	5544
+1	mixed-prices	6868800	1	jkopt	switch_covers-two-773561	Optimal	3	3	0.0000000000000026645352591003757	0	0	61	11874	8132
+1	mixed-prices	6868800	1	baseline	switch_covers-two-773561	Optimal	3	3	0.0000000000000026645352591003757	0	0	95	315979	214784
+1	mixed-prices	6868800	1	baseline	switch_covers-tiers-773561	Optimal	-1	-1	0.00000000000002842170943040401	0	0	100	173135	117956
+1	mixed-prices	6868800	1	jkopt	switch_covers-tiers-773561	Optimal	-1	-1	0.00000000000002842170943040401	0	0	61	12778	9036
