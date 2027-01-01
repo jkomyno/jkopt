@@ -1,0 +1,129 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented	translated	general_shifts
+1	positive-origins	852471	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360794866	58010240	7.14		0.011547875	0.016756	1	1				0	27	27
+1	positive-origins	852471	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2842	1	1	1e-08	2768084038	467567956	9.28		0.105523042	0.110505	0	0				0	27	27
+1	positive-origins	371347	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2782	1	1	1e-08	2749401421	469559916	9.19		0.106136875	0.111723	0	0				0	29	29
+1	positive-origins	371347	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360713556	58030717	7.11		0.011563875	0.016446	1	1				0	29	29
+1	positive-origins	10614973	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360723691	57507244	7.09		0.011450417	0.016311	1	1				0	29	29
+1	positive-origins	10614973	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2883	1	1	1e-08	2784363008	465194017	9.11		0.104817792	0.109615	0	0				0	29	29
+1	positive-origins	88483294	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2919	1	1	1e-08	2806335756	466514815	9.14		0.105024500	0.11012	0	0				0	35	35
+1	positive-origins	88483294	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360851755	59678687	7.11		0.011933500	0.017009	1	1				0	35	35
+1	positive-origins	9784305	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360739765	58517864	7.06		0.011610250	0.016755	1	1				0	22	22
+1	positive-origins	9784305	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2866	1	1	1e-08	2766525869	467803268	9.11		0.105213917	0.109965	0	0				0	22	22
+1	positive-origins	6922853	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2895	1	1	1e-08	2784080986	466426037	9.17		0.105037209	0.110528	0	0				0	28	28
+1	positive-origins	6922853	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360842696	59542266	7.06		0.011700333	0.016996	1	1				0	28	28
+1	positive-origins	91971231	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360729308	57854404	7.09		0.011401792	0.016478	1	1				0	33	33
+1	positive-origins	91971231	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2851	1	1	1e-08	2762164925	465027820	9.28		0.104721542	0.109616	0	0				0	33	33
+1	positive-origins	362357079	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2922	1	1	1e-08	2803768904	468001017	9.22		0.105239583	0.110467	0	0				0	31	31
+1	positive-origins	362357079	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360945255	59896107	7.19		0.011864333	0.017081	1	1				0	31	31
+1	positive-origins	166383478	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360620641	58121265	7.06		0.011611000	0.016451	1	1				0	33	33
+1	positive-origins	166383478	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2846	1	1	1e-08	2755848270	465861883	9.3		0.104891958	0.109819	0	0				0	33	33
+1	positive-origins	785147753	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2851	1	1	1e-08	2782293327	465192817	9.08		0.104678291	0.109996	0	0				0	23	23
+1	positive-origins	785147753	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360479955	58101643	7.12		0.011595166	0.016717	1	1				0	23	23
+1	positive-origins	441699506	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360780766	58305536	7.09		0.011608417	0.016625	1	1				0	23	23
+1	positive-origins	441699506	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2909	1	1	1e-08	2790296488	467736030	9.23		0.105208917	0.11008	0	0				0	23	23
+1	positive-origins	750452938	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2848	1	1	1e-08	2772609394	463832154	9.12		0.104438834	0.109772	0	0				0	26	26
+1	positive-origins	750452938	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360810940	58425499	7.2		0.011614292	0.01657	1	1				0	26	26
+1	positive-origins	966197159	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360727461	58103739	7.05		0.011580792	0.016625	1	1				0	28	28
+1	positive-origins	966197159	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2928	1	1	1e-08	2805926307	466450465	9.14		0.104963833	0.109712	0	0				0	28	28
+1	positive-origins	572318521	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2903	1	1	1e-08	2814545311	473030695	9.19		0.106487125	0.111661	0	0				0	30	30
+1	positive-origins	572318521	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360647240	58017807	7.06		0.011559667	0.016487	1	1				0	30	30
+1	positive-origins	458583261	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360786917	58269655	7.14		0.011523166	0.016681	1	1				0	28	28
+1	positive-origins	458583261	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2903	1	1	1e-08	2781093146	465488818	9.14		0.104733500	0.109431	0	0				0	28	28
+1	positive-origins	936958702	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2922	1	1	1e-08	2822056271	469339538	9.23		0.105441125	0.110845	0	0				0	30	30
+1	positive-origins	936958702	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360627708	58340051	7.08		0.011595666	0.016625	1	1				0	30	30
+1	positive-origins	79319505	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360856516	58115446	7.16		0.011523709	0.01665	1	1				0	32	32
+1	positive-origins	79319505	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2896	1	1	1e-08	2770589467	464966556	9.34		0.104721208	0.109309	0	0				0	32	32
+1	positive-origins	374511995	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2869	1	1	1e-08	2740963873	458793700	9.17		0.104380625	0.109519	0	0				0	23	23
+1	positive-origins	374511995	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360634490	58625399	7.06		0.011669042	0.01718	1	1				0	23	23
+1	positive-origins	759039185	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360840055	58601274	7.08		0.011664125	0.016856	1	1				0	26	26
+1	positive-origins	759039185	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2869	1	1	1e-08	2825994323	473516696	9.33		0.106918250	0.111807	0	0				0	26	26
+1	positive-origins	822205308	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2856	1	1	1e-08	2765231003	466484733	9.19		0.105002667	0.110285	0	0				0	23	23
+1	positive-origins	822205308	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360756691	59669215	7.08		0.011782125	0.016818	1	1				0	23	23
+1	positive-origins	826171774	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360632207	57430911	7.16		0.011390958	0.016356	1	1				0	26	26
+1	positive-origins	826171774	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2913	1	1	1e-08	2791010619	464111233	9.22		0.104660209	0.109572	0	0				0	26	26
+1	positive-origins	145731031	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2847	1	1	1e-08	2796674116	467381686	9.11		0.105165959	0.110593	0	0				0	20	20
+1	positive-origins	145731031	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360710352	61356334	7.09		0.012236625	0.017359	1	1				0	20	20
+1	positive-origins	974412321	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360695386	57486494	7.06		0.011424458	0.01637	1	1				0	32	32
+1	positive-origins	974412321	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2905	1	1	1e-08	2797762158	465186017	9.14		0.105103666	0.110095	0	0				0	32	32
+1	positive-origins	470900369	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2799	1	1	1e-08	2696055950	457540621	9.12		0.105560875	0.111218	0	0				0	29	29
+1	positive-origins	470900369	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360810877	59636016	7.14		0.011902375	0.017916	1	1				0	29	29
+1	positive-origins	622876613	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360467114	58272385	7.05		0.011694542	0.017449	1	1				0	36	36
+1	positive-origins	622876613	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2846	1	1	1e-08	2758175229	463422956	9.19		0.105703458	0.110974	0	0				0	36	36
+1	positive-origins	721573087	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2866	1	1	1e-08	2772022503	465125128	9.14		0.104880625	0.110327	0	0				0	31	31
+1	positive-origins	721573087	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360872254	57840383	7.17		0.011451542	0.01649	1	1				0	31	31
+1	positive-origins	867961203	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360618862	59463081	7.12		0.011882292	0.016861	1	1				0	30	30
+1	positive-origins	867961203	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2857	1	1	1e-08	2771233163	465243218	9.22		0.104658167	0.109586	0	0				0	30	30
+1	positive-origins	433145227	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2899	1	1	1e-08	2803653029	466488169	9.16		0.104834083	0.110015	0	0				0	30	30
+1	positive-origins	433145227	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360504068	57777869	7.14		0.011524042	0.016511	1	1				0	30	30
+1	positive-origins	261514832	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360830488	57932315	7.14		0.011497666	0.016536	1	1				0	30	30
+1	positive-origins	261514832	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2891	1	1	1e-08	2804724583	468916790	9.16		0.105522542	0.11026	0	0				0	30	30
+1	positive-origins	842592393	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2862	1	1	1e-08	2794509675	468992837	9.11		0.105447959	0.110462	0	0				0	29	29
+1	positive-origins	842592393	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360841026	57796241	7.19		0.011506208	0.016485	1	1				0	29	29
+1	positive-origins	654446601	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360620551	57811178	7.06		0.011557250	0.016592	1	1				0	29	29
+1	positive-origins	654446601	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2835	1	1	1e-08	2772318600	468922507	9.11		0.105458375	0.110224	0	0				0	29	29
+1	positive-origins	449317159	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2913	1	1	1e-08	2804949082	467724759	9.31		0.105108125	0.110424	0	0				0	35	35
+1	positive-origins	449317159	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360804428	58085166	7.08		0.011561333	0.016688	1	1				0	35	35
+1	positive-origins	941779296	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360736507	58150302	7.08		0.011526791	0.016375	1	1				0	21	21
+1	positive-origins	941779296	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2851	1	1	1e-08	2788329784	468272912	9.23		0.105454625	0.110336	0	0				0	21	21
+1	positive-origins	832402652	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2906	1	1	1e-08	2789811905	464701342	9.28		0.104801792	0.109908	0	0				0	23	23
+1	positive-origins	832402652	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	361088535	58398732	7.06		0.011591583	0.016981	1	1				0	23	23
+1	positive-origins	255538750	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360761034	58369037	7.14		0.011622708	0.01643	1	1				0	29	29
+1	positive-origins	255538750	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2903	1	1	1e-08	2810059516	465609386	9.14		0.104766334	0.109399	0	0				0	29	29
+1	positive-origins	953480352	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2893	1	1	1e-08	2781681298	467245638	9.16		0.104962166	0.109997	0	0				0	19	19
+1	positive-origins	953480352	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360716198	57960261	7.08		0.011527042	0.01659	1	1				0	19	19
+1	positive-origins	145779908	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360666547	57896326	7.17		0.011575625	0.016391	1	1				0	29	29
+1	positive-origins	145779908	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2872	1	1	1e-08	2784436326	464366286	9.16		0.104582916	0.109497	0	0				0	29	29
+1	positive-origins	279195458	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2884	1	1	1e-08	2790794149	465466053	9.28		0.104593167	0.109953	0	0				0	31	31
+1	positive-origins	279195458	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360714790	58154017	7.09		0.011543667	0.016535	1	1				0	31	31
+1	positive-origins	603426370	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360507694	57439854	7.05		0.011387875	0.016326	1	1				0	29	29
+1	positive-origins	603426370	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2818	1	1	1e-08	2744448839	465872487	9.14		0.104873042	0.109602	0	0				0	29	29
+1	positive-origins	367316584	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2901	1	1	1e-08	2769556892	463349610	9.27		0.104366625	0.110063	0	0				0	31	31
+1	positive-origins	367316584	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360923725	58382578	7.12		0.011552333	0.016646	1	1				0	31	31
+1	positive-origins	16895815	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360908145	58519205	7.16		0.011587959	0.016628	1	1				0	26	26
+1	positive-origins	16895815	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2884	1	1	1e-08	2790737040	467080341	9.19		0.105116167	0.109985	0	0				0	26	26
+1	positive-origins	80664016	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2870	1	1	1e-08	2808185026	465935784	9.14		0.105016792	0.110348	0	0				0	28	28
+1	positive-origins	80664016	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360650048	58106114	7.06		0.011577458	0.016927	1	1				0	28	28
+1	positive-origins	678177587	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	361046742	58348569	7.09		0.011563125	0.016667	1	1				0	34	34
+1	positive-origins	678177587	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2866	1	1	1e-08	2767958310	465903950	9.09		0.104888167	0.109556	0	0				0	34	34
+1	positive-origins	882449354	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2896	1	1	1e-08	2765742896	464595328	9.2		0.104470417	0.109615	0	0				0	34	34
+1	positive-origins	882449354	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360681832	59030121	7.08		0.011713334	0.016673	1	1				0	34	34
+1	positive-origins	862276169	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360788745	57573262	7.08		0.011404333	0.016444	1	1				0	34	34
+1	positive-origins	862276169	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2847	1	1	1e-08	2763623491	467719939	9.2		0.105287875	0.110207	0	0				0	34	34
+1	positive-origins	235781955	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2902	1	1	1e-08	2796063949	467459937	9.19		0.105162500	0.110445	0	0				0	24	24
+1	positive-origins	235781955	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360587965	58479229	7.06		0.011657875	0.016767	1	1				0	24	24
+1	positive-origins	341172952	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360677162	58498041	7.17		0.011562708	0.016927	1	1				0	26	26
+1	positive-origins	341172952	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2899	1	1	1e-08	2794874921	465515969	9.22		0.104886250	0.109712	0	0				0	26	26
+1	positive-origins	706313383	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2866	1	1	1e-08	2785527572	468539209	9.25		0.105395750	0.110633	0	0				0	31	31
+1	positive-origins	706313383	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360858011	58110322	7.17		0.011526042	0.016645	1	1				0	31	31
+1	positive-origins	843332964	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360671591	57654716	7.09		0.011466000	0.016291	1	1				0	25	25
+1	positive-origins	843332964	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2871	1	1	1e-08	2765045140	466482873	9.25		0.104912167	0.109586	0	0				0	25	25
+1	positive-origins	56541493	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2871	1	1	1e-08	2816530821	472097795	9.2		0.106150125	0.111501	0	0				0	31	31
+1	positive-origins	56541493	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360707969	60423910	7.06		0.012044375	0.017233	1	1				0	31	31
+1	positive-origins	454994908	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360521840	60452348	7.06		0.012148541	0.017288	1	1				0	28	28
+1	positive-origins	454994908	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2838	1	1	1e-08	2758888590	464948083	9.16		0.105104541	0.110465	0	0				0	28	28
+1	positive-origins	307715378	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2879	1	1	1e-08	2777575101	465230027	9.2		0.104668250	0.110003	0	0				0	21	21
+1	positive-origins	307715378	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360801856	57693198	7.06		0.011437333	0.016517	1	1				0	21	21
+1	positive-origins	105021693	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360801790	59606434	7.08		0.011921667	0.01707	1	1				0	32	32
+1	positive-origins	105021693	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2903	1	1	1e-08	2804092341	468565049	9.34		0.105359500	0.110428	0	0				0	32	32
+1	positive-origins	817170601	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2859	1	1	1e-08	2763282380	462775389	9.17		0.104162709	0.109672	0	0				0	27	27
+1	positive-origins	817170601	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360793549	57790196	7.08		0.011422834	0.016868	1	1				0	27	27
+1	positive-origins	858331130	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360712117	57283192	7.2		0.011461791	0.016341	1	1				0	27	27
+1	positive-origins	858331130	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2867	1	1	1e-08	2809070348	471365424	9.31		0.105854959	0.110831	0	0				0	27	27
+1	positive-origins	264607794	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2860	1	1	1e-08	2811981760	471937829	9.09		0.106124792	0.111364	0	0				0	27	27
+1	positive-origins	264607794	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360721391	59887825	7.06		0.011931875	0.017304	1	1				0	27	27
+1	positive-origins	107402922	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360648349	57920729	7.11		0.011601458	0.016606	1	1				0	24	24
+1	positive-origins	107402922	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2921	1	1	1e-08	2775214536	464485282	9.17		0.104333708	0.108959	0	0				0	24	24
+1	positive-origins	88854488	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2863	1	1	1e-08	2775246956	465265478	9.08		0.104824459	0.109903	0	0				0	27	27
+1	positive-origins	88854488	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360601045	58436298	7.16		0.011569667	0.016531	1	1				0	27	27
+1	positive-origins	961880908	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	361144275	57377970	7.08		0.011396833	0.016304	1	1				0	21	21
+1	positive-origins	961880908	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2903	1	1	1e-08	2825127658	471075003	9.23		0.106068125	0.110818	0	0				0	21	21
+1	positive-origins	885220950	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2763	1	1	1e-08	2679284374	455728711	9.23		0.105517667	0.1113	0	0				0	25	25
+1	positive-origins	885220950	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360870332	58657945	7.11		0.011765292	0.017899	1	1				0	25	25
+1	positive-origins	21975507	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360629683	59605468	7.06		0.011943334	0.018248	1	1				0	24	24
+1	positive-origins	21975507	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2836	1	1	1e-08	2731989222	461487528	9.09		0.105228292	0.110701	0	0				0	24	24
+1	positive-origins	198147169	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2871	1	1	1e-08	2791110985	464935278	9.16		0.104857708	0.110533	0	0				0	25	25
+1	positive-origins	198147169	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360663040	60289839	7.16		0.012088583	0.017299	1	1				0	25	25
+1	positive-origins	242878243	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	360892377	57915912	7.19		0.011567750	0.016642	1	1				0	29	29
+1	positive-origins	242878243	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2898	1	1	1e-08	2798678293	467022755	9.16		0.105368417	0.11034	0	0				0	29	29
+1	positive-origins	409678382	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2897	1	1	1e-08	2773513920	466373521	9.12		0.105049875	0.110509	0	0				0	33	33
+1	positive-origins	409678382	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	360798914	58048506	7.11		0.011546959	0.016336	1	1				0	33	33

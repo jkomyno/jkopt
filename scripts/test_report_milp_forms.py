@@ -276,8 +276,15 @@ class SavedComparisons(unittest.TestCase):
             },
         )
 
+    def test_saved_origins(self):
+        self.check_saved_suite("origins", 588, (33149, 33674, 27344, 27791))
+        self.check_sample_layouts(
+            "origins", 471, 466,
+            new_forms=("origins", "positive-origins", "mixed-origins"),
+        )
+
     def check_sample_layouts(
-        self, suite, repeats, distinct, faster=(), improved=None, recovered=()
+        self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=()
     ):
         import csv
         from collections import Counter
@@ -298,7 +305,12 @@ class SavedComparisons(unittest.TestCase):
                         a, b = sorted((left, right), key=lambda r: r["build"])
                         tag = (run["table"], b["name"], b["order"])
                         layout = (b["name"], b["form"], b["order"])
-                        if layout in missing:
+                        if b["form"] in new_forms:
+                            # Independent solution checks cover both coordinate systems.
+                            # Moving a clock can change the entire relaxation sequence.
+                            if b["status"] == "Optimal":
+                                self.assertLessEqual(float(b["residual"]), 1e-8, tag)
+                        elif layout in missing:
                             missing.remove(layout)
                             self.assertEqual(
                                 (a["status"], b["status"]), ("TimeLimit", "Optimal"), tag

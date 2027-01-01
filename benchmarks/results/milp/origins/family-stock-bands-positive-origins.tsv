@@ -1,0 +1,31 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented	translated	general_shifts
+1	positive-origins	49817364	generated	stock_bands-whole-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19556048	7180463	3.98		0.000107541	0.005962	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-whole-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	20409880	7002875	3.94		0.000095708	0.005359	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-scaled-33817453	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19402033	7159403	3.94		0.000084417	0.005422	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-scaled-33817453	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19461063	7155437	3.98		0.000101417	0.005585	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-signed-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	20535699	7092250	3.98		0.000095875	0.005987	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-signed-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19385116	6946547	3.94		0.000090958	0.005368	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-bands-33817453	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19969137	7279989	3.94		0.000103250	0.005471	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-bands-33817453	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19987180	6855447	4.0		0.000117750	0.005306	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-long-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	20867891	7499529	4.03		0.000110750	0.005914	1	1				0	18	18
+1	positive-origins	49817364	generated	stock_bands-long-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19864494	7085608	3.94		0.000118500	0.005616	1	1				0	18	18
+1	positive-origins	49817364	generated	stock_bands-whole-33817454	baseline	1	Optimal	opt	5652	5652	min	5.6520000000000000e3	5.6520000000000000e3	0.0	0	0	0	1	1	1e-08	20384255	7239234	3.95	0.000100875	0.000101917	0.005435	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-whole-33817454	jkopt	2	Optimal	opt	5652	5652	min	5.6520000000000000e3	5.6520000000000000e3	0.0	0	0	0	1	1	1e-08	21382164	7671446	3.97	0.000113500	0.000114834	0.006121	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-scaled-33817454	jkopt	1	Optimal	opt	5052	5052	min	5.0520000000000000e3	5.0520000000000000e3	0.0	0	0	0	1	1	1e-08	20471944	7103570	3.97	0.000108333	0.000109916	0.005353	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-scaled-33817454	baseline	2	Optimal	opt	5052	5052	min	5.0520000000000000e3	5.0520000000000000e3	0.0	0	0	0	1	1	1e-08	21414747	7754612	3.95	0.000098042	0.000098708	0.005567	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-signed-33817454	baseline	1	Optimal	opt	5519	5519	min	5.5190000000000000e3	5.5190000000000000e3	0.0	0	0	0	1	1	1e-08	20406701	7067392	3.95	0.000090625	0.000091583	0.005576	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-signed-33817454	jkopt	2	Optimal	opt	5519	5519	min	5.5190000000000000e3	5.5190000000000000e3	0.0	0	0	0	1	1	1e-08	20559349	7725293	4.0	0.000111750	0.000113291	0.006031	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-bands-33817454	jkopt	1	Optimal	opt	3770	3770	min	3.7700000000000000e3	3.7700000000000000e3	0.0	0	0	0	1	1	1e-08	23466634	10979727	4.0	0.000151750	0.000153583	0.006624	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-bands-33817454	baseline	2	Optimal	opt	3770	3770	min	3.7700000000000000e3	3.7700000000000000e3	0.0	0	0	0	1	1	1e-08	21501793	10815647	3.95	0.000121209	0.000121917	0.00772	1	1				0	10	10
+1	positive-origins	49817364	generated	stock_bands-long-33817454	baseline	1	Optimal	opt	8143	8143	min	8.1430000000000000e3	8.1430000000000000e3	0.0	0	0	0	1	1	1e-08	21097479	8396727	3.97	0.000107084	0.000107875	0.006591	1	1				0	18	18
+1	positive-origins	49817364	generated	stock_bands-long-33817454	jkopt	2	Optimal	opt	8143	8143	min	8.1430000000000000e3	8.1430000000000000e3	0.0	0	0	0	1	1	1e-08	21152551	7508682	4.03	0.000114709	0.000116584	0.005701	1	1				0	18	18
+1	positive-origins	49817364	generated	stock_bands-whole-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19985802	6969354	4.0		0.000098375	0.00552	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-whole-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19512616	6727892	3.94		0.000088667	0.005065	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-scaled-33817455	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	20453188	7269316	3.94		0.000081334	0.00559	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-scaled-33817455	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19491468	6708972	3.98		0.000101958	0.005251	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-signed-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19654587	7288284	3.98		0.000096500	0.005298	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-signed-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19534640	6927651	3.94		0.000089125	0.005058	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-bands-33817455	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	20188983	7161845	3.95		0.000092667	0.005534	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-bands-33817455	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19780444	6486330	4.02		0.000109666	0.005082	1	1				0	12	12
+1	positive-origins	49817364	generated	stock_bands-long-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	21613862	7320006	4.03		0.000141667	0.005621	1	1				0	21	21
+1	positive-origins	49817364	generated	stock_bands-long-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	22181316	7485247	3.98		0.000133708	0.005345	1	1				0	21	21

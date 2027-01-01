@@ -1,0 +1,9 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented	translated	general_shifts
+1	mixed-origins	72990059	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	367388756	59736392	7.39		0.011606625	0.017239	1	1				10	46	36
+1	mixed-origins	72990059	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2384	1	1	1e-08	2757916748	476073613	10.12		0.106122875	0.111301	0	0				10	46	36
+1	mixed-origins	72990064	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2336	1	1	1e-08	2777822084	478414947	10.09		0.106430792	0.112482	0	0				17	46	30
+1	mixed-origins	72990064	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	367562997	60246199	7.41		0.011563625	0.017423	1	1				17	46	30
+1	mixed-origins	72990068	unseen	neos-2656603-coxs	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	367836990	59758140	7.42		0.011659666	0.017342	1	1				19	46	32
+1	mixed-origins	72990068	unseen	neos-2656603-coxs	baseline	2	NodeLimit	inf			min		0.0000000000000000e0			1	2335	1	1	1e-08	2808825029	482028593	10.22		0.107437583	0.112823	0	0				19	46	32
+1	mixed-origins	72990089	unseen	neos-2656603-coxs	baseline	1	NodeLimit	inf			min		0.0000000000000000e0			1	2299	1	1	1e-08	2759582369	481051803	10.14		0.107254625	0.113093	0	0				14	53	30
+1	mixed-origins	72990089	unseen	neos-2656603-coxs	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	367935799	60395440	7.39		0.011654083	0.017101	1	1				14	53	30

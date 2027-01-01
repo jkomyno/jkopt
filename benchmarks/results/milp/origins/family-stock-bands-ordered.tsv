@@ -1,0 +1,31 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	ordered	original	generated	stock_bands-whole-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19122823	6764647	3.89		0.000086875	0.00545	1	1				0
+1	ordered	original	generated	stock_bands-whole-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19533416	6497700	3.94		0.000083083	0.005242	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817453	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19708730	6733366	3.94		0.000077458	0.005165	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817453	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19239419	6686795	3.92		0.000085250	0.005413	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19245230	6295050	3.89		0.000080250	0.005112	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19148139	6559503	3.94		0.000084291	0.005333	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817453	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19798117	6450908	3.94		0.000088209	0.005183	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817453	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	19569162	6715418	3.91		0.000106292	0.005197	1	1				0
+1	ordered	original	generated	stock_bands-long-33817453	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19640035	6745094	3.95		0.000079250	0.005246	1	1				0
+1	ordered	original	generated	stock_bands-long-33817453	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19874981	6668315	3.94		0.000086083	0.005327	1	1				0
+1	ordered	original	generated	stock_bands-whole-33817454	baseline	1	Optimal	opt	5652	5652	min	5.6520000000000000e3	5.6520000000000000e3	0.0	0	0	0	1	1	1e-08	20116330	6837935	3.95	0.000074959	0.000075625	0.005156	1	1				0
+1	ordered	original	generated	stock_bands-whole-33817454	jkopt	2	Optimal	opt	5652	5652	min	5.6520000000000000e3	5.6520000000000000e3	0.0	0	0	0	1	1	1e-08	20268032	6972784	3.91	0.000090209	0.000091292	0.005521	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817454	jkopt	1	Optimal	opt	5052	5052	min	5.0520000000000000e3	5.0520000000000000e3	0.0	0	0	0	1	1	1e-08	20187268	7097361	3.92	0.000084541	0.000085416	0.005458	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817454	baseline	2	Optimal	opt	5052	5052	min	5.0520000000000000e3	5.0520000000000000e3	0.0	0	0	0	1	1	1e-08	20358997	6810893	3.95	0.000085583	0.000086500	0.005302	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817454	baseline	1	Optimal	opt	5519	5519	min	5.5190000000000000e3	5.5190000000000000e3	0.0	0	0	0	1	1	1e-08	20062424	6606768	3.95	0.000075917	0.000076625	0.00511	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817454	jkopt	2	Optimal	opt	5519	5519	min	5.5190000000000000e3	5.5190000000000000e3	0.0	0	0	0	1	1	1e-08	20282627	6989611	3.89	0.000084999	0.000085750	0.005436	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817454	jkopt	1	Optimal	opt	3770	3770	min	3.7700000000000000e3	3.7700000000000000e3	0.0	0	0	0	1	1	1e-08	20408357	6540377	3.91	0.000087083	0.000087666	0.005126	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817454	baseline	2	Optimal	opt	3770	3770	min	3.7700000000000000e3	3.7700000000000000e3	0.0	0	0	0	1	1	1e-08	20719004	7038508	3.97	0.000095751	0.000096584	0.005353	1	1				0
+1	ordered	original	generated	stock_bands-long-33817454	baseline	1	Optimal	opt	8143	8143	min	8.1430000000000000e3	8.1430000000000000e3	0.0	0	0	0	1	1	1e-08	20621982	6986160	3.97	0.000086542	0.000087250	0.00525	1	1				0
+1	ordered	original	generated	stock_bands-long-33817454	jkopt	2	Optimal	opt	8143	8143	min	8.1430000000000000e3	8.1430000000000000e3	0.0	0	0	0	1	1	1e-08	20840974	7288113	3.92	0.000097208	0.000098125	0.005678	1	1				0
+1	ordered	original	generated	stock_bands-whole-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19360299	7105377	3.94		0.000086833	0.005593	1	1				0
+1	ordered	original	generated	stock_bands-whole-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19396707	6616197	3.95		0.000082583	0.005189	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817455	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19264196	6454088	3.94		0.000072250	0.00511	1	1				0
+1	ordered	original	generated	stock_bands-scaled-33817455	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	20118175	6691949	3.94		0.000086334	0.005397	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19709737	6412177	3.92		0.000082833	0.005071	1	1				0
+1	ordered	original	generated	stock_bands-signed-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	19391492	6859251	3.94		0.000084083	0.005335	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817455	baseline	1	Infeasible	inf			min					0	0	1	1	1e-08	19519705	6509283	3.95		0.000091791	0.005327	1	1				0
+1	ordered	original	generated	stock_bands-bands-33817455	jkopt	2	Infeasible	inf			min					0	0	1	1	1e-08	20667231	7109268	3.94		0.000102625	0.005358	1	1				0
+1	ordered	original	generated	stock_bands-long-33817455	jkopt	1	Infeasible	inf			min					0	0	1	1	1e-08	19933253	7030840	3.94		0.000085917	0.005155	1	1				0
+1	ordered	original	generated	stock_bands-long-33817455	baseline	2	Infeasible	inf			min					0	0	1	1	1e-08	20868760	7017542	3.97		0.000093000	0.005207	1	1				0

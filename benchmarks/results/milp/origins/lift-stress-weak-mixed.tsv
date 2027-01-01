@@ -1,0 +1,3 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	mixed	533219	miplib	glass4	jkopt	1	NumericalError	opt	1200012599.972384	1200012599.972384	min		1.2000126000000000e9			0	0	1	1	1e-08	468292003	142085071	6.17		0.032647250	0.039215	0	0				0
+1	mixed	533219	miplib	glass4	baseline	2	NumericalError	opt	1200012599.972384	1200012599.972384	min		1.2000126000000000e9			0	0	1	1	1e-08	2573446786	614747086	6.16		0.156222916	0.162771	0	0				0

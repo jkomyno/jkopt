@@ -518,6 +518,52 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
         self.assertEqual((generated, fresh, recovered, unchanged), (4704, 918, 76, 268))
 
+    def test_saved_origins_heap(self):
+        generated = recovered = timetables = controls = 0
+        covers = solved_before = solved_after = 0
+        for run, case, a, b in self.saved_pairs("origins", 44, (1671, 21, 28, 17)):
+            table = run["table"]
+            tag = (table, case["name"])
+            if table.startswith("heap-partition-"):
+                covers += 1
+                solved_before += a["status"] == "Optimal"
+                solved_after += b["status"] == "Optimal"
+                for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                    self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+                if b["status"] == "NodeLimit":
+                    self.assertEqual(a["status"], b["status"], tag)
+                    self.assertEqual(b["nodes"], "1", tag)
+                    continue
+            elif case["manifest"] == "generated":
+                generated += 1
+                for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                    self.assertLess(int(b[key]), int(a[key]), (tag, key))
+            elif table.startswith("heap-phase-"):
+                timetables += 1
+                self.assertEqual((a["status"], b["status"]), ("NodeLimit", "NodeLimit"), tag)
+                self.assertEqual(b["nodes"], "1", tag)
+                self.assertGreater(float(b["bound"]), float(a["bound"]), tag)
+                self.assertAlmostEqual(float(b["objective"]), 764772, places=5, msg=tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                continue
+            elif table.startswith("heap-probe-"):
+                if a["status"] != b["status"]:
+                    self.assertEqual(a["status"], "NodeLimit", tag)
+                    recovered += 1
+            else:
+                controls += 1
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+                continue
+
+            if case["status"] == "inf":
+                self.assertEqual(b["status"], "Infeasible", tag)
+            else:
+                self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+        self.assertEqual((covers, solved_before, solved_after), (95, 41, 73))
+        self.assertEqual((generated, recovered, timetables, controls), (1152, 40, 16, 264))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

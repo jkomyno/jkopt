@@ -262,8 +262,47 @@ class TimetableTrials(unittest.TestCase):
                     self.assertLessEqual(int(b[key]), int(a[key]))
                 self.assertLess(int(b["total_bytes"]), int(a["total_bytes"]))
 
+    def test_saved_origins_walks(self):
+        directory = TABLES / "origins"
+        expected = {
+            (suite, seed, cap, steps)
+            for suite in ("generated", "prices")
+            for seed in (27603911, 55271985, 23477992)
+            for cap, steps in (
+                (1, 0), (4, 0), (8, 0), (9, 0), (12, 0),
+                (16, 0), (18, 0), (1, 32), (1, 128),
+            )
+        }
+        expected.add(("grid", 62093849, 1_000_000_000, 0))
+        with (directory / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                if run["tool"] != "check_timetables":
+                    continue
+                opts = run["options"].split()
+                suite = opts[opts.index("--suite") + 1]
+                seed = int(opts[opts.index("--seed") + 1])
+                cap = int(opts[opts.index("--nodes") + 1])
+                steps = int(opts[opts.index("--iterations") + 1]) if "--iterations" in opts else 0
+                trial = (suite, seed, cap, steps)
+                self.assertIn(trial, expected)
+                expected.remove(trial)
+                count = {"generated": 30, "prices": 12, "grid": 96}[suite]
+                solved = count if suite == "grid" else 0
+                raised = 0
+                if cap <= 8 or (suite == "prices" and cap <= 16):
+                    raised = count
+                elif suite == "generated" and cap == 9:
+                    raised = 15
+                self.check_schedules(
+                    directory / (run["table"] + ".tsv"), opts,
+                    (count, solved, solved, raised), same_work=cap == 18,
+                    walk_bounds=True,
+                )
+        self.assertFalse(expected)
+
     def check_schedules(
-        self, table, opts, counts, *, better_points=0, same_work=False, screening=False
+        self, table, opts, counts, *, better_points=0, same_work=False,
+        screening=False, walk_bounds=False,
     ):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED
@@ -328,7 +367,15 @@ class TimetableTrials(unittest.TestCase):
                         pair[label] = row
                     a, b = pair["baseline"], pair["jkopt"]
                     self.assertGreaterEqual(b["accepted"], a["accepted"])
-                    if a["objective"] != b["objective"]:
+                    if walk_bounds:
+                        self.assertEqual(a["status"], b["status"])
+                        self.assertGreaterEqual(
+                            float(b["bound"]) + TOL, float(a["bound"])
+                        )
+                        self.assertAlmostEqual(
+                            float(a["objective"]), float(b["objective"]), delta=TOL
+                        )
+                    elif a["objective"] != b["objective"]:
                         limit = "NodeLimit" if screening else "TimeLimit"
                         self.assertEqual((a["status"], b["status"]), (limit, limit))
                         self.assertLess(float(b["objective"]), float(a["objective"]))
@@ -340,10 +387,16 @@ class TimetableTrials(unittest.TestCase):
                         if a["status"] != "TimeLimit":
                             for key in ("nodes", "iterations"):
                                 self.assertEqual(a[key], b[key])
-                    if pivots is not None:
+                    if walk_bounds and cap <= 8:
+                        self.assertEqual((int(a["nodes"]), int(b["nodes"])), (cap, cap))
+                        if pivots is not None:
+                            self.assertLessEqual(int(b["iterations"]), pivots)
+                    elif pivots is not None:
                         self.assertLess(int(b["nodes"]), int(a["nodes"]))
                         self.assertLess(int(b["instructions"]), int(a["instructions"]))
-                    if pivots is not None or (not screening and cap < 1_000_000_000):
+                    if not walk_bounds and (
+                        pivots is not None or (not screening and cap < 1_000_000_000)
+                    ):
                         self.assertLessEqual(int(b["iterations"]), int(a["iterations"]))
                     if screening or cap < 1_000_000_000:
                         raised += float(b["bound"]) > float(a["bound"]) + 1e-8

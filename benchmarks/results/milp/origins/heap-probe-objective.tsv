@@ -1,0 +1,13 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	objective	86936461	1	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	43	695556	629332
+1	objective	86936461	1	baseline	berlin_5_8_0	Optimal	62	62	0	0	0	43	695556	629332
+1	objective	86936461	1	baseline	glass4	Optimal	1200012600	1200012600	0	0	0	46	294629	205144
+1	objective	86936461	1	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	48	303133	205144
+1	objective	86936461	1	jkopt	nsa	Optimal	120	120	0	0	0	22	121192	105860
+1	objective	86936461	1	baseline	nsa	Optimal	120	120	0	0	0	109	177152	121164
+1	objective	37213711	1	baseline	berlin_5_8_0	Optimal	62	62	0	0	0	44	697092	629332
+1	objective	37213711	1	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	44	697092	629332
+1	objective	37213711	1	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	48	303133	205144
+1	objective	37213711	1	baseline	glass4	Optimal	1200012600	1200012600	0	0	0	46	294629	205144
+1	objective	37213711	1	baseline	nsa	Optimal	120	120	0	0	0	106	176288	121164
+1	objective	37213711	1	jkopt	nsa	Optimal	120	120	0	0	0	22	121192	105860

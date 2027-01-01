@@ -1,0 +1,25 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	positive-origins	85123145	1	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	30	563108	545204
+1	positive-origins	85123145	1	baseline	berlin_5_8_0	Optimal	62	62	0	0	0	24	521140	503236
+1	positive-origins	85123145	1	baseline	fhnw-binpack4-4	NodeLimit		0		1	3391	12499	105219548	1835108
+1	positive-origins	85123145	1	jkopt	fhnw-binpack4-4	Infeasible				0	0	828	521184	129300
+1	positive-origins	85123145	1	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	26	243860	162360
+1	positive-origins	85123145	1	baseline	glass4	NodeLimit	2100020600	800002400	0	1	72	1803	1026187	263658
+1	positive-origins	85123145	1	baseline	graphdraw-domain	NodeLimit	26574	12672	0	1	227	1448	1283057	684336
+1	positive-origins	85123145	1	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	34	79238	61440
+1	positive-origins	85123145	1	jkopt	neos-3046615-murg	Optimal	1600	1600	0	0	0	21	24018	18752
+1	positive-origins	85123145	1	baseline	neos-3046615-murg	NodeLimit		192		1	3354	8827	63334758	1021388
+1	positive-origins	85123145	1	baseline	nsa	NodeLimit	231	91.44793960908108	0	1	1181	4212	3050640	1355250
+1	positive-origins	85123145	1	jkopt	nsa	Optimal	120	120	0	0	0	11	49596	43592
+1	positive-origins	52111854	1	baseline	berlin_5_8_0	Optimal	62	62	0	0	0	24	521140	503236
+1	positive-origins	52111854	1	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	30	563108	545204
+1	positive-origins	52111854	1	jkopt	fhnw-binpack4-4	Infeasible				0	0	828	521184	129540
+1	positive-origins	52111854	1	baseline	fhnw-binpack4-4	NodeLimit		0		1	3492	12454	107875014	1812144
+1	positive-origins	52111854	1	baseline	glass4	NodeLimit	1900018600	800002400	0	1	72	1803	1026187	263658
+1	positive-origins	52111854	1	jkopt	glass4	Optimal	1200012600	1200012600	0	0	0	26	243860	162360
+1	positive-origins	52111854	1	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	34	79238	61440
+1	positive-origins	52111854	1	baseline	graphdraw-domain	NodeLimit	32256	12672	0	1	227	1458	1282281	684888
+1	positive-origins	52111854	1	baseline	neos-3046615-murg	NodeLimit		192		1	3284	8446	62623222	1007532
+1	positive-origins	52111854	1	jkopt	neos-3046615-murg	Optimal	1600	1600	0	0	0	21	24018	18752
+1	positive-origins	52111854	1	jkopt	nsa	Optimal	120	120	0	0	0	11	49596	43592
+1	positive-origins	52111854	1	baseline	nsa	NodeLimit	231	91.44793960908108	0	1	1197	4395	3106896	1413618
