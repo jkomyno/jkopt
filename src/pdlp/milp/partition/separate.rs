@@ -206,16 +206,18 @@ pub(in crate::pdlp::milp) fn strengthen(
 }
 
 pub(in crate::pdlp::milp) fn append(solver: &mut Solver, cuts: Vec<Cut>, rhs: f64) -> Option<()> {
-    let rows = cuts.iter().map(|(cols, values)| (cols, values, rhs));
-    let (a, b) = extend_upper(solver.problem(), rows)?;
+    let extra = cuts.iter().map(|(cols, _)| cols.len()).sum();
+    let rows = cuts.into_iter().map(|(cols, values)| (cols, values, rhs));
+    let (a, b) = extend_upper(solver.problem(), extra, rows)?;
     revise_rows(solver, a, b, None)
 }
 
 pub(in crate::pdlp::milp) fn append_many(solver: &mut Solver, cuts: Vec<(Cut, f64)>) -> Option<()> {
+    let extra = cuts.iter().map(|((cols, _), _)| cols.len()).sum();
     let rows = cuts
-        .iter()
-        .map(|((cols, values), rhs)| (cols, values, *rhs));
-    let (a, b) = extend_upper(solver.problem(), rows)?;
+        .into_iter()
+        .map(|((cols, values), rhs)| (cols, values, rhs));
+    let (a, b) = extend_upper(solver.problem(), extra, rows)?;
     revise_rows(solver, a, b, None)
 }
 

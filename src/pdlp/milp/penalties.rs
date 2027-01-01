@@ -210,7 +210,8 @@ impl Search<'_> {
 
         edges.sort_unstable();
         edges.dedup();
-        let cuts = edges.iter().map(|&(u, v)| {
+        let extra = 2 * edges.len();
+        let cuts = edges.into_iter().map(|(u, v)| {
             // The right side is sorted by original column. A paid bit
             // has value x or 1 - x. Their sum must be at least one.
             let pair = [self.right[usize::from(u)], self.right[usize::from(v)]];
@@ -219,7 +220,7 @@ impl Search<'_> {
             let rhs = f64::from(pair[0].reversed) + f64::from(pair[1].reversed) - 1.;
             (cols, weights, rhs)
         });
-        let (a, b) = super::extend_upper(p, cuts)?;
+        let (a, b) = super::extend_upper(p, extra, cuts)?;
         p.with_linear_rows(a, b)
     }
 

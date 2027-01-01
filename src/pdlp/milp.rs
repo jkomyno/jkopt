@@ -629,11 +629,12 @@ fn copy_prefix<T: Copy>(values: &[T], length: usize) -> Vec<T> {
     buffer
 }
 
-// Accept borrowed sparse rows or fixed-size arrays. Size both buffers
-// from the row iterator without materializing another batch of cuts.
+// Consume each row as it is copied so its storage is released
+// before constructing the new bounds and updating the basis.
 fn extend_upper<C: AsRef<[u32]>, V: AsRef<[f64]>>(
     p: &Problem,
-    cuts: impl ExactSizeIterator<Item = (C, V, f64)> + Clone,
+    extra: usize,
+    cuts: impl ExactSizeIterator<Item = (C, V, f64)>,
 ) -> Option<(crate::Csr<f64>, Bounds)> {
     if cuts.len() == 0 {
         return None;
@@ -641,11 +642,8 @@ fn extend_upper<C: AsRef<[u32]>, V: AsRef<[f64]>>(
 
     let a = p.constraints();
     let height = p.num_rows().checked_add(cuts.len())?;
-    let entries = cuts.clone().try_fold(a.nnz(), |n, (cols, _, _)| {
-        n.checked_add(cols.as_ref().len())
-    })?;
+    let entries = a.nnz().checked_add(extra)?;
     u32::try_from(entries).ok()?;
-
     u32::try_from(height).ok()?;
 
     let mut ptr = copy_prefix(a.row_ptr(), height + 1);
