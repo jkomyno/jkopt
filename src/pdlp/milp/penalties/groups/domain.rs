@@ -196,7 +196,7 @@ impl Domain {
         let mut pending = conflict;
 
         for _ in 0..8 {
-            if conflict.count_ones() <= 2 || pending == 0 || stop() {
+            if conflict.count_ones() <= 2 || stop() {
                 break;
             }
 

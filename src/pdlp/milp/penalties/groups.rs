@@ -224,7 +224,8 @@ pub(in crate::pdlp::milp) fn solve(
         selected = masks::minimum(&cost[..n], &edges[..start], &mut work, &stop)?;
     }
 
-    for slot in start..start + 32 {
+    const LEARN: usize = 32;
+    for slot in start..start + LEARN {
         if stop() {
             return None;
         }
@@ -243,8 +244,9 @@ pub(in crate::pdlp::milp) fn solve(
 
         // Every feasible payment must hit this set. Reprice the
         // cover from scratch and discard all conditional bounds.
-        // Avoid extra work on covers that settle after a few cuts.
-        if slot - start >= 4 {
+        // Spend extra work reducing conflicts only after the
+        // ordinary loop has used half its clause budget.
+        if slot - start >= LEARN / 2 {
             conflict = original.shrink(gates, conflict, &stop);
         }
 
