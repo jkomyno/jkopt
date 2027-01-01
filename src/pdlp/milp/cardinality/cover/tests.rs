@@ -741,3 +741,41 @@ fn total_capacity_comparison_handles_all_terms_on_one_column() {
     assert_eq!(best.bound, 1);
     assert!(best.tight().is_empty());
 }
+
+#[test]
+fn dependent_cycle_counts_can_change_after_rounding() {
+    // All four adjacent sums must equal two. Both (1,1,1,1) and
+    // (2,0,2,0) work. Only the latter satisfies the singleton rows.
+    let supports = [0, 1, 2, 3].map(|i| {
+        (0..20)
+            .filter(|&j| j / 5 == i || j / 5 == (i + 1) % 4)
+            .map(|j| (j as u8, 1))
+            .collect::<Vec<_>>()
+    });
+
+    let mut rows = supports
+        .iter()
+        .map(|t| Row {
+            terms: t,
+            demand: 2,
+            ..Row::default()
+        })
+        .collect::<Vec<_>>();
+
+    let forced = [[(0, 1)], [(1, 1)], [(10, 1)], [(11, 1)]];
+    rows.extend(forced.iter().map(|t| Row {
+        terms: t,
+        demand: 1,
+        ..Row::default()
+    }));
+
+    for _ in 0..rows.len() {
+        let overlap = repeated_bound(&rows, 20);
+        assert_eq!(overlap.bound, 4);
+        assert_eq!(overlap.tight().len(), 4);
+        let x = propose::grouped(&rows, &mut [0.5; 20], &overlap, &mut 65536, &|| false).unwrap();
+        assert_eq!(x[..20].iter().filter(|&&b| b).count(), 4);
+        assert!(rows.iter().all(|row| row.missing(&x) <= 0));
+        rows.rotate_right(1);
+    }
+}

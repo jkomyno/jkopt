@@ -145,6 +145,23 @@ pub(super) fn losses(
     cost
 }
 
+// Independent columns modulo two are independent over the reals.
+// Thus the equalities uniquely determine the counts for these
+// classes. Dependence here is only a reason to try other counts,
+// never evidence against a point or a bound.
+fn independent(mut column: u64, pivots: &mut [u64; MASK_BITS]) -> bool {
+    while column != 0 {
+        let at = &mut pivots[column.trailing_zeros() as usize];
+
+        if *at == 0 {
+            *at = column;
+            return true;
+        }
+        column ^= *at;
+    }
+    false
+}
+
 // Pack the column restricted to tight rows into one word. Switches
 // in the same class make identical contributions. Estimate the
 // class counts by projecting the existing fractional point onto the
@@ -161,6 +178,7 @@ pub(super) fn grouped(
     let mut width = n;
     let tight = overlap.tight();
 
+    let mut parity = 0u64;
     let mut offset = 0;
     let mut projections = [(0., 0.); MASK_BITS];
 
@@ -191,6 +209,7 @@ pub(super) fn grouped(
             masks[usize::from(j)] |= value << offset;
         }
 
+        parity |= 1 << offset;
         offset += bits;
     }
 
@@ -222,7 +241,11 @@ pub(super) fn grouped(
     let mut x = [false; WIDTH];
     let mut count = 0;
 
+    let mut pivots = [0u64; MASK_BITS];
+    let mut unique = true;
+
     for class in order[..n].chunk_by(|&a, &b| masks[a] == masks[b]) {
+        unique = unique && independent(masks[class[0]] & parity, &mut pivots);
         let quota = class.iter().map(|&j| y[j]).sum::<f64>().round() as usize;
 
         for &j in class.get(..quota)? {
@@ -235,9 +258,10 @@ pub(super) fn grouped(
         return None;
     }
 
-    // Swaps with equal masks preserve every tight row. The search
-    // still checks all deficits and keeps half its scans for fallback.
-    walk(rows, n, &mut x, Some(&masks), work, stop)?.then_some(x)
+    // At first, preserve the proposed counts. If uniqueness is
+    // unclear, allow other swaps after one move per column.
+    let preserve = if unique { usize::MAX } else { n };
+    walk(rows, n, &mut x, Some((&masks, preserve)), work, stop)?.then_some(x)
 }
 
 // The unrestricted search starts by dropping a switch from the full cover.
@@ -258,7 +282,7 @@ fn walk(
     rows: &[Row<'_>],
     n: usize,
     best: &mut Set,
-    groups: Option<&[u64; WIDTH]>,
+    groups: Option<(&[u64; WIDTH], usize)>,
     work: &mut usize,
     stop: &impl Fn() -> bool,
 ) -> Option<bool> {
@@ -353,7 +377,8 @@ fn walk(
             for (t, &loss) in cost[i][..count.max(1)].iter().enumerate() {
                 let add = offers.get(t).copied();
 
-                if let Some(masks) = groups
+                if let Some((masks, preserve)) = groups
+                    && turn < preserve
                     && !add.is_some_and(|j| masks[i] == masks[j])
                 {
                     continue;
