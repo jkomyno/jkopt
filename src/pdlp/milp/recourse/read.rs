@@ -28,6 +28,37 @@ fn divisible(p: &Problem, i: usize, side: f64, divisor: f64) -> bool {
     divisor.abs() == 1. || exact(side) && entries(p, i).all(|(_, v)| exact(v))
 }
 
+// Rewrite a switch-only quota in the direction in which all
+// activations have positive coefficients. Only exact shifts may be
+// used to recognize compulsory responses and pairwise conflicts.
+fn quota(p: &Problem, i: usize, active: &[i8]) -> Option<f64> {
+    let (j, v) = entries(p, i).next()?;
+    let sign = v.signum() * f64::from(active[j]);
+    let mut cap = if sign > 0. {
+        p.row_bounds().upper()[i]
+    } else {
+        -p.row_bounds().lower()[i]
+    };
+
+    if !cap.is_finite() {
+        return None;
+    }
+    for (j, a) in entries(p, i) {
+        if sign * a * f64::from(active[j]) <= 0. {
+            return None;
+        }
+        if active[j] < 0 {
+            let (lo, hi) = rounding::sum(cap, -sign * a);
+
+            if lo != hi || !lo.is_finite() {
+                return None;
+            }
+            cap = lo;
+        }
+    }
+    Some(cap)
+}
+
 fn capacity(v: f64) -> Option<u32> {
     let scaled = v * 256.;
     ((0.0..=1e9).contains(&scaled) && scaled.fract() == 0.).then_some(scaled as u32)
@@ -63,15 +94,15 @@ impl Model {
 
         let mut gate = vec![n; n];
 
-        let mut claimed = vec![false; n];
+        let mut active = vec![0_i8; n];
 
         for i in 0..p.num_rows() {
             if p.constraints().row(i).0.len() != 2 {
                 continue;
             }
 
-            for (s, b) in [(1., rows.upper()[i]), (-1., rows.lower()[i])] {
-                if b != 0. {
+            for (s, b) in [(1., rows.upper()[i]), (-1., -rows.lower()[i])] {
+                if !b.is_finite() || b < 0. {
                     continue;
                 }
 
@@ -81,20 +112,30 @@ impl Model {
                     continue;
                 };
 
-                if let Some((k, _)) = entries(p, i).find(|&(k, v)| binary[k] && v * s < 0.) {
-                    if gate[j] == k {
+                // Either x <= M y or x <= M (1-y). Keep the
+                // original columns so postsolve never needs a copy.
+                if let Some((k, v)) = entries(p, i).find(|&(k, _)| binary[k]) {
+                    let direction = if b == 0. && v * s < 0. {
+                        1
+                    } else if v * s == b && b > 0. {
+                        -1
+                    } else {
+                        continue;
+                    };
+
+                    if gate[j] == k && active[k] == direction {
                         continue;
                     }
-                    if gate[j] != n || claimed[k] {
+                    if gate[j] != n || active[k] != 0 {
                         return None;
                     }
-                    claimed[k] = true;
+                    active[k] = direction;
                     gate[j] = k;
                 }
             }
         }
 
-        if ids.iter().any(|&j| !claimed[j]) {
+        if ids.iter().any(|&j| active[j] == 0) {
             return None;
         }
 
@@ -129,34 +170,6 @@ impl Model {
             let b = rows.lower()[i];
             let h = rows.upper()[i];
 
-            if entries(p, i).all(|(j, _)| binary[j]) {
-                let sign = if b < 0. && b.is_finite() { -1. } else { 1. };
-                let cap = if sign < 0. { -b } else { h };
-
-                if !cap.is_finite() || !entries(p, i).all(|(_, v)| v * sign > 0.) {
-                    continue;
-                }
-
-                if cap == 1. && entries(p, i).all(|(_, v)| v * sign == 1.) {
-                    switches.push(i);
-                }
-                if p.constraints().row(i).0.len() <= 48 {
-                    for (j, a) in entries(p, i) {
-                        for (k, v) in entries(p, i) {
-                            if c[j] > 0.
-                                && c[k] > 0.
-                                && j != k
-                                && rounding::sum(sign * a, sign * v).0 > cap
-                            {
-                                conflicts[j].push(k);
-                            }
-                        }
-                    }
-                }
-
-                continue;
-            }
-
             if b == 0. || b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
                 continue;
             }
@@ -169,10 +182,13 @@ impl Model {
                 let mut routes = Vec::with_capacity(p.constraints().row(i).0.len());
 
                 for (j, _) in entries(p, i) {
-                    if primary[j] || c[gate[j]] <= 0. {
+                    if primary[j] || c[gate[j]] * f64::from(active[gate[j]]) <= 0. {
                         return None;
                     }
+                    // Mark both columns. Only primary switches
+                    // participate in support conflicts.
                     primary[j] = true;
+                    primary[gate[j]] = true;
                     routes.push(slot[j]);
                 }
                 demands.push(Demand {
@@ -186,6 +202,28 @@ impl Model {
         // response equation can change every flow price, and shifting
         // an exact choice can give every branch a nonzero fee.
         for i in 0..p.num_rows() {
+            if entries(p, i).all(|(j, _)| binary[j]) {
+                let Some(cap) = quota(p, i, &active) else {
+                    continue;
+                };
+
+                if entries(p, i).all(|(_, v)| v.abs() == cap) {
+                    switches.push(i);
+                }
+
+                if p.constraints().row(i).0.len() <= 48 {
+                    for (j, a) in entries(p, i).filter(|&(j, _)| primary[j]) {
+                        for (k, v) in entries(p, i) {
+                            if primary[k] && j != k && rounding::sum(a.abs(), v.abs()).0 > cap {
+                                conflicts[j].push(k);
+                            }
+                        }
+                    }
+                }
+
+                continue;
+            }
+
             if rows.lower()[i] != 0.
                 || rows.upper()[i] != 0.
                 || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.)
@@ -416,6 +454,7 @@ impl Model {
             responses,
             charges,
             gate,
+            active,
             conflicts,
         })
     }

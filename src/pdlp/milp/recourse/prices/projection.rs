@@ -105,7 +105,8 @@ impl Model {
             cost[n + i] = -(d.amount as f64);
 
             for &j in &d.routes {
-                base[j] += p.objective()[self.gate[j]] / d.amount as f64;
+                base[j] += p.objective()[self.gate[j]] * f64::from(self.active[self.gate[j]])
+                    / d.amount as f64;
             }
         }
         for (i, z) in self.charges.iter().enumerate() {

@@ -57,6 +57,8 @@ struct Model {
     column: Vec<usize>,
     slot: Vec<usize>,
     gate: Vec<usize>,
+    // At a raw switch column, +1 opens at one and -1 opens at zero.
+    active: Vec<i8>,
     conflicts: Vec<Vec<usize>>,
 }
 

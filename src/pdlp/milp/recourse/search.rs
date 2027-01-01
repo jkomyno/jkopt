@@ -57,6 +57,11 @@ impl Model {
                 );
         }
 
+        for &k in &self.gate {
+            if self.active[k] < 0 {
+                point[k] = 1. - point[k];
+            }
+        }
         point
     }
 

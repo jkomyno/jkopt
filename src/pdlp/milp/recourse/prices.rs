@@ -54,8 +54,21 @@ impl Model {
 
         for (j, &k) in self.gate.iter().enumerate() {
             unit[j] = ticks(p.objective()[self.column[j]])?;
-            fee[j] = ticks(p.objective()[k])?;
-            magnitude += fee[j].abs() as i128;
+            let price = p.objective()[k];
+            fee[j] = ticks(price * f64::from(self.active[k]))?;
+            magnitude += i128::from(fee[j].abs());
+
+            if self.active[k] < 0 {
+                // c*y = c - c*(1-y). Round both terms down.
+                let shift = ticks(price)?;
+                magnitude += i128::from(shift.abs());
+
+                if magnitude > MAX {
+                    return None;
+                }
+
+                lower += shift;
+            }
         }
 
         magnitude +=

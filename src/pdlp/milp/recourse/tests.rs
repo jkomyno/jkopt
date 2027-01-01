@@ -565,3 +565,56 @@ fn include_the_selected_fee_only_for_a_compulsory_response() {
         .unwrap();
     assert!(Model::read(&p, IDS).is_none());
 }
+
+#[test]
+fn recover_every_choice_of_reversed_fee_and_response_switches() {
+    for sign in [-1., 1.] {
+        let p = instance(2.5, sign, true);
+
+        for mask in 0..64 {
+            let reversed = |j: usize| IDS.contains(&j) && mask & (1 << (j - 6)) != 0;
+            let mut rows = vec![];
+            let mut lo = p.row_bounds().lower().to_vec();
+            let mut hi = p.row_bounds().upper().to_vec();
+
+            for i in 0..p.num_rows() {
+                for (j, a) in read::entries(&p, i) {
+                    let v = if reversed(j) {
+                        lo[i] -= a;
+                        hi[i] -= a;
+                        -a
+                    } else {
+                        a
+                    };
+                    rows.push((i, j, v));
+                }
+            }
+            let mut c = p.objective().to_vec();
+            let mut offset = p.offset();
+
+            for &j in IDS {
+                if reversed(j) {
+                    offset += c[j];
+                    c[j] = -c[j];
+                }
+            }
+            let q = Problem::minimize(
+                c,
+                Csr::from_triplets(p.num_rows(), p.num_vars(), rows).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                p.var_bounds().clone(),
+            )
+            .unwrap()
+            .with_offset(offset)
+            .unwrap();
+            let (point, bound) = trial(&q, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+            assert_eq!(point.objective, optimum(2.5));
+            assert!(bound <= point.objective && point.objective - bound <= 1e-8 * point.objective);
+
+            for &j in IDS {
+                let open = point.x[j - 6] > 0.;
+                assert_eq!(point.x[j] == 1., open != reversed(j));
+            }
+        }
+    }
+}
