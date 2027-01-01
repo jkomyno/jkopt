@@ -1,6 +1,6 @@
 //! Read a relaxation. Every discarded condition is checked on the lift.
 
-use super::super::super::{links::gated_columns, rounding::product, units};
+use super::super::super::{links::gated_columns, units};
 use super::{Bill, Inventory, PRICE, Period, Problem, QUANTITY, binary_mask, effort};
 
 // Up to 1,024 switches, 1,024 order and stock pairs and sixteen bills.
@@ -14,6 +14,30 @@ const MAX_WORK: u64 = 1 << 24;
 pub(super) fn scaled(v: f64, scale: f64, bits: u32) -> Option<i128> {
     let n = v * scale;
     (n.fract() == 0. && n.abs() <= (1_u128 << bits) as f64).then_some(n as i128)
+}
+
+// A bill can be repriced by an equality. Its exact contribution may
+// need more than the 53 bits of one binary64 number. Keep both pieces
+// on the same integer price scale as the direct charge.
+pub(super) fn bill_rate(price: f64, ratio: f64) -> Option<i128> {
+    let rounded = price * ratio;
+    let high = scaled(rounded, PRICE, 80)?;
+
+    // Reject underflow before relying on a fused residual. Once
+    // the rounded magnitude reaches 2^-60, all 106 possible
+    // product bits are in the normal range.
+    if high == 0 {
+        return (price == 0. || ratio == 0.).then_some(0);
+    }
+
+    let tail = price.mul_add(ratio, -rounded);
+
+    if tail == 0. {
+        return Some(high);
+    }
+    let low = scaled(tail, PRICE, 80)?;
+    let rate = high + low;
+    (rate.abs() <= 1 << 80).then_some(rate)
 }
 
 fn amount(v: f64) -> Option<u32> {
@@ -216,14 +240,8 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
                 {
                     return None;
                 }
-                let (lo, hi) = product(cost, ratio);
-
-                if lo != hi {
-                    return None;
-                }
-
                 let r = &mut rates[j as usize];
-                *r += scaled(lo, PRICE, 80)?;
+                *r += bill_rate(cost, ratio)?;
 
                 if r.abs() > 1 << 80 {
                     return None;

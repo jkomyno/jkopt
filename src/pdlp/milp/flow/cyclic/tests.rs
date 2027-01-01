@@ -102,15 +102,52 @@ fn rescaled_bill_and_direct_prices_can_share_an_order() {
 }
 
 #[test]
-fn a_rounded_bill_ratio_or_product_does_not_certify_an_optimum() {
+fn keep_a_bill_product_with_more_than_53_bits_on_the_price_grid() {
     let ids = [4, 5, 6];
+
+    for maximize in [false, true] {
+        let mut p = example(true, maximize);
+        let mut cost = p.objective().to_vec();
+        let price = 1f64.next_up();
+        cost[7] = p.sense().sign() * price;
+        p.set_objective(cost).unwrap();
+        let model = Inventory::read(&p, &ids, &|| false).unwrap();
+        let unit = read::scaled(price, PRICE, 80).unwrap();
+        assert_ne!(6 * unit, read::scaled(6. * price, PRICE, 80).unwrap());
+        assert_eq!(model.rates[0], 6 * unit);
+        assert_eq!(model.rates[6], 7 * unit);
+        let point = solve(&p, &ids, 0., || false).unwrap();
+        assert_eq!(point.x[7], 10.);
+        assert_eq!(point.objective, p.objective_value(&point.x));
+    }
+}
+
+#[test]
+fn bill_products_match_integer_arithmetic_for_both_signs() {
+    // The factors are exactly representable. Their products often
+    // lose low bits in a single floating-point multiplication.
+    for i in 1..=1024_i128 {
+        let a = (1_i128 << 52) + i * 19;
+        let b = i * 7 - 3456;
+        let price = b as f64 / 256.;
+        let ratio = a as f64 / (1_u64 << 52) as f64;
+        assert_eq!(read::bill_rate(price, ratio), Some(a * b));
+        assert_eq!(read::bill_rate(price, -ratio), Some(-a * b));
+    }
+}
+
+#[test]
+fn reject_rounded_bill_ratios_and_products_outside_the_price_grid() {
     let inexact = scaled_bill(true, false, 1f64.next_up());
-    assert!(Inventory::read(&inexact, &ids, &|| false).is_none());
-    let mut p = example(true, false);
-    let mut cost = p.objective().to_vec();
-    cost[7] = 1f64.next_up();
-    p.set_objective(cost).unwrap();
-    assert!(Inventory::read(&p, &ids, &|| false).is_none());
+    assert!(Inventory::read(&inexact, &[4, 5, 6], &|| false).is_none());
+    let adjacent = 1f64.next_up();
+    assert!(read::scaled(adjacent * adjacent, PRICE, 80).is_some());
+    assert_eq!(read::bill_rate(adjacent, adjacent), None);
+    assert_eq!(read::bill_rate(1. / PRICE, 0.5), None);
+    assert_eq!(read::bill_rate(1. / PRICE, f64::from_bits(1)), None);
+    assert_eq!(read::bill_rate(1., 1_048_576.), Some(1 << 80));
+    assert_eq!(read::bill_rate(adjacent, 1_048_576.), None);
+    assert_eq!(read::bill_rate(0., f64::MAX), Some(0));
 }
 
 #[test]
