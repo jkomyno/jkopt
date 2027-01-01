@@ -339,15 +339,22 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   original went from 169,133 to 168,142 pivots and from 117 to
   102 allocation requests. At one second on 42 fresh inputs,
   completions rose from 114 to 120 in 126 trials.
+- [x] **Resolve optional reservations and split inventory bills.**
+  On [21,700 generated trials](benchmarks/milp-optional-paths.md),
+  3,804 passes rose to 21,700 with no LP relaxations. Requests
+  fell 85.74% on 4,704 matched generated pairs. The sample passed
+  24/24 audited and 23/24 supplied across 297 trials per model.
+  Two price transfers on `neos-3627168-kasai` stopped timing out.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-branches.md#wider-controls)
-  reached 56/72 supplied and 60/72 audited. Twelve inputs timed
-  out. Of the 60 unfinished searches, 17 bounds strengthened
-  and seven weakened beyond `1e-8`. At matching LP limits, all
-  bounds and incumbents agreed. Total time fell 1.43%, though
-  `gen-ip021` took 9.17% longer. Mixed copies reached 59 audited
-  with 13 timeouts. Transferred costs reached 54/72 audited or
-  51/72 with other changes. Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)
+  [latest five rounds](benchmarks/milp-optional-paths.md#wider-controls)
+  reached 57/72 supplied and 61/72 audited. `berlin_5_8_0` finished
+  on all 72 additional layouts. Eleven inputs timed out in each
+  original round. Of the 55 unfinished searches, 16 bounds
+  strengthened and 11 weakened beyond `1e-8`. At matching LP limits,
+  bounds and incumbents agreed. `neos-1396125` took 3.16% longer.
+  Mixed copies reached 60 audited with 12 timeouts. Transferred
+  costs reached 55/72 audited or 52/72 with other changes.
+  Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)
   still time out. At 120,000 pivots 46 of 84 trials stopped
   early, including all 24 trials with changed fares.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)

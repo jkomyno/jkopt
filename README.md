@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [225 trials per model](benchmarks/milp-branches.md#full-sample),
+Across [297 trials per model](benchmarks/milp-optional-paths.md#results-on-public-models),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -158,18 +158,20 @@ differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [225 trials each](benchmarks/milp-branches.md#full-sample) | 5,175/5,400 | 5,400/5,400 |
-| 72 models, each of five rounds | 56/72 | 60/72 |
-| 72 with shifts and other changes | 56/72 | 60/72 |
-| 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-branches.md#wider-controls) | 51/72 | 54/72 |
-| 72 with transfers and other changes | 48/72 | 51/72 |
+| 24 models, [297 trials each](benchmarks/milp-optional-paths.md#results-on-public-models) | 6,831/7,128 | 7,128/7,128 |
+| 72 models, each of five rounds | 57/72 | 61/72 |
+| 72 with shifts and other changes | 57/72 | 61/72 |
+| 72 with signed copies and other changes | 56/72 | 60/72 |
+| 72 with [transferred costs](benchmarks/milp-optional-paths.md#wider-controls) | 52/72 | 55/72 |
+| 72 with transfers and other changes | 49/72 | 52/72 |
 
-On the public sample, `neos-3610040-iskar` saved both LPs in
-each trial. Total sample time fell 0.82% and instructions fell
-0.72%. The [wider panel](benchmarks/milp-branches.md#wider-controls)
-still has 12 timeouts on the original inputs. In a separate
-[timetable comparison](benchmarks/milp-dual-checks.md),
+On the [wider panel](benchmarks/milp-optional-paths.md#wider-controls),
+the solver reached 62 on `berlin_5_8_0` on all 72 additional
+layouts. Each took under 40 ms. The previous build timed out
+on all 72. Eleven of the original models still time out.
+At matched LP limits all 55 unfinished pairs returned the same
+bounds and incumbents. Instructions rose 0.35% on these pairs.
+In a separate [timetable comparison](benchmarks/milp-dual-checks.md),
 `timtab1` used 10.05% fewer LPs and 9.53% less solve time over
 225 trials. All objectives, bounds and residuals matched.
 
@@ -179,16 +181,18 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Optional reservations and inventory](benchmarks/milp-optional-paths.md) | 3,804 → 21,700 | 0 |
 | [Shared switches](benchmarks/milp-branches.md) | 8,030 → 15,888 | 0 |
 | [Large private slacks](benchmarks/milp-slacks.md) | 314 → 10,152 | 0 |
 | [Shared production](benchmarks/milp-horizons.md#one-lp-per-solve) | 6,807 → 10,702 | 0 |
 | [Purchased capacity](benchmarks/milp-purchases.md#generated-orders) | 4,177 → 19,344 | 0 |
 | [Scheduling](benchmarks/milp-loads.md) | 2,448 → 3,808 | 1 |
 
-The shared switch trials cover 2,288 models, including 724 held
-back until the solver was frozen. Total solve time fell from 81.64
-to 3.04 seconds. [Allocation requests](benchmarks/milp-branches.md#allocation-counts)
-fell 82.78%. A separate study of
+The optional reservation and inventory trials cover 1,568 models,
+including 306 generated after the solver was frozen. Solve time
+fell from 20.18 to 5.30 seconds. On 4,704 matched generated pairs,
+[allocation requests](benchmarks/milp-optional-paths.md#allocation-counts)
+fell 85.74% and requested bytes fell 86.65%. A separate study of
 [`glass4` rewrites](benchmarks/milp-placements.md#rewriting-glass4)
 still has 136 numerical failures in 645 trials.
 
