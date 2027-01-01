@@ -2,18 +2,28 @@
 //! by the switches whose rows produced the conflicting bounds.
 //! Bounds on the original variables hold for every choice of payments.
 
-use super::super::{Signed, bounds, sum};
+use super::super::{Pair, Signed, bounds, sum};
 use super::{Gate, Problem, bits, rows};
+use crate::pdlp::rounding::quotient;
 
 // Combining two unpaid rows eliminates every coordinate where
-// their signs differ. Keep unit coefficients so the same propagation
-// handles both the original requirements and their sums.
-fn requirements(gates: &[Gate], paid: u128) -> impl Iterator<Item = (u128, Signed, f64)> + '_ {
+// their signs differ. Same-sign coordinates contribute twice.
+fn requirements(gates: &[Gate], paid: u128) -> impl Iterator<Item = (u128, Pair, f64)> + '_ {
     let active = gates
         .iter()
         .enumerate()
         .filter(move |&(i, _)| paid & (1 << i) == 0);
-    let singles = active.clone().map(|(i, g)| (1u128 << i, g.terms, g.margin));
+
+    let singles = active.clone().map(|(i, g)| {
+        (
+            1u128 << i,
+            Pair {
+                single: g.terms,
+                double: Signed::default(),
+            },
+            g.margin,
+        )
+    });
 
     let pairs = active
         .filter(|_| gates.len() <= 32)
@@ -29,15 +39,10 @@ fn requirements(gates: &[Gate], paid: u128) -> impl Iterator<Item = (u128, Signe
                 if a.positive & b.negative == 0 && a.negative & b.positive == 0 {
                     return None;
                 }
-                let pair = a.pair(b);
-
-                if pair.double.positive | pair.double.negative != 0 {
-                    return None;
-                }
 
                 Some((
                     (1u128 << i) | (1u128 << j),
-                    pair.single,
+                    a.pair(b),
                     sum(g.margin, h.margin).0,
                 ))
             })
@@ -73,14 +78,16 @@ impl Domain {
         Some(Self { low, high })
     }
 
-    fn slack(&self, terms: Signed, margin: f64) -> f64 {
+    fn slack(&self, terms: Pair, margin: f64) -> f64 {
         let mut slack = -margin;
 
-        for k in bits(terms.positive) {
-            slack = sum(slack, self.high[k]).1;
-        }
-        for k in bits(terms.negative) {
-            slack = sum(slack, -self.low[k]).1;
+        for mask in [terms.single, terms.double] {
+            for k in bits(mask.positive) {
+                slack = sum(slack, self.high[k]).1;
+            }
+            for k in bits(mask.negative) {
+                slack = sum(slack, -self.low[k]).1;
+            }
         }
         slack
     }
@@ -125,10 +132,10 @@ impl Domain {
                 let slack = self.slack(terms, margin);
 
                 if EXPLAIN {
-                    for k in bits(terms.positive) {
+                    for k in bits(terms.single.positive) {
                         cause |= upper[k];
                     }
-                    for k in bits(terms.negative) {
+                    for k in bits(terms.single.negative) {
                         cause |= lower[k];
                     }
                 }
@@ -136,8 +143,19 @@ impl Domain {
                     return cause;
                 }
 
-                for k in bits(terms.positive) {
-                    let bound = sum(self.high[k], -slack).0;
+                // Moving a doubled term consumes two units of slack.
+                // Round the permitted displacement upwards.
+                let doubled = terms.double.positive | terms.double.negative;
+                let step = |k: usize| {
+                    if doubled & (1u64 << k) == 0 {
+                        slack
+                    } else {
+                        quotient(slack, 2.).1
+                    }
+                };
+
+                for k in bits(terms.single.positive) {
+                    let bound = sum(self.high[k], -step(k)).0;
 
                     if bound > self.low[k] {
                         self.low[k] = bound;
@@ -145,8 +163,8 @@ impl Domain {
                         changed = true;
                     }
                 }
-                for k in bits(terms.negative) {
-                    let bound = sum(self.low[k], slack).1;
+                for k in bits(terms.single.negative) {
+                    let bound = sum(self.low[k], step(k)).1;
 
                     if bound < self.high[k] {
                         self.high[k] = bound;
@@ -155,6 +173,7 @@ impl Domain {
                     }
                 }
             }
+
             if !changed {
                 break;
             }
@@ -262,6 +281,21 @@ mod tests {
         assert_eq!(cube().tighten::<true>(&gates, 5), 0);
         assert_eq!(cube().tighten::<true>(&gates, 6), 0);
         assert_eq!(cube().conflicts(&gates, &mut [3, 0], 1), 2);
+    }
+
+    #[test]
+    fn a_shared_term_can_limit_a_second_one_to_a_half_unit() {
+        // x + y >= 1 and x - y >= 0 give 2x >= 1.
+        let gates = [gate(3, 0, 1.), gate(1, 2, 0.)];
+        let mut b = cube();
+        assert_eq!(b.tighten::<true>(&gates, 0), 0);
+        assert_eq!(b.low[0], 0.5);
+
+        // Reflect both rows and allow a negative margin.
+        let mut b = cube();
+        let reflected = [gate(2, 1, 0.), gate(0, 3, -1.)];
+        assert_eq!(b.tighten::<true>(&reflected, 0), 0);
+        assert_eq!(b.high[0], 0.5);
     }
 
     #[test]
