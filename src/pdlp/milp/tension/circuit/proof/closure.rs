@@ -5,11 +5,12 @@
 
 use super::{Basis, Budget, LIMIT, MAX, Model, Point, Row};
 
+// At most 64 events and 256 columns, with four steps per column.
 #[derive(Clone, Copy)]
 struct Step {
-    from: usize,
-    to: usize,
-    column: usize,
+    from: u8,
+    to: u8,
+    column: u8,
     side: i32,
     forward: bool,
     offset: i32,
@@ -21,7 +22,7 @@ struct Label {
     pos: f64,
     neg: f64,
     shift: i32,
-    first: usize,
+    first: u16,
 }
 
 const ZERO: Label = Label {
@@ -29,7 +30,7 @@ const ZERO: Label = Label {
     pos: 0.,
     neg: 0.,
     shift: 0,
-    first: usize::MAX,
+    first: u16::MAX,
 };
 
 struct Paths {
@@ -46,9 +47,9 @@ impl Paths {
             for (from, to, sign) in [(e.a, e.b, 1), (e.b, e.a, -1)] {
                 for (offset, side) in [(e.origin, 1), (e.origin + e.width, -1)] {
                     edges.push(Step {
-                        from,
-                        to,
-                        column,
+                        from: from as u8,
+                        to: to as u8,
+                        column: column as u8,
                         side,
                         forward: side == sign,
                         offset: sign * offset,
@@ -83,10 +84,10 @@ impl Paths {
             let mut row = Row::new(r);
 
             for e in links {
-                row.push(e.column, e.side).expect("short walk");
+                row.push(usize::from(e.column), e.side).expect("short walk");
 
                 if e.side < 0 {
-                    row.rhs -= model.edges[e.column].width;
+                    row.rhs -= model.edges[usize::from(e.column)].width;
                 }
             }
             rows.push(row.finish().expect("nonempty walk"));
@@ -98,15 +99,15 @@ impl Paths {
         let mut links = [0_u16; 2 * MAX];
 
         for e in &self.edges {
-            start[e.from] += usize::from(e.forward);
+            start[usize::from(e.from)] += usize::from(e.forward);
         }
         for i in 1..=self.n {
             start[i] += start[i - 1];
         }
         for (j, e) in self.edges.iter().enumerate().rev() {
             if e.forward {
-                start[e.from] -= 1;
-                links[start[e.from]] = j as u16;
+                start[usize::from(e.from)] -= 1;
+                links[start[usize::from(e.from)]] = j as u16;
             }
         }
 
@@ -118,15 +119,15 @@ impl Paths {
 
         for i in 0..self.n {
             for a in out(i) {
-                if a.to <= i {
+                if usize::from(a.to) <= i {
                     continue;
                 }
-                for b in out(a.to) {
-                    if b.to == i && b.column != a.column {
+                for b in out(usize::from(a.to)) {
+                    if usize::from(b.to) == i && usize::from(b.column) != usize::from(a.column) {
                         add(&[a, b]);
-                    } else if b.to > i {
-                        for c in out(b.to) {
-                            if c.to == i {
+                    } else if usize::from(b.to) > i {
+                        for c in out(usize::from(b.to)) {
+                            if usize::from(c.to) == i {
                                 add(&[a, b, c]);
                             }
                         }
@@ -150,15 +151,15 @@ impl Paths {
 
         for (k, e) in self.edges.iter().enumerate() {
             let v = if e.side > 0 {
-                x[e.column]
+                x[usize::from(e.column)]
             } else {
-                f64::from(model.edges[e.column].width) - x[e.column]
+                f64::from(model.edges[usize::from(e.column)].width) - x[usize::from(e.column)]
             }
             .max(0.);
 
             let (pos, neg) = if e.forward { (v, 0.) } else { (0., v) };
             let length = pos * f64::from(model.period - price) + neg * f64::from(price);
-            let dst = &mut d[e.from * n + e.to];
+            let dst = &mut d[usize::from(e.from) * n + usize::from(e.to)];
 
             if length < dst.length {
                 *dst = Label {
@@ -166,7 +167,7 @@ impl Paths {
                     pos,
                     neg,
                     shift: e.offset,
-                    first: k,
+                    first: k as u16,
                 };
             }
         }
@@ -209,16 +210,16 @@ impl Paths {
         walk[0] = close;
         let mut len = 1;
         let mut shift = edge.offset;
-        let mut i = edge.to;
+        let mut i = usize::from(edge.to);
 
-        for end in [via, edge.from] {
+        for end in [via, usize::from(edge.from)] {
             while i != end {
-                let k = self.labels[i * self.n + end].first;
+                let k = usize::from(self.labels[i * self.n + end].first);
                 let step = self.edges.get(k)?;
                 *walk.get_mut(len)? = k;
                 len += 1;
                 shift += step.offset;
-                i = step.to;
+                i = usize::from(step.to);
             }
         }
 
@@ -229,57 +230,135 @@ impl Paths {
         }
         let mut rhs = r * (model.period - r);
         let mut coeff = [0; MAX];
+        let mut touched = [0_u64; MAX / 64];
 
         for &k in &walk[..len] {
             let e = self.edges[k];
             let w = if e.forward { model.period - r } else { r };
-            coeff[e.column] += e.side * w;
+            let j = usize::from(e.column);
+            touched[j / 64] |= 1 << (j % 64);
+            coeff[j] += e.side * w;
 
             if e.side < 0 {
-                rhs -= w * model.edges[e.column].width;
+                rhs -= w * model.edges[j].width;
             }
         }
         let mut row = Row::new(rhs);
 
-        for (i, &v) in coeff[..model.edges.len()].iter().enumerate() {
-            row.push(i, v)?;
+        // Visit only the columns of the walk in ascending order.
+        // Repeated visits can cancel. Row::push drops those zeros.
+        for (k, mut word) in touched.into_iter().enumerate() {
+            while word != 0 {
+                let j = 64 * k + word.trailing_zeros() as usize;
+                row.push(j, coeff[j])?;
+                word &= word - 1;
+            }
         }
         row.finish()
     }
 
-    fn candidates(&self, model: &Model, x: &Point, out: &mut Vec<Row>) {
+    fn candidates(&self, model: &Model, batch: &mut Batch<'_>) {
         let p = model.period;
 
-        for (idx, e) in self.edges.iter().enumerate() {
-            let v = if e.side > 0 {
-                x[e.column]
+        // The two endpoint choices have the same directed path back.
+        // Price both with one walk through the labels. Winning ties
+        // still go to the first intermediate vertex in each scan.
+        for (pair, &[e, other]) in self.edges.as_chunks::<2>().0.iter().enumerate() {
+            let j = usize::from(e.column);
+            let u = batch.x[j].max(0.);
+            let v = (f64::from(model.edges[j].width) - batch.x[j]).max(0.);
+            let (left, right) = if e.forward {
+                ((u, 0.), (0., v))
             } else {
-                f64::from(model.edges[e.column].width) - x[e.column]
-            }
-            .max(0.);
+                ((0., u), (v, 0.))
+            };
 
-            let (pos, neg) = if e.forward { (v, 0.) } else { (0., v) };
-            let mut most = 1e-5;
-            let mut via = 0;
+            let delta = (e.offset - other.offset).rem_euclid(p);
+            let start = usize::from(e.to) * self.n;
+            let mut first = (1e-5, 0);
+            let mut second = (1e-5, 0);
 
-            for k in 0..self.n {
-                let a = self.labels[e.to * self.n + k];
-                let b = self.labels[k * self.n + e.from];
+            for (k, a) in self.labels[start..start + self.n].iter().enumerate() {
+                let b = &self.labels[k * self.n + usize::from(e.from)];
                 let r = (-e.offset - a.shift - b.shift).rem_euclid(p);
-                let gap = f64::from(p - r) * (f64::from(r) - pos - a.pos - b.pos)
-                    - f64::from(r) * (neg + a.neg + b.neg);
+                let next = if r + delta >= p {
+                    r + delta - p
+                } else {
+                    r + delta
+                };
 
-                if gap > most {
-                    via = k;
-                    most = gap;
+                let gap = |r: i32, (pos, neg): (f64, f64)| {
+                    f64::from(p - r) * (f64::from(r) - pos - a.pos - b.pos)
+                        - f64::from(r) * (neg + a.neg + b.neg)
+                };
+                let lo = gap(r, left);
+                let hi = gap(next, right);
+
+                if lo > first.0 {
+                    first = (lo, k);
+                }
+
+                if hi > second.0 {
+                    second = (hi, k);
                 }
             }
-            if most > 1e-5
-                && let Some(row) = self.cut(model, idx, via)
-                && row.violation(x) > 1e-5
-            {
-                out.push(row);
+
+            for (j, (gain, via)) in [first, second].into_iter().enumerate() {
+                if gain > 1e-5
+                    && let Some(row) = self.cut(model, 2 * pair + j, via)
+                {
+                    batch.insert(row);
+                }
             }
+        }
+    }
+}
+
+// One round has three prices and at most four proposals per edge
+// per price. Slots contain indices plus one. The table therefore
+// always has space, even with no duplicates.
+const SLOTS: usize = (3 * 4 * MAX + 1).next_power_of_two();
+
+struct Batch<'a> {
+    rows: &'a mut Vec<Row>,
+    x: &'a Point,
+    slots: [u16; SLOTS],
+}
+
+impl<'a> Batch<'a> {
+    fn new(rows: &'a mut Vec<Row>, x: &'a Point) -> Self {
+        rows.clear();
+        Self {
+            rows,
+            x,
+            slots: [0; SLOTS],
+        }
+    }
+
+    fn insert(&mut self, row: Row) {
+        let key = row.entries().iter().fold(0usize, |v, t| {
+            v.wrapping_mul(31)
+                .wrapping_add(usize::from(t.col) * 7)
+                .wrapping_add(t.coeff as usize)
+        });
+
+        let mut i = key % SLOTS;
+
+        while self.slots[i] != 0 {
+            let prior = &mut self.rows[usize::from(self.slots[i]) - 1];
+
+            // Compare every term. An already violated row remains
+            // violated if the same left hand side has a larger RHS.
+            if prior.entries() == row.entries() {
+                prior.rhs = prior.rhs.max(row.rhs);
+                return;
+            }
+
+            i = (i + 1) % SLOTS;
+        }
+        if row.violation(self.x) > 1e-5 {
+            self.slots[i] = (self.rows.len() + 1) as u16;
+            self.rows.push(row);
         }
     }
 }
@@ -311,7 +390,7 @@ pub(super) fn generate(
             break;
         }
 
-        more.clear();
+        let mut batch = Batch::new(&mut more, &basis.x);
 
         for (i, &price) in prices.iter().enumerate() {
             if i > 0 && price == prices[i - 1] {
@@ -323,14 +402,15 @@ pub(super) fn generate(
             }
 
             paths.shortest(model, &basis.x, price);
-            paths.candidates(model, &basis.x, &mut more);
+            paths.candidates(model, &mut batch);
         }
+
         if more.is_empty() {
             break;
         }
 
-        more.sort_unstable_by(|a, b| a.entries().cmp(b.entries()).then_with(|| b.rhs.cmp(&a.rhs)));
-        more.dedup_by(|a, b| a.entries() == b.entries());
+        // Preserve the tie order of equally violated cuts.
+        more.sort_unstable_by(|a, b| a.entries().cmp(b.entries()));
         more.sort_unstable_by(|a, b| b.violation(&basis.x).total_cmp(&a.violation(&basis.x)));
         // Retain the defining rows for dual checks. Scan only close
         // inequalities and the latest proposals at the next solve.
@@ -350,6 +430,116 @@ pub(super) fn generate(
 mod tests {
     use super::super::Edge;
     use super::*;
+
+    #[test]
+    fn proposals_compare_colliding_rows_and_keep_the_strongest_rhs() {
+        let make = |col, coeff, rhs| {
+            let mut r = Row::new(rhs);
+            r.push(col, coeff).unwrap();
+            r.finish().unwrap()
+        };
+
+        let mut rows = Vec::new();
+        let x = [0.; MAX];
+        let mut batch = Batch::new(&mut rows, &x);
+        // Both keys start at 8. The lookup must pass the other row.
+        batch.insert(make(0, 8, 2));
+        batch.insert(make(1, 1, 3));
+        batch.insert(make(1, 1, 6));
+        batch.insert(make(0, 8, 1));
+        batch.insert(make(2, 1, -1));
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].rhs, rows[1].rhs), (2, 6));
+        assert_eq!(rows[1].entries()[0].col, 1);
+        Batch::new(&mut rows, &x).insert(make(0, 8, 1));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].rhs, 1);
+    }
+
+    #[test]
+    fn paired_endpoints_match_independent_walks_across_prices() {
+        let mut draw = crate::pdlp::milp::random_index(11753);
+        let mut compared = 0;
+
+        for trial in 0..96 {
+            let n = 3 + draw(7);
+            let period = 2 + draw(LIMIT - 1) as i32;
+            let mut x = [0.; MAX];
+            let model = Model {
+                n,
+                period,
+                edges: (0..n * 4)
+                    .map(|column| {
+                        let a = draw(n);
+                        let width = draw(period as usize) as i32;
+                        x[column] = f64::from(width) * draw(9) as f64 / 8.;
+                        Edge {
+                            column,
+                            a,
+                            b: (a + 1 + draw(n - 1)) % n,
+                            origin: draw(period as usize) as i32,
+                            width,
+                            price: 1,
+                        }
+                    })
+                    .collect(),
+            };
+            let mut paths = Paths::new(&model);
+            let mut actual = Vec::new();
+            let mut batch = Batch::new(&mut actual, &x);
+            let mut expected = Vec::new();
+
+            for price in [1, (period / 2).max(1), period - 1] {
+                paths.shortest(&model, &x, price);
+                paths.candidates(&model, &mut batch);
+
+                for (idx, e) in paths.edges.iter().enumerate() {
+                    let j = usize::from(e.column);
+                    let slack = if e.side > 0 {
+                        x[j]
+                    } else {
+                        f64::from(model.edges[j].width) - x[j]
+                    };
+                    let (pos, neg) = if e.forward { (slack, 0.) } else { (0., slack) };
+                    let mut most = 1e-5;
+                    let mut via = 0;
+
+                    for k in 0..n {
+                        let a = paths.labels[usize::from(e.to) * n + k];
+                        let b = paths.labels[k * n + usize::from(e.from)];
+                        let r = (-e.offset - a.shift - b.shift).rem_euclid(period);
+                        let gap = f64::from(period - r) * (f64::from(r) - pos - a.pos - b.pos)
+                            - f64::from(r) * (neg + a.neg + b.neg);
+
+                        if gap > most {
+                            via = k;
+                            most = gap;
+                        }
+                    }
+                    if most > 1e-5
+                        && let Some(r) = paths.cut(&model, idx, via)
+                        && r.violation(&x) > 1e-5
+                    {
+                        expected.push(r);
+                    }
+                }
+            }
+
+            let order =
+                |a: &Row, b: &Row| a.entries().cmp(b.entries()).then_with(|| b.rhs.cmp(&a.rhs));
+            expected.sort_unstable_by(order);
+            expected.dedup_by(|a, b| a.entries() == b.entries());
+            actual.sort_unstable_by(order);
+            assert_eq!(actual.len(), expected.len(), "trial {trial}");
+
+            for (a, b) in actual.iter().zip(&expected) {
+                assert!(a.entries() == b.entries());
+                assert_eq!(a.rhs, b.rhs);
+            }
+            compared += actual.len();
+        }
+        assert!(compared > 100);
+    }
 
     #[test]
     fn paths_keep_ties_and_rebuild_the_first_step_and_signed_label() {
@@ -380,7 +570,7 @@ mod tests {
             assert_eq!(d.length, 5.);
             assert_eq!(paths.labels[2 * model.n + 4].length, f64::INFINITY);
             assert_eq!(paths.labels[2 * model.n + 2].length, 0.);
-            let first = paths.edges[d.first];
+            let first = paths.edges[usize::from(d.first)];
 
             if direct == 1. {
                 assert_eq!((first.to, d.shift, d.pos, d.neg), (3, 4, 1., 0.));
