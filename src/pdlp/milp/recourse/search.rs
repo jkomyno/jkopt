@@ -28,6 +28,54 @@ impl Model {
             point[self.routes[s.route()].switch()] = 1.;
         }
 
+        self.finish(p, point, selected)
+    }
+
+    // Row multipliers on the upper bounds of the price LP are
+    // negated route flows. Leave rounding error on the largest
+    // route and reconstruct the responses from the primary flows.
+    pub(super) fn recover(&self, p: &Problem, prices: &Prices, y: &[f64]) -> Option<Vec<f64>> {
+        let y = y.get(..self.routes.len())?;
+
+        if y.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+
+        let mut point = vec![0.; p.num_vars()];
+
+        for d in &self.demands {
+            let &anchor = d.routes.iter().min_by(|&&j, &&k| {
+                y[j].total_cmp(&y[k])
+                    .then_with(|| prices.excess[j].cmp(&prices.excess[k]))
+            })?;
+
+            let mut rest = d.amount as f64;
+
+            for &k in &d.routes {
+                if k != anchor && y[k] < -1e-10 && rest > 0. {
+                    let v = (-y[k]).min(rest);
+                    point[self.routes[k].flow()] = v;
+                    point[self.routes[k].switch()] = 1.;
+                    rest -= v;
+                }
+            }
+            point[self.routes[anchor].flow()] = rest;
+            point[self.routes[anchor].switch()] = 1.;
+        }
+
+        let mut selected = [0usize; 32];
+
+        for (i, r) in self.responses.iter().enumerate().skip(1) {
+            selected[i] = *r.branches.iter().min_by(|&&j, &&k| {
+                y[j].total_cmp(&y[k])
+                    .then_with(|| prices.fee[j].cmp(&prices.fee[k]))
+            })?;
+        }
+
+        Some(self.finish(p, point, &selected))
+    }
+
+    fn finish(&self, p: &Problem, mut point: Vec<f64>, selected: &[usize]) -> Vec<f64> {
         for (r, &j) in self.responses.iter().zip(selected).skip(1) {
             point[self.routes[j].flow()] = self
                 .routes
@@ -88,7 +136,7 @@ impl Model {
             .min()?;
 
         let max_fee = prices.fee.iter().copied().max()?;
-        let limit = 2 * max_fee;
+        let limit = (2 * max_fee).max(1);
         let mut work = Workspace::default();
         let mut best = limit;
         let mut head = None;

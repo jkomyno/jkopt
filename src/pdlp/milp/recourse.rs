@@ -9,6 +9,7 @@
 use super::{Bounds, Incumbent, Problem, candidate, rounding};
 
 mod boxes;
+mod free;
 mod prices;
 mod read;
 mod search;
@@ -157,10 +158,6 @@ pub(super) fn trial(
     let has_free = primaries.clone().any(free);
     let all_free = has_free && primaries.all(free);
 
-    if all_free {
-        return None;
-    }
-
     let target = Target { p, ids, tol };
     let mut first = Some(found);
     let mut note = || {
@@ -175,7 +172,7 @@ pub(super) fn trial(
         n.saturating_mul(d.routes.len())
     });
 
-    let initial = if effort <= 2_000_000 && !stop() {
+    let initial = if !all_free && effort <= 2_000_000 && !stop() {
         model
             .prices(p, None)
             .and_then(|prices| model.search(target, &prices, &stop, &mut note, ESTIMATE_WORK))
@@ -200,7 +197,9 @@ pub(super) fn trial(
             return None;
         }
 
-        let mut weights = solve(&projection)?.x;
+        let answer = solve(&projection)?;
+        let mut weights = answer.x;
+        let flow = all_free.then_some(answer.y);
 
         if stop()
             || weights.len() != projection.num_vars()
@@ -214,6 +213,10 @@ pub(super) fn trial(
         model.choose_faces(&mut weights)?;
         let prices = model.prices(p, Some(&weights))?;
         drop(weights);
+
+        if let Some(y) = flow {
+            return model.free_routes(target, &prices, &y, &stop, &mut note, &mut solve);
+        }
 
         let budget = if has_free { MIXED_WORK } else { PROJECTED_WORK };
         model.search(target, &prices, &stop, &mut note, budget)
