@@ -285,6 +285,20 @@ pub(in crate::pdlp::milp) fn project_discrete_total(
     tol: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Reduced> {
+    let j = coarse_total(p, ids, tol, &stop)?;
+    project(p, ids, stop).filter(|r| r.columns.binary_search(&j).is_err())
+}
+
+// A wide price interval is harmless if the constant and every
+// integer increment lie on the coarsest grid that it can reach.
+// Otherwise reconstructing the cost can skip the row tolerance.
+// This test selects presolve order only.
+pub(super) fn coarse_total(
+    p: &Problem,
+    ids: &[usize],
+    tol: f64,
+    stop: &impl Fn() -> bool,
+) -> Option<usize> {
     let j = total_column(p)?;
     let b = p.row_bounds();
 
@@ -329,7 +343,12 @@ pub(in crate::pdlp::milp) fn project_discrete_total(
             return None;
         }
 
-        return project(p, ids, stop).filter(|r| r.columns.binary_search(&j).is_err());
+        let spacing = quantity.next_up() - quantity;
+        let aligned = |v| {
+            super::super::units::quotient(v, values[k]).is_some_and(|q| (q / spacing).fract() == 0.)
+        };
+
+        return (!aligned(b.lower()[i]) || values.iter().any(|&v| !aligned(v))).then_some(j);
     }
     None
 }

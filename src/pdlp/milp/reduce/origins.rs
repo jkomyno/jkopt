@@ -65,20 +65,27 @@ pub(in crate::pdlp::milp) fn translate(
     // A very distant origin can erase a fractional solution near
     // zero even if the new row side is exact (e.g. 3x = 1).
     // Only integer coordinates can safely ignore this spacing.
+    // Keep broad integer domains in the input coordinates when
+    // the total can skip entire feasible prices. A full recentering
+    // then changes the search without improving the precision of
+    // the lifted total. Two-point domains still expose switches.
+    let narrow = super::singletons::coarse_total(p, ids, tolerance, &stop).is_some();
     let mut lo = lower.to_vec();
     let mut count = 0;
 
-    for (j, l) in lo.iter_mut().enumerate().skip(first) {
-        if l.abs() * f64::EPSILON <= tolerance && moved(j) {
-            *l = 0.;
-            count += 1;
+    if !narrow {
+        for (j, l) in lo.iter_mut().enumerate().skip(first) {
+            if l.abs() * f64::EPSILON <= tolerance && moved(j) {
+                *l = 0.;
+                count += 1;
+            }
         }
     }
 
     for &j in ids {
         let l = lo.get_mut(j)?;
 
-        if *l != 0. && moved(j) {
+        if *l != 0. && moved(j) && (!narrow || consecutive(*l, upper[j])) {
             *l = 0.;
             count += 1;
         }
@@ -299,6 +306,42 @@ mod tests {
         let direct = super::super::project(&moved, &[0], || false).unwrap();
         assert_eq!(direct.problem.offset(), 0.2);
         assert_eq!(direct.problem.objective(), &[0.1]);
+    }
+
+    #[test]
+    fn only_a_price_off_the_reachable_grid_keeps_wide_integer_origins() {
+        let model = |unit| {
+            Problem::minimize(
+                vec![0., 0., 1.],
+                Csr::from_triplets(1, 3, [(0, 0, unit), (0, 1, -1.), (0, 2, 1.)]).unwrap(),
+                Bounds::new(vec![2_f64.powi(30)], vec![2_f64.powi(30)]).unwrap(),
+                Bounds::new(vec![4., 7., f64::NEG_INFINITY], vec![8., 8., f64::INFINITY]).unwrap(),
+            )
+            .unwrap()
+        };
+
+        // The translated side fits in both cases. Individual increments
+        // of the first column can fall between adjacent price values.
+        let small = 2_f64.powi(-24);
+
+        for (rate, want) in [(small, 4.), (4. * small, 0.)] {
+            let p = model(rate);
+            let translated = translate(&p, &[0, 1], None, 1e-8, || false).unwrap();
+            assert_eq!(
+                translated.var_bounds().lower(),
+                [want, 0., f64::NEG_INFINITY]
+            );
+            assert_eq!(
+                translated.row_bounds().lower(),
+                [2_f64.powi(30) + 7. - (4. - want) * rate]
+            );
+        }
+        let p = model(small);
+
+        for (ids, tol) in [(&[0, 1][..], 1e-5), (&[1][..], 1e-8)] {
+            let translated = translate(&p, ids, None, tol, || false).unwrap();
+            assert_eq!(translated.var_bounds().lower()[0], 0.);
+        }
     }
 
     #[test]
