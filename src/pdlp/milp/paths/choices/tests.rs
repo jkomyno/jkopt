@@ -439,3 +439,45 @@ fn binary_time_windows_match_shifted_integer_clocks() {
         }
     }
 }
+
+#[test]
+fn scaled_clocks_recover_exact_times_on_both_sides_of_a_window() {
+    for tick in [2f64.powi(-300), 0.125, 1., 2f64.powi(40)] {
+        for scale in [-3., 0.25, 7.] {
+            for width in [2., 3.] {
+                // Enabling the reward requires a start at or beyond
+                // three ticks. A two-tick window rules it out.
+                let side = if scale < 0. {
+                    (f64::NEG_INFINITY, 0.)
+                } else {
+                    (0., f64::INFINITY)
+                };
+
+                let p = Problem::maximize(
+                    vec![0., 0., 1.],
+                    Csr::from_triplets(
+                        2,
+                        3,
+                        [
+                            (0, 0, scale),
+                            (0, 1, -scale * 3. * tick),
+                            (1, 1, 1.),
+                            (1, 2, -1.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![side.0, 0.], vec![side.1, f64::INFINITY]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![width * tick, 1., 1.]).unwrap(),
+                )
+                .unwrap();
+                let point = solve(&p, &[1, 2], || false).unwrap();
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, f64::from(width == 3.));
+
+                if width == 3. {
+                    assert_eq!(point.x[0], 3. * tick);
+                }
+            }
+        }
+    }
+}

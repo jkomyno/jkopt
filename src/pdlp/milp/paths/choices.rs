@@ -127,7 +127,76 @@ impl Choices {
     }
 }
 
-fn integer(v: f64) -> Option<i32> {
+// Find a common power-of-two clock unit after stripping each row multiplier.
+// If a/b is an exact dyadic, its exponent is the difference of the
+// exponents of a and b. The actual division is checked separately.
+fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64)> {
+    let mut least = i32::MAX;
+    let mut include = |v: f64, offset: i32| {
+        if v != 0. && v.is_finite() {
+            if !v.is_normal() {
+                return None;
+            }
+            least = least.min(units::parts(v).1 - offset);
+        }
+        Some(())
+    };
+
+    let mut rows = 0;
+
+    for i in 0..p.num_rows() {
+        let (js, values) = p.constraints().row(i);
+        let Some(k) = js.iter().position(|&j| !binary[j as usize]) else {
+            rows += 1;
+            continue;
+        };
+        let scale = values[k];
+
+        if js.len() > 3 || !scale.is_normal() {
+            return None;
+        }
+        let exponent = units::parts(scale).1;
+
+        for (&j, &a) in js.iter().zip(values) {
+            if binary[j as usize] {
+                include(a, exponent)?;
+            }
+        }
+
+        for (_, v) in sides(p, i) {
+            include(v, exponent)?;
+        }
+    }
+
+    if !(1..=GROUPS).contains(&rows) {
+        return None;
+    }
+
+    let bounds = p.var_bounds();
+
+    for (j, &bit) in binary[..p.num_vars()].iter().enumerate() {
+        if !bit {
+            include(bounds.lower()[j], 0)?;
+            include(bounds.upper()[j], 0)?;
+        }
+    }
+
+    let tick = if least == i32::MAX {
+        1.
+    } else if (f64::MIN_EXP - 1..f64::MAX_EXP).contains(&least) {
+        2f64.powi(least)
+    } else {
+        return None;
+    };
+    Some((rows, tick))
+}
+
+fn integer(value: f64, tick: f64) -> Option<i32> {
+    let v = value / tick;
+
+    if v * tick != value {
+        return None;
+    }
     (v.abs() <= f64::from(LIMIT) && v.fract() == 0.).then_some(v as i32)
 }
 
@@ -181,6 +250,7 @@ fn rewards(p: &Problem, ids: &[usize], cols: &mut [Column]) -> Option<Choices> {
 }
 
 struct Model {
+    tick: f64,
     columns: Vec<Column>,
     distances: Distances,
     choices: Choices,
@@ -193,6 +263,7 @@ fn difference(
     p: &Problem,
     i: usize,
     scale: f64,
+    tick: f64,
     columns: &mut [Column],
     graph: &mut Distances,
 ) -> Option<()> {
@@ -211,13 +282,13 @@ fn difference(
                 Column::Clock(v) if a == scale && to == 0 => to = v,
                 Column::Clock(v) if a == -scale && from == 0 => from = v,
                 Column::Free | Column::Switch { .. } if gate.is_none() => {
-                    gate = Some((j, integer(units::quotient(a, scale)?)?));
+                    gate = Some((j, integer(units::quotient(a, scale)?, tick)?));
                 }
                 _ => return None,
             }
         }
 
-        let lag = integer(units::quotient(sign * side, scale)?)?;
+        let lag = integer(units::quotient(sign * side, scale)?, tick)?;
         let mut edge = Arc { from, to, lag };
 
         if let Some((j, coef)) = gate {
@@ -339,21 +410,7 @@ impl Model {
             return None;
         }
 
-        let mut rows = 0;
-
-        for i in 0..p.num_rows() {
-            let js = p.constraints().row(i).0;
-
-            if js.iter().all(|&j| binary[j as usize]) {
-                rows += 1;
-            } else if js.len() > 3 {
-                return None;
-            }
-        }
-
-        if !(1..=GROUPS).contains(&rows) {
-            return None;
-        }
+        let (rows, tick) = clock_units(p, binary)?;
 
         let mut columns = vec![Column::Free; n];
         let mut graph = Distances::new(clocks + 1);
@@ -371,14 +428,14 @@ impl Model {
                 graph.insert(Arc {
                     from: 0,
                     to: index,
-                    lag: integer(bounds.lower()[j])?,
+                    lag: integer(bounds.lower()[j], tick)?,
                 });
             }
             if bounds.upper()[j].is_finite() {
                 graph.insert(Arc {
                     from: index,
                     to: 0,
-                    lag: integer(-bounds.upper()[j])?,
+                    lag: integer(-bounds.upper()[j], tick)?,
                 });
             }
         }
@@ -390,7 +447,7 @@ impl Model {
             let (js, vs) = p.constraints().row(i);
 
             if let Some(k) = js.iter().position(|&j| !binary[j as usize]) {
-                difference(p, i, vs[k].abs(), &mut columns, &mut graph)?;
+                difference(p, i, vs[k].abs(), tick, &mut columns, &mut graph)?;
             } else {
                 groups.push(i);
             }
@@ -422,6 +479,7 @@ impl Model {
         Some(Self {
             columns,
             distances: graph,
+            tick,
             choices,
         })
     }
@@ -472,7 +530,7 @@ impl Model {
 
         for (j, col) in self.columns.iter().enumerate() {
             if let Column::Clock(i) = *col {
-                x[j] = f64::from(point[usize::from(i)] - point[0]);
+                x[j] = self.tick * f64::from(point[usize::from(i)] - point[0]);
             }
         }
         candidate(p, x, ids, 0.)
