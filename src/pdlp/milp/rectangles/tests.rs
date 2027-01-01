@@ -218,3 +218,91 @@ fn a_reversed_clause_must_match_the_active_separation() {
     let q = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
     assert!(read::Model::parse(&q, &ids).is_none());
 }
+
+// A spatial conflict graph need not come from a particular launch
+// order. Test every graph on four boxes, including batches where
+// the cheapest graph is impossible and several jobs have to move.
+#[test]
+fn revisiting_moved_boxes_matches_absolute_placements() {
+    fn enumerate(f: &Floor, at: &mut Vec<[u8; 2]>, mask: usize, possible: &mut [bool; 64]) {
+        let i = at.len();
+
+        if i == 4 {
+            possible[mask] = true;
+            return;
+        }
+        let a = f.jobs[i];
+
+        for x in 0..=f.size[0] - a.size[0] {
+            for y in 0..=f.size[1] - a.size[1] {
+                let mut next = mask;
+
+                for (j, &[u, v]) in at.iter().enumerate() {
+                    let b = f.jobs[j];
+
+                    if x + a.size[0] <= u
+                        || u + b.size[0] <= x
+                        || y + a.size[1] <= v
+                        || v + b.size[1] <= y
+                    {
+                        next |= 1 << (i * (i - 1) / 2 + j);
+                    }
+                }
+                at.push([x, y]);
+                enumerate(f, at, next, possible);
+                at.pop();
+            }
+        }
+    }
+
+    fn plan(mask: usize) -> Plan {
+        let mut conflicts = [0; N];
+        conflicts[1] = mask as u32 & 1;
+        conflicts[2] = mask as u32 >> 1 & 3;
+        conflicts[3] = mask as u32 >> 3 & 7;
+        Plan {
+            delay: (63 - mask) as i64,
+            starts: [0; N],
+            conflicts,
+        }
+    }
+
+    for seed in 0..96 {
+        let f = example(2 * seed + 1);
+        let mut possible = [false; 64];
+        enumerate(&f, &mut Vec::with_capacity(4), 0, &mut possible);
+
+        for mask in (0..64).rev() {
+            if possible[mask] {
+                for bit in 0..6 {
+                    possible[mask & !(1 << bit)] = true;
+                }
+            }
+            assert_eq!(
+                orient::place(&f, &[plan(mask)], &|| false).is_some(),
+                possible[mask],
+                "seed {seed}, mask {mask}"
+            );
+        }
+
+        for half in [0, 32] {
+            let plans: Vec<_> = (half..half + 32).rev().map(plan).collect();
+            let found = orient::place(&f, &plans, &|| false);
+            let want = (half..half + 32).rev().position(|k| possible[k]);
+            assert_eq!(found.as_ref().map(|p| p.plan), want, "seed {seed}");
+
+            if let Some(p) = found {
+                for (i, a) in f.jobs.iter().enumerate() {
+                    for (j, b) in f.jobs[..i].iter().enumerate() {
+                        if plans[p.plan].conflicts[i] >> j & 1 != 0 {
+                            assert!(
+                                (0..2).any(|k| p.positions[k][i] + a.size[k] <= p.positions[k][j]
+                                    || p.positions[k][j] + b.size[k] <= p.positions[k][i])
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

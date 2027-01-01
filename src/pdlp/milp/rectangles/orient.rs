@@ -13,6 +13,8 @@ struct Axis {
     distance: [[u8; N]; 2],
     after: [[u32; N]; 2],
     overlap: [u32; N],
+    // Only earliest coordinates determine which boxes collide.
+    moved: u32,
 }
 
 struct Span {
@@ -33,6 +35,11 @@ impl Axis {
             return false;
         }
         self.distance[side][i] = value as u8;
+
+        if side == 0 {
+            self.moved |= 1 << i;
+        }
+
         let path = path | (1 << i);
         let mut next = self.after[side][i];
         let end = value + u16::from(span.width[i]);
@@ -90,15 +97,24 @@ impl Axis {
     }
 }
 
-struct Pair {
-    i: u8,
-    j: u8,
-    schedules: u32,
+// Row i holds the pairs (i,j) with j < i. The same row can
+// discard already separated pairs for all plans at once.
+#[derive(Clone, Copy, Default)]
+struct Row {
+    earlier: u32,
+    schedules: [u32; N],
+}
+
+struct Collision {
+    i: usize,
+    j: usize,
+    possible: u8,
+    required: u32,
 }
 
 struct Search<'a> {
     axes: [Span; 2],
-    pairs: Vec<Pair>,
+    rows: &'a [Row],
     plans: &'a [Plan],
     remaining: u32,
     best: Option<Placement>,
@@ -107,16 +123,35 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    fn visit(&mut self, state: &mut [Axis; 2], mut active: u32) -> Option<()> {
-        self.visits += 1;
+    // Rows before front have been checked for a superset of the
+    // current schedules. A new collision in that prefix must involve
+    // an endpoint that moved since we checked it. Propagation can
+    // move a whole chain, including jobs before the last pair.
+    fn collision(
+        &self,
+        state: &mut [Axis; 2],
+        active: &mut u32,
+        front: usize,
+    ) -> Option<Collision> {
+        let moved = std::mem::take(&mut state[0].moved) | std::mem::take(&mut state[1].moved);
+        let first = front.min(moved.trailing_zeros() as usize);
 
-        if self.visits > 12_000_000 || (self.visits % 2048 == 1 && (self.stop)()) {
-            return None;
-        }
-        'propagate: loop {
-            for &Pair { i, j, schedules } in &self.pairs {
-                let (i, j) = (usize::from(i), usize::from(j));
-                let required = active & schedules;
+        for i in first..self.rows.len() {
+            let row = &self.rows[i];
+            let mut candidates = row.earlier;
+
+            if i < front && moved >> i & 1 == 0 {
+                candidates &= moved;
+            }
+
+            for axis in state.iter() {
+                candidates &= !(axis.after[0][i] | axis.after[1][i]);
+            }
+
+            while candidates != 0 {
+                let j = candidates.trailing_zeros() as usize;
+                candidates &= candidates - 1;
+                let required = *active & row.schedules[j];
 
                 if required == 0 {
                     continue;
@@ -145,59 +180,85 @@ impl Search<'_> {
                 }
 
                 if possible == 0 {
-                    active &= !required;
+                    *active &= !required;
 
-                    if active == 0 {
-                        return Some(());
+                    if *active == 0 {
+                        return None;
                     }
 
                     continue;
                 }
-                let skip = active & !required;
 
-                if skip != 0 {
-                    let mut child = *state;
-                    self.visit(&mut child, skip)?;
-                }
-                // Large boxes first. Reuse the current state for the
-                // last viable direction, including all forced moves.
-                for k in [1, 0, 3, 2] {
-                    let keep = required & self.remaining;
-
-                    if keep == 0 {
-                        break;
-                    }
-
-                    if k == 3 && !state[0].intersect(&self.axes[0], i, j) {
-                        break;
-                    }
-                    let bit = 1 << k;
-
-                    if possible & bit == 0 {
-                        continue;
-                    }
-                    possible ^= bit;
-                    let axis = k / 2;
-                    let (u, v) = if k % 2 == 0 { (i, j) } else { (j, i) };
-
-                    if possible == 0 {
-                        if state[axis].order(&self.axes[axis], u, v) {
-                            active = keep;
-                            continue 'propagate;
-                        }
-
-                        break;
-                    }
-                    let mut child = *state;
-
-                    if child[axis].order(&self.axes[axis], u, v) {
-                        self.visit(&mut child, keep)?;
-                    }
-                }
-                return Some(());
+                return Some(Collision {
+                    i,
+                    j,
+                    possible,
+                    required,
+                });
             }
+        }
+        None
+    }
 
-            break;
+    fn visit(&mut self, state: &mut [Axis; 2], mut active: u32, mut front: usize) -> Option<()> {
+        self.visits += 1;
+
+        if self.visits > 12_000_000 || (self.visits % 2048 == 1 && (self.stop)()) {
+            return None;
+        }
+        'propagate: while let Some(Collision {
+            i,
+            j,
+            mut possible,
+            required,
+        }) = self.collision(state, &mut active, front)
+        {
+            front = i;
+            let skip = active & !required;
+
+            if skip != 0 {
+                let mut child = *state;
+                self.visit(&mut child, skip, front)?;
+            }
+            // Large boxes first. Reuse the current state for the
+            // last viable direction, including all forced moves.
+            for k in [1, 0, 3, 2] {
+                let keep = required & self.remaining;
+
+                if keep == 0 {
+                    break;
+                }
+
+                if k == 3 && !state[0].intersect(&self.axes[0], i, j) {
+                    break;
+                }
+                let bit = 1 << k;
+
+                if possible & bit == 0 {
+                    continue;
+                }
+                possible ^= bit;
+                let axis = k / 2;
+                let (u, v) = if k % 2 == 0 { (i, j) } else { (j, i) };
+
+                if possible == 0 {
+                    if state[axis].order(&self.axes[axis], u, v) {
+                        active = keep;
+                        continue 'propagate;
+                    }
+
+                    break;
+                }
+                let mut child = *state;
+
+                if child[axis].order(&self.axes[axis], u, v) {
+                    self.visit(&mut child, keep, front)?;
+                }
+            }
+            return Some(());
+        }
+        if active == 0 {
+            return Some(());
         }
         let plan = active.trailing_zeros() as usize;
         let cost = self.plans[plan].delay;
@@ -217,25 +278,19 @@ pub(super) fn place(floor: &Floor, plans: &[Plan], stop: &dyn Fn() -> bool) -> O
     }
 
     let n = floor.jobs.len();
-    let mut pairs = Vec::with_capacity(n * (n - 1) / 2);
-
     // Jobs have decreasing area. Resolve conflicts in the largest
     // sublayout first, regardless of the ordering of the input rows.
-    for i in 0..n {
-        for j in 0..i {
-            let mut schedules = 0;
+    let mut rows = [Row::default(); N];
 
-            for (k, p) in plans.iter().enumerate() {
-                if p.conflicts[i] >> j & 1 != 0 {
-                    schedules |= 1 << k;
-                }
-            }
-            if schedules != 0 {
-                pairs.push(Pair {
-                    i: i as u8,
-                    j: j as u8,
-                    schedules,
-                });
+    for (k, p) in plans.iter().enumerate() {
+        for (row, &mask) in rows[..n].iter_mut().zip(&p.conflicts) {
+            row.earlier |= mask;
+            let mut left = mask;
+
+            while left != 0 {
+                let j = left.trailing_zeros() as usize;
+                left &= left - 1;
+                row.schedules[j] |= 1 << k;
             }
         }
     }
@@ -261,12 +316,12 @@ pub(super) fn place(floor: &Floor, plans: &[Plan], stop: &dyn Fn() -> bool) -> O
     let mut search = Search {
         plans,
         axes,
-        pairs,
+        rows: &rows[..n],
         remaining,
         visits: 0,
         best: None,
         stop,
     };
-    search.visit(&mut state, remaining)?;
+    search.visit(&mut state, remaining, 0)?;
     search.best
 }
