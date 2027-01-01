@@ -196,23 +196,18 @@ fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
     c
 }
 
-// Pack four consecutive candidate shifts into a nibble. A line
-// has at most 64 choices. Exclude padding before sampling a rank.
+// Compare eight scores at a time, keeping each result at its
+// final bit position. Exclude padding before sampling a rank.
 fn choices(score: &Phases, p: usize, limit: i32) -> u64 {
-    let mut mask = 0_u64;
-
-    for (i, &[a, b, c, d]) in score
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .take(p.div_ceil(4))
-        .enumerate()
-    {
-        let group = u8::from(a <= limit)
-            | (u8::from(b <= limit) << 1)
-            | (u8::from(c <= limit) << 2)
-            | (u8::from(d <= limit) << 3);
-        mask |= u64::from(group) << (i * 4);
+    let mut mask = 0u64;
+    for block in score.as_chunks::<32>().0.iter().rev() {
+        let mut cols = [0u32; 8];
+        for (i, costs) in block.as_chunks::<8>().0.iter().enumerate() {
+            for j in 0..8 {
+                cols[j] |= u32::from(costs[j] <= limit) << (i * 8 + j);
+            }
+        }
+        mask = (mask << 32) | u64::from(cols.into_iter().fold(0, |x, y| x | y));
     }
     mask & (u64::MAX >> (LIMIT - p))
 }
@@ -269,6 +264,9 @@ impl Search {
         draw: &mut impl FnMut(usize) -> usize,
     ) -> bool {
         let mut score = [0; LIMIT];
+        // All backward windows use the same reversal. Sum them
+        // forwards first, then reverse their sum just once.
+        let mut backward = [0; LIMIT];
         let p = self.period as usize;
 
         for (indexes, reverse) in [
@@ -284,7 +282,7 @@ impl Search {
                 if reverse {
                     let end = self.reverse_end[d] as usize;
 
-                    for (v, &c) in score.iter_mut().zip(table[end - LIMIT..end].iter().rev()) {
+                    for (v, &c) in backward.iter_mut().zip(&table[end - LIMIT..end]) {
                         *v += c;
                     }
                 } else {
@@ -295,6 +293,11 @@ impl Search {
             }
         }
 
+        if cut.reverse < cut.end {
+            for (v, c) in score.iter_mut().zip(backward.iter().rev()) {
+                *v += *c;
+            }
+        }
         let best = *score[..p].iter().min().unwrap();
 
         // Zero shift wins ties when no random choice is requested.
@@ -419,6 +422,52 @@ pub(super) fn search(graph: &Graph, stop: &dyn Fn() -> bool) -> Option<Phases> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_orientations_sum_the_same_circular_arcs_as_a_direct_scan() {
+        let mut draw = random_index(982147);
+        for p in 2..=LIMIT {
+            let links = (0..12)
+                .map(|i| Link {
+                    a: i.min(6),
+                    b: if i < 6 { 6 } else { i + 1 },
+                    narrow: i % 3 == 0,
+                    table: [0; LEVELS.len()],
+                    cost: std::array::from_fn(|_| draw(15000) as i32),
+                })
+                .collect::<Vec<_>>();
+            let search = Search::new(p as i32, links, (0..12).collect());
+            let cut = Shift {
+                events: 1 << 6,
+                touched: !0,
+                start: 0,
+                reverse: 6,
+                end: 12,
+            };
+            for level in 0..LEVELS.len() {
+                let mut x = std::array::from_fn(|_| draw(p) as i32);
+                let mut expected = x;
+                let start = x[6] as usize;
+                let dx = (0..p)
+                    .min_by_key(|&d| {
+                        expected[6] = ((start + d) % p) as i32;
+                        search
+                            .links
+                            .iter()
+                            .map(|link| {
+                                let phase =
+                                    (expected[link.b] - expected[link.a]).rem_euclid(p as i32);
+                                search.tables[link.table[level] as usize][phase as usize]
+                            })
+                            .sum::<i32>()
+                    })
+                    .unwrap();
+                search.move_set(&mut x, &cut, level, 0, &mut |_| panic!("unexpected draw"));
+                expected[6] = ((start + dx) % p) as i32;
+                assert_eq!(x, expected);
+            }
+        }
+    }
 
     #[test]
     fn both_shift_directions_and_the_circular_envelope_match_direct_costs() {
