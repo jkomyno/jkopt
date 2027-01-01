@@ -561,3 +561,119 @@ fn blocks_share_rewards_but_only_coupled_clocks_share_a_search() {
         }
     }
 }
+
+#[test]
+fn overloads_survive_clock_shifts_and_independent_enumeration() {
+    use super::capacity::conflict;
+
+    let mut draw = random_index(572839);
+    let mut excluded = 0;
+    let mut partial = 0;
+
+    for k in 0..128 {
+        let n = 5;
+        let mut graph = Distances::new(n + 1);
+        let mut choices = Choices {
+            clauses: Vec::new(),
+            options: Vec::new(),
+            weights: [1; 64],
+            all: (1 << n) - 1,
+        };
+
+        let mut starts = [0; 6];
+        let mut lengths = [0; 6];
+        let clocks = [1, 2, 3, 4, 5];
+
+        for &v in &clocks {
+            let i = usize::from(v);
+            starts[i] = draw(5) as i32;
+            lengths[i] = 1 + draw(3) as i32;
+            graph.insert(Arc {
+                from: 0,
+                to: v,
+                lag: starts[i],
+            });
+            graph.insert(Arc {
+                from: v,
+                to: 0,
+                lag: -starts[i] - 3,
+            });
+        }
+
+        // Include asymmetric, sequence-dependent setup times. The
+        // ordinary fixed-length case is only one part of this test.
+        for &u in &clocks {
+            for &v in &clocks[..usize::from(u - 1)] {
+                choices.clauses.push(Clause {
+                    requires: (1 << (u - 1)) | (1 << (v - 1)),
+                    start: choices.options.len() as u16,
+                    len: 2,
+                    block: 0,
+                });
+
+                for (from, to) in [(u, v), (v, u)] {
+                    let extra = if k % 3 == 0 { 0 } else { draw(3) as i32 - 1 };
+                    let lag = lengths[usize::from(from)] + extra;
+                    choices.options.push(OptionArc {
+                        edge: Arc { from, to, lag },
+                        column: 0,
+                    });
+                }
+            }
+        }
+        let mut active: Vec<_> = (0..choices.clauses.len() as u16).collect();
+        let found = conflict(&choices, &graph, &clocks, &active);
+
+        if let Some(core) = found {
+            excluded += 1;
+            partial += usize::from(core != choices.all);
+
+            // Difference constraints with integer bounds admit an
+            // integer potential whenever they are feasible.
+            for code in 0..4usize.pow(5) {
+                let t = |v: u16| starts[usize::from(v)] + ((code >> (2 * (v - 1))) & 3) as i32;
+                assert!(
+                    choices
+                        .clauses
+                        .iter()
+                        .any(|&c| c.requires & core == c.requires
+                            && choices.arms(c).iter().all(|arm| {
+                                let e = arm.edge;
+                                t(e.to) - t(e.from) < e.lag
+                            }))
+                );
+            }
+        }
+
+        let mut shifts = [0; 6];
+        let mut shifted = Distances::new(n + 1);
+
+        for &v in &clocks {
+            let i = usize::from(v);
+            shifts[i] = draw(500001) as i32 - 250000;
+            shifted.insert(Arc {
+                from: 0,
+                to: v,
+                lag: starts[i] + shifts[i],
+            });
+            shifted.insert(Arc {
+                from: v,
+                to: 0,
+                lag: -starts[i] - shifts[i] - 3,
+            });
+        }
+        for arm in &mut choices.options {
+            let e = &mut arm.edge;
+            e.lag += shifts[usize::from(e.to)] - shifts[usize::from(e.from)];
+        }
+
+        active.reverse();
+        assert_eq!(found, conflict(&choices, &shifted, &clocks, &active));
+        active[0] = active[1];
+        assert_eq!(conflict(&choices, &shifted, &clocks, &active), None);
+    }
+    assert!(
+        excluded >= 25 && partial >= 10,
+        "{excluded} exclusions, {partial} smaller sets"
+    );
+}

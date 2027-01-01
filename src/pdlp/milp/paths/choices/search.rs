@@ -18,6 +18,12 @@ struct Level {
     live: usize,
 }
 
+enum Trial {
+    Feasible,
+    Conflict(u64),
+    Overload(u64),
+}
+
 pub(super) struct Optimizer<'a> {
     choices: &'a Choices,
     graph: Distances,
@@ -256,10 +262,9 @@ impl<'a> Optimizer<'a> {
         Some(live)
     }
 
-    // A nonempty mask is a set of rewards that cannot coexist. Zero
-    // leaves a consistent graph for reconstruction. Abort on a globally
-    // inconsistent mandatory clause instead of inferring feasibility.
-    fn check(&mut self, mask: u64) -> Option<u64> {
+    // A successful trial leaves every block ready for reconstruction.
+    // If even the mandatory clauses conflict, defer to general MILP.
+    fn check(&mut self, mask: u64) -> Option<Trial> {
         self.charge(self.choices.clauses.len())?;
         self.undo(0);
 
@@ -269,16 +274,16 @@ impl<'a> Optimizer<'a> {
             let end = start + block.len();
             let conflict = self.check_block(mask, start..end)?;
 
-            if conflict != 0 {
+            if !matches!(conflict, Trial::Feasible) {
                 return Some(conflict);
             }
 
             start = end;
         }
-        Some(0)
+        Some(Trial::Feasible)
     }
 
-    fn check_block(&mut self, mask: u64, range: std::ops::Range<usize>) -> Option<u64> {
+    fn check_block(&mut self, mask: u64, range: std::ops::Range<usize>) -> Option<Trial> {
         self.levels.clear();
         self.order.clear();
         self.endpoints.clear();
@@ -306,11 +311,16 @@ impl<'a> Optimizer<'a> {
             }
         }
 
+        if let Some(core) =
+            super::capacity::conflict(self.choices, &self.graph, &self.endpoints[1..], &self.order)
+        {
+            return (core != 0).then_some(Trial::Overload(core));
+        }
         let mut live = self.order.len();
 
         'visit: loop {
             let Some(level) = self.next(live)? else {
-                return Some(0);
+                return Some(Trial::Feasible);
             };
 
             if level.remaining != 0 {
@@ -338,7 +348,7 @@ impl<'a> Optimizer<'a> {
 
                 conflict = earlier.conflict;
             }
-            return (conflict != 0).then_some(conflict);
+            return (conflict != 0).then_some(Trial::Conflict(conflict));
         }
     }
 
@@ -399,22 +409,24 @@ impl<'a> Optimizer<'a> {
                 break (branch, count);
             }
 
-            let mut core = self.check(mask)?;
-
-            if core == 0 {
-                return Some(Selection::Picked(mask));
-            }
-            // Recheck the explanation on its own endpoints.
-            // Removing redundant decisions strengthens the
-            // inequality for every future selection.
-            let mut rest = core;
+            // A window overload already selects a small conflicting
+            // set. Recheck cycle explanations to drop redundant bits.
+            let (mut core, mut rest) = match self.check(mask)? {
+                Trial::Feasible => return Some(Selection::Picked(mask)),
+                Trial::Conflict(set) => (set, set),
+                Trial::Overload(set) => (set, 0),
+            };
 
             while rest != 0 {
                 let bit = rest.isolate_lowest_one();
-                let smaller = self.check(core ^ bit)?;
 
-                if smaller != 0 {
-                    core = smaller;
+                match self.check(core ^ bit)? {
+                    Trial::Feasible => {}
+                    Trial::Conflict(set) => core = set,
+                    Trial::Overload(set) => {
+                        core = set;
+                        break;
+                    }
                 }
                 rest = (rest & (rest - 1)) & core;
             }
