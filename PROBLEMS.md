@@ -357,8 +357,7 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   still has 34 numerical errors on 1,133 layouts of `glass4`.
   Distinguish representable points from incompatible binary64
   spacings. Check original rows after repair. Instructions rose
-  1.34% on the 10,152 private-slack controls. At one LP,
-  22 of 95 difficult covers still need a stronger bound or a point.
+  1.34% on the 10,152 private-slack controls.
 - [x] **Price split shipments over shared vehicle paths.** On
   [2,064 networks in four forms](benchmarks/milp-shipments.md#split-loads)
   1,050 passes rose to 8,256. LPs fell from 975,519 to 910 and
@@ -394,6 +393,13 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   At one second 27 bounds improved and one weakened. All 56
   matched-pivot replays improved. Both builds closed 860 of 1,140
   trials, with 0.60% fewer instructions and 0.32% more solve time.
+- [x] **Count switches shared by overlapping requirements.** All
+  [16,427 cover trials](benchmarks/milp-memberships.md#paired-results)
+  passed without an LP, up from 16,207 passes with one LP allowed.
+  Of the 220 gains, 207 came from varying the order of two inputs.
+  A further 1,200 models in 4,320 of those trials accounted for
+  five gains and used 9.69% fewer instructions. Across all covers
+  allocation requests fell 58.08% and bytes requested fell 47.09%.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-recourse.md#public-controls)
   reached 58/72 supplied and 62/72 audited. Ten inputs timed out

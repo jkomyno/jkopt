@@ -29,6 +29,7 @@ Each study below links to its paired measurements and reproduction commands.
 | MILP study | What changes across runs |
 | --- | --- |
 | [Fixed fees and recourse](milp-recourse.md) | Shared charges and secondary flows on 5,120 independently priced networks |
+| [Overlapping switch requirements](milp-memberships.md) | Counting shared contributions, exchanging switches and replaying 16,427 cover trials with one LP |
 | [Rectangle schedules](milp-schedules.md) | Exact waiting costs, independent reversals and heap measurements on 2,184 development and 256 fresh instances |
 | [Delivery](milp-delivery.md) and [shared vehicles](milp-fleet.md) | Stock limits, dispatch charges, divisible loads and competing suppliers |
 | [Calendars](milp-calendars.md) and [shifts](milp-shifts.md) | Schedule length, workload, due dates, resource units and price reuse |

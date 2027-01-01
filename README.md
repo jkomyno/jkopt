@@ -205,6 +205,7 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Overlapping switch requirements](benchmarks/milp-memberships.md#paired-results) | 16,207 → 16,427 | 0 |
 | [Rectangles with common cells](benchmarks/milp-schedules.md#paired-results) | 150 → 4,368 | 0 |
 | [Split shipments](benchmarks/milp-shipments.md#one-lp-per-trial) | 0 → 2,352 | 0 |
 | [Overlapping binary costs](benchmarks/milp-origins.md#eliminating-a-binary-choice) | 671 → 2,016 | 0 |
