@@ -53,6 +53,7 @@ fn priced_decisions_match_every_cardinality() {
             .unwrap() as usize;
 
         assert!(packing(&rows) <= expected, "{trial}");
+        assert!(repeated_bound(&rows, n) <= expected, "{trial}");
 
         for k in 0..=n {
             let mut x = [false; WIDTH];
@@ -349,4 +350,49 @@ fn disjoint_supports_certify_a_rounded_cover_without_pricing() {
     assert_eq!(point, [true; WIDTH]);
     assert!(rows.iter().all(|row| row.price == 0));
     assert!(minimum(&mut rows, WIDTH, &|| true).is_none());
+}
+
+#[test]
+fn overlapping_rows_charge_each_switch_only_up_to_its_degree() {
+    // All three requirements need one switch. A packing sees only
+    // one row, but each switch hits at most two of the three rows.
+    let mut rows = [
+        Row {
+            terms: &[(0, 3), (1, 3)],
+            demand: 2,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 7), (2, 7)],
+            demand: 6,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(0, 1), (2, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+    ];
+    assert_eq!(packing(&rows), 1);
+    assert_eq!(repeated_bound(&rows, 3), 2);
+    rows.reverse();
+    assert_eq!(repeated_bound(&rows, 3), 2);
+
+    // All rows now meet at column 0. Average incidence would give
+    // an invalid bound. Unequal coefficients cannot count as a unit.
+    rows[1].terms = &[(0, 7), (2, 7)];
+    assert_eq!(repeated_bound(&rows, 3), 1);
+    rows[1].terms = &[(0, 1), (1, 7)];
+    assert_eq!(repeated_bound(&rows, 3), 1);
+}
+
+#[test]
+fn repeated_counts_cover_the_full_row_and_column_limits() {
+    let terms = std::array::from_fn::<_, WIDTH, _>(|j| (j as u8, u16::MAX));
+    let row = Row {
+        terms: &terms,
+        demand: i64::from(u16::MAX) * WIDTH as i64 - 1,
+        ..Row::default()
+    };
+    assert_eq!(repeated_bound(&[row; ROWS], WIDTH), WIDTH);
 }

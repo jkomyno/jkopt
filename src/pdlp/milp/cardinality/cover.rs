@@ -357,8 +357,63 @@ fn packing(rows: &[Row<'_>]) -> usize {
     total
 }
 
+// A uniform row requires at least ceil(demand / weight) switches.
+// For each support size, try adding all such requirements. Each
+// switch can contribute at most one hit per row containing it,
+// even when the supports overlap.
+fn repeated_bound(rows: &[Row<'_>], n: usize) -> usize {
+    let mut frequency = [0u16; WIDTH + 1];
+
+    for row in rows {
+        frequency[row.terms.len()] += 1;
+    }
+
+    let mut best = 0;
+
+    // Limit work to groups large enough to touch every column.
+    for (width, &count) in frequency[..=n].iter().enumerate().skip(1) {
+        if width * usize::from(count) < n {
+            continue;
+        }
+
+        let mut hits = [0u16; WIDTH];
+        let mut needed = 0;
+
+        for row in rows {
+            if row.terms.len() != width {
+                continue;
+            }
+
+            let unit = row.terms[0].1;
+
+            if row.terms.iter().any(|t| t.1 != unit) {
+                continue;
+            }
+
+            needed += (row.demand as usize).div_ceil(usize::from(unit));
+
+            for &(j, _) in row.terms {
+                hits[usize::from(j)] += 1;
+            }
+        }
+
+        let degree = hits[..n].iter().copied().max().unwrap_or(0);
+
+        if degree > 0 {
+            best = best.max(needed.div_ceil(usize::from(degree)));
+        }
+    }
+
+    best
+}
+
 fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
-    let bound = if n > 16 { packing(rows) } else { 0 };
+    let bound = if n > 16 {
+        packing(rows).max(repeated_bound(rows, n))
+    } else {
+        0
+    };
+
     let (mut best, mut size) = if n > 16 {
         propose::project(rows, n, bound, stop).or_else(|| greedy(rows, n, stop))?
     } else {
