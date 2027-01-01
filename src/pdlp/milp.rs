@@ -1602,7 +1602,9 @@ fn search(
         && indicators.is_none()
         && result.incumbent.is_none()
         && let Some(point) =
-            penalties::vertices::solve(problem, integer_columns, || fraction_expired(5))
+            penalties::vertices::solve(problem, integer_columns, || fraction_expired(5)).or_else(
+                || penalties::groups::solve(problem, integer_columns, || fraction_expired(5)),
+            )
         && !expired()
     {
         return Ok(result.presolved(point, start.elapsed()));

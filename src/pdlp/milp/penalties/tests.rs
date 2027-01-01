@@ -287,3 +287,62 @@ fn reject_unsupported_or_interrupted_vertex_searches() {
     p = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
     assert!(vertices::solve(&p, &[2, 3], || false).is_none());
 }
+
+#[test]
+fn matching_the_cover_requires_a_feasible_point_in_every_original_row() {
+    for flip in 0..32 {
+        let p = example(flip & 1 != 0, flip, false);
+        let point = groups::solve(&p, &IDS, || false).unwrap();
+        assert_eq!(point.objective, 15. * p.sense().sign());
+        assert_eq!(point.violation, 0.);
+        assert!(groups::solve(&p, &IDS, || true).is_none());
+    }
+
+    let mut p = example(false, 0, false);
+    let mut cost = p.objective().to_vec();
+    cost[0] = 1.;
+    p.set_objective(cost).unwrap();
+    assert!(groups::solve(&p, &IDS, || false).is_none());
+}
+
+#[test]
+fn an_irreducible_four_row_conflict_requires_one_payment() {
+    let ids = [5, 6, 7, 8];
+    let mut entries = Vec::new();
+
+    for (i, pair) in [[0, 1], [2, 3], [0, 2], [1, 3]].into_iter().enumerate() {
+        let sign = if i < 2 { 1. } else { -1. };
+
+        for j in pair {
+            entries.push((i, j, sign));
+        }
+        entries.extend([(i, 4, -sign), (i, ids[i], 16.)]);
+    }
+    let matrix = Csr::from_triplets(4, 9, entries).unwrap();
+    let rows = Bounds::at_least(vec![1.; 4]).unwrap();
+
+    for cheap in 0..4 {
+        let mut cost = vec![0.; 9];
+        cost[5..].fill(3.5);
+        cost[ids[cheap]] = 0.75;
+        let mut hi = vec![1.; 9];
+        hi[..5].fill(5.);
+        let vars = Bounds::new(vec![0.; 9], hi).unwrap();
+        let p = Problem::minimize(cost, matrix.clone(), rows.clone(), vars).unwrap();
+        let point = groups::solve(&p, &ids, || false).unwrap();
+        assert_eq!(point.objective, 0.75);
+        assert_eq!(point.x[ids[cheap]], 1.);
+        let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        assert_eq!(result.best_bound, Some(0.75));
+        assert_eq!(result.nodes, 0);
+    }
+
+    // A cover of the sign conflicts can still miss a finite capacity.
+    let mut low = vec![0.; 9];
+    low[..5].fill(0.25);
+    let vars = Bounds::new(low, vec![1.; 9]).unwrap();
+    let cost = vec![0., 0., 0., 0., 0., 1., 3., 5., 4.];
+    let p = Problem::minimize(cost, matrix, rows, vars).unwrap();
+    assert!(groups::solve(&p, &ids, || false).is_none());
+}

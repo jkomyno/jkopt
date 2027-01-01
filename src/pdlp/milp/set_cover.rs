@@ -1,6 +1,7 @@
 //! Exchange sets under a decreasing cost ceiling. Repeatedly missed
 //! demands gain weight, so later repairs favor hard-to-cover rows.
 
+pub(super) mod masks;
 mod price;
 
 use super::{Incumbent, Problem, assignment::bits, candidate};

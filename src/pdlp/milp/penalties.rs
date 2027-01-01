@@ -7,6 +7,7 @@
 
 use super::{Problem, bits, rounding::sum};
 
+pub(super) mod groups;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -90,6 +91,7 @@ impl Pair {
 struct Gate {
     column: usize,
     price: f64,
+    margin: f64,
     reversed: bool,
     terms: Signed,
     conflicts: u32,
@@ -271,8 +273,12 @@ pub(super) fn split(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
 
     let mut store = [Gate::default(); MAX_ROWS];
     let gates = &mut store[..ids.len()];
-    let (side, base) = rows::read(p, ids, gates, &stop)?;
+    let rows::Layout { side, base, .. } = rows::read(p, ids, gates, &stop)?;
     let (left, right) = gates.split_at(side);
+
+    if right.iter().all(|g| g.conflicts == 0) {
+        return None;
+    }
     let mut search = Search {
         left,
         right,

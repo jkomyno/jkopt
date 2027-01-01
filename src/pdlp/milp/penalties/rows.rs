@@ -66,10 +66,19 @@ fn requirement(
     (need > 0. && need.is_finite() && unit != 0.).then_some(Gate {
         column,
         price: c.abs(),
+        margin: need / unit,
         reversed,
         terms,
         conflicts: 0,
     })
+}
+
+pub(super) struct Layout {
+    pub side: usize,
+    pub base: f64,
+    pub columns: [usize; 64],
+    pub count: usize,
+    pub pivot: usize,
 }
 
 pub(super) fn read(
@@ -77,7 +86,7 @@ pub(super) fn read(
     ids: &[usize],
     gates: &mut [Gate],
     stop: &impl Fn() -> bool,
-) -> Option<(usize, f64)> {
+) -> Option<Layout> {
     let v = p.var_bounds();
     let mut rank = [0u16; COLUMNS];
 
@@ -144,18 +153,13 @@ pub(super) fn read(
 
     gates.sort_unstable_by_key(|g| ((g.terms.positive & bit != 0) != positive, g.column));
     let (left, right) = gates.split_at_mut(side);
-    let mut edges = 0;
 
     for g in right {
         for (i, h) in left.iter().enumerate() {
             if h.terms.opposes(g.terms) {
                 g.conflicts |= 1 << i;
-                edges += 1;
             }
         }
-    }
-    if edges == 0 {
-        return None;
     }
 
     // A price moved onto a balance can make the box bound infinite
@@ -189,5 +193,19 @@ pub(super) fn read(
         };
         base = sum(base, product(price, end).0).0;
     }
-    base.is_finite().then_some((side, base))
+
+    let mut columns = [0; 64];
+
+    for (j, &mask) in features[..p.num_vars()].iter().enumerate() {
+        if mask != 0 {
+            columns[mask.trailing_zeros() as usize] = j;
+        }
+    }
+    base.is_finite().then_some(Layout {
+        side,
+        base,
+        columns,
+        count,
+        pivot: bit.trailing_zeros() as usize,
+    })
 }
