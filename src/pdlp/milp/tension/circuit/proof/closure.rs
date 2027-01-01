@@ -441,6 +441,26 @@ impl<'a> Batch<'a> {
 const ROUNDS: usize = 40;
 const KEEP: usize = 128;
 
+// These are new proposals, all with Euclidean normalization.
+// Cache the signed distances in the norm slots for the sort, then
+// rebuild the norms of the survivors before the LP sees them. This
+// avoids a dot product per comparison and a parallel score array.
+fn shortlist(rows: &mut Vec<Row>, x: &Point) {
+    // Preserve the existing order for equally violated cuts.
+    rows.sort_unstable_by(|a, b| a.entries().cmp(b.entries()));
+
+    for row in &mut *rows {
+        row.norm = row.violation(x);
+    }
+
+    rows.sort_unstable_by(|a, b| b.norm.total_cmp(&a.norm));
+    rows.truncate(KEEP);
+
+    for row in rows {
+        *row = row.finish().expect("nonempty walk cut");
+    }
+}
+
 pub(super) fn generate(
     model: &Model,
     budget: &mut Budget<'_>,
@@ -518,9 +538,7 @@ pub(super) fn generate(
             break;
         }
 
-        // Preserve the tie order of equally violated cuts.
-        more.sort_unstable_by(|a, b| a.entries().cmp(b.entries()));
-        more.sort_unstable_by(|a, b| b.violation(&basis.x).total_cmp(&a.violation(&basis.x)));
+        shortlist(&mut more, &basis.x);
         // Retain the defining rows for dual checks. Scan only close
         // inequalities and the latest proposals at the next solve.
         active.clear();
@@ -535,10 +553,10 @@ pub(super) fn generate(
         let remaining = KEEP * rounds;
         let capacity = rows.capacity();
 
-        if start + more.len().min(KEEP) > capacity && start + remaining < 2 * capacity {
+        if start + more.len() > capacity && start + remaining < 2 * capacity {
             rows.reserve_exact(remaining);
         }
-        rows.extend(more.iter().take(KEEP).copied());
+        rows.append(&mut more);
         active.extend(start..rows.len());
     }
 
@@ -549,6 +567,43 @@ pub(super) fn generate(
 mod tests {
     use super::super::Edge;
     use super::*;
+
+    #[test]
+    fn shortlists_preserve_ties_and_restore_the_original_norms() {
+        let mut draw = crate::pdlp::milp::random_index(9212);
+
+        for size in [0, 1, KEEP - 1, KEEP, KEEP + 1, 3 * KEEP] {
+            for ties in [true, false] {
+                let mut x = [0.; MAX];
+                let mut rows = Vec::with_capacity(size);
+
+                for i in 0..size {
+                    let k = draw(MAX);
+                    let mut row = Row::new(if ties { 5 } else { draw(100) as i32 - 25 });
+                    row.push(k, if ties { 3 } else { draw(31) as i32 + 1 })
+                        .unwrap();
+                    row.push((k + 1 + i % 9) % MAX, -4).unwrap();
+
+                    if !ties {
+                        x[k] = draw(47) as f64 / 4.;
+                    }
+
+                    rows.push(row.finish().unwrap());
+                }
+                let mut expected = rows.clone();
+                expected.sort_unstable_by(|a, b| a.entries().cmp(b.entries()));
+                expected.sort_unstable_by(|a, b| b.violation(&x).total_cmp(&a.violation(&x)));
+                expected.truncate(KEEP);
+                shortlist(&mut rows, &x);
+                assert_eq!(rows.len(), expected.len());
+
+                for (a, b) in rows.iter().zip(&expected) {
+                    assert!(a.entries() == b.entries());
+                    assert_eq!((a.rhs, a.norm), (b.rhs, b.norm));
+                }
+            }
+        }
+    }
 
     #[test]
     fn proposals_compare_colliding_rows_and_keep_the_strongest_rhs() {
