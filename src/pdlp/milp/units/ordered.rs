@@ -52,7 +52,14 @@ impl Ordered {
             || p.quadratic().is_some()
             || !p.cones().is_empty()
             || (0..p.num_rows())
-                .filter(|&i| p.constraints().row(i).0.len() >= n)
+                // The price row and the quota must both span the
+                // switches even before private columns are removed.
+                .filter(|&i| {
+                    let cols = p.constraints().row(i).0;
+                    cols.len() == p.num_vars()
+                        || cols.len() >= n
+                            && ids.iter().all(|&j| cols.binary_search(&(j as u32)).is_ok())
+                })
                 .take(2)
                 .count()
                 < 2
@@ -64,6 +71,26 @@ impl Ordered {
         {
             return None;
         }
+        // A cover can retain at most one continuous total. Every
+        // other continuous column needs a private equality. Even
+        // after joining split rows each equality consumes two
+        // different finite sides of the input.
+        let needed = p.num_vars().saturating_sub(n + 1);
+        let rows = p.row_bounds();
+
+        if needed > 0
+            && rows
+                .lower()
+                .iter()
+                .chain(rows.upper())
+                .filter(|x| x.is_finite())
+                .take(2 * needed)
+                .count()
+                < 2 * needed
+        {
+            return None;
+        }
+
         let normal = super::restore(p, &stop);
 
         // Joining the two sides of an equation can reveal a private

@@ -121,6 +121,10 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         || p.num_rows() > 2048
         || a.nnz() > 24000
         || p.var_bounds().lower().iter().any(|&v| v != 0.)
+        // Outside the switches, two factors and at most two
+        // products per switch, every column is priced at least
+        // one. This includes the mandatory common threshold.
+        || costs.iter().filter(|&&c| c >= 1.).count() < n.saturating_sub(3 * ids.len() + 2).max(1)
         || costs.iter().chain(a.values()).any(|x| x.abs() > 1e40)
         || p.offset().abs() > 1e40
         || bounds
