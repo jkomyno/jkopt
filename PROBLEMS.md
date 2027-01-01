@@ -365,12 +365,19 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   pivots fell from 53,463,880 to 6,779. All 4,639 allocation
   comparisons used fewer requests, bytes and peak live bytes.
   With one LP, 55 still stopped early.
+- [x] **Price fixed fees with competing usage charges.** On
+  [5,120 networks](benchmarks/milp-recourse.md#paired-results)
+  all 17,920 trials passed at 128 LPs, up from 17,886.
+  Pivots fell from 808,995 to 82,783. On the 800 fresh networks
+  in two forms, 1,574 passes rose to 1,600. The one-LP comparison
+  still stopped early 48 times. The final build requested 29.76%
+  fewer bytes in total, with 1,050 individual increases in peak
+  live bytes.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-shipments.md#wider-controls)
-  reached 58/72 supplied and 62/72 audited. `neos-1396125` finished
-  on all 63 additional layouts. Ten inputs timed out in each
-  original round. Of the 50 unfinished searches, 14 bounds
-  strengthened and 16 weakened beyond `1e-8`. At matching LP limits,
+  [latest five rounds](benchmarks/milp-recourse.md#public-controls)
+  reached 58/72 supplied and 62/72 audited. Ten inputs timed out
+  in each original round. Of the 50 unfinished searches, 13 bounds
+  strengthened and 13 weakened beyond `1e-8`. At matching LP limits,
   every incumbent, bound and pivot count agreed. Mixed copies
   reached 61 audited. Transferred costs reached 56/72 audited
   or 53/72 with other changes.

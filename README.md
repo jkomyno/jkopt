@@ -172,14 +172,20 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-On the [wider panel](benchmarks/milp-shipments.md#wider-controls),
-`neos-1396125` finished in all five rounds and on 63 additional
-layouts. Ten original inputs still time out. The 50 interrupted
-pairs had 14 stronger and 16 weaker bounds at one second. At
-matching LP limits every incumbent, bound and pivot count agreed.
+On the [wider panel](benchmarks/milp-recourse.md#public-controls),
+ten original inputs still time out in each of five rounds.
+Of 50 interrupted pairs, 13 had stronger and 13 had weaker
+bounds at one second. At matching LP limits every incumbent,
+bound and pivot count agreed.
 On [2,064 shipment networks](benchmarks/milp-shipments.md#split-loads)
 in four forms, 1,050 passes rose to 8,256 with a limit of 128 LPs
 per solve. The new build used 910 LPs in total, down from 975,519.
+
+On [5,120 networks with shared charges](benchmarks/milp-recourse.md#paired-results),
+passes rose from 17,886 to 17,920 across multiple layouts. LP solves
+fell from 80,414 to 4,526. The largest gains came on 800 fresh
+inputs in two forms, where solve time fell from 26.84 to 1.03 seconds.
+At one LP, 48 of 10,303 allocation trials still stopped early.
 
 In a separate [timetable comparison](benchmarks/milp-dual-checks.md),
 `timtab1` used 10.05% fewer LPs and 9.53% less solve time over
