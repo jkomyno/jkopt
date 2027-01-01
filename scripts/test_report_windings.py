@@ -262,8 +262,7 @@ class TimetableTrials(unittest.TestCase):
                     self.assertLessEqual(int(b[key]), int(a[key]))
                 self.assertLess(int(b["total_bytes"]), int(a["total_bytes"]))
 
-    def test_duration_checkpoints(self):
-        suite = "durations"
+    def check_duration_builds(self, suite, expected_work):
         directory = TABLES / suite
         layouts = set()
         totals = [0, 0]
@@ -276,21 +275,37 @@ class TimetableTrials(unittest.TestCase):
                     a, b = sorted(pair, key=lambda row: row["build"])
                     self.assertEqual(a["name"], "timtab1")
                     layouts.add((a["form"], a["order"]))
-                    for key in ("status", "objective", "residual", "bound", "nodes", "iterations"):
+                    for key in ("status", "objective", "residual", "bound"):
                         self.assertEqual(a[key], b[key])
+                    for key in ("nodes", "iterations"):
+                        self.assertLessEqual(int(b[key]), int(a[key]))
+                        if suite == "durations":
+                            self.assertEqual(a[key], b[key])
                     self.assertLess(int(b["instructions"]), int(a["instructions"]))
                     totals[0] += int(b["nodes"])
                     totals[1] += int(b["iterations"])
         self.assertEqual(len(layouts), 241)
-        self.assertEqual(totals, [2_059_670, 43_415_934])
+        self.assertEqual(totals, expected_work)
 
+        improved = 0
         for run, counts in saved_runs(self, suite, "jkopt-heap", 9, (52, 0, 0, 0)):
             table = directory / (run["table"] + ".tsv")
             for _, _, a, b in paired_results(self, table, run["options"], counts[0]):
-                for key in ("status", "objective", "violation", "bound", "nodes", "iterations"):
+                for key in ("status", "objective", "violation"):
                     self.assertEqual(a[key], b[key])
-                for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                for key in ("bound", "nodes", "iterations"):
+                    if suite == "durations":
+                        self.assertEqual(a[key], b[key])
+                self.assertGreaterEqual(float(b["bound"]), float(a["bound"]))
+                improved += float(b["bound"]) > float(a["bound"]) + TOL
+                for key in ("allocations", "total_bytes", "peak_live_bytes", "nodes", "iterations"):
                     self.assertLessEqual(int(b[key]), int(a[key]))
+        self.assertEqual(improved, 6 if suite == "crossings" else 0)
+
+    def test_duration_checkpoints(self):
+        suite = "durations"
+        self.check_duration_builds(suite, [2_059_670, 43_415_934])
+        directory = TABLES / suite
 
         # Pairs, previous and current passes, differing timeout bounds.
         schedules = {
@@ -339,6 +354,78 @@ class TimetableTrials(unittest.TestCase):
                 self.assertLess(int(b["instructions"]), int(a["instructions"]))
         self.assertFalse(expected)
 
+    def test_two_row_prices(self):
+        self.check_duration_builds("crossings", [2_059_572, 43_415_738])
+        directory = TABLES / "crossings"
+        # Trial count, accepted before and after, stronger bounds.
+        schedules = {
+            "open-short-generated": (30, 0, 0, 30),
+            "open-short-prices": (12, 0, 0, 12),
+            "open-middle-generated": (30, 17, 17, 13),
+            "open-middle-prices": (12, 0, 0, 12),
+            "open-long-generated": (30, 21, 21, 9),
+            "open-long-prices": (12, 5, 5, 7),
+            "hidden-short-generated": (30, 0, 0, 29),
+            "hidden-short-prices": (12, 0, 0, 12),
+            "hidden-middle-generated": (30, 16, 16, 14),
+            "hidden-middle-prices": (12, 0, 0, 12),
+            "hidden-long-generated": (30, 27, 27, 3),
+            "hidden-long-prices": (12, 6, 6, 6),
+            "time-tiny": (96, 96, 96, 0),
+            "time-grid": (96, 96, 96, 0),
+            "time-fares": (24, 22, 22, 2),
+            "time-generated": (60, 50, 50, 10),
+            "time-networks": (30, 16, 16, 14),
+            "time-pricing": (12, 2, 2, 10),
+            "fresh-grid": (96, 96, 96, 0),
+            "seconds-networks": (90, 84, 84, 6),
+            "pivots-networks": (60, 38, 38, 22),
+            "nodes-networks": (60, 46, 46, 14),
+            "seconds-fares": (36, 36, 36, 0),
+            "pivots-fares": (24, 0, 0, 24),
+            "nodes-fares": (24, 16, 16, 8),
+            "transfer-grid": (96, 96, 96, 0),
+            "transfer-fares": (24, 24, 24, 0),
+            "transfer-networks": (60, 50, 50, 9),
+        }
+        deadlines = {}
+        with (directory / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                if run["tool"] == "check_timetables":
+                    name = run["table"]
+                    self.check_schedules(
+                        directory / f"{name}.tsv", run["options"].split(),
+                        schedules.pop(name), priced=deadlines,
+                    )
+        self.assertFalse(schedules)
+        self.assertEqual(len(deadlines), 56)
+        weaker = sum(
+            float(row["bound"]) + TOL < float(deadlines[(*key[:3], "baseline")]["bound"])
+            for key, row in deadlines.items() if key[-1] == "jkopt"
+        )
+        self.assertEqual(weaker, 1)
+        # Each deadline supplies two pivot budgets. Interrupting a solve
+        # at a pivot can stop on the other side of a branch, so compare
+        # the two replays with each other at that exact limit.
+        with (directory / "replay.tsv").open() as stream:
+            rows = csv.DictReader(stream, delimiter="\t")
+            for a, b in zip(rows, rows, strict=True):
+                key = (a["table"], a["name"], a["round"], a["stage"])
+                original = deadlines.pop(key)
+                self.assertEqual((a["solver"], b["solver"]), ("baseline", "jkopt"))
+                for k in ("table", "name", "round", "stage", "limit"):
+                    self.assertEqual(a[k], b[k])
+                for row in (a, b):
+                    self.assertEqual(row["iterations"], original["iterations"])
+                    self.assertEqual(row["limit"], original["iterations"])
+                    self.assertEqual(row["status"], "IterationLimit")
+                    self.assertEqual(row["objective"], original["objective"])
+                    self.assertEqual(row["residual"], original["residual"])
+                    self.assertGreater(int(row["instructions"]), 0)
+                self.assertGreater(float(b["bound"]), float(a["bound"]) + TOL)
+                self.assertLessEqual(float(b["bound"]), float(b["objective"]) + TOL)
+        self.assertFalse(deadlines)
+
     def test_saved_origins_walks(self):
         directory = TABLES / "origins"
         expected = {
@@ -379,7 +466,7 @@ class TimetableTrials(unittest.TestCase):
 
     def check_schedules(
         self, table, opts, counts, *, better_points=0, same_work=False,
-        screening=False, walk_bounds=False, replays=None,
+        screening=False, walk_bounds=False, replays=None, priced=None,
     ):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED
@@ -443,6 +530,20 @@ class TimetableTrials(unittest.TestCase):
                         wins[label] += passed
                         pair[label] = row
                     a, b = pair["baseline"], pair["jkopt"]
+                    if priced is not None:
+                        for k in ("objective", "residual", "status", "accepted"):
+                            self.assertEqual(a[k], b[k])
+                        if a["status"] == "TimeLimit":
+                            for row in (a, b):
+                                key = (table.stem, row["name"], row["round"], row["solver"])
+                                self.assertNotIn(key, priced)
+                                priced[key] = row
+                        else:
+                            self.assertGreaterEqual(float(b["bound"]) + TOL, float(a["bound"]))
+                            for k in ("nodes", "iterations"):
+                                self.assertLessEqual(int(b[k]), int(a[k]))
+                        bound_changes += float(b["bound"]) > float(a["bound"]) + TOL
+                        continue
                     if replays is not None:
                         # Under a deadline, the two solvers can stop at different
                         # pivots. Count those bounds separately and replay the
