@@ -147,10 +147,8 @@ pub(super) fn minimize(mut terms: Vec<Term>, stop: impl Fn() -> bool) -> Option<
     });
     terms.retain(|&(m, c)| m != 0 && c != 0);
 
-    if terms.len() > 12
-        && let Some(bit) = thin::pivot(&terms)
-    {
-        return thin::minimize(&mut terms, bit, &stop);
+    if terms.len() > 12 {
+        return thin::minimize(&mut terms, &stop);
     }
     independent(&mut terms, &stop)
 }
@@ -321,9 +319,20 @@ mod tests {
     }
 
     #[test]
-    fn stop_and_work_limits_do_not_return_a_partial_minimum() {
+    fn a_global_charge_on_a_ring_folds_without_a_full_transform() {
         let terms = (0..24)
             .flat_map(|j| [(1 << j, 1), ((1 << j) | (1 << ((j + 1) % 24)), 1)])
+            .chain([((1 << 24) - 1, -1)])
+            .collect::<Vec<_>>();
+        let (x, v) = minimize(terms.clone(), || false).unwrap();
+        assert_eq!(v, 0);
+        assert_eq!(cost(&terms, x), v);
+    }
+
+    #[test]
+    fn stop_and_work_limits_do_not_return_a_partial_minimum() {
+        let terms = (0..24)
+            .flat_map(|j| (0..=j).map(move |k| ((1 << j) | (1 << k), 1)))
             .chain([((1 << 24) - 1, -1)])
             .collect::<Vec<_>>();
         assert!(minimize(terms, || false).is_none());

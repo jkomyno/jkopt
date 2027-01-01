@@ -1,56 +1,152 @@
-//! Minimize over a free bit whenever all its charges are determined
-//! by one output and two differences. This covers any three charges
-//! and four whose masks cancel. The result is a price on at most
-//! three differences, so the term list never grows.
+//! Minimize over a free bit when its charges share at most four
+//! independent differences. A table over those differences gives
+//! both the next prices and the value of the bit to restore.
 
-use super::{Term, bits};
+use super::{Term, bits, transform};
 
-// Saturating counts across every input at once. Prefer one or two
-// votes since these shrink both the input set and the term list.
-pub(super) fn pivot(terms: &[Term]) -> Option<u64> {
-    let (mut one, mut two, mut three, mut four, mut five) = (0, 0, 0, 0, 0);
-
-    for &(mask, _) in terms {
-        five |= four & mask;
-        four |= three & mask;
-        three |= two & mask;
-        two |= one & mask;
-        one |= mask;
-    }
-    let light = one & !three;
-    let easy = if light != 0 { light } else { one & !four };
-    if easy != 0 {
-        return Some(easy.isolate_lowest_one());
-    }
-
-    bits(four & !five).map(|i| 1 << i).find(|&bit| {
-        terms
-            .iter()
-            .filter(|t| t.0 & bit != 0)
-            .fold(0, |x, t| x ^ t.0)
-            == 0
-    })
-}
+const WIDTH: usize = 4;
+const CELLS: usize = 1 << WIDTH;
+const SCALE: i64 = CELLS as i64 / 2;
 
 #[derive(Clone, Copy, Default)]
 struct Rule {
     bit: u64,
     base: u64,
-    y: u64,
-    z: u64,
-    high: [bool; 4],
+    axes: [u64; WIDTH],
+    high: u16,
 }
 
 impl Rule {
     fn restore(self, x: u64) -> u64 {
         let parity = |m: u64| (x & m).count_ones() & 1;
-        let i = parity(self.y) + 2 * parity(self.z);
-        if self.high[i as usize] != (parity(self.base) != 0) {
+        let mut i = 0;
+        for (k, m) in self.axes.iter().enumerate() {
+            i |= parity(*m) << k;
+        }
+        if (self.high >> i) & 1 != parity(self.base) as u16 {
             x | self.bit
         } else {
             x
         }
     }
+}
+
+struct Group {
+    rule: Rule,
+    masks: [u64; CELLS],
+    prices: [i64; CELLS],
+    len: usize,
+    count: usize,
+}
+
+impl Group {
+    fn gather(terms: &[Term], bit: u64) -> Option<Self> {
+        let mut selected = terms.iter().copied().filter(|t| t.0 & bit != 0);
+        let (base, first) = selected.next()?;
+        let mut group = Self {
+            rule: Rule {
+                bit,
+                base,
+                ..Rule::default()
+            },
+            masks: [0; CELLS],
+            prices: [0; CELLS],
+            len: 1,
+            count: 1,
+        };
+        group.prices[0] = first;
+
+        for (mask, price) in selected {
+            let change = mask ^ base;
+            let n = group.len;
+            let j = if let Some(j) = group.masks[..n].iter().position(|&w| w == change) {
+                j
+            } else {
+                // Add one independent difference. Every pattern on
+                // the axes is attainable without touching the pivot.
+                if n == CELLS {
+                    return None;
+                }
+                group.rule.axes[n.trailing_zeros() as usize] = change;
+                for i in 0..n {
+                    group.masks[n + i] = group.masks[i] ^ change;
+                }
+                group.len *= 2;
+                n
+            };
+            group.prices[j] = price;
+            group.count += 1;
+        }
+        Some(group)
+    }
+
+    fn eliminate(mut self, terms: &mut Vec<Term>, fixed: &mut i64) -> Rule {
+        let prices = &mut self.prices[..self.len];
+        transform(prices);
+
+        // D is cost(base=1) - cost(base=0) at each corner.
+        // T = D[0] is the sum of incident weights. The cheaper
+        // alternative costs (T - |D|)/2, with constant min(0,T).
+        *fixed += prices[0].min(0);
+        for (i, d) in prices.iter_mut().enumerate() {
+            if *d < 0 {
+                self.rule.high |= 1 << i;
+                *d = -*d;
+            }
+        }
+
+        // Every total price is a multiple of SCALE, so D is too.
+        // Replacing D by |D| changes each entry by a multiple of
+        // 2*SCALE. Transforming twice multiplies by the table length,
+        // which divides 2*SCALE. Thus every division below is exact.
+        transform(prices);
+        terms.retain(|t| t.0 & self.rule.bit == 0);
+        for (i, &v) in prices.iter().enumerate().skip(1) {
+            debug_assert_eq!(v % self.len as i64, 0);
+            add(terms, self.masks[i], v / self.len as i64);
+        }
+        self.rule
+    }
+}
+
+// Saturating counts prioritize the pivots that cannot grow the list.
+// On a closed strip, prefer continuing next to the last pivot.
+fn pivot(terms: &[Term], near: u64, work: &mut usize, stop: &impl Fn() -> bool) -> Option<Group> {
+    let (mut one, mut two, mut three, mut four) = (0, 0, 0, 0);
+    for &(mask, _) in terms {
+        four |= three & mask;
+        three |= two & mask;
+        two |= one & mask;
+        one |= mask;
+    }
+    for light in [one & !three, one & !four] {
+        if light != 0 {
+            return Group::gather(terms, light.isolate_lowest_one());
+        }
+    }
+
+    let mut best: Option<Group> = None;
+    for i in bits(near & four).chain(bits(four & !near)) {
+        let Some(left) = work.checked_sub(terms.len()) else {
+            break;
+        };
+        *work = left;
+        if stop() {
+            return None;
+        }
+        if let Some(group) = Group::gather(terms, 1 << i) {
+            if group.len <= group.count {
+                return Some(group);
+            }
+            if best
+                .as_ref()
+                .is_none_or(|b| group.len - group.count < b.len - b.count)
+            {
+                best = Some(group);
+            }
+        }
+    }
+    best
 }
 
 // Any new difference may coincide with a previous charge.
@@ -70,97 +166,49 @@ fn add(terms: &mut Vec<Term>, mask: u64, weight: i64) {
     }
 }
 
-fn eliminate(terms: &mut Vec<Term>, bit: u64, fixed: &mut i64) -> Rule {
-    let mut group = [(0, 0); 4];
-    let mut n = 0;
-    let mut i = 0;
-    while i < terms.len() {
-        if terms[i].0 & bit == 0 {
-            i += 1;
-            continue;
-        }
-        group[n] = terms.swap_remove(i);
-        n += 1;
-    }
-
-    // Fix y and z. When the base output is zero the other outputs
-    // are y, z and y XOR z. Toggling the pivot complements all four.
-    // Missing outputs carry no cost.
-    let [(base, a), (m, b), (r, c), (_, d)] = group;
-    let y = if n >= 2 { base ^ m } else { 0 };
-    let z = if n >= 3 { base ^ r } else { 0 };
-    let total = a + b + c + d;
-    let low = [0, b + d, c + d, b + c];
-    let high = low.map(|v| total - v < v);
-    let [f00, f10, f01, f11] = low.map(|v| v.min(total - v));
-
-    // Fit the four minima by a constant and weights on y, z and
-    // their disagreement. All prices are doubled. For a live bit,
-    // the sum of its incident prices is even (toggle it at zero).
-    // Both alternatives thus have the same parity at each corner.
-    let first = (f10 + f11 - f01 - f00) / 2;
-    *fixed += f00;
-    add(terms, y, first);
-    add(terms, z, f11 - f00 - first);
-    add(terms, y ^ z, f10 - f00 - first);
-    Rule {
-        bit,
-        base,
-        y,
-        z,
-        high,
-    }
-}
-
-pub(super) fn minimize(
-    terms: &mut Vec<Term>,
-    first: u64,
-    stop: &impl Fn() -> bool,
-) -> Option<(u64, i64)> {
-    // At most 4096 charges of magnitude <= 10^9. If the sum of
-    // magnitudes removed is M, the four minima span at most M/2
-    // since each is the smaller of two complementary sums. The
-    // new absolute weights sum to twice the largest deviation from
-    // the four-corner mean, hence at most M. Even 64 accumulated
-    // constants and the doubled prices fit i64.
+pub(super) fn minimize(terms: &mut Vec<Term>, stop: &impl Fn() -> bool) -> Option<(u64, i64)> {
+    // At most 4096 charges of magnitude <= 10^9. The minimized
+    // cost is still in the original range on every assignment.
+    // Each nonconstant coefficient is a difference of conditional
+    // means, so its scaled magnitude is at most 2*4096*10^9*8.
+    // Even the sum of 4096 + 64*15 such prices fits in i64.
     let mut history = [Rule::default(); 64];
     let mut fixed = 0;
     let mut n = 0;
-
-    for (_, price) in terms.iter_mut() {
-        *price *= 2;
+    let mut near = 0;
+    let mut work = 1_000_000;
+    for t in terms.iter_mut() {
+        t.1 *= SCALE;
     }
-
-    let mut next = Some(first);
-    while let Some(bit) = next {
+    while let Some(group) = pivot(terms, near, &mut work, stop) {
         if stop() {
             return None;
         }
-
-        history[n] = eliminate(terms, bit, &mut fixed);
+        let rule = group.eliminate(terms, &mut fixed);
+        near = rule.axes.iter().fold(0, |m, &a| m | a);
+        history[n] = rule;
         n += 1;
-        next = pivot(terms);
     }
 
+    if stop() {
+        return None;
+    }
     let (mut x, cost) = super::independent(terms, stop)?;
-
     for rule in history[..n].iter().rev() {
         x = rule.restore(x);
     }
-
-    debug_assert_eq!((cost + fixed) % 2, 0);
-
-    Some((x, (cost + fixed) / 2))
+    debug_assert_eq!((cost + fixed) % SCALE, 0);
+    Some((x, (cost + fixed) / SCALE))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tests::cost, eliminate, pivot};
+    use super::{super::tests::cost, Group, SCALE};
 
     #[test]
-    fn four_votes_require_a_dependent_corner_and_reconstruct_every_assignment() {
+    fn the_fourth_charge_may_or_may_not_add_an_axis() {
         let independent = [17, 18, 20, 24, 1, 2, 4, 8, 3, 5, 6, 9, 10, 12].map(|m| (m, 1));
-        assert_eq!(pivot(&independent), None);
+        assert_eq!(Group::gather(&independent, 16).unwrap().len, 8);
         let high = 1u64 << 63;
         for code in 0..7_i64.pow(4) {
             let weights = std::array::from_fn::<_, 4, _>(|i| code / 7i64.pow(i as u32) % 7 - 3);
@@ -180,17 +228,53 @@ mod tests {
                 (2, -2),
                 (4, 3),
             ];
-            let mut live = original.map(|(m, w)| (m, 2 * w)).to_vec();
+            let mut live = original.map(|(m, w)| (m, SCALE * w)).to_vec();
             // The other bits occur five times. The high bit has
             // a dependent fourth corner.
-            assert_eq!(pivot(&live), Some(high));
+            assert_eq!(Group::gather(&live, high).unwrap().len, 4);
             let mut fixed = 0;
-            let rule = eliminate(&mut live, high, &mut fixed);
+            let rule = Group::gather(&live, high)
+                .unwrap()
+                .eliminate(&mut live, &mut fixed);
             for x in 0..8 {
                 let expected = cost(&original, x).min(cost(&original, x | high));
                 assert_eq!(cost(&original, rule.restore(x)), expected);
-                assert_eq!(cost(&live, x) + fixed, 2 * expected);
+                assert_eq!(cost(&live, x) + fixed, SCALE * expected);
             }
+        }
+    }
+
+    #[test]
+    fn all_sixteen_corners_agree_after_reusing_shared_coordinates() {
+        let pivot = 1u64 << 63;
+        let mut draw = crate::pdlp::milp::random_index(149581);
+        let change = [17, 34, 52, 24];
+        for trial in 0..192 {
+            let base = pivot | draw(64) as u64;
+            let mut original = Vec::new();
+            for mask in 0..16u64 {
+                let difference = super::bits(mask).fold(0, |v, i| v ^ change[i]);
+                let charge = (if draw(2) == 0 { -1 } else { 1 }) * (1 + draw(1_000_000_000) as i64);
+                original.push((base ^ difference, charge));
+                if mask > 0 && draw(3) == 0 {
+                    original.push((difference, -charge));
+                }
+            }
+            let mut live = original
+                .iter()
+                .map(|&(m, w)| (m, SCALE * w))
+                .collect::<Vec<_>>();
+            let group = Group::gather(&live, pivot).unwrap();
+            assert_eq!(group.len, 16);
+            let mut fixed = 0;
+            let rule = group.eliminate(&mut live, &mut fixed);
+            for x in 0..64 {
+                let expected = cost(&original, x).min(cost(&original, x | pivot));
+                assert_eq!(cost(&original, rule.restore(x)), expected);
+                assert_eq!(cost(&live, x) + fixed, SCALE * expected, "{trial} {x}");
+            }
+            original.push((base ^ 32, 7));
+            assert!(Group::gather(&original, pivot).is_none());
         }
     }
 
@@ -210,16 +294,18 @@ mod tests {
                     let mut live: Vec<_> = original
                         .iter()
                         .filter(|t| t.1 != 0)
-                        .map(|&(m, w)| (m, 2 * w))
+                        .map(|&(m, w)| (m, SCALE * w))
                         .collect();
 
                     let mut fixed = 0;
-                    let rule = eliminate(&mut live, 8, &mut fixed);
+                    let rule = Group::gather(&live, 8)
+                        .unwrap()
+                        .eliminate(&mut live, &mut fixed);
 
                     for x in 0..8 {
                         let expected = cost(&original, x).min(cost(&original, x + 8));
                         assert_eq!(cost(&original, rule.restore(x)), expected);
-                        assert_eq!(cost(&live, x) + fixed, 2 * expected);
+                        assert_eq!(cost(&live, x) + fixed, SCALE * expected);
                     }
                 }
             }
