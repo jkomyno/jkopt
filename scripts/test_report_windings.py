@@ -197,11 +197,79 @@ class TimetableTrials(unittest.TestCase):
                             completed += 1
         self.assertEqual(completed, 60)
 
-    def check_schedules(self, table, opts, counts, *, better_points=0, same_work=False):
+    def test_dual_screening(self):
+        schedules = {
+            # Pairs, baseline passes, current passes, stronger bounds.
+            "time-tiny": (96, 96, 96, 0),
+            "time-grid": (96, 96, 96, 0),
+            "time-fares": (24, 22, 22, 0),
+            "time-generated": (60, 50, 50, 2),
+            "time-networks": (30, 15, 16, 3),
+            "time-pricing": (12, 1, 2, 1),
+            "fresh-grid": (96, 96, 96, 0),
+            "seconds-networks": (90, 81, 84, 3),
+            "seconds-fares": (36, 33, 36, 3),
+            "nodes-networks": (60, 44, 46, 6),
+            "nodes-fares": (24, 10, 16, 8),
+            "pivots-networks": (60, 38, 38, 2),
+            "pivots-fares": (24, 0, 0, 0),
+        }
+        suite = "dualcheck"
+        directory = TABLES / suite
+        with (directory / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                name = run["table"]
+                self.assertEqual((run["baseline"], run["candidate"]), ("7fe4c338", "9065e295"))
+                if run["tool"] == "check_timetables":
+                    opts = run["options"].split()
+                    self.assertEqual("--iterations" in opts, name.startswith("pivots-"))
+                    self.check_schedules(
+                        directory / f"{name}.tsv",
+                        opts,
+                        schedules.pop(name),
+                        better_points=2 if name == "nodes-networks" else 0,
+                        screening=True,
+                    )
+        self.assertFalse(schedules)
+
+        layouts = set()
+        totals = [0] * 4
+        for run, counts in saved_runs(self, suite, "jkopt", 19, (225,) * 4):
+            name = run["table"]
+            check_saved(self, f"{suite}/{name}", run["options"], counts)
+            with (directory / f"{name}.tsv").open() as stream:
+                rows = csv.DictReader(stream, delimiter="\t")
+                for pair in zip(rows, rows, strict=True):
+                    a, b = sorted(pair, key=lambda row: row["build"])
+                    self.assertEqual(a["name"], "timtab1")
+                    layouts.add((a["form"], a["order"]))
+                    for key in ("status", "objective", "residual", "bound"):
+                        self.assertEqual(a[key], b[key])
+                    for key in ("nodes", "iterations", "instructions"):
+                        self.assertLess(int(b[key]), int(a[key]))
+                    for i, row in enumerate((a, b)):
+                        totals[i] += int(row["nodes"])
+                        totals[2 + i] += int(row["iterations"])
+        self.assertEqual(len(layouts), 220)
+        self.assertEqual(totals, [2_094_576, 1_883_977, 39_948_908, 39_738_309])
+
+        for run, counts in saved_runs(self, suite, "jkopt-heap", 6, (34, 0, 0, 0)):
+            table = directory / (run["table"] + ".tsv")
+            for _, _, a, b in paired_results(self, table, run["options"], counts[0]):
+                for key in ("status", "objective", "violation", "bound"):
+                    self.assertEqual(a[key], b[key])
+                for key in ("allocations", "peak_live_bytes", "nodes"):
+                    self.assertLessEqual(int(b[key]), int(a[key]))
+                self.assertLess(int(b["total_bytes"]), int(a["total_bytes"]))
+
+    def check_schedules(
+        self, table, opts, counts, *, better_points=0, same_work=False, screening=False
+    ):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED
         rounds = int(opts[opts.index("--rounds") + 1])
         cap = int(opts[opts.index("--nodes") + 1])
+        pivots = int(opts[opts.index("--iterations") + 1]) if "--iterations" in opts else None
         self.assertIn("--counters", opts)
         self.assertEqual("--exact-references" in opts, suite == "public")
         # No public archives are required to rebuild the row identities.
@@ -235,9 +303,13 @@ class TimetableTrials(unittest.TestCase):
                             (case["name"], case["status"], case["objective"]),
                         )
                         self.assertEqual(row["check"], "")
-                        self.assertIn(
-                            row["status"], ("Optimal", "TimeLimit", "NodeLimit")
-                        )
+                        if pivots is not None:
+                            self.assertLessEqual(int(row["iterations"]), pivots)
+                        if row["status"] == "IterationLimit":
+                            self.assertIsNotNone(pivots)
+                            self.assertEqual(int(row["iterations"]), pivots)
+                        else:
+                            self.assertIn(row["status"], ("Optimal", "TimeLimit", "NodeLimit"))
                         self.assertEqual(row["verified"], "1")
                         self.assertLessEqual(0, float(row["residual"]))
                         self.assertLessEqual(float(row["residual"]), TOL)
@@ -257,9 +329,8 @@ class TimetableTrials(unittest.TestCase):
                     a, b = pair["baseline"], pair["jkopt"]
                     self.assertGreaterEqual(b["accepted"], a["accepted"])
                     if a["objective"] != b["objective"]:
-                        self.assertEqual(
-                            (a["status"], b["status"]), ("TimeLimit", "TimeLimit")
-                        )
+                        limit = "NodeLimit" if screening else "TimeLimit"
+                        self.assertEqual((a["status"], b["status"]), (limit, limit))
                         self.assertLess(float(b["objective"]), float(a["objective"]))
                         improved += 1
                     self.assertGreaterEqual(float(b["bound"]), float(a["bound"]) - 1e-8)
@@ -269,8 +340,12 @@ class TimetableTrials(unittest.TestCase):
                         if a["status"] != "TimeLimit":
                             for key in ("nodes", "iterations"):
                                 self.assertEqual(a[key], b[key])
-                    if cap < 1_000_000_000:
+                    if pivots is not None:
+                        self.assertLess(int(b["nodes"]), int(a["nodes"]))
+                        self.assertLess(int(b["instructions"]), int(a["instructions"]))
+                    if pivots is not None or (not screening and cap < 1_000_000_000):
                         self.assertLessEqual(int(b["iterations"]), int(a["iterations"]))
+                    if screening or cap < 1_000_000_000:
                         raised += float(b["bound"]) > float(a["bound"]) + 1e-8
             self.assertIsNone(next(rows, None))
         self.assertEqual(improved, better_points)
