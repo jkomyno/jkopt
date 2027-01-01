@@ -138,14 +138,14 @@ impl Workspace {
             // between branches. Form the primary part just once.
             self.common.clear();
             self.common.extend(r.limits.iter().map(|row| {
-                let mut line = Form::new(model, plan, end, &row.load);
+                let mut line = Form::new(model, plan, end, model.load(row));
                 line.base -= row.capacity;
                 line
             }));
 
             if full {
                 self.common
-                    .extend(r.charges.iter().map(|&z| form(&prices.kinks[z].slope)));
+                    .extend(r.charges.iter().map(|&z| form(prices.slope(z))));
             }
 
             let (limits, charges) = self.common.split_at(r.limits.len());
@@ -155,7 +155,7 @@ impl Workspace {
                 let initial = self.limits.len();
 
                 for (line, row) in limits.iter().zip(&r.limits) {
-                    let line = line.add(volume, i64::from(row.load[j]));
+                    let line = line.add(volume, i64::from(model.load(row)[j]));
                     let (l, h) = line.raw_range(domain);
 
                     if l > 0 {
@@ -172,7 +172,7 @@ impl Workspace {
 
                 for (line, &z) in charges.iter().zip(&r.charges) {
                     let kink = &prices.kinks[z];
-                    let line = line.add(volume, kink.slope[j]);
+                    let line = line.add(volume, prices.slope(z)[j]);
                     let (lo, hi) = line.range(domain);
 
                     if lo == hi {

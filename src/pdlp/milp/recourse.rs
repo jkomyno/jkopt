@@ -32,7 +32,8 @@ struct Response {
 }
 
 struct Limit {
-    load: Vec<u32>,
+    row: usize,
+    offset: usize,
     capacity: i64,
 }
 
@@ -46,15 +47,24 @@ struct Model {
     demands: Vec<Demand>,
     feeding: usize,
     responses: Vec<Response>,
+    loads: Vec<u32>,
     charges: Vec<Charge>,
+    // Route tables store just the gated flows plus a zero-flow entry.
+    column: Vec<usize>,
+    slot: Vec<usize>,
     gate: Vec<usize>,
     conflicts: Vec<Vec<usize>>,
+}
+
+impl Model {
+    fn load(&self, limit: &Limit) -> &[u32] {
+        &self.loads[limit.offset..limit.offset + self.column.len() + 1]
+    }
 }
 
 struct Kink {
     // Positive part of slope . flow - threshold, with a fraction
     // of that affine form already included in the unit prices.
-    slope: Vec<i64>,
     threshold: i64,
     fraction: i64,
     higher: Vec<(i64, i64)>,
@@ -73,6 +83,14 @@ struct Prices {
     unit: Vec<i64>,
     excess: Vec<i64>,
     kinks: Vec<Kink>,
+    slopes: Vec<i64>,
+}
+
+impl Prices {
+    fn slope(&self, i: usize) -> &[i64] {
+        let n = self.unit.len();
+        &self.slopes[i * n..(i + 1) * n]
+    }
 }
 
 pub(super) fn trial(

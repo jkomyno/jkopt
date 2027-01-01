@@ -43,37 +43,48 @@ impl Model {
         let n = self.charges.len();
         let k = n + self.demands.len();
         let m = k + self.responses.len() - 1;
-        let mut cost = vec![0.; m];
+        let limits = self.responses.iter().map(|r| r.limits.len()).sum::<usize>();
+        let mut cost = vec![0.; m + limits];
 
-        let mut upper = vec![f64::INFINITY; m];
+        let mut upper = vec![f64::INFINITY; m + limits];
         upper[..n].fill(1.);
 
-        let mut base = p.objective().to_vec();
-        let mut rows = Vec::new();
-        let mut matrix = Vec::new();
+        let mut base: Vec<_> = self.column.iter().map(|&j| p.objective()[j]).collect();
 
-        let mut index = vec![usize::MAX; p.num_vars()];
+        // The small price LP needs one row per route. Count the
+        // triplets before merging contributions from paired faces.
+        let mut nnz = self.column.len();
+
+        for r in &self.responses {
+            nnz += r.takes.iter().filter(|&&a| a != 0).count();
+
+            for lim in &r.limits {
+                nnz += p.constraints().row(lim.row).0.len();
+            }
+        }
+        for z in &self.charges {
+            for &(row, _) in &z.faces[..2] {
+                nnz += p.constraints().row(row).0.len() - 1;
+            }
+        }
+        let mut matrix = Vec::with_capacity(nnz);
 
         for (i, d) in self.demands.iter().enumerate() {
             cost[n + i] = -(d.amount as f64);
 
             for &j in &d.routes {
                 base[j] += p.objective()[self.gate[j]] / d.amount as f64;
-                index[j] = rows.len();
-                matrix.push((rows.len(), n + i, 1.));
-                rows.push(j);
+                matrix.push((j, n + i, 1.));
             }
         }
         for (a, r) in self.responses[1..].iter().enumerate() {
             for (j, &v) in r.takes.iter().enumerate() {
                 if v != 0 {
-                    matrix.push((index[j], k + a, -1.));
+                    matrix.push((j, k + a, -1.));
                 }
             }
             for &j in &r.branches {
-                index[j] = rows.len();
-                matrix.push((rows.len(), k + a, 1.));
-                rows.push(j);
+                matrix.push((j, k + a, 1.));
             }
         }
         for (i, z) in self.charges.iter().enumerate() {
@@ -86,46 +97,40 @@ impl Model {
                         continue;
                     }
 
+                    let j = self.slot[j];
                     let slope = -s * v * w;
 
                     if t == 0 {
                         base[j] += slope;
                     }
-                    matrix.push((index[j], i, if t == 0 { slope } else { -slope }));
+                    matrix.push((j, i, if t == 0 { slope } else { -slope }));
                 }
             }
         }
 
-        for row in self.responses.iter().flat_map(|r| &r.limits) {
-            let t = cost.len();
-            cost.push(row.capacity as f64 / 256.);
-            upper.push(f64::INFINITY);
+        for (i, row) in self.responses.iter().flat_map(|r| &r.limits).enumerate() {
+            let t = m + i;
+            cost[t] = row.capacity as f64 / 256.;
 
-            for (j, &v) in row.load.iter().enumerate() {
-                if v != 0 {
-                    matrix.push((index[j], t, -f64::from(v) / 256.));
-                }
+            for (j, v) in entries(p, row.row) {
+                matrix.push((self.slot[j], t, -v.abs()));
             }
         }
 
-        let m = cost.len();
-        let b = Bounds::new(
-            vec![f64::NEG_INFINITY; rows.len()],
-            rows.iter().map(|&j| base[j]).collect(),
-        )
-        .ok()?;
+        let width = cost.len();
+        let b = Bounds::new(vec![f64::NEG_INFINITY; self.column.len()], base).ok()?;
 
         Problem::minimize(
             cost,
-            Csr::from_triplets(rows.len(), m, matrix).ok()?,
+            Csr::from_triplets(self.column.len(), width, matrix).ok()?,
             b,
-            Bounds::new(vec![0.; m], upper).ok()?,
+            Bounds::new(vec![0.; width], upper).ok()?,
         )
         .ok()
     }
 
     pub(super) fn prices(&self, p: &Problem, theta: &[f64]) -> Option<Prices> {
-        let n = p.num_vars();
+        let n = self.column.len();
         let mut unit = vec![0; n + 1];
 
         let mut fee = vec![0; n + 1];
@@ -137,13 +142,13 @@ impl Model {
         let mut magnitude = lower.abs() as i128;
 
         for (j, &k) in self.gate.iter().enumerate() {
-            if k != n {
-                unit[j] = ticks(p.objective()[j])?;
-                fee[j] = ticks(p.objective()[k])?;
-                magnitude += fee[j] as i128;
-            }
+            unit[j] = ticks(p.objective()[self.column[j]])?;
+            fee[j] = ticks(p.objective()[k])?;
+            magnitude += fee[j] as i128;
         }
         magnitude += *unit.iter().max()? as i128 * total * self.responses.len() as i128;
+
+        let mut slopes = vec![0; (n + 1) * self.charges.len()];
 
         let mut first = vec![0; n + 1];
         let mut face = first.clone();
@@ -165,12 +170,12 @@ impl Model {
             }
 
             first.fill(0);
-            let mut slope = vec![0; n + 1];
+            let slope = &mut slopes[i * (n + 1)..(i + 1) * (n + 1)];
 
-            for (&(row, s), dest) in z.faces.iter().zip([&mut first, &mut slope]) {
+            for (&(row, s), dest) in z.faces.iter().zip([&mut first[..], &mut *slope]) {
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        dest[j] = weighted(-v * s)?;
+                        dest[self.slot[j]] = weighted(-v * s)?;
                     }
                 }
             }
@@ -186,13 +191,13 @@ impl Model {
 
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        face[j] = weighted(-v * s)?;
+                        face[self.slot[j]] = weighted(-v * s)?;
                     }
                 }
 
                 let mut factor = 64 * ONE as i128;
 
-                for ((&a0, &a1), &at) in first.iter().zip(&slope).zip(&face) {
+                for ((&a0, &a1), &at) in first.iter().zip(slope.iter()).zip(&face) {
                     if at < a1 || a1 < a0 {
                         factor = 0;
                         break;
@@ -222,8 +227,8 @@ impl Model {
                 *delta -= start;
                 *u += start + mix(*delta, fraction);
             }
+
             kinks.push(Kink {
-                slope,
                 threshold,
                 fraction,
                 higher,
@@ -251,7 +256,7 @@ impl Model {
                     continue;
                 }
 
-                let peak = i128::from(*row.load.iter().max()?);
+                let peak = i128::from(*self.load(row).iter().max()?);
                 magnitude += price as i128 * (row.capacity as i128 + 2 * total * peak);
 
                 if magnitude > MAX {
@@ -266,7 +271,7 @@ impl Model {
                 sum.ceiling += price * row.capacity;
                 lower -= price * row.capacity;
 
-                for (j, &a) in row.load.iter().enumerate() {
+                for (j, &a) in self.load(row).iter().enumerate() {
                     let premium = price * i64::from(a);
                     unit[j] += premium;
                     sum.load[j] += premium;
@@ -318,6 +323,7 @@ impl Model {
             fee,
             excess,
             kinks,
+            slopes,
         })
     }
 }

@@ -186,3 +186,60 @@ fn shared_capacity_slack_can_disappear_when_a_later_demand_is_assigned() {
         );
     }
 }
+
+#[test]
+fn route_tables_skip_interleaved_switches_and_charge_columns() {
+    let source = instance(2.5, -1., true);
+    let n = source.num_vars();
+
+    for stride in [3, 7, 9, 12] {
+        let map = |j| (stride * j + 5) % n;
+        let reorder = |values: &[f64]| {
+            let mut out = vec![0.; n];
+
+            for (j, &v) in values.iter().enumerate() {
+                out[map(j)] = v;
+            }
+            out
+        };
+
+        let mut matrix = Vec::new();
+
+        for i in 0..source.num_rows() {
+            for (j, x) in super::read::entries(&source, i) {
+                matrix.push((i, map(j), x));
+            }
+        }
+        let vars = source.var_bounds();
+        let p = Problem::minimize(
+            reorder(source.objective()),
+            Csr::from_triplets(source.num_rows(), n, matrix).unwrap(),
+            source.row_bounds().clone(),
+            Bounds::new(reorder(vars.lower()), reorder(vars.upper())).unwrap(),
+        )
+        .unwrap()
+        .with_offset(source.offset())
+        .unwrap();
+
+        let ids: Vec<_> = IDS.iter().rev().map(|&j| map(j)).collect();
+        let model = Model::read(&p, &ids).unwrap();
+        assert_eq!(model.column.len(), ids.len());
+        assert_eq!(model.projection(&p).unwrap().num_rows(), ids.len());
+
+        for j in 0..6 {
+            let slot = model.slot[map(j)];
+            assert_eq!(model.column[slot], map(j));
+            assert_eq!(model.gate[slot], map(j + 6));
+        }
+
+        let settings = Settings {
+            tolerance: 1e-8,
+            ..Settings::default()
+        };
+        let result = solve_milp(&p, &ids, settings, 1).unwrap();
+        assert_eq!(result.status, MilpStatus::Optimal);
+        let x = result.incumbent.unwrap();
+        assert_eq!(x.objective, optimum(2.5));
+        assert_eq!(x.x[map(0)], 2.5);
+    }
+}

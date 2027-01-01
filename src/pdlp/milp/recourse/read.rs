@@ -89,11 +89,25 @@ impl Model {
             return None;
         }
 
+        // Every switch now owns one nonnegative flow. Omit switches
+        // and auxiliary columns from all dense tables below.
+        let count = ids.len();
+        let mut column = Vec::with_capacity(count);
+
+        let mut slot = vec![usize::MAX; n];
+
+        for (j, &k) in gate.iter().enumerate() {
+            if k != n {
+                slot[j] = column.len();
+                column.push(j);
+            }
+        }
+
         let mut demands = Vec::new();
 
-        // The last column (one past the original variables) always
+        // The last slot (one past the gated flows) always
         // carries zero. It groups rows independent of branch decisions.
-        let mut responses = vec![response(vec![0; n + 1], vec![n])];
+        let mut responses = vec![response(vec![0; count + 1], vec![count])];
 
         let mut branch = vec![0; n];
 
@@ -120,7 +134,11 @@ impl Model {
                 if p.constraints().row(i).0.len() <= 48 {
                     for (j, a) in entries(p, i) {
                         for (k, v) in entries(p, i) {
-                            if j != k && rounding::sum(sign * a, sign * v).0 > cap {
+                            if c[j] > 0.
+                                && c[k] > 0.
+                                && j != k
+                                && rounding::sum(sign * a, sign * v).0 > cap
+                            {
                                 conflicts[j].push(k);
                             }
                         }
@@ -139,34 +157,34 @@ impl Model {
                     return None;
                 }
 
-                let mut routes = Vec::new();
+                let mut routes = Vec::with_capacity(p.constraints().row(i).0.len());
 
                 for (j, _) in entries(p, i) {
                     if primary[j] || c[gate[j]] <= 0. {
                         return None;
                     }
                     primary[j] = true;
-                    routes.push(j);
+                    routes.push(slot[j]);
                 }
                 demands.push(Demand {
                     amount: b.abs() as i64,
                     routes,
                 });
             } else if b == 0. {
-                let mut takes = vec![0; n + 1];
+                let mut takes = vec![0; count + 1];
                 let mut branches = Vec::new();
                 let mut direction = None;
 
                 for (j, v) in entries(p, i) {
                     let s = if c[gate[j]] > 0. {
-                        takes[j] = 1;
+                        takes[slot[j]] = 1;
                         -v
                     } else {
                         if branch[j] != 0 {
                             return None;
                         }
                         branch[j] = responses.len();
-                        branches.push(j);
+                        branches.push(slot[j]);
                         v
                     };
 
@@ -193,10 +211,12 @@ impl Model {
         for r in responses.iter().skip(1) {
             // At most one open gate forces every positive response
             // onto one branch. For zero flow any branch represents it.
-            if (0..n).any(|j| r.takes[j] != 0 && !primary[j])
+            if (0..count).any(|j| r.takes[j] != 0 && !primary[column[j]])
                 || !switches.iter().any(|&i| {
                     let cols = p.constraints().row(i).0;
-                    r.branches.iter().all(|&j| cols.contains(&(gate[j] as u32)))
+                    r.branches
+                        .iter()
+                        .all(|&j| cols.contains(&(gate[column[j]] as u32)))
                 })
             {
                 return None;
@@ -221,7 +241,7 @@ impl Model {
 
         let mut faces = vec![vec![]; n];
 
-        let mut load = vec![0; n + 1];
+        let mut load = vec![0; count + 1];
 
         for i in 0..p.num_rows() {
             let mut k = 0;
@@ -280,7 +300,7 @@ impl Model {
                 load.fill(0);
 
                 for (j, v) in entries(p, i) {
-                    load[j] = capacity(v * s)?;
+                    load[slot[j]] = capacity(v * s)?;
                 }
 
                 // Even if each demand chooses its heaviest route
@@ -300,7 +320,8 @@ impl Model {
 
                     if peak > i64::from(cap) {
                         responses[k].limits.push(Limit {
-                            load: load.clone(),
+                            row: i,
+                            offset: 0,
                             capacity: i64::from(cap),
                         });
                         break;
@@ -309,7 +330,8 @@ impl Model {
             }
         }
 
-        let mut charges = vec![];
+        let mut charges =
+            Vec::with_capacity(faces.iter().filter(|planes| !planes.is_empty()).count());
 
         for (j, mut planes) in faces.into_iter().enumerate() {
             if planes.is_empty() {
@@ -335,8 +357,27 @@ impl Model {
             return None;
         }
 
+        // Revisit only retained rows, so the common coefficient table
+        // needs a single allocation even for very sparse objectives.
+        let size = responses.iter().map(|r| r.limits.len()).sum::<usize>() * (count + 1);
+        let mut loads = Vec::with_capacity(size);
+
+        for row in responses.iter_mut().flat_map(|r| &mut r.limits) {
+            row.offset = loads.len();
+            loads.resize(row.offset + count + 1, 0);
+
+            for (j, v) in entries(p, row.row) {
+                loads[row.offset + slot[j]] = capacity(v.abs())?;
+            }
+        }
+
+        gate.retain(|&j| j != n);
+
         Some(Self {
+            column,
+            slot,
             demands,
+            loads,
             feeding,
             responses,
             charges,

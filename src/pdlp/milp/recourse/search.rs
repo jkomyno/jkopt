@@ -10,6 +10,7 @@ use super::{GROUPS, Incumbent, Kink, Model, Prices, Problem, Q, candidate};
 
 struct Margin<'a> {
     kink: &'a Kink,
+    slope: &'a [i64],
     // Add these load intervals for every group without a chosen support.
     suffix: [(i64, i64); GROUPS + 1],
 }
@@ -33,21 +34,23 @@ impl Model {
         let mut margins = Vec::with_capacity(prices.kinks.len());
         let mut terms = Vec::with_capacity(routes.len());
 
-        for kink in &prices.kinks {
+        for (i, kink) in prices.kinks.iter().enumerate() {
+            let slope = prices.slope(i);
+
             terms.clear();
-            terms.extend(routes.iter().copied().filter(|&j| kink.slope[j] != 0));
-            let mut ceiling = 2 * total * terms.iter().map(|&j| kink.slope[j]).max().unwrap_or(0);
+            terms.extend(routes.iter().copied().filter(|&j| slope[j] != 0));
+            let mut ceiling = 2 * total * terms.iter().map(|&j| slope[j]).max().unwrap_or(0);
 
             'cap: for row in self.responses.iter().flat_map(|r| &r.limits) {
                 let mut upper = 0;
 
                 for &j in &terms {
-                    let a = row.load[j] as i128;
+                    let a = self.load(row)[j] as i128;
 
                     if a == 0 {
                         continue 'cap;
                     }
-                    let bound = (row.capacity as i128 * kink.slope[j] as i128 + a - 1) / a;
+                    let bound = (row.capacity as i128 * slope[j] as i128 + a - 1) / a;
 
                     if bound >= ceiling as i128 {
                         continue 'cap;
@@ -61,15 +64,19 @@ impl Model {
 
             for i in (self.feeding..self.demands.len()).rev() {
                 let d = &self.demands[i];
-                let lo = d.routes.iter().map(|&j| kink.slope[j]).min().unwrap();
-                let hi = d.routes.iter().map(|&j| kink.slope[j]).max().unwrap();
+                let lo = d.routes.iter().map(|&j| slope[j]).min().unwrap();
+                let hi = d.routes.iter().map(|&j| slope[j]).max().unwrap();
                 suffix[i] = (
                     suffix[i + 1].0 + d.amount * lo,
                     suffix[i + 1].1 + d.amount * hi,
                 );
             }
 
-            margins.push(Margin { kink, suffix });
+            margins.push(Margin {
+                kink,
+                slope,
+                suffix,
+            });
         }
 
         margins.sort_unstable_by_key(|m| std::cmp::Reverse(m.kink.fraction));
@@ -81,7 +88,7 @@ impl Model {
         let mut score = plan.excess;
 
         for m in margins {
-            let a = &m.kink.slope;
+            let a = m.slope;
             // Bound every paid shift independently over its full range.
             let assigned = self.demands[self.feeding..end]
                 .iter()
@@ -112,22 +119,23 @@ impl Model {
         let mut point = vec![0.; p.num_vars()];
 
         for (d, &j) in self.demands.iter().zip(&plan.anchor) {
-            point[j] = d.amount as f64;
+            point[self.column[j]] = d.amount as f64;
             point[self.gate[j]] = 1.;
         }
         if plan.len == 1 {
             let s = plan.shifts[0];
-            point[s.route] = x as f64 / SCALE as f64;
-            point[plan.anchor[s.group]] -= point[s.route];
+            point[self.column[s.route]] = x as f64 / SCALE as f64;
+            point[self.column[plan.anchor[s.group]]] -= point[self.column[s.route]];
             point[self.gate[s.route]] = 1.;
         }
 
         for (r, &j) in self.responses.iter().zip(selected).skip(1) {
-            point[j] = point
+            point[self.column[j]] = self
+                .column
                 .iter()
                 .zip(&r.takes)
                 .filter(|&(_, &v)| v != 0)
-                .map(|(&v, _)| v)
+                .map(|(&k, _)| point[k])
                 .sum();
             point[self.gate[j]] = 1.;
         }
