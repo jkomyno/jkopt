@@ -197,6 +197,7 @@ impl Distances {
 
         // Clocks at a fixed offset share a representative. Substitute
         // x[i] = x[rep[i]] + delta[i] in the optional inequalities.
+        use_as[0] = 3;
         let mut reps = [0u16; MAX];
         let mut index = [0u16; MAX];
         let mut delta = [0i32; MAX];
@@ -236,6 +237,19 @@ impl Distances {
             arm.edge.to = index[b];
         }
 
+        // A path through the origin is a sum of two bounds.
+        // Store those bounds once instead of maintaining every pair
+        // of unrelated endpoints whenever one bound improves.
+        for i in 1..size {
+            for j in 1..size {
+                let a = grid.d[i * size];
+                let b = grid.d[j];
+
+                if i != j && a != UNREACHED && b != UNREACHED && a + b == grid.d[i * size + j] {
+                    grid.d[i * size + j] = UNREACHED;
+                }
+            }
+        }
         Some(grid)
     }
 }

@@ -68,8 +68,25 @@ impl<'a> Optimizer<'a> {
         }
     }
 
+    // Read a path directly or via the origin. A new longest path
+    // either avoids zero or separates into two distances incident
+    // to zero. Only the former needs a separate matrix entry.
+    fn value(&self, from: u16, to: u16) -> (i32, u64) {
+        let i = usize::from(from) * self.graph.n;
+        let j = usize::from(to);
+        let direct = self.graph.d[i + j];
+        let l = self.graph.d[i];
+        let r = self.graph.d[j];
+
+        if l != UNREACHED && r != UNREACHED && l + r > direct {
+            (l + r, self.reason[i] | self.reason[j])
+        } else {
+            (direct, self.reason[i + j])
+        }
+    }
+
     pub(super) fn implies(&self, e: Arc) -> bool {
-        self.graph.get(e.from, e.to) >= e.lag
+        self.value(e.from, e.to).0 >= e.lag
     }
 
     // No positive cycle was possible for this arc, so every path
@@ -135,7 +152,6 @@ impl<'a> Optimizer<'a> {
         let mut best = None;
         let mut rank = (u32::MAX, 0, 0);
         let mut live = 0;
-        let n = self.graph.n;
 
         'groups: for k in 0..count {
             let index = self.order[k];
@@ -146,18 +162,17 @@ impl<'a> Optimizer<'a> {
 
             for (j, arm) in self.choices.arms(clause).iter().enumerate() {
                 let e = arm.edge;
-                let lo = self.graph.get(e.from, e.to);
+                let lo = self.value(e.from, e.to).0;
 
                 if lo >= e.lag {
                     continue 'groups;
                 }
 
-                let pos = usize::from(e.to) * n + usize::from(e.from);
-                let back = self.graph.d[pos];
+                let (back, why) = self.value(e.to, e.from);
 
                 if back > -e.lag {
                     // This option would close a positive cycle.
-                    reason |= self.reason[pos];
+                    reason |= why;
                     continue;
                 }
 
@@ -215,6 +230,7 @@ impl<'a> Optimizer<'a> {
         self.endpoints.clear();
 
         let mut used = [false; PORTS];
+        used[0] = true;
 
         for (i, &c) in self.choices.clauses.iter().enumerate() {
             if c.requires & mask != c.requires {
@@ -405,4 +421,115 @@ impl<'a> Optimizer<'a> {
 enum Selection {
     Bound(u64),
     Picked(u64),
+}
+
+#[test]
+fn paths_through_the_origin_recover_every_length_and_explanation() {
+    use super::OptionArc;
+
+    let mut draw = crate::pdlp::milp::random_index(635211);
+    let mut omitted = 0;
+
+    for _ in 0..40 {
+        let n = 5 + draw(10);
+        let mut full = Distances::new(n);
+        let mut options = Vec::new();
+
+        for j in 0..n {
+            let from = j as u16;
+            let to = ((j + 1) % n) as u16;
+            options.push(OptionArc {
+                edge: Arc { from, to, lag: 0 },
+                column: 0,
+            });
+
+            if draw(5) != 0 {
+                full.insert(Arc {
+                    from,
+                    to: 0,
+                    lag: -6,
+                });
+            }
+            if draw(5) != 0 {
+                full.insert(Arc {
+                    from: 0,
+                    to: from,
+                    lag: -6,
+                });
+            }
+            if draw(2) != 0 {
+                full.insert(Arc {
+                    from,
+                    to,
+                    lag: -(draw(8) as i32),
+                });
+            }
+        }
+        let mut choices = Choices {
+            clauses: Vec::new(),
+            options,
+            all: 0,
+            weights: [0; 64],
+        };
+        full.close(&|| false).unwrap();
+        let base = full.d.clone();
+        let projected = full.project(&mut choices, &|| false).unwrap();
+        assert_eq!(projected.n, n);
+        omitted += projected
+            .d
+            .iter()
+            .zip(&full.d)
+            .filter(|(a, b)| a != b)
+            .count();
+
+        let mut search = Optimizer::new(&choices, projected, &|| false);
+        search.endpoints.extend(0..n as u16);
+
+        let mut optional = Vec::new();
+
+        for _ in 0..48 {
+            let from = draw(n) as u16;
+            let to = draw(n) as u16;
+            let lag = draw(19) as i32 - 9;
+
+            if full.get(from, to) >= lag || full.get(to, from) > -lag {
+                continue;
+            }
+            let edge = Arc { from, to, lag };
+            search.extend(edge, 1 << optional.len()).unwrap();
+            optional.push(edge);
+            full.insert(edge);
+            full.close(&|| false).unwrap();
+
+            for a in 0..n as u16 {
+                for b in 0..n as u16 {
+                    assert_eq!(search.value(a, b).0, full.get(a, b));
+                }
+            }
+
+            // Replaying the explanation alone must justify this distance.
+            let from = draw(n) as u16;
+            let to = draw(n) as u16;
+            let (distance, reason) = search.value(from, to);
+            let mut proof = Distances { n, d: base.clone() };
+
+            for (k, &arc) in optional.iter().enumerate() {
+                if reason & (1 << k) != 0 {
+                    proof.insert(arc);
+                }
+            }
+
+            proof.close(&|| false).unwrap();
+            assert_eq!(proof.get(from, to), distance);
+        }
+
+        search.undo(0);
+
+        for i in 0..n {
+            for j in 0..n {
+                assert_eq!(search.value(i as u16, j as u16), (base[i * n + j], 0));
+            }
+        }
+    }
+    assert!(omitted > 200);
 }
