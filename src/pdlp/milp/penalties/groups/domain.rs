@@ -183,6 +183,12 @@ impl Domain {
 
     // A pin is only a way to propose primal points. If it fails,
     // the same cover could still be feasible at another point.
+    fn pin(mut self, gates: &[Gate], paid: u128, k: usize, value: f64) -> Option<Self> {
+        self.low[k] = value;
+        self.high[k] = value;
+        (self.tighten::<false>(gates, paid) == 0).then_some(self)
+    }
+
     pub(super) fn witness<T>(
         self,
         gates: &[Gate],
@@ -206,17 +212,15 @@ impl Domain {
                 return None;
             }
 
-            let mut pinned = self;
-            pinned.low[pivot] = value;
-            pinned.high[pivot] = value;
-
-            if pinned.tighten::<false>(gates, paid) != 0 {
+            let Some(pinned) = self.pin(gates, paid, pivot, value) else {
                 continue;
-            }
+            };
+
             if let Some(point) = endpoints(&pinned) {
                 return Some(point);
             }
-            for first in [false, true] {
+
+            for prefer_low in [false, true] {
                 let mut trial = pinned;
 
                 for k in 0..layout.count {
@@ -228,14 +232,19 @@ impl Domain {
                         return None;
                     }
 
-                    if first {
-                        trial.high[k] = trial.low[k];
-                    } else {
-                        trial.low[k] = trial.high[k];
-                    }
-                    if trial.tighten::<false>(gates, paid) != 0 {
+                    // A failed endpoint may leave a feasible interval.
+                    // Retry from the last consistent box, discarding
+                    // every change made under the failed assumption.
+                    let (lo, hi) = (trial.low[k], trial.high[k]);
+                    let (a, b) = if prefer_low { (lo, hi) } else { (hi, lo) };
+                    let Some(next) = [a, b, 0.5 * (lo + hi)]
+                        .into_iter()
+                        .find_map(|x| trial.pin(gates, paid, k, x))
+                    else {
                         break;
-                    }
+                    };
+                    trial = next;
+
                     if let Some(point) = endpoints(&trial) {
                         return Some(point);
                     }
@@ -281,6 +290,17 @@ mod tests {
         assert_eq!(cube().tighten::<true>(&gates, 5), 0);
         assert_eq!(cube().tighten::<true>(&gates, 6), 0);
         assert_eq!(cube().conflicts(&gates, &mut [3, 0], 1), 2);
+    }
+
+    #[test]
+    fn failed_pins_leave_the_opposite_choice_and_original_box_intact() {
+        let gates = [gate(1, 2, 1.)];
+        let original = cube();
+        assert!(original.pin(&gates, 0, 0, 0.).is_none());
+        let next = original.pin(&gates, 0, 0, 2.).unwrap();
+        assert_eq!(next.high[1], 1.);
+        assert_eq!(original.high[1], 2.);
+        assert_eq!(original.low[0], 0.);
     }
 
     #[test]
