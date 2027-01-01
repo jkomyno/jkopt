@@ -162,3 +162,79 @@ fn even_durations_reject_odd_targets() {
     assert!(bounds.possible(0, &[0; 4]));
     assert_eq!(solve(&floor, &|| false).unwrap().0.delay, 200);
 }
+
+fn many(seed: usize, n: usize) -> Floor {
+    let mut draw = crate::pdlp::milp::random_index(4718012 + seed as u64);
+    let mut floor = generated(seed, n);
+    let m = seed / 3 % 13;
+
+    for (i, j) in floor.jobs.iter_mut().enumerate() {
+        let d = match m {
+            0..=2 => 100 + draw(10),
+            3..=5 => [10, 184, 199, 199][draw(4)],
+            6 | 7 => 1 + draw(4),
+            8 | 9 => {
+                if i == 0 {
+                    2048
+                } else {
+                    1987 + draw(62)
+                }
+            }
+            10 => [1, 2048, 2000, 234, 44, 55, 302][draw(7)],
+            11 => {
+                if i % 3 == 0 {
+                    9
+                } else {
+                    500 + draw(35)
+                }
+            }
+            _ => 1 + draw(2048),
+        } as i64;
+        j.duration = d as u16;
+        j.weight = match m {
+            0 | 1 => d * 2 + if m == 0 { -7 } else { 5 },
+            2 | 3 | 9 => d * 300 + draw(3) as i64 - 1,
+            4 => d * 17 + draw(7) as i64,
+            5 => d - 2,
+            6 => 1 + draw(4) as i64,
+            7 => d * 1000,
+            8 => d * 470,
+            10 => d * 400 + if i == n - 1 { -3 } else { 0 },
+            11 => d * 2 + draw(7) as i64,
+            _ => d * 351 + if i % 2 == 0 { 12 } else { -3 },
+        };
+    }
+    floor
+}
+
+#[test]
+fn perturbed_and_repeated_jobs_match_pairwise_partitions() {
+    for seed in 0..78 {
+        let floor = many(seed, 6 + (seed / 3) % 3);
+        let q = 2 + seed % 3;
+        let best = partition(&floor.jobs, q);
+        let (plan, layout) = solve(&floor, &|| false).unwrap();
+        assert_eq!(plan.delay, best, "seed {seed}, {:?}", floor.jobs);
+        let mut cost = 0;
+
+        for (i, a) in floor.jobs.iter().enumerate() {
+            cost += a.weight * i64::from(plan.starts[i]);
+
+            for k in 0..2 {
+                assert!(layout.positions[k][i] + a.size[k] <= floor.size[k]);
+            }
+
+            for (j, b) in floor.jobs[..i].iter().enumerate() {
+                if plan.starts[i] >= plan.starts[j] + b.duration
+                    || plan.starts[j] >= plan.starts[i] + a.duration
+                {
+                    continue;
+                }
+                assert!((0..2).any(|k| layout.positions[k][i] + a.size[k]
+                    <= layout.positions[k][j]
+                    || layout.positions[k][j] + b.size[k] <= layout.positions[k][i]));
+            }
+        }
+        assert_eq!(plan.delay, cost);
+    }
+}

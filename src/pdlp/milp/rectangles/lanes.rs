@@ -4,6 +4,7 @@
 
 mod balance;
 mod prices;
+mod split;
 
 use super::{Floor, N, Placement, Plan};
 use balance::Balance;
@@ -363,30 +364,90 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn solve(floor: &Floor, stop: &dyn Fn() -> bool) -> Option<(Plan, Placement)> {
-    let grid = Grid::build(floor)?;
+struct Work<'a> {
+    visits: usize,
+    stop: &'a dyn Fn() -> bool,
+}
 
-    if stop() {
-        return None;
+impl Work<'_> {
+    fn part(
+        &mut self,
+        jobs: &mut [Task],
+        count: usize,
+        offset: u8,
+        assignment: &mut [u8; N],
+    ) -> Option<i64> {
+        if (self.stop)() {
+            return None;
+        }
+
+        prepare(jobs);
+        let mut search = Search {
+            jobs,
+            count,
+            starts: [0; N + 1],
+            choices: [0; N],
+            best: [0; N],
+            limit: i64::MAX,
+            stop: self.stop,
+            visits: self.visits,
+            known: [([0; LANES], i64::MAX); CACHE],
+        };
+        let cost = search.assign(offset, assignment)?;
+        self.visits = search.visits;
+
+        Some(cost)
     }
 
+    fn assign(&mut self, jobs: &mut [Task], count: usize) -> Option<([u8; N], i64)> {
+        let mut best = [0; N];
+        let Some(split) = split::Split::find(jobs, count) else {
+            let cost = self.part(jobs, count, 0, &mut best)?;
+            return Some((best, cost));
+        };
+
+        let mut limit = i64::MAX;
+
+        for mask in split.choices(jobs) {
+            // Preserve rate order within each independent assignment.
+            let mut a = [Task::default(); N];
+            let mut b = a;
+            let (mut h, mut l) = (0, 0);
+
+            for (i, &j) in jobs.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    a[h] = j;
+                    h += 1;
+                } else {
+                    b[l] = j;
+                    l += 1;
+                }
+            }
+
+            let mut assignment = [0; N];
+            let cost = self.part(&mut a[..h], split.lanes, 0, &mut assignment)?
+                + self.part(
+                    &mut b[..l],
+                    count - split.lanes,
+                    split.lanes as u8,
+                    &mut assignment,
+                )?;
+
+            if cost < limit {
+                limit = cost;
+                best = assignment;
+            }
+        }
+        (limit != i64::MAX).then_some((best, limit))
+    }
+}
+
+pub(super) fn solve(floor: &Floor, stop: &dyn Fn() -> bool) -> Option<(Plan, Placement)> {
+    let grid = Grid::build(floor)?;
     let mut sorted = by_rate(floor);
     let jobs = &mut sorted[..floor.jobs.len()];
-    prepare(jobs);
-    let mut search = Search {
-        jobs,
-        count: grid.count,
-        starts: [0; N + 1],
-        choices: [0; N],
-        best: [0; N],
-        limit: i64::MAX,
-        stop,
-        visits: 0,
-        known: [([0; LANES], i64::MAX); CACHE],
-    };
-
-    let mut lanes = [0; N];
-    let best = search.assign(0, &mut lanes)?;
+    let mut work = Work { visits: 0, stop };
+    let (lanes, best) = work.assign(jobs, grid.count)?;
     let result = grid.place(jobs, &lanes);
     debug_assert_eq!(result.0.delay, best);
 
