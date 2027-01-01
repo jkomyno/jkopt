@@ -1264,25 +1264,40 @@ impl MilpSolution {
         let tolerance = settings.tolerance.min(1e-8);
         let bound = self.best_bound;
         let optimal = self.status == MilpStatus::Optimal;
+
+        let limited = matches!(
+            self.status,
+            MilpStatus::NodeLimit | MilpStatus::IterationLimit
+        );
+
+        let mut replaced = false;
         let mut adjusted = false;
         let mut answer = self.postsolve(start, setup, |point| {
             let mut cost = point.objective;
             let mut x = expand(point.x, &mut cost);
+            let stop = || settings.expired(start);
             let restored =
                 take_candidate(problem, problem.row_bounds(), &mut x, integers, tolerance)
-                    .or_else(|| {
-                        if let Some(point) = repair::balance(problem, integers, &mut x, tolerance) {
-                            return Some(point);
-                        }
+                    .or_else(|| repair::balance(problem, integers, &mut x, tolerance));
+            let restored = match restored {
+                Some(point) => point,
+                None if optimal => repair::projected(problem, integers, x, tolerance, stop)?,
+                // A different integer assignment can salvage a point at
+                // a work limit. It must still respect the search bound.
+                None if limited => {
+                    let point = reduce::alternate(problem, integers, x, tolerance, stop)?;
 
-                        if !optimal {
-                            return None;
-                        }
+                    if bound.is_some_and(|b| problem.sense().sign() * (point.objective - b) < 0.) {
+                        return None;
+                    }
 
-                        repair::projected(problem, integers, x, tolerance, || {
-                            settings.expired(start)
-                        })
-                    })?;
+                    replaced = true;
+                    adjusted = true;
+
+                    return Some(point);
+                }
+                None => return None,
+            };
 
             if restored.objective != cost {
                 return None;
@@ -1304,6 +1319,10 @@ impl MilpSolution {
 
             Some(restored)
         });
+
+        if replaced {
+            answer.first_incumbent_time = Some(answer.solve_time);
+        }
 
         if adjusted && let Some(point) = &answer.incumbent {
             answer.gap = bound.map(|b| (point.objective - b).abs() / point.objective.abs().max(1.));

@@ -6,6 +6,9 @@ use super::{Bounds, Csr, Problem, Reduced, Sense, exact, product, quotient, sum}
 use crate::scalar::Dot;
 
 mod grid;
+mod neighbor;
+
+pub(in crate::pdlp::milp) use neighbor::alternate;
 
 pub(super) use grid::align;
 

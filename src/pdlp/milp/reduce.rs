@@ -15,7 +15,7 @@ pub(super) use order::schedule;
 pub(super) use origins::{consecutive, movable, move_point, shifted, translate};
 
 pub(super) use singletons::{
-    COMPLETION_LIMIT, complete, project, project_discrete_total, total_column,
+    COMPLETION_LIMIT, alternate, complete, project, project_discrete_total, total_column,
 };
 
 const MAX: f64 = (1_u64 << 53) as f64;
