@@ -4,6 +4,7 @@
 
 mod balance;
 mod prices;
+mod quota;
 mod split;
 
 use super::{Floor, N, Placement, Plan};
@@ -186,6 +187,7 @@ struct Search<'a> {
 }
 
 enum Filter<'a> {
+    Quota(&'a quota::Quota),
     Equal(&'a mut Balance),
     General(&'a mut Prices),
 }
@@ -242,6 +244,11 @@ impl Search<'_> {
         let mut lower = [0; LANES];
 
         match filter {
+            Filter::Quota(bound) => {
+                if bound.bound(at, free).is_none_or(|d| cost + d >= self.limit) {
+                    return Some(());
+                }
+            }
             Filter::General(prices) if self.visits >= 256 && at + 1 < self.jobs.len() => {
                 prices.prepare(self.jobs, self.count, self.visits);
                 prices.branch(at, job, free, &mut lower);
@@ -342,6 +349,8 @@ impl Search<'_> {
         if first.weight * i64::from(last.duration) == last.weight * i64::from(first.duration) {
             let mut bounds = Balance::new(jobs, self.count);
             self.visit(0, [0; LANES], 0, &mut Filter::Equal(&mut bounds))?;
+        } else if let Some(bounds) = quota::Quota::new(jobs, self.count) {
+            self.visit(0, [0; LANES], 0, &mut Filter::Quota(&bounds))?;
         } else {
             self.priced()?;
         }

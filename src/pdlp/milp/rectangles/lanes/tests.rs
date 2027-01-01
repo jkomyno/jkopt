@@ -238,3 +238,25 @@ fn perturbed_and_repeated_jobs_match_pairwise_partitions() {
         assert_eq!(plan.delay, cost);
     }
 }
+
+#[test]
+fn weight_intercepts_of_either_sign_keep_the_pairwise_optimum() {
+    for seed in 0..36 {
+        let q = 2 + seed % 3;
+        let mut floor = generated(seed, 2 * q);
+
+        for (i, j) in floor.jobs.iter_mut().enumerate() {
+            j.duration = 31 + ((i * 3 + seed * 2) % 7) as u16;
+            j.weight = 11 * i64::from(j.duration) + if seed % 2 == 0 { 27 } else { -99 };
+        }
+        let list = by_rate(&floor);
+        let jobs = &list[..floor.jobs.len()];
+        let bound = quota::Quota::new(jobs, q).unwrap();
+        let best = partition(&floor.jobs, q);
+        assert!(bound.bound(0, &[0; LANES][..q]).unwrap() <= best);
+        assert_eq!(solve(&floor, &|| false).unwrap().0.delay, best);
+        let mut times = [0; LANES];
+        times[q - 1] = jobs[..3].iter().map(|j| j.duration).sum();
+        assert!(bound.bound(3, &times[..q]).is_none());
+    }
+}
