@@ -12,21 +12,23 @@ const SPLITS: usize = 3;
 const REFRESH_INTERVAL: usize = 32;
 
 #[derive(Default, Clone, Copy)]
-struct Cost {
-    total: f64,
-    count: u32,
+struct Costs {
+    // Pack the two counts together so each variable needs three
+    // machine words on 64-bit targets. Side 0 is down and 1 is up.
+    total: [f64; 2],
+    count: [u32; 2],
 }
 
-impl Cost {
-    fn update(&mut self, unit: f64) {
+impl Costs {
+    fn update(&mut self, side: usize, unit: f64) {
         if unit.is_finite() {
-            self.total += unit.max(0.);
-            self.count += 1;
+            self.total[side] += unit.max(0.);
+            self.count[side] += 1;
         }
     }
 
-    fn mean(self) -> f64 {
-        self.total / f64::from(self.count.max(1))
+    fn mean(&self, side: usize) -> f64 {
+        self.total[side] / f64::from(self.count[side].max(1))
     }
 }
 
@@ -72,8 +74,8 @@ pub(super) struct Decision {
 
 pub(super) struct Brancher {
     scores: Vec<f64>,
-    prices: Vec<[Cost; 2]>,
-    average: [Cost; 2],
+    prices: Vec<Costs>,
+    average: Costs,
     prior: Vec<Option<[f64; 2]>>,
     transfer: Transfer,
     min_step: f64,
@@ -112,9 +114,9 @@ impl Brancher {
             None
         };
         Ok(Self {
-            prices: vec![[Cost::default(); 2]; n],
+            prices: vec![Costs::default(); n],
             scores: vec![0.; n],
-            average: [Cost::default(); 2],
+            average: Costs::default(),
             prior: Vec::new(),
             transfer: Transfer::Drift,
             min_step: 0.,
@@ -159,12 +161,9 @@ impl Brancher {
 
         // A single cheap or infeasible side is a poor predictor of a split.
         for (j, costs) in self.prices.into_iter().enumerate() {
-            if costs
-                .iter()
-                .all(|c| c.count >= RELIABLE && c.total.is_finite())
-            {
+            if (0..2).all(|k| costs.count[k] >= RELIABLE && costs.total[k].is_finite()) {
                 let original = columns.map_or(j, |ids| ids[j]);
-                history.0.insert(original, costs.map(Cost::mean));
+                history.0.insert(original, [costs.mean(0), costs.mean(1)]);
             }
         }
 
@@ -192,21 +191,25 @@ impl Brancher {
         if step > 1e-7 {
             let unit = gain / step.max(self.min_step);
             let side = usize::from(up);
-            self.prices[j][side].update(unit);
-            self.average[side].update(unit);
+            self.prices[j].update(side, unit);
+            self.average.update(side, unit);
         }
     }
 
     fn score(&self, j: usize, v: f64) -> f64 {
-        let [down, up] = self.prices[j];
-        let unit = |cost: Cost, k: usize| {
-            let avg = self.average[k];
-            let mut prior = if avg.count == 0 { 1. } else { avg.mean() };
+        let costs = &self.prices[j];
+        let unit = |k: usize| {
+            let count = costs.count[k];
+            let mut prior = if self.average.count[k] == 0 {
+                1.
+            } else {
+                self.average.mean(k)
+            };
 
             // Let the new tree spend its probes on fresh scores. Between
             // probe rounds a prior can replace one missing observation.
             if self.remaining == 0
-                && cost.count < RELIABLE
+                && count < RELIABLE
                 && let Some(Some(previous)) = self.prior.get(j)
             {
                 // A tighter variable box is itself a branch restriction.
@@ -216,20 +219,20 @@ impl Brancher {
                     Transfer::Restriction => 1.,
                     Transfer::Drift => {
                         1. / (1.
-                            + f64::from(self.average[0].count)
-                            + f64::from(self.average[1].count))
+                            + f64::from(self.average.count[0])
+                            + f64::from(self.average.count[1]))
                     }
                 };
 
-                let fraction = weight / f64::from(RELIABLE - cost.count);
+                let fraction = weight / f64::from(RELIABLE - count);
                 prior = fraction * previous[k] + (1. - fraction) * prior;
             }
 
-            let weight = f64::from(cost.count.min(RELIABLE)) / f64::from(RELIABLE);
-            cost.mean() * weight + prior * (1. - weight)
+            let weight = f64::from(count.min(RELIABLE)) / f64::from(RELIABLE);
+            costs.mean(k) * weight + prior * (1. - weight)
         };
-        let d = (v - v.floor()) * unit(down, 0);
-        let u = (v.ceil() - v) * unit(up, 1);
+        let d = (v - v.floor()) * unit(0);
+        let u = (v.ceil() - v) * unit(1);
         d.min(u) + 0.1 * d.max(u)
     }
 
@@ -315,7 +318,7 @@ impl Brancher {
             for up in [false, true] {
                 if count < self.remaining
                     && (count as u64) < spare
-                    && self.prices[j][usize::from(up)].count < RELIABLE
+                    && self.prices[j].count[usize::from(up)] < RELIABLE
                 {
                     probes[count] = Probe { j, value: x[j], up };
                     count += 1;
@@ -625,12 +628,11 @@ mod tests {
         brancher.observe(1, 0.25, false, 1.);
         brancher.observe(1, 0.75, true, 1.);
         assert!(brancher.score(0, 0.5) < brancher.score(1, 0.5));
-        assert_eq!(brancher.average[0].mean(), 3.);
-        assert_eq!(brancher.average[1].mean(), 2.5);
+        assert_eq!(brancher.average.mean(0), 3.);
+        assert_eq!(brancher.average.mean(1), 2.5);
         brancher.observe(0, 3., false, 100.);
         brancher.observe(0, 4. - 1e-9, true, 100.);
-        assert_eq!(brancher.prices[0][0].count, 1);
-        assert_eq!(brancher.prices[0][1].count, 1);
+        assert_eq!(brancher.prices[0].count, [1, 1]);
     }
 
     #[test]
