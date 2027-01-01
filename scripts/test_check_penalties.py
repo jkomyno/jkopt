@@ -6,6 +6,7 @@ import unittest
 from itertools import permutations, product
 
 import check_penalties as penalties
+import check_penalty_shapes as shapes
 from check_milp_forms import generated
 from test_compare_known_milp import KnownOptimum
 
@@ -23,6 +24,27 @@ class PenalizedRows(KnownOptimum):
             case = penalties.generate(756132, suite)
             with self.assertRaises(ValueError):
                 penalties.optimum(case._replace(lower=case.lower + 1))
+
+    def test_irregular_shapes_have_a_feasible_full_penalty_point(self):
+        for seed in range(48315, 48345):
+            model = shapes.generate(seed, "signed")
+            point = {}
+            for name, bound in model.bounds.items():
+                if name.startswith("x"):
+                    point[name] = bound
+                elif bound is None:
+                    point[name] = int(model.columns[name]["obj"] > 0)
+                else:
+                    lo, hi = bound if isinstance(bound, tuple) else (0, bound)
+                    point[name] = hi if model.columns[name]["obj"] > 0 else lo
+            for row, (side, rhs) in model.rows.items():
+                value = sum(point[j] * col.get(row, 0) for j, col in model.columns.items())
+                self.assertTrue(value >= rhs if side == "G" else value <= rhs, (seed, row))
+
+    def test_irregular_shapes_preserve_optima_under_reversal(self):
+        for seed in range(29105, 29110):
+            case = shapes.generate(seed, "signed")
+            self.assert_highs_optimum(shapes.mps(case, "reverse"), shapes.optimum(case))
 
     def test_permuted_models_match_both_reference_methods(self):
         for panel, suites in (
