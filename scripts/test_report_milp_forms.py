@@ -253,13 +253,28 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("branches", 238, (21656, 21923, 13798, 14065))
         self.check_sample_layouts("branches", 225, 220, faster={"neos-3610040-iskar"})
 
-    def check_sample_layouts(self, suite, repeats, distinct, faster=(), improved=None):
+    def test_saved_optional_paths(self):
+        self.check_saved_suite("optional", 722, (30818, 31157, 12820, 13159))
+        self.check_sample_layouts(
+            "optional",
+            297,
+            292,
+            recovered={
+                ("neos-3627168-kasai", "prices", "86936461"),
+                ("neos-3627168-kasai", "mixed-prices", "86936461"),
+            },
+        )
+
+    def check_sample_layouts(
+        self, suite, repeats, distinct, faster=(), improved=None, recovered=()
+    ):
         import csv
         from collections import Counter
         from saved_milp import TABLES
 
         trials = supplied = 0
         reductions = Counter()
+        missing = set(recovered)
         forms = set()
         with (TABLES / suite / "runs.tsv").open() as manifest:
             for run in csv.DictReader(manifest, delimiter="\t"):
@@ -271,7 +286,14 @@ class SavedComparisons(unittest.TestCase):
                     for left, right in zip(rows, rows, strict=True):
                         a, b = sorted((left, right), key=lambda r: r["build"])
                         tag = (run["table"], b["name"], b["order"])
-                        if b["name"] in faster:
+                        layout = (b["name"], b["form"], b["order"])
+                        if layout in missing:
+                            missing.remove(layout)
+                            self.assertEqual(
+                                (a["status"], b["status"]), ("TimeLimit", "Optimal"), tag
+                            )
+                            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                        elif b["name"] in faster:
                             self.assertEqual(a["audited"], "1", tag)
                             for key in ("nodes", "iterations"):
                                 self.assertLess(int(b[key]), int(a[key]), (tag, key))
@@ -289,6 +311,7 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual((trials, supplied), (repeats * 24, repeats * 23))
         self.assertEqual(len(forms), distinct)
         self.assertEqual(reductions, improved or {})
+        self.assertFalse(missing)
 
     def test_summary_exactly_matches_the_run_list(self):
         heading = "table\tcandidate_supplied\tcandidate_audited\tbaseline_supplied\tbaseline_audited\n"

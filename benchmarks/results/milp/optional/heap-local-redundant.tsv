@@ -1,0 +1,9 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	redundant	94640195	2048	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	24	522548	504644
+1	redundant	94640195	2048	baseline	berlin_5_8_0	NodeLimit	74	52	0	2048	25568	307210	306337612	5873688
+1	redundant	86936461	2048	baseline	berlin_5_8_0	NodeLimit	73.99999999999993	52	0.000000006519265127735707	2048	29038	319051	368539514	5855264
+1	redundant	86936461	2048	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	24	522772	504868
+1	redundant	21446267	2048	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	24	522724	504820
+1	redundant	21446267	2048	baseline	berlin_5_8_0	NodeLimit	77	52	0	2048	25484	303379	312539609	5778984
+1	redundant	37213711	2048	baseline	berlin_5_8_0	NodeLimit	77	52	0	2048	27001	305328	358793474	5920540
+1	redundant	37213711	2048	jkopt	berlin_5_8_0	Optimal	62	62	0	0	0	24	522724	504820

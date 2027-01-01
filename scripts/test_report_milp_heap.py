@@ -498,6 +498,26 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual((preliminary, stopped), (5408, 520))
         self.assertEqual((generated, holdout, public, single), (15888, 5792, 264, 5474))
 
+    def test_saved_optional_paths_heap(self):
+        generated = fresh = recovered = unchanged = 0
+        for run, case, a, b in self.saved_pairs("optional", 145, (5048, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, case["name"])
+            if case["manifest"] == "generated":
+                generated += 1
+                fresh += name.startswith("heap-unseen-")
+            elif a["status"] == b["status"]:
+                self.assertEqual(a, b, tag)
+                unchanged += 1
+                continue
+            else:
+                self.assertEqual(a["status"], "NodeLimit", tag)
+                self.assertIn(case["name"], ("berlin_5_8_0", "neos-3627168-kasai"), tag)
+                recovered += 1
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+        self.assertEqual((generated, fresh, recovered, unchanged), (4704, 918, 76, 268))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)
