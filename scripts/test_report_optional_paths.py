@@ -83,6 +83,23 @@ class OptionalPaths(unittest.TestCase):
                 self.assertEqual(paths.optimum(dense), paths.optimum(shifted))
                 self.assertNotEqual(paths.mps(dense), paths.mps(shifted))
 
+    def test_reflection_changes_one_side_of_each_crossing_pair(self):
+        def terms(case):
+            columns = paths.mps(case).split("COLUMNS\n")[1].split("RHS\n")[0]
+            return {(j, row): float(v) for j, row, v in
+                    (line.split() for line in columns.splitlines())}
+
+        for suite in paths.REFLECTED:
+            case = paths.generate(15293, suite)
+            flipped = paths.generate(15293, f"reflected-{suite}")
+            self.assertEqual(paths.optimum(case), paths.optimum(flipped))
+            self.assertTrue(0 < flipped.reflected < (1 << len(case.windows)) - 1)
+            expected = terms(case)
+            for j, row in expected:
+                if j.startswith("t") and flipped.reflected >> int(j[1:]) & 1:
+                    expected[j, row] *= -1
+            self.assertEqual(terms(flipped), expected)
+
     def test_registered_panels_have_distinct_replay_names(self):
         names = set()
         for panel, suites in paths.PANELS.items():

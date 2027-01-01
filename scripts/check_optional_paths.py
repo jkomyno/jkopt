@@ -15,7 +15,12 @@ from mps_order import binary_mps
 
 NETWORKS = ("precedence", "thresholds", "shared")
 RESERVATIONS = ("studio", "weighted", "rotations")
+REFLECTED = (
+    "precedence", "thresholds", "shared", "weighted", "setup-weighted",
+    "relative-shared", "fractional-rotations", "shifted-weighted",
+)
 PANELS = {
+    "signed-clocks": tuple(f"reflected-{s}" for s in REFLECTED),
     "optional-paths": NETWORKS,
     "reservations": RESERVATIONS,
     "large-reservations": tuple(f"large-{s}" for s in RESERVATIONS),
@@ -38,11 +43,18 @@ class Case(NamedTuple):
     shifts: list[int]
     relative: bool
     locations: list[list[int]]
+    reflected: int = 0
 
 
 def generate(seed, suite):
     if not any(suite in names for names in PANELS.values()):
         raise ValueError(f"unknown optional path suite {suite}")
+    if suite.startswith("reflected-"):
+        base = generate(seed, suite.removeprefix("reflected-"))
+        # Reflect a nonempty proper subset. The reference stays in
+        # physical time, independently of the serialized coordinates.
+        mask = Random(seed + 4817).randint(1, (1 << len(base.windows)) - 2)
+        return base._replace(reflected=mask)
     variant, _, suite = suite.rpartition("-")
     rng = Random(seed)
     locations = []
@@ -222,6 +234,8 @@ def mps(case, order=None):
         name = f"t{j}"
         if case.relative:
             lo, hi = 0, 1000
+        if case.reflected >> j & 1:
+            lo, hi = -hi, -lo
         columns[name] = {"obj": 0}
         bounds[name] = (lo, hi) if case.integral else hi * case.unit
         if lo and not case.integral:
@@ -267,5 +281,10 @@ def mps(case, order=None):
             switch, sign = gates[key]
             literals[switch] = sign
         row(literals, 1 - sum(c < 0 for c in literals.values()))
+    for j in range(len(case.windows)):
+        if case.reflected >> j & 1:
+            terms = columns[f"t{j}"]
+            for key, value in terms.items():
+                terms[key] = -value
     text = binary_mps("choices", rows, columns, bounds, order)
     return text.replace("ENDATA", "".join(lower) + "ENDATA")
