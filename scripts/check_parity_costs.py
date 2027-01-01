@@ -5,6 +5,7 @@ two. Fix the shared inputs arbitrarily. Each block can still choose
 every one of its coordinate vectors. The reference enumerates those
 vectors directly, without using the gate graph or row equations.
 Long chains and cycles use a separate two-state tree calculation.
+Interactions spanning three consecutive positions keep two bits of history.
 """
 
 from random import Random
@@ -14,6 +15,8 @@ from mps_order import binary_mps
 
 SUITES = ("small", "dense", "overlap", "bridges", "aggregate", "fanout")
 SPARSE = ("chain", "ring", "tree", "cycle-trees", "shared-chain", "shared-loop")
+
+STRIPS = ("pairs", "triples", "both", "linked", "loops", "wrapped")
 
 
 class Block(NamedTuple):
@@ -79,7 +82,60 @@ def forest(block):
     return min(bound(0), bound(1))
 
 
+def strip(seed, suite):
+    """Interactions with the previous two states, optionally wrapping."""
+    rng = Random(1301 * STRIPS.index(suite) + seed)
+    shared = rng.randint(8, 21) if suite == "linked" else 0
+    size = rng.randint(24, 64 - shared)
+    masks = []
+    for j in range(size):
+        x = 1 << j
+        y = 1 << ((j - 1) % size)
+        z = 1 << ((j - 2) % size)
+        cyclic = suite in ("loops", "wrapped")
+        masks.append(x)
+        if j >= 1 or cyclic:
+            masks.append(x | y)
+        if j >= 2 or cyclic:
+            if suite in ("pairs", "both", "loops"):
+                masks.append(x | z)
+            if suite not in ("pairs", "loops"):
+                masks.append(x | y | z)
+    terms = tuple((rng.randint(1, 21), mask, rng.randrange(2)) for mask in masks)
+    return Case(seed, suite, shared, (Block(size, terms),))
+
+
+def sequence(block):
+    """Last two bits form the state. Fix the opening pair for wraparound."""
+    n = block.width
+    ending = [[] for _ in range(n)]
+    for term in block.terms:
+        ending[term[1].bit_length() - 1].append(term)
+
+    def pay(i, x):
+        return sum(
+            c for c, mask, desired in ending[i] if (x & mask).bit_count() % 2 != desired
+        )
+
+    def extend(start):
+        price = {start: pay(0, start) + pay(1, start)}
+        for i in range(2, n):
+            new = {}
+            for state, cost in price.items():
+                for bit in (0, 1):
+                    x = start | (state << (i - 2)) | (bit << i)
+                    recent = state >> 1 | (bit << 1)
+                    total = cost + pay(i, x)
+                    new[recent] = min(total, new.get(recent, total))
+            price = new
+        return min(price.values())
+
+    return min(map(extend, range(4)))
+
+
 def generate(seed, suite):
+    if suite in STRIPS:
+        return strip(seed, suite)
     if suite in SPARSE:
         return path(seed, suite)
     if suite not in SUITES:
@@ -104,6 +160,8 @@ def generate(seed, suite):
 
 
 def optimum(case):
+    if case.suite in STRIPS:
+        return sequence(case.blocks[0])
     if case.suite in SPARSE:
         return forest(case.blocks[0])
 

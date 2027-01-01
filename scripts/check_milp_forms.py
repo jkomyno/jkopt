@@ -102,6 +102,7 @@ GENERATED = (
     "selection-limits",
     "parity-costs",
     "parity-paths",
+    "parity-strips",
     *check_optional_paths.PANELS,
     *check_slack_steps.PANELS,
     "products",
@@ -229,10 +230,14 @@ def generated(seed, count, panel="generated"):
         import check_product_bounds as products
 
         families = [(products, suite) for suite in products.SUITES]
-    elif panel in ("parity-costs", "parity-paths"):
+    elif panel in ("parity-costs", "parity-paths", "parity-strips"):
         import check_parity_costs
 
-        suites = check_parity_costs.SPARSE if panel == "parity-paths" else check_parity_costs.SUITES
+        suites = {
+            "parity-costs": check_parity_costs.SUITES,
+            "parity-paths": check_parity_costs.SPARSE,
+            "parity-strips": check_parity_costs.STRIPS,
+        }[panel]
         families = [(check_parity_costs, suite) for suite in suites]
     elif panel in check_optional_paths.PANELS:
         families = [

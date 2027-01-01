@@ -116,6 +116,27 @@ class FormsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad.splitlines())
 
+    def test_local_and_cyclic_three_position_costs_match_enumeration(self):
+        import check_parity_costs as costs
+
+        refs = list(generated(829451, 1, "parity-strips"))
+        for suite, (reference, _) in zip(costs.STRIPS, refs, strict=True):
+            case = costs.generate(829451, suite)
+            block, = case.blocks
+            self.assertEqual(reference["original"], costs.mps(case))
+            self.assertEqual(int(reference["objective"]), costs.sequence(block))
+            self.assertLessEqual(case.shared + block.width, 64)
+            for n in range(5, 11):
+                terms = [t for t in block.terms if t[1] < 1 << n]
+                last = 1 << (n - 1)
+                if suite == "loops":
+                    terms.extend([(7, last | 1, 0), (5, last | 2, 1), (12, last // 2 | 1, 0)])
+                if suite == "wrapped":
+                    terms.extend([(7, last | 1, 1), (5, last | 3, 0), (12, last | last // 2 | 1, 1)])
+                small = costs.Block(n, tuple(terms))
+                exact = costs.optimum(case._replace(suite="small", blocks=(small,)))
+                self.assertEqual(costs.sequence(small), exact, (suite, n))
+
     def test_long_pair_references_match_small_exhaustive_forests(self):
         import check_parity_costs as costs
 
