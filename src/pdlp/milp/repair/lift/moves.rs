@@ -389,34 +389,45 @@ impl Probes {
         let mut unit = [0.; DIM];
         let step = &mut unit[..lift.shared.len()];
 
-        for (unit, &j) in step.iter_mut().zip(&lift.shared) {
-            *unit = spacing(x[j]).max(scale / 32.);
-        }
-        let grid = Grid {
-            center: &x,
-            step,
-            scale,
-            radius: tol.min(scale * STEPS),
-            price,
-        };
-
         let search = self.search.get_or_insert_with(|| Search::new(lift));
         let trial = &mut self.scratch;
 
         // Reserve room on active sides before using all the tolerance.
-        // Retry with a margin derived from the size of the row bound.
-        // A second switch assignment can expose different active rows.
-        let stages: &[(Goal, usize)] = match lift.goal {
-            Goal::Interior => &[(Goal::Interior, 10_200_000), (Goal::Polish, 2_000_000)],
-            Goal::Full if switches => &[(Goal::Interior, 10_200_000), (Goal::Full, 1_400_000)],
-            Goal::Full => &[(Goal::Full, 10_200_000)],
-            Goal::Polish => &[(Goal::Polish, 550_000)],
+        // A retry can change the active rows by exchanging switches.
+        // If a narrow window repeatedly splits a box, spend the last
+        // part of the row budget on a coarser grid. This reduces the
+        // number of small moves between comparable private steps.
+        // Each entry gives the margin rule, row visits and maximum
+        // ratio of the largest spacing to a movement step.
+        let stages: &[(Goal, usize, f64)] = match lift.goal {
+            Goal::Interior => &[
+                (Goal::Interior, 10_000_000, 32.),
+                (Goal::Polish, 1_000_000, 32.),
+            ],
+            Goal::Full if switches => &[
+                (Goal::Interior, 8_500_000, 32.),
+                (Goal::Full, 1_000_000, 32.),
+                (Goal::Full, 3_500_000, 16.),
+            ],
+            Goal::Full => &[(Goal::Full, 10_000_000, 32.)],
+            Goal::Polish => &[(Goal::Polish, 550_000, 32.)],
         };
 
-        for &(goal, budget) in stages {
+        for &(goal, budget, levels) in stages {
             if stop() {
                 return None;
             }
+
+            for (unit, &j) in step.iter_mut().zip(&lift.shared) {
+                *unit = spacing(x[j]).max(scale / levels);
+            }
+            let grid = Grid {
+                center: &x,
+                step,
+                scale,
+                radius: tol.min(scale * STEPS),
+                price,
+            };
 
             if search.project(lift, &grid, goal).is_none() {
                 continue;
