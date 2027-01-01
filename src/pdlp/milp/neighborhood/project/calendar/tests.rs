@@ -76,6 +76,37 @@ fn deliberate_idle_time_can_let_short_jobs_start_earlier() {
 }
 
 #[test]
+fn simultaneous_completions_across_word_boundaries_match_slot_enumeration() {
+    // The first two jobs may end together despite different releases.
+    // The third needs both units. The last can finish at the horizon.
+    for end in [63, 64, 65, 127, 128, 129, 191, 192, 193, 248] {
+        for load in [1, 65536] {
+            let model = make(
+                2 * load,
+                &[
+                    (0, 0, end, load, 0),
+                    (1, 2, end - 1, load, 2),
+                    (end - 2, end + 1, 3, 2 * load, end as i32 - 2),
+                    (end + 2, end + 5, HORIZON - end - 5, load, end as i32 + 2),
+                ],
+            );
+
+            for peak in [false, true] {
+                let mut room = vec![model.capacity; HORIZON];
+                let expected = enumerate(&model.jobs, &mut room, peak);
+                assert!(expected.is_some());
+                let result = model.solve(peak, &|| false);
+                assert_eq!(
+                    result.map(|(_, cost)| cost),
+                    expected,
+                    "{end} {load} {peak}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn event_search_matches_arbitrary_slot_enumeration() {
     let mut state = 81337u64;
     let mut sample = |size| {
@@ -346,6 +377,7 @@ fn exhausted_unpriced_search_unwinds_before_pricing_the_same_calendar() {
     }
 
     assert!(result.ending.iter().all(|&n| n == 0));
+    assert!(result.completions.iter().all(|&n| n == 0));
     assert!(result.finishing.iter().all(|&n| n == 0));
 
     let checks = std::cell::Cell::new(0);

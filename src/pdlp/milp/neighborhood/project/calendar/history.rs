@@ -41,19 +41,19 @@ pub(super) fn dominated(
     state: State,
     total: u16,
     model: &Calendar,
-    ending: &[usize; HORIZON + 1],
+    ending: &[u32; HORIZON + 1],
 ) -> bool {
     // Multiplication mixes high bits into the index. A collision
     // can evict a useful prefix but the full key must match to prune.
     let slot = &mut table[index(state.pending)];
     let time = state.time;
-    let mut used = model.capacity - state.room;
+    let mut used = (model.capacity - state.room) as u32;
     let mut loads = [0; SPAN];
-    loads[0] = used as u32;
+    loads[0] = used;
 
     for k in 1..SPAN.min(model.horizon - time) {
         used -= ending[time + k];
-        loads[k] = used as u32;
+        loads[k] = used;
     }
 
     if slot.pending == state.pending

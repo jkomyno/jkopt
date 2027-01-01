@@ -120,7 +120,10 @@ struct Search<'a> {
     order: exchange::Order,
     prices: bound::Prices,
     max_load: usize,
-    ending: [usize; HORIZON + 1],
+    // Bit q - 1 is set until the last job ending at q is undone.
+    // The total ending together fits the projected capacity (<= 2^17).
+    completions: [u64; HORIZON.div_ceil(64)],
+    ending: [u32; HORIZON + 1],
     finishing: [u64; HORIZON + 1],
     start: [usize; N],
     solution: [usize; N],
@@ -202,13 +205,22 @@ impl Search<'_> {
             let mut quantity = 0;
             let load = self.max_load;
 
-            for q in t + 1..=self.model.horizon {
-                if self.ending[q] != 0 {
+            // Earlier completions remain marked for backtracking.
+            // Ignore slots through t in the first word only.
+            let mut mask = u64::MAX << (t % 64);
+
+            'endings: for word in t / 64..self.completions.len() {
+                let active = self.completions[word] & mask;
+                mask = u64::MAX;
+
+                for bit in bits(active) {
+                    let q = 1 + word * 64 + bit;
+
                     if quantity == 0 {
                         next = q;
                         completion = completion.min(q);
                     }
-                    let more = quantity + self.ending[q];
+                    let more = quantity + self.ending[q] as usize;
 
                     if WIDE {
                         // Each distinct completion raises available room.
@@ -224,7 +236,7 @@ impl Search<'_> {
                     quantity = more;
 
                     if quantity >= load || state.room + quantity == self.model.capacity {
-                        break;
+                        break 'endings;
                     }
                 }
             }
@@ -398,8 +410,10 @@ impl Search<'_> {
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
                         self.start[i] = t;
-                        self.ending[t + job.duration] += job.load;
-                        self.finishing[t + job.duration] |= 1 << i;
+                        let end = t + job.duration;
+                        self.completions[(end - 1) / 64] |= 1 << ((end - 1) % 64);
+                        self.ending[end] += job.load as u32;
+                        self.finishing[end] |= 1 << i;
                     }
                     // The sum of starts is at most 64 * 255.
                     let sum = if RECORDS == 0 {
@@ -412,7 +426,7 @@ impl Search<'_> {
                         State {
                             time: event,
                             pending: state.pending ^ selected,
-                            room: room + self.ending[event],
+                            room: room + self.ending[event] as usize,
                             previous: room,
                             cost,
                             lower: estimate,
@@ -424,8 +438,13 @@ impl Search<'_> {
 
                     for i in bits(selected) {
                         let job = self.model.jobs[i];
-                        self.ending[t + job.duration] -= job.load;
-                        self.finishing[t + job.duration] ^= 1 << i;
+                        let end = t + job.duration;
+                        self.ending[end] -= job.load as u32;
+                        self.finishing[end] ^= 1 << i;
+
+                        if self.ending[end] == 0 {
+                            self.completions[(end - 1) / 64] &= !(1 << ((end - 1) % 64));
+                        }
                     }
 
                     result?;
@@ -519,6 +538,7 @@ impl Calendar {
             order: exchange::Order::new(self),
             max_load: self.jobs.iter().map(|j| j.load).max()?,
             prices,
+            completions: [0; HORIZON.div_ceil(64)],
             ending: [0; HORIZON + 1],
             finishing: [0; HORIZON + 1],
             start: [0; N],
@@ -532,7 +552,7 @@ impl Calendar {
         // A short event search often costs less than computing prices
         // for every placement. Charge it to the same budget and keep
         // only a completed proof. visit unwinds all scheduled jobs on
-        // interruption, including both completion tables.
+        // interruption, including the completion index.
         if trial <= budget / 4 {
             search.budget = trial;
 
