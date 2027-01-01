@@ -23,7 +23,17 @@ impl Eta {
                 x[self.row] = t;
             }
 
-            for &(i, v) in &self.entries {
+            // Issue independent row and value loads together, keeping
+            // all subtractions in the original order.
+            let (blocks, tail) = self.entries.as_chunks::<4>();
+
+            for &[(i, a), (j, b), (k, c), (l, d)] in blocks {
+                x[i] -= t * a;
+                x[j] -= t * b;
+                x[k] -= t * c;
+                x[l] -= t * d;
+            }
+            for &(i, v) in tail {
                 x[i] -= t * v;
             }
         }
@@ -149,8 +159,20 @@ impl PackedEtas {
                 }
             }
 
-            for (i, v) in self.entries(e, first) {
-                x[i] -= t * v;
+            // Match the four-entry scatter used by the forward factors.
+            let rows = &self.rows[first..first + e.len()];
+            let values = &self.values[e.range()];
+            let (row_blocks, tail_rows) = rows.as_chunks::<4>();
+            let (value_blocks, tail_values) = values.as_chunks::<4>();
+
+            for (&[i, j, k, l], &[u, v, w, z]) in row_blocks.iter().zip(value_blocks) {
+                x[i as usize] -= t * u;
+                x[j as usize] -= t * v;
+                x[k as usize] -= t * w;
+                x[l as usize] -= t * z;
+            }
+            for (&i, &v) in tail_rows.iter().zip(tail_values) {
+                x[i as usize] -= t * v;
             }
         }
     }
@@ -1021,6 +1043,51 @@ mod tests {
         }
 
         assert_eq!(size_of::<PackedEta>(), 32);
+    }
+
+    #[test]
+    fn packed_and_unpacked_scatter_keep_order_across_blocks_and_tails() {
+        // Repeated rows expose reordered arithmetic. Separate offsets
+        // exercise sparse updates following a dense column.
+        for len in 0..=17 {
+            let entries: Vec<_> = (0..len)
+                .map(|k| (1 + k % 3, [1e20, 2., -1e20, 1.][k % 4]))
+                .collect();
+
+            let eta = Eta {
+                row: 0,
+                diagonal: 2.,
+                entries,
+            };
+
+            let mut packed = PackedEtas::default();
+            packed.rows.push(3);
+            packed
+                .rows
+                .extend(eta.entries.iter().map(|&(i, _)| i as u32));
+            packed.values.extend([0.; 5]);
+            packed.values.extend(eta.entries.iter().map(|&(_, v)| v));
+            packed
+                .pivots
+                .push(PackedEta::new(0, 2., 5..5 + len, Some(1)));
+
+            for pivot in [0., 2., -3.] {
+                let mut expected = [pivot, 1., -2., 3.];
+                let mut direct = expected;
+                let mut stored = expected;
+
+                expected[0] /= 2.;
+
+                for &(i, value) in &eta.entries {
+                    expected[i] -= expected[0] * value;
+                }
+
+                eta.solve(&mut direct);
+                packed.solve(0, &mut stored, None);
+                assert_eq!(direct, expected);
+                assert_eq!(stored, expected);
+            }
+        }
     }
 
     #[test]
