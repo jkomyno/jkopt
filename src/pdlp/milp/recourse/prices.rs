@@ -3,8 +3,9 @@
 //! Reprice all routes independently with downward-rounded coefficients.
 
 use super::read::{entries, rhs};
-use super::{Bounds, Kink, Model, Prices, Problem, Q, Resource, rounding};
-use crate::Csr;
+use super::{Kink, Model, Prices, Problem, Q, Resource, rounding};
+
+mod projection;
 
 const BITS: u32 = 40;
 pub(super) const ONE: i64 = 1 << BITS;
@@ -39,116 +40,6 @@ impl Kink {
 }
 
 impl Model {
-    pub(super) fn projection(&self, p: &Problem) -> Option<Problem> {
-        let n = self.charges.len();
-        let k = n + self.demands.len();
-        let m = k + self.responses.len() - 1;
-        let limits = self.responses.iter().map(|r| r.limits.len()).sum::<usize>();
-        let mut cost = vec![0.; m + limits];
-
-        let mut upper = vec![f64::INFINITY; m + limits];
-        upper[..n].fill(1.);
-
-        let mut base: Vec<_> = self.column.iter().map(|&j| p.objective()[j]).collect();
-
-        // The small price LP needs one row per route. Count the
-        // triplets before merging contributions from paired faces.
-        let mut nnz = self.column.len();
-
-        for r in &self.responses {
-            nnz += r.takes.iter().filter(|&&a| a != 0).count();
-
-            for lim in &r.limits {
-                nnz += p.constraints().row(lim.row).0.len();
-            }
-        }
-        for z in &self.charges {
-            for &(row, _) in &z.faces[..2] {
-                nnz += p.constraints().row(row).0.len() - 1;
-            }
-        }
-        let mut matrix = Vec::with_capacity(nnz);
-
-        for (i, d) in self.demands.iter().enumerate() {
-            cost[n + i] = -(d.amount as f64);
-
-            for &j in &d.routes {
-                base[j] += p.objective()[self.gate[j]] / d.amount as f64;
-                matrix.push((j, n + i, 1.));
-            }
-        }
-        for (a, r) in self.responses[1..].iter().enumerate() {
-            for (j, &v) in r.takes.iter().enumerate() {
-                if v != 0 {
-                    matrix.push((j, k + a, -1.));
-                }
-            }
-            for &j in &r.branches {
-                matrix.push((j, k + a, 1.));
-            }
-        }
-        for (i, z) in self.charges.iter().enumerate() {
-            let w = p.objective()[z.col];
-            cost[i] = w * (rhs(p, z.faces[0]) - rhs(p, z.faces[1]));
-
-            for (t, &(row, s)) in z.faces[..2].iter().enumerate() {
-                for (j, v) in entries(p, row) {
-                    if j == z.col {
-                        continue;
-                    }
-
-                    let j = self.slot[j];
-                    let slope = -s * v * w;
-
-                    if t == 0 && !z.increment {
-                        base[j] += slope;
-                    }
-                    matrix.push((j, i, if t == 0 { slope } else { -slope }));
-                }
-            }
-        }
-
-        for (i, row) in self.responses.iter().flat_map(|r| &r.limits).enumerate() {
-            let t = m + i;
-            cost[t] = row.capacity as f64 / 256.;
-
-            for (j, v) in entries(p, row.row) {
-                matrix.push((self.slot[j], t, -v.abs()));
-            }
-        }
-
-        // Every induced unit must take a branch. Move the cheapest
-        // base price to the triggering flows before running simplex.
-        for r in &self.responses[1..] {
-            let least = r
-                .branches
-                .iter()
-                .map(|&j| base[j])
-                .fold(f64::INFINITY, f64::min);
-
-            for &j in &r.branches {
-                base[j] -= least;
-            }
-
-            for (price, &v) in base.iter_mut().zip(&r.takes) {
-                if v != 0 {
-                    *price += least;
-                }
-            }
-        }
-
-        let width = cost.len();
-        let b = Bounds::new(vec![f64::NEG_INFINITY; self.column.len()], base).ok()?;
-
-        Problem::minimize(
-            cost,
-            Csr::from_triplets(self.column.len(), width, matrix).ok()?,
-            b,
-            Bounds::new(vec![0.; width], upper).ok()?,
-        )
-        .ok()
-    }
-
     pub(super) fn prices(&self, p: &Problem, theta: Option<&[f64]>) -> Option<Prices> {
         let n = self.column.len();
         let mut unit = vec![0; n + 1];

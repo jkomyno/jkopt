@@ -439,3 +439,43 @@ fn three_caps_tight_only_at_the_upper_endpoints() {
     assert_eq!(point.x[..4], [2., 2., 2., 0.]);
     assert!(bound <= 5. && 5. - bound <= 5e-8);
 }
+
+#[test]
+fn the_projection_merges_both_faces_before_emitting_columns() {
+    for sign in [1., -1.] {
+        let p = instance(2.5, sign, true);
+        let mut model = Model::read(&p, IDS).unwrap();
+        let projection = model.projection(&p).unwrap();
+        let expected = Csr::from_triplets(
+            6,
+            5,
+            [
+                (0, 0, -0.375),
+                (0, 1, 1.),
+                (0, 3, -1.),
+                (0, 4, -2.),
+                (1, 1, 1.),
+                (2, 0, -0.375),
+                (2, 2, 1.),
+                (3, 2, 1.),
+                (4, 0, -0.375),
+                (4, 3, 1.),
+                (5, 3, 1.),
+            ],
+        )
+        .unwrap();
+
+        for j in 0..6 {
+            assert_eq!(projection.constraints().row(j), expected.row(j));
+        }
+
+        let first = model.charges[0].faces[0];
+        model.charges[0].faces[1] = first;
+        let cancelled = model.projection(&p).unwrap();
+        assert_eq!(cancelled.constraints().nnz(), expected.nnz() - 3);
+
+        for j in 0..6 {
+            assert!(!cancelled.constraints().row(j).0.contains(&0));
+        }
+    }
+}
