@@ -85,6 +85,91 @@ fn all_walk_cuts_hold_on_each_feasible_phase_assignment() {
     assert!(cuts > 300);
 }
 
+#[test]
+fn price_long_walks_before_the_first_lp_and_keep_partial_bounds() {
+    // Around the ring the four origins sum to eight. A period of
+    // twelve forces four extra ticks. Only three fit on the cheapest
+    // link, so every timetable costs at least 3 * 1 + 1 * 2.
+    let model = Model {
+        n: 4,
+        period: 12,
+        edges: (0..4)
+            .map(|a| Edge {
+                a,
+                b: (a + 1) % 4,
+                origin: 2,
+                width: 3,
+                price: a as i32 + 1,
+                column: a,
+            })
+            .collect(),
+    };
+
+    let mut best = i64::MAX;
+    enumerate(&model, |_, cost| best = best.min(cost));
+    assert_eq!(best, 5);
+
+    let mut lower = 0;
+    let mut budget = Budget {
+        nodes: 1,
+        steps: 1,
+        ..full()
+    };
+    assert!(closure::generate(&model, &mut budget, &mut lower).is_none());
+    assert_eq!((budget.nodes, budget.steps), (0, 0));
+    assert_eq!(lower, 4);
+
+    let mut budget = Budget { nodes: 1, ..full() };
+    let (rows, _) = closure::generate(&model, &mut budget, &mut lower).unwrap();
+    assert_eq!(budget.nodes, 0);
+    assert_eq!(lower, best);
+    assert!(rows.len() > 2 * model.edges.len());
+}
+
+#[test]
+fn short_closures_and_interrupted_prices_respect_enumerated_schedules() {
+    let mut priced = 0;
+
+    for seed in 1..=144 {
+        let mut model = free_chords(seed);
+
+        if seed % 8 == 0 {
+            for e in &mut model.edges {
+                e.price = 0;
+            }
+        }
+
+        let mut best = i64::MAX;
+        enumerate(&model, |_, cost| best = best.min(cost));
+        assert_ne!(best, i64::MAX);
+
+        for steps in [0, 1, 3, 10000] {
+            let mut budget = Budget {
+                nodes: 1 + (seed % 8),
+                steps,
+                ..full()
+            };
+
+            let mut lower = 0;
+
+            if let Some((rows, _)) = closure::generate(&model, &mut budget, &mut lower) {
+                enumerate(&model, |x, _| {
+                    for r in &rows {
+                        assert!(r.activity(x) >= f64::from(r.rhs));
+                    }
+                });
+            }
+            assert!(
+                lower <= best,
+                "{seed} steps {steps} lower {lower} best {best}"
+            );
+            priced += usize::from(lower > 0 && steps <= 3);
+            assert!(budget.nodes <= 1 + seed % 8 && budget.steps <= steps);
+        }
+    }
+    assert!(priced > 0);
+}
+
 fn free_chords(seed: u64) -> Model {
     let mut model = sample(163 * seed);
 

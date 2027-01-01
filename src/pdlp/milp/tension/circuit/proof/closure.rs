@@ -66,6 +66,75 @@ impl Paths {
         }
     }
 
+    // The first LP normally has only two- and three-link walks.
+    // With very few LPs we may never get to ask it for another walk.
+    // Probe the same three prices early, allowing cheaper links
+    // to move further from their lower bounds. A trial slack is
+    // used only for path selection. Each cut still has to come from
+    // a reconstructed walk and exclude the all-zero starting point.
+    fn initial(
+        &mut self,
+        model: &Model,
+        rows: &mut Vec<Row>,
+        prices: [i32; 3],
+        stop: &dyn Fn() -> bool,
+    ) -> Option<()> {
+        let edges = &model.edges;
+        let total = edges.iter().map(|e| f64::from(e.price)).sum::<f64>();
+
+        if total == 0. {
+            return Some(());
+        }
+        let mean = total / edges.len() as f64;
+        let zero = [0.; MAX];
+        let mut x = zero;
+        let mut batch = Batch::append(rows, &zero);
+
+        for (k, price) in prices.into_iter().enumerate() {
+            if stop() {
+                return None;
+            }
+
+            for (v, e) in x.iter_mut().zip(edges) {
+                let w = f64::from(e.width);
+                // Balance a pull toward the middle or the first
+                // quarter of the box against the price of moving.
+                // min mean * (x - target)^2 + price * x^2
+                *v = match k {
+                    0 => 0.25 * w,
+                    1 => w * (0.5 * mean) / (mean + f64::from(e.price)),
+                    _ => w * (0.25 * mean) / (mean + f64::from(e.price)),
+                };
+            }
+            self.shortest(model, &x, price);
+            self.candidates(model, &mut batch);
+        }
+
+        // At zero only positive terms can repair a violated row.
+        // Favor violations without much cheap slack. The floor keeps
+        // free links finite. These weights only affect pivot order.
+        let weight = &mut x;
+
+        for (v, e) in weight.iter_mut().zip(edges) {
+            *v = (mean / (f64::from(e.price) + mean / 8.)).sqrt();
+        }
+
+        for r in &mut rows[2 * edges.len()..] {
+            let mut norm = 0.;
+
+            for t in r.entries() {
+                if t.coeff > 0 {
+                    let a = f64::from(t.coeff) * weight[t.col as usize];
+                    norm += a * a;
+                }
+            }
+            if norm > 0. {
+                r.norm = norm.sqrt().recip();
+            }
+        }
+        Some(())
+    }
+
     fn seed(&self, model: &Model, rows: &mut Vec<Row>) {
         // A two- or three-edge walk needs no prices. Start from the
         // lower endpoint in its direction of travel. The total slack
@@ -328,6 +397,12 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(rows: &'a mut Vec<Row>, x: &'a Point) -> Self {
         rows.clear();
+        Self::append(rows, x)
+    }
+
+    // A seed batch appends directly to the box and short-walk
+    // rows. Only rows of this batch participate in its hash table.
+    fn append(rows: &'a mut Vec<Row>, x: &'a Point) -> Self {
         Self {
             rows,
             x,
@@ -368,6 +443,10 @@ pub(super) fn generate(
     budget: &mut Budget<'_>,
     lower: &mut i64,
 ) -> Option<(Vec<Row>, Basis)> {
+    if budget.nodes == 0 || (budget.stop)() {
+        return None;
+    }
+
     let mut basis = Basis::new(model);
     let mut rows = model.bounds(0);
     let mut paths = Paths::new(model);
@@ -376,15 +455,26 @@ pub(super) fn generate(
     let mut more = Vec::new();
     let mut prices = [0; 3];
     let first = 2 * model.edges.len();
-    let mut active: Vec<usize> = (first..rows.len()).collect();
 
     for (i, w) in prices.iter_mut().enumerate() {
         *w = ((i as i32 + 1) * model.period / 6).max(1);
     }
 
+    // Spend more pivots on the first LP only for short searches.
+    // Longer searches can separate walks at the optimized durations.
+    if budget.nodes <= 8 && budget.steps > 0 {
+        paths.initial(model, &mut rows, prices, budget.stop)?;
+    }
+
+    let mut active: Vec<usize> = (first..rows.len()).collect();
+
     for round in 0..40 {
-        basis.solve(model, &rows, active.iter().copied(), budget)?;
+        let solved = basis.solve(model, &rows, active.iter().copied(), budget);
+        // Even an interrupted solve supplies candidate multipliers.
+        // Recompute the bound from integer combinations and box
+        // endpoints before discarding the partial basis.
         *lower = (*lower).max(basis.certify(model, &rows));
+        solved?;
 
         if round == 39 || budget.nodes == 0 {
             break;
