@@ -4,6 +4,8 @@
 # ///
 """Enumerate small inventory cycles sharing fixed-cost suppliers."""
 
+from decimal import Decimal
+from fractions import Fraction
 from itertools import product
 from random import Random
 from typing import NamedTuple
@@ -68,7 +70,7 @@ def optimum(case):
     )
 
 
-def mps(case, order=None, *, exclusive=()):
+def mps(case, order=None, *, exclusive=(), weight=1):
     rows = {}
     columns = {f"open{j}": {"obj": c} for j, c in enumerate(case.fees)}
     bounds = dict.fromkeys(columns)
@@ -104,8 +106,16 @@ def mps(case, order=None, *, exclusive=()):
     if case.suite == "billed":
         rows["cost"] = ("E", 0)
         for terms in columns.values():
-            terms["cost"] = -terms.pop("obj")
-        columns["bill"] = {"cost": 1, "obj": 1}
+            unit = terms.pop("obj")
+            terms["cost"] = -unit
+            if weight != 1:
+                # The bill and direct rates must recover each input in
+                # exact arithmetic, including after binary64 parsing.
+                direct = (1 - weight) * unit
+                if Fraction(direct) + Fraction(weight) * Fraction(unit) != Fraction(unit):
+                    raise ValueError("inexact split of inventory charges")
+                terms["obj"] = Decimal.from_float(direct)
+        columns["bill"] = {"cost": 1, "obj": Decimal.from_float(weight)}
     return binary_mps("cyclic", rows, columns, bounds, order)
 
 

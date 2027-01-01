@@ -44,6 +44,7 @@ GENERATED = (
     "stock-cycles",
     "supplier-choices",
     "stock-incentives",
+    "split-bills",
     "switch-paths",
     "branched-paths",
     "mesh-paths",
@@ -378,13 +379,14 @@ def generated(seed, count, panel="generated"):
             else check_lot_flows.PRICE_SUITES
         )
         families = [(check_lot_flows, suite) for suite in suites]
-    elif panel in ("stock-cycles", "supplier-choices", "stock-incentives"):
+    elif panel in ("stock-cycles", "supplier-choices", "stock-incentives", "split-bills"):
         import check_stock_cycles as stock
 
         suites = {
             "stock-cycles": stock.SUITES,
             "supplier-choices": stock.EXCLUSIVE,
             "stock-incentives": stock.SIGNED,
+            "split-bills": stock.SPLIT,
         }[panel]
         families = [(stock, suite) for suite in suites]
     elif panel in ("covers", "grouped-covers", "overlap-covers"):

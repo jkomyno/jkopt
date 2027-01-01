@@ -17,11 +17,13 @@ SUITES = (
 )
 EXCLUSIVE = ("either", "overlap", "rotated")
 SIGNED = ("rebates", "credits", "tariffs")
+SPLIT = {"billing": "billed", "ceilings": "stores", "suppliers": "overlap"}
 
 
 class Schedule(NamedTuple):
     model: Case
     exclusive: tuple[tuple[int, ...], ...] = ()
+    weight: float = 1
 
 
 def constrained(seed, suite):
@@ -71,6 +73,13 @@ def incentives(seed, suite):
 
 
 def generate(seed, suite):
+    if suite in SPLIT:
+        schedule = generate(seed, SPLIT[suite])
+        rng = Random(seed + 401)
+        # A leading change and one low bit make the product with an
+        # odd rate wider than a double. Both parts fit in 60 bits.
+        change = rng.choice((-1, 1)) * 2.0 ** -rng.randint(12, 21)
+        return schedule._replace(weight=1 + change + 2.0**-52)
     if suite in SIGNED:
         return incentives(seed, suite)
     if suite in EXCLUSIVE:
@@ -132,7 +141,7 @@ def prices(periods):
 
 
 def optimum(schedule):
-    case, exclusive = schedule
+    case, exclusive = schedule.model, schedule.exclusive
     if case.suite == "limited":
         # This small family limits purchases within a cycle.
         return small.optimum(case)
@@ -154,4 +163,6 @@ def optimum(schedule):
 
 
 def mps(schedule, order=None):
-    return small.mps(schedule.model, order, exclusive=schedule.exclusive)
+    return small.mps(
+        schedule.model, order, exclusive=schedule.exclusive, weight=schedule.weight
+    )
