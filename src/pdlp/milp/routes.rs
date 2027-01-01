@@ -72,8 +72,26 @@ fn routes(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<Ve
     // A selected arc raises the order by at least one.
     let rows = p.row_bounds();
 
+    // Without three distinct departure constraints this heuristic
+    // cannot form a fleet. Check them before allocating per-arc
+    // storage or collecting the positive terms of packing rows.
+    let mut departures = (0..p.num_rows()).filter_map(|i| {
+        if rows.upper()[i] != 1. || rows.lower()[i] != 1. {
+            return None;
+        }
+        let (cols, v) = p.constraints().row(i);
+        ((3..=6).contains(&cols.len())
+            && cols.iter().all(|&j| binary[j as usize])
+            && v.iter().all(|&a| a == 1.))
+        .then_some(cols)
+    });
+    let starts = [departures.next()?, departures.next()?, departures.next()?];
+
+    if departures.next().is_some() {
+        return None;
+    }
+
     let mut edges = vec![None; p.num_vars()];
-    let mut starts = Vec::new();
     let mut limits = Vec::new();
 
     for i in 0..p.num_rows() {
@@ -81,14 +99,6 @@ fn routes(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<Ve
         let hi = rows.upper()[i];
         let lo = rows.lower()[i];
 
-        if hi == 1.
-            && lo == 1.
-            && (3..=6).contains(&cols.len())
-            && cols.iter().all(|&j| binary[j as usize])
-            && v.iter().all(|&a| a == 1.)
-        {
-            starts.push(cols);
-        }
         let edge = match (cols, v) {
             ([j, k], [-1., m]) if *m == hi + 1. => Some((None, *j, *k)),
             ([i, j, k], [a, b, m]) if *m == hi + 1. && a.abs() == 1. && *a == -*b => {
@@ -130,11 +140,7 @@ fn routes(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<Ve
         }
     }
 
-    if starts.len() != 3 {
-        return None;
-    }
-
-    let mut paths = Vec::new();
+    let mut paths = Vec::with_capacity(starts.len());
 
     for group in starts {
         if stop() {
@@ -327,6 +333,62 @@ pub(super) fn two_vehicles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_full_fleet_of_departures_produces_pools() {
+        let ids: Vec<_> = (18..36).collect();
+
+        for groups in [2, 3, 4] {
+            let mut rows = Vec::new();
+
+            for i in 0..9 {
+                let arc = 18 + i;
+                rows.extend([
+                    (i, i, -1.),
+                    (i, arc, 4.),
+                    (9 + i, i, 1.),
+                    (9 + i, 9 + i, -1.),
+                    (9 + i, arc + 9, 4.),
+                ]);
+            }
+
+            for group in 0..groups {
+                rows.extend((0..3).map(|k| (18 + group, 18 + 3 * (group % 3) + k, 1.)));
+            }
+            let mut lo = vec![f64::NEG_INFINITY; 18 + groups];
+
+            let mut hi = vec![3.; 18 + groups];
+            lo[18..].fill(1.);
+            hi[18..].fill(1.);
+            let mut upper = vec![3.; 36];
+            upper[18..].fill(1.);
+            let p = Problem::minimize(
+                vec![0.; 36],
+                crate::Csr::from_triplets(18 + groups, 36, rows).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(vec![0.; 36], upper).unwrap(),
+            )
+            .unwrap();
+
+            let pools = routes(&p, &ids, &|| false);
+
+            if groups == 3 {
+                let pools = pools.unwrap();
+                assert_eq!(pools.len(), 3);
+
+                for (i, pool) in pools.iter().enumerate() {
+                    assert_eq!(pool.len(), 3);
+
+                    for (k, route) in pool.iter().enumerate() {
+                        let start = 18 + i * 3 + k;
+                        assert_eq!(route.arcs, [start, start + 9]);
+                    }
+                }
+            } else {
+                assert!(pools.is_none());
+            }
+        }
+    }
 
     #[test]
     fn paths_exclude_cycles_and_over_budget_combinations() {
