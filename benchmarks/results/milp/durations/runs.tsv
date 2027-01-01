@@ -1,0 +1,48 @@
+table	tool	baseline	candidate	options
+phase-repeat	jkopt	10418b73	985d8b18	--panel sample --orders original reverse 174387 --only timtab1 --rounds 2
+phase-ordered	jkopt	10418b73	985d8b18	--panel sample --form ordered --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 original reverse 874231 852471 13821000 17053000 --only timtab1
+phase-mixed	jkopt	10418b73	985d8b18	--panel sample --form mixed --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471 256937 810563 --only timtab1
+phase-mixed-objective	jkopt	10418b73	985d8b18	--panel sample --form mixed-objective --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471 256937 810563 --only timtab1
+phase-mixed-shifted	jkopt	10418b73	985d8b18	--panel sample --form mixed-shifted --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 629413 391857 497159 874231 852471 971287 387715 256937 810563 --only timtab1
+phase-mixed-copies	jkopt	10418b73	985d8b18	--panel sample --form mixed-copies --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 683251 511597 371347 874231 852471 971287 387715 256937 810563 13821000 17053000 --only timtab1
+phase-mixed-prices	jkopt	10418b73	985d8b18	--panel sample --form mixed-prices --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 406399 971257 698581 426077 492551 645210 713989 821369 352879 928273 509863 725487 106331 279052 91865 570871 923201 674110 467525 470033 870941 199139 398317 846923 741551 167175 13821000 17053000 --only timtab1
+phase-prices	jkopt	10418b73	985d8b18	--panel sample --form prices --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 406399 971257 698581 426077 492551 645210 713989 821369 352879 928273 509863 725487 106331 279052 91865 570871 923201 674110 467525 470033 870941 199139 398317 846923 741551 167175 --only timtab1
+phase-objective	jkopt	10418b73	985d8b18	--panel sample --form objective --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-signed	jkopt	10418b73	985d8b18	--panel sample --form signed --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-redundant	jkopt	10418b73	985d8b18	--panel sample --form redundant --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-split	jkopt	10418b73	985d8b18	--panel sample --form split --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-odd	jkopt	10418b73	985d8b18	--panel sample --form odd --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-slack	jkopt	10418b73	985d8b18	--panel sample --form slack --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-expanded	jkopt	10418b73	985d8b18	--panel sample --form expanded --orders 647963 851327 309773 491407 874231 852471 13821000 17053000 --only timtab1
+phase-complement	jkopt	10418b73	985d8b18	--panel sample --form complement --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-mixed-complement	jkopt	10418b73	985d8b18	--panel sample --form mixed-complement --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-shifted	jkopt	10418b73	985d8b18	--panel sample --form shifted --orders 647963 851327 309773 491407 874231 852471 --only timtab1
+phase-copies	jkopt	10418b73	985d8b18	--panel sample --form copies --orders 647963 851327 309773 491407 683251 511597 371347 874231 852471 --only timtab1
+phase-origins	jkopt	10418b73	985d8b18	--panel sample --form origins --orders 25612483 20762239 34745171 65271425 53694427 20998878 27163996 --only timtab1
+phase-positive-origins	jkopt	10418b73	985d8b18	--panel sample --form positive-origins --orders 25612483 20762239 34745171 65271425 53694427 20998878 27163996 --only timtab1
+phase-mixed-origins	jkopt	10418b73	985d8b18	--panel sample --form mixed-origins --orders 25612483 20762239 34745171 65271425 53694427 20998878 27163996 --only timtab1
+heap-duration	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 10000
+heap-shift	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --form mixed-shifted --orders 589243 175361 --nodes 10000
+heap-limited	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 6400
+heap-observe	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 1
+heap-mixed-copies	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --form mixed-copies --orders 794439 823709 971287 --nodes 10000
+heap-mixed-prices	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --form mixed-prices --orders 794439 823709 971287 --nodes 10000
+heap-root	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders original reverse 730083 --nodes 32
+heap-transform	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders 990873 733816 817635 --form mixed-origins --nodes 10000
+heap-wide	jkopt-heap	10418b73	985d8b18	--panel compact --only timtab1 timtab1CUTS --orders original reverse 174387 --nodes 1000000
+time-tiny	check_timetables	10418b73	985d8b18	--suite tiny --rounds 1 --nodes 1000000000 --counters
+time-grid	check_timetables	10418b73	985d8b18	--suite grid --seed 870623 --rounds 1 --nodes 1000000000 --counters
+time-fares	check_timetables	10418b73	985d8b18	--suite prices --seed 973197 --rounds 2 --nodes 1000000000 --counters
+time-generated	check_timetables	10418b73	985d8b18	--suite generated --seed 284141 --rounds 2 --nodes 1000000000 --counters
+time-networks	check_timetables	10418b73	985d8b18	--suite generated --seed 983441 --rounds 1 --nodes 4096 --counters
+time-pricing	check_timetables	10418b73	985d8b18	--suite prices --seed 613231 --rounds 1 --nodes 5600 --counters
+fresh-grid	check_timetables	10418b73	985d8b18	--suite grid --seed 348222189 --rounds 1 --nodes 1000000000 --counters
+seconds-networks	check_timetables	10418b73	985d8b18	--suite generated --seed 2297007 --rounds 3 --nodes 1000000000 --counters
+pivots-networks	check_timetables	10418b73	985d8b18	--suite generated --seed 2297007 --rounds 2 --nodes 1000000000 --iterations 120000 --counters
+nodes-networks	check_timetables	10418b73	985d8b18	--suite generated --seed 2297007 --rounds 2 --nodes 12000 --counters
+seconds-fares	check_timetables	10418b73	985d8b18	--suite prices --seed 1629289 --rounds 3 --nodes 1000000000 --counters
+pivots-fares	check_timetables	10418b73	985d8b18	--suite prices --seed 1629289 --rounds 2 --nodes 1000000000 --iterations 120000 --counters
+nodes-fares	check_timetables	10418b73	985d8b18	--suite prices --seed 1629289 --rounds 2 --nodes 12000 --counters
+transfer-grid	check_timetables	10418b73	985d8b18	--suite grid --seed 237517582 --rounds 1 --nodes 1000000000 --counters
+transfer-fares	check_timetables	10418b73	985d8b18	--suite prices --seed 19062738 --rounds 2 --nodes 1000000000 --counters
+transfer-networks	check_timetables	10418b73	985d8b18	--suite generated --seed 19536298 --rounds 2 --nodes 1000000000 --counters

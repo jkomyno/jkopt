@@ -1,0 +1,10 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-duration	6	0	0	0
+heap-shift	4	0	0	0
+heap-limited	6	0	0	0
+heap-observe	6	0	0	0
+heap-mixed-copies	6	0	0	0
+heap-mixed-prices	6	0	0	0
+heap-root	6	0	0	0
+heap-transform	6	0	0	0
+heap-wide	6	0	0	0
