@@ -408,6 +408,13 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   The new build used 288 LPs and 1,803 pivots, down from 58,030
   and 369,699. No individual trial used more pivots, allocations
   or peak live memory. Six models still needed LPs on 15 trials.
+- [x] **Reuse branch and simplex storage.** On
+  [373 matched public solves](benchmarks/milp-buffers.md#allocation-measurements),
+  allocations fell 35.67% and requested bytes fell 16.60%. No
+  individual count or peak increased. All 6,000 random trials
+  passed independent checks. All 91 Netlib LPs used less peak
+  memory in explicit simplex. Grouping four loads recovered an
+  initial timing loss. Median instructions still rose on 67 LPs.
 - [ ] **Close more of the compact panel.** The
   [11 original rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` also closed

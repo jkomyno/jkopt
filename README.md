@@ -186,6 +186,15 @@ The new solver finished 8,985 without an LP. Pivots fell from
 bytes fell from 1.19 GB to 7.95 MB. The final public sample
 comparison had unchanged pivot counts and 0.11% more instructions.
 
+A [follow-up memory study](benchmarks/milp-buffers.md#allocation-measurements)
+repeated 373 public solves at fixed LP limits. Allocation requests
+fell 35.67% and requested bytes fell 16.60%. Both builds used 3,069,805
+pivots and returned the same answers. At one second per solve, the
+sample passed 1,440/1,440 audited and 1,380/1,440 supplied checks.
+On 2,000 new penalty models in three orders, both builds matched all
+6,000 HiGHS results. The new build used a single allocation in
+5,991 trials.
+
 On [2,064 shipment networks](benchmarks/milp-shipments.md#split-loads)
 in four forms, 1,050 passes rose to 8,256 with a limit of 128 LPs
 per solve. The new build used 910 LPs in total, down from 975,519.
