@@ -137,6 +137,13 @@ pub struct Incumbent {
     pub violation: f64,
 }
 
+// A complete presolve answer. Failure to recognize or finish a
+// subproblem is distinct from a proof that no feasible point exists.
+enum Presolve {
+    Optimal(Incumbent),
+    Infeasible,
+}
+
 /// Algorithm that produced the reported search state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1606,17 +1613,31 @@ fn search(
             settings.tolerance.min(1e-8),
             &|| fraction_expired(5),
         )
+        .or_else(|| {
+            if (!main_tree && !recognition) || earlier_pricing || shared.is_some() {
+                return None;
+            }
+
+            routes::loads::solve(
+                problem,
+                integer_columns,
+                settings.tolerance.min(1e-8),
+                (node_limit, settings.iteration_limit),
+                &mut result,
+                || fraction_expired(3),
+            )
+        })
     {
         match outcome {
-            cardinality::Outcome::Optimal(point) => {
+            Presolve::Optimal(point) => {
                 return Ok(result.presolved(point, start.elapsed()));
             }
-            cardinality::Outcome::Infeasible if result.incumbent.is_none() && hint.is_none() => {
+            Presolve::Infeasible if result.incumbent.is_none() && hint.is_none() => {
                 result.status = Infeasible;
                 result.solve_time = start.elapsed();
                 return Ok(result);
             }
-            cardinality::Outcome::Infeasible => {}
+            Presolve::Infeasible => {}
         }
     }
 
@@ -1694,7 +1715,7 @@ fn search(
                         ..settings.clone()
                     },
                     start,
-                    iterations: 0,
+                    iterations: result.iterations,
                 };
                 let point = load::solve(
                     problem,
@@ -1704,7 +1725,7 @@ fn search(
                     &mut exchange,
                     || settings.cancelled() || budget.is_some_and(|t| start.elapsed() >= t),
                 );
-                result.iterations += probes.iterations;
+                result.iterations = probes.iterations;
 
                 point
             })
@@ -1734,11 +1755,12 @@ fn search(
             &projection.problem,
             &ids,
             trial,
-            node_limit,
+            node_limit.saturating_sub(result.nodes),
             &drop,
             Origin::Projection,
         )?;
 
+        answer.nodes += result.nodes;
         answer.iterations += result.iterations;
 
         if answer.status == Optimal

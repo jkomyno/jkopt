@@ -1,7 +1,11 @@
-//! Incumbent search for parallel vehicle routes with order variables.
-//! Rank paths by how many ordered stop pairs they connect, then let an
-//! LP assign the loads. Neither the ranking nor the path restrictions
-//! contribute to the global bound.
+//! Parallel vehicle routes with order variables.
+//!
+//! The loads module can certify small fleets before branching. The
+//! more general incumbent search below ranks paths by how many stop
+//! pairs they connect, then lets an LP assign loads. Its ranking and
+//! path restrictions never contribute to the global bound.
+
+pub(super) mod loads;
 
 use super::{Bounds, Incumbent, Problem, candidate, reduce};
 

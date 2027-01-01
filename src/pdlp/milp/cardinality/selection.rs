@@ -5,7 +5,7 @@
 //! could still satisfy each row. Reject a prefix if even one resource
 //! cannot be completed, or if the cheapest completion is too costly.
 
-use super::super::{binary, candidate, rounding, units};
+use super::super::{Presolve as Outcome, binary, candidate, rounding, units};
 use super::Problem;
 use crate::Incumbent;
 
@@ -273,11 +273,6 @@ impl Selection {
         }
         Some(())
     }
-}
-
-pub(in crate::pdlp::milp) enum Outcome {
-    Optimal(Incumbent),
-    Infeasible,
 }
 
 pub(in crate::pdlp::milp) fn select(
