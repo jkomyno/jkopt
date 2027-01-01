@@ -9,23 +9,13 @@ mod tree;
 
 use super::{Gate, Incumbent, Lift, Problem, candidate, minimize};
 use crate::Sense;
+use crate::pdlp::milp::bits;
 use tree::Path;
 
 const LIMIT: usize = 64;
 const PEAK_PRICE: i32 = 6000;
 
 type Phases = [i32; LIMIT];
-
-fn bits(mut word: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if word == 0 {
-            return None;
-        }
-        let i = word.trailing_zeros() as usize;
-        word &= word - 1;
-        Some(i)
-    })
-}
 
 #[derive(Clone)]
 struct Edge {

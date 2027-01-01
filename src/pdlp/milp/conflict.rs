@@ -2,6 +2,7 @@
 //! Bit k in row j means that choosing k rules out j. Every pass propagates
 //! many hypothetical choices together, without touching the LP basis.
 
+use super::bits;
 use super::{Problem, odd_cycle};
 use crate::pdlp::Solver;
 
@@ -117,17 +118,6 @@ impl Rules {
 
 pub(super) struct Conflicts {
     rows: Vec<Vec<u64>>,
-}
-
-fn bits(mut mask: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let k = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(k)
-    })
 }
 
 impl Conflicts {

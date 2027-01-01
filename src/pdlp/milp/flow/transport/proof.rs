@@ -12,6 +12,7 @@
 //! row, including any extra restrictions omitted from the bound.
 
 use super::{Incumbent, Lane, Problem, candidate, read, small};
+use crate::pdlp::milp::bits as members;
 
 mod forest;
 mod prices;
@@ -40,17 +41,6 @@ impl Budget<'_> {
         }
         Some(())
     }
-}
-
-fn members(mut set: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if set == 0 {
-            return None;
-        }
-        let i = set.trailing_zeros() as usize;
-        set &= set - 1;
-        Some(i)
-    })
 }
 
 #[derive(Clone, Copy)]

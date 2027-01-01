@@ -2,6 +2,7 @@
 //! remaining neighbors. Continuous leaves with integral affine bounds
 //! can be minimized at an endpoint before the integer search.
 
+use super::wide_bits as members;
 use super::{
     Incumbent, Problem, candidate,
     reduce::exact,
@@ -24,17 +25,6 @@ const WORK: usize = 1 << 20;
 const CELLS: usize = 1 << 16;
 
 type Point = [i64; MAX + 1];
-
-fn members(mut set: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if set == 0 {
-            return None;
-        }
-        let j = set.trailing_zeros() as usize;
-        set &= set - 1;
-        Some(j)
-    })
-}
 
 #[derive(Clone, Copy)]
 struct Step {

@@ -7,6 +7,7 @@
 //! auxiliary costs can only lower the cost. Accept this relaxation only
 //! if its minimizer lifts at the same price under every original row.
 
+use super::bits;
 use super::{Incumbent, Problem, binary, candidate, rounding};
 
 mod prices;
@@ -39,17 +40,6 @@ struct Fleet {
     pairs: Vec<u64>,
     allowed: Vec<bool>,
     size: usize,
-}
-
-fn bits(mut set: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if set == 0 {
-            return None;
-        }
-        let j = set.trailing_zeros() as usize;
-        set &= set - 1;
-        Some(j)
-    })
 }
 
 struct Budget<'a> {

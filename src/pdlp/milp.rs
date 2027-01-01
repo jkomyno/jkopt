@@ -280,6 +280,31 @@ fn random_index(mut seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
+// Keep the native width of hot masks and visit only the selected bits.
+#[inline]
+fn bits(mut set: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if set == 0 {
+            return None;
+        }
+        let j = set.trailing_zeros() as usize;
+        set &= set - 1;
+        Some(j)
+    })
+}
+
+#[inline]
+fn wide_bits(mut set: u128) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if set == 0 {
+            return None;
+        }
+        let j = set.trailing_zeros() as usize;
+        set &= set - 1;
+        Some(j)
+    })
+}
+
 // These reductions require distinct switches with the full binary domain.
 // Recognizers that also accept fixed or general integers check those separately.
 fn binary_mask(vars: &Bounds, integers: &[usize]) -> Option<Vec<bool>> {
@@ -4123,6 +4148,15 @@ mod tests {
         result.set_incumbent(point(5.), start);
         assert_eq!(result.first_incumbent_time, first);
         assert_eq!(result.incumbent.unwrap().objective, 5.);
+    }
+
+    #[test]
+    fn set_bits_in_order_include_the_last_position() {
+        for word in [0_u64, 1, 0x401404, 1 << 63, u64::MAX] {
+            assert!(bits(word).eq((0..64).filter(|i| word >> i & 1 != 0)));
+            let wide = u128::from(word) << 64 | u128::from(word.reverse_bits());
+            assert!(wide_bits(wide).eq((0..128).filter(|i| wide >> i & 1 != 0)));
+        }
     }
 
     #[test]

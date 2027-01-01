@@ -8,6 +8,7 @@ mod patterns;
 
 pub(super) use exchange::Exchange;
 
+use super::wide_bits as slots;
 use super::{Incumbent, Instant, Problem, Settings, binary, candidate};
 
 struct Machine {
@@ -579,17 +580,6 @@ fn overloaded(jobs: &[&Job], loads: &[usize]) -> bool {
             available -= need;
         }
         false
-    })
-}
-
-fn slots(mut mask: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let index = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(index)
     })
 }
 

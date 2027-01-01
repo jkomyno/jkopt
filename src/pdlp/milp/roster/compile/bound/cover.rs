@@ -2,6 +2,7 @@
 //! are bitsets over immutable, sorted lists of (excess cost, work mask).
 
 use super::{Prices, WIDTH};
+use crate::pdlp::milp::bits;
 
 // Extra fractional bits for re-pricing the finite lists. With <=128
 // workers, 31 days, excess <=1023 and multipliers clamped to 2^24,
@@ -12,17 +13,6 @@ pub(super) enum Outcome {
     Found(Vec<u32>),
     Impossible,
     Interrupted,
-}
-
-fn bits(mut set: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if set == 0 {
-            return None;
-        }
-        let index = set.trailing_zeros() as usize;
-        set &= set - 1;
-        Some(index)
-    })
 }
 
 fn reduced((cost, mask): (i64, u32), y: &Prices) -> i64 {

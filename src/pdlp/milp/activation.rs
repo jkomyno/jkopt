@@ -4,6 +4,7 @@
 mod bound;
 mod split;
 
+use super::wide_bits as bits;
 use super::{Problem, certificate};
 use crate::Csr;
 
@@ -496,17 +497,6 @@ impl<'a> Packing<'a> {
 
         Some(x)
     }
-}
-
-fn bits(mut mask: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let j = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(j)
-    })
 }
 
 // Saturation-degree ordering favors groups blocked by the most colors.

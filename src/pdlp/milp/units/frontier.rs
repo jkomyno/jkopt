@@ -4,6 +4,7 @@
 //! information admit every continuation of their more expensive peers.
 
 use crate::Problem;
+use crate::pdlp::milp::wide_bits as bits;
 
 mod conflict;
 
@@ -12,17 +13,6 @@ use conflict::{Closing, choices};
 const N: usize = 128;
 const WIDTH: usize = 12;
 const STATES: usize = 8192;
-
-fn bits(mut mask: u128) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let j = mask.trailing_zeros() as usize;
-        mask &= mask - 1;
-        Some(j)
-    })
-}
 
 #[derive(Clone, Copy, Default)]
 struct Step {

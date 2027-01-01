@@ -9,6 +9,7 @@ mod history;
 mod read;
 
 use super::{Csr, Pricing, Row};
+use crate::pdlp::milp::bits;
 
 pub(super) const N: usize = 64;
 const WORK: usize = 60_000_000;
@@ -138,17 +139,6 @@ struct State {
     cost: i32,
     lower: i32,
     free: u64,
-}
-
-fn bits(mut set: u64) -> impl Iterator<Item = usize> {
-    std::iter::from_fn(move || {
-        if set == 0 {
-            return None;
-        }
-        let i = set.trailing_zeros() as usize;
-        set &= set - 1;
-        Some(i)
-    })
 }
 
 impl Search<'_> {
