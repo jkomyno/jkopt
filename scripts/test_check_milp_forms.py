@@ -325,6 +325,14 @@ class FormsTest(unittest.TestCase):
                 signature(path, project=expected[2], changes=wrong), expected
             )
 
+        path, changes = form(self.model, self.changed, "positive-origins", 7)
+        self.assertEqual(
+            changes, {"x": Coordinate(1, 13, False), "y": Coordinate(1, 9, False)}
+        )
+        self.assertEqual(
+            signature(path, project=expected[2], changes=changes), expected
+        )
+
         path, changes = form(self.model, self.changed, "origins", 7)
         bounds = signature(path)[2]
         self.assertEqual(bounds["x"][1:3], (-6, 1))

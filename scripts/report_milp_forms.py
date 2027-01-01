@@ -10,7 +10,7 @@ import math
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from check_milp_forms import TOL, fields_for, score, selection, trials
+from check_milp_forms import GENERAL_ONLY, TOL, fields_for, score, selection, trials
 
 COUNTS = ("complemented", "translated", "general_shifts", "copies", "repriced")
 
@@ -76,7 +76,7 @@ def validate(rows, schedule):
                 count = int(row["general_shifts"])
                 total = int(row["translated"])
                 if count > total or (
-                    row["form"] == "origins"
+                    row["form"] in GENERAL_ONLY
                     and (count != total or int(row["complemented"]))
                 ):
                     raise ValueError("invalid translation count")

@@ -46,14 +46,15 @@ class RecountTest(unittest.TestCase):
                 self.rows.append(row)
 
     def test_general_translations_are_a_subset_of_all_shifts(self):
-        for _, _, fields, _ in self.grid:
-            fields["form"] = "origins"
-        for row in self.rows:
-            row.update(form="origins", general_shifts="3", translated="3")
-        validate(self.rows, self.grid)
-        for bad in ({"general_shifts": "4"}, {"translated": "4"}, {"complemented": "1"}):
-            with self.assertRaisesRegex(ValueError, "translation count"):
-                validate([dict(self.rows[0], **bad), *self.rows[1:]], self.grid)
+        for style in ("origins", "positive-origins"):
+            for _, _, fields, _ in self.grid:
+                fields["form"] = style
+            for row in self.rows:
+                row.update(form=style, general_shifts="3", translated="3")
+            validate(self.rows, self.grid)
+            for bad in ({"general_shifts": "4"}, {"translated": "4"}, {"complemented": "1"}):
+                with self.assertRaisesRegex(ValueError, "translation count"):
+                    validate([dict(self.rows[0], **bad), *self.rows[1:]], self.grid)
 
     def test_interleaving_and_two_catalogues(self):
         self.assertEqual(

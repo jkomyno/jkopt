@@ -214,11 +214,14 @@ class Coordinate(NamedTuple):
         return self.origin + min(self.sign, 0)
 
 
-def reindex(source, target, seed, domains, *, shift=False, reverse=True, general=False):
+def reindex(
+    source, target, seed, domains, *, shift=False, reverse=True, general=False, positive=False
+):
     """Translate finite lower bounds and optionally reverse binary domains."""
     import highspy
 
     rng = Random(seed)
+    offsets = (11, 13, 19, 2, 4, 9) if positive else (-7, -3, -2, 2, 4, 9)
     plan = {}
     for name, (kind, lo, hi, _) in domains.items():
         if kind != highspy.HighsVarType.kInteger or (lo, hi) != (0, 1):
@@ -234,7 +237,7 @@ def reindex(source, target, seed, domains, *, shift=False, reverse=True, general
                 and (hi == math.inf or (abs(hi) < 2**40 and hi.is_integer()))
                 and rng.randrange(2)
             ):
-                origin = rng.choice((-7, -3, -2, 2, 4, 9))
+                origin = rng.choice(offsets)
                 plan[name] = Coordinate(1, origin, binary=False)
             continue
         sign = -1 if reverse and rng.randrange(2) else 1

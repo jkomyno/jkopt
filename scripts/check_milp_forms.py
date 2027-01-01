@@ -28,7 +28,8 @@ SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 REPRICED = ("prices", "mixed-prices")
 COPIED = ("copies", "mixed-copies", "mixed-prices")
-ORIGINS = ("origins", "mixed-origins")
+GENERAL_ONLY = ("origins", "positive-origins")
+ORIGINS = (*GENERAL_ONLY, "mixed-origins")
 SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", *ORIGINS)
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "prices")
 GENERATED = (
@@ -611,13 +612,14 @@ def form(original, target, style, order, *, fields=None):
             target,
             int(order),
             expected[2],
-            shift=style in SHIFTED and style != "origins",
-            reverse=style not in ("shifted", "origins"),
+            shift=style in SHIFTED and style not in GENERAL_ONLY,
+            reverse=style not in ("shifted", *GENERAL_ONLY),
             general=style in ORIGINS,
+            positive=style == "positive-origins",
         )
         source = target
     copies = {}
-    if style in ("ordered", "complement", "shifted", "prices", "origins"):
+    if style in ("ordered", "complement", "shifted", "prices", *GENERAL_ONLY):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
     elif style == "copies":
