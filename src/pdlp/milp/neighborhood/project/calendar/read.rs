@@ -60,6 +60,29 @@ pub(super) fn calendar(
     if !(2..=N).contains(&part.len()) {
         return None;
     }
+
+    // A translated start variable gains an equation constant, but
+    // the placement coefficients can still be absolute time slots.
+    // When options encode local times instead, try including the
+    // constant. Both readings must match all prices and rectangles.
+    let read = |local| on_clock(part, groups, columns, rows, prices, local);
+    read(false).or_else(|| {
+        if part.iter().any(|&k| rows[prices.starts[k]].offset != 0.) {
+            read(true)
+        } else {
+            None
+        }
+    })
+}
+
+fn on_clock(
+    part: &[usize],
+    groups: &[(usize, Vec<usize>)],
+    columns: &Csr<f64>,
+    rows: &[Row],
+    prices: &Pricing,
+    local: bool,
+) -> Option<(Calendar, Vec<usize>)> {
     let mut jobs = Vec::with_capacity(part.len());
     let mut options = Vec::with_capacity(part.iter().map(|&k| groups[k].1.len()).sum());
 
@@ -69,7 +92,8 @@ pub(super) fn calendar(
     for (group, &k) in part.iter().enumerate() {
         let start = prices.starts[k];
         let time = &rows[start];
-        let due = time.offset - time.price?.1;
+        let origin = if local { time.offset } else { 0. };
+        let due = origin - time.price?.1;
 
         if due.fract() != 0. || due.abs() > 65_536. {
             return None;
@@ -94,7 +118,7 @@ pub(super) fn calendar(
 
         for &j in &groups[k].1 {
             let (indices, values) = columns.row(j);
-            let mut first = time.offset;
+            let mut first = origin;
             let mut count = 0;
 
             for (&i, &v) in indices.iter().zip(values) {

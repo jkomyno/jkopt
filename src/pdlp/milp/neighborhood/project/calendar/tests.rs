@@ -151,7 +151,7 @@ fn event_search_matches_arbitrary_slot_enumeration() {
 
 #[test]
 fn projected_calendar_requires_complete_rectangles() {
-    let rows: Vec<_> = (0..5)
+    let mut rows: Vec<_> = (0..5)
         .map(|i| Row {
             variable: i,
             offset: 0.,
@@ -170,26 +170,36 @@ fn projected_calendar_requires_complete_rectangles() {
         starts: vec![0, 1],
     };
 
-    for end in [2, 3, 4] {
-        let cols = Csr::from_triplets(
-            4,
-            5,
-            [
-                (0, 2, 2.),
-                (0, 3, 2.),
-                (1, 0, 1.),
-                (1, 3, 2.),
-                (1, 4, 2.),
-                (2, 2, 1.),
-                (2, 3, 1.),
-                (3, 1, 1.),
-                (3, 3, 1.),
-                (3, end, 1.),
-            ],
-        )
-        .unwrap();
-        let recovered = read::calendar(&[0, 1], &groups, &cols, &rows, &prices);
-        assert_eq!(recovered.is_some(), end == 4);
+    for (a, b, base) in [(0., 0., 0.), (-7., 5., 0.), (18., -3., 0.), (3., 0., 3.)] {
+        // Either the coefficients are actual time slots with
+        // separately shifted start variables, or local numbers
+        // require the constant in the start equation.
+        rows[0].offset = a;
+        rows[0].price = Some((5, base));
+        rows[1].offset = b;
+
+        for end in [2, 3, 4] {
+            let cols = Csr::from_triplets(
+                4,
+                5,
+                [
+                    (0, 0, -base),
+                    (0, 2, 2.),
+                    (0, 3, 2.),
+                    (1, 0, 1. - base),
+                    (1, 3, 2.),
+                    (1, 4, 2.),
+                    (2, 2, 1.),
+                    (2, 3, 1.),
+                    (3, 1, 1.),
+                    (3, 3, 1.),
+                    (3, end, 1.),
+                ],
+            )
+            .unwrap();
+            let recovered = read::calendar(&[0, 1], &groups, &cols, &rows, &prices);
+            assert_eq!(recovered.is_some(), end == 4);
+        }
     }
 }
 
