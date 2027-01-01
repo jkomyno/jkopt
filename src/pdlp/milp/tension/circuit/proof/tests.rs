@@ -127,6 +127,42 @@ fn price_long_walks_before_the_first_lp_and_keep_partial_bounds() {
 }
 
 #[test]
+fn many_circuits_keep_a_first_pivot_bound_above_eight_lps() {
+    // Thirty-two copies of the four-link ring. Neither the parallel
+    // pairs nor any three-link walk excludes zero. The first pivot
+    // needs a complete ring even though we allow ten relaxations.
+    let model = Model {
+        n: 4,
+        period: 12,
+        edges: (0..128)
+            .map(|column| {
+                let a = column % 4;
+                Edge {
+                    a,
+                    b: (a + 1) % 4,
+                    origin: 2,
+                    width: 3,
+                    price: a as i32 + 1,
+                    column,
+                }
+            })
+            .collect(),
+    };
+
+    let mut budget = Budget {
+        nodes: 10,
+        steps: 1,
+        ..full()
+    };
+
+    let mut lower = 0;
+    assert!(closure::generate(&model, &mut budget, &mut lower).is_none());
+    assert_eq!((budget.nodes, budget.steps), (9, 0));
+    // Durations 3, 1, 0, 0 close every copy and cost five each.
+    assert!((1..=32 * 5).contains(&lower));
+}
+
+#[test]
 fn short_closures_and_interrupted_prices_respect_enumerated_schedules() {
     let mut priced = 0;
 

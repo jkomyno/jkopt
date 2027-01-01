@@ -468,9 +468,15 @@ pub(super) fn generate(
         *w = ((i as i32 + 1) * model.period / 6).max(1);
     }
 
-    // Spend more pivots on the first LP only for short searches.
-    // Longer searches can separate walks at the optimized durations.
-    if budget.nodes <= 8 && budget.steps > 0 {
+    // On a connected graph each link outside a spanning tree adds
+    // an independent circuit. Count four endpoint choices at each
+    // price per circuit as an estimate of the proposals to explore.
+    // If even a full batch per LP would barely cover them, separate
+    // longer walks immediately. This only changes cut selection.
+    let circuits = (links + 1).saturating_sub(model.n);
+    let initial = (4 * prices.len() * circuits / KEEP).max(8);
+
+    if budget.nodes <= initial as u64 && budget.steps > 0 {
         paths.initial(model, &mut rows, prices, budget.stop)?;
     }
 
