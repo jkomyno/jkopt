@@ -8,9 +8,53 @@ use super::{N, Task};
 const WORDS: usize = 128;
 const RESIDUES: usize = 64 * WORDS;
 
+pub(super) struct Residues([[u64; WORDS]; N + 1]);
+
+impl Residues {
+    pub(super) fn new(jobs: &[Task], step: u32) -> Self {
+        let mut reachable = [[0; WORDS]; N + 1];
+        reachable[jobs.len()][0] = 1;
+
+        for (i, job) in jobs.iter().enumerate().rev() {
+            let d = job.duration as usize;
+            let scaled = d / step as usize;
+            let (words, bits) = (scaled / 64, scaled % 64);
+
+            // A cyclic shift gives all reachable subset sums modulo
+            // RESIDUES. Aliasing can only admit extra loads.
+            for k in 0..WORDS {
+                let v = reachable[i + 1][k];
+                reachable[i][k] |= v;
+                reachable[i][(k + words) % WORDS] |= v << bits;
+
+                if bits != 0 {
+                    reachable[i][(k + words + 1) % WORDS] |= v >> (64 - bits);
+                }
+            }
+        }
+        Self(reachable)
+    }
+
+    // Lower bound on the distance from a reachable sum to the two
+    // adjacent targets upper-1 and upper. Look only one word each way.
+    pub(super) fn distance(&self, at: usize, upper: u32) -> i64 {
+        let row = &self.0[at];
+        let b = upper as usize % RESIDUES;
+        let (k, r) = (b / 64, b % 64);
+        let mut high = row[k] >> r;
+        let mut low = row[(k + WORDS - 1) % WORDS] >> r;
+
+        if r != 0 {
+            high |= row[(k + 1) % WORDS] << (64 - r);
+            low |= row[k] << (64 - r);
+        }
+        i64::from(high.trailing_zeros().min(low.leading_zeros()))
+    }
+}
+
 pub(super) struct Balance {
     step: u32,
-    reachable: [[u64; WORDS]; N + 1],
+    reachable: Residues,
     low: u32,
     high: u32,
     total: i64,
@@ -32,30 +76,10 @@ impl Balance {
             a
         });
 
-        let mut reachable = [[0; WORDS]; N + 1];
-        reachable[jobs.len()][0] = 1;
-        let mut total = 0;
-        let mut squares = 0;
+        let reachable = Residues::new(jobs, step);
+        let total = jobs.iter().map(|j| i64::from(j.duration)).sum();
+        let squares = jobs.iter().map(|j| i64::from(j.duration).pow(2)).sum();
 
-        for (i, job) in jobs.iter().enumerate().rev() {
-            let d = job.duration as usize;
-            total += d as i64;
-            squares += (d * d) as i64;
-            let scaled = d / step as usize;
-            let (words, bits) = (scaled / 64, scaled % 64);
-
-            // A cyclic shift gives all reachable subset sums modulo
-            // RESIDUES. Aliasing can only admit extra loads.
-            for k in 0..WORDS {
-                let v = reachable[i + 1][k];
-                reachable[i][k] |= v;
-                reachable[i][(k + words) % WORDS] |= v << bits;
-
-                if bits != 0 {
-                    reachable[i][(k + words + 1) % WORDS] |= v >> (64 - bits);
-                }
-            }
-        }
         Self {
             step,
             reachable,
@@ -132,7 +156,7 @@ impl Balance {
         }
 
         // Test a narrow window in at most two words. Times are sorted.
-        let row = &self.reachable[at];
+        let row = &self.reachable.0[at];
         let keep = u64::MAX >> (63 - width);
 
         for &t in times {

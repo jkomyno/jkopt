@@ -260,3 +260,30 @@ fn weight_intercepts_of_either_sign_keep_the_pairwise_optimum() {
         assert!(bound.bound(3, &times[..q]).is_none());
     }
 }
+
+#[test]
+fn forward_and_reversed_start_bounds_allow_every_partial_optimum() {
+    for seed in 0..96 {
+        let mut floor = generated(seed, 6 + seed % 2);
+
+        for (i, j) in floor.jobs.iter_mut().enumerate() {
+            j.weight = 211 * i64::from(j.duration) + [7, -3, 0][(seed + i) % 3];
+        }
+        let count = Grid::build(&floor).unwrap().count;
+        let mut list = by_rate(&floor);
+        let jobs = &mut list[..floor.jobs.len()];
+        prepare(jobs);
+        let bounds = residual::Residual::new(jobs, count).unwrap();
+        let mut times = [0; LANES];
+
+        for (i, j) in jobs.iter().enumerate() {
+            let lower = bounds.bound(i, times, count, jobs);
+            assert!(
+                lower <= exact(&jobs[i..], times, count),
+                "seed {seed}, step {i}"
+            );
+            times[(seed + i * i) % count] += j.duration;
+            times[..count].sort_unstable();
+        }
+    }
+}

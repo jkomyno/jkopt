@@ -5,6 +5,7 @@
 mod balance;
 mod prices;
 mod quota;
+mod residual;
 mod split;
 
 use super::{Floor, N, Placement, Plan};
@@ -187,6 +188,7 @@ struct Search<'a> {
 }
 
 enum Filter<'a> {
+    Residual(&'a residual::Residual),
     Quota(&'a quota::Quota),
     Equal(&'a mut Balance),
     General(&'a mut Prices),
@@ -244,6 +246,11 @@ impl Search<'_> {
         let mut lower = [0; LANES];
 
         match filter {
+            Filter::Residual(bound) => {
+                if cost + bound.bound(at, times, self.count, self.jobs) >= self.limit {
+                    return Some(());
+                }
+            }
             Filter::Quota(bound) => {
                 if bound.bound(at, free).is_none_or(|d| cost + d >= self.limit) {
                     return Some(());
@@ -351,6 +358,8 @@ impl Search<'_> {
             self.visit(0, [0; LANES], 0, &mut Filter::Equal(&mut bounds))?;
         } else if let Some(bounds) = quota::Quota::new(jobs, self.count) {
             self.visit(0, [0; LANES], 0, &mut Filter::Quota(&bounds))?;
+        } else if let Some(bounds) = residual::Residual::new(jobs, self.count) {
+            self.visit(0, [0; LANES], 0, &mut Filter::Residual(&bounds))?;
         } else {
             self.priced()?;
         }
