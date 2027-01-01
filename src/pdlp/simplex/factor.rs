@@ -14,7 +14,7 @@ struct Eta {
 }
 
 impl Eta {
-    fn solve(&self, x: &mut [f64]) {
+    fn solve<const GROUP: bool>(&self, x: &mut [f64]) {
         let mut t = x[self.row];
 
         if t != 0.0 {
@@ -25,7 +25,11 @@ impl Eta {
 
             // Issue independent row and value loads together, keeping
             // all subtractions in the original order.
-            let (blocks, tail) = self.entries.as_chunks::<4>();
+            let (blocks, tail) = if GROUP {
+                self.entries.as_chunks::<4>()
+            } else {
+                (&[][..], self.entries.as_slice())
+            };
 
             for &[(i, a), (j, b), (k, c), (l, d)] in blocks {
                 x[i] -= t * a;
@@ -211,8 +215,17 @@ impl Factor {
     }
 
     pub(super) fn solve(&self, x: &mut [f64]) {
-        for eta in &self.factors {
-            eta.solve(x);
+        // Choose once per solve. For short columns the cost of splitting
+        // each slice outweighs the benefit of grouping the loads. Require
+        // at least two groups of four per transformation on average.
+        if self.factor_nnz / 8 >= self.factors.len() {
+            for eta in &self.factors {
+                eta.solve::<true>(x);
+            }
+        } else {
+            for eta in &self.factors {
+                eta.solve::<false>(x);
+            }
         }
         self.updates.solve(0, x, None);
     }
@@ -360,7 +373,7 @@ impl Factor {
                 } else {
                     touched.clear();
                 }
-                e.solve(x);
+                e.solve::<true>(x);
             }
         }
     }
@@ -1073,6 +1086,7 @@ mod tests {
 
             for pivot in [0., 2., -3.] {
                 let mut expected = [pivot, 1., -2., 3.];
+                let mut scalar = expected;
                 let mut direct = expected;
                 let mut stored = expected;
 
@@ -1082,8 +1096,10 @@ mod tests {
                     expected[i] -= expected[0] * value;
                 }
 
-                eta.solve(&mut direct);
+                eta.solve::<false>(&mut scalar);
+                eta.solve::<true>(&mut direct);
                 packed.solve(0, &mut stored, None);
+                assert_eq!(scalar, expected);
                 assert_eq!(direct, expected);
                 assert_eq!(stored, expected);
             }
