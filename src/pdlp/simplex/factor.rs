@@ -432,6 +432,7 @@ impl Factor {
             }
         }
 
+        let mut buffers = ColumnBuffers::new(workspace);
         let matrix = &mut scratch.elimination;
         matrix.reset(m);
         matrix
@@ -448,7 +449,7 @@ impl Factor {
                 basic[j - n] = j;
                 weights[j - n] = weight;
             } else {
-                matrix.add_column(columns, j, weight, active, workspace);
+                matrix.add_column(columns, j, weight, active, &mut buffers);
             }
         }
 
@@ -631,6 +632,53 @@ fn transpose_into(
 
 type Entries = Vec<(usize, f64)>;
 
+// The previous factors donate empty vectors in arbitrary size order.
+// Let a long input column reuse a suitable buffer before a short one
+// takes it. Each size class walks the pool backwards at most once per
+// rebuild, including all requests for that size.
+struct ColumnBuffers<'a> {
+    spare: &'a mut Vec<Entries>,
+    end: [usize; 8],
+}
+
+impl<'a> ColumnBuffers<'a> {
+    fn new(spare: &'a mut Vec<Entries>) -> Self {
+        Self {
+            spare,
+            end: [usize::MAX; 8],
+        }
+    }
+
+    fn take(&mut self, length: usize) -> Entries {
+        // A fresh nonempty vector already grows to four on the first push.
+        if length <= 4 {
+            return self.spare.pop().unwrap_or_default();
+        }
+
+        // Match the capacity that repeated pushes would reach. Requests
+        // above 512 share the last cursor. Missing a fit only costs space.
+        let capacity = length.next_power_of_two();
+        let k = (capacity.ilog2() as usize - 3).min(self.end.len() - 1);
+        let end = self.end[k].min(self.spare.len());
+
+        if let Some(i) = self.spare[..end]
+            .iter()
+            .rposition(|v| v.capacity() >= length)
+        {
+            self.end[k] = i;
+            return self.spare.swap_remove(i);
+        }
+
+        self.end[k] = 0;
+        let mut v = self.spare.pop().unwrap_or_default();
+
+        if v.capacity() < length {
+            v.reserve_exact(capacity);
+        }
+        v
+    }
+}
+
 struct Column {
     offset: usize,
     variable: usize,
@@ -677,15 +725,22 @@ impl Elimination {
         variable: usize,
         weight: f64,
         active: &[bool],
-        workspace: &mut Vec<Entries>,
+        buffers: &mut ColumnBuffers<'_>,
     ) {
         let (ids, values) = matrix.row(variable);
+        let mut lengths = [0; 2];
+
+        if ids.len() > 4 {
+            for (&i, &a) in ids.iter().zip(values) {
+                lengths[usize::from(active[i as usize])] += usize::from(a != 0.);
+            }
+        }
         let mut col = Column {
             offset: 0,
             variable,
             weight,
-            entries: workspace.pop().unwrap_or_default(),
-            upper: workspace.pop().unwrap_or_default(),
+            entries: buffers.take(lengths[1]),
+            upper: buffers.take(lengths[0]),
         };
 
         let k = self.columns.len();
@@ -894,6 +949,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wide_columns_reuse_capacity_without_rescanning_rejected_buffers() {
+        let mut spare = vec![
+            Vec::with_capacity(16),
+            Vec::with_capacity(128),
+            Vec::with_capacity(4),
+        ];
+        let mut buffers = ColumnBuffers::new(&mut spare);
+        assert_eq!(buffers.take(72).capacity(), 128);
+        assert_eq!(buffers.take(15).capacity(), 16);
+        assert_eq!(buffers.take(1).capacity(), 4);
+        assert_eq!(buffers.take(0).capacity(), 0);
+        // No available buffer fits. Both calls share a cursor and must
+        // still supply enough capacity for the entire input.
+        assert!(buffers.take(4097).capacity() >= 4097);
+        assert!(buffers.take(900).capacity() >= 900);
+    }
+
+    #[test]
+    fn split_columns_ignore_stored_zeros_when_sizing_their_two_parts() {
+        let columns = Csr::from_raw_parts(
+            1,
+            16,
+            vec![0, 16],
+            (0..16).collect(),
+            (0..16).map(|i| if i < 6 { 1. } else { 0. }).collect(),
+        )
+        .unwrap();
+
+        let mut matrix = Elimination::default();
+        matrix.reset(16);
+
+        let mut active = [true; 16];
+        active[0] = false;
+        matrix.add_column(
+            &columns,
+            0,
+            1.,
+            &active,
+            &mut ColumnBuffers::new(&mut Vec::new()),
+        );
+        let col = &matrix.columns[0];
+        assert_eq!(col.entries, [(1, 1.), (2, 1.), (3, 1.), (4, 1.), (5, 1.)]);
+        assert_eq!(col.upper, [(0, 1.)]);
+        assert_eq!(col.entries.capacity(), 8);
+    }
+
+    #[test]
     fn indexed_and_sparse_columns_agree_after_cancellation_and_refill() {
         // Four active rows interleaved with unit activities. Cancel row
         // 3, move row 5 into its slot, then recreate row 3 as fill.
@@ -917,7 +1019,13 @@ mod tests {
             matrix.reset(8);
 
             for j in 0..4 {
-                matrix.add_column(&columns, j, 1., &[true; 8], &mut Vec::new());
+                matrix.add_column(
+                    &columns,
+                    j,
+                    1.,
+                    &[true; 8],
+                    &mut ColumnBuffers::new(&mut Vec::new()),
+                );
             }
             matrix
         };
