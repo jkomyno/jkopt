@@ -93,7 +93,6 @@ impl Model {
             || p.num_rows() > 2 * ids.len()
             || p.constraints().nnz() != 3 * p.num_rows()
             || p.sense() != Sense::Minimize
-            || p.offset() != 0.
         {
             return None;
         }
@@ -296,7 +295,11 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         x[e.lap] = lap as f64;
     }
     let point = candidate(p, x, ids, 0.)?;
-    (point.objective == cost as f64).then_some(point)
+    // The phase search prices only the weighted differences. A
+    // change of lap origin adds a constant independent of all gates.
+    // Require exact addition before reporting a closed bound.
+    let bound = super::reduce::exact(super::rounding::sum(cost as f64, p.offset()))?;
+    (point.objective == bound).then_some(point)
 }
 
 #[cfg(test)]

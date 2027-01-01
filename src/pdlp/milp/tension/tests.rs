@@ -125,6 +125,24 @@ fn cost_identity_and_completion_are_required() {
 }
 
 #[test]
+fn phase_optimum_includes_only_exact_constants() {
+    for seed in 0..128 {
+        let (p, ids, expected) = generate(seed, false);
+        let price = if seed % 2 == 0 { 12.25 } else { -45.125 };
+        let shifted = p.clone().with_offset(price).unwrap();
+        let point = trial(&shifted, &ids, || false).unwrap();
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, expected + price);
+        let shifted = p.with_offset(f64::EPSILON / 4.).unwrap();
+        assert_eq!(
+            trial(&shifted, &ids, || false).map(|p| p.objective),
+            (expected == 0.).then_some(f64::EPSILON / 4.),
+            "seed {seed}, cost {expected}"
+        );
+    }
+}
+
+#[test]
 fn adjacent_legal_differences_cross_the_period_boundary() {
     for period in [2, 3, 7, 31, 60, 64] {
         let gate = Gate {
