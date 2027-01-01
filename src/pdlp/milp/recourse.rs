@@ -80,6 +80,7 @@ struct Resource {
 }
 
 struct Prices {
+    volume: Vec<i64>,
     capacity: Vec<Option<Resource>>,
     lower: i64,
     fee: Vec<i64>,

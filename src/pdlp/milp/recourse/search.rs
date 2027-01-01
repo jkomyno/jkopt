@@ -92,14 +92,15 @@ impl Model {
             // Bound every paid shift independently over its full range.
             let assigned = self.demands[self.feeding..end]
                 .iter()
-                .zip(&plan.anchor[self.feeding..end])
-                .map(|(d, &j)| d.amount * a[j])
+                .zip(plan.anchors(self.feeding))
+                .map(|(d, j)| d.amount * a[j])
                 .sum::<i64>();
 
             let (mut lo, mut hi) = m.suffix[end];
 
             for s in &plan.shifts[..plan.len] {
-                let delta = self.demands[s.group].amount * (a[s.route] - a[plan.anchor[s.group]]);
+                let delta =
+                    self.demands[s.group()].amount * (a[s.route()] - a[plan.anchor(s.group())]);
                 lo += delta.min(0);
                 hi += delta.max(0);
             }
@@ -118,15 +119,15 @@ impl Model {
     fn expand(&self, p: &Problem, plan: &Plan, x: i64, selected: &[usize]) -> Vec<f64> {
         let mut point = vec![0.; p.num_vars()];
 
-        for (d, &j) in self.demands.iter().zip(&plan.anchor) {
+        for (d, j) in self.demands.iter().zip(plan.anchors(0)) {
             point[self.column[j]] = d.amount as f64;
             point[self.gate[j]] = 1.;
         }
         if plan.len == 1 {
             let s = plan.shifts[0];
-            point[self.column[s.route]] = x as f64 / SCALE as f64;
-            point[self.column[plan.anchor[s.group]]] -= point[self.column[s.route]];
-            point[self.gate[s.route]] = 1.;
+            point[self.column[s.route()]] = x as f64 / SCALE as f64;
+            point[self.column[plan.anchor(s.group())]] -= point[self.column[s.route()]];
+            point[self.gate[s.route()]] = 1.;
         }
 
         for (r, &j) in self.responses.iter().zip(selected).skip(1) {

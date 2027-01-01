@@ -9,6 +9,7 @@ pub(super) const SCALE: i64 = 1 << 28;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Region {
+    pub n: usize,
     pub lo: [i64; SPLITS],
     pub hi: [i64; SPLITS],
 }
@@ -23,12 +24,12 @@ impl Form {
     fn new<T: Into<i64> + Copy>(model: &Model, plan: &Plan, end: usize, coef: &[T]) -> Self {
         let mut f = Self::default();
 
-        for (d, &j) in model.demands[..end].iter().zip(&plan.anchor) {
+        for (d, j) in model.demands[..end].iter().zip(plan.anchors(0)) {
             f.base += d.amount * coef[j].into();
         }
 
         for (slot, s) in f.slope.iter_mut().zip(&plan.shifts[..plan.len]) {
-            *slot = coef[s.route].into() - coef[plan.anchor[s.group]].into();
+            *slot = coef[s.route()].into() - coef[plan.anchor(s.group())].into();
         }
         f
     }
@@ -45,11 +46,11 @@ impl Form {
         self
     }
 
-    fn raw_range(self, domain: Region) -> (i128, i128) {
+    fn raw_range(&self, domain: &Region) -> (i128, i128) {
         let mut lo = self.base as i128 * SCALE as i128;
         let mut hi = lo;
 
-        for (i, s) in self.slope.into_iter().enumerate() {
+        for (i, &s) in self.slope[..domain.n].iter().enumerate() {
             if s == 0 {
                 continue;
             }
@@ -64,7 +65,7 @@ impl Form {
         (lo, hi)
     }
 
-    fn range(self, domain: Region) -> (i64, i64) {
+    fn range(&self, domain: &Region) -> (i64, i64) {
         let (lo, hi) = self.raw_range(domain);
         ((lo >> 28) as i64, -((-hi) >> 28) as i64)
     }
@@ -104,15 +105,52 @@ impl Workspace {
         self.branches.clear();
         self.ends.clear();
 
-        let mut domain = Region::default();
+        let mut domain = Region {
+            n: plan.len,
+            ..Region::default()
+        };
+
         self.linear = Form {
             base: plan.excess,
             ..Form::default()
         };
 
         for (t, s) in plan.shifts[..plan.len].iter().enumerate() {
-            domain.hi[t] = model.demands[s.group].amount * SCALE;
-            self.linear.slope[t] = prices.unit[s.route] - prices.unit[plan.anchor[s.group]];
+            domain.hi[t] = prices.volume[s.route()];
+            self.linear.slope[t] = prices.unit[s.route()] - prices.unit[plan.anchor(s.group())];
+        }
+
+        // Each split must carry whatever the other routes cannot.
+        // On a demand with multiple splits the remaining anchor flow
+        // has to stay nonnegative. Put that row on the common branch.
+        let shifts = &plan.shifts[..plan.len];
+        let mut i = 0;
+
+        while i < shifts.len() {
+            let group = shifts[i].group();
+            let mut j = i + 1;
+
+            while j < shifts.len() && shifts[j].group() == group {
+                j += 1;
+            }
+            let qty = model.demands[group].amount * SCALE;
+            let cap = prices.volume[plan.anchor(group)] + domain.hi[i..j].iter().sum::<i64>();
+
+            if cap < qty {
+                return None;
+            }
+            for k in i..j {
+                domain.lo[k] = (qty - (cap - domain.hi[k])).max(0);
+            }
+            if j > i + 1 {
+                let mut line = Form {
+                    base: -model.demands[group].amount,
+                    ..Form::default()
+                };
+                line.slope[i..j].fill(1);
+                self.limits.push(line);
+            }
+            i = j;
         }
 
         let end = if full {
@@ -156,7 +194,7 @@ impl Workspace {
 
                 for (line, row) in limits.iter().zip(&r.limits) {
                     let line = line.add(volume, i64::from(model.load(row)[j]));
-                    let (l, h) = line.raw_range(domain);
+                    let (l, h) = line.raw_range(&domain);
 
                     if l > 0 {
                         self.limits.truncate(initial);
@@ -173,7 +211,7 @@ impl Workspace {
                 for (line, &z) in charges.iter().zip(&r.charges) {
                     let kink = &prices.kinks[z];
                     let line = line.add(volume, prices.slope(z)[j]);
-                    let (lo, hi) = line.range(domain);
+                    let (lo, hi) = line.range(&domain);
 
                     if lo == hi {
                         rate.base += kink.residual(lo, hi);
@@ -200,7 +238,7 @@ impl Workspace {
 
     pub fn cutpoints(&self, domain: Region, points: &mut Vec<i64>, kinks: &[Kink]) {
         points.clear();
-        points.extend([0, domain.hi[0]]);
+        points.extend([domain.lo[0], domain.hi[0]]);
         // These rounded points are primal suggestions only. Check
         // both neighbors of a capacity boundary and every tariff kink.
         let mut add = |line: &Form, rhs: f64| {
@@ -208,7 +246,7 @@ impl Workspace {
                 let v =
                     ((rhs - line.base as f64) * SCALE as f64 / line.slope[0] as f64).floor() as i64;
 
-                if v >= 0 && v < domain.hi[0] {
+                if v >= domain.lo[0] && v < domain.hi[0] {
                     points.extend([v, v + 1]);
                 }
             }
@@ -233,7 +271,7 @@ impl Workspace {
         points.dedup();
     }
 
-    fn lower(&mut self, kinks: &[Kink], domain: Region, cut: i64) -> i64 {
+    fn lower(&mut self, kinks: &[Kink], domain: &Region, cut: i64) -> i64 {
         self.calls += 1;
         let mut cost = self.linear.range(domain).0;
         let (mut li, mut ci, mut first) = (0, 0, 0);
@@ -254,9 +292,9 @@ impl Workspace {
                 if value >= best || limits.iter().any(|line| line.raw_range(domain).0 > 0) {
                     continue;
                 }
-                for &(line, i) in charges {
+                for (line, i) in charges {
                     let (lo, hi) = line.range(domain);
-                    value += kinks[i].residual(lo, hi);
+                    value += kinks[*i].residual(lo, hi);
                 }
                 if value < best {
                     best = value;
@@ -271,20 +309,23 @@ impl Workspace {
     }
 
     pub fn point(&mut self, kinks: &[Kink], x: i64, cut: i64) -> i64 {
-        let mut pt = Region::default();
+        let mut pt = Region {
+            n: 1,
+            ..Region::default()
+        };
         pt.lo[0] = x;
         pt.hi[0] = x;
-        self.lower(kinks, pt, cut)
+        self.lower(kinks, &pt, cut)
     }
 
     pub fn refine(&mut self, kinks: &[Kink], domain: Region, cut: i64, budget: usize) -> i64 {
-        let bound = self.lower(kinks, domain, cut);
+        let bound = self.lower(kinks, &domain, cut);
 
         if bound >= cut || self.calls >= budget {
             return bound;
         }
 
-        let i = (0..SPLITS)
+        let i = (0..domain.n.max(1))
             .max_by_key(|&j| domain.hi[j] - domain.lo[j])
             .unwrap();
 

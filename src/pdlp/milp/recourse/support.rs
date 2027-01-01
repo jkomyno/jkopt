@@ -3,21 +3,40 @@
 
 use super::{GROUPS, Model, Prices, SPLITS};
 
+// The reader admits at most 512 gated routes and GROUPS demands.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Split {
-    pub group: usize,
-    pub route: usize,
+    pub(super) group: u16,
+    pub(super) route: u16,
 }
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Plan {
-    pub anchor: [usize; GROUPS],
+    pub(super) anchor: [u16; GROUPS],
     pub shifts: [Split; SPLITS],
     pub len: usize,
     pub excess: i64,
 }
 
+impl Split {
+    pub fn group(self) -> usize {
+        self.group as usize
+    }
+
+    pub fn route(self) -> usize {
+        self.route as usize
+    }
+}
+
 impl Plan {
+    pub fn anchor(&self, d: usize) -> usize {
+        self.anchor[d] as usize
+    }
+
+    pub fn anchors(&self, first: usize) -> impl Iterator<Item = usize> + '_ {
+        self.anchor[first..].iter().map(|&x| x as usize)
+    }
+
     pub fn join(mut self, tail: &Self, start: usize) -> Option<Self> {
         self.anchor[start..].copy_from_slice(&tail.anchor[start..]);
         let end = self.len + tail.len;
@@ -54,6 +73,22 @@ impl Supports<'_> {
         self.walk(&mut Plan::default(), start, 0, &mut 0, &skip, f)
     }
 
+    // The chosen routes must cover the entire demand even if each
+    // could independently claim all the spare capacity.
+    fn enough(&self, plan: &Plan, i: usize) -> bool {
+        let need = self.model.demands[i].amount * super::boxes::SCALE;
+        let cap = self.prices.volume[plan.anchor(i)];
+        cap >= need
+            || cap
+                + plan.shifts[..plan.len]
+                    .iter()
+                    .rev()
+                    .take_while(|s| s.group() == i)
+                    .map(|s| self.prices.volume[s.route()])
+                    .sum::<i64>()
+                >= need
+    }
+
     fn walk(
         &self,
         plan: &mut Plan,
@@ -72,7 +107,9 @@ impl Supports<'_> {
             return f(plan);
         }
         if first > 0 {
-            self.walk(plan, i + 1, 0, steps, skip, f)?;
+            if self.enough(plan, i) {
+                self.walk(plan, i + 1, 0, steps, skip, f)?;
+            }
 
             if self.truncate == Some(plan.len) || plan.excess + self.min_fee >= self.limit {
                 return Some(());
@@ -95,20 +132,24 @@ impl Supports<'_> {
             }
 
             if first == 0 {
-                plan.anchor[i] = j;
+                plan.anchor[i] = j as u16;
             } else {
                 let excluded = &self.model.conflicts[self.model.gate[j]];
                 let conflicts = |l| excluded.contains(&self.model.gate[l]);
 
-                if conflicts(plan.anchor[i])
+                if conflicts(plan.anchor(i))
                     || plan.shifts[..plan.len]
                         .iter()
-                        .any(|s| s.group == i && conflicts(s.route))
+                        .any(|s| s.group() == i && conflicts(s.route()))
                 {
                     continue;
                 }
 
-                *plan.shifts.get_mut(plan.len)? = Split { group: i, route: j };
+                *plan.shifts.get_mut(plan.len)? = Split {
+                    group: i as u16,
+                    route: j as u16,
+                };
+
                 plan.len += 1;
             }
 

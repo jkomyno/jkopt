@@ -342,3 +342,50 @@ fn interruption_after_the_first_offer_avoids_the_projection() {
     assert_eq!(point.objective, optimum(2.5));
     assert!(bound < point.objective - 1.);
 }
+
+#[test]
+fn reserve_other_demands_and_round_the_capacity_outward() {
+    use super::boxes::{SCALE, Workspace};
+    use super::support::{Plan, Split, Supports};
+    let p = fixture(2.5, 1., true, true);
+    let mut model = Model::read(&p, IDS).unwrap();
+    // Two units of the second demand each cost one. The first
+    // route uses two units plus a response costing one or four.
+    // Every feasible assignment therefore has x0 <= (7-2)/3.
+    let mut limit = model.responses[0].limits.pop().unwrap();
+    limit.offset = model.loads.len();
+    model.loads.extend([2, 0, 1, 1, 4, 1, 0]);
+    limit.capacity = 7;
+    model.responses[1].limits.push(limit);
+    let prices = model.prices(&p, None).unwrap();
+    let ceil = (5 * SCALE + 2) / 3;
+    assert_eq!(
+        &prices.volume[..4],
+        &[ceil, 6 * SCALE, 2 * SCALE, 2 * SCALE]
+    );
+    let mut plan = Plan::default();
+    plan.shifts[0] = Split { group: 0, route: 1 };
+    plan.len = 1;
+    let domain = Workspace::default()
+        .prepare(&model, &prices, &plan, false)
+        .unwrap();
+    assert_eq!(domain.lo[0], 6 * SCALE - ceil);
+    let supports = Supports {
+        model: &model,
+        prices: &prices,
+        end: 1,
+        limit: i64::MAX / 4,
+        truncate: None,
+        min_fee: 0,
+        stop: &|| false,
+    };
+
+    let mut seen = vec![];
+    supports
+        .visit(0, &mut |plan| {
+            seen.push((plan.anchor(0), plan.len));
+            Some(())
+        })
+        .unwrap();
+    assert_eq!(seen, [(0, 1), (1, 0)]);
+}

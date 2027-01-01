@@ -339,7 +339,9 @@ impl Model {
             }
         }
 
+        let volume = self.bounds(first)?;
         Some(Prices {
+            volume,
             capacity,
             lower,
             unit,
@@ -470,5 +472,53 @@ impl Model {
         }
 
         Some(if load >= threshold as f64 { 1. } else { 0. })
+    }
+}
+
+impl Model {
+    // Reserve the cheapest possible load of each demand on every
+    // resource, including its response. A unit sent on route j must
+    // pay the difference from this minimum. Round the resulting volume
+    // limit outward so that fractional assignments remain covered.
+    fn bounds(&self, mut volume: Vec<i64>) -> Option<Vec<i64>> {
+        use super::boxes::SCALE;
+        for d in &self.demands {
+            for &j in &d.routes {
+                volume[j] = d.amount * SCALE;
+            }
+        }
+
+        let mut minima = [0; super::GROUPS];
+
+        for r in &self.responses {
+            for row in &r.limits {
+                let a = self.load(row);
+                let branch = r.branches.iter().map(|&j| a[j]).min()? as i64;
+                let rate = |j: usize| a[j] as i64 + branch * r.takes[j];
+                let mut free = row.capacity;
+
+                for (d, base) in self.demands.iter().zip(&mut minima) {
+                    *base = d.routes.iter().map(|&j| rate(j)).min()?;
+                    free -= d.amount * *base;
+                }
+
+                if free < 0 {
+                    return None;
+                }
+                let room = free * SCALE;
+
+                for (d, &base) in self.demands.iter().zip(&minima) {
+                    for &j in &d.routes {
+                        let delta = rate(j) - base;
+
+                        if delta * d.amount > free {
+                            volume[j] = volume[j].min((room + delta - 1) / delta);
+                        }
+                    }
+                }
+            }
+        }
+
+        Some(volume)
     }
 }
