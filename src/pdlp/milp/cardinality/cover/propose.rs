@@ -1,8 +1,33 @@
 //! Candidate covers. The pricing and enumeration code establishes
 //! the lower bound separately. Neither search can reject a column.
 
-use super::{Overlap, ROWS, Row, Set, WIDTH};
+use super::{MASK_BITS, Overlap, ROWS, Row, Set, WIDTH};
 use crate::pdlp::milp::random_index;
+
+impl Row<'_> {
+    fn projection_scale(&self) -> f64 {
+        1. / self
+            .terms
+            .iter()
+            .map(|&(_, w)| f64::from(w).powi(2))
+            .sum::<f64>()
+    }
+
+    fn project(&self, y: &mut [f64], target: f64, scale: f64) -> f64 {
+        let mut gap = target;
+
+        for &(j, w) in self.terms {
+            gap -= y[usize::from(j)] * f64::from(w);
+        }
+        let step = gap * scale;
+
+        for &(j, w) in self.terms {
+            y[usize::from(j)] += step * f64::from(w);
+        }
+
+        gap
+    }
+}
 
 // For strongly coupled rows a common point close to all demand
 // hyperplanes can round to a smaller cover than a greedy selection.
@@ -18,11 +43,7 @@ pub(super) fn project(
     let mut steps = [0.; ROWS];
 
     for (r, step) in rows.iter().zip(&mut steps) {
-        *step = 1.
-            / r.terms
-                .iter()
-                .map(|&(_, w)| f64::from(w).powi(2))
-                .sum::<f64>();
+        *step = r.projection_scale();
     }
 
     let mut best = [false; WIDTH];
@@ -40,16 +61,7 @@ pub(super) fn project(
         last[..n].copy_from_slice(y);
 
         for (r, &step) in rows.iter().zip(&steps) {
-            let mut gap = r.demand as f64;
-
-            for &(j, w) in r.terms {
-                gap -= y[j as usize] * f64::from(w);
-            }
-            let delta = step * gap;
-
-            for &(j, w) in r.terms {
-                y[j as usize] += delta * f64::from(w);
-            }
+            r.project(y, r.demand as f64, step);
         }
 
         // Extrapolate the net movement of a whole sweep. Relaxing each
@@ -133,8 +145,8 @@ pub(super) fn losses(
     cost
 }
 
-// Each switch gets a bit per tight row containing it. Within a class
-// the count determines every contribution to those rows. Estimate the
+// Pack the column restricted to tight rows into one word. Switches
+// in the same class make identical contributions. Estimate the
 // class counts by projecting the existing fractional point onto the
 // required equalities. Rounding can fail even when a solution exists.
 pub(super) fn grouped(
@@ -149,13 +161,37 @@ pub(super) fn grouped(
     let mut width = n;
     let tight = overlap.tight();
 
-    for (bit, &i) in tight.iter().enumerate() {
+    let mut offset = 0;
+    let mut projections = [(0., 0.); MASK_BITS];
+
+    for (&i, params) in tight.iter().zip(&mut projections) {
         let r = &rows[usize::from(i)];
         width += 1 + r.terms.len();
 
-        for &(j, _) in r.terms {
-            masks[usize::from(j)] |= 1 << bit;
+        // One bit suffices for a uniform row. Otherwise reserve enough
+        // bits for the full weight. Stop proposing if it does not fit.
+        let unit = r.terms[0].1;
+        let uniform = r.terms.iter().all(|t| t.1 == unit);
+        let (bits, target) = if uniform {
+            let w = usize::from(unit);
+            (1, (r.demand as usize).div_ceil(w) * w)
+        } else {
+            let max = r.terms.iter().map(|t| t.1).max()?;
+            (u16::BITS - max.leading_zeros(), r.demand as usize)
+        };
+
+        if offset + bits > u64::BITS {
+            return None;
         }
+
+        *params = (target as f64, r.projection_scale());
+
+        for &(j, w) in r.terms {
+            let value = if uniform { 1 } else { u64::from(w) };
+            masks[usize::from(j)] |= value << offset;
+        }
+
+        offset += bits;
     }
 
     for _ in 0..128 {
@@ -167,20 +203,9 @@ pub(super) fn grouped(
 
         let mut worst = 0_f64;
 
-        for &i in tight {
+        for (&i, &(target, scale)) in tight.iter().zip(&projections) {
             let row = &rows[usize::from(i)];
-            let count = (row.demand as usize).div_ceil(usize::from(row.terms[0].1));
-            let mut gap = count as f64;
-
-            for &(j, _) in row.terms {
-                gap -= y[usize::from(j)];
-            }
-            worst = worst.max(gap.abs());
-            let step = gap / row.terms.len() as f64;
-
-            for &(j, _) in row.terms {
-                y[usize::from(j)] += step;
-            }
+            worst = worst.max(row.project(y, target, scale).abs());
         }
         if worst < 0.01 {
             break;

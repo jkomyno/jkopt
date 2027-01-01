@@ -357,8 +357,8 @@ fn packing(rows: &[Row<'_>]) -> usize {
     total
 }
 
-// If a set of uniform rows requires exactly k times the largest
-// column degree, every one of these rows must be tight in a k-cover.
+// If a set of rows requires exactly k times the largest column
+// contribution, every one of these rows must be tight in a k-cover.
 // Keep up to 64 row indices for proposing exchanges by membership.
 // Larger sets still supply the same lower bound.
 const MASK_BITS: usize = u64::BITS as usize;
@@ -374,32 +374,36 @@ impl Overlap {
         &self.indices[..self.len]
     }
 
-    fn consider(
+    fn consider<const WEIGHTED: bool>(
         &mut self,
         rows: &[Row<'_>],
         n: usize,
         need: &[u16],
         keep: impl Fn(&Row<'_>) -> bool,
-    ) -> [u16; WIDTH] {
-        let mut hits = [0u16; WIDTH];
+    ) -> [u32; WIDTH] {
+        let mut hits = [0u32; WIDTH];
         let mut indices = [0; MASK_BITS];
         let mut len = 0;
         let mut needed = 0;
 
         for (i, (r, &count)) in rows.iter().zip(need).enumerate() {
-            if count == 0 || !keep(r) {
+            if (!WEIGHTED && count == 0) || !keep(r) {
                 continue;
             }
 
-            needed += usize::from(count);
+            needed += if count == 0 {
+                r.demand as usize
+            } else {
+                usize::from(count)
+            };
 
             if len < MASK_BITS {
                 indices[len] = i as u16;
             }
             len += 1;
 
-            for &(j, _) in r.terms {
-                hits[usize::from(j)] += 1;
+            for &(j, w) in r.terms {
+                hits[usize::from(j)] += if count == 0 { u32::from(w) } else { 1 };
             }
         }
 
@@ -408,7 +412,7 @@ impl Overlap {
         if max == 0 {
             return hits;
         }
-        let lower = needed.div_ceil(usize::from(max));
+        let lower = needed.div_ceil(max as usize);
 
         if lower > self.bound {
             self.bound = lower;
@@ -418,7 +422,7 @@ impl Overlap {
         if lower == self.bound
             && self.len == 0
             && len <= MASK_BITS
-            && needed == lower * usize::from(max)
+            && needed == lower * max as usize
             && hits[..n].iter().all(|&d| d == max)
         {
             self.indices = indices;
@@ -428,7 +432,13 @@ impl Overlap {
         hits
     }
 
-    fn exposed(&mut self, rows: &[Row<'_>], degree: &[u16], need: &[u16], width: Option<usize>) {
+    fn exposed<const WEIGHTED: bool>(
+        &mut self,
+        rows: &[Row<'_>],
+        degree: &[u32],
+        need: &[u16],
+        width: Option<usize>,
+    ) {
         let Some(&min) = degree.iter().min() else {
             return;
         };
@@ -437,23 +447,27 @@ impl Overlap {
             return;
         }
 
-        self.consider(rows, degree.len(), need, |r| {
+        self.consider::<WEIGHTED>(rows, degree.len(), need, |r| {
             width.is_none_or(|w| r.terms.len() == w)
                 && r.terms.iter().any(|t| degree[usize::from(t.0)] == min)
         });
     }
 }
 
-// One uniform row requires ceil(demand / weight) distinct switches.
-// Adding requirements over overlapping rows charges each selected
-// switch at most once per incidence. Divide by the maximum degree.
+// A uniform row requires ceil(demand / weight) distinct switches.
+// Count one hit per incidence in those rows. Keep original weights
+// and demands elsewhere. A selected switch can pay at most the
+// largest column sum, even for overlapping supports. With at most
+// 2^15 terms of less than 2^16 each, all sums fit in 31 bits.
 fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
+    let mut overall = [0u16; WIDTH + 1];
     let mut frequency = [0u16; WIDTH + 1];
-    let mut degree = [0u16; WIDTH];
+    let mut degree = [0u32; WIDTH];
     let mut need = [0u16; ROWS];
 
     for (r, count) in rows.iter().zip(&mut need) {
         let unit = r.terms[0].1;
+        overall[r.terms.len()] += 1;
 
         if r.terms.iter().any(|t| t.1 != unit) {
             continue;
@@ -481,13 +495,27 @@ fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
             continue;
         }
 
-        let hits = best.consider(rows, n, &need, |r| r.terms.len() == width);
+        let hits = best.consider::<false>(rows, n, &need, |r| r.terms.len() == width);
 
         if best.len == 0 {
-            best.exposed(rows, &hits[..n], &need, Some(width));
+            best.exposed::<false>(rows, &hits[..n], &need, Some(width));
         }
     }
-    best.exposed(rows, &degree[..n], &need, None);
+    best.exposed::<false>(rows, &degree[..n], &need, None);
+
+    // A regular weighted family can also give tight equalities.
+    // Avoid another scan if the unit counts already provide them.
+    if best.len == 0 {
+        for width in (1..=n).rev() {
+            if overall[width] != frequency[width] && width * usize::from(overall[width]) >= n {
+                let hits = best.consider::<true>(rows, n, &need, |r| r.terms.len() == width);
+
+                if best.len == 0 {
+                    best.exposed::<true>(rows, &hits[..n], &need, Some(width));
+                }
+            }
+        }
+    }
 
     best
 }

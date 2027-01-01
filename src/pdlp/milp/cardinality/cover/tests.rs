@@ -627,3 +627,60 @@ fn disjoint_classes_can_guide_exchanges_at_degree_one() {
     assert_eq!(x[..5].iter().filter(|&&b| b).count(), 3);
     assert!(rows.iter().all(|r| r.missing(&x) <= 0));
 }
+
+#[test]
+fn tight_weighted_rows_distinguish_equal_supports() {
+    // All four columns have the same support. One selection of each
+    // weight pattern pays both requirements exactly.
+    let mut rows = [
+        Row {
+            terms: &[(0, 1), (1, 1), (2, 2), (3, 2)],
+            demand: 3,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(0, 2), (1, 2), (2, 1), (3, 1)],
+            demand: 3,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(3, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+    ];
+
+    for _ in 0..rows.len() {
+        let overlap = repeated_bound(&rows, 4);
+        assert_eq!(overlap.bound, 2);
+        assert_eq!(overlap.tight().len(), 2);
+        let x = propose::grouped(&rows, &mut [0.5; 4], &overlap, &mut 65536, &|| false).unwrap();
+        assert_eq!(&x[..4], &[false, true, false, true]);
+        rows.rotate_right(1);
+    }
+}
+
+#[test]
+fn large_weight_patterns_keep_the_bound_when_the_label_overflows() {
+    let high = u16::MAX;
+    let a = [(0, 1), (1, high), (2, 1), (3, high)];
+    let b = [(0, high), (1, 1), (2, high), (3, 1)];
+    let rows = std::array::from_fn::<_, 6, _>(|i| Row {
+        terms: if i % 2 == 0 { &a } else { &b },
+        demand: 65536,
+        ..Row::default()
+    });
+    let overlap = repeated_bound(&rows, 4);
+    assert_eq!(overlap.bound, 2);
+    assert_eq!(overlap.tight().len(), 6);
+    assert!(propose::grouped(&rows, &mut [0.5; 4], &overlap, &mut 65536, &|| false).is_none());
+    let overlap = repeated_bound(&rows[..4], 4);
+    let point =
+        propose::grouped(&rows[..4], &mut [0.5; 4], &overlap, &mut 65536, &|| false).unwrap();
+    assert!(rows.iter().all(|row| row.missing(&point) <= 0));
+}
