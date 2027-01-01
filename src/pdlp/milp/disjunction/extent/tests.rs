@@ -135,6 +135,51 @@ fn a_cheaper_fractional_crease_prevents_an_integer_grid_certificate() {
 }
 
 #[test]
+fn separate_axis_and_finish_origins_do_not_change_the_grid() {
+    for slope in [1., 2.] {
+        let base = two(
+            [[1., -slope, 200.], [-slope, 1., 300.]],
+            [2., 3., 5.],
+            false,
+            1024.,
+        );
+
+        for origin in [[0., 0., 0.], [-3., 9., 7.], [39., 7., -31.]] {
+            let [x, y, t] = origin;
+            let mut p = base.clone();
+            let mut lo = p.row_bounds().lower().to_vec();
+            let mut hi = p.row_bounds().upper().to_vec();
+
+            for r in 0..p.num_rows() {
+                let (cols, a) = p.constraints().row(r);
+
+                for (&j, &v) in cols.iter().zip(a) {
+                    if let Some(&delta) = origin.get(j as usize) {
+                        lo[r] += v * delta;
+                        hi[r] += v * delta;
+                    }
+                }
+            }
+            p.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+            p.set_var_bounds(
+                Bounds::new(
+                    vec![x, y, t, 0., 0.],
+                    vec![x + 400., y + 500., f64::INFINITY, 1., 1.],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let m = Extent::read(&p, &IDS).unwrap();
+            let point =
+                grid::find(&m, &p, &IDS, &|| false).unwrap_or_else(|| panic!("{origin:?} {slope}"));
+            assert_eq!(point.violation, 0.);
+            assert_eq!(point.x[..3], [200. + x, y, 200. + t]);
+            assert_eq!(point.objective, 1400. + 2. * x + 3. * y + 5. * t);
+        }
+    }
+}
+
+#[test]
 fn a_grid_point_must_satisfy_even_the_inactive_inequalities() {
     // With M = 1 the inactive y >= 3 still enforces y >= 2.
     let p = two([[1., 0., 2.], [0., 1., 3.]], [1., 1., 10.], false, 1.);

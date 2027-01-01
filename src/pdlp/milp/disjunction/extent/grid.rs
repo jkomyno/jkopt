@@ -18,29 +18,39 @@ struct Grid {
     compatible: Vec<u128>,
 }
 
+// Only distances from the lower endpoints matter. Absolute
+// coordinates can have unrelated origins, even on an integral grid.
+// The point and its proof are both checked in the input coordinates.
 fn step(m: &Extent) -> f64 {
-    let mut values = Vec::with_capacity(m.axes.len() * 3);
+    let mut spans = [0.; 2 * AXES];
+    let spans = &mut spans[..2 * m.axes.len()];
 
-    for v in &m.axes {
-        values.extend([v.lo, v.hi, v.tail].into_iter().filter(|x| x.is_finite()));
+    for (v, pair) in m.axes.iter().zip(spans.chunks_exact_mut(2)) {
+        if v.hi.is_finite() {
+            pair[0] = v.hi - v.lo;
+        }
+        if v.tail.is_finite() {
+            pair[1] = v.lo + v.tail - m.peak.lo;
+        }
     }
 
-    // Ordinary difference rows can reveal fractional separations
-    // even when all upper bounds and finish offsets are whole units.
-    let before = values.len();
+    // Ordinary differences may also reveal fractional separations.
+    // With general slopes, estimate the step from the box alone.
+    if m.faces.iter().any(|f| f.difference.is_none()) {
+        return units::divisor(spans, 0., 0.);
+    }
+    let mut values = Vec::with_capacity(spans.len() + m.faces.len());
+    values.extend_from_slice(spans);
 
-    for f in &m.faces {
-        let mut terms = f.a.iter().copied().filter(|&v| v != 0.);
+    for g in &m.groups {
+        let origin = |i: u8| m.axes[g.axes[usize::from(i)]].lo;
 
-        if let Some(a) = terms.next()
-            && terms.next() == Some(-a)
-            && terms.next().is_none()
-            && let Some(d) = units::quotient(f.rhs, a)
-        {
-            values.push(d);
-        } else {
-            values.truncate(before);
-            break;
+        for k in g.arms.clone() {
+            for f in &m.faces[m.arms[k].faces.clone()] {
+                if let Some((i, j)) = f.difference {
+                    values.push(f.rhs - (origin(i) - origin(j)));
+                }
+            }
         }
     }
 
