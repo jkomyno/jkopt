@@ -305,6 +305,62 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("memberships", 73, (17991, 18059, 17771, 17839))
         self.check_sample_layouts("memberships", 68, 64, nonincreasing={"timtab1"})
 
+    def test_irregular_penalty_controls(self):
+        import csv
+        from saved_milp import TABLES
+
+        root = TABLES / "penalties" / "irregular"
+        with (root / "runs.tsv").open() as manifest:
+            runs = list(csv.DictReader(manifest, delimiter="\t"))
+        measured = {}
+        for run in runs:
+            name = run["table"]
+            self.assertNotIn(name, measured)
+            old = new = direct = 0
+            start = int(run["seed"])
+            with (root / f"{name}.tsv").open() as table:
+                rows = csv.DictReader(table, delimiter="\t")
+                for seed in range(start, start + int(run["count"])):
+                    reference = None
+                    for order in run["orders"].split():
+                        for position in range(2):
+                            tag = (name, seed, order, position)
+                            row = next(rows)
+                            build = (seed + position) % 2
+                            self.assertEqual(row["suite"], run["suite"], tag)
+                            self.assertEqual(row["node_limit"], run["nodes"], tag)
+                            self.assertEqual((row["seed"], row["order"]), (str(seed), order), tag)
+                            self.assertEqual((int(row["position"]), int(row["build"])),
+                                             (position + 1, build), tag)
+                            self.assertEqual((row["status"], row["accepted"], row["verified"]),
+                                             ("Optimal", "1", "1"), tag)
+                            self.assertEqual(row["check"], "-", tag)
+                            self.assertLessEqual(float(row["residual"]), 1e-8, tag)
+                            self.assertLessEqual(float(row["solve_s"]), 1, tag)
+                            if reference is None:
+                                reference = float(row["highs"])
+                            self.assertEqual(float(row["highs"]), reference, tag)
+                            for key in ("objective", "bound"):
+                                self.assertAlmostEqual(float(row[key]), reference,
+                                                       delta=1e-8 * max(1, abs(reference)), msg=tag)
+                            if name != "early":
+                                for key in ("instructions", "cycles"):
+                                    self.assertGreater(int(row[key]), 0, tag)
+                            if build:
+                                old += int(row["iterations"])
+                            else:
+                                new += int(row["iterations"])
+                                direct += row["nodes"] == "0"
+                self.assertIsNone(next(rows, None))
+            measured[name] = (old, new, direct)
+        self.assertEqual(measured, {
+            "early": (24168, 27470, 519),
+            "signed": (72105, 0, 3000),
+            "scattered": (84861, 0, 1500),
+            "new-signed": (107607, 0, 4500),
+            "new-scattered": (262092, 1803, 4485),
+        })
+
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
         pivots=None, nonincreasing=(),

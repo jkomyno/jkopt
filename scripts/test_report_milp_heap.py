@@ -660,6 +660,32 @@ class HeapRecord(unittest.TestCase):
                 recovered += 1
         self.assertEqual((recovered, stronger), (220, 21))
 
+    def test_irregular_penalty_heap(self):
+        import csv
+
+        root = TABLES / "penalties" / "irregular"
+        for names, totals in (
+            (("signed", "scattered"), (4500, 15504, 1473342, 1464372)),
+            (("new-signed", "new-scattered"), (9000, 45454, 7951125, 3358517)),
+        ):
+            sums = [0, 0, 0, 0]
+            for name in names:
+                with (root / f"{name}.tsv").open() as timed, (root / f"heap-{name}.tsv").open() as heap:
+                    rows = zip(csv.DictReader(timed, delimiter="\t"),
+                               csv.DictReader(heap, delimiter="\t"), strict=True)
+                    for left, right in zip(rows, rows, strict=True):
+                        for source, probe in (left, right):
+                            for key in ("suite", "seed", "order", "node_limit", "build"):
+                                self.assertEqual(source[key], probe[key], (name, key))
+                        a, b = sorted((left[1], right[1]), key=lambda r: -int(r["build"]))
+                        self.assertEqual((a["build"], b["build"]), ("1", "0"))
+                        sums[0] += 1
+                        for i, key in enumerate(("allocations", "total_bytes", "peak_live_bytes"), 1):
+                            self.assertLessEqual(int(b[key]), int(a[key]), (name, b["seed"], key))
+                            self.assertGreater(int(b[key]), 0)
+                            sums[i] += int(b[key])
+            self.assertEqual(tuple(sums), totals)
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

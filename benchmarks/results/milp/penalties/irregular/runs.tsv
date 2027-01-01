@@ -1,0 +1,6 @@
+table	baseline	candidate	suite	seed	count	orders	nodes
+early	eea96095	28851c1b	signed	93286925	1000	original	20000
+signed	eea96095	a9f0280c	signed	93286925	1000	original reverse 627430	20000
+scattered	eea96095	a9f0280c	scattered	42136572	500	original reverse 627430	20000
+new-signed	eea96095	a9f0280c	signed	17549620	1500	original reverse 4289017	20000
+new-scattered	eea96095	a9f0280c	scattered	64130517	1500	original reverse 4289017	20000
