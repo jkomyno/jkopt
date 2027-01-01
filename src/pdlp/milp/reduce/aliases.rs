@@ -543,6 +543,88 @@ mod tests {
     }
 
     #[test]
+    fn keep_distinct_sums_and_bounds_along_a_chain_of_equal_quantities() {
+        // x = u = y = v = z = w. Both free variables u and v
+        // could choose y independently. The same issue arises
+        // when the copies hold limits instead of defining sums.
+        for limits in [false, true] {
+            for sign in [-1., 1.] {
+                for [x, y, z, w] in [[0, 1, 2, 3], [3, 2, 1, 0], [1, 0, 3, 2]] {
+                    let mut terms = vec![
+                        (0, x, 1.),
+                        (0, 12, -sign),
+                        (1, y, 2.),
+                        (1, 12, -2. * sign),
+                        (2, y, -1.),
+                        (2, 13, sign),
+                        (3, z, 3.),
+                        (3, 13, -3. * sign),
+                        (4, z, 1.),
+                        (4, w, -1.),
+                    ];
+
+                    let mut c = vec![0.; 14];
+
+                    for (i, (k, a)) in [(x, 1.), (12, sign), (13, sign), (w, 1.)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let (owner, slope) = if limits {
+                            terms.push((9 + i, k, a));
+                            ([x, y, z, w][i], 1.)
+                        } else {
+                            (k, a)
+                        };
+                        terms.extend([
+                            (5 + i, owner, slope),
+                            (5 + i, 4 + i, 1.),
+                            (5 + i, 8 + i, -1.),
+                        ]);
+                        c[8 + i] = 1.;
+                    }
+
+                    let mut lo = vec![0.; 14];
+                    let mut hi = vec![1.; 14];
+                    lo[12..].fill(f64::NEG_INFINITY);
+                    hi[12..].fill(f64::INFINITY);
+
+                    let rows = if limits { 13 } else { 9 };
+                    let mut lower = vec![0.; rows];
+
+                    let mut upper = vec![0.; rows];
+                    lower[9..].fill(f64::NEG_INFINITY);
+                    upper[9..].fill(0.75);
+                    let p = Problem::minimize(
+                        c,
+                        Csr::from_triplets(rows, 14, terms).unwrap(),
+                        Bounds::new(lower, upper).unwrap(),
+                        Bounds::new(lo, hi).unwrap(),
+                    )
+                    .unwrap();
+                    let reduced = aliases(&p, &[], || false).unwrap();
+
+                    for (i, j) in [x, y, z, w].into_iter().enumerate() {
+                        let (cols, coef) = reduced.problem.constraints().row(3 + i);
+                        assert_eq!(cols, [j as u32, 4 + i as u32, 8 + i as u32]);
+                        assert_eq!(coef, [1., 1., -1.]);
+
+                        if limits {
+                            let (cols, coef) = reduced.problem.constraints().row(7 + i);
+                            assert_eq!(cols, [j as u32]);
+                            assert_eq!(coef, [1.]);
+                        }
+                    }
+
+                    let mut point = vec![0.5; 12];
+                    point[8..].fill(1.);
+                    let full = reduced.expand(&p, point);
+                    assert_eq!(&full[12..], &[0.5 * sign; 2]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn ambiguous_gate_preserves_an_inequality_pair_and_a_balance_column() {
         // With zero demand, production and ending stock are equal.
         // Their free copy also appears in a gate. Keep both that

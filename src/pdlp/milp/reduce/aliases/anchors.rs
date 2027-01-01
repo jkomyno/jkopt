@@ -37,8 +37,8 @@ impl Patterns {
     fn gather(
         p: &Problem,
         links: &[Link],
-        anchors: &[Anchor],
-        counters: &mut [(u32, u32)],
+        anchors: &mut [Anchor],
+        counters: &mut [[u32; 2]],
         stop: &impl Fn() -> bool,
     ) -> Option<Self> {
         let a = p.constraints();
@@ -54,10 +54,30 @@ impl Patterns {
             if i % 512 == 0 && stop() {
                 return None;
             }
+
             if identity(p, i).is_none() {
+                let bounded = p.row_bounds().lower()[i] != p.row_bounds().upper()[i];
+
                 for j in sources(i) {
                     if anchors[j].needed() {
-                        counters[j].1 += 1;
+                        if bounded {
+                            anchors[j].usage |= LIMIT;
+                        }
+
+                        counters[j][1] += 1;
+                    }
+                }
+
+                if a.row(i).0.len() > 2
+                    && p.row_bounds().lower()[i] == p.row_bounds().upper()[i]
+                    && sources(i)
+                        .filter(|&j| anchors[j].usage & (COST | POSSIBLE) != 0)
+                        .take(2)
+                        .count()
+                        == 1
+                {
+                    for j in sources(i) {
+                        anchors[j].usage |= SUM;
                     }
                 }
             }
@@ -66,14 +86,14 @@ impl Patterns {
         let n = links.len();
         let mut total = u32::try_from(n.checked_add(1)?).ok()?;
 
-        for (_, offset) in counters.iter_mut() {
+        for [_, offset] in counters.iter_mut() {
             total = total.checked_add(*offset)?;
             *offset = total;
         }
         let mut rows = vec![0; total as usize];
         rows[n] = total;
 
-        for (x, (_, offset)) in rows.iter_mut().zip(counters) {
+        for (x, [_, offset]) in rows.iter_mut().zip(counters) {
             *x = std::mem::take(offset);
         }
         // Fill backward to keep every list sorted, including repeated
@@ -146,12 +166,82 @@ struct Anchor {
     neighbors: u32,
     split: bool,
     integer: bool,
+    chain: bool,
+    usage: u8,
 }
+
+// Distinguish a known price from one that could arrive through
+// another identity. Only the former would merge two prices.
+// The score compares shared bits in this order, before counting uses.
+const COST: u8 = 4;
+const SUM: u8 = 2;
+const LIMIT: u8 = 1;
+const POSSIBLE: u8 = 8;
 
 impl Anchor {
     fn needed(self) -> bool {
         self.split || self.neighbors != 0
     }
+
+    fn priced(self) -> bool {
+        self.usage & COST != 0
+    }
+
+    fn in_sum(self) -> bool {
+        self.usage & SUM != 0
+    }
+}
+
+// Look for a single price on a sum even if another equality has
+// moved it onto a free copy. These flags guide substitution only.
+fn annotate(
+    p: &Problem,
+    links: &[Link],
+    edges: &[Edge],
+    internal: &[u32],
+    anchors: &mut [Anchor],
+) -> Option<()> {
+    for (&c, link) in p.objective().iter().zip(links.iter()) {
+        if c != 0. {
+            anchors[link.source as usize].usage |= COST;
+        }
+    }
+    for &edge in edges {
+        let j = edge.copy as usize;
+        let k = edge.owner as usize;
+
+        if anchors[k].priced() || anchors[j].priced() {
+            anchors[k].usage |= POSSIBLE;
+            anchors[j].usage |= POSSIBLE;
+        }
+    }
+
+    for &i in internal {
+        let (j, k, _) = identity(p, i as usize)?;
+
+        for q in [j, k] {
+            anchors[links[q].source as usize].chain = true;
+        }
+    }
+
+    Some(())
+}
+
+// In a family of equally bounded continuous quantities, try to
+// preserve one price equation per quantity. A price equation with
+// a single priced term can also identify the parts of a sum.
+fn comparable(p: &Problem, group: &[Edge], anchors: &[Anchor]) -> bool {
+    let v = p.var_bounds();
+    let first = group[0].owner as usize;
+    let (lo, hi) = (v.lower()[first], v.upper()[first]);
+    lo.is_finite()
+        && hi.is_finite()
+        && group.iter().all(|edge| {
+            let j = edge.owner as usize;
+            !anchors[j].integer && v.lower()[j] == lo && v.upper()[j] == hi
+        })
+        && (anchors[group[0].copy as usize].in_sum()
+            || group.iter().any(|e| anchors[e.owner as usize].in_sum()))
 }
 
 pub(super) fn resolve(
@@ -222,7 +312,8 @@ pub(super) fn resolve(
     }
 
     if choices != 0 {
-        choose(p, links, &edges, &anchors, choices, stop)?;
+        annotate(p, links, &edges, &internal, &mut anchors)?;
+        choose(p, links, &edges, &mut anchors, choices, stop)?;
     }
 
     for i in internal {
@@ -232,11 +323,17 @@ pub(super) fn resolve(
     Some(())
 }
 
+fn disputed(edges: &[Edge]) -> impl Iterator<Item = &[Edge]> {
+    edges
+        .chunk_by(|x, y| x.copy == y.copy)
+        .filter(|r| r.len() > 1)
+}
+
 fn choose(
     p: &Problem,
     links: &mut [Link],
     edges: &[Edge],
-    anchors: &[Anchor],
+    anchors: &mut [Anchor],
     choices: usize,
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
@@ -244,22 +341,19 @@ fn choose(
 
     // Count the other decisions shared by two sets of rows without
     // comparing every pair. The copy index timestamps each counter.
-    let mut overlap = vec![(u32::MAX, 0u32); links.len()];
+    let mut overlap = vec![[u32::MAX, 0]; links.len()];
     let patterns = Patterns::gather(p, links, anchors, &mut overlap, stop)?;
     let mut selected = Vec::with_capacity(choices);
     let mut budget = a.nnz().saturating_mul(8);
 
-    for range in edges.chunk_by(|a, b| a.copy == b.copy) {
-        if range.len() < 2 {
-            continue;
-        }
-
+    for range in disputed(edges) {
         if stop() {
             return None;
         }
 
         let copy = range[0].copy;
         let extra = patterns.profile(p, copy);
+        let distribute = comparable(p, range, anchors);
 
         for &r in patterns.rows(copy) {
             let cols = a.row(r as usize).0;
@@ -268,11 +362,11 @@ fn choose(
             for &j in cols {
                 let t = &mut overlap[links[j as usize].source as usize];
 
-                if t.0 != copy {
-                    *t = (copy, 0);
+                if t[0] != copy {
+                    *t = [copy, 0];
                 }
 
-                t.1 += 1;
+                t[1] += 1;
             }
         }
 
@@ -285,6 +379,7 @@ fn choose(
             let (old, prior) = patterns.matches(before);
             let mut merges = 0;
             let mut shared = 0u64;
+            let mut shared_integers = 0u64;
 
             for &r in patterns.rows(edge.owner) {
                 let cols = a.row(r as usize).0;
@@ -292,12 +387,16 @@ fn choose(
 
                 for &j in cols {
                     let k = links[j as usize].source;
-                    let (stamp, n) = overlap[k as usize];
+                    let [stamp, n] = overlap[k as usize];
 
                     if k == copy {
                         merges += 1;
                     } else if stamp == copy && k != edge.owner {
                         shared += u64::from(n);
+
+                        if anchors[k as usize].integer {
+                            shared_integers += u64::from(n);
+                        }
                     }
                 }
             }
@@ -323,9 +422,26 @@ fn choose(
                 && p.var_bounds().lower()[j] == 0.
                 && p.var_bounds().upper()[j] == f64::INFINITY;
 
+            // Shared switches suggest a common capacity. In their
+            // absence prefer distinct prices, sums and inequalities,
+            // then the endpoint with fewer independent uses.
+            let quantity = distribute.then(|| {
+                let link = anchors[copy as usize];
+                let owner = anchors[j];
+                let load = degree + i64::from(owner.chain);
+                (
+                    shared_integers,
+                    Reverse(link.usage & owner.usage & (COST | SUM | LIMIT)),
+                    Reverse(load + size as i64),
+                    owner.priced(),
+                    Reverse(load),
+                )
+            });
+
             let score = (
                 Reverse(merges),
                 !slack,
+                quantity,
                 wide - old,
                 all - prior,
                 // Expose an implied integral column in prices and choice
@@ -349,10 +465,81 @@ fn choose(
         selected.push(best?.1);
     }
 
+    if selected
+        .iter()
+        .any(|e| anchors[e.copy as usize].usage & (SUM | LIMIT) != 0)
+    {
+        patterns.separate(p, edges, anchors, &mut selected, &mut overlap, stop)?;
+    }
     for edge in selected {
         edge.apply(links);
     }
     Some(())
+}
+
+impl Patterns {
+    fn separate(
+        &self,
+        p: &Problem,
+        edges: &[Edge],
+        anchors: &[Anchor],
+        selected: &mut [Edge],
+        overlap: &mut [[u32; 2]],
+        stop: &impl Fn() -> bool,
+    ) -> Option<()> {
+        // When two copies are both assigned to a single quantity,
+        // a different eligible quantity can lose its defining sum or
+        // its bound. Move one use if the destination has neither the
+        // role we are moving nor another term in any affected row.
+        let roles = [SUM, LIMIT];
+        let role = |j: u32| {
+            let use_at = anchors[j as usize].usage;
+            roles.iter().position(|&bit| use_at & bit != 0)
+        };
+        overlap.fill([0; 2]);
+
+        for edge in selected.iter() {
+            if let Some(slot) = role(edge.copy) {
+                overlap[edge.owner as usize][slot] += 1;
+            }
+        }
+
+        for (edge, range) in selected.iter_mut().zip(disputed(edges)) {
+            if stop() {
+                return None;
+            }
+
+            let Some(slot) = role(edge.copy) else {
+                continue;
+            };
+
+            let j = edge.copy as usize;
+            let k = edge.owner as usize;
+
+            if overlap[k][slot] <= 1 || !comparable(p, range, anchors) {
+                continue;
+            }
+
+            let copies = self.rows(edge.copy);
+            let other = range.iter().find(|e| {
+                let t = e.owner as usize;
+                anchors[t].usage & roles[slot] == 0
+                    && overlap[t][slot] == 0
+                    && !(anchors[j].priced() && anchors[t].priced())
+                    && self
+                        .rows(e.owner)
+                        .iter()
+                        .all(|i| copies.binary_search(i).is_err())
+            });
+
+            if let Some(e) = other {
+                overlap[k][slot] -= 1;
+                overlap[e.owner as usize][slot] += 1;
+                *edge = *e;
+            }
+        }
+        Some(())
+    }
 }
 
 #[cfg(test)]
@@ -397,18 +584,19 @@ mod tests {
         anchors[0].neighbors = 1;
         anchors[2].split = true;
         anchors[5].neighbors = 1;
-        let mut scratch = [(u32::MAX, 0); 6];
-        let index = Patterns::gather(&p, &links, &anchors, &mut scratch, &|| false).unwrap();
+        let mut scratch = [[u32::MAX, 0]; 6];
+        let index = Patterns::gather(&p, &links, &mut anchors, &mut scratch, &|| false).unwrap();
         assert_eq!(index.rows(0), [1, 1, 2]);
         assert_eq!(index.rows(2), [1, 2, 4]);
         assert!(index.rows(4).is_empty());
         assert_eq!(index.rows(5), [4]);
         assert_eq!(index.known, [[0, 2, 1], [1, 0, 0]]);
-        assert_eq!(scratch, [(u32::MAX, 0); 6]);
+        assert_eq!(scratch, [[u32::MAX, 0]; 6]);
         let second = std::cell::Cell::new(false);
         assert!(
-            Patterns::gather(&p, &links, &anchors, &mut scratch, &|| second.replace(true))
-                .is_none()
+            Patterns::gather(&p, &links, &mut anchors, &mut scratch, &|| second
+                .replace(true))
+            .is_none()
         );
     }
 }
