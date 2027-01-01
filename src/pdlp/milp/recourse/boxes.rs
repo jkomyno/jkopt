@@ -68,9 +68,28 @@ impl Form {
         (lo, hi)
     }
 
+    #[inline]
     fn range(&self, domain: &Region) -> (i64, i64) {
+        // Most supports move at most one volume. Leave the integral
+        // base outside both outward roundings in these cases.
+        const SHIFT: u32 = SCALE.trailing_zeros();
+        if domain.n == 0 {
+            return (self.base, self.base);
+        }
+        if domain.n == 1 {
+            let s = i128::from(self.slope[0]);
+            let (a, b) = if s > 0 {
+                (domain.lo[0], domain.hi[0])
+            } else {
+                (domain.hi[0], domain.lo[0])
+            };
+            return (
+                self.base + ((s * i128::from(a)) >> SHIFT) as i64,
+                self.base - ((-s * i128::from(b)) >> SHIFT) as i64,
+            );
+        }
         let (lo, hi) = self.raw_range(domain);
-        ((lo >> 28) as i64, -((-hi) >> 28) as i64)
+        ((lo >> SHIFT) as i64, -((-hi) >> SHIFT) as i64)
     }
 }
 
@@ -429,5 +448,30 @@ impl Workspace {
         right.lo[i] = mid;
         let a = self.refine(kinks, left, cut, budget);
         self.refine(kinks, right, a, budget).min(a)
+    }
+}
+
+#[test]
+fn round_a_single_signed_shift_outward() {
+    for s in [-13, -1, 0, 1, 13] {
+        let mut f = Form {
+            base: -5,
+            ..Form::default()
+        };
+        f.slope[0] = s;
+
+        for n in 0..=1 {
+            let mut d = Region {
+                n,
+                ..Region::default()
+            };
+            d.lo[0] = SCALE - 1;
+            d.hi[0] = 2 * SCALE + 1;
+            let (lo, hi) = f.raw_range(&d);
+            let unit = i128::from(SCALE);
+            let (l, h) = f.range(&d);
+            assert_eq!(i128::from(l), lo.div_euclid(unit));
+            assert_eq!(i128::from(h), -(-hi).div_euclid(unit));
+        }
     }
 }
