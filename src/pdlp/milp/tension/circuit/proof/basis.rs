@@ -3,7 +3,7 @@
 //! inverse is the change in all durations when we relax one equality.
 //! Undo nested pivots by saving just the rows that change.
 
-use super::{Budget, MAX, Model, Point, Row, Violation};
+use super::{Budget, MAX, Model, Point, Row, Term, Violation};
 
 const SCALE: i128 = 1 << 20;
 const BLOCK_ROWS: usize = MAX;
@@ -418,36 +418,56 @@ impl Basis {
     }
 
     fn project(&self, r: &Row, a: &mut Point, first: Option<&Update>, second: Option<&Update>) {
+        let a = &mut a[..self.pitch];
+        let Some((head, tail)) = r.entries().split_first() else {
+            a.fill(0.);
+            return;
+        };
+        // A bound has only one term. Seed the direction directly
+        // and accumulate the remaining terms in their original order.
+        self.term(head, a, first, second, |v, y| *v = y);
+
+        for t in tail {
+            self.term(t, a, first, second, |v, y| *v += y);
+        }
+    }
+
+    #[inline]
+    fn term(
+        &self,
+        t: &Term,
+        a: &mut [f64],
+        first: Option<&Update>,
+        second: Option<&Update>,
+        put: impl Fn(&mut f64, f64),
+    ) {
         let n = self.pitch;
-        let a = &mut a[..n];
-        a.fill(0.);
+        let i = t.col as usize;
+        let row = &self.inverse[i * n..(i + 1) * n];
+        let c = f64::from(t.coeff);
+        let one = first.filter(|u| u.column[i] != 0.);
+        let two = second.filter(|u| u.column[i] != 0.);
 
-        for t in r.entries() {
-            let i = t.col as usize;
-            let row = &self.inverse[i * n..(i + 1) * n];
-            let c = f64::from(t.coeff);
-            let one = first.filter(|u| u.column[i] != 0.);
-            let two = second.filter(|u| u.column[i] != 0.);
+        match (one, two) {
+            (Some(x), Some(y)) => {
+                let p = x.column[i];
+                let q = y.column[i];
 
-            match (one, two) {
-                (Some(x), Some(y)) => {
-                    let p = x.column[i];
-                    let q = y.column[i];
-
-                    for (((v, &b), &u), &w) in
-                        a.iter_mut().zip(row).zip(&x.row[..n]).zip(&y.row[..n])
-                    {
-                        *v += (b + u * p + w * q) * c;
-                    }
+                for (((v, &b), &u), &w) in a.iter_mut().zip(row).zip(&x.row[..n]).zip(&y.row[..n]) {
+                    put(v, (b + u * p + w * q) * c);
                 }
-                (Some(x), None) | (None, Some(x)) => {
-                    let p = x.column[i];
+            }
+            (Some(x), None) | (None, Some(x)) => {
+                let p = x.column[i];
 
-                    for ((v, &b), &u) in a.iter_mut().zip(row).zip(&x.row[..n]) {
-                        *v += (b + u * p) * c;
-                    }
+                for ((v, &b), &u) in a.iter_mut().zip(row).zip(&x.row[..n]) {
+                    put(v, (b + u * p) * c);
                 }
-                (None, None) => add_scaled(a, row, c),
+            }
+            (None, None) => {
+                for (v, &b) in a.iter_mut().zip(row) {
+                    put(v, b * c);
+                }
             }
         }
     }
@@ -754,6 +774,29 @@ mod tests {
         assert_eq!(basis.x[1], 4.);
         assert_eq!(basis.certify(&model, &rows), 12);
         assert_eq!((budget.nodes, budget.steps), (0, 0));
+    }
+
+    #[test]
+    fn projections_overwrite_scratch_and_keep_the_term_order() {
+        let mut basis = basis_with_size(11);
+        let mut row = Row::new(0);
+        let mut work = [f64::NAN; MAX];
+        basis.direction(&row, &mut work);
+        assert!(work[..basis.pitch].iter().all(|&v| v == 0.));
+
+        // Reordering the first and last terms would lose the final unit.
+        basis.inverse[0] = 1e20;
+        basis.inverse[basis.pitch] = 1e20;
+        basis.inverse[2 * basis.pitch] = 1.;
+
+        for (i, c, expected) in [(0, 1, 1e20), (1, -1, 0.), (2, 1, 1.)] {
+            row.push(i, c).unwrap();
+            work.fill(f64::NAN);
+            basis.direction(&row, &mut work);
+            assert_eq!(work[0], expected);
+            assert!(work[..basis.pitch].iter().all(|v| v.is_finite()));
+            assert!(work[basis.pitch..].iter().all(|v| v.is_nan()));
+        }
     }
 
     #[test]
