@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	copies	8832954	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	33	333544	277656
+1	copies	8832954	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	34	335224	277656
+1	copies	96138037	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	34	335224	277656
+1	copies	96138037	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	33	333544	277656
+1	copies	403302827	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	33	333544	277656
+1	copies	403302827	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	34	335224	277656

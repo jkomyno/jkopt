@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	redundant	8832954	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	29	353632	221328
+1	redundant	8832954	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	30	355312	221328
+1	redundant	96138037	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	30	354088	220512
+1	redundant	96138037	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	29	352408	220512
+1	redundant	403302827	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	29	352192	220368
+1	redundant	403302827	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	30	353872	220368

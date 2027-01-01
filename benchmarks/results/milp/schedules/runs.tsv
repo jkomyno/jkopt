@@ -1,0 +1,146 @@
+table	tool	baseline	candidate	options
+cells-basic	jkopt	d373b410	b457e065	--panel schedule-basic --nodes 1 --orders original
+cells-mixed	jkopt	d373b410	b457e065	--panel schedule-mixed --nodes 1 --orders original
+cells-perturbed	jkopt	d373b410	b457e065	--panel schedule-perturbed --nodes 1 --orders original
+cells-varied	jkopt	d373b410	b457e065	--panel schedule-varied --nodes 1 --orders original
+cells-ties	jkopt	d373b410	b457e065	--panel schedule-ties --nodes 1 --orders original
+heap-cells-basic	jkopt-heap	d373b410	b457e065	--panel schedule-basic --nodes 1 --orders original
+heap-cells-mixed	jkopt-heap	d373b410	b457e065	--panel schedule-mixed --nodes 1 --orders original
+heap-cells-perturbed	jkopt-heap	d373b410	b457e065	--panel schedule-perturbed --nodes 1 --orders original
+heap-cells-varied	jkopt-heap	d373b410	b457e065	--panel schedule-varied --nodes 1 --orders original
+heap-cells-ties	jkopt-heap	d373b410	b457e065	--panel schedule-ties --nodes 1 --orders original
+cells-basic-projected	jkopt	d373b410	b457e065	--panel schedule-basic --nodes 1 --form mixed-prices --orders 372987
+cells-mixed-projected	jkopt	d373b410	b457e065	--panel schedule-mixed --nodes 1 --form mixed-prices --orders 372987
+cells-perturbed-projected	jkopt	d373b410	b457e065	--panel schedule-perturbed --nodes 1 --form mixed-prices --orders 372987
+cells-varied-projected	jkopt	d373b410	b457e065	--panel schedule-varied --nodes 1 --form mixed-prices --orders 372987
+cells-ties-projected	jkopt	d373b410	b457e065	--panel schedule-ties --nodes 1 --form mixed-prices --orders 372987
+heap-cells-basic-projected	jkopt-heap	d373b410	b457e065	--panel schedule-basic --nodes 1 --form mixed-prices --orders 372987
+heap-cells-mixed-projected	jkopt-heap	d373b410	b457e065	--panel schedule-mixed --nodes 1 --form mixed-prices --orders 372987
+heap-cells-perturbed-projected	jkopt-heap	d373b410	b457e065	--panel schedule-perturbed --nodes 1 --form mixed-prices --orders 372987
+heap-cells-varied-projected	jkopt-heap	d373b410	b457e065	--panel schedule-varied --nodes 1 --form mixed-prices --orders 372987
+heap-cells-ties-projected	jkopt-heap	d373b410	b457e065	--panel schedule-ties --nodes 1 --form mixed-prices --orders 372987
+cells-basic-open	jkopt	d373b410	b457e065	--panel schedule-basic --nodes 100000 --orders original --only short-0000 short-0019 short-0038 short-0057 short-0076 short-0095 small-0018 small-0037 small-0056 wide-0003 wide-0022 wide-0041 wide-0060 wide-0079 balanced-0002 balanced-0021 balanced-0040
+cells-mixed-open	jkopt	d373b410	b457e065	--panel schedule-mixed --nodes 100000 --orders original --only mixed-0000 mixed-0019 mixed-0038 broad-0009 broad-0028 broad-0047 broad-0066 broad-0085 broad-0104 broad-0123 broad-0142 broad-0161 broad-0180 broad-0199 broad-0218 broad-0237 long-0016 long-0035 long-0054 long-0073 long-0092 long-0111 long-0130 long-0149 long-0168 long-0187 long-0206 long-0225 long-0244 long-0263 long-0282 long-0301 long-0320 long-0339 long-0358 long-0377
+cells-perturbed-open	jkopt	d373b410	b457e065	--panel schedule-perturbed --nodes 100000 --orders original --only perturbed-0000 perturbed-0019 perturbed-0038 perturbed-0057 perturbed-0076 perturbed-0095 perturbed-0114 perturbed-0133 perturbed-0152 perturbed-0171 perturbed-0190 perturbed-0209 perturbed-0228 perturbed-0247 perturbed-0266 perturbed-0285 perturbed-0304 perturbed-0323 perturbed-0342 perturbed-0361 perturbed-0380 perturbed-0399 perturbed-0418
+cells-varied-open	jkopt	d373b410	b457e065	--panel schedule-varied --nodes 100000 --orders original --only varied-0000 varied-0019 varied-0038 varied-0057 varied-0076 varied-0095 varied-0114 varied-0133 varied-0152 varied-0171 varied-0190 varied-0209 varied-0228 varied-0247 varied-0266 varied-0285 varied-0304 varied-0323 varied-0342 varied-0361 varied-0380 varied-0399 varied-0418 varied-0437 varied-0456 varied-0475 varied-0494
+cells-ties-open	jkopt	d373b410	b457e065	--panel schedule-ties --nodes 100000 --orders original --only ties-0000 ties-0019 ties-0038 ties-0057 ties-0076 ties-0095 ties-0114 ties-0133 ties-0152 ties-0171 ties-0190 ties-0209 ties-0228 ties-0247
+cells-basic-projected-open	jkopt	d373b410	b457e065	--panel schedule-basic --nodes 100000 --form mixed-prices --orders 372987 --only short-0000 short-0019 short-0038 short-0057 short-0076 short-0095 small-0018 small-0037 small-0056 wide-0003 wide-0022 wide-0041 wide-0060 wide-0079 balanced-0002 balanced-0021 balanced-0040
+cells-mixed-projected-open	jkopt	d373b410	b457e065	--panel schedule-mixed --nodes 100000 --form mixed-prices --orders 372987 --only mixed-0000 mixed-0019 mixed-0038 broad-0009 broad-0028 broad-0047 broad-0066 broad-0085 broad-0104 broad-0123 broad-0142 broad-0161 broad-0180 broad-0199 broad-0218 broad-0237 long-0016 long-0035 long-0054 long-0073 long-0092 long-0111 long-0130 long-0149 long-0168 long-0187 long-0206 long-0225 long-0244 long-0263 long-0282 long-0301 long-0320 long-0339 long-0358 long-0377
+cells-perturbed-projected-open	jkopt	d373b410	b457e065	--panel schedule-perturbed --nodes 100000 --form mixed-prices --orders 372987 --only perturbed-0000 perturbed-0019 perturbed-0038 perturbed-0057 perturbed-0076 perturbed-0095 perturbed-0114 perturbed-0133 perturbed-0152 perturbed-0171 perturbed-0190 perturbed-0209 perturbed-0228 perturbed-0247 perturbed-0266 perturbed-0285 perturbed-0304 perturbed-0323 perturbed-0342 perturbed-0361 perturbed-0380 perturbed-0399 perturbed-0418
+cells-varied-projected-open	jkopt	d373b410	b457e065	--panel schedule-varied --nodes 100000 --form mixed-prices --orders 372987 --only varied-0000 varied-0019 varied-0038 varied-0057 varied-0076 varied-0095 varied-0114 varied-0133 varied-0152 varied-0171 varied-0190 varied-0209 varied-0228 varied-0247 varied-0266 varied-0285 varied-0304 varied-0323 varied-0342 varied-0361 varied-0380 varied-0399 varied-0418 varied-0437 varied-0456 varied-0475 varied-0494
+cells-ties-projected-open	jkopt	d373b410	b457e065	--panel schedule-ties --nodes 100000 --form mixed-prices --orders 372987 --only ties-0000 ties-0019 ties-0038 ties-0057 ties-0076 ties-0095 ties-0114 ties-0133 ties-0152 ties-0171 ties-0190 ties-0209 ties-0228 ties-0247
+new-ordered	jkopt	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form ordered --orders original --nodes 1
+new-mixed-prices	jkopt	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-prices --orders 73065389 --nodes 1
+new-mixed-origins	jkopt	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+new-mixed-objective	jkopt	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-objective --orders 9631306 --nodes 1
+heap-new-ordered	jkopt-heap	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form ordered --orders original --nodes 1
+heap-new-mixed-prices	jkopt-heap	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-prices --orders 73065389 --nodes 1
+heap-new-mixed-origins	jkopt-heap	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+heap-new-mixed-objective	jkopt-heap	d373b410	b457e065	--panel schedule-small --seed 99178413 --count 64 --form mixed-objective --orders 9631306 --nodes 1
+check-new-ordered	jkopt	d373b410	b457e065	--panel sample --form ordered --orders original reverse 7736631
+check-new-origins	jkopt	d373b410	b457e065	--panel sample --form origins --orders 301710211 827439507 7736631
+check-new-positive-origins	jkopt	d373b410	b457e065	--panel sample --form positive-origins --orders 301710211 827439507 7736631
+check-new-mixed-origins	jkopt	d373b410	b457e065	--panel sample --form mixed-origins --orders 301710211 827439507 7736631
+check-new-mixed-shifted	jkopt	d373b410	b457e065	--panel sample --form mixed-shifted --orders 301710211 827439507 7736631
+check-new-copies	jkopt	d373b410	b457e065	--panel sample --form copies --orders 301710211 827439507 7736631
+check-new-objective	jkopt	d373b410	b457e065	--panel sample --form objective --orders 301710211 827439507 7736631
+check-new-slack	jkopt	d373b410	b457e065	--panel sample --form slack --orders 301710211 827439507 7736631
+check-new-mixed	jkopt	d373b410	b457e065	--panel sample --form mixed --orders 301710211 827439507 7736631
+check-new-mixed-complement	jkopt	d373b410	b457e065	--panel sample --form mixed-complement --orders 301710211 827439507 7736631
+check-new-shifted	jkopt	d373b410	b457e065	--panel sample --form shifted --orders 301710211 827439507 7736631
+check-new-mixed-objective	jkopt	d373b410	b457e065	--panel sample --form mixed-objective --orders 301710211 827439507 7736631
+check-new-prices	jkopt	d373b410	b457e065	--panel sample --form prices --orders 301710211 827439507 7736631
+check-new-mixed-prices	jkopt	d373b410	b457e065	--panel sample --form mixed-prices --orders 301710211 827439507 7736631
+check-new-expanded	jkopt	d373b410	b457e065	--panel sample --form expanded --orders 301710211 827439507 7736631
+check-new-mixed-copies	jkopt	d373b410	b457e065	--panel sample --form mixed-copies --orders 301710211 827439507 7736631
+check-new-complement	jkopt	d373b410	b457e065	--panel sample --form complement --orders 301710211 827439507 7736631
+check-new-split	jkopt	d373b410	b457e065	--panel sample --form split --orders 301710211 827439507 7736631
+check-new-redundant	jkopt	d373b410	b457e065	--panel sample --form redundant --orders 301710211 827439507 7736631
+check-new-signed	jkopt	d373b410	b457e065	--panel sample --form signed --orders 301710211 827439507 7736631
+check-new-odd	jkopt	d373b410	b457e065	--panel sample --form odd --orders 301710211 827439507 7736631
+heap-selected-ordered	jkopt-heap	d373b410	b457e065	--panel sample --form ordered --orders original reverse 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-origins	jkopt-heap	d373b410	b457e065	--panel sample --form origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-positive-origins	jkopt-heap	d373b410	b457e065	--panel sample --form positive-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-origins	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-shifted	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-copies	jkopt-heap	d373b410	b457e065	--panel sample --form copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-objective	jkopt-heap	d373b410	b457e065	--panel sample --form objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-slack	jkopt-heap	d373b410	b457e065	--panel sample --form slack --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed	jkopt-heap	d373b410	b457e065	--panel sample --form mixed --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-complement	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-shifted	jkopt-heap	d373b410	b457e065	--panel sample --form shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-objective	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-prices	jkopt-heap	d373b410	b457e065	--panel sample --form prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-prices	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-expanded	jkopt-heap	d373b410	b457e065	--panel sample --form expanded --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-mixed-copies	jkopt-heap	d373b410	b457e065	--panel sample --form mixed-copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-complement	jkopt-heap	d373b410	b457e065	--panel sample --form complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-split	jkopt-heap	d373b410	b457e065	--panel sample --form split --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-redundant	jkopt-heap	d373b410	b457e065	--panel sample --form redundant --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-signed	jkopt-heap	d373b410	b457e065	--panel sample --form signed --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+heap-selected-odd	jkopt-heap	d373b410	b457e065	--panel sample --form odd --orders 8832954 96138037 403302827 --nodes 1 --only neos-4338804-snowy
+axis-new-ordered	jkopt	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form ordered --orders original --nodes 1
+axis-new-mixed-prices	jkopt	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-prices --orders 73065389 --nodes 1
+axis-new-mixed-origins	jkopt	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+axis-new-mixed-objective	jkopt	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-objective --orders 9631306 --nodes 1
+axis-cells-basic-translated	jkopt	b457e065	8f0f7de2	--panel schedule-basic --nodes 1 --form mixed-origins --orders 77927523
+axis-cells-mixed-translated	jkopt	b457e065	8f0f7de2	--panel schedule-mixed --nodes 1 --form mixed-origins --orders 77927523
+axis-cells-perturbed-translated	jkopt	b457e065	8f0f7de2	--panel schedule-perturbed --nodes 1 --form mixed-origins --orders 77927523
+axis-cells-varied-translated	jkopt	b457e065	8f0f7de2	--panel schedule-varied --nodes 1 --form mixed-origins --orders 77927523
+axis-cells-ties-translated	jkopt	b457e065	8f0f7de2	--panel schedule-ties --nodes 1 --form mixed-origins --orders 77927523
+heap-axis-new-ordered	jkopt-heap	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form ordered --orders original --nodes 1
+heap-axis-new-mixed-prices	jkopt-heap	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-prices --orders 73065389 --nodes 1
+heap-axis-new-mixed-origins	jkopt-heap	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+heap-axis-new-mixed-objective	jkopt-heap	b457e065	8f0f7de2	--panel schedule-small --seed 99178413 --count 64 --form mixed-objective --orders 9631306 --nodes 1
+heap-axis-cells-basic-translated	jkopt-heap	b457e065	8f0f7de2	--panel schedule-basic --nodes 1 --form mixed-origins --orders 77927523
+heap-axis-cells-mixed-translated	jkopt-heap	b457e065	8f0f7de2	--panel schedule-mixed --nodes 1 --form mixed-origins --orders 77927523
+heap-axis-cells-perturbed-translated	jkopt-heap	b457e065	8f0f7de2	--panel schedule-perturbed --nodes 1 --form mixed-origins --orders 77927523
+heap-axis-cells-varied-translated	jkopt-heap	b457e065	8f0f7de2	--panel schedule-varied --nodes 1 --form mixed-origins --orders 77927523
+heap-axis-cells-ties-translated	jkopt-heap	b457e065	8f0f7de2	--panel schedule-ties --nodes 1 --form mixed-origins --orders 77927523
+compact-cells-basic	jkopt	8f0f7de2	10418b73	--panel schedule-basic --nodes 1 --orders original
+compact-cells-mixed	jkopt	8f0f7de2	10418b73	--panel schedule-mixed --nodes 1 --orders original
+compact-cells-perturbed	jkopt	8f0f7de2	10418b73	--panel schedule-perturbed --nodes 1 --orders original
+compact-cells-varied	jkopt	8f0f7de2	10418b73	--panel schedule-varied --nodes 1 --orders original
+compact-cells-ties	jkopt	8f0f7de2	10418b73	--panel schedule-ties --nodes 1 --orders original
+compact-cells-basic-projected-series	jkopt	8f0f7de2	10418b73	--panel schedule-basic --nodes 1 --form mixed-prices --orders 372987 --only short-0000 short-0019 short-0038 short-0057 short-0076 short-0095 small-0018 small-0037 small-0056 wide-0003 wide-0022 wide-0041 wide-0060 wide-0079 balanced-0002 balanced-0021 balanced-0040
+compact-cells-mixed-projected-series	jkopt	8f0f7de2	10418b73	--panel schedule-mixed --nodes 1 --form mixed-prices --orders 372987 --only mixed-0000 mixed-0019 mixed-0038 broad-0009 broad-0028 broad-0047 broad-0066 broad-0085 broad-0104 broad-0123 broad-0142 broad-0161 broad-0180 broad-0199 broad-0218 broad-0237 long-0016 long-0035 long-0054 long-0073 long-0092 long-0111 long-0130 long-0149 long-0168 long-0187 long-0206 long-0225 long-0244 long-0263 long-0282 long-0301 long-0320 long-0339 long-0358 long-0377
+compact-cells-perturbed-projected-series	jkopt	8f0f7de2	10418b73	--panel schedule-perturbed --nodes 1 --form mixed-prices --orders 372987 --only perturbed-0000 perturbed-0019 perturbed-0038 perturbed-0057 perturbed-0076 perturbed-0095 perturbed-0114 perturbed-0133 perturbed-0152 perturbed-0171 perturbed-0190 perturbed-0209 perturbed-0228 perturbed-0247 perturbed-0266 perturbed-0285 perturbed-0304 perturbed-0323 perturbed-0342 perturbed-0361 perturbed-0380 perturbed-0399 perturbed-0418
+compact-cells-varied-projected-series	jkopt	8f0f7de2	10418b73	--panel schedule-varied --nodes 1 --form mixed-prices --orders 372987 --only varied-0000 varied-0019 varied-0038 varied-0057 varied-0076 varied-0095 varied-0114 varied-0133 varied-0152 varied-0171 varied-0190 varied-0209 varied-0228 varied-0247 varied-0266 varied-0285 varied-0304 varied-0323 varied-0342 varied-0361 varied-0380 varied-0399 varied-0418 varied-0437 varied-0456 varied-0475 varied-0494
+compact-cells-ties-projected-series	jkopt	8f0f7de2	10418b73	--panel schedule-ties --nodes 1 --form mixed-prices --orders 372987 --only ties-0000 ties-0019 ties-0038 ties-0057 ties-0076 ties-0095 ties-0114 ties-0133 ties-0152 ties-0171 ties-0190 ties-0209 ties-0228 ties-0247
+compact-layout-ordered	jkopt	8f0f7de2	10418b73	--panel sample --form ordered --orders original reverse 879213 --nodes 1 --only neos-4338804-snowy graphdraw-domain
+compact-layout-mixed	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-prices --orders 682123 301118 --nodes 1 --only neos-4338804-snowy graphdraw-domain
+compact-new-mixed-origins	jkopt	8f0f7de2	10418b73	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+heap-compact-cells-basic	jkopt-heap	8f0f7de2	10418b73	--panel schedule-basic --nodes 1 --orders original
+heap-compact-cells-mixed	jkopt-heap	8f0f7de2	10418b73	--panel schedule-mixed --nodes 1 --orders original
+heap-compact-cells-perturbed	jkopt-heap	8f0f7de2	10418b73	--panel schedule-perturbed --nodes 1 --orders original
+heap-compact-cells-varied	jkopt-heap	8f0f7de2	10418b73	--panel schedule-varied --nodes 1 --orders original
+heap-compact-cells-ties	jkopt-heap	8f0f7de2	10418b73	--panel schedule-ties --nodes 1 --orders original
+heap-compact-cells-basic-projected-series	jkopt-heap	8f0f7de2	10418b73	--panel schedule-basic --nodes 1 --form mixed-prices --orders 372987 --only short-0000 short-0019 short-0038 short-0057 short-0076 short-0095 small-0018 small-0037 small-0056 wide-0003 wide-0022 wide-0041 wide-0060 wide-0079 balanced-0002 balanced-0021 balanced-0040
+heap-compact-cells-mixed-projected-series	jkopt-heap	8f0f7de2	10418b73	--panel schedule-mixed --nodes 1 --form mixed-prices --orders 372987 --only mixed-0000 mixed-0019 mixed-0038 broad-0009 broad-0028 broad-0047 broad-0066 broad-0085 broad-0104 broad-0123 broad-0142 broad-0161 broad-0180 broad-0199 broad-0218 broad-0237 long-0016 long-0035 long-0054 long-0073 long-0092 long-0111 long-0130 long-0149 long-0168 long-0187 long-0206 long-0225 long-0244 long-0263 long-0282 long-0301 long-0320 long-0339 long-0358 long-0377
+heap-compact-cells-perturbed-projected-series	jkopt-heap	8f0f7de2	10418b73	--panel schedule-perturbed --nodes 1 --form mixed-prices --orders 372987 --only perturbed-0000 perturbed-0019 perturbed-0038 perturbed-0057 perturbed-0076 perturbed-0095 perturbed-0114 perturbed-0133 perturbed-0152 perturbed-0171 perturbed-0190 perturbed-0209 perturbed-0228 perturbed-0247 perturbed-0266 perturbed-0285 perturbed-0304 perturbed-0323 perturbed-0342 perturbed-0361 perturbed-0380 perturbed-0399 perturbed-0418
+heap-compact-cells-varied-projected-series	jkopt-heap	8f0f7de2	10418b73	--panel schedule-varied --nodes 1 --form mixed-prices --orders 372987 --only varied-0000 varied-0019 varied-0038 varied-0057 varied-0076 varied-0095 varied-0114 varied-0133 varied-0152 varied-0171 varied-0190 varied-0209 varied-0228 varied-0247 varied-0266 varied-0285 varied-0304 varied-0323 varied-0342 varied-0361 varied-0380 varied-0399 varied-0418 varied-0437 varied-0456 varied-0475 varied-0494
+heap-compact-cells-ties-projected-series	jkopt-heap	8f0f7de2	10418b73	--panel schedule-ties --nodes 1 --form mixed-prices --orders 372987 --only ties-0000 ties-0019 ties-0038 ties-0057 ties-0076 ties-0095 ties-0114 ties-0133 ties-0152 ties-0171 ties-0190 ties-0209 ties-0228 ties-0247
+heap-compact-layout-ordered	jkopt-heap	8f0f7de2	10418b73	--panel sample --form ordered --orders original reverse 879213 --nodes 1 --only neos-4338804-snowy graphdraw-domain
+heap-compact-layout-mixed	jkopt-heap	8f0f7de2	10418b73	--panel sample --form mixed-prices --orders 682123 301118 --nodes 1 --only neos-4338804-snowy graphdraw-domain
+heap-compact-new-mixed-origins	jkopt-heap	8f0f7de2	10418b73	--panel schedule-small --seed 99178413 --count 64 --form mixed-origins --orders 7724349 --nodes 1
+compact-check-fresh-ordered	jkopt	8f0f7de2	10418b73	--panel sample --form ordered --orders 31269173
+compact-check-fresh-origins	jkopt	8f0f7de2	10418b73	--panel sample --form origins --orders 31269173
+compact-check-fresh-positive-origins	jkopt	8f0f7de2	10418b73	--panel sample --form positive-origins --orders 31269173
+compact-check-fresh-mixed-origins	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-origins --orders 31269173
+compact-check-fresh-mixed-shifted	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-shifted --orders 31269173
+compact-check-fresh-copies	jkopt	8f0f7de2	10418b73	--panel sample --form copies --orders 31269173
+compact-check-fresh-objective	jkopt	8f0f7de2	10418b73	--panel sample --form objective --orders 31269173
+compact-check-fresh-slack	jkopt	8f0f7de2	10418b73	--panel sample --form slack --orders 31269173
+compact-check-fresh-mixed	jkopt	8f0f7de2	10418b73	--panel sample --form mixed --orders 31269173
+compact-check-fresh-mixed-complement	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-complement --orders 31269173
+compact-check-fresh-shifted	jkopt	8f0f7de2	10418b73	--panel sample --form shifted --orders 31269173
+compact-check-fresh-mixed-objective	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-objective --orders 31269173
+compact-check-fresh-prices	jkopt	8f0f7de2	10418b73	--panel sample --form prices --orders 31269173
+compact-check-fresh-mixed-prices	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-prices --orders 31269173
+compact-check-fresh-expanded	jkopt	8f0f7de2	10418b73	--panel sample --form expanded --orders 31269173
+compact-check-fresh-mixed-copies	jkopt	8f0f7de2	10418b73	--panel sample --form mixed-copies --orders 31269173
+compact-check-fresh-complement	jkopt	8f0f7de2	10418b73	--panel sample --form complement --orders 31269173
+compact-check-fresh-split	jkopt	8f0f7de2	10418b73	--panel sample --form split --orders 31269173
+compact-check-fresh-redundant	jkopt	8f0f7de2	10418b73	--panel sample --form redundant --orders 31269173
+compact-check-fresh-signed	jkopt	8f0f7de2	10418b73	--panel sample --form signed --orders 31269173
+compact-check-fresh-odd	jkopt	8f0f7de2	10418b73	--panel sample --form odd --orders 31269173

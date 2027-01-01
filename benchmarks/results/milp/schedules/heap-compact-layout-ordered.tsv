@@ -1,0 +1,13 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	27	56126	40360
+1	ordered	original	1	baseline	graphdraw-domain	Optimal	19686	19686	0	0	0	28	61206	43408
+1	ordered	original	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	10	74584	59128
+1	ordered	original	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	9	47704	43000
+1	ordered	reverse	1	baseline	graphdraw-domain	Optimal	19686	19686	0	0	0	28	61206	43408
+1	ordered	reverse	1	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	27	56126	40360
+1	ordered	reverse	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	9	47704	43000
+1	ordered	reverse	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	10	74584	59128
+1	ordered	879213	1	jkopt	graphdraw-domain	Optimal	19686	19686	0	0	0	27	56126	40360
+1	ordered	879213	1	baseline	graphdraw-domain	Optimal	19686	19686	0	0	0	28	61206	43408
+1	ordered	879213	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	10	74584	59128
+1	ordered	879213	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	9	47704	43000

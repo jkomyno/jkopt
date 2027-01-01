@@ -610,6 +610,33 @@ class HeapRecord(unittest.TestCase):
             "d373b410": [8299, 10255, 7834],
         })
 
+    def test_saved_schedules_heap(self):
+        failures = {("heap-new-mixed-origins", "schedule_sample-serial-99178427")}
+        restored = {
+            "short-0075", "perturbed-0237", "varied-0264", "schedule_sample-serial-99178427",
+        }
+        for run, case, a, b in self.saved_pairs("schedules", 57, (11230, 0, 0, 0)):
+            table = run["table"]
+            tag = (table, case["name"])
+            for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if tag in failures:
+                self.assertEqual((a["status"], b["status"]), ("NumericalError",) * 2)
+                failures.remove(tag)
+                continue
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            if table.startswith("heap-compact-"):
+                for key in ("allocations", "total_bytes"):
+                    self.assertLess(int(b[key]), int(a[key]), (tag, key))
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+            if table.startswith("heap-axis-") and a["status"] != "Optimal":
+                self.assertIn(case["name"], restored, tag)
+                restored.remove(case["name"])
+        self.assertFalse(failures)
+        self.assertFalse(restored)
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

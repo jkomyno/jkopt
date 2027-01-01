@@ -1,0 +1,7 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	positive-origins	8832954	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	16	124944	108480
+1	positive-origins	8832954	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	17	126624	108480
+1	positive-origins	96138037	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	17	126624	108480
+1	positive-origins	96138037	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	16	124944	108480
+1	positive-origins	403302827	1	jkopt	neos-4338804-snowy	Optimal	1471	1471	0	0	0	16	124944	108480
+1	positive-origins	403302827	1	baseline	neos-4338804-snowy	Optimal	1471	1471	0	0	0	17	126624	108480

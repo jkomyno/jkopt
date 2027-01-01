@@ -297,6 +297,10 @@ class SavedComparisons(unittest.TestCase):
             },
         )
 
+    def test_saved_schedules(self):
+        self.check_saved_suite("schedules", 88, (13332, 13416, 8286, 8370))
+        self.check_sample_layouts("schedules", 84, 84)
+
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
         pivots=None,
