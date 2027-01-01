@@ -22,10 +22,9 @@ struct Grid {
 // coordinates can have unrelated origins, even on an integral grid.
 // The point and its proof are both checked in the input coordinates.
 fn step(m: &Extent) -> f64 {
-    let mut spans = [0.; 2 * AXES];
-    let spans = &mut spans[..2 * m.axes.len()];
+    let mut spans = [[0.; 2]; AXES];
 
-    for (v, pair) in m.axes.iter().zip(spans.chunks_exact_mut(2)) {
+    for (v, pair) in m.axes.iter().zip(&mut spans) {
         if v.hi.is_finite() {
             pair[0] = v.hi - v.lo;
         }
@@ -34,6 +33,7 @@ fn step(m: &Extent) -> f64 {
         }
     }
 
+    let spans = spans[..m.axes.len()].as_flattened();
     // Ordinary differences may also reveal fractional separations.
     // With general slopes, estimate the step from the box alone.
     if m.faces.iter().any(|f| f.difference.is_none()) {
