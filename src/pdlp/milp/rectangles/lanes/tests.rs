@@ -313,6 +313,27 @@ fn transposition_keeps_lane_charges_and_restores_original_times() {
 }
 
 #[test]
+fn count_prices_expose_the_gap_between_two_and_three_jobs() {
+    let mut floor = generated(0, 6);
+
+    for (job, duration) in floor.jobs.iter_mut().zip([5, 100, 99, 98, 97, 96]) {
+        job.duration = duration;
+        job.weight = i64::from(duration);
+    }
+    floor.jobs[0].weight = 10;
+    let list = by_rate(&floor);
+    let jobs = &list[..6];
+    let bounds = counts::Counts::new(jobs, 1).unwrap();
+    // At least three more jobs share one lane. Its shortest possible
+    // load is 96+97+98. Put the two longest on the lane released at 5.
+    let squares = bounds.squares(1, &[0, 5]).unwrap();
+    assert_eq!(squares, 291 * 291 + 204 * 204);
+    let best = exact(&jobs[1..], [0, 5, 0, 0], 2);
+    let tail = Balance::new(jobs, 2).unwrap();
+    assert_eq!(tail.bound(1, &[0, 5]), best);
+}
+
+#[test]
 fn attained_loads_bound_partial_schedules_with_equal_rate_suffixes() {
     for seed in 0..84 {
         let mut draw = crate::pdlp::milp::random_index(2318901 + seed as u64);

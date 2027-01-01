@@ -71,6 +71,7 @@ pub(super) struct Balance {
     squares: [i64; N + 1],
     weight: i64,
     duration: i64,
+    counts: Option<super::counts::Counts>,
     reachable: Residues,
 }
 
@@ -121,6 +122,7 @@ impl Balance {
             squares,
             weight: weight * i64::from(unit),
             duration: duration / i64::from(unit),
+            counts: super::counts::Counts::new(jobs, start),
             reachable: Residues::new(&jobs[start..], divisor),
         })
     }
@@ -130,7 +132,8 @@ impl Balance {
         // balanced squares is exactly sum (load-u)*(load-u-1).
         // Each term is nonnegative, so relax the choice of subsets
         // independently. Include the current loads in original order.
-        let mut value = self.minimum - self.squares[at];
+        let mut squares = self.minimum;
+        let mut old = self.squares[at];
 
         for &t in times {
             let t = t / self.unit;
@@ -140,8 +143,15 @@ impl Balance {
                 self.reachable
                     .gap(at - self.start, self.target - t, self.step)
             };
-            value += gap * (gap + 1) - i64::from(t).pow(2);
+            squares += gap * (gap + 1);
+            old += i64::from(t).pow(2);
         }
+        if let Some(counts) = &self.counts
+            && let Some(bound) = counts.squares(at, times)
+        {
+            squares = squares.max(bound);
+        }
+        let value = squares - old;
         (value.max(0) * self.weight + 2 * self.duration - 1) / (2 * self.duration)
     }
 }

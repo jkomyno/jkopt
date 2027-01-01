@@ -3,6 +3,7 @@
 //! suffices. Times and weights may still differ for every job.
 
 mod balance;
+mod counts;
 mod prices;
 mod quota;
 mod residual;
