@@ -188,7 +188,21 @@ pub(super) fn trial(
             return None;
         }
 
-        let prices = model.prices(p, Some(&solve(&projection)?.x))?;
+        let mut weights = solve(&projection)?.x;
+
+        if stop()
+            || weights.len() != projection.num_vars()
+            || weights.iter().any(|v| !v.is_finite())
+        {
+            return None;
+        }
+        // Release the LP before allocating the search tables.
+        drop(projection);
+
+        model.choose_faces(&mut weights)?;
+        let prices = model.prices(p, Some(&weights))?;
+        drop(weights);
+
         model.search(target, &prices, &stop, &mut note, PROJECTED_WORK)
     };
 

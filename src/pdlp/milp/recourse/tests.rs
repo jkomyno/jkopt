@@ -180,7 +180,8 @@ fn shared_capacity_slack_can_disappear_when_a_later_demand_is_assigned() {
     // Give the shared row a nonzero price. At x0=2.5 the unused
     // capacity of two units is entirely taken by the second demand.
     let mut dual = vec![0.; model.projection(&p).unwrap().num_vars()];
-    *dual.last_mut().unwrap() = 1.5;
+    let capacity = model.charges.len() + model.demands.len() + model.responses.len() - 1;
+    dual[capacity] = 1.5;
     let prices = model.prices(&p, Some(&dual)).unwrap();
     assert!(prices.capacity[0].is_some());
     let mut plan = Plan::default();
@@ -239,7 +240,8 @@ fn route_tables_skip_interleaved_switches_and_charge_columns() {
         let ids: Vec<_> = IDS.iter().rev().map(|&j| map(j)).collect();
         let model = Model::read(&p, &ids).unwrap();
         assert_eq!(model.routes.len(), ids.len());
-        assert_eq!(model.projection(&p).unwrap().num_rows(), ids.len());
+        // The last row limits the two explicit weights of the three-face price.
+        assert_eq!(model.projection(&p).unwrap().num_rows(), ids.len() + 1);
 
         for j in 0..6 {
             let slot = model.slot[map(j)];
@@ -443,14 +445,14 @@ fn three_caps_tight_only_at_the_upper_endpoints() {
 }
 
 #[test]
-fn the_projection_merges_both_faces_before_emitting_columns() {
+fn projection_merges_faces_and_bounds_their_total_weight() {
     for sign in [1., -1.] {
         let p = instance(2.5, sign, true);
         let mut model = Model::read(&p, IDS).unwrap();
         let projection = model.projection(&p).unwrap();
         let expected = Csr::from_triplets(
+            7,
             6,
-            5,
             [
                 (0, 0, -0.375),
                 (0, 1, 1.),
@@ -463,11 +465,19 @@ fn the_projection_merges_both_faces_before_emitting_columns() {
                 (4, 0, -0.375),
                 (4, 3, 1.),
                 (5, 3, 1.),
+                (0, 5, -0.875),
+                (2, 5, -0.875),
+                (4, 5, -0.875),
+                (6, 0, 1.),
+                (6, 5, 1.),
             ],
         )
         .unwrap();
 
-        for j in 0..6 {
+        assert_eq!(projection.row_bounds().upper()[6], 1.);
+        assert_eq!(projection.objective()[5], 4.);
+
+        for j in 0..7 {
             assert_eq!(projection.constraints().row(j), expected.row(j));
         }
 
@@ -807,5 +817,34 @@ fn prove_a_joint_split_at_crossing_prices() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn pricing_the_second_and_third_faces_preserves_the_original_first() {
+    for s in [-1., 1.] {
+        let p = crossing_prices(s, true);
+        let mut model = Model::read(&p, IDS).unwrap();
+        model.split_tariffs(&p).unwrap();
+        let original = model.charges[0].faces.clone();
+        let projection = model.projection(&p).unwrap();
+        assert_eq!(projection.num_rows(), 7);
+        let mut weights = vec![0.; projection.num_vars()];
+        assert!(model.choose_faces(&mut []).is_none());
+        weights[0] = 0.25;
+        *weights.last_mut().unwrap() = 0.75;
+        model.choose_faces(&mut weights).unwrap();
+        assert_eq!(weights[0], 0.75);
+        assert_eq!(
+            model.charges[0].faces,
+            [original[1], original[2], original[0]]
+        );
+        let prices = model.prices(&p, Some(&weights)).unwrap();
+        let (point, bound) = model
+            .search(target(&p), &prices, || false, || {}, PROJECTED_WORK)
+            .unwrap();
+        assert_eq!(point.x[..4], [2., 4., 1., 1.]);
+        assert_eq!(point.objective, 12.);
+        assert!(bound <= 12. && 12. - bound <= 12e-8);
     }
 }

@@ -1,5 +1,5 @@
-//! The LP prices each change of slope using a convex combination
-//! of two affine costs. Its solution need not be optimal or even dual feasible.
+//! Price affine costs with convex combinations suggested by an LP.
+//! Its solution need not be optimal or even dual feasible.
 //! Reprice all routes independently with downward-rounded coefficients.
 
 use super::read::{entries, rhs};
@@ -74,6 +74,24 @@ impl Kink {
 }
 
 impl Model {
+    // One column per additional face, and a simplex constraint
+    // per multi-face price. A larger table keeps just the first pair.
+    fn additional_prices(&self) -> Option<(usize, usize)> {
+        let mut more = 0;
+        let mut groups = 0;
+
+        for z in &self.charges {
+            more += z.faces.len() - 2;
+
+            if self.charges.len() + more > super::MAX_CHARGES {
+                return None;
+            }
+
+            groups += usize::from(z.faces.len() > 2);
+        }
+        Some((more, groups))
+    }
+
     pub(super) fn prices(&self, p: &Problem, theta: Option<&[f64]>) -> Option<Prices> {
         let n = self.routes.len();
         let mut unit = vec![0; n + 1];
@@ -114,12 +132,7 @@ impl Model {
         let mut slopes = vec![0; (n + 1) * self.charges.len()];
         let mut planes = Vec::new();
         let mut groups = Vec::new();
-        let allow = self
-            .charges
-            .iter()
-            .map(|z| z.faces.len() - 1)
-            .sum::<usize>()
-            <= super::MAX_CHARGES;
+        let allow = self.additional_prices().is_some();
 
         let mut first = vec![0; n + 1];
         let mut face = first.clone();
@@ -160,7 +173,7 @@ impl Model {
             let mut higher = vec![];
             let start = planes.len();
             let mut peak = *slope.iter().chain(&first).max()?;
-            let mut oblique = false;
+            let mut oblique = theta.is_some() && z.faces.len() > 2;
 
             for &(row, s) in &z.faces[2..] {
                 face.fill(0);
@@ -403,13 +416,7 @@ impl Model {
     }
 
     pub(super) fn split_tariffs(&mut self, p: &Problem) -> Option<()> {
-        if self
-            .charges
-            .iter()
-            .map(|z| z.faces.len() - 1)
-            .sum::<usize>()
-            > super::MAX_CHARGES
-        {
+        if self.additional_prices().is_none() {
             return Some(());
         }
 
