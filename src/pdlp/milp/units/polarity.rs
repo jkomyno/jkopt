@@ -705,7 +705,7 @@ mod tests {
         .with_offset(0.4)
         .unwrap();
         // 3 times this binary64 price rounds, whereas 4 times it is exact.
-        assert!(super::super::reduce::translate(&p, &[0], || false).is_none());
+        assert!(super::super::reduce::translate(&p, &[0], None, 1e-8, || false).is_none());
         let change = restore(&p, &[0], &|| false).unwrap();
         let q = &change.problem;
         assert_eq!(q.var_bounds().lower(), &[0., 0.]);

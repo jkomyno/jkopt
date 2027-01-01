@@ -20,6 +20,60 @@ fn one(capacity: f64) -> Problem {
 }
 
 #[test]
+fn distant_box_edges_keep_fractional_points_near_zero_representable() {
+    let p = Problem::minimize(
+        vec![1., 0.],
+        Csr::from_triplets(1, 2, [(0, 0, 3.)]).unwrap(),
+        Bounds::equal_to(vec![1.]).unwrap(),
+        Bounds::new(vec![-1e15, 0.], vec![f64::INFINITY, 1.]).unwrap(),
+    )
+    .unwrap();
+    let result = solve_milp(&p, &[1], Settings::default(), 32).unwrap();
+    assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+    assert!((result.incumbent.unwrap().x[0] - 1. / 3.).abs() < 1e-8);
+}
+
+#[test]
+fn restored_fractional_costs_remain_on_the_feasible_side_of_the_bound() {
+    for maximize in [false, true] {
+        for price in [1., -1.] {
+            let build = if maximize {
+                Problem::maximize
+            } else {
+                Problem::minimize
+            };
+
+            let p = build(
+                vec![price, 0.],
+                Csr::from_triplets(1, 2, [(0, 0, 10.)]).unwrap(),
+                Bounds::equal_to(vec![91.]).unwrap(),
+                Bounds::new(vec![9., 0.], vec![f64::INFINITY, 1.]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(-9. * price)
+            .unwrap();
+            let result = solve_milp(&p, &[1], Settings::default(), 32).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal, "{result:?}");
+            let bound = result.best_bound.unwrap();
+            let point = result.incumbent.unwrap();
+            let sign = if maximize { -1. } else { 1. };
+            assert_eq!(
+                point.x[0],
+                if price * sign > 0. {
+                    9.1_f64.next_up()
+                } else {
+                    9.1
+                }
+            );
+            assert_eq!(point.objective, price * (point.x[0] - 9.));
+            assert!(sign * (point.objective - bound) >= 0.);
+            assert!(sign * (bound - price * 0.1) <= 0.);
+            assert_eq!(result.gap, Some((point.objective - bound).abs()));
+        }
+    }
+}
+
+#[test]
 fn hints_must_be_complete_finite_and_feasible_before_rounding() {
     let p = one(5.);
 

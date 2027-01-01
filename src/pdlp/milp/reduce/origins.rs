@@ -1,6 +1,5 @@
-//! Consecutive integer endpoints are a binary variable in different
-//! coordinates. Move them together only when every right hand side
-//! and the objective constant are still represented exactly.
+//! Move integral lower bounds to zero only when every transformed
+//! row side and the price constant are represented exactly.
 
 use super::{Bounds, Problem, exact, product, shift};
 use crate::scalar::products::{product_sum_sign, rounded_dot};
@@ -30,40 +29,123 @@ pub(in crate::pdlp::milp) fn consecutive(lo: f64, hi: f64) -> bool {
     hi - lo == 1. && lo.fract() == 0. && hi.fract() == 0.
 }
 
+pub(in crate::pdlp::milp) fn movable(lo: f64, hi: f64) -> bool {
+    // All integers in both finite intervals must stay representable.
+    // Two consecutive endpoints can also sit at the edge of binary64.
+    lo != 0.
+        && (consecutive(lo, hi)
+            || (lo < hi
+                && lo.fract() == 0.
+                && lo.abs() <= super::MAX / 2.
+                && (hi == f64::INFINITY || hi.fract() == 0. && hi.abs() <= super::MAX / 2.)))
+}
+
 pub(in crate::pdlp::milp) fn translate(
     p: &Problem,
     ids: &[usize],
+    hint: Option<&[f64]>,
+    tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Problem> {
     let vars = p.var_bounds();
     let lower = vars.lower();
     let upper = vars.upper();
-    let moved = |j: usize| {
-        let l = lower[j];
-        l != 0. && consecutive(l, upper[j])
-    };
 
-    if !ids.iter().any(|&j| j < lower.len() && moved(j))
-        || p.quadratic().is_some()
-        || !p.cones().is_empty()
-        || stop()
-    {
+    if ids.is_empty() || p.quadratic().is_some() || !p.cones().is_empty() || stop() {
         return None;
     }
 
-    let mut lo = lower.to_vec();
-    let mut hi = upper.to_vec();
+    // Keep a supplied feasible point exactly representable in both
+    // coordinate systems, even when it is very near zero.
+    let moved = |j: usize| {
+        movable(lower[j], upper[j]) && hint.is_none_or(|x| shift(x[j], lower[j]).is_some())
+    };
 
-    for &j in ids {
-        if j >= lo.len() {
-            return None;
-        }
-        if moved(j) {
-            lo[j] = 0.;
-            hi[j] = 1.;
+    let first = (0..lower.len()).find(|&j| moved(j))?;
+    // A very distant origin can erase a fractional solution near
+    // zero even if the new row side is exact (e.g. 3x = 1).
+    // Only integer coordinates can safely ignore this spacing.
+    let mut lo = lower.to_vec();
+    let mut count = 0;
+
+    for (j, l) in lo.iter_mut().enumerate().skip(first) {
+        if l.abs() * f64::EPSILON <= tolerance && moved(j) {
+            *l = 0.;
+            count += 1;
         }
     }
 
+    for &j in ids {
+        let l = lo.get_mut(j)?;
+
+        if *l != 0. && moved(j) {
+            *l = 0.;
+            count += 1;
+        }
+    }
+
+    if count == 0 {
+        return None;
+    }
+
+    let mut a = vec![0.; p.num_rows()];
+
+    let mut b = vec![0.; p.num_rows()];
+    let mut evaluate = |lo: &[f64]| constants(p, lo, &mut a, &mut b, &stop);
+    let offset = if let Some(value) = evaluate(&lo) {
+        value
+    } else {
+        // A later sign change can cancel an inexact constant. Leave
+        // the two-point domains for that pass, then try them alone.
+        let mut bits = 0;
+
+        for &j in ids {
+            if lo[j] != lower[j] && consecutive(lower[j], upper[j]) {
+                lo[j] = lower[j];
+                bits += 1;
+            }
+        }
+        if bits == 0 || bits == count || stop() {
+            return None;
+        }
+
+        if let Some(value) = evaluate(&lo) {
+            value
+        } else {
+            lo.copy_from_slice(lower);
+
+            for &j in ids {
+                if consecutive(lower[j], upper[j]) && moved(j) {
+                    lo[j] = 0.;
+                }
+            }
+            evaluate(&lo)?
+        }
+    };
+
+    let mut hi = upper.to_vec();
+
+    for ((h, &x), &y) in hi.iter_mut().zip(lower).zip(&lo) {
+        if x != y {
+            *h -= x;
+        }
+    }
+
+    // The matrix and objective coefficients remain shared.
+    let mut model = p.clone().with_offset(offset).ok()?;
+    model.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
+    model.set_row_bounds(Bounds::new(a, b).ok()?).ok()?;
+    Some(model)
+}
+
+fn constants(
+    p: &Problem,
+    lo: &[f64],
+    a: &mut [f64],
+    b: &mut [f64],
+    stop: &impl Fn() -> bool,
+) -> Option<f64> {
+    let lower = p.var_bounds().lower();
     let term =
         |j: usize, value: f64| (lo[j] != lower[j] && value != 0.).then_some([lower[j], value]);
 
@@ -76,8 +158,6 @@ pub(in crate::pdlp::milp) fn translate(
     )?;
 
     let total = super::total_column(p);
-    let mut a = p.row_bounds().lower().to_vec();
-    let mut b = p.row_bounds().upper().to_vec();
 
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
@@ -88,13 +168,16 @@ pub(in crate::pdlp::milp) fn translate(
             .iter()
             .zip(values)
             .filter_map(|(&j, &v)| term(j as usize, v));
-        a[i] = shifted(a[i], terms.clone())?;
-        b[i] = shifted(b[i], terms)?;
+        a[i] = shifted(p.row_bounds().lower()[i], terms.clone())?;
+        b[i] = shifted(p.row_bounds().upper()[i], terms)?;
 
         // If a translated price equation would round the constant
         // when eliminating its free column, recover direct costs
         // first. The structural retry can still change coordinates.
+        // A zero right hand side adds no constant, even when a
+        // shared row multiplier has yet to be removed.
         if a[i] == b[i]
+            && a[i] != 0.
             && a[i] != p.row_bounds().lower()[i]
             && let Some(j) = total
             && let Ok(k) = cols.binary_search(&(j as u32))
@@ -103,23 +186,35 @@ pub(in crate::pdlp::milp) fn translate(
         }
     }
 
-    // Only bounds and the constant moved. Keep the existing matrix,
-    // objective coefficients, column order and branching history.
-    let mut model = p.clone().with_offset(offset).ok()?;
-    model.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
-    model.set_row_bounds(Bounds::new(a, b).ok()?).ok()?;
-    Some(model)
+    Some(offset)
 }
 
-pub(in crate::pdlp::milp) fn move_point(from: &Problem, to: &Problem, x: &mut [f64]) {
+// An exact translation of the model can still round a fractional
+// solution. Round priced coordinates toward the less favorable cost.
+// The caller checks the new point and the original optimality gap.
+pub(in crate::pdlp::milp) fn move_point(from: &Problem, to: &Problem, x: &mut [f64]) -> bool {
     let before = from.var_bounds().lower();
     let after = to.var_bounds().lower();
+    let mut rounded = false;
+    let sign = to.sense().sign();
 
-    for ((value, &a), &b) in x.iter_mut().zip(before).zip(after) {
-        if a != b {
-            *value += b - a;
+    for (j, value) in x.iter_mut().enumerate() {
+        if before[j] == after[j] {
+            continue;
+        }
+        let delta = after[j] - before[j];
+        let price = to.objective()[j] * sign;
+
+        if price == 0. {
+            *value += delta;
+        } else {
+            let (lo, hi) = super::sum(*value, delta);
+            rounded |= lo != hi;
+            *value = if price > 0. { hi } else { lo };
         }
     }
+
+    rounded
 }
 
 #[cfg(test)]
@@ -150,25 +245,29 @@ mod tests {
         .with_offset(0.125)
         .unwrap();
         // The individual products round, but the paired ones cancel.
-        let moved = translate(&p, &[1, 0, 1], || false).unwrap();
-        assert_eq!(moved.var_bounds().lower(), &[0., 0., 5.]);
-        assert_eq!(moved.var_bounds().upper(), &[1., 1., 6.]);
-        assert_eq!(moved.row_bounds().lower(), &[f64::NEG_INFINITY, -5.]);
-        assert_eq!(moved.row_bounds().upper(), &[1., 2.]);
-        assert_eq!(moved.offset(), 0.125);
+        let moved = translate(&p, &[1, 0, 1], None, 1e-8, || false).unwrap();
+        assert_eq!(moved.var_bounds().lower(), &[0., 0., 0.]);
+        assert_eq!(moved.var_bounds().upper(), &[1., 1., 1.]);
+        assert_eq!(moved.row_bounds().lower(), &[f64::NEG_INFINITY, 0.]);
+        assert_eq!(moved.row_bounds().upper(), &[1., 7.]);
+        assert_eq!(moved.offset(), 15.125);
         assert!(std::ptr::eq(p.constraints(), moved.constraints()));
         assert!(std::ptr::eq(p.objective(), moved.objective()));
-        assert!(translate(&p, &[1], || false).is_none());
-        assert!(translate(&p, &[0, 1], || true).is_none());
-        assert!(translate(&p, &[0, 3], || false).is_none());
-        assert!(translate(&moved, &[1, 0], || false).is_none());
-        let mut no_cost = p.clone();
+        let mut single = p.clone();
+        single
+            .set_var_bounds(Bounds::new(vec![-3., 3., 5.], vec![-3., 4., 5.]).unwrap())
+            .unwrap();
+        assert!(translate(&single, &[1], None, 1e-8, || false).is_none());
+        assert!(translate(&p, &[0, 1], None, 1e-8, || true).is_none());
+        assert!(translate(&p, &[0, 3], None, 1e-8, || false).is_none());
+        assert!(translate(&moved, &[1, 0], None, 1e-8, || false).is_none());
+        let mut no_cost = single;
         no_cost.set_objective(vec![0.; 3]).unwrap();
-        assert!(translate(&no_cost, &[1], || false).is_none());
+        assert!(translate(&no_cost, &[1], None, 1e-8, || false).is_none());
 
         let mut x = [-2., 3., 5.5];
         move_point(&p, &moved, &mut x);
-        assert_eq!(x, [1., 0., 5.5]);
+        assert_eq!(x, [1., 0., 0.5]);
         move_point(&moved, &p, &mut x);
         assert_eq!(x, [-2., 3., 5.5]);
     }
@@ -187,20 +286,20 @@ mod tests {
 
         // z = 0.1 x. Translating first creates an inexact constant
         // 0.1 + 0.2 when eliminating z, even though its new RHS fits.
-        assert!(translate(&p, &[0], || false).is_none());
+        assert!(translate(&p, &[0], None, 1e-8, || false).is_none());
         let direct = super::super::project(&p, &[0], || false).unwrap();
         assert_eq!(direct.problem.offset(), 0.2);
         assert_eq!(direct.problem.objective(), &[0.1]);
 
         let p = p.with_offset(0.1).unwrap();
-        let moved = translate(&p, &[0], || false).unwrap();
+        let moved = translate(&p, &[0], None, 1e-8, || false).unwrap();
         let direct = super::super::project(&moved, &[0], || false).unwrap();
         assert_eq!(direct.problem.offset(), 0.2);
         assert_eq!(direct.problem.objective(), &[0.1]);
     }
 
     #[test]
-    fn only_exact_consecutive_integer_endpoints_change() {
+    fn move_only_integral_endpoints_with_exact_widths() {
         let large = (1_u64 << 53) as f64;
         let lo = [1.5, 0., -large, large, -1., -7., f64::NEG_INFINITY];
         let hi = [2.5, 1., -large + 1., large + 2., 0., -5., f64::INFINITY];
@@ -211,13 +310,64 @@ mod tests {
             Bounds::new(lo.to_vec(), hi.to_vec()).unwrap(),
         )
         .unwrap();
-        let normal = translate(&p, &[0, 1, 2, 3, 4, 5, 6], || false).unwrap();
+        let normal = translate(&p, &[0, 1, 2, 3, 4, 5, 6], None, 1e-8, || false).unwrap();
         assert_eq!(
             normal.var_bounds().lower(),
-            &[1.5, 0., 0., large, 0., -7., f64::NEG_INFINITY]
+            &[1.5, 0., 0., large, 0., 0., f64::NEG_INFINITY]
         );
-        let mut x = [2., 0., 1., large, 1., -5., 0.];
+        let mut x = [2., 0., 1., large, 1., 2., 0.];
         move_point(&normal, &p, &mut x);
         assert_eq!(x, [2., 0., -large + 1., large, 0., -5., 0.]);
+    }
+
+    #[test]
+    fn inexact_rows_can_prevent_just_one_class_of_translations() {
+        for (coeff, expected) in [(0, [3., 0.]), (1, [0., -3.])] {
+            let p = Problem::minimize(
+                vec![1., 1.],
+                Csr::from_triplets(1, 2, [(0, coeff, 0.1)]).unwrap(),
+                Bounds::at_most(vec![0.]).unwrap(),
+                Bounds::new(vec![3., -3.], vec![4., 9.]).unwrap(),
+            )
+            .unwrap();
+            let moved = translate(&p, &[0, 0], None, 1e-8, || false).unwrap();
+            assert_eq!(moved.var_bounds().lower(), &expected);
+            assert_eq!(moved.row_bounds().upper(), &[0.]);
+            assert_eq!(moved.offset(), -expected[0] - expected[1]);
+        }
+    }
+
+    #[test]
+    fn a_zero_price_side_does_not_require_a_representable_multiplier() {
+        let p = Problem::minimize(
+            vec![0., 1.],
+            Csr::from_triplets(1, 2, [(0, 0, -40.), (0, 1, 20.)]).unwrap(),
+            Bounds::equal_to(vec![-120.]).unwrap(),
+            Bounds::new(vec![3., f64::NEG_INFINITY], vec![9., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let moved = translate(&p, &[0], None, 1e-8, || false).unwrap();
+        assert_eq!(moved.row_bounds().upper(), &[0.]);
+        assert_eq!(moved.offset(), 0.);
+    }
+
+    #[test]
+    fn a_fractional_hint_near_zero_keeps_its_original_precision() {
+        let p = Problem::minimize(
+            vec![1., 1.],
+            Csr::from_triplets(0, 2, []).unwrap(),
+            Bounds::equal_to(vec![]).unwrap(),
+            Bounds::new(vec![-2., -7.], vec![f64::INFINITY, 9.]).unwrap(),
+        )
+        .unwrap();
+
+        let mut hint = [f64::EPSILON / 4., -3.];
+        let before = hint;
+        let moved = translate(&p, &[1], Some(&hint), 1e-8, || false).unwrap();
+        assert_eq!(moved.var_bounds().lower(), &[-2., 0.]);
+        assert!(!move_point(&p, &moved, &mut hint));
+        assert_eq!(hint, [before[0], 4.]);
+        assert!(!move_point(&moved, &p, &mut hint));
+        assert_eq!(hint, before);
     }
 }

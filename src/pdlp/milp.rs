@@ -995,7 +995,13 @@ fn solve(
         (problem, integer_columns, &mut hint, learning)
     };
     let translated = if prepare {
-        reduce::translate(base, ids, || settings.expired(start))
+        reduce::translate(
+            base,
+            ids,
+            seed.as_ref().map(|s| s.x.as_slice()),
+            tolerance,
+            || settings.expired(start),
+        )
     } else {
         None
     };
@@ -1092,8 +1098,11 @@ fn solve(
                 if let Some(r) = combined {
                     x = r.expand_at(translated.as_ref().unwrap_or(base), x, Some(cost));
                 }
-                if let Some(translated) = &translated {
-                    reduce::move_point(translated, base, &mut x);
+
+                if let Some(translated) = &translated
+                    && reduce::move_point(translated, base, &mut x)
+                {
+                    *cost = point_objective(base, &x);
                 }
                 match copies {
                     Some(q) => q.expand(problem, x),
