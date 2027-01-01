@@ -388,6 +388,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   52 heap checks the total bytes requested fell 4.28%. Both builds
   passed 768 of 888 generated trials. Two deadline bounds differed
   and both matched at the same pivot counts.
+- [x] **Strengthen timetable bounds without another LP.** Pricing
+  [two rows together](benchmarks/milp-durations.md#stronger-bounds-before-a-pivot)
+  strengthened 251 of 252 open bounds at fixed LP or pivot limits.
+  At one second 27 bounds improved and one weakened. All 56
+  matched-pivot replays improved. Both builds closed 860 of 1,140
+  trials, with 0.60% fewer instructions and 0.32% more solve time.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-recourse.md#public-controls)
   reached 58/72 supplied and 62/72 audited. Ten inputs timed out

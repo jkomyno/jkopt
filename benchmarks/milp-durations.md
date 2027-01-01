@@ -117,3 +117,77 @@ using `Path` arguments and the incumbent in the table. The
 [archive tests](../scripts/test_report_windings.py) in `mise run bench-test`
 recompute the small optima and match each fixed pivot replay to its
 one-second result.
+
+## Stronger bounds before a pivot
+
+A follow-up compared `985d8b18` with `d861737f`. At a fixed LP
+or pivot limit, **251 of 252 unfinished trials** had a stronger
+lower bound and one tied. The two builds solved the same inputs.
+The [basis](../src/pdlp/milp/tension/circuit/proof/basis.rs)
+estimates where the new branch would move the relaxation and looks
+for another row violated there. It prices that row alongside the
+branch, then checks the combination with integer arithmetic. Only
+this check can raise the bound. The estimate needs no new LP or pivot.
+
+The solver also keeps a bit set of nonbasic cuts for root pricing,
+pairs each ratio test with its reduced price and compares eight
+path lengths at a time when building the initial cuts.
+
+### Fixed limits and deadlines
+
+We repeated the 888 generated trials above and added 84 fresh inputs
+at 64, 4,096 and 12,000 LPs each. The same 860 of 1,140 trials passed,
+including all 384 with independently enumerated optima. Every pair
+agreed on status, incumbent objective and residual. For other cases
+the comparison checks feasibility and the gap reported by the solver.
+
+| Stopping point | Pairs | Stronger lower bound | Same | Weaker |
+| --- | ---: | ---: | ---: | ---: |
+| Closed gap | 860 | 0 | 860 | 0 |
+| LP limit | 206 | 205 | 1 | 0 |
+| Pivot limit | 46 | 46 | 0 | 0 |
+| One second | 28 | 27 | 0 | 1 |
+
+The single weaker deadline result was on `fresh19536323`. At
+699,903 pivots the old build reported 641,114. The new build reached
+698,534 pivots in one second and reported 622,690. At the two fixed
+limits the new bounds were 641,956 and 622,690, versus 641,114 and
+620,251. On [all 56 paired replays](results/milp/crossings/replay.tsv),
+the new bound was stronger. These replays allow ten seconds so each
+solver reaches the specified pivot limit. They are separate from
+the one-second scores.
+
+Over all 1,140 pairs, instructions fell 0.60%, from 3.838 to 3.815
+trillion. Total solve time rose 0.32%, from 174.984 to 175.550 seconds.
+The time-limited runs accounted for the increase in pivots. On the other
+1,112 comparisons, the new solver used 217 fewer LPs and 1,145 fewer
+pivots with no increases.
+
+### Public timings and allocations
+
+All 246 trials on `timtab1` solved in both builds. Every pair used
+fewer instructions. In 98 trials the solver saved one LP and two pivots.
+The other 148 pairs tied on both counts. Solve time increased in 69 trials.
+
+| Total over 246 pairs | Before | After |
+| --- | ---: | ---: |
+| LPs | 2,059,670 | 2,059,572 |
+| Pivots | 43,415,934 | 43,415,738 |
+| CPU instructions | 1,876,636,128,127 | 1,858,697,510,544 |
+| Cycles | 366,832,290,697 | 366,188,762,305 |
+| Solve seconds | 84.023 | 83.911 |
+
+Across [52 repeated heap checks](results/milp/crossings/allocations.tsv),
+34 pairs solved and 18 reached the LP limit. Six unfinished bounds
+improved. Every pair used fewer allocation requests and bytes.
+Total requests fell from 6,051 to 5,916 and requested bytes from
+277,505,785 to 275,060,265. Peak live bytes fell in 12 pairs and
+tied in 40. The largest peak stayed at 3,969,756 bytes.
+
+Use the [same build and replay commands](#reproduce-the-comparison)
+with the [new manifest](results/milp/crossings/runs.tsv). For each
+entry in `replay.tsv`, get the suite and seed from the named table,
+select the model by name from `check_timetables.models(suite, seed)`,
+and run both binaries with `--time-limit 10` and the given pivot
+limit. The [archive tests](../scripts/test_report_windings.py) check
+the correspondence between each deadline and both replays.

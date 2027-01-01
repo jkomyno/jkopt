@@ -194,6 +194,10 @@ A [follow-up on the same model](benchmarks/milp-durations.md)
 cut CPU instructions by 1.93% across 246 trials with unchanged LP
 and pivot counts. Peak live memory on the original input fell from
 3.79 to 3.54 MB.
+A [second row price](benchmarks/milp-durations.md#stronger-bounds-before-a-pivot)
+tightened 251 of 252 unfinished bounds at fixed LP or pivot limits.
+Both builds passed 860 of 1,140 generated trials. Aggregate solve
+time rose 0.32% on those trials.
 
 The generated trials below allow one LP per solve. Each study
 compares its own pair of builds and repeats related models
