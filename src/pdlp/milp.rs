@@ -1019,7 +1019,13 @@ fn solve(
     } else {
         (problem, integer_columns, &mut hint, learning)
     };
-    let translated = if prepare {
+
+    let translated = if prepare
+        && (copies.is_some()
+            || seed.is_some()
+            || learning.is_some()
+            || reduce::translation(base, ids) == reduce::Translation::Early)
+    {
         reduce::translate(
             base,
             ids,

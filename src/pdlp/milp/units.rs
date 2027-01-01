@@ -373,6 +373,19 @@ pub(super) fn trial(
     } = retry;
 
     let expired = || settings.expired(start);
+    // At this point the direct structural attempts have failed.
+    // Retry positive origins together with row normalization,
+    // retaining the native coordinates for the ordinary LP tree.
+    let parent = problem;
+    let moved = if permitted == Tree::Disabled
+        || reduce::translation(parent, ids) != reduce::Translation::Retry
+    {
+        None
+    } else {
+        reduce::translate(parent, ids, None, settings.tolerance.min(1e-8), expired)
+    };
+
+    let problem = moved.as_ref().unwrap_or(parent);
     let normal = restore(problem, expired);
     let target = normal.as_ref().unwrap_or(problem);
 
@@ -403,7 +416,13 @@ pub(super) fn trial(
         if tree && (prior.incumbent.is_some() || prior.nodes != 0 || prior.iterations != 0) {
             return Ok(false);
         }
-        if !tree && normal.is_none() && sparse.is_none() && change.is_none() && reduced.is_none() {
+        if !tree
+            && moved.is_none()
+            && normal.is_none()
+            && sparse.is_none()
+            && change.is_none()
+            && reduced.is_none()
+        {
             return Ok(false);
         }
 
@@ -455,7 +474,7 @@ pub(super) fn trial(
 
         // Feasibility tolerances are absolute in the original row units.
         let checked =
-            answer.postsolve_projection(start, setup, problem, ids, settings, |x, cost| {
+            answer.postsolve_projection(start, setup, parent, ids, settings, |x, cost| {
                 let x = match sorted {
                     Some(q) => q.expand(reduced.as_ref().map_or(target, |r| &r.problem), x),
                     None => x,
@@ -471,6 +490,10 @@ pub(super) fn trial(
                 }
                 if let Some(q) = sparse {
                     charges::reconcile(problem, q, &mut x, cost, settings.tolerance);
+                }
+
+                if moved.is_some() && reduce::move_point(problem, parent, &mut x) {
+                    *cost = super::point_objective(parent, &x);
                 }
 
                 x

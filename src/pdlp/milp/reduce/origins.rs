@@ -40,6 +40,98 @@ pub(in crate::pdlp::milp) fn movable(lo: f64, hi: f64) -> bool {
                 && (hi == f64::INFINITY || hi.fract() == 0. && hi.abs() <= super::MAX / 2.)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::pdlp::milp) enum Translation {
+    None,
+    Early,
+    Retry,
+}
+
+fn domains(p: &Problem, width: f64, columns: impl Iterator<Item = usize>) -> [usize; 2] {
+    let v = p.var_bounds();
+    let mut n = [0usize; 2];
+
+    for j in columns {
+        let (lo, hi) = (v.lower()[j], v.upper()[j]);
+
+        if p.objective()[j] == 0. && hi - lo == width && (lo == 0. || movable(lo, hi)) {
+            n[usize::from(lo != 0.)] += 1;
+        }
+    }
+    n
+}
+
+// Delay changing positive release dates if the model has a
+// native cost on a wider domain. A schedule or network reader
+// can use those dates directly. A negative start, shifted switch
+// or price constant can disguise the original units. If all costs
+// are on switches (including plain feasibility), restore the wide
+// columns before eliminating fixed variables or running an LP.
+pub(in crate::pdlp::milp) fn translation(p: &Problem, ids: &[usize]) -> Translation {
+    let v = p.var_bounds();
+    let mut moved = false;
+    let mut free = 0usize;
+    let (mut width, mut votes) = (0., 0usize);
+
+    for ((&l, &h), &c) in v.lower().iter().zip(v.upper()).zip(p.objective()) {
+        if movable(l, h) {
+            if p.offset() != 0. || l < 0. || consecutive(l, h) {
+                return Translation::Early;
+            }
+
+            moved = true;
+
+            // Check repeated unpriced domains separately. A priced
+            // shift already has a second signal in the cost offset.
+            if c != 0. {
+                continue;
+            }
+
+            // Find the only possible majority width in one pass.
+            free += 1;
+            let span = h - l;
+
+            if votes == 0 {
+                width = span;
+            }
+            if width == span {
+                votes += 1;
+            } else {
+                votes -= 1;
+            }
+        }
+    }
+
+    if !moved {
+        return Translation::None;
+    }
+
+    // Restoring a common domain can expose a whole family of
+    // equivalent columns at once. Require an actual majority and
+    // a matching zero-based domain of the same kind.
+    if votes != 0 {
+        let [zero, positive] = domains(p, width, 0..p.num_vars());
+
+        if zero != 0 && positive > free / 2 {
+            // The public entry point validates the input indices in
+            // search, after deciding how to prepare the coordinates.
+            let [a, b] = domains(p, width, ids.iter().copied().filter(|&j| j < v.len()));
+
+            if (a != 0 && b != 0) || (a < zero && b < positive) {
+                return Translation::Early;
+            }
+        }
+    }
+
+    if p.objective().iter().enumerate().any(|(j, &c)| {
+        c != 0. && v.lower()[j] < v.upper()[j] && !consecutive(v.lower()[j], v.upper()[j])
+    }) {
+        Translation::Retry
+    } else {
+        Translation::Early
+    }
+}
+
 pub(in crate::pdlp::milp) fn translate(
     p: &Problem,
     ids: &[usize],
@@ -231,6 +323,55 @@ pub(in crate::pdlp::milp) fn move_point(from: &Problem, to: &Problem, x: &mut [f
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn release_dates_can_wait_only_with_a_native_wide_cost() {
+        use Translation::{Early, None, Retry};
+        let model = |lo, hi, prices| {
+            Problem::minimize(
+                prices,
+                Csr::from_triplets(0, 2, []).unwrap(),
+                Bounds::equal_to(vec![]).unwrap(),
+                Bounds::new(vec![lo, 0.], vec![hi, 1.]).unwrap(),
+            )
+            .unwrap()
+        };
+
+        let dates = model(3., 7., vec![1., 0.]);
+        assert_eq!(translation(&dates, &[1]), Retry);
+        assert_eq!(translation(&dates.with_offset(-3.).unwrap(), &[1]), Early);
+
+        for (lo, hi, c, expected) in [
+            (0., 7., [1., 0.], None),
+            (3., 3., [1., 0.], None),
+            (-2., 5., [1., 0.], Early),
+            (3., 4., [1., 0.], Early),
+            (3., 7., [0., 1.], Early),
+            (3., 7., [0., 0.], Early),
+        ] {
+            assert_eq!(translation(&model(lo, hi, c.to_vec()), &[1]), expected);
+        }
+    }
+
+    #[test]
+    fn only_a_repeated_range_of_the_same_kind_merits_an_early_retry() {
+        let model = |upper| {
+            Problem::minimize(
+                vec![0., 0., 0., 1.],
+                Csr::from_triplets(0, 4, []).unwrap(),
+                Bounds::equal_to(vec![]).unwrap(),
+                Bounds::new(vec![0., 3., 5., 8.], upper).unwrap(),
+            )
+            .unwrap()
+        };
+        let p = model(vec![6., 9., 11., 16.]);
+        assert_eq!(translation(&p, &[0, 1, 2]), Translation::Early);
+        assert_eq!(translation(&p, &[3]), Translation::Early);
+        assert_eq!(translation(&p, &[3, 9]), Translation::Early);
+        assert_eq!(translation(&p, &[0]), Translation::Retry);
+        let q = model(vec![6., 9., 13., 17.]);
+        assert_eq!(translation(&q, &[3]), Translation::Retry);
+    }
 
     #[test]
     fn both_bounds_and_offsets_must_survive_without_rounding() {
