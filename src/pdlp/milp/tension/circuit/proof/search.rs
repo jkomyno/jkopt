@@ -86,13 +86,13 @@ impl Pool {
         basis: &mut Basis,
         target: i64,
         first_child: bool,
+        work: &mut super::basis::Direction,
         budget: &mut Budget<'_>,
     ) -> Option<bool> {
         budget.begin()?;
 
         let mut scan = true;
         let mut pending = super::basis::Pending::new(Some(target));
-        let mut work = super::basis::Direction::new();
         let a = &mut work.0;
 
         let mut bounds = if first_child {
@@ -111,7 +111,8 @@ impl Pool {
             // until the first pivot. On rollback the cut list may
             // have changed in the sibling, so always price it again.
             let last = self.rows.len() - 1;
-            let row = if pivot == 0 && first_child && self.rows[last].violation(&basis.x) > 1e-6 {
+            let prepared = pivot == 0 && first_child && self.rows[last].violation(&basis.x) > 1e-6;
+            let row = if prepared {
                 Some(last)
             } else {
                 self.violated(bounds, basis, &mut scan)
@@ -124,7 +125,11 @@ impl Pool {
             budget.pivot()?;
 
             let r = &self.rows[j];
-            pending.direction(basis, r, a);
+
+            if !prepared {
+                pending.direction(basis, r, a);
+            }
+
             let Some(k) = basis.leaving(&a[..model.edges.len()]) else {
                 return basis.contradicts(model, &self.rows, a, r).then_some(true);
             };
@@ -137,10 +142,17 @@ impl Pool {
     }
 }
 
+// If the second child already has a certificate we need neither
+// a checkpoint nor a rollback. Defer the gain observation so that
+// the first child still sees only evidence from earlier searches.
+enum Resume {
+    Restore { len: u16, target: i64 },
+    Record { z: f64 },
+}
+
 struct Sibling {
     choice: split::Choice,
-    len: usize,
-    target: i64,
+    resume: Resume,
     // Minimum of the certified bounds of this and all earlier siblings.
     lower: i64,
 }
@@ -177,24 +189,37 @@ pub(super) fn prove(
     let mut pool = Pool::new(model, rows);
     let mut pending: Vec<Sibling> = Vec::new();
 
+    let mut work = super::basis::Direction::new();
     let mut closed = false;
 
     loop {
-        // Save on the first child and roll back before the second.
-        // Changes in the second child belong to the next outer fork.
-        let (choice, first) = if closed {
+        let returning = closed;
+        let choice = if returning {
             let Some(sibling) = pending.pop() else {
                 *lower = target;
                 return Some(());
             };
-            pool.rows.truncate(sibling.len);
-            current.restore();
+            let choice = sibling.choice;
 
-            if target < sibling.target {
-                current.fix(model, &pool.rows, target);
+            match sibling.resume {
+                Resume::Record { z } => {
+                    choice.record(&mut splits, choice.fraction < 0.5, target as f64 - z, true);
+                    continue;
+                }
+                Resume::Restore {
+                    len,
+                    target: previous,
+                } => {
+                    pool.rows.truncate(usize::from(len));
+                    current.restore();
+
+                    if target < previous {
+                        current.fix(model, &pool.rows, target);
+                    }
+                }
             }
 
-            (sibling.choice, false)
+            choice
         } else {
             if pool.rows.len() - pool.end >= 256 || pending.len() >= 96 {
                 return None;
@@ -213,32 +238,59 @@ pub(super) fn prove(
                 closed = true;
                 continue;
             };
-
-            // The parent certificate can fix the same slacks in both
-            // subtrees. Revisit it on restore only for a tighter cutoff.
-            current.fix(model, &pool.rows, target);
-            current.save();
-
-            (choice, true)
+            choice
         };
 
-        // Try the closer multiple first, the other on restore.
-        let high = first == (choice.fraction >= 0.5);
-        let row = choice.branch(&splits, high);
+        let mut high = (choice.fraction >= 0.5) != returning;
+        let mut row = choice.branch(&splits, high);
         let z = current.z;
-
-        // The global bound can rise only when every other open
-        // subtree also has a stronger bound. As soon as one blocks
-        // an increase, skip pricing siblings until its rollback.
         let mut other = pending.last().map_or(target, |s| s.lower.min(target));
+        let mut resume = None;
 
-        if first && other > *lower {
-            let alternative = choice.branch(&splits, !high);
-            other = other.min(current.alternative(model, &pool.rows, &alternative, target));
+        if !returning {
+            if budget.nodes == 0 || budget.steps == 0 || (budget.stop)() {
+                return None;
+            }
+
+            current.fix(model, &pool.rows, target);
+            current.direction(&row, &mut work.0);
+
+            let opposite = choice.branch(&splits, !high);
+            let [near, far] = current.screen(model, &pool.rows, &row, &opposite, target, &work.0);
+
+            if near {
+                choice.record(&mut splits, high, target as f64 - z, true);
+                high = !high;
+
+                if far {
+                    choice.record(&mut splits, high, target as f64 - z, true);
+                    closed = true;
+                    continue;
+                }
+
+                row = opposite;
+
+                for v in &mut work.0[..model.edges.len()] {
+                    *v = -*v;
+                }
+            } else if far {
+                resume = Some(Resume::Record { z });
+            } else {
+                // If an earlier sibling blocks a global improvement
+                // we need no additional bound for the second child.
+                if other > *lower {
+                    other = other.min(current.alternative(model, &pool.rows, &opposite, target));
+                }
+
+                let len = pool.rows.len().try_into().ok()?;
+
+                current.save();
+                resume = Some(Resume::Restore { len, target });
+            }
         }
 
         pool.rows.push(row);
-        let outcome = pool.closed(model, &mut current, target, first, budget);
+        let outcome = pool.closed(model, &mut current, target, !returning, &mut work, budget);
 
         if other > *lower {
             // Even a partially optimized basis can supply a checked
@@ -264,11 +316,10 @@ pub(super) fn prove(
         };
         choice.record(&mut splits, high, gain, closed);
 
-        if first {
+        if let Some(resume) = resume {
             pending.push(Sibling {
                 choice,
-                len: pool.rows.len() - 1,
-                target,
+                resume,
                 lower: other,
             });
         }
@@ -307,6 +358,8 @@ mod tests {
         cut.push(1, 1).unwrap();
         let cut = cut.finish().unwrap();
 
+        let mut work = super::super::basis::Direction::new();
+
         for recent in [true, false] {
             let mut rows = model.bounds(0);
             let index = rows.len();
@@ -324,7 +377,7 @@ mod tests {
 
             basis.save();
             assert_eq!(
-                pool.closed(&model, &mut basis, 5, false, &mut budget),
+                pool.closed(&model, &mut basis, 5, false, &mut work, &mut budget),
                 Some(false)
             );
             assert_eq!(pool.rows[index].slot, 1);
@@ -341,8 +394,9 @@ mod tests {
             // The very same pivot now proves the cutoff. Leave the
             // primal point alone and certify from the new dual basis.
             basis.save();
+            basis.direction(&cut, &mut work.0);
             assert_eq!(
-                pool.closed(&model, &mut basis, 2, !recent, &mut budget),
+                pool.closed(&model, &mut basis, 2, !recent, &mut work, &mut budget),
                 Some(true)
             );
             assert_eq!(basis.certify(&model, &pool.rows), 2);
@@ -353,7 +407,10 @@ mod tests {
             // A floating estimate by itself cannot close a branch.
             basis.save();
             basis.z = 1.75;
-            assert_eq!(pool.closed(&model, &mut basis, 2, false, &mut budget), None);
+            assert_eq!(
+                pool.closed(&model, &mut basis, 2, false, &mut work, &mut budget),
+                None
+            );
             basis.restore();
         }
     }

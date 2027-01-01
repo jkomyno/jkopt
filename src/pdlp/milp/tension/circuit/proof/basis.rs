@@ -309,6 +309,48 @@ impl Basis {
         self.combination(model, rows, false, |i| -a[i], Some((r, 1.))) > 0
     }
 
+    // The branch rows have opposite left hand sides. A price y
+    // on the first changes the old prices by -y*a, with a = r B^-1.
+    // Negating y prices the opposite row using the same direction.
+    // A quick ratio check screens proposals. Only the integer
+    // combination, including box corrections, can close a child.
+    pub(super) fn screen(
+        &self,
+        model: &Model,
+        rows: &[Row],
+        first: &Row,
+        second: &Row,
+        target: i64,
+        a: &Point,
+    ) -> [bool; 2] {
+        let gap = (target as f64 - self.z).max(0.);
+        let need = f64::from(first.rhs) - first.activity(&self.x);
+        let other = f64::from(first.rhs) + f64::from(second.rhs) - need;
+        let price = |row: &Row, delta: f64, sign: f64| {
+            if delta < 1e-6 {
+                return false;
+            }
+            let rate = gap / delta;
+            let y = sign * rate;
+
+            if (0..self.n).any(|j| self.price[j] + 1e-6 < y * a[j] && self.stride[j] != 0) {
+                return false;
+            }
+
+            let bound = self.combination(
+                model,
+                rows,
+                true,
+                |j| self.price[j] - y * a[j],
+                Some((row, rate)),
+            );
+
+            Self::integral(bound) >= target
+        };
+
+        [price(first, need, 1.), price(second, other, -1.)]
+    }
+
     // Price the unvisited side of a split without pivoting. If a
     // expresses r in the basis, adding r at price y and subtracting
     // y*a from the old prices preserves their column combination.

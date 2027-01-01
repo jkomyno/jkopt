@@ -305,9 +305,8 @@ fn interrupted_bounds_account_for_every_pending_sibling() {
     assert!(advances > 0, "all certified progress was lost at the limit");
 }
 
-#[test]
-fn the_unvisited_winding_participates_in_the_lower_bound() {
-    let model = Model {
+fn three_links() -> Model {
+    Model {
         n: 3,
         period: 10,
         edges: vec![
@@ -336,8 +335,59 @@ fn the_unvisited_winding_participates_in_the_lower_bound() {
                 column: 2,
             },
         ],
-    };
+    }
+}
 
+#[test]
+fn branch_prices_keep_the_unresolved_side_and_reject_bad_multipliers() {
+    let model = three_links();
+    let rows = model.bounds(0);
+    let mut basis = Basis::new(&model);
+    let mut row = Row::new(4);
+    let mut other = Row::new(6);
+
+    for (j, a) in [1, 1, -1].into_iter().enumerate() {
+        row.push(j, a).unwrap();
+        other.push(j, -a).unwrap();
+    }
+    let first = row.finish().unwrap();
+    let second = other.finish().unwrap();
+    let mut a = [0.; MAX];
+    basis.direction(&first, &mut a);
+
+    // One winding costs at least 8. The other costs at least 6.
+    for (target, expected) in [(6, [true, true]), (7, [true, false]), (9, [false, false])] {
+        assert_eq!(
+            basis.screen(&model, &rows, &first, &second, target, &a),
+            expected
+        );
+    }
+
+    basis.price.fill(1e8);
+    assert_eq!(
+        basis.screen(&model, &rows, &first, &second, 9, &a),
+        [false, false]
+    );
+
+    let mut budget = full();
+    let mut lower = 0;
+    search::prove(
+        &model,
+        (rows, Basis::new(&model)),
+        6,
+        &mut budget,
+        &mut lower,
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(lower, 6);
+    assert_eq!(budget.nodes, full().nodes - 1);
+    assert_eq!(budget.steps, full().steps);
+}
+
+#[test]
+fn the_unvisited_winding_participates_in_the_lower_bound() {
+    let model = three_links();
     let mut optimum = i64::MAX;
     enumerate(&model, |_, cost| optimum = optimum.min(cost));
     // x0+x1-x2 = 4 mod 10. Paying for the shorter move costs
