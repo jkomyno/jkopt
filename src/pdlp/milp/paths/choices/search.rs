@@ -148,64 +148,82 @@ impl<'a> Optimizer<'a> {
 
     // Branch first on the group with the fewest options. Break ties
     // by the fraction of the interval removed by imposing each arc.
-    fn next(&mut self, count: usize) -> Option<Level> {
-        let mut best = None;
-        let mut rank = (u32::MAX, 0, 0);
-        let mut live = 0;
+    fn next(&mut self, mut count: usize) -> Option<Option<Level>> {
+        loop {
+            self.charge(count)?;
 
-        'groups: for k in 0..count {
-            let index = self.order[k];
-            let clause = self.choices.clauses[usize::from(index)];
-            let mut reason = clause.requires;
-            let mut remaining = 0u8;
-            let mut score = 0_i64;
+            let mut changed = false;
+            let mut best = None;
+            let mut rank = (u32::MAX, 0, 0);
+            let mut live = 0;
 
-            for (j, arm) in self.choices.arms(clause).iter().enumerate() {
-                let e = arm.edge;
-                let lo = self.value(e.from, e.to).0;
+            'groups: for k in 0..count {
+                let index = self.order[k];
+                let clause = self.choices.clauses[usize::from(index)];
+                let mut reason = clause.requires;
+                let mut remaining = 0u8;
+                let mut score = 0_i64;
 
-                if lo >= e.lag {
-                    continue 'groups;
+                for (j, arm) in self.choices.arms(clause).iter().enumerate() {
+                    let e = arm.edge;
+                    let lo = self.value(e.from, e.to).0;
+
+                    if lo >= e.lag {
+                        continue 'groups;
+                    }
+
+                    let (back, why) = self.value(e.to, e.from);
+
+                    if back > -e.lag {
+                        // This option would close a positive cycle.
+                        reason |= why;
+                        continue;
+                    }
+
+                    remaining |= 1 << j;
+
+                    if lo != UNREACHED && back != UNREACHED {
+                        score += 1024 * i64::from(e.lag - lo) / i64::from(-back - lo);
+                    }
                 }
 
-                let (back, why) = self.value(e.to, e.from);
+                // A sole surviving alternative is forced. Its explanation
+                // also needs every path ruling out the other alternatives.
+                if remaining.is_power_of_two() {
+                    let e = self.choices.arms(clause)[remaining.trailing_zeros() as usize].edge;
+                    self.extend(e, reason)?;
+                    changed = true;
+                    continue;
+                }
+                self.order.swap(k, live);
+                live += 1;
+                let key = (remaining.count_ones(), -score, index);
 
-                if back > -e.lag {
-                    // This option would close a positive cycle.
-                    reason |= why;
+                if key < rank {
+                    rank = key;
+                    best = Some(Level {
+                        clause,
+                        remaining,
+                        conflict: reason,
+                        checkpoint: self.trail.len(),
+                        live: 0,
+                    });
+
+                    if remaining == 0 {
+                        break;
+                    }
+                }
+            }
+            if let Some(level) = &mut best {
+                if changed && level.remaining != 0 {
+                    count = live;
                     continue;
                 }
 
-                remaining |= 1 << j;
-
-                if lo != UNREACHED && back != UNREACHED {
-                    score += 1024 * i64::from(e.lag - lo) / i64::from(-back - lo);
-                }
+                level.live = live;
             }
-
-            self.order.swap(k, live);
-            live += 1;
-            let key = (remaining.count_ones(), -score, index);
-
-            if key < rank {
-                rank = key;
-                best = Some(Level {
-                    clause,
-                    remaining,
-                    conflict: reason,
-                    checkpoint: self.trail.len(),
-                    live: 0,
-                });
-
-                if remaining == 0 {
-                    break;
-                }
-            }
+            return Some(best);
         }
-        if let Some(level) = &mut best {
-            level.live = live;
-        }
-        best
     }
 
     fn descend(&mut self, mut level: Level) -> Option<usize> {
@@ -253,8 +271,7 @@ impl<'a> Optimizer<'a> {
         let mut live = self.order.len();
 
         'visit: loop {
-            self.charge(live)?;
-            let Some(level) = self.next(live) else {
+            let Some(level) = self.next(live)? else {
                 return Some(0);
             };
 
@@ -297,50 +314,77 @@ impl<'a> Optimizer<'a> {
         if value < target {
             return Some(Selection::Bound(value));
         }
+        // Learning can only remove selections. Retry from the current
+        // choices to avoid rebuilding the path from the root.
+        let (mut branch, count) = loop {
+            self.charge(self.cuts.len())?;
 
-        self.charge(self.cuts.len())?;
+            let mut upper = value;
+            let mut counted = 0;
+            let mut count = [0u16; 64];
+            let mut fewest = u32::MAX;
+            let mut branch = 0;
 
-        let mut upper = value;
-        let mut counted = 0;
-        let mut count = [0u16; 64];
-        let mut fewest = u32::MAX;
-        let mut branch = 0;
+            for &cut in &self.cuts {
+                if cut & mask != cut {
+                    continue;
+                }
+                let mut options = cut & !locked;
 
-        for &cut in &self.cuts {
-            if cut & mask != cut {
-                continue;
-            }
-            let mut options = cut & !locked;
+                if options == 0 {
+                    return Some(Selection::Bound(0));
+                }
+                if options.count_ones() < fewest {
+                    fewest = options.count_ones();
+                    branch = options;
+                }
 
-            if options == 0 {
-                return Some(Selection::Bound(0));
-            }
-            if options.count_ones() < fewest {
-                fewest = options.count_ones();
-                branch = options;
-            }
+                let mut cheapest = u32::MAX;
+                let group = options;
 
-            let mut cheapest = u32::MAX;
-            let group = options;
+                while options != 0 {
+                    let j = options.trailing_zeros() as usize;
+                    cheapest = cheapest.min(self.choices.weights[j]);
+                    count[j] += 1;
+                    options &= options - 1;
+                }
+                if group & counted == 0 {
+                    counted |= group;
+                    upper -= u64::from(cheapest);
 
-            while options != 0 {
-                let j = options.trailing_zeros() as usize;
-                cheapest = cheapest.min(self.choices.weights[j]);
-                count[j] += 1;
-                options &= options - 1;
-            }
-            if group & counted == 0 {
-                counted |= group;
-                upper -= u64::from(cheapest);
-
-                if upper < target {
-                    return Some(Selection::Bound(upper));
+                    if upper < target {
+                        return Some(Selection::Bound(upper));
+                    }
                 }
             }
-        }
-        if branch == 0 {
-            return Some(Selection::Picked(mask));
-        }
+            if branch != 0 {
+                break (branch, count);
+            }
+
+            let mut core = self.check(mask)?;
+
+            if core == 0 {
+                return Some(Selection::Picked(mask));
+            }
+            // Recheck the explanation on its own endpoints.
+            // Removing redundant decisions strengthens the
+            // inequality for every future selection.
+            let mut rest = core;
+
+            while rest != 0 {
+                let bit = rest.isolate_lowest_one();
+                let smaller = self.check(core ^ bit)?;
+
+                if smaller != 0 {
+                    core = smaller;
+                }
+                rest = (rest & (rest - 1)) & core;
+            }
+            if self.cuts.len() >= 4096 {
+                return None;
+            }
+            self.cuts.push(core);
+        };
 
         // Branch on the first reward omitted from this conflict.
         // Lock earlier alternatives to avoid visiting a set twice.
@@ -389,29 +433,7 @@ impl<'a> Optimizer<'a> {
                     target = upper;
                 }
                 Selection::Picked(mask) => {
-                    let mut core = self.check(mask)?;
-
-                    if core == 0 {
-                        return Some(mask);
-                    }
-                    // Recheck the explanation on its own endpoints.
-                    // Removing redundant decisions strengthens the
-                    // inequality for every future selection.
-                    let mut rest = core;
-
-                    while rest != 0 {
-                        let bit = rest.isolate_lowest_one();
-                        let smaller = self.check(core ^ bit)?;
-
-                        if smaller != 0 {
-                            core = smaller;
-                        }
-                        rest = (rest & (rest - 1)) & core;
-                    }
-                    if self.cuts.len() >= 4096 {
-                        return None;
-                    }
-                    self.cuts.push(core);
+                    return Some(mask);
                 }
             }
         }
