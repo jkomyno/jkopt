@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import check_optional_paths
+import check_schedule_sample
 import check_slack_steps
 from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
@@ -521,6 +522,8 @@ def generated_references(seed, count, panel):
 
 
 def inputs(panel):
+    if panel in check_schedule_sample.PANELS:
+        return [(record, record) for record in check_schedule_sample.references(panel)]
     if panel in RECOURSE:
         from check_recourse_sample import references
 
@@ -679,7 +682,7 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
         "--panel",
         choices=(
             "sample", "compact", "shipment-sample",
-            *RECOURSE, *GENERATED,
+            *RECOURSE, *check_schedule_sample.PANELS, *GENERATED,
         ),
         default="sample",
     )
@@ -775,6 +778,8 @@ def prepare(case, tmp, style, order, *, fields=None):
     original = tmp / f"{name}.mps"
     if group == "generated":
         original.write_text(case["original"])
+    elif group == "schedules":
+        original.write_text(check_schedule_sample.instance(case))
     elif group == "recourse":
         from check_recourse_sample import instance
 
