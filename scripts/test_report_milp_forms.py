@@ -287,8 +287,19 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("shipments", 180, (22297, 22822, 12657, 13182))
         self.check_sample_layouts("shipments", 471, 466)
 
+    def test_saved_recourse(self):
+        self.check_saved_suite("recourse", 317, (72070, 73120, 72007, 73057))
+        self.check_sample_layouts(
+            "recourse", 942, 466,
+            pivots={
+                ("bac0b33e", "neos-480878"): [62436, 59980, 155, 309],
+                ("d373b410", "neos-480878"): [59980, 59847, 37, 54],
+            },
+        )
+
     def check_sample_layouts(
-        self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=()
+        self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
+        pivots=None,
     ):
         import csv
         from collections import Counter
@@ -296,6 +307,7 @@ class SavedComparisons(unittest.TestCase):
 
         trials = supplied = 0
         reductions = Counter()
+        changes = {}
         missing = set(recovered)
         forms = set()
         with (TABLES / suite / "runs.tsv").open() as manifest:
@@ -325,8 +337,18 @@ class SavedComparisons(unittest.TestCase):
                             for key in ("nodes", "iterations"):
                                 self.assertLess(int(b[key]), int(a[key]), (tag, key))
                         else:
-                            for key in ("status", "objective", "bound", "nodes", "iterations"):
+                            for key in ("status", "objective", "bound", "nodes"):
                                 self.assertEqual(a[key], b[key], (tag, key))
+                            key = (run["candidate"], b["name"])
+                            if pivots and key in pivots:
+                                counts = changes.setdefault(key, [0, 0, 0, 0])
+                                before, after = int(a["iterations"]), int(b["iterations"])
+                                counts[0] += before
+                                counts[1] += after
+                                counts[2] += after > before
+                                counts[3] += after < before
+                            else:
+                                self.assertEqual(a["iterations"], b["iterations"], tag)
                             if a["residual"] != b["residual"]:
                                 self.assertLess(float(b["residual"]), float(a["residual"]), tag)
                                 reductions[b["name"]] += 1
@@ -338,6 +360,7 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual((trials, supplied), (repeats * 24, repeats * 23))
         self.assertEqual(len(forms), distinct)
         self.assertEqual(reductions, improved or {})
+        self.assertEqual(changes, pivots or {})
         self.assertFalse(missing)
 
     def test_summary_exactly_matches_the_run_list(self):

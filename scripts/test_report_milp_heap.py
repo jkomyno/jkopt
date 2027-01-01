@@ -586,6 +586,30 @@ class HeapRecord(unittest.TestCase):
                 optimal += 1
         self.assertEqual((optimal, infeasible, limited, no_lp), (4052, 532, 55, 4530))
 
+    def test_saved_recourse_heap(self):
+        counts = {}
+        for run, case, a, b in self.saved_pairs("recourse", 79, (25789, 2026, 2169, 2598)):
+            tag = (run["table"], case["name"])
+            values = counts.setdefault(run["candidate"], [0, 0, 0])
+            if a["status"] == "Optimal":
+                self.check_optimum(case, a, tag)
+                values[0] += 1
+            else:
+                self.assertEqual((a["status"], a["nodes"]), ("NodeLimit", "1"), tag)
+            if b["status"] == "NodeLimit":
+                self.assertEqual((a["status"], b["nodes"]), ("NodeLimit", "1"), tag)
+            else:
+                self.check_optimum(case, b, tag)
+                values[1] += 1
+            if b["nodes"] == "0":
+                self.assertEqual(b["iterations"], "0", tag)
+                values[2] += 1
+        self.assertEqual(counts, {
+            "bac0b33e": [5843, 7390, 5991],
+            "aaab9952": [3758, 7382, 5991],
+            "d373b410": [8299, 10255, 7834],
+        })
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)
