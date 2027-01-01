@@ -28,7 +28,8 @@ SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 REPRICED = ("prices", "mixed-prices")
 COPIED = ("copies", "mixed-copies", "mixed-prices")
-SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices")
+ORIGINS = ("origins", "mixed-origins")
+SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", *ORIGINS)
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "prices")
 GENERATED = (
     "generated",
@@ -151,6 +152,8 @@ FIELDS = (
 
 def fields_for(style):
     fields = (*FIELDS, "translated") if style in SHIFTED else FIELDS
+    if style in ORIGINS:
+        return (*fields, "general_shifts")
     fields = (*fields, "copies") if style in COPIED else fields
     return (*fields, "repriced") if style in REPRICED else fields
 
@@ -601,12 +604,13 @@ def form(original, target, style, order, *, fields=None):
             target,
             int(order),
             expected[2],
-            shift=style in SHIFTED,
-            reverse=style != "shifted",
+            shift=style in SHIFTED and style != "origins",
+            reverse=style not in ("shifted", "origins"),
+            general=style in ORIGINS,
         )
         source = target
     copies = {}
-    if style in ("ordered", "complement", "shifted", "prices"):
+    if style in ("ordered", "complement", "shifted", "prices", "origins"):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
     elif style == "copies":
@@ -787,6 +791,7 @@ def main():
                         **fields,
                         complemented=sum(v.sign < 0 for v in changes.values()),
                         translated=sum(v.lower != 0 for v in changes.values()),
+                        general_shifts=sum(not v.binary for v in changes.values()),
                         build=label,
                         position=position,
                     )

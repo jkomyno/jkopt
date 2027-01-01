@@ -252,6 +252,58 @@ class FormsTest(unittest.TestCase):
                         changes={"x": Coordinate(move.sign, move.origin + 1)},
                     )
 
+    def test_move_general_integer_and_continuous_bounds_without_rounding(self):
+        self.model.write_text(
+            MODEL.replace("3D-1", "3D-0").replace(
+                " UP BND x 4", " LI BND x -3\n UI BND x 4\n LO BND y -5"
+            )
+        )
+        expected = signature(self.model)
+        for style in ("origins", "mixed-origins"):
+            path, changes = form(self.model, self.changed, style, 7)
+            self.assertEqual(
+                changes,
+                {"x": Coordinate(1, -3, False), "y": Coordinate(1, 9, False)},
+            )
+            self.assertEqual(
+                signature(path, project=expected[2], changes=changes), expected
+            )
+            wrong = dict(changes, y=Coordinate(1, 8, False))
+            self.assertNotEqual(
+                signature(path, project=expected[2], changes=wrong), expected
+            )
+
+        path, changes = form(self.model, self.changed, "origins", 7)
+        bounds = signature(path)[2]
+        self.assertEqual(bounds["x"][1:3], (-6, 1))
+        self.assertEqual(bounds["y"][1:3], (4, math.inf))
+        point = self.model.with_suffix(".tsv")
+        reference = {"status": "opt", "objective": "-2"}
+        point.write_text("x\t-1\ny\t9\n")
+        for mapping, want in [(changes, 1), ({}, 0)]:
+            run = {"status": "Optimal", "objective": -2, "bound": -2, "solve_s": 0.1}
+            check(
+                run,
+                self.model,
+                point,
+                reference,
+                reference,
+                expanded=path,
+                changes=mapping,
+            )
+            self.assertEqual((run["accepted"], run["audited"]), (want, want))
+
+    def test_keep_inexact_costs_and_nonintegral_or_fixed_bounds(self):
+        for text in (
+            MODEL,
+            MODEL.replace("3D-1", "1").replace("BOUNDS", "BOUNDS\n LO BND y -1.5"),
+            MODEL.replace("3D-1", "1").replace("BOUNDS", "BOUNDS\n FX BND y 0"),
+        ):
+            self.model.write_text(text)
+            path, changes = form(self.model, self.changed, "origins", 7)
+            self.assertEqual(changes, {"x": Coordinate(1, -3, False)})
+            self.assertEqual(signature(path, changes=changes), signature(self.model))
+
     def test_translation_rejects_rounding_on_rows_and_prices(self):
         base = MODEL.replace("BND x 4", "BND x 1")
         for text in (

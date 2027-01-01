@@ -12,6 +12,8 @@ from pathlib import Path
 
 from check_milp_forms import TOL, fields_for, score, selection, trials
 
+COUNTS = ("complemented", "translated", "general_shifts", "copies", "repriced")
+
 
 def recount(row, case, exact):
     if not row["status"] or row["sense"] not in ("min", "max"):
@@ -38,16 +40,7 @@ def recount(row, case, exact):
     for key in ("solve_s", "wall_s", "first_incumbent_s", "peak_mib"):
         if key in run and not 0 <= float(run[key]) < math.inf:
             raise ValueError(f"invalid {key}")
-    for key in (
-        "complemented",
-        "translated",
-        "copies",
-        "repriced",
-        "nodes",
-        "iterations",
-        "instructions",
-        "cycles",
-    ):
+    for key in (*COUNTS, "nodes", "iterations", "instructions", "cycles"):
         if key in run and int(run[key]) < 0:
             raise ValueError(f"negative {key}")
     for reference, flag, reason in (
@@ -75,13 +68,21 @@ def validate(rows, schedule):
                     )
             if int(row["nodes"] or 0) > fields["node_limit"]:
                 raise ValueError("invalid node count")
-            if not row["complemented"] or any(
-                key in row and not row[key] for key in ("translated", "copies", "repriced")
+            if not row.get("complemented") or any(
+                key in row and not row[key] for key in COUNTS
             ):
                 raise ValueError("missing coordinate count")
+            if "general_shifts" in row:
+                count = int(row["general_shifts"])
+                total = int(row["translated"])
+                if count > total or (
+                    row["form"] == "origins"
+                    and (count != total or int(row["complemented"]))
+                ):
+                    raise ValueError("invalid translation count")
             if pos > 1 and any(
                 groups[pair[0]][-1].get(key) != row.get(key)
-                for key in ("complemented", "translated", "copies", "repriced", "sense")
+                for key in (*COUNTS, "sense")
             ):
                 raise ValueError("mismatched formulations")
             recount(row, case, exact)

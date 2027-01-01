@@ -206,20 +206,36 @@ class Coordinate(NamedTuple):
 
     sign: int
     origin: int
+    binary: bool = True
 
     @property
     def lower(self):
+        """Change to the lower bound. Only unit intervals can reverse."""
         return self.origin + min(self.sign, 0)
 
 
-def reindex(source, target, seed, domains, *, shift=False, reverse=True):
-    """Move binary variables to consecutive integer endpoints without rounding."""
+def reindex(source, target, seed, domains, *, shift=False, reverse=True, general=False):
+    """Translate finite lower bounds and optionally reverse binary domains."""
     import highspy
 
     rng = Random(seed)
     plan = {}
     for name, (kind, lo, hi, _) in domains.items():
         if kind != highspy.HighsVarType.kInteger or (lo, hi) != (0, 1):
+            if (
+                general
+                and kind in (
+                    highspy.HighsVarType.kInteger,
+                    highspy.HighsVarType.kContinuous,
+                )
+                and lo < hi
+                and abs(lo) < 2**40
+                and lo.is_integer()
+                and (hi == math.inf or (abs(hi) < 2**40 and hi.is_integer()))
+                and rng.randrange(2)
+            ):
+                origin = rng.choice((-7, -3, -2, 2, 4, 9))
+                plan[name] = Coordinate(1, origin, binary=False)
             continue
         sign = -1 if reverse and rng.randrange(2) else 1
         lower = rng.choice((-7, -3, -2, 2, 4, 9)) if shift and rng.randrange(2) else 0
@@ -304,9 +320,16 @@ def reindex(source, target, seed, domains, *, shift=False, reverse=True):
                 if section == "ENDATA" and moved:
                     if bounds is None:
                         output.append("BOUNDS")
-                    for name, lower in moved.items():
-                        output.append(f" LI {bounds or 'bnd'} {name} {lower}")
-                        output.append(f" UI {bounds or 'bnd'} {name} {lower + 1}")
+                    label = bounds or "bnd"
+                    for name, delta in moved.items():
+                        kind, lo, hi, _ = domains[name]
+                        integer = kind == highspy.HighsVarType.kInteger
+                        low, high = ("LI", "UI") if integer else ("LO", "UP")
+                        output.append(f" {low} {label} {name} {int(lo) + delta}")
+                        if math.isfinite(hi):
+                            output.append(f" {high} {label} {name} {int(hi) + delta}")
+                        else:
+                            output.append(f" PL {label} {name}")
             elif section == "BOUNDS":
                 bounds = words[1]
                 if words[2] in moved:
@@ -566,6 +589,12 @@ def signature(path, *, project=None, changes=None, copies=None):
     offset = Fraction(p.offset_)
     for name, move in (changes or {}).items():
         kind, lo, hi, price = columns[name]
+        if not move.binary:
+            offset += Fraction(price) * move.origin
+            start = Fraction(lo) - move.origin
+            end = Fraction(hi) - move.origin if math.isfinite(hi) else hi
+            columns[name] = kind, start, end, price
+            continue
         if kind != highspy.HighsVarType.kInteger or (lo, hi) != (
             move.lower,
             move.lower + 1,
