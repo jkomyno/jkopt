@@ -195,24 +195,31 @@ impl Workspace {
             // Only the coefficient of the selected response changes
             // between branches. Form the primary part just once.
             self.common.clear();
-            self.common.extend(r.limits.iter().map(|row| {
+            // The reader added the feeding demands first. A resource
+            // that only overflowed later can be skipped until the tail
+            // is assigned. Full plans always use every retained row.
+            let resources = r.limits.iter().filter(|row| full || row.partial);
+            self.common.reserve(r.limits.len());
+            self.common.extend(resources.clone().map(|row| {
                 let mut line = Form::new(model, plan, end, model.load(row));
-                line.base -= row.capacity;
+                line.base -= i64::from(row.capacity);
                 line
             }));
+
+            let count = self.common.len();
 
             if full {
                 self.common
                     .extend(r.charges.iter().map(|&z| form(prices.slope(z))));
             }
 
-            let (limits, charges) = self.common.split_at(r.limits.len());
+            let (limits, charges) = self.common.split_at(count);
             let start = self.branches.len();
 
             'branch: for &j in &r.branches {
                 let initial = self.limits.len();
 
-                for (line, row) in limits.iter().zip(&r.limits) {
+                for (line, row) in limits.iter().zip(resources.clone()) {
                     let line = line.add(volume, i64::from(model.load(row)[j]));
                     let (l, h) = line.raw_range(&domain);
 

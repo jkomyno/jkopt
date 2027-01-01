@@ -34,9 +34,12 @@ struct Response {
 }
 
 struct Limit {
-    row: usize,
+    // At most 4096 rows, capacities in units of 1/256.
+    row: u16,
     offset: usize,
-    capacity: i64,
+    capacity: u32,
+    // True if the feeding demands alone can exceed this limit.
+    partial: bool,
 }
 
 struct Charge {

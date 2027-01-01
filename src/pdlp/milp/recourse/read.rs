@@ -425,7 +425,7 @@ impl Model {
                 let branch = r.branches.iter().map(|&j| i64::from(load[j])).max()?;
                 let mut peak = 0;
 
-                for d in &demands {
+                for (index, d) in demands.iter().enumerate() {
                     let rate = d
                         .routes
                         .iter()
@@ -435,9 +435,10 @@ impl Model {
 
                     if peak > i64::from(cap) {
                         responses[usize::from(k)].limits.push(Limit {
-                            row: i,
+                            row: i as u16,
                             offset: 0,
-                            capacity: i64::from(cap),
+                            capacity: cap,
+                            partial: index < feeding,
                         });
                         break;
                     }
@@ -473,7 +474,7 @@ impl Model {
             row.offset = loads.len();
             loads.resize(row.offset + count + 1, 0);
 
-            for (j, v) in entries(p, row.row) {
+            for (j, v) in entries(p, usize::from(row.row)) {
                 loads[row.offset + usize::from(slot[j])] = capacity(v.abs())?;
             }
         }

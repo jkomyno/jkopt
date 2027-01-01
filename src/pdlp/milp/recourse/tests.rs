@@ -704,3 +704,34 @@ fn unused_columns_cannot_hide_a_negative_cost_or_displace_a_tariff() {
         }
     }
 }
+
+#[test]
+fn enforce_capacity_when_the_last_demand_is_added() {
+    use super::support::Plan;
+
+    for sign in [-1., 1.] {
+        let mut p = fixture(5.5, sign, true, true);
+        let mut cost = p.objective().to_vec();
+        cost[10] = 4.;
+        cost[11] = -5.;
+        p.set_objective(cost).unwrap();
+        let model = Model::read(&p, IDS).unwrap();
+        let prices = model.prices(&p, Some(&[0.])).unwrap();
+        let mut work = boxes::Workspace::default();
+        let mut plan = Plan::default();
+        plan.anchor[0] = 0;
+        plan.anchor[1] = 2;
+
+        // The first demand consumes at most twelve of thirteen units.
+        // Routing all of the second through route 2 then needs fourteen.
+        assert!(!model.responses[0].limits[0].partial);
+        assert!(work.prepare(&model, &prices, &plan, false).is_some());
+        assert!(work.prepare(&model, &prices, &plan, true).is_none());
+        plan.anchor[0] = 1;
+        let region = work.prepare(&model, &prices, &plan, true).unwrap();
+
+        // Even a zero-volume response must choose a switch.
+        assert!(work.lower(&prices.kinks, &region, i64::MAX / 4) < i64::MAX / 4);
+        assert_eq!(model.routes[work.selected[1]].switch(), 11);
+    }
+}

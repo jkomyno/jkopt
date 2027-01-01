@@ -200,8 +200,8 @@ impl Model {
                     partial: 0,
                     load: vec![0; n + 1],
                 });
-                sum.ceiling += price * row.capacity;
-                lower -= price * row.capacity;
+                sum.ceiling += price * i64::from(row.capacity);
+                lower -= price * i64::from(row.capacity);
 
                 for (j, &a) in self.load(row).iter().enumerate() {
                     let premium = price * i64::from(a);
@@ -409,7 +409,7 @@ impl Model {
                 let a = self.load(row);
                 let branch = r.branches.iter().map(|&j| a[j]).min()? as i64;
                 let rate = |j: usize| a[j] as i64 + branch * r.takes[j];
-                let mut free = row.capacity;
+                let mut free = i64::from(row.capacity);
 
                 for (d, base) in self.demands.iter().zip(&mut minima) {
                     *base = d.routes.iter().map(|&j| rate(j)).min()?;

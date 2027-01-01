@@ -57,7 +57,7 @@ impl Model {
         let m = k + self.responses.len() - 1;
 
         for (i, row) in self.responses.iter().flat_map(|r| &r.limits).enumerate() {
-            for (j, x) in entries(p, row.row) {
+            for (j, x) in entries(p, usize::from(row.row)) {
                 emit(usize::from(self.slot[j]), m + i, -x.abs());
             }
         }
