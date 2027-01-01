@@ -359,15 +359,21 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   spacings. Check original rows after repair. Instructions rose
   1.34% on the 10,152 private-slack controls. At one LP,
   22 of 95 difficult covers still need a stronger bound or a point.
+- [x] **Price split shipments over shared vehicle paths.** On
+  [2,064 networks in four forms](benchmarks/milp-shipments.md#split-loads)
+  1,050 passes rose to 8,256. LPs fell from 975,519 to 910 and
+  pivots fell from 53,463,880 to 6,779. All 4,639 allocation
+  comparisons used fewer requests, bytes and peak live bytes.
+  With one LP, 55 still stopped early.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-optional-paths.md#wider-controls)
-  reached 57/72 supplied and 61/72 audited. `berlin_5_8_0` finished
-  on all 72 additional layouts. Eleven inputs timed out in each
-  original round. Of the 55 unfinished searches, 16 bounds
-  strengthened and 11 weakened beyond `1e-8`. At matching LP limits,
-  bounds and incumbents agreed. `neos-1396125` took 3.16% longer.
-  Mixed copies reached 60 audited with 12 timeouts. Transferred
-  costs reached 55/72 audited or 52/72 with other changes.
+  [latest five rounds](benchmarks/milp-shipments.md#wider-controls)
+  reached 58/72 supplied and 62/72 audited. `neos-1396125` finished
+  on all 63 additional layouts. Ten inputs timed out in each
+  original round. Of the 50 unfinished searches, 14 bounds
+  strengthened and 16 weakened beyond `1e-8`. At matching LP limits,
+  every incumbent, bound and pivot count agreed. Mixed copies
+  reached 61 audited. Transferred costs reached 56/72 audited
+  or 53/72 with other changes.
   Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)
   still time out. At 120,000 pivots 46 of 84 trials stopped
   early, including all 24 trials with changed fares.

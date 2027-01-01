@@ -166,18 +166,21 @@ at 18,014,136 bytes.
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
-| 72 models, each of five rounds | 57/72 | 61/72 |
-| 72 with shifts and other changes | 57/72 | 61/72 |
-| 72 with signed copies and other changes | 56/72 | 60/72 |
-| 72 with [transferred costs](benchmarks/milp-optional-paths.md#wider-controls) | 52/72 | 55/72 |
-| 72 with transfers and other changes | 49/72 | 52/72 |
+| 72 models, each of five rounds | 58/72 | 62/72 |
+| 72 with shifts and other changes | 58/72 | 62/72 |
+| 72 with signed copies and other changes | 57/72 | 61/72 |
+| 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
+| 72 with transfers and other changes | 50/72 | 53/72 |
 
-On the [wider panel](benchmarks/milp-optional-paths.md#wider-controls),
-the solver reached 62 on `berlin_5_8_0` on all 72 additional
-layouts. Each took under 40 ms. The previous build timed out
-on all 72. Eleven of the original models still time out.
-At matched LP limits all 55 unfinished pairs returned the same
-bounds and incumbents. Instructions rose 0.35% on these pairs.
+On the [wider panel](benchmarks/milp-shipments.md#wider-controls),
+`neos-1396125` finished in all five rounds and on 63 additional
+layouts. Ten original inputs still time out. The 50 interrupted
+pairs had 14 stronger and 16 weaker bounds at one second. At
+matching LP limits every incumbent, bound and pivot count agreed.
+On [2,064 shipment networks](benchmarks/milp-shipments.md#split-loads)
+in four forms, 1,050 passes rose to 8,256 with a limit of 128 LPs
+per solve. The new build used 910 LPs in total, down from 975,519.
+
 In a separate [timetable comparison](benchmarks/milp-dual-checks.md),
 `timtab1` used 10.05% fewer LPs and 9.53% less solve time over
 225 trials. All objectives, bounds and residuals matched.
@@ -188,6 +191,7 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Split shipments](benchmarks/milp-shipments.md#one-lp-per-trial) | 0 → 2,352 | 0 |
 | [Overlapping binary costs](benchmarks/milp-origins.md#eliminating-a-binary-choice) | 671 → 2,016 | 0 |
 | [Optional reservations and inventory](benchmarks/milp-optional-paths.md) | 3,804 → 21,700 | 0 |
 | [Shared switches](benchmarks/milp-branches.md) | 8,030 → 15,888 | 0 |
