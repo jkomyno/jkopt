@@ -26,6 +26,7 @@ pub(in crate::pdlp::milp) fn orientations(
     // No directions can change if there are neither switches
     // nor movable counters. Avoid building a period table then.
     let vars = p.var_bounds();
+
     if !ids.iter().any(|&j| {
         let (l, h) = (vars.lower()[j], vars.upper()[j]);
         consecutive(l, h) || movable(l, h)

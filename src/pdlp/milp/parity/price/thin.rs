@@ -148,6 +148,7 @@ pub(super) fn minimize(
 #[cfg(test)]
 mod tests {
     use super::{super::tests::cost, eliminate};
+
     #[test]
     fn eliminate_three_votes_matches_every_possible_local_preference() {
         // Include negative charges, ties, dominant votes and a
