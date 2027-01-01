@@ -18,7 +18,6 @@ struct Step {
 
 #[derive(Clone, Copy)]
 struct Label {
-    length: f64,
     pos: f64,
     neg: f64,
     shift: i32,
@@ -26,43 +25,55 @@ struct Label {
 }
 
 const ZERO: Label = Label {
-    length: 0.,
     pos: 0.,
     neg: 0.,
     shift: 0,
     first: u16::MAX,
 };
 
+// Each column has four choices in walk order. Bit 1 reverses
+// the link, bit 0 chooses its upper endpoint. Reconstruct them
+// from the original link so the distance array needs no extra
+// allocation beyond the two vectors used for separation.
+fn endpoint(model: &Model, k: usize) -> Step {
+    let edge = &model.edges[k / 4];
+    let (a, b, sign) = if k & 2 == 0 {
+        (edge.a, edge.b, 1)
+    } else {
+        (edge.b, edge.a, -1)
+    };
+    let (base, side) = if k & 1 == 0 {
+        (edge.origin, 1)
+    } else {
+        (edge.origin + edge.width, -1)
+    };
+    Step {
+        from: a as u8,
+        to: b as u8,
+        column: (k / 4) as u8,
+        side,
+        offset: sign * base,
+        forward: side == sign,
+    }
+}
+
+fn steps(model: &Model) -> impl DoubleEndedIterator<Item = Step> + ExactSizeIterator + '_ {
+    (0..4 * model.edges.len()).map(|k| endpoint(model, k))
+}
+
 struct Paths {
     n: usize,
-    edges: Vec<Step>,
     labels: Vec<Label>,
+    lengths: Vec<f64>,
 }
 
 impl Paths {
     fn new(model: &Model) -> Self {
-        let mut edges = Vec::with_capacity(4 * model.edges.len());
-
-        for (column, e) in model.edges.iter().enumerate() {
-            for (from, to, sign) in [(e.a, e.b, 1), (e.b, e.a, -1)] {
-                for (offset, side) in [(e.origin, 1), (e.origin + e.width, -1)] {
-                    edges.push(Step {
-                        from: from as u8,
-                        to: to as u8,
-                        column: column as u8,
-                        side,
-                        forward: side == sign,
-                        offset: sign * offset,
-                    });
-                }
-            }
-        }
-
         let n = model.n;
         Self {
             n,
-            edges,
             labels: vec![ZERO; n * n],
+            lengths: vec![0.; n * n],
         }
     }
 
@@ -140,7 +151,7 @@ impl Paths {
         // lower endpoint in its direction of travel. The total slack
         // must be at least the residue that closes the walk.
         let room = rows.len() + SHORT_WALKS;
-        let mut add = |links: &[&Step]| {
+        let mut add = |links: &[Step]| {
             if rows.len() >= room {
                 return;
             }
@@ -167,13 +178,13 @@ impl Paths {
         let mut start = [0; LIMIT + 1];
         let mut links = [0_u16; 2 * MAX];
 
-        for e in &self.edges {
+        for e in steps(model) {
             start[usize::from(e.from)] += usize::from(e.forward);
         }
         for i in 1..=self.n {
             start[i] += start[i - 1];
         }
-        for (j, e) in self.edges.iter().enumerate().rev() {
+        for (j, e) in steps(model).enumerate().rev() {
             if e.forward {
                 start[usize::from(e.from)] -= 1;
                 links[start[usize::from(e.from)]] = j as u16;
@@ -183,7 +194,7 @@ impl Paths {
         let out = |i: usize| {
             links[start[i]..start[i + 1]]
                 .iter()
-                .map(|&j| &self.edges[j as usize])
+                .map(|&j| endpoint(model, j as usize))
         };
 
         for i in 0..self.n {
@@ -208,17 +219,16 @@ impl Paths {
 
     fn shortest(&mut self, model: &Model, x: &Point, price: i32) {
         let n = self.n;
-        let d = &mut self.labels;
-        d.fill(Label {
-            length: f64::INFINITY,
-            ..ZERO
-        });
+        let labels = &mut self.labels;
+        let lengths = &mut self.lengths;
+        lengths.fill(f64::INFINITY);
+        labels.fill(ZERO);
 
         for i in 0..n {
-            d[i * n + i] = ZERO;
+            lengths[i * n + i] = 0.;
         }
 
-        for (k, e) in self.edges.iter().enumerate() {
+        for (k, e) in steps(model).enumerate() {
             let v = if e.side > 0 {
                 x[usize::from(e.column)]
             } else {
@@ -228,11 +238,11 @@ impl Paths {
 
             let (pos, neg) = if e.forward { (v, 0.) } else { (0., v) };
             let length = pos * f64::from(model.period - price) + neg * f64::from(price);
-            let dst = &mut d[usize::from(e.from) * n + usize::from(e.to)];
+            let index = usize::from(e.from) * n + usize::from(e.to);
 
-            if length < dst.length {
-                *dst = Label {
-                    length,
+            if length < lengths[index] {
+                lengths[index] = length;
+                labels[index] = Label {
                     pos,
                     neg,
                     shift: e.offset,
@@ -242,29 +252,67 @@ impl Paths {
         }
 
         for k in 0..n {
-            // The pivot row stays fixed. Traverse only the other rows in
-            // their original order so equal-length walks keep their first step.
-            let (before, tail) = d.split_at_mut(k * n);
+            // The pivot row stays fixed. Traverse only the other
+            // rows so ties retain the original first step.
+            let (before, tail) = lengths.split_at_mut(k * n);
             let (center, after) = tail.split_at_mut(n);
+            let (left, tail) = labels.split_at_mut(k * n);
+            let (via, right) = tail.split_at_mut(n);
+            let paths = left.chunks_exact_mut(n).chain(right.chunks_exact_mut(n));
 
-            for row in before.chunks_exact_mut(n).chain(after.chunks_exact_mut(n)) {
+            for (row, line) in before
+                .chunks_exact_mut(n)
+                .chain(after.chunks_exact_mut(n))
+                .zip(paths)
+            {
                 let a = row[k];
 
-                if !a.length.is_finite() {
+                if !a.is_finite() {
                     continue;
                 }
 
-                for (dst, b) in row.iter_mut().zip(center.iter()) {
-                    let length = a.length + b.length;
+                let first = line[k];
+                let mut update = |i: usize| {
+                    let b = via[i];
+                    line[i] = Label {
+                        pos: first.pos + b.pos,
+                        neg: first.neg + b.neg,
+                        shift: first.shift + b.shift,
+                        first: first.first,
+                    };
+                };
 
-                    if length < dst.length - 1e-8 {
-                        *dst = Label {
-                            length,
-                            pos: a.pos + b.pos,
-                            neg: a.neg + b.neg,
-                            shift: a.shift + b.shift,
-                            first: a.first,
-                        };
+                let mut start = 0;
+                // Distances are contiguous. Compare eight candidates
+                // together and touch the walk data only on improvements.
+                const LANES: usize = 8;
+                let (whole, _) = row.as_chunks_mut::<LANES>();
+
+                for (u, w) in whole.iter_mut().zip(center.as_chunks::<LANES>().0) {
+                    let mut mask = 0u32;
+
+                    for i in 0..LANES {
+                        let weight = a + w[i];
+                        let win = weight < u[i] - 1e-8;
+                        mask |= u32::from(win) << i;
+                    }
+                    while mask != 0 {
+                        let pos = mask.trailing_zeros() as usize;
+                        u[pos] = a + w[pos];
+                        update(start + pos);
+
+                        mask &= mask - 1;
+                    }
+
+                    start += LANES;
+                }
+
+                for (i, (dst, b)) in row[start..].iter_mut().zip(&center[start..]).enumerate() {
+                    let v = a + *b;
+
+                    if v < *dst - 1e-8 {
+                        *dst = v;
+                        update(start + i);
                     }
                 }
             }
@@ -274,7 +322,7 @@ impl Paths {
     // Reconstruct the actual closed walk before deriving its inequality.
     // The path lengths only rank proposals and carry no proof obligation.
     fn cut(&self, model: &Model, close: usize, via: usize) -> Option<Row> {
-        let edge = self.edges[close];
+        let edge = endpoint(model, close);
         let mut walk = [0; 2 * LIMIT + 1];
         walk[0] = close;
         let mut len = 1;
@@ -284,7 +332,11 @@ impl Paths {
         for end in [via, usize::from(edge.from)] {
             while i != end {
                 let k = usize::from(self.labels[i * self.n + end].first);
-                let step = self.edges.get(k)?;
+
+                if k >= 4 * model.edges.len() {
+                    return None;
+                }
+                let step = endpoint(model, k);
                 *walk.get_mut(len)? = k;
                 len += 1;
                 shift += step.offset;
@@ -302,7 +354,7 @@ impl Paths {
         let mut touched = [0_u64; MAX / 64];
 
         for &k in &walk[..len] {
-            let e = self.edges[k];
+            let e = endpoint(model, k);
             let w = if e.forward { model.period - r } else { r };
             let j = usize::from(e.column);
             touched[j / 64] |= 1 << (j % 64);
@@ -332,7 +384,9 @@ impl Paths {
         // The two endpoint choices have the same directed path back.
         // Price both with one walk through the labels. Winning ties
         // still go to the first intermediate vertex in each scan.
-        for (pair, &[e, other]) in self.edges.as_chunks::<2>().0.iter().enumerate() {
+        for pair in 0..2 * model.edges.len() {
+            let e = endpoint(model, 2 * pair);
+            let other = endpoint(model, 2 * pair + 1);
             let j = usize::from(e.column);
             let u = batch.x[j].max(0.);
             let v = (f64::from(model.edges[j].width) - batch.x[j]).max(0.);
@@ -637,6 +691,67 @@ mod tests {
     }
 
     #[test]
+    fn batched_walks_match_scalar_relaxations_at_every_event_count() {
+        let mut draw = crate::pdlp::milp::random_index(34981);
+
+        for n in 2..=LIMIT {
+            let period = 2 + draw(LIMIT - 1) as i32;
+            let mut x = [0.; MAX];
+            let model = Model {
+                n,
+                period,
+                edges: (0..4 * n)
+                    .map(|column| {
+                        let a = draw(n);
+                        let width = draw(period as usize) as i32;
+                        x[column] = f64::from(width) * draw(257) as f64 / 256.;
+                        Edge {
+                            column,
+                            a,
+                            b: (a + 1 + draw(n - 1)) % n,
+                            origin: draw(period as usize) as i32,
+                            width,
+                            price: 0,
+                        }
+                    })
+                    .collect(),
+            };
+            let mut paths = Paths::new(&model);
+
+            let mut distance = vec![f64::INFINITY; n * n];
+            let price = 1 + draw(period as usize - 1) as i32;
+
+            for k in 0..n {
+                distance[k * n + k] = 0.;
+            }
+            for e in &model.edges {
+                let u = x[e.column];
+                let v = f64::from(e.width) - u;
+                let forward = f64::from(period - price);
+                let back = f64::from(price);
+                let ab = e.a * n + e.b;
+                let ba = e.b * n + e.a;
+                distance[ab] = distance[ab].min(u * forward).min(v * back);
+                distance[ba] = distance[ba].min(u * back).min(v * forward);
+            }
+            for k in 0..n {
+                for i in 0..n {
+                    for j in 0..n {
+                        let length = distance[i * n + k] + distance[k * n + j];
+
+                        if length < distance[i * n + j] - 1e-8 {
+                            distance[i * n + j] = length;
+                        }
+                    }
+                }
+            }
+
+            paths.shortest(&model, &x, price);
+            assert_eq!(paths.lengths, distance, "{n} events");
+        }
+    }
+
+    #[test]
     fn paired_endpoints_match_independent_walks_across_prices() {
         let mut draw = crate::pdlp::milp::random_index(11753);
         let mut compared = 0;
@@ -673,7 +788,7 @@ mod tests {
                 paths.shortest(&model, &x, price);
                 paths.candidates(&model, &mut batch);
 
-                for (idx, e) in paths.edges.iter().enumerate() {
+                for (idx, e) in steps(&model).enumerate() {
                     let j = usize::from(e.column);
                     let slack = if e.side > 0 {
                         x[j]
@@ -747,10 +862,10 @@ mod tests {
             x[3] = direct;
             paths.shortest(&model, &x, 5);
             let d = paths.labels[2 * model.n + 3];
-            assert_eq!(d.length, 5.);
-            assert_eq!(paths.labels[2 * model.n + 4].length, f64::INFINITY);
-            assert_eq!(paths.labels[2 * model.n + 2].length, 0.);
-            let first = paths.edges[usize::from(d.first)];
+            assert_eq!(paths.lengths[2 * model.n + 3], 5.);
+            assert_eq!(paths.lengths[2 * model.n + 4], f64::INFINITY);
+            assert_eq!(paths.lengths[2 * model.n + 2], 0.);
+            let first = endpoint(&model, usize::from(d.first));
 
             if direct == 1. {
                 assert_eq!((first.to, d.shift, d.pos, d.neg), (3, 4, 1., 0.));
