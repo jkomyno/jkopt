@@ -118,6 +118,70 @@ pub(super) struct PackedBasis(Box<[u64]>);
 impl PackedBasis {
     const PER_WORD: usize = 32;
 
+    fn pack(status: &[BasisStatus]) -> Self {
+        let mut words = vec![0_u64; status.len().div_ceil(Self::PER_WORD)];
+
+        for (k, side) in status.iter().enumerate() {
+            let code = match side {
+                Basic => 0,
+                Lower => 1,
+                Upper => 2,
+                Free => 3,
+            };
+            words[k / Self::PER_WORD] |= code << (2 * (k % Self::PER_WORD));
+        }
+
+        Self(words.into_boxed_slice())
+    }
+
+    fn unpack(&self, status: &mut [BasisStatus], basic: &mut [usize]) -> bool {
+        if self.0.len() != status.len().div_ceil(Self::PER_WORD) {
+            return false;
+        }
+
+        // Each nonzero pair describes one nonbasic variable. Check the
+        // entire set before changing either vector, ignoring unused pairs.
+        let nonbasic: usize = self
+            .0
+            .iter()
+            .zip(status.chunks(Self::PER_WORD))
+            .map(|(&word, chunk)| {
+                let used = u64::MAX >> (2 * (Self::PER_WORD - chunk.len()));
+                ((word | (word >> 1)) & 0x5555_5555_5555_5555 & used).count_ones() as usize
+            })
+            .sum();
+
+        if status.len() - nonbasic != basic.len() {
+            return false;
+        }
+
+        let mut next = 0;
+
+        for (i, (mut word, chunk)) in self
+            .0
+            .iter()
+            .copied()
+            .zip(status.chunks_mut(Self::PER_WORD))
+            .enumerate()
+        {
+            for (j, side) in chunk.iter_mut().enumerate() {
+                *side = match word & 3 {
+                    0 => {
+                        basic[next] = Self::PER_WORD * i + j;
+                        next += 1;
+                        Basic
+                    }
+                    1 => Lower,
+                    2 => Upper,
+                    _ => Free,
+                };
+
+                word >>= 2;
+            }
+        }
+        true
+    }
+
     /// Heap bytes held by the statuses.
     pub(super) fn bytes(&self) -> usize {
         size_of_val(&*self.0)
@@ -1106,55 +1170,17 @@ impl Simplex {
     }
 
     pub(super) fn pack_basis(&self) -> PackedBasis {
-        let mut words = vec![0_u64; self.status.len().div_ceil(PackedBasis::PER_WORD)];
-
-        for (k, side) in self.status.iter().enumerate() {
-            let code = match side {
-                Basic => 0,
-                Lower => 1,
-                Upper => 2,
-                Free => 3,
-            };
-            words[k / PackedBasis::PER_WORD] |= code << (2 * (k % PackedBasis::PER_WORD));
-        }
-
-        PackedBasis(words.into_boxed_slice())
+        PackedBasis::pack(&self.status)
     }
 
     // The statuses fix the basic set but not its order or edge weights.
     // Refactor from the set and restart the weights at one. A basis packed
     // for other dimensions leaves the current one in place.
     pub(super) fn restore_packed(&mut self, problem: &Problem, packed: &PackedBasis) {
-        let width = self.status.len();
-
-        if packed.0.len() != width.div_ceil(PackedBasis::PER_WORD) {
+        if !packed.unpack(&mut self.status, &mut self.basic) {
             return;
         }
 
-        let status: Vec<_> = (0..width)
-            .map(|k| {
-                match (packed.0[k / PackedBasis::PER_WORD] >> (2 * (k % PackedBasis::PER_WORD))) & 3
-                {
-                    0 => Basic,
-                    1 => Lower,
-                    2 => Upper,
-                    _ => Free,
-                }
-            })
-            .collect();
-
-        if status.iter().filter(|&&s| s == Basic).count() != self.basic.len() {
-            return;
-        }
-
-        for (slot, k) in self
-            .basic
-            .iter_mut()
-            .zip((0..width).filter(|&k| status[k] == Basic))
-        {
-            *slot = k;
-        }
-        self.status = status;
         self.weights.fill(1.);
         self.cold = !self
             .factor
@@ -4028,6 +4054,48 @@ mod tests {
         assert_eq!(probe.basis().0, &[Upper, Basic]);
         assert_eq!(probe.basis().1, &[Upper, Basic]);
         assert_eq!(probe.solve(&child, &settings).x, [0.25, 1.]);
+    }
+
+    #[test]
+    fn packed_bases_round_trip_across_word_boundaries() {
+        for width in 0..=3 * PackedBasis::PER_WORD {
+            let input: Vec<_> = (0..width)
+                .map(|k| [Lower, Upper, Basic, Free][k % 4])
+                .collect();
+
+            let expected: Vec<_> = (2..width).step_by(4).collect();
+            let mut packed = PackedBasis::pack(&input);
+            // Bits outside the LP width must not affect the basic count.
+            let used = width % PackedBasis::PER_WORD;
+
+            if used != 0 {
+                *packed.0.last_mut().unwrap() |= u64::MAX << (2 * used);
+            }
+
+            let mut status = vec![Free; width];
+
+            let mut basic = vec![usize::MAX; expected.len()];
+            assert!(packed.unpack(&mut status, &mut basic));
+            assert_eq!(status, input);
+            assert_eq!(basic, expected);
+        }
+    }
+
+    #[test]
+    fn mismatched_packed_bases_leave_both_arrays_untouched() {
+        let mut status = [Basic, Lower, Free];
+        let mut basic = [0];
+
+        for packed in [
+            PackedBasis::pack(&[]),
+            PackedBasis::pack(&[Upper; 3]),
+            PackedBasis::pack(&[Basic, Basic, Lower]),
+            PackedBasis::pack(&[Basic; 33]),
+        ] {
+            assert!(!packed.unpack(&mut status, &mut basic));
+            assert_eq!(status, [Basic, Lower, Free]);
+            assert_eq!(basic, [0]);
+        }
     }
 
     #[test]
