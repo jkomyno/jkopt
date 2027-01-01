@@ -30,7 +30,7 @@ impl Model {
                 let y = second.next_if(|v| v.0 == j).map_or(0., |v| -v.1 / b * w);
 
                 if j != z.col && (x != y || !x.is_finite()) {
-                    emit(self.slot[j], i, x - y);
+                    emit(usize::from(self.slot[j]), i, x - y);
                 }
             }
         }
@@ -58,13 +58,13 @@ impl Model {
 
         for (i, row) in self.responses.iter().flat_map(|r| &r.limits).enumerate() {
             for (j, x) in entries(p, row.row) {
-                emit(self.slot[j], m + i, -x.abs());
+                emit(usize::from(self.slot[j]), m + i, -x.abs());
             }
         }
     }
 
     fn projection_matrix(&self, p: &Problem, width: usize) -> Option<Csr<f64>> {
-        let rows = self.column.len();
+        let rows = self.routes.len();
         let mut offsets = vec![0u32; rows + 1];
         self.projection_entries(p, |j, _, _| offsets[j + 1] += 1);
         // Keep starts in the end slots. The last write to each
@@ -99,14 +99,17 @@ impl Model {
         let mut upper = vec![f64::INFINITY; m + limits];
         upper[..n].fill(1.);
 
-        let mut base: Vec<_> = self.column.iter().map(|&j| p.objective()[j]).collect();
+        let mut base: Vec<_> = self
+            .routes
+            .iter()
+            .map(|r| p.objective()[r.flow()])
+            .collect();
 
         for (i, d) in self.demands.iter().enumerate() {
             cost[n + i] = -(d.amount as f64);
 
             for &j in &d.routes {
-                base[j] += p.objective()[self.gate[j]] * f64::from(self.active[self.gate[j]])
-                    / d.amount as f64;
+                base[j] += self.routes[j].fee(p.objective()) / d.amount as f64;
             }
         }
         for (i, z) in self.charges.iter().enumerate() {
@@ -118,7 +121,7 @@ impl Model {
 
                 for (j, a) in entries(p, row) {
                     if j != z.col {
-                        base[self.slot[j]] += -a / s * w;
+                        base[usize::from(self.slot[j])] += -a / s * w;
                     }
                 }
             }
@@ -164,7 +167,7 @@ impl Model {
         }
 
         let width = cost.len();
-        let b = Bounds::new(vec![f64::NEG_INFINITY; self.column.len()], base).ok()?;
+        let b = Bounds::new(vec![f64::NEG_INFINITY; self.routes.len()], base).ok()?;
 
         Problem::minimize(
             cost,

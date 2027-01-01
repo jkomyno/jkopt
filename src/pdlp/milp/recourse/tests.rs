@@ -238,13 +238,15 @@ fn route_tables_skip_interleaved_switches_and_charge_columns() {
 
         let ids: Vec<_> = IDS.iter().rev().map(|&j| map(j)).collect();
         let model = Model::read(&p, &ids).unwrap();
-        assert_eq!(model.column.len(), ids.len());
+        assert_eq!(model.routes.len(), ids.len());
         assert_eq!(model.projection(&p).unwrap().num_rows(), ids.len());
 
         for j in 0..6 {
             let slot = model.slot[map(j)];
-            assert_eq!(model.column[slot], map(j));
-            assert_eq!(model.gate[slot], map(j + 6));
+            assert_eq!(model.slot[map(j + 6)], slot);
+            let route = model.routes[usize::from(slot)];
+            assert_eq!(route.flow(), map(j));
+            assert_eq!(route.switch(), map(j + 6));
         }
 
         let settings = Settings {
@@ -656,4 +658,49 @@ fn primary_exclusions_use_route_slots_even_when_switch_ids_are_larger() {
     let result = solve_milp(&p, IDS, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.incumbent.unwrap().objective, optimum(0.) - 1.);
+}
+
+#[test]
+fn unused_columns_cannot_hide_a_negative_cost_or_displace_a_tariff() {
+    let source = instance(2.5, 1., true);
+    let mut a = Vec::new();
+
+    for i in 0..source.num_rows() {
+        a.extend(read::entries(&source, i).map(|(j, v)| (i, if j == 12 { 13 } else { j }, v)));
+    }
+    let matrix = Csr::from_triplets(source.num_rows(), 14, a).unwrap();
+    let mut upper = source.var_bounds().upper().to_vec();
+    upper.insert(12, 8.);
+
+    for (cost, lower, allowed) in [
+        (2., 0., true),
+        (0., -1., true),
+        (2., -1., false),
+        (-1., 0., false),
+    ] {
+        let mut c = source.objective().to_vec();
+        let mut lo = source.var_bounds().lower().to_vec();
+
+        c.insert(12, cost);
+        lo.insert(12, lower);
+        let p = Problem::minimize(
+            c,
+            matrix.clone(),
+            source.row_bounds().clone(),
+            Bounds::new(lo, upper.clone()).unwrap(),
+        )
+        .unwrap()
+        .with_offset(source.offset())
+        .unwrap();
+        let model = Model::read(&p, IDS);
+        assert_eq!(model.is_some(), allowed);
+
+        if let Some(model) = model {
+            assert_eq!(model.charges.len(), 1);
+            assert_eq!(model.charges[0].col, 13);
+            let result = solve_milp(&p, IDS, Settings::default(), 1).unwrap();
+            assert_eq!(result.status, MilpStatus::Optimal);
+            assert_eq!(result.incumbent.unwrap().objective, optimum(2.5));
+        }
+    }
 }

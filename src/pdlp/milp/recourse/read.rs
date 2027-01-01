@@ -2,7 +2,7 @@
 //! side constraints. All positive-cost free variables need a lower face.
 
 use super::super::binary_mask;
-use super::{Charge, Demand, GROUPS, Limit, Model, Problem, Response, rounding};
+use super::{Charge, Demand, GROUPS, Limit, Model, Problem, Response, Route, rounding};
 use crate::Sense;
 
 pub(super) fn entries(p: &Problem, i: usize) -> impl Iterator<Item = (usize, f64)> {
@@ -28,12 +28,23 @@ fn divisible(p: &Problem, i: usize, side: f64, divisor: f64) -> bool {
     divisor.abs() == 1. || exact(side) && entries(p, i).all(|(_, v)| exact(v))
 }
 
+// Temporary state per input column. A flow names its controlling
+// switch. Only switches carry a sign. A response can own both
+// branches and tariffs, and index zero denotes a shared cost.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    switch: Option<u16>,
+    sign: i8,
+    primary: bool,
+    owner: u8,
+}
+
 // Rewrite a switch-only quota in the direction in which all
 // activations have positive coefficients. Only exact shifts may be
 // used to recognize compulsory responses and pairwise conflicts.
-fn quota(p: &Problem, i: usize, active: &[i8]) -> Option<f64> {
+fn quota(p: &Problem, i: usize, columns: &[Column]) -> Option<f64> {
     let (j, v) = entries(p, i).next()?;
-    let sign = v.signum() * f64::from(active[j]);
+    let sign = v.signum() * f64::from(columns[j].sign);
     let mut cap = if sign > 0. {
         p.row_bounds().upper()[i]
     } else {
@@ -44,10 +55,10 @@ fn quota(p: &Problem, i: usize, active: &[i8]) -> Option<f64> {
         return None;
     }
     for (j, a) in entries(p, i) {
-        if sign * a * f64::from(active[j]) <= 0. {
+        if sign * a * f64::from(columns[j].sign) <= 0. {
             return None;
         }
-        if active[j] < 0 {
+        if columns[j].sign < 0 {
             let (lo, hi) = rounding::sum(cap, -sign * a);
 
             if lo != hi || !lo.is_finite() {
@@ -92,9 +103,7 @@ impl Model {
         let binary = binary_mask(p.var_bounds(), ids)?;
         let rows = p.row_bounds();
 
-        let mut gate = vec![n; n];
-
-        let mut active = vec![0_i8; n];
+        let mut columns = vec![Column::default(); n];
 
         for i in 0..p.num_rows() {
             if p.constraints().row(i).0.len() != 2 {
@@ -123,36 +132,40 @@ impl Model {
                         continue;
                     };
 
-                    if gate[j] == k && active[k] == direction {
+                    if columns[j].switch == Some(k as u16) && columns[k].sign == direction {
                         continue;
                     }
-                    if gate[j] != n || active[k] != 0 {
+                    if columns[j].switch.is_some() || columns[k].sign != 0 {
                         return None;
                     }
-                    active[k] = direction;
-                    gate[j] = k;
+                    columns[k].sign = direction;
+                    columns[j].switch = Some(k as u16);
                 }
             }
         }
 
-        if ids.iter().any(|&j| active[j] == 0) {
+        if ids.iter().any(|&j| columns[j].sign == 0) {
             return None;
         }
 
         // Every switch now owns one nonnegative flow. Omit switches
         // and auxiliary columns from all dense tables below.
         let count = ids.len();
-        let mut column = Vec::with_capacity(count);
+        let mut routes = Vec::with_capacity(count);
 
-        let mut slot = vec![usize::MAX; n];
+        let mut slot = vec![u16::MAX; n];
 
-        for (j, &k) in gate.iter().enumerate() {
-            if k != n {
-                // Flow and switch share a slot. The original columns
-                // remain separate when we reconstruct a primal point.
-                slot[j] = column.len();
-                slot[k] = column.len();
-                column.push(j);
+        for (j, g) in columns.iter().enumerate() {
+            if let Some(switch) = g.switch {
+                let k = usize::from(switch);
+                // Both raw columns refer to the same route.
+                slot[j] = routes.len() as u16;
+                slot[k] = slot[j];
+                routes.push(Route {
+                    flow: j as u16,
+                    switch,
+                    sign: columns[k].sign,
+                });
             }
         }
 
@@ -162,9 +175,6 @@ impl Model {
         // carries zero. It groups rows independent of branch decisions.
         let mut responses = vec![response(vec![0; count + 1], vec![count])];
 
-        let mut branch = vec![0; n];
-
-        let mut primary = vec![false; n];
         let mut switches = Vec::new();
 
         let mut conflicts = Vec::new();
@@ -173,7 +183,10 @@ impl Model {
             let b = rows.lower()[i];
             let h = rows.upper()[i];
 
-            if b == 0. || b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
+            if b == 0.
+                || b != h
+                || !entries(p, i).all(|(j, v)| columns[j].switch.is_some() && v.abs() == 1.)
+            {
                 continue;
             }
 
@@ -182,21 +195,24 @@ impl Model {
                     return None;
                 }
 
-                let mut routes = Vec::with_capacity(p.constraints().row(i).0.len());
+                let mut choices = Vec::with_capacity(p.constraints().row(i).0.len());
 
                 for (j, _) in entries(p, i) {
-                    if primary[j] || c[gate[j]] * f64::from(active[gate[j]]) <= 0. {
+                    let s = usize::from(slot[j]);
+                    let route = routes[s];
+
+                    if columns[j].primary || route.fee(c) <= 0. {
                         return None;
                     }
-                    // Mark both columns. Only primary switches
-                    // participate in support conflicts.
-                    primary[j] = true;
-                    primary[gate[j]] = true;
-                    routes.push(slot[j]);
+
+                    columns[j].primary = true;
+                    columns[route.switch()].primary = true;
+                    choices.push(s);
                 }
+
                 demands.push(Demand {
                     amount: b.abs() as i64,
-                    routes,
+                    routes: choices,
                 });
             }
         }
@@ -206,7 +222,7 @@ impl Model {
         // an exact choice can give every branch a nonzero fee.
         for i in 0..p.num_rows() {
             if entries(p, i).all(|(j, _)| binary[j]) {
-                let Some(cap) = quota(p, i, &active) else {
+                let Some(cap) = quota(p, i, &columns) else {
                     continue;
                 };
 
@@ -215,13 +231,16 @@ impl Model {
                 }
 
                 if p.constraints().row(i).0.len() <= 48 {
-                    for (j, a) in entries(p, i).filter(|&(j, _)| primary[j]) {
+                    for (j, a) in entries(p, i).filter(|&(j, _)| columns[j].primary) {
                         for (k, v) in entries(p, i) {
-                            if primary[k] && j != k && rounding::sum(a.abs(), v.abs()).0 > cap {
+                            if columns[k].primary
+                                && j != k
+                                && rounding::sum(a.abs(), v.abs()).0 > cap
+                            {
                                 if conflicts.is_empty() {
                                     conflicts.resize_with(count, Vec::new);
                                 }
-                                conflicts[slot[j]].push(slot[k] as u16);
+                                conflicts[usize::from(slot[j])].push(slot[k]);
                             }
                         }
                     }
@@ -232,7 +251,7 @@ impl Model {
 
             if rows.lower()[i] != 0.
                 || rows.upper()[i] != 0.
-                || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.)
+                || !entries(p, i).all(|(j, v)| columns[j].switch.is_some() && v.abs() == 1.)
             {
                 continue;
             }
@@ -246,15 +265,15 @@ impl Model {
             let mut direction = None;
 
             for (j, v) in entries(p, i) {
-                let s = if primary[j] {
-                    takes[slot[j]] = 1;
+                let s = if columns[j].primary {
+                    takes[usize::from(slot[j])] = 1;
                     -v
                 } else {
-                    if branch[j] != 0 {
+                    if columns[j].owner != 0 {
                         return None;
                     }
-                    branch[j] = responses.len();
-                    branches.push(slot[j]);
+                    columns[j].owner = responses.len() as u8;
+                    branches.push(usize::from(slot[j]));
                     v
                 };
 
@@ -272,7 +291,9 @@ impl Model {
         if !(2..=GROUPS).contains(&demands.len())
             || !(2..=32).contains(&responses.len())
             || demands.iter().map(|d| d.amount).sum::<i64>() > 65536
-            || (0..n).any(|j| gate[j] != n && !primary[j] && branch[j] == 0)
+            || (0..n).any(|j| {
+                columns[j].switch.is_some() && !columns[j].primary && columns[j].owner == 0
+            })
         {
             return None;
         }
@@ -281,14 +302,14 @@ impl Model {
             // Exclusivity alone allows a free response of zero
             // volume. Charging the chosen gate also requires one
             // branch to open even when the response is empty.
-            let charged = r.branches.iter().any(|&j| c[gate[column[j]]] != 0.);
+            let charged = r.branches.iter().any(|&j| c[routes[j].switch()] != 0.);
 
             if !switches.iter().any(|&i| {
                 let cols = p.constraints().row(i).0;
                 (!charged || (cols.len() == r.branches.len() && rows.lower()[i] == rows.upper()[i]))
                     && r.branches
                         .iter()
-                        .all(|&j| cols.contains(&(gate[column[j]] as u32)))
+                        .all(|&j| cols.contains(&(u32::from(routes[j].switch))))
             }) {
                 return None;
             }
@@ -306,12 +327,31 @@ impl Model {
             return None;
         }
 
+        // The only remaining columns are auxiliaries. Give the
+        // priced ones a compact index, in original column order.
+        // Route and tariff indices never address the same table.
+        let mut charges = Vec::with_capacity((n - 2 * count).min(super::MAX_CHARGES));
+
+        for j in 0..n {
+            if slot[j] != u16::MAX || c[j] == 0. {
+                continue;
+            }
+
+            // A dropped variable cannot give a negative contribution.
+            if c[j] < 0. {
+                return None;
+            }
+
+            slot[j] = charges.len() as u16;
+            charges.push(Charge {
+                increment: false,
+                col: j,
+                faces: Vec::new(),
+            });
+        }
+
         // Keep only inequalities with a single response group. The
         // dropped constraints still have to pass the primal check.
-        let mut owners = vec![0; n];
-
-        let mut faces = vec![vec![]; n];
-
         let mut load = vec![0; count + 1];
 
         for i in 0..p.num_rows() {
@@ -321,7 +361,7 @@ impl Model {
             let mut valid = true;
 
             for (j, v) in entries(p, i) {
-                if gate[j] == n {
+                if columns[j].switch.is_none() {
                     if binary[j] || z.replace((j, v)).is_some() {
                         valid = false;
                         break;
@@ -329,12 +369,12 @@ impl Model {
 
                     continue;
                 }
-                if branch[j] != 0 {
-                    if k != 0 && k != branch[j] {
+                if columns[j].owner != 0 {
+                    if k != 0 && k != columns[j].owner {
                         valid = false;
                         break;
                     }
-                    k = branch[j];
+                    k = columns[j].owner;
                 }
 
                 if sign.replace(v.signum()).is_some_and(|s| s != v.signum()) {
@@ -363,11 +403,11 @@ impl Model {
             if let Some((j, v)) = z {
                 if v.signum() == -s
                     && c[j] > 0.
-                    && (owners[j] == 0 || k == 0 || owners[j] == k)
+                    && (columns[j].owner == 0 || k == 0 || columns[j].owner == k)
                     && divisible(p, i, b, v)
                 {
-                    owners[j] = owners[j].max(k);
-                    faces[j].push((i, v));
+                    columns[j].owner = columns[j].owner.max(k);
+                    charges[usize::from(slot[j])].faces.push((i, v));
                 }
             } else if rows.lower()[i] != rows.upper()[i]
                 && let Some(cap) = capacity(b)
@@ -375,13 +415,13 @@ impl Model {
                 load.fill(0);
 
                 for (j, v) in entries(p, i) {
-                    load[slot[j]] = capacity(v * s)?;
+                    load[usize::from(slot[j])] = capacity(v * s)?;
                 }
 
                 // Even if each demand chooses its heaviest route
                 // and the response its heaviest branch, some resources
                 // can never overflow. Drop them before building the LP.
-                let r = &responses[k];
+                let r = &responses[usize::from(k)];
                 let branch = r.branches.iter().map(|&j| i64::from(load[j])).max()?;
                 let mut peak = 0;
 
@@ -394,7 +434,7 @@ impl Model {
                     peak += d.amount * rate;
 
                     if peak > i64::from(cap) {
-                        responses[k].limits.push(Limit {
+                        responses[usize::from(k)].limits.push(Limit {
                             row: i,
                             offset: 0,
                             capacity: i64::from(cap),
@@ -405,34 +445,23 @@ impl Model {
             }
         }
 
-        let mut charges =
-            Vec::with_capacity(faces.iter().filter(|planes| !planes.is_empty()).count());
+        // A nonnegative auxiliary with no usable plane can
+        // contribute zero to a bound. Every other priced column
+        // must have at least two usable planes.
+        charges.retain(|z| !z.faces.is_empty() || lo[z.col] < 0.);
 
-        for (j, mut planes) in faces.into_iter().enumerate() {
-            if planes.is_empty() {
-                // Unpriced auxiliaries may only be dropped when
-                // their objective contribution cannot be negative.
-                if !binary[j] && gate[j] == n && (c[j] < 0. || lo[j] < 0. && c[j] != 0.) {
-                    return None;
-                }
+        if charges.is_empty() || charges.len() > super::MAX_CHARGES {
+            return None;
+        }
 
-                continue;
-            }
-            if planes.len() < 2 || charges.len() >= super::MAX_CHARGES {
+        for (i, z) in charges.iter_mut().enumerate() {
+            if z.faces.len() < 2 {
                 return None;
             }
 
-            planes.sort_unstable_by(|&a, &b| rhs(p, b).total_cmp(&rhs(p, a)));
-            responses[owners[j]].charges.push(charges.len());
-            charges.push(Charge {
-                increment: false,
-                col: j,
-                faces: planes,
-            });
-        }
-
-        if charges.is_empty() {
-            return None;
+            z.faces
+                .sort_unstable_by(|&a, &b| rhs(p, b).total_cmp(&rhs(p, a)));
+            responses[usize::from(columns[z.col].owner)].charges.push(i);
         }
 
         // Revisit only retained rows, so the common coefficient table
@@ -445,22 +474,18 @@ impl Model {
             loads.resize(row.offset + count + 1, 0);
 
             for (j, v) in entries(p, row.row) {
-                loads[row.offset + slot[j]] = capacity(v.abs())?;
+                loads[row.offset + usize::from(slot[j])] = capacity(v.abs())?;
             }
         }
 
-        gate.retain(|&j| j != n);
-
         Some(Self {
-            column,
+            routes,
             slot,
             demands,
             loads,
             feeding,
             responses,
             charges,
-            gate,
-            active,
             conflicts,
         })
     }

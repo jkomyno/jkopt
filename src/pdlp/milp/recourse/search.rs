@@ -18,24 +18,25 @@ impl Model {
         let mut point = vec![0.; p.num_vars()];
 
         for (d, j) in self.demands.iter().zip(plan.anchors(0)) {
-            point[self.column[j]] = d.amount as f64;
-            point[self.gate[j]] = 1.;
+            point[self.routes[j].flow()] = d.amount as f64;
+            point[self.routes[j].switch()] = 1.;
         }
         for (s, &x) in plan.shifts[..plan.len].iter().zip(values) {
-            point[self.column[s.route()]] = x;
-            point[self.column[plan.anchor(s.group())]] -= point[self.column[s.route()]];
-            point[self.gate[s.route()]] = 1.;
+            point[self.routes[s.route()].flow()] = x;
+            point[self.routes[plan.anchor(s.group())].flow()] -=
+                point[self.routes[s.route()].flow()];
+            point[self.routes[s.route()].switch()] = 1.;
         }
 
         for (r, &j) in self.responses.iter().zip(selected).skip(1) {
-            point[self.column[j]] = self
-                .column
+            point[self.routes[j].flow()] = self
+                .routes
                 .iter()
                 .zip(&r.takes)
                 .filter(|&(_, &v)| v != 0)
-                .map(|(&k, _)| point[k])
+                .map(|(r, _)| point[r.flow()])
                 .sum();
-            point[self.gate[j]] = 1.;
+            point[self.routes[j].switch()] = 1.;
         }
 
         for z in &self.charges {
@@ -57,8 +58,9 @@ impl Model {
                 );
         }
 
-        for &k in &self.gate {
-            if self.active[k] < 0 {
+        for gate in &self.routes {
+            if gate.sign < 0 {
+                let k = gate.switch();
                 point[k] = 1. - point[k];
             }
         }

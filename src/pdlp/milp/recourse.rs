@@ -47,24 +47,46 @@ struct Charge {
     faces: Vec<(usize, f64)>,
 }
 
+// Every route has exactly one switch. Positive sign means the
+// switch opens at one, negative at zero. The reader caps columns
+// at 1536, so both a column number and a route slot fit in u16.
+#[derive(Clone, Copy)]
+struct Route {
+    flow: u16,
+    switch: u16,
+    sign: i8,
+}
+
+impl Route {
+    fn flow(self) -> usize {
+        self.flow.into()
+    }
+
+    fn switch(self) -> usize {
+        self.switch.into()
+    }
+
+    fn fee(self, cost: &[f64]) -> f64 {
+        cost[self.switch()] * f64::from(self.sign)
+    }
+}
+
 struct Model {
     demands: Vec<Demand>,
     feeding: usize,
     responses: Vec<Response>,
     loads: Vec<u32>,
     charges: Vec<Charge>,
-    // Route tables store just the gated flows plus a zero-flow entry.
-    column: Vec<usize>,
-    slot: Vec<usize>,
-    gate: Vec<usize>,
-    // At a raw switch column, +1 opens at one and -1 opens at zero.
-    active: Vec<i8>,
+    routes: Vec<Route>,
+    // Raw column to route number. Only valid for flows and switches
+    // after reading. Tariffs are numbered separately in charges.
+    slot: Vec<u16>,
     conflicts: Vec<Vec<u16>>,
 }
 
 impl Model {
     fn load(&self, limit: &Limit) -> &[u32] {
-        &self.loads[limit.offset..limit.offset + self.column.len() + 1]
+        &self.loads[limit.offset..limit.offset + self.routes.len() + 1]
     }
 }
 

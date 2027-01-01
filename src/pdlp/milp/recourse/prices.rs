@@ -41,7 +41,7 @@ impl Kink {
 
 impl Model {
     pub(super) fn prices(&self, p: &Problem, theta: Option<&[f64]>) -> Option<Prices> {
-        let n = self.column.len();
+        let n = self.routes.len();
         let mut unit = vec![0; n + 1];
 
         let mut fee = vec![0; n + 1];
@@ -52,15 +52,14 @@ impl Model {
         // Leave space for interval sums over several overlapping splits.
         let mut magnitude = lower.abs() as i128;
 
-        for (j, &k) in self.gate.iter().enumerate() {
-            unit[j] = ticks(p.objective()[self.column[j]])?;
-            let price = p.objective()[k];
-            fee[j] = ticks(price * f64::from(self.active[k]))?;
+        for (j, &k) in self.routes.iter().enumerate() {
+            unit[j] = ticks(p.objective()[k.flow()])?;
+            fee[j] = ticks(k.fee(p.objective()))?;
             magnitude += i128::from(fee[j].abs());
 
-            if self.active[k] < 0 {
+            if k.sign < 0 {
                 // c*y = c - c*(1-y). Round both terms down.
-                let shift = ticks(price)?;
+                let shift = ticks(p.objective()[k.switch()])?;
                 magnitude += i128::from(shift.abs());
 
                 if magnitude > MAX {
@@ -99,7 +98,7 @@ impl Model {
             for (&(row, s), dest) in z.faces.iter().zip([&mut first[..], &mut *slope]) {
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        dest[self.slot[j]] = weighted(-v / s)?;
+                        dest[usize::from(self.slot[j])] = weighted(-v / s)?;
                     }
                 }
             }
@@ -124,7 +123,7 @@ impl Model {
 
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        face[self.slot[j]] = weighted(-v / s)?;
+                        face[usize::from(self.slot[j])] = weighted(-v / s)?;
                     }
                 }
 
@@ -276,7 +275,7 @@ impl Model {
 // Check the actual rounded coefficients used by the bound.
 impl Model {
     fn ordered(&self, p: &Problem, charge: &super::Charge, scratch: &mut Vec<i64>) -> Option<bool> {
-        let width = self.column.len();
+        let width = self.routes.len();
         scratch.resize(3 * width, 0);
         let price = |x| ticks(rounding::product(p.objective()[charge.col], x).0);
         let mut last = 0;
@@ -290,7 +289,7 @@ impl Model {
 
             for (j, c) in entries(p, i) {
                 if j != charge.col {
-                    scratch[dest + self.slot[j]] = price(-c / s)?;
+                    scratch[dest + usize::from(self.slot[j])] = price(-c / s)?;
                 }
             }
 
