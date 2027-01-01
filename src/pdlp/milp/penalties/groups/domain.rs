@@ -4,7 +4,10 @@
 
 use super::super::{Pair, Signed, bounds, sum};
 use super::{Gate, Problem, bits, rows};
-use crate::pdlp::rounding::quotient;
+use crate::pdlp::{
+    milp::wide_bits,
+    rounding::{product, quotient},
+};
 
 // Combining two unpaid rows eliminates every coordinate where
 // their signs differ. Same-sign coordinates contribute twice.
@@ -181,6 +184,89 @@ impl Domain {
         0
     }
 
+    // Search for a positive combination of unpaid requirements
+    // whose margin exceeds every attainable value of its left side.
+    // The corner and the choice of the next row are heuristics.
+    // Only the outward-rounded sum can prove a conflict.
+    pub(super) fn separate(
+        &self,
+        original: &Self,
+        gates: &[Gate],
+        paid: u128,
+        stop: &impl Fn() -> bool,
+    ) -> Option<u128> {
+        let mut weights = [0i16; 64];
+        let mut margin = 0.;
+        let mut support = 0u128;
+        let active = (u128::MAX >> (128 - gates.len())) & !paid;
+        let mut corner = [0.; 64];
+
+        for _ in 0..64 {
+            if stop() {
+                return None;
+            }
+
+            // Give the accumulated inequality its best point, then
+            // add the row most violated there. Opposing terms cancel.
+            for (k, x) in corner.iter_mut().enumerate() {
+                *x = match weights[k].cmp(&0) {
+                    std::cmp::Ordering::Less => self.low[k],
+                    std::cmp::Ordering::Greater => self.high[k],
+                    std::cmp::Ordering::Equal => 0.5 * (self.low[k] + self.high[k]),
+                };
+            }
+
+            let mut add = None;
+            let mut worst = 0.;
+
+            for i in wide_bits(active) {
+                let g = gates[i];
+                let score = |mask| bits(mask).map(|k| corner[k]).sum::<f64>();
+                let need = g.margin + score(g.terms.negative) - score(g.terms.positive);
+
+                if need > worst {
+                    worst = need;
+                    add = Some(i);
+                }
+            }
+
+            let i = add?;
+            let g = gates[i];
+            margin = sum(margin, g.margin).0;
+            support |= 1u128 << i;
+
+            for k in bits(g.terms.positive) {
+                weights[k] += 1;
+            }
+            for k in bits(g.terms.negative) {
+                weights[k] -= 1;
+            }
+
+            // Bounds in the original box need only the summed rows.
+            // The tighter box can depend on any unpaid requirement.
+            let maximum = |b: &Self| {
+                let mut value = 0.;
+
+                for (j, &w) in weights.iter().enumerate() {
+                    if w != 0 {
+                        let x = if w > 0 { b.high[j] } else { b.low[j] };
+                        value = sum(value, product(f64::from(w), x).1).1;
+                    }
+                }
+                value
+            };
+
+            if maximum(self) < margin {
+                return Some(if maximum(original) < margin {
+                    support
+                } else {
+                    active
+                });
+            }
+        }
+        None
+    }
+
     // A pin is only a way to propose primal points. If it fails,
     // the same cover could still be feasible at another point.
     fn pin(mut self, gates: &[Gate], paid: u128, k: usize, value: f64) -> Option<Self> {
@@ -319,6 +405,23 @@ mod tests {
     }
 
     #[test]
+    fn a_positive_sum_of_rows_can_cancel_every_coefficient() {
+        let gates = [7, 25, 42, 52].map(|mask| gate(mask, 63 ^ mask, 1. / 256.));
+        let mut b = cube();
+        assert_eq!(b.tighten::<true>(&gates, 0), 0);
+        assert_eq!(b.separate(&cube(), &gates, 0, &|| false), Some(15));
+        assert!(b.separate(&cube(), &gates, 0, &|| true).is_none());
+
+        for i in 0..4 {
+            assert!(
+                cube()
+                    .separate(&cube(), &gates, 1 << i, &|| false)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn trace_all_three_links_of_a_conflict_across_words() {
         let mut rows = [gate(1, 0, 1.); 128];
         rows[0] = gate(1, 2, 1.);
@@ -370,6 +473,11 @@ mod tests {
                 let mut trial = cube();
                 let conflict = trial.tighten::<true>(&gates, paid);
                 assert_eq!(paid & conflict, 0);
+
+                if let Some(mask) = cube().separate(&cube(), &gates, paid, &|| false) {
+                    assert_eq!(paid & mask, 0);
+                    assert!(points.iter().all(|&(_, forced)| forced & mask != 0));
+                }
 
                 if conflict != 0 {
                     explained += 1;

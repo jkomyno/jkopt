@@ -230,10 +230,15 @@ pub(in crate::pdlp::milp) fn solve(
         }
 
         let mut trial = original;
-        let conflict = trial.tighten::<true>(gates, selected);
+        let mut conflict = trial.tighten::<true>(gates, selected);
 
         if conflict == 0 {
-            return trial.witness(gates, selected, &layout, &stop, |x| check(selected, x));
+            if let Some(point) =
+                trial.witness(gates, selected, &layout, &stop, |x| check(selected, x))
+            {
+                return Some(point);
+            }
+            conflict = trial.separate(&original, gates, selected, &stop)?;
         }
 
         // Every feasible payment must hit this set. Reprice the
