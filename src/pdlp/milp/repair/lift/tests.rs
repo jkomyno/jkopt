@@ -184,6 +184,28 @@ fn respect_prices_integrality_and_interruption() {
 }
 
 #[test]
+fn shared_slots_end_before_integral_and_private_columns() {
+    let n = DIM + 3;
+    let mut prices = vec![0.; n];
+    prices[DIM + 1] = 1.;
+
+    let mut hi = vec![1.; n];
+    hi[DIM + 2] = 2.;
+    let p = Problem::minimize(
+        prices,
+        Csr::from_triplets(n, n, (0..n).map(|i| (i, i, 1.))).unwrap(),
+        Bounds::at_most(vec![1.; n]).unwrap(),
+        Bounds::new(vec![0.; n], hi).unwrap(),
+    )
+    .unwrap();
+    let lift = Lift::new(&p, &[DIM, DIM + 1, DIM + 2], TOL).unwrap();
+    assert_eq!(lift.shared.len(), DIM);
+    assert_eq!(usize::from(lift.slot[DIM - 1]), DIM - 1);
+    assert_eq!(&lift.slot[DIM..], &[SWITCH, NO_SLOT, NO_SLOT]);
+    assert!(Lift::new(&p, &[DIM + 1, DIM + 2], TOL).is_none());
+}
+
+#[test]
 fn exchanging_two_shifted_switches_can_avoid_a_coarse_slack() {
     let p = Problem::minimize(
         vec![0.; 3],
@@ -259,7 +281,7 @@ fn an_equal_cost_exchange_can_free_a_tight_shared_coordinate() {
     let mut x = vec![5., 1., 0.];
     let ids = [1, 2];
     let lift = Lift::new(&p, &ids, TOL).unwrap();
-    lift.exchange(&mut x, &|| false);
+    lift.exchange(&mut x, &mut Vec::new(), &|| false);
     assert_eq!(x, [5., 0., 1.]);
     assert!(candidate(&p, x, &ids, 0.).is_some());
 }
@@ -345,14 +367,15 @@ fn polishing_reserves_room_only_on_exposed_sides() {
     x[0] = 4096. - TOL;
     lift.set_slack(0, &mut x);
     assert!(lift.has_margin(&x));
-    let fixed = moves::probe(
-        &lift,
-        vec![4096. + 0.875 * TOL, 0., RHS - 4096.],
-        &[],
-        0.,
-        &|| false,
-    )
-    .unwrap();
+    let fixed = moves::Probes::default()
+        .probe(
+            &lift,
+            vec![4096. + 0.875 * TOL, 0., RHS - 4096.],
+            &[],
+            0.,
+            &|| false,
+        )
+        .unwrap();
     assert!(lift.has_margin(&fixed.x));
     assert!(candidate(&p, fixed.x, &[], TOL).is_some());
 }

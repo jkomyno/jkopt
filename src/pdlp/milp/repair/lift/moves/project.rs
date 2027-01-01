@@ -174,7 +174,7 @@ impl Search {
             let mut spread = 0.;
 
             for (&j, &a) in cols.iter().zip(vs) {
-                if lift.slot[j as usize] < grid.step.len() {
+                if usize::from(lift.slot[j as usize]) < grid.step.len() {
                     spread += a.abs() * grid.radius;
                 }
             }
@@ -241,7 +241,7 @@ impl Search {
             let start = self.terms.len();
 
             for (&j, &a) in cols.iter().zip(vs) {
-                let k = lift.slot[j as usize];
+                let k = usize::from(lift.slot[j as usize]);
 
                 if k < grid.step.len() && a != 0. {
                     self.terms.push((k, a * grid.step[k] / tol));
@@ -345,10 +345,10 @@ mod tests {
             let lift = Lift::new(&p, &[], 1e-8).unwrap();
             assert_eq!(lift.pivot, [Some((j, -3.))]);
             assert_eq!(lift.shared.len(), 2);
-            assert_eq!(lift.slot[j], usize::MAX);
+            assert!(usize::from(lift.slot[j]) >= DIM);
 
             for (k, &column) in lift.shared.iter().enumerate() {
-                assert_eq!(lift.slot[column], k);
+                assert_eq!(usize::from(lift.slot[column]), k);
             }
         }
     }

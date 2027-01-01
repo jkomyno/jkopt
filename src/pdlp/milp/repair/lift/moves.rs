@@ -4,7 +4,7 @@
 //! of shared activity it can accommodate. Only original row checks
 //! decide whether a proposal is feasible.
 
-use super::super::super::{point_objective, random_index};
+use super::super::super::random_index;
 use super::{DIM, Goal, Incumbent, Lift, activity_minus, spacing, take_candidate};
 
 mod project;
@@ -332,109 +332,124 @@ impl Search {
     }
 }
 
-pub(super) fn probe(
-    lift: &Lift<'_>,
-    mut x: Vec<f64>,
-    ids: &[usize],
-    price: f64,
-    stop: &impl Fn() -> bool,
-) -> Option<Incumbent> {
-    if stop() {
-        return None;
-    }
+// The alternate switch assignment and final polish can use
+// the same projection storage. Scores are dead before we need
+// space to assemble a new point.
+#[derive(Default)]
+pub(super) struct Probes {
+    search: Option<Search>,
+    scratch: Vec<f64>,
+}
 
-    let switches = lift.switches.contains(&true);
-
-    if switches {
-        lift.exchange(&mut x, stop);
-    }
-
-    let p = lift.p;
-    let tol = lift.tol;
-
-    if stop() {
-        return None;
-    }
-
-    let polish = lift.goal == Goal::Polish;
-
-    if (!polish || lift.has_margin(&x))
-        && let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol)
-    {
-        return (point.objective == price).then_some(point);
-    }
-
-    if lift.shared.is_empty() || x.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-
-    let largest = lift.shared.iter().map(|&j| x[j].abs()).fold(1., f64::max);
-    let scale = spacing(largest);
-
-    if !scale.is_finite() || scale / 32. > tol {
-        return None;
-    }
-
-    let mut unit = [0.; DIM];
-    let step = &mut unit[..lift.shared.len()];
-
-    for (unit, &j) in step.iter_mut().zip(&lift.shared) {
-        *unit = spacing(x[j]).max(scale / 32.);
-    }
-    let grid = Grid {
-        center: &x,
-        step,
-        scale,
-        radius: tol.min(scale * STEPS),
-        price,
-    };
-
-    let mut search = Search::new(lift);
-    let mut trial = Vec::new();
-
-    // Reserve room on active sides before using all the tolerance.
-    // Retry with a margin derived from the size of the row bound.
-    // A second switch assignment can expose different active rows.
-    let stages: &[(Goal, usize)] = match lift.goal {
-        Goal::Interior => &[(Goal::Interior, 10_200_000), (Goal::Polish, 2_000_000)],
-        Goal::Full if switches => &[(Goal::Interior, 10_200_000), (Goal::Full, 1_400_000)],
-        Goal::Full => &[(Goal::Full, 10_200_000)],
-        Goal::Polish => &[(Goal::Polish, 550_000)],
-    };
-
-    for &(goal, budget) in stages {
+impl Probes {
+    pub(super) fn probe(
+        &mut self,
+        lift: &Lift<'_>,
+        mut x: Vec<f64>,
+        ids: &[usize],
+        price: f64,
+        stop: &impl Fn() -> bool,
+    ) -> Option<Incumbent> {
         if stop() {
             return None;
         }
 
-        if search.project(lift, &grid, goal).is_none() {
-            continue;
+        let switches = lift.slot.contains(&super::SWITCH);
+
+        if switches {
+            lift.exchange(&mut x, &mut self.scratch, stop);
         }
 
-        let answer = search.find(lift, &grid, budget, stop, |bounds| {
-            trial.clone_from(&x);
+        let p = lift.p;
+        let tol = lift.tol;
 
-            for (k, &j) in lift.shared.iter().enumerate() {
-                trial[j] += step[k] * f64::from(bounds[k].center());
-            }
-            for i in 0..p.num_rows() {
-                lift.set_slack(i, &mut trial);
-            }
+        if stop() {
+            return None;
+        }
 
-            if stop()
-                || trial.iter().any(|v| !v.is_finite())
-                || point_objective(p, &trial) != price
-                || (polish && !lift.has_margin(&trial))
-            {
+        let polish = lift.goal == Goal::Polish;
+
+        if (!polish || lift.has_margin(&x))
+            && let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol)
+        {
+            return (point.objective == price).then_some(point);
+        }
+
+        if lift.shared.is_empty() || x.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+
+        let largest = lift.shared.iter().map(|&j| x[j].abs()).fold(1., f64::max);
+        let scale = spacing(largest);
+
+        if !scale.is_finite() || scale / 32. > tol {
+            return None;
+        }
+
+        let mut unit = [0.; DIM];
+        let step = &mut unit[..lift.shared.len()];
+
+        for (unit, &j) in step.iter_mut().zip(&lift.shared) {
+            *unit = spacing(x[j]).max(scale / 32.);
+        }
+        let grid = Grid {
+            center: &x,
+            step,
+            scale,
+            radius: tol.min(scale * STEPS),
+            price,
+        };
+
+        let search = self.search.get_or_insert_with(|| Search::new(lift));
+        let trial = &mut self.scratch;
+
+        // Reserve room on active sides before using all the tolerance.
+        // Retry with a margin derived from the size of the row bound.
+        // A second switch assignment can expose different active rows.
+        let stages: &[(Goal, usize)] = match lift.goal {
+            Goal::Interior => &[(Goal::Interior, 10_200_000), (Goal::Polish, 2_000_000)],
+            Goal::Full if switches => &[(Goal::Interior, 10_200_000), (Goal::Full, 1_400_000)],
+            Goal::Full => &[(Goal::Full, 10_200_000)],
+            Goal::Polish => &[(Goal::Polish, 550_000)],
+        };
+
+        for &(goal, budget) in stages {
+            if stop() {
                 return None;
             }
 
-            take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
-        });
+            if search.project(lift, &grid, goal).is_none() {
+                continue;
+            }
 
-        if answer.is_some() {
-            return answer;
+            let answer = search.find(lift, &grid, budget, stop, |bounds| {
+                trial.clone_from(&x);
+
+                for (k, &j) in lift.shared.iter().enumerate() {
+                    trial[j] += step[k] * f64::from(bounds[k].center());
+                }
+                for i in 0..p.num_rows() {
+                    lift.set_slack(i, trial);
+                }
+
+                if stop() || (polish && !lift.has_margin(trial)) {
+                    return None;
+                }
+
+                let point = take_candidate(p, p.row_bounds(), trial, ids, tol)?;
+
+                if point.objective == price {
+                    Some(point)
+                } else {
+                    *trial = point.x;
+                    None
+                }
+            });
+
+            if answer.is_some() {
+                return answer;
+            }
         }
+        None
     }
-    None
 }

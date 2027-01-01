@@ -14,15 +14,19 @@ enum Goal {
     Polish,
 }
 
+// Only shared directions have a search slot. The two codes
+// above their range distinguish unpriced switches and columns
+// that stay fixed or are eliminated separately.
 const DIM: usize = 64;
+const SWITCH: u8 = DIM as u8;
+const NO_SLOT: u8 = SWITCH + 1;
 
 struct Lift<'a> {
     p: &'a Problem,
     pivot: Vec<Option<(usize, f64)>>,
-    slot: Vec<usize>,
+    slot: Vec<u8>,
     shared: Vec<usize>,
     columns: Csr<f64>,
-    switches: Vec<bool>,
     tol: f64,
     goal: Goal,
 }
@@ -101,33 +105,36 @@ pub(in super::super) fn balance(
 
 impl<'a> Lift<'a> {
     fn new(p: &'a Problem, ids: &[usize], tol: f64) -> Option<Self> {
-        let mut switches = vec![false; p.num_vars()];
+        let mut slot = vec![NO_SLOT; p.num_vars()];
 
         for &j in ids {
-            switches[j] = true;
+            slot[j] = SWITCH;
         }
 
         let vars = p.var_bounds();
         let mut lift = Self {
             p,
             columns: p.constraints().transpose(),
-            switches,
             pivot: vec![None; p.num_rows()],
-            slot: vec![usize::MAX; p.num_vars()],
+            slot,
             shared: Vec::new(),
             tol,
             goal: Goal::Interior,
         };
 
-        for (j, switch) in lift.switches.iter_mut().enumerate() {
+        for j in 0..p.num_vars() {
             let lo = vars.lower()[j];
             let hi = vars.upper()[j];
 
-            if *switch {
-                *switch = p.objective()[j] == 0.
-                    && lo.abs() < (1u64 << 52) as f64
-                    && lo.fract() == 0.
-                    && lo + 1. == hi;
+            if lift.slot[j] == SWITCH {
+                if p.objective()[j] != 0.
+                    || lo.abs() >= (1u64 << 52) as f64
+                    || lo.fract() != 0.
+                    || lo + 1. != hi
+                {
+                    lift.slot[j] = NO_SLOT;
+                }
+
                 continue;
             }
 
@@ -164,7 +171,7 @@ impl<'a> Lift<'a> {
             if lift.shared.len() == DIM {
                 return None;
             }
-            lift.slot[shared] = lift.shared.len();
+            lift.slot[shared] = lift.shared.len() as u8;
             lift.shared.push(shared);
         }
 
@@ -239,7 +246,7 @@ impl<'a> Lift<'a> {
             .row(i)
             .0
             .iter()
-            .all(|&j| self.slot[j as usize] == usize::MAX)
+            .all(|&j| self.slot[j as usize] >= SWITCH)
         {
             return false;
         }
@@ -321,13 +328,14 @@ impl<'a> Lift<'a> {
         false
     }
 
-    fn exchange(&self, x: &mut [f64], stop: &impl Fn() -> bool) {
-        let bit = &self.switches;
+    fn exchange(&self, x: &mut [f64], scores: &mut Vec<f64>, stop: &impl Fn() -> bool) {
+        let bit = |j: usize| self.slot[j] == SWITCH;
         let columns = &self.columns;
         let mut budget = 32_768usize;
-        let mut scores: Vec<_> = (0..self.p.num_rows())
-            .map(|i| self.penalty(i, x).unwrap_or(0.))
-            .collect();
+
+        scores.clear();
+        scores.reserve(self.p.num_rows().max(self.p.num_vars()));
+        scores.extend((0..self.p.num_rows()).map(|i| self.penalty(i, x).unwrap_or(0.)));
 
         'rows: for i in 0..self.p.num_rows() {
             if scores[i] == 0. {
@@ -337,7 +345,7 @@ impl<'a> Lift<'a> {
             for &j in self.p.constraints().row(i).0 {
                 let j = j as usize;
 
-                if !bit[j] {
+                if !bit(j) {
                     continue;
                 }
 
@@ -345,7 +353,7 @@ impl<'a> Lift<'a> {
                     for &k in self.p.constraints().row(link as usize).0 {
                         let k = k as usize;
 
-                        if j == k || !bit[k] {
+                        if j == k || !bit(k) {
                             continue;
                         }
                         let first = columns.row(j).0;
@@ -363,7 +371,7 @@ impl<'a> Lift<'a> {
                             return;
                         }
 
-                        if self.better(j, k, x, &scores, affected.clone()) {
+                        if self.better(j, k, x, scores, affected.clone()) {
                             for &r in affected {
                                 scores[r as usize] = self.penalty(r as usize, x).unwrap_or(0.);
                             }
@@ -426,25 +434,27 @@ pub(in super::super) fn repair(
         return (point.objective == price).then_some(point);
     }
 
+    let mut probes = moves::Probes::default();
+
     // Both probes are identical when no switches can be exchanged
     // and no row reserves headroom. Avoid a copy and a repeat search.
-    if lift.switches.contains(&true) || (0..p.num_rows()).any(|i| !lift.free_slack(i, &x)) {
+    if lift.slot.contains(&SWITCH) || (0..p.num_rows()).any(|i| !lift.free_slack(i, &x)) {
         // Prefer a choice with room on all active inequalities.
-        if let Some(point) = moves::probe(&lift, x.clone(), ids, price, &stop) {
+        if let Some(point) = probes.probe(&lift, x.clone(), ids, price, &stop) {
             return Some(point);
         }
     }
 
     // Change the switch priorities before spending the full tolerance.
     lift.goal = Goal::Full;
-    let point = moves::probe(&lift, x, ids, price, &stop)?;
+    let point = probes.probe(&lift, x, ids, price, &stop)?;
 
     // Recenter the result of the fallback search. Keep the verified
     // point if the shorter search fails or is interrupted.
     if !stop() && !lift.has_margin(&point.x) {
         lift.goal = Goal::Polish;
 
-        if let Some(better) = moves::probe(&lift, point.x.clone(), ids, price, &stop) {
+        if let Some(better) = probes.probe(&lift, point.x.clone(), ids, price, &stop) {
             return Some(better);
         }
     }
