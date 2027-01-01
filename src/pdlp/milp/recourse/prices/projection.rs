@@ -147,6 +147,21 @@ impl Model {
             }
         }
 
+        // A common unit price on a fixed demand contributes a
+        // constant. Remove it after charging the cheapest responses
+        // so equivalent objective transfers start from the same LP.
+        for d in &self.demands {
+            let least = d
+                .routes
+                .iter()
+                .map(|&j| base[j])
+                .fold(f64::INFINITY, f64::min);
+
+            for &j in &d.routes {
+                base[j] -= least;
+            }
+        }
+
         let width = cost.len();
         let b = Bounds::new(vec![f64::NEG_INFINITY; self.column.len()], base).ok()?;
 

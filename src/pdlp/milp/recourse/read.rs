@@ -55,7 +55,6 @@ impl Model {
             || p.num_rows() > 4096
             || p.constraints().nnz() > 300_000
             || p.sense() != Sense::Minimize
-            || c.iter().any(|&v| v < 0.)
         {
             return None;
         }
@@ -158,11 +157,11 @@ impl Model {
                 continue;
             }
 
-            if b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
+            if b == 0. || b != h || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.) {
                 continue;
             }
 
-            if b != 0. && entries(p, i).all(|(_, v)| v.signum() == b.signum()) {
+            if entries(p, i).all(|(_, v)| v.signum() == b.signum()) {
                 if b.abs() > 65536. || b.fract() != 0. {
                     return None;
                 }
@@ -180,34 +179,50 @@ impl Model {
                     amount: b.abs() as i64,
                     routes,
                 });
-            } else if b == 0. {
-                let mut takes = vec![0; count + 1];
-                let mut branches = Vec::new();
-                let mut direction = None;
+            }
+        }
 
-                for (j, v) in entries(p, i) {
-                    let s = if c[gate[j]] > 0. {
-                        takes[slot[j]] = 1;
-                        -v
-                    } else {
-                        if branch[j] != 0 {
-                            return None;
-                        }
-                        branch[j] = responses.len();
-                        branches.push(slot[j]);
-                        v
-                    };
+        // Resolve demand membership first. Moving cost through a
+        // response equation can change every flow price, and shifting
+        // an exact choice can give every branch a nonzero fee.
+        for i in 0..p.num_rows() {
+            if rows.lower()[i] != 0.
+                || rows.upper()[i] != 0.
+                || !entries(p, i).all(|(j, v)| gate[j] != n && v.abs() == 1.)
+            {
+                continue;
+            }
 
-                    if direction.replace(s).is_some_and(|old| old != s) {
+            if responses.len() == 32 {
+                return None;
+            }
+
+            let mut takes = vec![0; count + 1];
+            let mut branches = Vec::new();
+            let mut direction = None;
+
+            for (j, v) in entries(p, i) {
+                let s = if primary[j] {
+                    takes[slot[j]] = 1;
+                    -v
+                } else {
+                    if branch[j] != 0 {
                         return None;
                     }
-                }
+                    branch[j] = responses.len();
+                    branches.push(slot[j]);
+                    v
+                };
 
-                if branches.is_empty() || takes.iter().all(|&v| v == 0) {
+                if direction.replace(s).is_some_and(|old| old != s) {
                     return None;
                 }
-                responses.push(response(takes, branches));
             }
+
+            if branches.is_empty() || takes.iter().all(|&v| v == 0) {
+                return None;
+            }
+            responses.push(response(takes, branches));
         }
 
         if !(2..=GROUPS).contains(&demands.len())
@@ -219,16 +234,18 @@ impl Model {
         }
 
         for r in responses.iter().skip(1) {
-            // At most one open gate forces every positive response
-            // onto one branch. For zero flow any branch represents it.
-            if (0..count).any(|j| r.takes[j] != 0 && !primary[column[j]])
-                || !switches.iter().any(|&i| {
-                    let cols = p.constraints().row(i).0;
-                    r.branches
+            // Exclusivity alone allows a free response of zero
+            // volume. Charging the chosen gate also requires one
+            // branch to open even when the response is empty.
+            let charged = r.branches.iter().any(|&j| c[gate[column[j]]] != 0.);
+
+            if !switches.iter().any(|&i| {
+                let cols = p.constraints().row(i).0;
+                (!charged || (cols.len() == r.branches.len() && rows.lower()[i] == rows.upper()[i]))
+                    && r.branches
                         .iter()
                         .all(|&j| cols.contains(&(gate[column[j]] as u32)))
-                })
-            {
+            }) {
                 return None;
             }
         }
@@ -349,7 +366,9 @@ impl Model {
 
         for (j, mut planes) in faces.into_iter().enumerate() {
             if planes.is_empty() {
-                if lo[j] < 0. && c[j] != 0. {
+                // Unpriced auxiliaries may only be dropped when
+                // their objective contribution cannot be negative.
+                if !binary[j] && gate[j] == n && (c[j] < 0. || lo[j] < 0. && c[j] != 0.) {
                     return None;
                 }
 

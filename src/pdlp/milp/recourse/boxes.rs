@@ -229,6 +229,7 @@ impl Workspace {
 
                 let weight = prices.unit[j] - price.as_ref().map_or(0, |p| p.load[j]);
                 let mut rate = unused.unwrap_or_default().add(volume, weight);
+                rate.base += prices.fee[j];
 
                 for (line, &z) in charges.iter().zip(&r.charges) {
                     let kink = &prices.kinks[z];

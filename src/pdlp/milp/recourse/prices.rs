@@ -55,9 +55,15 @@ impl Model {
         for (j, &k) in self.gate.iter().enumerate() {
             unit[j] = ticks(p.objective()[self.column[j]])?;
             fee[j] = ticks(p.objective()[k])?;
-            magnitude += fee[j] as i128;
+            magnitude += fee[j].abs() as i128;
         }
-        magnitude += *unit.iter().max()? as i128 * total * self.responses.len() as i128;
+
+        magnitude +=
+            unit.iter().map(|u| u.abs() as i128).max()? * total * self.responses.len() as i128;
+
+        if magnitude > MAX {
+            return None;
+        }
 
         let mut slopes = vec![0; (n + 1) * self.charges.len()];
 
@@ -205,10 +211,15 @@ impl Model {
         // Every induced unit pays at least the cheapest response rate.
         // Charge that minimum to the primaries that induce the flow.
         for r in &self.responses[1..] {
+            // One branch is charged. Keep the minimum fee in the
+            // root floor and charge only the excess when selecting it.
+            let common = r.branches.iter().map(|&j| fee[j]).min()?;
+            lower += common;
             let cheapest = r.branches.iter().map(|&j| unit[j]).min()?;
 
             for &j in &r.branches {
                 unit[j] -= cheapest;
+                fee[j] -= common;
             }
 
             for (u, &v) in unit.iter_mut().zip(&r.takes) {

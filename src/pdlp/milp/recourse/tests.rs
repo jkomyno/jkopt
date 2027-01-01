@@ -511,3 +511,57 @@ fn recover_each_tariff_face_at_its_own_exact_scale() {
         assert!(bound <= point.objective && point.objective - bound <= 1e-8 * point.objective);
     }
 }
+
+#[test]
+fn moving_prices_across_balances_preserves_the_projection() {
+    for sign in [1., -1.] {
+        let mut p = instance(2.5, sign, true);
+        let projection = Model::read(&p, IDS).unwrap().projection(&p).unwrap();
+        let mut objective = p.objective().to_vec();
+        let mut offset = p.offset();
+
+        // Reprice two demands, the induced response and the
+        // compulsory choice. Individual unit prices can be negative.
+        for (i, w) in [(6, -7.), (7, 3.), (8, -6.), (9, -2.)] {
+            offset -= w * p.row_bounds().lower()[i];
+
+            for (j, a) in read::entries(&p, i) {
+                objective[j] += w * a;
+            }
+        }
+        p.set_objective(objective).unwrap();
+        p.set_offset(offset).unwrap();
+        let repriced = Model::read(&p, IDS).unwrap().projection(&p).unwrap();
+
+        for (a, b) in projection
+            .row_bounds()
+            .upper()
+            .iter()
+            .zip(repriced.row_bounds().upper())
+        {
+            assert!((a - b).abs() < 1e-14);
+        }
+
+        let (point, bound) = trial(&p, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+        assert_eq!(point.objective, optimum(2.5));
+        assert!(bound <= point.objective && point.objective - bound <= 1e-8 * point.objective);
+    }
+}
+
+#[test]
+fn include_the_selected_fee_only_for_a_compulsory_response() {
+    let mut p = instance(2.5, 1., true);
+    let mut cost = p.objective().to_vec();
+    cost[10] = 4.;
+    cost[11] = -5.;
+    p.set_objective(cost).unwrap();
+    let (point, bound) = trial(&p, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+    assert_eq!(point.objective, 22.);
+    assert_eq!(point.x[5], 2.5);
+    assert!(bound <= 22. && 22. - bound <= 22e-8);
+    let mut lo = p.row_bounds().lower().to_vec();
+    lo[9] = 0.;
+    p.set_row_bounds(Bounds::new(lo, p.row_bounds().upper().to_vec()).unwrap())
+        .unwrap();
+    assert!(Model::read(&p, IDS).is_none());
+}
