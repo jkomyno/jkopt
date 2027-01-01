@@ -72,18 +72,20 @@ impl Projection {
 // Prefer priced links so that unpriced ones can be eliminated.
 fn spanning(model: &Model) -> [bool; MAX] {
     let peak = model.edges.iter().map(|e| e.price).max().unwrap_or(0);
-    let mut order: Vec<_> = (0..model.edges.len()).collect();
-    order.sort_by(|&i, &j| {
+    let mut links = std::array::from_fn::<_, MAX, _>(|i| i);
+    let order = &mut links[..model.edges.len()];
+    order.sort_unstable_by(|&i, &j| {
         let a = &model.edges[i];
         let b = &model.edges[j];
         let floor = (peak / 30).max(1);
         (a.price == 0, (a.width + 1) * (b.price + floor))
             .cmp(&(b.price == 0, (b.width + 1) * (a.price + floor)))
+            .then(i.cmp(&j))
     });
     let mut group = std::array::from_fn::<_, LIMIT, _>(|i| i);
     let mut tree = [false; MAX];
 
-    for i in order {
+    for &i in order.iter() {
         let e = &model.edges[i];
         let (a, b) = (group[e.a], group[e.b]);
 
@@ -185,8 +187,7 @@ fn eliminate(
     budget: &Budget<'_>,
 ) -> Option<[bool; MAX]> {
     let mut removed = [false; MAX];
-    let mut pos = Vec::new();
-    let mut neg = Vec::new();
+    let mut links = [[(0u16, 0i16); 3 * LIMIT]; 2];
 
     while rows.len() < 8192 {
         if (budget.stop)() {
@@ -213,22 +214,30 @@ fn eliminate(
             break;
         }
         removed[j] = true;
-        pos.clear();
-        neg.clear();
 
-        for (i, row) in rows.iter().enumerate() {
-            for t in row.entries() {
-                if t.col as usize == j {
-                    let list = if t.coeff > 0 { &mut pos } else { &mut neg };
-                    list.push((i, i64::from(t.coeff)));
-                    break;
+        // A one-sided variable only needs its box. Otherwise each
+        // list fits the product limit and all row indices are below 8192.
+        if pairs(j) > 0 {
+            let mut used = [0; 2];
+
+            for (i, row) in rows.iter().enumerate() {
+                if let Some(t) = row.entries().iter().find(|t| usize::from(t.col) == j) {
+                    let sign = usize::from(t.coeff < 0);
+                    links[sign][used[sign]] = (i as u16, t.coeff);
+                    used[sign] += 1;
                 }
             }
-        }
-        for &(i, u) in &pos {
-            for &(k, v) in &neg {
-                if let Some(q) = combine(model, &rows[i], &rows[k], -v, u) {
-                    rows.push(q);
+            for &(i, u) in &links[0][..used[0]] {
+                for &(k, v) in &links[1][..used[1]] {
+                    if let Some(q) = combine(
+                        model,
+                        &rows[usize::from(i)],
+                        &rows[usize::from(k)],
+                        -i64::from(v),
+                        i64::from(u),
+                    ) {
+                        rows.push(q);
+                    }
                 }
             }
         }
@@ -306,4 +315,44 @@ pub(super) fn reduce(
         tree,
         index,
     })
+}
+
+#[test]
+fn projecting_a_one_sided_column_ignores_the_pair_limit() {
+    let model = Model {
+        n: 2,
+        period: 10,
+        edges: (0..2)
+            .map(|column| super::Edge {
+                a: 0,
+                b: 1,
+                width: 4,
+                price: column as i32,
+                origin: 0,
+                column,
+            })
+            .collect(),
+    };
+
+    let budget = Budget {
+        nodes: 1,
+        steps: 1,
+        stop: &|| false,
+    };
+
+    let tree = spanning(&model);
+
+    for sign in [-1, 1] {
+        let mut row = Row::new(if sign > 0 { 5 } else { 1 });
+        row.push(0, sign).unwrap();
+        row.push(1, 1).unwrap();
+        let mut rows = vec![row.finish().unwrap(); 3 * LIMIT + 1];
+        let removed = eliminate(&model, &mut rows, &tree, &budget).unwrap();
+        assert!(removed[0] && !removed[1]);
+        assert_eq!(rows.len(), 3 * LIMIT + 1);
+        assert!(
+            rows.iter()
+                .all(|r| r.len == 1 && r.terms[0].col == 1 && r.rhs == 1)
+        );
+    }
 }
