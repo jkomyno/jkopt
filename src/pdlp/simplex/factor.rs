@@ -32,15 +32,51 @@ impl Eta {
 
 // Both transposed triangular factors and basis updates are traversed
 // in a fixed order and discarded together on rebuild.
-// Keep the row indices and coefficients contiguous across pivots. A row
-// fits in the CSR index type, but cumulative offsets can exceed u32.
+// One transformation uses a single pivot row and at most one
+// coefficient per row. Both fit the CSR index type. Offsets in the
+// concatenation of all transformations still need the full word.
 struct PackedEta {
-    row: usize,
     diagonal: f64,
-    range: std::ops::Range<usize>,
-    // Dense updates store every coefficient in row order, including
-    // a zero at the pivot. Sparse updates start here in the index buffer.
-    indices: Option<usize>,
+    row: u32,
+    len: u32,
+    start: usize,
+    // A dense update needs no index array. Its sentinel is outside
+    // every possible offset into a vector of u32 row indices.
+    indices: usize,
+}
+
+impl PackedEta {
+    fn new(
+        row: usize,
+        diagonal: f64,
+        range: std::ops::Range<usize>,
+        indices: Option<usize>,
+    ) -> Self {
+        debug_assert!(u32::try_from(row).is_ok() && u32::try_from(range.len()).is_ok());
+        Self {
+            diagonal,
+            row: row as u32,
+            len: range.len() as u32,
+            start: range.start,
+            indices: indices.unwrap_or(usize::MAX),
+        }
+    }
+
+    fn row(&self) -> usize {
+        self.row as usize
+    }
+
+    fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    fn range(&self) -> std::ops::Range<usize> {
+        self.start..self.start + self.len()
+    }
+
+    fn indices(&self) -> Option<usize> {
+        (self.indices != usize::MAX).then_some(self.indices)
+    }
 }
 
 #[derive(Default)]
@@ -58,43 +94,43 @@ impl PackedEtas {
     }
 
     fn entries(&self, e: &PackedEta, start: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
-        self.rows[start..start + e.range.len()]
+        self.rows[start..start + e.len()]
             .iter()
-            .zip(&self.values[e.range.clone()])
+            .zip(&self.values[e.range()])
             .map(|(&i, &v)| (i as usize, v))
     }
 
     fn solve_transpose(&self, e: &PackedEta, x: &mut [f64]) {
-        let mut t = x[e.row];
+        let mut t = x[e.row()];
 
-        if let Some(first) = e.indices {
+        if let Some(first) = e.indices() {
             for (i, v) in self.entries(e, first) {
                 t -= x[i] * v;
             }
         } else {
-            for (&xi, &v) in x.iter().zip(&self.values[e.range.clone()]) {
+            for (&xi, &v) in x.iter().zip(&self.values[e.range()]) {
                 t -= xi * v;
             }
         }
-        x[e.row] = t / e.diagonal;
+        x[e.row()] = t / e.diagonal;
     }
 
     fn solve(&self, start: usize, x: &mut [f64], mut support: Option<&mut Vec<usize>>) {
         let limit = Factor::index_limit(x.len());
 
         for e in &self.pivots[start..] {
-            if x[e.row] == 0. {
+            if x[e.row()] == 0. {
                 continue;
             }
 
-            let t = x[e.row] / e.diagonal;
-            x[e.row] = t;
-            let Some(first) = e.indices else {
+            let t = x[e.row()] / e.diagonal;
+            x[e.row()] = t;
+            let Some(first) = e.indices() else {
                 if let Some(touched) = &mut support {
                     touched.clear();
                 }
 
-                for (xi, &v) in x.iter_mut().zip(&self.values[e.range.clone()]) {
+                for (xi, &v) in x.iter_mut().zip(&self.values[e.range()]) {
                     *xi -= t * v;
                 }
 
@@ -102,9 +138,9 @@ impl PackedEtas {
             };
 
             if let Some(touched) = &mut support {
-                if !touched.is_empty() && touched.len() + e.range.len() <= limit {
+                if !touched.is_empty() && touched.len() + e.len() <= limit {
                     touched.extend(
-                        self.rows[first..first + e.range.len()]
+                        self.rows[first..first + e.len()]
                             .iter()
                             .map(|&i| i as usize),
                     );
@@ -193,11 +229,11 @@ impl Factor {
             for e in updates.iter().rev() {
                 self.updates.solve_transpose(e, x);
 
-                if x[e.row] != 0. {
+                if x[e.row()] != 0. {
                     start = 0;
 
                     if indexed {
-                        touched.push(e.row);
+                        touched.push(e.row());
                     }
                 }
             }
@@ -219,50 +255,50 @@ impl Factor {
             while pending != 0 {
                 let k = u128::BITS - 1 - pending.leading_zeros();
                 let e = &updates[k as usize];
-                let levels = usize::BITS - e.range.len().leading_zeros();
+                let levels = usize::BITS - e.len().leading_zeros();
 
                 // Charge two comparisons per level for indirect reads
                 // during binary search.
-                if let Some(first) = e.indices
+                if let Some(first) = e.indices()
                     && sorted
-                    && e.range.len() > touched.len() * 2 * levels as usize
+                    && e.len() > touched.len() * 2 * levels as usize
                 {
                     // A reader bit already tells us whether an entry
                     // exists. Only search for coefficients we need.
                     // The pivot has its own bit and no stored entry.
-                    let indices = &self.updates.rows[first..first + e.range.len()];
-                    let values = &self.updates.values[e.range.clone()];
-                    let mut t = x[e.row];
+                    let indices = &self.updates.rows[first..first + e.len()];
+                    let values = &self.updates.values[e.range()];
+                    let mut t = x[e.row()];
 
                     for &i in touched.iter() {
-                        if i != e.row && self.readers[i] & (1u128 << k) != 0 {
+                        if i != e.row() && self.readers[i] & (1u128 << k) != 0 {
                             let at = indices
                                 .binary_search(&(i as u32))
                                 .expect("row marked as an update input");
                             t -= x[i] * values[at];
                         }
                     }
-                    x[e.row] = t / e.diagonal;
-                } else if e.indices.is_none() {
-                    let values = &self.updates.values[e.range.clone()];
-                    let mut t = x[e.row];
+                    x[e.row()] = t / e.diagonal;
+                } else if e.indices().is_none() {
+                    let values = &self.updates.values[e.range()];
+                    let mut t = x[e.row()];
 
                     for &i in touched.iter() {
                         t -= x[i] * values[i];
                     }
-                    x[e.row] = t / e.diagonal;
+                    x[e.row()] = t / e.diagonal;
                 } else {
                     self.updates.solve_transpose(e, x);
                 }
 
-                if x[e.row] != 0. {
-                    if sorted && let Err(k) = touched.binary_search(&e.row) {
-                        touched.insert(k, e.row);
+                if x[e.row()] != 0. {
+                    if sorted && let Err(k) = touched.binary_search(&e.row()) {
+                        touched.insert(k, e.row());
                     }
-                    pending |= self.readers[e.row];
+                    pending |= self.readers[e.row()];
 
                     if !first.is_empty() {
-                        start = start.min(first[e.row]);
+                        start = start.min(first[e.row()]);
                     }
                 }
                 pending &= (1u128 << k) - 1;
@@ -383,12 +419,12 @@ impl Factor {
         if !finite {
             self.readers.clear();
         }
-        let update = PackedEta {
+        let update = PackedEta::new(
             row,
             diagonal,
-            indices: (!dense).then_some(first),
-            range: start..self.updates.values.len(),
-        };
+            start..self.updates.values.len(),
+            (!dense).then_some(first),
+        );
         self.updates.pivots.push(update);
     }
 
@@ -581,7 +617,7 @@ impl Factor {
             first.fill(self.transpose.pivots.len());
 
             for (i, e) in self.transpose.pivots.iter().enumerate().rev() {
-                first[e.row] = i;
+                first[e.row()] = i;
             }
         } else {
             first.clear();
@@ -617,12 +653,9 @@ fn transpose_into(
         cursor[row] = start;
 
         if diagonal != 1. || end != start {
-            target.pivots.push(PackedEta {
-                row,
-                diagonal,
-                range: start..end,
-                indices: Some(start),
-            });
+            target
+                .pivots
+                .push(PackedEta::new(row, diagonal, start..end, Some(start)));
         }
     }
     target.rows.resize(end, 0);
@@ -956,6 +989,23 @@ impl Buckets {
 mod tests {
     use super::*;
 
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn packed_pivots_keep_full_offsets_and_separate_dense_columns() {
+        let start = u32::MAX as usize + 10;
+        let range = start..start + 21;
+
+        for first in [Some(0), Some(start - 7), None] {
+            let e = PackedEta::new(u32::MAX as usize - 1, 0.5, range.clone(), first);
+            assert_eq!(e.row(), u32::MAX as usize - 1);
+            assert_eq!(e.len(), 21);
+            assert_eq!(e.range(), range);
+            assert_eq!(e.indices(), first);
+        }
+
+        assert_eq!(size_of::<PackedEta>(), 32);
+    }
+
     #[test]
     fn wide_columns_reuse_capacity_without_rescanning_rejected_buffers() {
         let mut spare = vec![
@@ -1142,7 +1192,7 @@ mod tests {
         let cap = factor.updates.values.capacity();
         factor.update(0, &d, &[]);
         assert_eq!(factor.updates.values.capacity(), cap);
-        assert!(factor.updates.pivots[0].indices.is_some());
+        assert!(factor.updates.pivots[0].indices().is_some());
     }
 
     #[test]
@@ -1168,8 +1218,8 @@ mod tests {
                 d[pivot] = 1.25;
                 factor.update(pivot, &d, &[]);
             }
-            assert!(factor.updates.pivots.iter().any(|e| e.indices.is_none()));
-            assert!(factor.updates.pivots.iter().any(|e| e.indices.is_some()));
+            assert!(factor.updates.pivots.iter().any(|e| e.indices().is_none()));
+            assert!(factor.updates.pivots.iter().any(|e| e.indices().is_some()));
 
             for j in [0, 1, 7, 19, 63, n / 3, n / 2, n - 2, n - 1] {
                 let mut expected = vec![0.; n];
@@ -1348,24 +1398,9 @@ mod tests {
 
         factor.transpose = PackedEtas {
             pivots: vec![
-                PackedEta {
-                    row: 3,
-                    diagonal: 1.,
-                    indices: Some(0),
-                    range: 0..2,
-                },
-                PackedEta {
-                    row: 7,
-                    diagonal: 1.,
-                    indices: Some(2),
-                    range: 2..3,
-                },
-                PackedEta {
-                    row: 11,
-                    diagonal: 2.,
-                    indices: Some(3),
-                    range: 3..4,
-                },
+                PackedEta::new(3, 1., 0..2, Some(0)),
+                PackedEta::new(7, 1., 2..3, Some(2)),
+                PackedEta::new(11, 2., 3..4, Some(3)),
             ],
             rows: vec![4, 11, 4, 14],
             values: vec![1., 1., -1., 0.5],
