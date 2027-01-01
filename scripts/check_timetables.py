@@ -282,11 +282,18 @@ def main():
     )
     parser.add_argument("--timtab2", type=Path)
     parser.add_argument("--nodes", type=int, default=1_000_000_000)
+    parser.add_argument(
+        "--iterations",
+        type=int,
+        help="also cap simplex pivots to compare searches at equal effort",
+    )
     parser.add_argument("--rounds", type=int)
     reference_option(parser)
     args = parser.parse_args()
     if args.exact_references and args.suite != "public":
         parser.error("--exact-references needs --suite public")
+    if args.iterations is not None and args.iterations < 1:
+        parser.error("--iterations needs a positive integer")
     if args.timtab2 and (args.suite != "public" or not args.timtab2.is_file()):
         parser.error("--timtab2 needs --suite public and the MIPLIB 2003 .mps.gz file")
     if args.seed is not None and (
@@ -354,6 +361,7 @@ def main():
                         args.nodes,
                         point,
                         counters=args.counters,
+                        iterations=args.iterations,
                     )
                     result.update(
                         name=path.stem,

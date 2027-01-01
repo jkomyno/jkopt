@@ -4,13 +4,14 @@
 # ///
 """Negative controls for the timetable comparison."""
 
+import io
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import compare_miplib as miplib
-from check_timetables import cached, fares, models, schedule
+from check_timetables import cached, fares, main, models, schedule
 
 MODEL = """NAME clock
 ROWS
@@ -92,7 +93,7 @@ class TimetableTest(unittest.TestCase):
         self.assertEqual(group[0], next(models("generated", 293813)))
         self.assertNotEqual(group[0][1], next(models("generated", 293814))[1])
 
-    def check_run(self, result, *, original=MODEL, export=True):
+    def check_run(self, result, *, original=MODEL, export=True, iterations=None):
         reference = {"status": "opt", "objective": "1", "original": original}
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "clock.mps"
@@ -100,8 +101,39 @@ class TimetableTest(unittest.TestCase):
             point = Path(tmp) / "solver.tsv"
             if export:
                 point.write_text("phase\t1\n")
-            with patch.object(miplib, "solve", return_value=result):
-                return miplib.solve_checked("unused", path, reference, 16, point)
+            with patch.object(miplib, "solve", return_value=result) as solve:
+                row = miplib.solve_checked(
+                    "unused", path, reference, 16, point, iterations=iterations
+                )
+                command = solve.call_args.args[0]
+                if iterations is None:
+                    self.assertNotIn("--iteration-limit", command)
+                else:
+                    i = command.index("--iteration-limit")
+                    self.assertEqual(command[i + 1], str(iterations))
+                return row
+
+    def test_pivot_budget_must_be_positive(self):
+        for value in ("0", "-1"):
+            with patch("sys.argv", ["check_timetables", "--iterations", value]):
+                with patch("sys.stderr", new_callable=io.StringIO) as error:
+                    with self.assertRaises(SystemExit) as exc:
+                        main()
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("--iterations needs a positive integer", error.getvalue())
+
+    def test_pivot_limit_verifies_a_partial_point_without_awarding_a_pass(self):
+        trial = dict(status="IterationLimit", objective=1, bound=0, solve_s=0.1)
+        row = self.check_run(dict(trial, iterations=31), iterations=31)
+        self.assertEqual((row["verified"], row["accepted"], row["gap"]), (1, 0, 1))
+        for used, cap in ((31, None), (30, 31), (32, 31), ("", 31)):
+            row = self.check_run(dict(trial, iterations=used), iterations=cap)
+            self.assertTrue(row["check"])
+            self.assertFalse(row["verified"])
+        trial.update(status="Optimal", bound=1)
+        for used in (0, 30, 31, 32):
+            row = self.check_run(dict(trial, iterations=used), iterations=31)
+            self.assertEqual(row["accepted"], used <= 31)
 
     def test_missing_points_and_invalid_bounds_never_get_gap_credit(self):
         for bound, error in [(0, False), (2, True)]:

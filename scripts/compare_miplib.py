@@ -294,8 +294,9 @@ def solve(command, path, wall, *, counters=False):
     return run
 
 
-def run_local(binary, path, nodes, point, *, counters=False):
+def run_local(binary, path, nodes, point, *, counters=False, iterations=None):
     """Run one single-threaded jkopt solve under the one-second MILP budget."""
+    limit = [] if iterations is None else ["--iteration-limit", str(iterations)]
     return solve(
         [
             binary,
@@ -311,6 +312,7 @@ def run_local(binary, path, nodes, point, *, counters=False):
             "1",
             "--node-limit",
             str(nodes),
+            *limit,
             "--search-stats",
             "--solution",
             point,
@@ -321,14 +323,20 @@ def run_local(binary, path, nodes, point, *, counters=False):
     )
 
 
-def solve_checked(binary, path, reference, nodes, point, *, counters=False):
+def solve_checked(binary, path, reference, nodes, point, *, counters=False, iterations=None):
     """Run a one-second minimization and check the exported point in original units.
 
     Use a fresh solution path in a temporary directory for each call. If the
     solver saw permuted rows or columns, pass the original MPS in the reference.
     """
-    result = run_local(binary, path, nodes, point, counters=counters)
+    result = run_local(binary, path, nodes, point, counters=counters, iterations=iterations)
     error = audit(reference, result)
+    if iterations is not None:
+        used = str(result.get("iterations", ""))
+        if not used.isdecimal() or int(used) > iterations:
+            error = error or "missing or excessive iteration count"
+        elif result["status"] == "IterationLimit" and int(used) != iterations:
+            error = error or "iteration count does not reach the stated limit"
     if "objective" in result:
         try:
             original = path
@@ -340,7 +348,8 @@ def solve_checked(binary, path, reference, nodes, point, *, counters=False):
             result["residual"] = checked.getvalue().strip().split("\t")[-1]
         except (OSError, ValueError) as exc:
             error = f"{error} {exc}".strip()
-    if result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
+    capped = iterations is not None and result["status"] == "IterationLimit"
+    if not capped and result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
         error = error or result.get("detail") or result["status"]
     result["verified"] = int(not error and "residual" in result)
     result.pop("gap", None)
