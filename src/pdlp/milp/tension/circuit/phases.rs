@@ -72,7 +72,8 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
         link.bias -= shift as i32;
     }
 
-    links.sort_unstable_by(|a, b| a.cost.cmp(&b.cost));
+    links.sort_unstable_by(|a, b| a.cost[..p].cmp(&b.cost[..p]));
+
     Some(links)
 }
 
@@ -211,15 +212,19 @@ fn profile(link: &Link, p: usize, level: i32) -> [i32; LIMIT * 2] {
 // final bit position. Exclude padding before sampling a rank.
 fn choices(score: &Phases, p: usize, limit: i32) -> u64 {
     let mut mask = 0u64;
+
     for block in score.as_chunks::<32>().0.iter().rev() {
         let mut cols = [0u32; 8];
+
         for (i, costs) in block.as_chunks::<8>().0.iter().enumerate() {
             for j in 0..8 {
                 cols[j] |= u32::from(costs[j] <= limit) << (i * 8 + j);
             }
         }
+
         mask = (mask << 32) | u64::from(cols.into_iter().fold(0, |x, y| x | y));
     }
+
     mask & (u64::MAX >> (LIMIT - p))
 }
 
@@ -235,12 +240,13 @@ struct Search {
 impl Search {
     fn new(period: i32, mut links: Vec<Link>, terms: Vec<u16>) -> Self {
         let p = period as usize;
-        let same = |a: &Link, b: &Link| a.narrow == b.narrow && a.cost == b.cost;
+        let same = |a: &Link, b: &Link| a.narrow == b.narrow && a.cost[..p] == b.cost[..p];
         let size = links
             .chunk_by(same)
             .map(|group| if group[0].narrow { 2 } else { LEVELS.len() })
             .sum();
         let mut tables = Vec::with_capacity(size);
+
         for group in links.chunk_by_mut(same) {
             let (link, others) = group.split_first_mut().unwrap();
 
@@ -319,6 +325,7 @@ impl Search {
                 *v += *c;
             }
         }
+
         let best = *score[..p].iter().min().unwrap();
 
         // Zero shift wins ties when no random choice is requested.
@@ -478,6 +485,7 @@ mod tests {
 
             for link in &engine.links {
                 let origin = link.b as i32 - 1;
+
                 for d in 1 - p..p {
                     let k = engine.modulo[(d + link.bias) as usize] as usize;
                     let lag = (d - origin).rem_euclid(p);
@@ -495,6 +503,7 @@ mod tests {
     #[test]
     fn both_orientations_sum_the_same_circular_arcs_as_a_direct_scan() {
         let mut draw = random_index(982147);
+
         for p in 2..=LIMIT {
             let links = (0..12)
                 .map(|i| Link {
@@ -514,6 +523,7 @@ mod tests {
                 reverse: 6,
                 end: 12,
             };
+
             for level in 0..LEVELS.len() {
                 let mut x = std::array::from_fn(|_| draw(p) as i32);
                 let mut expected = x;
