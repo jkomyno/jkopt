@@ -341,13 +341,14 @@ impl Model {
 
                 continue;
             }
-            if planes.len() < 2 || charges.len() >= 256 {
+            if planes.len() < 2 || charges.len() >= super::MAX_CHARGES {
                 return None;
             }
 
             planes.sort_unstable_by(|&a, &b| rhs(p, b).total_cmp(&rhs(p, a)));
             responses[owners[j]].charges.push(charges.len());
             charges.push(Charge {
+                increment: false,
                 col: j,
                 faces: planes,
             });

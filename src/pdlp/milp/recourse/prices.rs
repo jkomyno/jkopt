@@ -1,5 +1,5 @@
-//! The LP selects a convex combination of two affine costs for each
-//! resource. Its solution need not be optimal or even dual feasible.
+//! The LP prices each change of slope using a convex combination
+//! of two affine costs. Its solution need not be optimal or even dual feasible.
 //! Reprice all routes independently with downward-rounded coefficients.
 
 use super::read::{entries, rhs};
@@ -100,7 +100,7 @@ impl Model {
                     let j = self.slot[j];
                     let slope = -s * v * w;
 
-                    if t == 0 {
+                    if t == 0 && !z.increment {
                         base[j] += slope;
                     }
                     matrix.push((j, i, if t == 0 { slope } else { -slope }));
@@ -114,6 +114,26 @@ impl Model {
 
             for (j, v) in entries(p, row.row) {
                 matrix.push((self.slot[j], t, -v.abs()));
+            }
+        }
+
+        // Every induced unit must take a branch. Move the cheapest
+        // base price to the triggering flows before running simplex.
+        for r in &self.responses[1..] {
+            let least = r
+                .branches
+                .iter()
+                .map(|&j| base[j])
+                .fold(f64::INFINITY, f64::min);
+
+            for &j in &r.branches {
+                base[j] -= least;
+            }
+
+            for (price, &v) in base.iter_mut().zip(&r.takes) {
+                if v != 0 {
+                    *price += least;
+                }
             }
         }
 
@@ -217,7 +237,7 @@ impl Model {
                 return None;
             }
 
-            lower += a + mix(-threshold, fraction);
+            lower += if z.increment { 0 } else { a } + mix(-threshold, fraction);
 
             for ((delta, &start), u) in slope.iter_mut().zip(&first).zip(&mut unit) {
                 if *delta < start || start < 0 {
@@ -225,7 +245,7 @@ impl Model {
                 }
 
                 *delta -= start;
-                *u += start + mix(*delta, fraction);
+                *u += if z.increment { 0 } else { start } + mix(*delta, fraction);
             }
 
             kinks.push(Kink {
@@ -325,5 +345,104 @@ impl Model {
             kinks,
             slopes,
         })
+    }
+}
+
+// Along any ray of nonnegative flow, the slopes of consecutive
+// planes differ by d and their intercepts by -t. The ordering test
+// d_next * t <= d * t_next is componentwise, so no later difference
+// can be positive while an earlier one is negative. The maximum is
+// the first plane plus the positive parts of successive differences.
+// Check the actual rounded coefficients used by the bound.
+impl Model {
+    fn ordered(&self, p: &Problem, charge: &super::Charge, scratch: &mut Vec<i64>) -> Option<bool> {
+        let width = self.column.len();
+        scratch.resize(3 * width, 0);
+        let price = |x| ticks(rounding::product(p.objective()[charge.col], x).0);
+        let mut last = 0;
+        let mut previous_drop = 0;
+
+        for (t, &(i, s)) in charge.faces.iter().enumerate() {
+            let dest = (t % 3) * width;
+            scratch[dest..dest + width].fill(0);
+
+            let intercept = price(rhs(p, (i, s)))?;
+
+            for (j, c) in entries(p, i) {
+                if j != charge.col {
+                    scratch[dest + self.slot[j]] = price(-s * c)?;
+                }
+            }
+
+            if t == 0 {
+                last = intercept;
+                continue;
+            }
+            let drop = last - intercept;
+
+            if drop < 0 {
+                return Some(false);
+            }
+
+            let prior = (t + 2) % 3 * width;
+            let older = (t + 1) % 3 * width;
+
+            for j in 0..width {
+                let b = scratch[prior + j];
+                let delta = scratch[dest + j] - b;
+
+                if delta < 0
+                    || (t >= 2
+                        && i128::from(delta) * i128::from(previous_drop)
+                            > i128::from(b - scratch[older + j]) * i128::from(drop))
+                {
+                    return Some(false);
+                }
+            }
+
+            last = intercept;
+            previous_drop = drop;
+        }
+        Some(true)
+    }
+
+    pub(super) fn split_tariffs(&mut self, p: &Problem) -> Option<()> {
+        if self
+            .charges
+            .iter()
+            .map(|z| z.faces.len() - 1)
+            .sum::<usize>()
+            > super::MAX_CHARGES
+        {
+            return Some(());
+        }
+
+        let mut scratch = Vec::new();
+
+        for k in 0..self.responses.len() {
+            let n = self.responses[k].charges.len();
+
+            for a in 0..n {
+                let i = self.responses[k].charges[a];
+                let charge = &self.charges[i];
+
+                if charge.faces.len() <= 2 || !self.ordered(p, charge, &mut scratch)? {
+                    continue;
+                }
+
+                // Keep the first pair in place. Each extra pair adds
+                // just its change in cost to the same output column.
+                for t in 1..self.charges[i].faces.len() - 1 {
+                    self.responses[k].charges.push(self.charges.len());
+                    self.charges.push(super::Charge {
+                        increment: true,
+                        col: self.charges[i].col,
+                        faces: self.charges[i].faces[t..t + 2].to_vec(),
+                    });
+                }
+                self.charges[i].faces.truncate(2);
+            }
+        }
+        Some(())
     }
 }

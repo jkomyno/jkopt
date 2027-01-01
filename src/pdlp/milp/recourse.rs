@@ -3,7 +3,7 @@
 //! A demand can be split over several paid routes. Each response
 //! reroutes all flow on a subset of those routes onto one free branch.
 //! Other demands share capacity and convex usage charges with the
-//! responses. Price the first two faces of every charge jointly, then
+//! responses. Price ordered changes in marginal cost jointly, then
 //! search only route sets affordable at those prices.
 
 use super::{Bounds, Incumbent, Problem, candidate, rounding};
@@ -15,6 +15,7 @@ mod search;
 mod support;
 
 const GROUPS: usize = 24;
+const MAX_CHARGES: usize = 256;
 const SPLITS: usize = 4;
 const Q: f64 = (1_u64 << 41) as f64;
 
@@ -38,6 +39,8 @@ struct Limit {
 }
 
 struct Charge {
+    // Only the first pair contributes its initial affine price.
+    increment: bool,
     col: usize,
     // Row and sign for z >= intercept + slope . flow.
     faces: Vec<(usize, f64)>,
@@ -101,7 +104,8 @@ pub(super) fn trial(
     found: impl FnMut(),
     mut solve: impl FnMut(&Problem) -> Option<super::super::Solution>,
 ) -> Option<(Incumbent, f64)> {
-    let model = Model::read(p, ids)?;
+    let mut model = Model::read(p, ids)?;
+    model.split_tariffs(p)?;
     let projection = model.projection(p)?;
 
     if stop() {

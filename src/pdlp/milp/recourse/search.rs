@@ -149,7 +149,14 @@ impl Model {
                         .filter(|&(j, _)| j != z.col)
                         .fold(rhs(p, (i, s)), |sum, (j, a)| sum - s * a * point[j])
                 })
-                .fold(p.var_bounds().lower()[z.col], f64::max);
+                .fold(
+                    if z.increment {
+                        point[z.col]
+                    } else {
+                        p.var_bounds().lower()[z.col]
+                    },
+                    f64::max,
+                );
         }
 
         point

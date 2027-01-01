@@ -124,7 +124,8 @@ fn compression_shares_the_projection_budget() {
     lo[0] = 1.5;
     hi[0] = 1.5;
     p.set_var_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
-    let model = Model::read(&p, IDS).unwrap();
+    let mut model = Model::read(&p, IDS).unwrap();
+    model.split_tariffs(&p).unwrap();
     let projection = model.projection(&p).unwrap();
     let settings = Settings {
         tolerance: 1e-8,
@@ -242,4 +243,52 @@ fn route_tables_skip_interleaved_switches_and_charge_columns() {
         assert_eq!(x.objective, optimum(2.5));
         assert_eq!(x.x[map(0)], 2.5);
     }
+}
+
+#[test]
+fn separate_ordered_tariff_changes_for_independent_prices() {
+    for sign in [1., -1.] {
+        for amount in [1.5, 2.5, 4., 5.] {
+            let p = instance(amount, sign, true);
+
+            for weights in [[0., 0.], [1., 1.], [0., 1.], [0.25, 0.875]] {
+                let mut model = Model::read(&p, IDS).unwrap();
+                model.split_tariffs(&p).unwrap();
+                assert_eq!(model.charges.len(), 2);
+                assert!(!model.charges[0].increment);
+                assert!(model.charges[1].increment);
+                let prices = model.prices(&p, &weights).unwrap();
+                let (point, bound) = model
+                    .search(&p, IDS, 1e-8, &prices, || false, || {})
+                    .unwrap();
+
+                let exact = optimum(amount);
+                assert_eq!(point.objective, exact);
+                assert!(bound <= exact && exact - bound <= exact * 1e-8);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_later_face_can_skip_an_intermediate_rate() {
+    let mut p = instance(2.5, 1., true);
+    let mut limits = p.row_bounds().lower().to_vec();
+    *limits.last_mut().unwrap() = -1.5;
+    p.set_row_bounds(Bounds::new(limits, p.row_bounds().upper().to_vec()).unwrap())
+        .unwrap();
+    // At total load 2 the third face beats both earlier ones,
+    // even though the second has yet to reach the first.
+    let mut model = Model::read(&p, IDS).unwrap();
+    model.split_tariffs(&p).unwrap();
+    assert_eq!(model.charges.len(), 1);
+    assert_eq!(model.charges[0].faces.len(), 3);
+    let prices = model.prices(&p, &[0.75]).unwrap();
+    let (point, bound) = model
+        .search(&p, IDS, 1e-8, &prices, || false, || {})
+        .unwrap();
+
+    let expected = optimum(2.5) + 2.5;
+    assert_eq!(point.objective, expected);
+    assert!(bound <= expected);
 }
