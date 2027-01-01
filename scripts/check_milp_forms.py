@@ -57,6 +57,7 @@ GENERATED = (
     "covers",
     "grouped-covers",
     "overlap-covers",
+    "linked-covers",
     "inventory",
     "stock-prices",
     "shared-lots",
@@ -412,13 +413,14 @@ def generated(seed, count, panel="generated"):
             "split-bills": stock.SPLIT,
         }[panel]
         families = [(stock, suite) for suite in suites]
-    elif panel in ("covers", "grouped-covers", "overlap-covers"):
+    elif panel in ("covers", "grouped-covers", "overlap-covers", "linked-covers"):
         import check_switch_covers as covers
 
         suites = {
             "covers": covers.SMALL,
             "grouped-covers": covers.GROUPED,
             "overlap-covers": covers.OVERLAP,
+            "linked-covers": covers.LINKED,
         }[panel]
         families = [(covers, suite) for suite in suites]
     elif panel in ("switch-paths", "branched-paths", "mesh-paths"):

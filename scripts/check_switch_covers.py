@@ -186,11 +186,68 @@ def overlap(seed, suite):
     return Case(n, rows, flip, suite, witness, g)
 
 
+LINKED = ("regular", "ragged", "double", "weighted-links", "layers", "loose-links")
+
+
+def linked(seed, suite):
+    """Random regular incidence graphs, including unequal group sizes."""
+    rng = Random(seed + 1013 * LINKED.index(suite))
+    g = rng.randint(6, 12)
+    degree = rng.randint(2, 5)
+    size = rng.randint(5, 9)
+    sizes = [
+        rng.randint(4, 10) if suite in ("ragged", "weighted-links") else size
+        for _ in range(g)
+    ]
+    n = sum(sizes)
+    pool = list(range(n))
+    rng.shuffle(pool)
+    groups = []
+    witness = set()
+    for count in sizes:
+        members = pool[:count]
+        del pool[:count]
+        groups.append(members)
+        witness.update(members[: rng.randint(1, count // 2)])
+
+    # Swap the endpoints of two edges, preserving every degree.
+    # Diagonal edges remain so each column can carry a second unit
+    # on exactly one row without changing the aggregate certificate.
+    links = [[(i + j) % g for j in range(degree)] for i in range(g)]
+    for _ in range(8 * g * degree):
+        a, b = rng.sample(links, 2)
+        i, j = rng.randrange(1, degree), rng.randrange(1, degree)
+        if a[i] not in b and b[j] not in a:
+            a[i], b[j] = b[j], a[i]
+    rows = []
+    for i, neighbors in enumerate(links):
+        w = {
+            j: 2 if k == i and suite in ("double", "weighted-links") else 1
+            for k in neighbors
+            for j in groups[k]
+        }
+        rows.append((w, sum(w[j] for j in witness & w.keys())))
+
+    high = 9 if suite in ("layers", "weighted-links") else 2
+    for _ in range(n):
+        cols = rng.sample(range(n), rng.randint(3, 14))
+        w = {j: rng.randint(1, high) for j in cols}
+        d = sum(w[j] for j in witness & w.keys())
+        if suite != "layers":
+            d -= rng.randint(0, max(1, d // (2 if suite == "loose-links" else 3)))
+        if d > 0:
+            rows.append((w, d))
+    flip = {i for i in range(n) if rng.choice((True, False))}
+    return Case(n, rows, flip, suite, witness, g)
+
+
 def generate(seed, suite):
     if suite in SMALL:
         return small(seed, suite)
     if suite in GROUPED:
         return grouped(seed, suite)
+    if suite in LINKED:
+        return linked(seed, suite)
     if suite in OVERLAP:
         return overlap(seed, suite)
     raise ValueError(f"unknown cover suite {suite}")

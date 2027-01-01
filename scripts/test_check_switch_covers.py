@@ -33,11 +33,28 @@ class SwitchCovers(KnownOptimum):
         with self.assertRaises(ValueError):
             covers.optimum(case)
 
+    def test_linked_degrees_and_lower_bounds(self):
+        for suite in covers.LINKED:
+            sizes = set()
+            for seed in range(144028, 144060):
+                case = covers.generate(seed, suite)
+                load = [0] * case.n
+                for row, demand in case.rows[:case.groups]:
+                    sizes.add(len(row))
+                    self.assertGreater(demand, 0)
+                    for j, weight in row.items():
+                        load[j] += weight
+                self.assertEqual(len(set(load)), 1)
+                self.assertGreaterEqual(load[0], 2)
+                self.assertEqual(covers.minimum(case), len(case.witness))
+            self.assertGreater(len(sizes), 1)
+
     def test_permuted_covers_match_independent_optima(self):
         for panel, suites in (
             ("covers", covers.SMALL),
             ("grouped-covers", covers.GROUPED),
             ("overlap-covers", covers.OVERLAP),
+            ("linked-covers", covers.LINKED),
         ):
             examples = list(generated(537146, 1, panel))
             self.assertEqual(len(examples), len(suites))
