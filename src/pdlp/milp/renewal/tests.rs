@@ -498,6 +498,7 @@ fn selective_credit(width: f64) {
     let ids = (0..p.num_vars()).collect::<Vec<_>>();
     let flags = super::orientations(&p, &ids, &|| false)
         .unwrap()
+        .map(|q| q.map(|(reverse, _)| reverse))
         .collect::<Vec<_>>();
     assert_eq!(flags[3], Some(false));
     assert_eq!(flags[5], Some(false));
@@ -574,12 +575,12 @@ fn reverse_a_setup_without_rounding_the_mandatory_sale_credit() {
 }
 
 #[test]
-fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
-    // An extra ulp of credit per sale cannot pay for an extra unit
-    // of integer spending. Removing all three compulsory sales would
-    // make the opening budget inexact. The shifted purchase must still
-    // recover its full range of zero through two units.
-    for seed in 3..17 {
+fn translated_purchases_preserve_the_exact_opening_credit() {
+    // A one-ulp increase in sale credit cannot fund a unit of integer
+    // spending. On negative coordinates it is the larger coefficient
+    // that gives the buyer more credit. Reversing the coordinate
+    // change must preserve the purchase range and the stock equation.
+    for (seed, sale) in (3..17).flat_map(|seed| [3., -5., -9.].map(|sale| (seed, sale))) {
         let p = fixture(seed, false);
         let mut a = p.constraints().clone();
         let mut lo = p.row_bounds().lower().to_vec();
@@ -589,8 +590,8 @@ fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
         lower[0] = -7.;
         upper[0] = -5.;
         upper[2] = 1.;
-        lower[3] = 3.;
-        upper[3] = 5.;
+        lower[3] = sale;
+        upper[3] = sale + 2.;
 
         for r in 0..p.num_rows() {
             let (cols, vs) = a.row_mut(r);
@@ -598,14 +599,18 @@ fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
             for (&j, v) in cols.iter().zip(vs) {
                 let delta = match j {
                     0 => -7.,
-                    3 => 3.,
+                    3 => sale,
                     _ => continue,
                 };
                 lo[r] += *v * delta;
                 hi[r] += *v * delta;
 
                 if j == 3 && *v < 0. {
-                    *v = v.next_down();
+                    *v = if sale > 0. {
+                        v.next_down()
+                    } else {
+                        v.next_up()
+                    };
                 }
             }
         }
@@ -617,16 +622,29 @@ fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
         )
         .unwrap();
         let ids = (0..p.num_vars()).rev().collect::<Vec<_>>();
+
+        if sale < 0. {
+            let orientation = super::orientations(&p, &ids, &|| false)
+                .unwrap()
+                .nth(3)
+                .unwrap();
+            assert!(
+                matches!(orientation, Some((false, 1..=127))),
+                "seed {seed} sale {sale} {orientation:?}"
+            );
+        }
+
         let expected = enumerate(seed, 0, [1, 0, 1, 0], [[4, 4], [3, 3]]) as f64;
         let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
         assert_eq!(
             result.status,
             crate::MilpStatus::Optimal,
-            "seed {seed} {result:?}"
+            "seed {seed} sale {sale} {result:?}"
         );
         assert_eq!(result.nodes, 0);
         assert_eq!(result.best_bound, Some(expected));
         let point = result.incumbent.unwrap();
+        assert_eq!(point.x[2] + point.x[3], 1. + sale);
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, expected);
     }
@@ -696,7 +714,7 @@ fn inventory_signs_follow_the_same_flows_in_either_coordinate_system() {
         .with_offset(offset)
         .unwrap();
         let flags = super::orientations(&p, &ids, &|| false).unwrap();
-        assert!(flags.eq(reversed.into_iter().map(Some)));
+        assert!(flags.eq(reversed.into_iter().map(|reverse| Some((reverse, 0)))));
     }
 }
 

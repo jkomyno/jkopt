@@ -2,7 +2,7 @@
 //! from their incidence in service and spending rows. These hints
 //! select coordinates only. The reader still checks the entire model.
 
-use super::super::reduce::{consecutive, movable, shifted};
+use super::super::reduce::{consecutive, movable, shift, shifted};
 use super::{LIFE, Problem, model::shape};
 
 // The reader caps both dimensions at 2048 and service life at LIFE.
@@ -19,7 +19,7 @@ pub(in crate::pdlp::milp) fn orientations(
     p: &Problem,
     ids: &[usize],
     stop: &dyn Fn() -> bool,
-) -> Option<impl Iterator<Item = Option<bool>>> {
+) -> Option<impl Iterator<Item = Option<(bool, u8)>>> {
     if !shape(p, ids) || p.objective().iter().filter(|&&c| c != 0.).take(4).count() < 4 {
         return None;
     }
@@ -112,9 +112,8 @@ pub(in crate::pdlp::milp) fn orientations(
         cols[old].next = Some(kept as u16);
     }
 
-    // Translate wider counters only by their lower endpoint. Only
-    // switches have a second orientation. Use exactly the same map
-    // in the opening balance and in the final column selection.
+    // Only switches can reverse. Use the same orientation in the
+    // opening balance and in the final column selection.
     let direction = move |j: usize, item: &Item| {
         let (l, h) = (vars.lower()[j], vars.upper()[j]);
 
@@ -127,6 +126,7 @@ pub(in crate::pdlp::milp) fn orientations(
 
     let mut opening = None;
     let mut credits = 0_u16;
+    let mut positive = 0_u16;
 
     for r in 0..p.num_rows() {
         let (ix, v) = a.row(r);
@@ -158,53 +158,141 @@ pub(in crate::pdlp::milp) fn orientations(
         if sale
             && !previous[usize::from(t)]
             && cols[active].period == Some(t)
-            && vars.lower()[other] > 0.
+            && vars.lower()[other] != 0.
             && direction(other, &cols[other]) == Some(false)
         {
-            // A mandatory sale of opening stock can keep its original
-            // origin. In later periods the preceding stock is variable.
+            // Only a sale of opening stock can keep a constant
+            // credit. Later periods depend on the preceding stock.
             if *opening.get_or_insert(t) != t || credits.count_ones() as usize >= 2 * (LIFE - 1) {
                 return None;
             }
             cols[other].credit = credits.checked_add(1)?;
             credits |= cols[other].credit;
+
+            if vars.lower()[other] > 0. {
+                positive |= cols[other].credit;
+            }
         }
     }
 
-    // Removing compulsory sales can make the opening balance
-    // unrepresentable. Try moving all endpoints, then leaving
-    // opening sales in place. At most two classes of LIFE ages.
-    let mut keep = 0;
+    let sales = if let Some(t) = opening {
+        retain_sales(p, &cols, usize::from(t), positive, direction, stop)?
+    } else {
+        Sales::default()
+    };
 
-    if let Some(t) = opening {
-        let r = usize::from(t);
-        let (ix, w) = a.row(r);
-        let side = if rows.upper()[r].is_finite() {
-            rows.upper()[r]
-        } else {
-            rows.lower()[r]
-        };
+    Some(cols.into_iter().enumerate().map(move |(j, c)| {
+        let reverse = direction(j, &c).filter(|_| c.credit & sales.kept == 0)?;
+        let base = sales.moved.filter(|&(i, _)| i == j).map_or(0, |(_, v)| v);
+        Some((reverse, base))
+    }))
+}
 
-        keep = std::iter::once(0)
-            .chain((1..=credits).rev())
-            .take_while(|_| !stop())
-            .find(|&mask| {
-                let terms = ix.iter().zip(w).filter_map(|(&j, &v)| {
-                    let j = j as usize;
-                    let origin = if direction(j, &cols[j])? {
-                        vars.upper()[j]
-                    } else {
-                        vars.lower()[j]
-                    };
-                    (origin != 0. && cols[j].credit & mask == 0).then_some([origin, v])
-                });
-                shifted(side, terms).is_some()
-            })?;
+#[derive(Default)]
+struct Sales {
+    kept: u16,
+    moved: Option<(usize, u8)>,
+}
+
+// The credit for a mandatory sale is a constant in the opening
+// budget. Its value need not be representable after shifting the
+// whole domain to zero. Test the complete dot product each time.
+fn retain_sales(
+    p: &Problem,
+    cols: &[Item],
+    row: usize,
+    positive: u16,
+    direction: impl Fn(usize, &Item) -> Option<bool>,
+    stop: &dyn Fn() -> bool,
+) -> Option<Sales> {
+    let vars = p.var_bounds();
+    let rows = p.row_bounds();
+    let (ix, w) = p.constraints().row(row);
+    let side = if rows.upper()[row].is_finite() {
+        rows.upper()[row]
+    } else {
+        rows.lower()[row]
+    };
+
+    let exact = |mask: u16, change: Option<(usize, f64)>| {
+        let terms = ix.iter().zip(w).filter_map(|(&j, &v)| {
+            let j = j as usize;
+
+            if cols[j].credit & mask != 0 {
+                return None;
+            }
+
+            let origin = if let Some((_, x)) = change.filter(|&(k, _)| k == j) {
+                x
+            } else if direction(j, &cols[j])? {
+                vars.upper()[j]
+            } else {
+                vars.lower()[j]
+            };
+            (origin != 0.).then_some([origin, v])
+        });
+        shifted(side, terms).is_some()
+    };
+
+    if exact(0, None) {
+        return Some(Sales::default());
     }
 
-    Some(
-        cols.into_iter()
-            .enumerate()
-            .map(move |(j, c)| direction(j, &c).filter(|_| c.credit & keep == 0)),
-    )
+    // Only positive lower bounds can survive unchanged. Enumerate
+    // their subsets without visiting bits for negative origins.
+    let mut mask = positive;
+
+    while mask != 0 {
+        if stop() {
+            return None;
+        }
+
+        if exact(mask, None) {
+            return Some(Sales {
+                kept: mask,
+                moved: None,
+            });
+        }
+        mask = (mask - 1) & positive;
+    }
+
+    // Retain a smaller compulsory amount in one sale. It affects
+    // just the opening stock equation and its sale credit. The
+    // stock reader accepts at most 127 units in a class. Only
+    // translate when both bounds survive the same exact shift.
+    for base in 1..=127 {
+        if stop() {
+            return None;
+        }
+
+        for &j in ix {
+            let j = j as usize;
+            let bit = cols[j].credit;
+
+            if bit == 0 || direction(j, &cols[j]) != Some(false) {
+                continue;
+            }
+            let Some(anchor) = shift(vars.lower()[j], f64::from(base)) else {
+                continue;
+            };
+
+            if !shift(vars.upper()[j], anchor).is_some_and(|u| u <= 127.) {
+                continue;
+            }
+
+            // Try the remaining sales all at zero, then retain
+            // any that already had a positive lower bound.
+            let kept = positive & !bit;
+
+            for mask in std::iter::once(0).chain((kept != 0).then_some(kept)) {
+                if exact(mask, Some((j, anchor))) {
+                    return Some(Sales {
+                        kept: mask,
+                        moved: Some((j, base)),
+                    });
+                }
+            }
+        }
+    }
+    None
 }
