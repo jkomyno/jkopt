@@ -25,6 +25,7 @@ pub(super) struct Projection {
 }
 
 pub(super) mod branch;
+pub(super) mod choices;
 
 const MAX_SWITCHES: usize = 256;
 

@@ -1,0 +1,327 @@
+use super::{Arc, Choices, Clause, Distances, Model, Optimizer, OptionArc, solve};
+use crate::{Bounds, Csr, Problem, pdlp::milp::random_index};
+
+const CLOCKS: usize = 4;
+const REWARDS: usize = 5;
+const GATES: usize = 10;
+const FIRST: usize = CLOCKS + REWARDS;
+const COLS: usize = FIRST + GATES;
+
+// Independent oracle. For fixed coordinates all affordable switches
+// may be on together. Enumerate each integral clock vector and every
+// selection of rewards without using any paths or conflict bounds.
+fn enumerate(
+    arcs: &[(usize, usize, i32)],
+    groups: &[(usize, usize)],
+    cost: &[f64],
+    preferred: usize,
+) -> f64 {
+    let mut best = f64::INFINITY;
+
+    for code in 0..1usize << (2 * CLOCKS) {
+        let t = |i: usize| ((code >> (2 * i)) & 3) as i32 - 1;
+
+        if t(1) < t(0) {
+            continue;
+        }
+
+        let mut on = 0;
+
+        for (i, &(u, v, w)) in arcs.iter().enumerate() {
+            if t(v) - t(u) >= w {
+                on |= 1usize << i;
+            }
+        }
+
+        for set in 0..1usize << REWARDS {
+            if groups
+                .iter()
+                .any(|&(need, options)| need & set == need && options & on == 0)
+            {
+                continue;
+            }
+
+            let actual = (!(set ^ preferred)) & ((1 << REWARDS) - 1);
+            let value = cost
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| actual & (1 << j) != 0)
+                .map(|(_, c)| *c)
+                .sum::<f64>();
+            best = best.min(value);
+        }
+    }
+
+    best
+}
+
+#[test]
+fn signed_weighted_switches_match_exhaustive_coordinates_and_subsets() {
+    let mut draw = random_index(135773);
+    let mut interior = 0;
+
+    for seed in 0..160 {
+        let mut cost = vec![0.; COLS];
+        let mut preferred = 0;
+
+        for j in 0..REWARDS {
+            let one = draw(2) == 0;
+            preferred |= usize::from(one) << j;
+            cost[CLOCKS + j] = (1 + draw(13)) as f64 * if one { -0.375 } else { 0.375 };
+        }
+
+        let mut arcs = Vec::new();
+        let mut enabled = 0;
+        let mut entries = Vec::new();
+        let mut lo = Vec::new();
+        let mut hi = Vec::new();
+        let mut add = |terms: &[(usize, i32)], side: i32, scale: f64| {
+            let i = lo.len();
+            entries.extend(terms.iter().map(|&(j, c)| (i, j, scale * f64::from(c))));
+            let rhs = scale * f64::from(side);
+            lo.push(if scale > 0. { rhs } else { f64::NEG_INFINITY });
+            hi.push(if scale < 0. { rhs } else { f64::INFINITY });
+        };
+        add(&[(0, -1), (1, 1)], 0, -0.5);
+
+        for k in 0..GATES {
+            let u = draw(CLOCKS);
+            let v = (1 + u + draw(CLOCKS - 1)) % CLOCKS;
+            let lag = draw(7) as i32 - 2;
+            let one = draw(2) == 0;
+            enabled |= usize::from(one) << k;
+            arcs.push((u, v, lag));
+            let gain = lag + 3;
+            let terms = [(u, -1), (v, 1), (FIRST + k, if one { -gain } else { gain })];
+            let side = if one { -3 } else { lag };
+            add(&terms, side, [-5., 0.125, 7.][draw(3)]);
+
+            if draw(4) == 0 {
+                add(&terms, side, -2.);
+            }
+        }
+
+        let mut groups = Vec::new();
+
+        for _ in 0..14 {
+            let need = 1 + draw((1 << REWARDS) - 1);
+            let mut options = 0;
+
+            for _ in 0..1 + draw(4) {
+                options |= 1 << draw(GATES);
+            }
+            groups.push((need, options));
+
+            let mut terms = Vec::new();
+
+            for (shift, mut mask, positive) in
+                [(CLOCKS, need, !preferred), (FIRST, options, enabled)]
+            {
+                while mask != 0 {
+                    let bit = mask.isolate_lowest_one();
+                    terms.push((
+                        shift + bit.trailing_zeros() as usize,
+                        if positive & bit != 0 { 1 } else { -1 },
+                    ));
+                    mask ^= bit;
+                }
+            }
+
+            let side = 1 - terms.iter().filter(|&&(_, v)| v < 0).count() as i32;
+            add(&terms, side, [0.25, -3., 2.][draw(3)]);
+        }
+
+        let expected = enumerate(&arcs, &groups, &cost[CLOCKS..FIRST], preferred);
+        let mut lower = vec![0.; COLS];
+        let mut upper = vec![1.; COLS];
+        lower[..CLOCKS].fill(-1.);
+        upper[..CLOCKS].fill(2.);
+
+        let sign = if seed % 2 == 0 { 1. } else { -1. };
+        let build = if sign > 0. {
+            Problem::minimize
+        } else {
+            Problem::maximize
+        };
+
+        for c in &mut cost {
+            *c *= sign;
+        }
+        let p = build(
+            cost,
+            Csr::from_triplets(lo.len(), COLS, entries).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+        )
+        .unwrap()
+        .with_offset(4.25)
+        .unwrap();
+
+        let ids = (seed % (CLOCKS + 1)..COLS).rev().collect::<Vec<_>>();
+        let answer = solve(&p, &ids, || false).unwrap_or_else(|| panic!("case {seed}"));
+        assert_eq!(answer.violation, 0.);
+        assert_eq!(answer.objective, 4.25 + sign * expected, "case {seed}");
+        assert_eq!(answer.objective, p.objective_value(&answer.x));
+        let count = (0..REWARDS)
+            .filter(|&j| (answer.x[CLOCKS + j] == 1.) == (preferred & (1 << j) != 0))
+            .count();
+        interior += usize::from((1..REWARDS).contains(&count));
+    }
+    assert!(interior > 80);
+}
+
+// The 64th reward would require an impossible switch. The objective
+// on the clock is constant precisely when both bounds fix the clock.
+fn boundary(rewards: usize, mandatory: bool, top: f64, lag: f64) -> Problem {
+    let gate = rewards + 1;
+    let mut cost = vec![1.; gate + 1];
+    cost[0] = 3.;
+    cost[gate] = 0.;
+
+    let mut entries = vec![(0, 0, 1.), (0, gate, -lag), (1, gate, 1.)];
+
+    if !mandatory {
+        entries.push((1, rewards, -1.));
+    }
+
+    let mut upper = vec![1.; gate + 1];
+    upper[0] = top;
+
+    Problem::maximize(
+        cost,
+        Csr::from_triplets(2, gate + 1, entries).unwrap(),
+        Bounds::at_least(vec![0., f64::from(mandatory)]).unwrap(),
+        Bounds::new(vec![0.; gate + 1], upper).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn highest_bit_and_empty_optimum_use_the_original_coordinates() {
+    for count in [1, 64] {
+        let ids = (1..=count + 1).collect::<Vec<_>>();
+        let p = boundary(count, false, 0., 1.);
+        let out = solve(&p, &ids, || false).unwrap();
+        assert_eq!(out.objective, (count - 1) as f64);
+        assert_eq!(&out.x[count..], &[0., 0.]);
+        let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+        assert_eq!(result.status, crate::MilpStatus::Optimal);
+        assert_eq!(result.best_bound, Some(out.objective));
+        assert_eq!((result.nodes, result.iterations), (0, 0));
+    }
+}
+
+#[test]
+fn unsupported_costs_missing_choices_and_interruptions_fall_back() {
+    let ids = (1..=65).collect::<Vec<_>>();
+    let p = boundary(64, false, 0., 1.);
+    assert!(solve(&p, &ids, || true).is_none());
+    let mut model = Model::read(&p, &ids, &|| false).unwrap();
+    let graph = model
+        .distances
+        .project(&mut model.choices, &|| false)
+        .unwrap();
+    let mut optimizer = Optimizer::new(&model.choices, graph, &|| true);
+    assert!(optimizer.maximum().is_none());
+    assert!(solve(&boundary(64, true, 0., 1.), &ids, || false).is_none());
+    assert!(solve(&boundary(64, false, 1., 1.), &ids, || false).is_none());
+    assert!(solve(&boundary(64, false, 0., 1f64.next_up()), &ids, || false).is_none());
+    assert!(
+        solve(
+            &boundary(65, false, 0., 1.),
+            &(1..=66).collect::<Vec<_>>(),
+            || false
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn compressing_slack_preserves_every_switch_pattern() {
+    let mut draw = random_index(72139);
+    let mut compressed = 0;
+    let mut blocked = 0;
+
+    for _ in 0..96 {
+        let mut graph = Distances::new(7);
+        let mut options = Vec::new();
+
+        for k in 1..=3 {
+            let (h, t) = (k, k + 3);
+            graph.insert(Arc {
+                from: 0,
+                to: h,
+                lag: 0,
+            });
+            graph.insert(Arc {
+                from: h,
+                to: t,
+                lag: 1,
+            });
+            graph.insert(Arc {
+                from: t,
+                to: 0,
+                lag: -4,
+            });
+
+            let other = k % 3 + 1;
+
+            for (from, to) in [(t, other), (other + 3, k)] {
+                options.push(OptionArc {
+                    edge: Arc {
+                        from,
+                        to,
+                        lag: draw(7) as i32 - 4,
+                    },
+                    column: 0,
+                });
+            }
+
+            if draw(2) == 0 {
+                graph.insert(Arc {
+                    from: other,
+                    to: t,
+                    lag: 2,
+                });
+            }
+        }
+
+        graph.close(&|| false).unwrap();
+        let mut choices = Choices {
+            clauses: Vec::<Clause>::new(),
+            options: options.clone(),
+            weights: [0; 64],
+            all: 0,
+        };
+
+        let clone = |d: &Distances| Distances {
+            n: d.n,
+            d: d.d.clone(),
+        };
+        let mut original = clone(&graph);
+        let reduced = original.project(&mut choices, &|| false).unwrap();
+
+        for k in 1..=3 {
+            let fixed = original.fixed(k, k + 3);
+            compressed += usize::from(fixed);
+            blocked += usize::from(!fixed);
+        }
+
+        for mask in 0..1 << options.len() {
+            let feasible = |mut d: Distances, arms: &[OptionArc]| {
+                for (j, a) in arms.iter().enumerate() {
+                    if mask & (1 << j) != 0 {
+                        d.insert(a.edge);
+                    }
+                }
+
+                d.close(&|| false).is_some()
+            };
+            assert_eq!(
+                feasible(clone(&graph), &options),
+                feasible(clone(&reduced), &choices.options)
+            );
+        }
+    }
+    assert!(compressed > 0 && blocked > 0);
+}

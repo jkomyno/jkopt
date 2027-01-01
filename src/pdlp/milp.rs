@@ -1481,6 +1481,7 @@ fn search(
         && (main_tree || recognition)
         && indicators.is_none()
         && let Some(point) = paths::branch::solve(problem, integer_columns, || fraction_expired(5))
+            .or_else(|| paths::choices::solve(problem, integer_columns, || fraction_expired(2)))
         && !expired()
     {
         return Ok(result.presolved(point, start.elapsed()));

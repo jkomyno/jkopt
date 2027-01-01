@@ -1,0 +1,241 @@
+//! Longest paths for inequalities of the form to >= from + lag.
+//! A positive cycle is a contradiction. Keep only the endpoints of
+//! optional arcs during search and restore all potentials at the end.
+
+use super::{Arc, Choices, MAX, PORTS, SPAN, UNREACHED};
+
+pub(super) struct Distances {
+    pub(super) n: usize,
+    pub(super) d: Vec<i32>,
+}
+
+impl Distances {
+    pub(super) fn new(n: usize) -> Self {
+        let mut d = vec![UNREACHED; n * n];
+
+        for i in 0..n {
+            d[i * n + i] = 0;
+        }
+        Self { n, d }
+    }
+
+    pub(super) fn get(&self, a: u16, b: u16) -> i32 {
+        self.d[usize::from(a) * self.n + usize::from(b)]
+    }
+
+    pub(super) fn insert(&mut self, e: Arc) {
+        let slot = &mut self.d[usize::from(e.from) * self.n + usize::from(e.to)];
+        *slot = (*slot).max(e.lag);
+    }
+
+    pub(super) fn fixed(&self, a: u16, b: u16) -> bool {
+        let w = self.get(a, b);
+        w != UNREACHED && -w == self.get(b, a)
+    }
+
+    pub(super) fn close(&mut self, stop: &impl Fn() -> bool) -> Option<()> {
+        let n = self.n;
+
+        for k in 0..n {
+            if k % 16 == 0 && stop() {
+                return None;
+            }
+            let (before, rest) = self.d.split_at_mut(k * n);
+            let (mid, after) = rest.split_at_mut(n);
+
+            if mid[k] > 0 {
+                return None;
+            }
+
+            for row in before.chunks_exact_mut(n).chain(after.chunks_exact_mut(n)) {
+                let left = row[k];
+
+                if left == UNREACHED {
+                    continue;
+                }
+
+                for (value, &right) in row.iter_mut().zip(mid.iter()) {
+                    if right != UNREACHED {
+                        let through = left + right;
+
+                        if through > *value {
+                            if !(-SPAN..=SPAN).contains(&through) {
+                                return None;
+                            }
+
+                            *value = through;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Every maximum in a consistent graph can use a simple path.
+        if (0..n).any(|i| self.d[i * n + i] > 0) {
+            return None;
+        }
+        Some(())
+    }
+
+    // Longest distances from a virtual source with zero arcs to every
+    // vertex satisfy all active differences, even in disconnected
+    // components. A final translation pins vertex zero.
+    pub(super) fn potentials(&self) -> [i32; MAX] {
+        let mut values = [0; MAX];
+
+        for row in self.d.chunks_exact(self.n) {
+            for (v, &d) in values.iter_mut().zip(row) {
+                *v = (*v).max(d);
+            }
+        }
+
+        values
+    }
+
+    // Some arcs can be made equalities without restricting any
+    // choice of switches. A cycle using switches alternates between
+    // enabled arcs and paths from their heads to their tails. A new
+    // reverse arc is safe if all those connecting distances stay put.
+    // Test the stronger condition that every changed path starts at
+    // the tail-only vertex or ends at the head-only vertex.
+    fn tighten(&mut self, head: u16, tail: u16) -> Option<()> {
+        let lag = self.get(head, tail);
+
+        if lag == UNREACHED || self.get(tail, head) == -lag {
+            return Some(());
+        }
+        let n = self.n;
+        let h = usize::from(head);
+        let t = usize::from(tail);
+
+        for i in 0..n {
+            if i == t || self.d[i * n + t] == UNREACHED {
+                continue;
+            }
+            let via = self.d[i * n + t] - lag;
+
+            if via <= self.d[i * n + h] {
+                continue;
+            }
+            for j in 0..n {
+                let to = self.d[h * n + j];
+
+                if j != h && to != UNREACHED && via + to > self.d[i * n + j] {
+                    return Some(());
+                }
+            }
+        }
+        // Only row t and column h can have changed. The previous
+        // closure guarantees that neither new distance is weaker.
+        for i in 0..n {
+            let before = self.d[i * n + t];
+            let after = self.d[h * n + i];
+
+            if before != UNREACHED {
+                if (before - lag).abs() > SPAN {
+                    return None;
+                }
+                self.d[i * n + h] = before - lag;
+            }
+            if after != UNREACHED {
+                if (after - lag).abs() > SPAN {
+                    return None;
+                }
+                self.d[t * n + i] = after - lag;
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn project(
+        &mut self,
+        choices: &mut Choices,
+        stop: &impl Fn() -> bool,
+    ) -> Option<Self> {
+        let mut use_as = [0_u8; MAX];
+
+        for arm in &choices.options {
+            use_as[usize::from(arm.edge.from)] |= 1;
+            use_as[usize::from(arm.edge.to)] |= 2;
+        }
+        // A narrow interval is a useful candidate. Test at most one
+        // partner per head, independent of the number of enabled sets.
+        for i in 0..self.n {
+            if use_as[i] != 2 {
+                continue;
+            }
+
+            if stop() {
+                return None;
+            }
+
+            let mut gap = i32::MAX;
+            let mut best = None;
+
+            for (j, &role) in use_as[..self.n].iter().enumerate() {
+                if role != 1 {
+                    continue;
+                }
+
+                let a = self.d[i * self.n + j];
+                let b = self.d[j * self.n + i];
+
+                if a == UNREACHED || b == UNREACHED {
+                    continue;
+                }
+                let room = -a - b;
+
+                if room < gap {
+                    best = Some(j);
+                    gap = room;
+                }
+            }
+            if let Some(j) = best {
+                self.tighten(i as u16, j as u16)?;
+            }
+        }
+
+        // Clocks at a fixed offset share a representative. Substitute
+        // x[i] = x[rep[i]] + delta[i] in the optional inequalities.
+        let mut reps = [0u16; MAX];
+        let mut index = [0u16; MAX];
+        let mut delta = [0i32; MAX];
+        let mut size = 0;
+
+        for i in 0..self.n {
+            if use_as[i] == 0 {
+                continue;
+            }
+
+            if let Some(k) = reps[..size].iter().position(|&v| self.fixed(v, i as u16)) {
+                index[i] = k as u16;
+                delta[i] = self.get(reps[k], i as u16);
+            } else {
+                reps[size] = i as u16;
+                index[i] = size as u16;
+                size += 1;
+            }
+        }
+
+        if size > PORTS {
+            return None;
+        }
+        let mut grid = Self::new(size);
+
+        for (i, &a) in reps[..size].iter().enumerate() {
+            for (j, &b) in reps[..size].iter().enumerate() {
+                grid.d[i * size + j] = self.get(a, b);
+            }
+        }
+
+        for arm in &mut choices.options {
+            let a = usize::from(arm.edge.from);
+            let b = usize::from(arm.edge.to);
+            arm.edge.lag += delta[a] - delta[b];
+            arm.edge.from = index[a];
+            arm.edge.to = index[b];
+        }
+
+        Some(grid)
+    }
+}
