@@ -55,8 +55,35 @@ fn corner(values: &[f64], side: f64, upper: bool) -> u8 {
 
 fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<Option<Bit>>> {
     let rows = p.row_bounds();
-    let mut triples = Vec::new();
-    let mut copies = Vec::new();
+    // Every complete gate excludes 000 or 111. Its supporting
+    // inequality has three identical coefficients. Count possible
+    // gates and copy rows before reserving either table.
+    let mut gates = 0;
+    let mut pairs = 0;
+    let mut uniform = false;
+    for (i, w) in p.constraints().row_ptr().windows(2).enumerate() {
+        match w[1] - w[0] {
+            2 if rows.lower()[i] == rows.upper()[i] => pairs += 1,
+            3 => {
+                gates += 1;
+                if !uniform {
+                    let a = p.constraints().row(i).1;
+                    uniform = a[0] != 0.
+                        && a[0] == a[1]
+                        && a[0] == a[2]
+                        && (corner(a, rows.upper()[i], true) | corner(a, rows.lower()[i], false))
+                            & 0x81
+                            != 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !uniform || gates < 2 {
+        return None;
+    }
+    let mut triples = Vec::with_capacity(gates);
+    let mut copies = Vec::with_capacity(pairs);
 
     for i in 0..p.num_rows() {
         if i % 256 == 0 && stop() {
@@ -111,30 +138,36 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
             phase: false,
         });
     }
-    for _ in 0..64 {
+    // A changed pass determines at least one new column. Drop
+    // resolved relations and alternate directions so reversed
+    // chains take two passes regardless of their length.
+    while !copies.is_empty() || !triples.is_empty() {
         if stop() {
             return None;
         }
 
         let mut changed = false;
 
-        for &(j, k, flip) in &copies {
+        copies.retain(|&(j, k, flip)| {
             let (j, k) = (usize::from(j), usize::from(k));
             let (out, v) = match (known[j], known[k]) {
                 (Some(v), None) => (k, v),
                 (None, Some(v)) => (j, v),
-                _ => continue,
+                (None, None) => return true,
+                (Some(_), Some(_)) => return false,
             };
             known[out] = Some(v.flip(flip));
             changed = true;
-        }
-        for &(cols, flags) in &triples {
+            false
+        });
+        triples.retain(|&(cols, flags)| {
             let [a, b, c] = cols.map(usize::from);
             let (out, x, y) = match (known[a], known[b], known[c]) {
                 (None, Some(x), Some(y)) => (a, x, y),
                 (Some(x), None, Some(y)) => (b, x, y),
                 (Some(x), Some(y), None) => (c, x, y),
-                _ => continue,
+                (Some(_), Some(_), Some(_)) => return false,
+                _ => return true,
             };
 
             known[out] = Some(Bit {
@@ -143,10 +176,13 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
             });
 
             changed = true;
-        }
+            false
+        });
         if !changed {
             break;
         }
+        copies.reverse();
+        triples.reverse();
     }
     Some(known)
 }
@@ -253,6 +289,8 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     if let Some(j) = total {
         tick = cost.expand(p, &known, j, tick)?;
     }
+    cost.terms
+        .reserve(p.objective().iter().filter(|&&c| c != 0.).count() - usize::from(total.is_some()));
     for (&v, &bit) in p.objective().iter().zip(&known) {
         if v != 0.
             && let Some(bit) = bit
@@ -327,6 +365,50 @@ mod tests {
         };
         assert_eq!(solve(&model(2.), &[0, 1], || false).unwrap().objective, 1.);
         assert!(solve(&model(3.), &[0, 1], || false).is_none());
+    }
+
+    #[test]
+    fn reversed_copy_chains_do_not_limit_the_recovered_cost() {
+        for len in [2, 67, 513] {
+            let n = len + 3;
+            let mut rows = vec![
+                (0, 0, -1.),
+                (0, 1, -1.),
+                (0, 2, 1.),
+                (1, 0, 1.),
+                (1, 1, 1.),
+                (1, 2, 1.),
+                (2, 0, -1.),
+                (2, 1, 1.),
+                (2, 2, 1.),
+                (3, 0, 1.),
+                (3, 1, -1.),
+                (3, 2, 1.),
+            ];
+            let mut lo = vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 0., 0.];
+            let mut hi = vec![0., 2., f64::INFINITY, f64::INFINITY];
+            for i in 0..len {
+                let j = n - 1 - i;
+                rows.extend([(4 + i, j, 1.), (4 + i, j - 1, 1.)]);
+                lo.push(1.);
+                hi.push(1.);
+            }
+            let mut prices = vec![0.; n];
+            prices[n - 1] = -1.;
+            let p = Problem::minimize(
+                prices,
+                Csr::from_triplets(len + 4, n, rows).unwrap(),
+                Bounds::new(lo, hi).unwrap(),
+                Bounds::new(vec![0.; n], vec![1.; n]).unwrap(),
+            )
+            .unwrap();
+
+            let answer = solve(&p, &[0, 1], || false).unwrap();
+            assert_eq!(answer.objective, -1.);
+            assert_eq!(answer.x[n - 1], 1.);
+            assert_eq!(answer.x[2], f64::from(len % 2 == 0));
+            assert!(solve(&p, &[0, 1], || true).is_none());
+        }
     }
 
     #[test]
