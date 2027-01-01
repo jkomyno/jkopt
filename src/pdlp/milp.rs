@@ -70,6 +70,7 @@ mod paths;
 mod patterns;
 mod peak;
 mod peak_partition;
+mod penalties;
 mod periodic;
 mod placement;
 mod planning;
@@ -2333,6 +2334,87 @@ fn search(
     } else {
         None
     };
+
+    // A lower bound on every other choice is also a cap on what
+    // this restricted tree can prove about the original problem.
+    if can_reduce
+        && !recognition
+        && projection.is_none()
+        && indicators.is_none()
+        && hint.is_none()
+        && learning.is_none()
+        && result.incumbent.is_none()
+        && result.nodes == 0
+        && result.iterations == 0
+        && let Some(split) = penalties::split(problem, integer_columns, || fraction_expired(5))
+    {
+        let setup = start.elapsed();
+        let mut child = settings.clone();
+        child.threads = threads;
+        child.time_limit = settings.time_limit.map(|t| {
+            let left = t.saturating_sub(setup);
+            left - left / 3
+        });
+        let answer = search(
+            &split.problem,
+            integer_columns,
+            child,
+            node_limit,
+            &|mut progress| {
+                progress.best_bound = progress
+                    .best_bound
+                    .map(|b| sign * (sign * b).min(split.outside));
+                report(progress);
+            },
+            Origin::Reduced {
+                hint: None,
+                learning: None,
+                priced: true,
+            },
+        )?;
+
+        result.nodes = answer.nodes;
+        result.iterations = answer.iterations;
+        bound = bound.max(split.floor);
+        let mut checked = answer.postsolve(start, setup, |point| {
+            candidate(
+                problem,
+                point.x,
+                integer_columns,
+                settings.tolerance.min(1e-8),
+            )
+            .filter(|p| p.objective == point.objective)
+        });
+
+        if checked.status == Infeasible {
+            bound = bound.max(split.outside);
+        } else if checked.status != NumericalError {
+            if let Some(b) = checked.best_bound {
+                bound = bound.max((sign * b).min(split.outside));
+            }
+            if let Some(point) = checked.incumbent.as_ref()
+                && sign * point.objective >= bound
+            {
+                if checked.status == Optimal && sign * point.objective <= split.outside {
+                    return Ok(checked);
+                }
+
+                result.incumbent = checked.incumbent.take();
+                result.first_incumbent_time = checked.first_incumbent_time;
+            }
+        }
+        if expired() || result.nodes >= node_limit || result.iterations >= settings.iteration_limit
+        {
+            let reason = if expired() {
+                TimeLimit
+            } else if result.nodes >= node_limit {
+                NodeLimit
+            } else {
+                IterationLimit
+            };
+            return Ok(result.finish_presolve(reason, sign, bound.max(pooled), start.elapsed()));
+        }
+    }
 
     // When every bit has both a count and a price, settle equivalent
     // representations before choosing the LP basis and branching ties.

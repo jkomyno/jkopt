@@ -1,0 +1,131 @@
+use super::*;
+use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+const IDS: [usize; 5] = [3, 4, 5, 6, 7];
+
+fn example(max: bool, flip: u32, refuse: bool) -> Problem {
+    // Two scores and a common threshold. Keeping both positive
+    // requirements forces all three opposite penalties.
+    let mut cost = vec![0., 0., 0., 5., 4., 1., 2., 1.];
+    let mut offset = 11.;
+    let mut data = Vec::new();
+    let mut rhs = Vec::new();
+
+    for (i, row) in [
+        [1., 0., -1.],
+        [0., 1., -1.],
+        [-1., 0., 1.],
+        [0., -1., 1.],
+        [-1., -1., 1.],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let scale = (i + 1) as f64;
+
+        for (j, value) in row.into_iter().enumerate() {
+            if value != 0. {
+                data.push((i, j, scale * value));
+            }
+        }
+
+        let j = IDS[i];
+        let reverse = flip & (1 << i) != 0;
+
+        if reverse {
+            offset += cost[j];
+            cost[j] = -cost[j];
+        }
+        data.push((i, j, if reverse { -32. * scale } else { 32. * scale }));
+        rhs.push(if reverse { -31. * scale } else { scale });
+    }
+    if refuse {
+        data.push((5, 0, -1.));
+        rhs.push(0.);
+    }
+    let a = Csr::from_triplets(rhs.len(), 8, data).unwrap();
+    let rows = Bounds::at_least(rhs).unwrap();
+    let mut upper = vec![1.; 8];
+    upper[..3].fill(10.);
+    let vars = Bounds::new(vec![0.; 8], upper).unwrap();
+
+    if max {
+        cost.iter_mut().for_each(|c| *c = -*c);
+        Problem::maximize(cost, a, rows, vars)
+            .unwrap()
+            .with_offset(-offset)
+            .unwrap()
+    } else {
+        Problem::minimize(cost, a, rows, vars)
+            .unwrap()
+            .with_offset(offset)
+            .unwrap()
+    }
+}
+
+#[test]
+fn signed_pair_test_agrees_with_scalar_addition() {
+    fn direction(a: i32) -> Signed {
+        Signed {
+            positive: u64::from(a > 0),
+            negative: u64::from(a < 0),
+        }
+    }
+
+    for a in -1..=1 {
+        for b in -1..=1 {
+            let left = direction(a).pair(direction(b));
+
+            for c in -1..=1 {
+                for d in -1..=1 {
+                    assert_eq!(
+                        left.opposes(direction(c).pair(direction(d))),
+                        a + b + c + d <= 0
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_prices_are_valid_in_both_senses_and_all_complements() {
+    for max in [false, true] {
+        for flip in 0..32 {
+            let p = example(max, flip, false);
+            let plan = split(&p, &[6, 5, 7, 3, 4], || false).unwrap();
+            assert_eq!(plan.floor, 15.);
+            assert_eq!(plan.outside, 17.);
+
+            for (i, &j) in IDS.iter().enumerate() {
+                let b = f64::from((flip & (1 << i) != 0) != (i >= 2));
+                assert_eq!(plan.problem.var_bounds().lower()[j], b);
+                assert_eq!(plan.problem.var_bounds().upper()[j], b);
+            }
+
+            let answer = solve_milp(&p, &IDS, Settings::default(), 100).unwrap();
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            assert_eq!(answer.best_bound, Some(15. * p.sense().sign()));
+            assert_eq!(answer.incumbent.unwrap().objective, 15. * p.sense().sign());
+        }
+    }
+}
+
+#[test]
+fn infeasible_first_split_does_not_exclude_a_better_alternative() {
+    let p = example(false, 5, true);
+    assert!(split(&p, &IDS, || false).is_some());
+    let answer = solve_milp(&p, &IDS, Settings::default(), 100).unwrap();
+    assert_eq!(answer.status, MilpStatus::Optimal);
+    assert_eq!(answer.incumbent.unwrap().objective, 19.);
+}
+
+#[test]
+fn interrupted_and_nonstrict_requirements_do_not_fix_any_switch() {
+    let mut p = example(false, 0, false);
+    assert!(split(&p, &IDS, || true).is_none());
+    let mut rhs = p.row_bounds().lower().to_vec();
+    rhs[0] = 0.;
+    p.set_row_bounds(Bounds::at_least(rhs).unwrap()).unwrap();
+    assert!(split(&p, &IDS, || false).is_none());
+}
