@@ -15,6 +15,7 @@ from contextlib import redirect_stdout
 from functools import lru_cache
 from pathlib import Path
 
+import check_optional_paths
 import check_slack_steps
 from mps_forms import add_copies, add_objective, add_slacks, reindex, signature, vary
 from mps_order import reorder_columns, reorder_rows
@@ -96,6 +97,7 @@ GENERATED = (
     "start-windows",
     "selections",
     "selection-limits",
+    *check_optional_paths.PANELS,
     *check_slack_steps.PANELS,
     "products",
     "weighted-products",
@@ -220,6 +222,10 @@ def generated(seed, count, panel="generated"):
         import check_product_bounds as products
 
         families = [(products, suite) for suite in products.SUITES]
+    elif panel in check_optional_paths.PANELS:
+        families = [
+            (check_optional_paths, suite) for suite in check_optional_paths.PANELS[panel]
+        ]
     elif panel in check_slack_steps.PANELS:
         families = [(check_slack_steps, suite) for suite in check_slack_steps.suites(panel)]
     elif panel in ("selections", "selection-limits"):
