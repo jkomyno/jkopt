@@ -148,7 +148,7 @@ You can build and run jkopt, including its `wgpu` backend, without Swift.
 On December 30, jkopt passed **103 of 108** models in the
 [one-thread sample](benchmarks/sampling.md#december-30-sample), up from 90.
 
-Across [217 trials per model](benchmarks/milp-slacks.md#full-sample),
+Across [225 trials per model](benchmarks/milp-branches.md#full-sample),
 the 24 sample MILPs finished within one second each on a single
 CPU thread. Every run passed **24/24 audited checks** and
 **23/24 supplied checks**. An
@@ -158,46 +158,38 @@ differs by more than the scoring tolerance.
 
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
-| 24 models, [217 trials each](benchmarks/milp-slacks.md#full-sample) | 4,991/5,208 | 5,208/5,208 |
+| 24 models, [225 trials each](benchmarks/milp-branches.md#full-sample) | 5,175/5,400 | 5,400/5,400 |
 | 72 models, each of five rounds | 56/72 | 60/72 |
 | 72 with shifts and other changes | 56/72 | 60/72 |
 | 72 with signed copies and other changes | 55/72 | 59/72 |
-| 72 with [transferred costs](benchmarks/milp-slacks.md#wider-controls) | 51/72 | 54/72 |
+| 72 with [transferred costs](benchmarks/milp-branches.md#wider-controls) | 51/72 | 54/72 |
 | 72 with transfers and other changes | 48/72 | 51/72 |
 
-With one LP available per solve, passes on [10,152 trials with
-large slacks](benchmarks/milp-slacks.md) rose from 314 to 10,152.
-The solver matched every optimum without an LP, including 2,376
-trials on 297 models held back until the solver was frozen.
-Total solve time fell from 307.55 to 1.56 seconds. Allocation
-requests fell 98.05%. Across the public sample, 35 residuals
-improved and all other residuals, objectives and bounds held.
-Sample time rose 0.16%.
+On the public sample, `neos-3610040-iskar` saved both LPs in
+each trial. Total sample time fell 0.82% and instructions fell
+0.72%. The [wider panel](benchmarks/milp-branches.md#wider-controls)
+still has 12 timeouts on the original inputs. On
+[44 timetable repeats](benchmarks/milp-pivots.md#direct-repeats-against-the-earlier-solver)
+solve time fell 3.6% with all pivot counts unchanged.
 
-On [10,702 shared production trials](benchmarks/milp-horizons.md#one-lp-per-solve)
-passes rose from 6,807 to 10,702 and total solve time fell from
-104.67 to 13.58 seconds. These trials cover 6,112 generated models,
-including 170 held back until the solver was frozen. None needed
-an LP. The solver also removed the last 32 LPs and 1,274 pivots
-on [17,832 earlier trials](benchmarks/milp-balances.md#one-lp-per-solve).
-No [allocation comparison](benchmarks/milp-horizons.md#allocation-counts)
-among 28,798 pairs increased requests, requested bytes or peak
-live bytes.
+The generated trials below allow one LP per solve. Each study
+compares its own pair of builds and repeats related models
+under changes of formulation or order.
 
-Across [19,344 trials of purchased capacity](benchmarks/milp-purchases.md#generated-orders)
-the solver matched every optimum without an LP, up from 4,177 passes
-at a one-LP limit. The trials cover 618 generated models in 23 families.
-Allocation requests fell 81.2%. On the public network
-[`qnet1`](benchmarks/milp-purchases.md#a-coupled-public-network)
-all 72 rewrites finished within 32 LPs, up from zero.
+| Generated trials | Passes before → after | LPs after |
+| --- | ---: | ---: |
+| [Shared switches](benchmarks/milp-branches.md) | 8,030 → 15,888 | 0 |
+| [Large private slacks](benchmarks/milp-slacks.md) | 314 → 10,152 | 0 |
+| [Shared production](benchmarks/milp-horizons.md#one-lp-per-solve) | 6,807 → 10,702 | 0 |
+| [Purchased capacity](benchmarks/milp-purchases.md#generated-orders) | 4,177 → 19,344 | 0 |
+| [Scheduling](benchmarks/milp-loads.md) | 2,448 → 3,808 | 1 |
 
-On [3,808 scheduling trials](benchmarks/milp-loads.md) with one
-LP available per trial, passes rose from 2,448 to 3,808, including
-864 fresh trials. The solver used one LP across all trials, down
-from 1,392. Heap requests fell from 6,208,952 to 1,004,806.
-On [44 timetable repeats](benchmarks/milp-pivots.md#direct-repeats-against-the-earlier-solver)
-solve time fell 3.6% with all pivot counts unchanged. The wider
-72-model panel still has 12 timeouts on the original inputs.
+The shared switch trials cover 2,288 models, including 724 held
+back until the solver was frozen. Total solve time fell from 81.64
+to 3.04 seconds. [Allocation requests](benchmarks/milp-branches.md#allocation-counts)
+fell 82.78%. A separate study of
+[`glass4` rewrites](benchmarks/milp-placements.md#rewriting-glass4)
+still has 136 numerical failures in 645 trials.
 
 Across [four rounds of 91 Netlib LPs](benchmarks/milp-throughput.md#continuous-results),
 explicit simplex used 13.68% fewer instructions and 9.68% less total

@@ -326,16 +326,23 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   2,376 trials on 297 holdout models. Allocation requests fell
   98.05%. The 217 trials per sample model held 24/24 audited and
   23/24 supplied checks. The `glass4` rewrites remain separate.
+- [x] **Resolve switches shared across inventory, paths and covers.**
+  At one LP, [15,888 generated trials](benchmarks/milp-branches.md)
+  rose from 8,030 passes to 15,888, including 5,792 fresh holdout
+  trials. None needed an LP. Allocation requests fell 82.78%.
+  The public sample held 24/24 audited and 23/24 supplied across
+  225 trials per model. The solver eliminated both LPs on
+  `neos-3610040-iskar` in every trial.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-slacks.md#wider-controls)
+  [latest five rounds](benchmarks/milp-branches.md#wider-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed
-  out. Of the 60 unfinished searches, three bounds strengthened
-  and 24 weakened beyond `1e-8`. At matching LP limits, all
-  bounds and incumbents agreed. The newer build took 1.94%
-  longer across those 60 pairs. Recover that time. Mixed copies
-  reached 59 audited with 13 timeouts. Transferred costs reached
-  54/72 audited or 51/72 with other changes. Reduce the 169,133
-  pivots on `timtab1` and close more searches on
+  out. Of the 60 unfinished searches, 17 bounds strengthened
+  and seven weakened beyond `1e-8`. At matching LP limits, all
+  bounds and incumbents agreed. Total time fell 1.43%, though
+  `gen-ip021` took 9.17% longer. Mixed copies reached 59 audited
+  with 13 timeouts. Transferred costs reached 54/72 audited or
+  51/72 with other changes. Reduce the 169,133 pivots on
+  `timtab1` and close more searches on
   [fresh networks and fares](benchmarks/milp-pivots.md).
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
