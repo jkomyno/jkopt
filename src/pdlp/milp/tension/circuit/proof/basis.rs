@@ -541,14 +541,15 @@ impl Basis {
         self.tight[k] = row.try_into().expect("bounded cut pool");
         self.stride[k] = stride;
 
-        for v in &mut a[..self.pitch] {
+        // Scale the direction and update the prices in one pass. The
+        // pivot column uses a different multiplier, so recompute that
+        // price from the saved cost after the uniform loop.
+        for (w, v) in self.price.iter_mut().zip(&mut a[..self.pitch]) {
             *v *= -scale;
+            *w += *v * cost;
         }
         a[k] = scale - 1.;
-
-        for (w, &v) in self.price.iter_mut().zip(&a[..self.pitch]) {
-            *w += cost * v;
-        }
+        self.price[k] = cost + cost * a[k];
 
         // A terminal step needs only the new dual basis. The caller
         // certifies and rolls back or discards it before using the
@@ -839,6 +840,32 @@ mod tests {
                 .filter(|&j| basis.price[j] <= ratio * a[j])
                 .max_by(|&i, &j| a[i].total_cmp(&a[j]));
             assert_eq!(basis.leaving(&a[..n]), expected, "trial {trial}");
+        }
+    }
+
+    #[test]
+    fn prices_use_the_final_multiplier_even_at_the_pivot() {
+        for n in [1, 7, 8, 9, MAX] {
+            for k in [0, n / 2, n - 1] {
+                let mut basis = basis_with_size(n);
+                let mut a = [0.; MAX];
+
+                for (i, c) in a[..n].iter_mut().enumerate() {
+                    *c = (i as f64 + 1.) / 3.;
+                    basis.price[i] = i as f64 - 7.;
+                }
+
+                let mut expected = basis.price;
+                let scale = 1. / a[k];
+
+                for i in 0..n {
+                    let multiplier = if i == k { scale - 1. } else { a[i] * -scale };
+                    expected[i] += basis.price[k] * multiplier;
+                }
+                basis.replace(&mut a, 1., 2 * n, 1, k, None);
+                assert_eq!(basis.price, expected);
+                assert_eq!(a[k], scale - 1.);
+            }
         }
     }
 
