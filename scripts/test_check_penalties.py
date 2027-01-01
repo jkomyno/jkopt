@@ -26,8 +26,8 @@ class PenalizedRows(KnownOptimum):
                 penalties.optimum(case._replace(lower=case.lower + 1))
 
     def test_irregular_shapes_have_a_feasible_full_penalty_point(self):
-        for seed in range(48315, 48345):
-            model = shapes.generate(seed, "signed")
+        for seed, suite in product(range(48315, 48345), ("signed", "scattered")):
+            model = shapes.generate(seed, suite)
             point = {}
             for name, bound in model.bounds.items():
                 if name.startswith("x"):
@@ -42,8 +42,8 @@ class PenalizedRows(KnownOptimum):
                 self.assertTrue(value >= rhs if side == "G" else value <= rhs, (seed, row))
 
     def test_irregular_shapes_preserve_optima_under_reversal(self):
-        for seed in range(29105, 29110):
-            case = shapes.generate(seed, "signed")
+        for seed, suite in product(range(29105, 29110), ("signed", "scattered")):
+            case = shapes.generate(seed, suite)
             self.assert_highs_optimum(shapes.mps(case, "reverse"), shapes.optimum(case))
 
     def test_permuted_models_match_both_reference_methods(self):

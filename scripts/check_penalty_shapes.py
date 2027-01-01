@@ -6,7 +6,9 @@
 
 Cycle through one, two and three arbitrary signed coordinates, then
 two larger threshold systems. Additional inequalities can invalidate
-an optimum of the relaxed cover. No optimum or witness is planted.
+an optimum of the relaxed cover. The scattered suite uses arbitrary
+signs with no required common column on larger systems of switches.
+No optimum or witness is planted.
 """
 
 from random import Random
@@ -24,10 +26,10 @@ class Case(NamedTuple):
 
 
 def generate(seed, suite):
-    if suite != "signed":
+    if suite not in ("signed", "scattered"):
         raise ValueError(suite)
     rng = Random(seed)
-    kind = seed % 5
+    kind = seed % 5 if suite == "signed" else 3 + seed % 2
     width = kind + 1 if kind < 3 else rng.randint(4, 8)
     size = rng.randint(6, 14)
     limits = [rng.randint(2, 8) for _ in range(width)]
@@ -37,7 +39,7 @@ def generate(seed, suite):
     bounds = dict(zip(shared, limits, strict=True))
     rows = {}
     for i in range(size):
-        if kind < 3:
+        if kind < 3 or suite == "scattered":
             normal = [rng.choice((-1, 0, 1)) for _ in shared]
             if not any(normal):
                 normal[rng.randrange(width)] = rng.choice((-1, 1))
@@ -46,7 +48,7 @@ def generate(seed, suite):
             normal = [sign * rng.getrandbits(1) for _ in shared]
             normal[0] = -sign
         step = kind >= 3 or i < 4 or rng.getrandbits(1)
-        margin = rng.randint(-2 if kind < 3 else 1, 6)
+        margin = rng.randint(-2 if kind < 3 or suite == "scattered" else 1, 6)
         name = f"p{i}"
         flipped = rng.getrandbits(1)
         direction = 1 - 2 * flipped
@@ -94,7 +96,7 @@ def optimum(case):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ("signed",), 93286925)
+    opts = panel_options(__doc__, ("signed", "scattered"), 93286925)
     run_panel(
         opts,
         seeded_panel(generate, optimum),
