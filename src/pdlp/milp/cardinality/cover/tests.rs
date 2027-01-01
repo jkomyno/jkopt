@@ -52,6 +52,8 @@ fn priced_decisions_match_every_cardinality() {
             .min()
             .unwrap() as usize;
 
+        assert!(packing(&rows) <= expected, "{trial}");
+
         for k in 0..=n {
             let mut x = [false; WIDTH];
             let mut work = 1 << 24;
@@ -302,5 +304,49 @@ fn swaps_can_replace_two_essential_columns_and_stop_without_a_bound() {
         Some(false)
     );
     assert_eq!(best, winner);
-    assert!(propose::project(&rows, 3, &|| true).is_none());
+    assert!(propose::project(&rows, 3, 0, &|| true).is_none());
+}
+
+#[test]
+fn disjoint_supports_certify_a_rounded_cover_without_pricing() {
+    // The first requirement needs two columns even though its demand
+    // is not a multiple of the common contribution. The middle row
+    // overlaps it and cannot contribute another independent count.
+    let tail: [Term; WIDTH - 3] = std::array::from_fn(|i| (i as u8 + 2, 1));
+    let mut rows = [
+        Row {
+            terms: &[(0, 3), (1, 3)],
+            demand: 5,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1), (255, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(255, u16::MAX)],
+            demand: i64::from(u16::MAX),
+            ..Row::default()
+        },
+        Row {
+            terms: &tail,
+            demand: tail.len() as i64,
+            ..Row::default()
+        },
+    ];
+    assert_eq!(packing(&rows), WIDTH);
+    let mut weighted = rows;
+    weighted[0].terms = &[(0, 2), (1, 3)];
+    weighted[1].terms = &[(1, 1), (255, 2)];
+    assert_eq!(packing(&weighted), WIDTH);
+
+    for r in &mut rows {
+        r.weight = 1.;
+    }
+
+    let point = minimum(&mut rows, WIDTH, &|| false).unwrap();
+    assert_eq!(point, [true; WIDTH]);
+    assert!(rows.iter().all(|row| row.price == 0));
+    assert!(minimum(&mut rows, WIDTH, &|| true).is_none());
 }

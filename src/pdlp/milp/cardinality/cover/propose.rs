@@ -10,13 +10,14 @@ use crate::pdlp::milp::random_index;
 pub(super) fn project(
     rows: &[Row<'_>],
     n: usize,
+    bound: usize,
     stop: &impl Fn() -> bool,
 ) -> Option<(Set, usize)> {
     let mut y = [0.5; WIDTH];
     let mut steps = [0.; ROWS];
 
     for (r, step) in rows.iter().zip(&mut steps) {
-        *step = 1.4
+        *step = 1.
             / r.terms
                 .iter()
                 .map(|&(_, w)| f64::from(w).powi(2))
@@ -26,10 +27,16 @@ pub(super) fn project(
     let mut best = [false; WIDTH];
     let mut size = n + 1;
 
-    for _ in 0..8 {
+    for sweep in 0..16 {
+        if sweep >= 8 && size <= n {
+            break;
+        }
+
         if stop() {
             return None;
         }
+
+        let last = y;
 
         for (r, &step) in rows.iter().zip(&steps) {
             let mut gap = r.demand as f64;
@@ -41,6 +48,14 @@ pub(super) fn project(
 
             for &(j, w) in r.terms {
                 y[j as usize] += delta * f64::from(w);
+            }
+        }
+
+        // Extrapolate the net movement of a whole sweep. Relaxing each
+        // row separately can undo most of the progress on nearby rows.
+        if sweep > 0 {
+            for (v, &prior) in y[..n].iter_mut().zip(&last) {
+                *v += 0.75 * (*v - prior);
             }
         }
 
@@ -56,6 +71,10 @@ pub(super) fn project(
         if k < size && rows.iter().all(|r| r.missing(&x) <= 0) {
             best = x;
             size = k;
+
+            if k == bound {
+                break;
+            }
         }
     }
 
@@ -131,7 +150,11 @@ pub(super) fn exchange(
     let mut dropped = None;
     let mut protected = None;
 
-    for _ in 0..=256 {
+    // Spend up to a quarter of the remaining scans on extra moves
+    // beyond the usual short search, under the same total work cap.
+    let moves = (*work / 4 / width).clamp(256, 1024);
+
+    for _ in 0..=moves {
         if stop() {
             return None;
         }

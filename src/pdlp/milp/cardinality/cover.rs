@@ -288,10 +288,10 @@ fn improve(
             return Some(false);
         }
 
-        // When the surplus still covers a switch, try to
-        // lower the incumbent before spending more on prices. The
-        // exchange works from the complete cover, outside the fixes.
-        if len > 16 && !tried && (maximum == 0 || pass == 127 || (pass >= 24 && gap > last)) {
+        // Allow pricing to settle before the more expensive exchanges.
+        // Try them early if the surplus still pays for two marginal
+        // switches. They start from the full cover, outside the fixes.
+        if len > 16 && !tried && (maximum == 0 || pass == 127 || (pass >= 32 && gap > 2 * last)) {
             if propose::exchange(rows, n, best, work, stop)? {
                 return (best[..n].iter().filter(|&&b| b).count() == goal).then_some(true);
             }
@@ -328,9 +328,39 @@ fn improve(
     None
 }
 
+// A row needs at least ceil(demand / largest weight) distinct
+// switches because CSR columns within a row are unique. Disjoint
+// supports let us add these counts. Take uniform rows first since
+// every column of such a row can supply its maximum contribution.
+fn packing(rows: &[Row<'_>]) -> usize {
+    let mut used = [false; WIDTH];
+    let mut total = 0;
+
+    for uniform in [true, false] {
+        'row: for r in rows {
+            let mut largest = r.terms[0].1;
+
+            for &(j, w) in r.terms {
+                if used[j as usize] || (uniform && w != largest) {
+                    continue 'row;
+                }
+                largest = largest.max(w);
+            }
+
+            for &(j, _) in r.terms {
+                used[j as usize] = true;
+            }
+
+            total += (r.demand as usize).div_ceil(usize::from(largest));
+        }
+    }
+    total
+}
+
 fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
+    let bound = if n > 16 { packing(rows) } else { 0 };
     let (mut best, mut size) = if n > 16 {
-        propose::project(rows, n, stop).or_else(|| greedy(rows, n, stop))?
+        propose::project(rows, n, bound, stop).or_else(|| greedy(rows, n, stop))?
     } else {
         greedy(rows, n, stop)?
     };
@@ -338,7 +368,7 @@ fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<S
     // Bound all pricing and enumeration work across successive covers.
     let mut work = 1 << 22;
 
-    while size > 0 && improve(rows, n, size - 1, &mut best, &mut work, stop)? {
+    while size > bound && improve(rows, n, size - 1, &mut best, &mut work, stop)? {
         size -= 1;
     }
     Some(best)
