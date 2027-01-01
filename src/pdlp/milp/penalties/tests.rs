@@ -146,3 +146,52 @@ fn residual_masks_exclude_the_same_and_previous_switches_across_words() {
     assert_eq!(terms.partners(&neg, 0b0111, 1, 64), 0b0100);
     assert_eq!(terms.partners(&neg, !0, 1, 67), 0);
 }
+
+#[test]
+fn prices_on_a_shared_balance_leave_both_penalty_bounds_unchanged() {
+    for (price, separate) in [(-2., false), (2., false), (-2., true), (2., true)] {
+        let p = example(false, 12, false);
+        let mut terms = Vec::new();
+
+        for i in 0..5 {
+            let (cols, a) = p.constraints().row(i);
+            terms.extend(cols.iter().zip(a).map(|(&j, &v)| (i, j as usize, v)));
+        }
+
+        terms.extend((0..3).map(|j| (5, j, 1.)));
+        let mut lower = p.row_bounds().lower().to_vec();
+        let mut upper = p.row_bounds().upper().to_vec();
+
+        lower.push(10.);
+        upper.push(if separate { f64::INFINITY } else { 10. });
+
+        if separate {
+            terms.extend((0..3).map(|j| (6, j, -4.)));
+            lower.push(-40.);
+            upper.push(f64::INFINITY);
+        }
+
+        let mut cost = p.objective().to_vec();
+        cost[..3].fill(price);
+
+        let mut ceilings = p.var_bounds().upper().to_vec();
+        ceilings[..3].fill(f64::INFINITY);
+
+        let q = Problem::minimize(
+            cost,
+            Csr::from_triplets(lower.len(), 8, terms).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+            Bounds::new(vec![0.; 8], ceilings).unwrap(),
+        )
+        .unwrap()
+        .with_offset(p.offset() - 10. * price)
+        .unwrap();
+        let trial = split(&q, &IDS, || false).unwrap();
+
+        assert_eq!((trial.floor, trial.outside), (15., 17.));
+        assert_eq!(trial.problem.objective(), q.objective());
+        let answer = solve_milp(&q, &IDS, Settings::default(), 100).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        assert_eq!(answer.incumbent.unwrap().objective, 15.);
+    }
+}

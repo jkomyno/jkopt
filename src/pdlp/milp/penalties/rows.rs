@@ -158,6 +158,26 @@ pub(super) fn read(
         return None;
     }
 
+    // A price moved onto a balance can make the box bound infinite
+    // even when that entire charge cancels. Recover the base cost
+    // only if all the switch prices used above remain unchanged.
+    let priced = p
+        .objective()
+        .iter()
+        .zip(features.iter())
+        .any(|(&c, &mask)| c != 0. && mask != 0);
+
+    let restored = if priced {
+        super::super::units::restore_prices(p, ids, stop)
+    } else {
+        None
+    };
+
+    let p = restored
+        .as_ref()
+        .filter(|q| ids.iter().all(|&j| p.objective()[j] == q.objective()[j]))
+        .unwrap_or(p);
+
     let mut base = p.offset() * p.sense().sign();
 
     for (j, &weight) in p.objective().iter().enumerate() {

@@ -216,6 +216,16 @@ impl Row {
     }
 }
 
+// Opposite one-sided rows may be the only trace of a balance.
+pub(super) fn restore_prices(
+    p: &Problem,
+    ids: &[usize],
+    stop: &impl Fn() -> bool,
+) -> Option<Problem> {
+    let normal = restore(p, stop);
+    charges::restore(normal.as_ref().unwrap_or(p), ids, stop)
+}
+
 fn restore(p: &Problem, stop: impl Fn() -> bool) -> Option<Problem> {
     let a = p.constraints();
     let bounds = p.row_bounds();
