@@ -1,0 +1,212 @@
+table	tool	baseline	candidate	options
+f-public-ordered	jkopt	61e8b427	4c280591	--panel compact --form ordered --orders original reverse 403302827 --nodes 1 --only neos-1396125
+f-public-origins	jkopt	61e8b427	4c280591	--panel compact --form origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-positive-origins	jkopt	61e8b427	4c280591	--panel compact --form positive-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-origins	jkopt	61e8b427	4c280591	--panel compact --form mixed-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-shifted	jkopt	61e8b427	4c280591	--panel compact --form mixed-shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-copies	jkopt	61e8b427	4c280591	--panel compact --form copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-objective	jkopt	61e8b427	4c280591	--panel compact --form objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-slack	jkopt	61e8b427	4c280591	--panel compact --form slack --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed	jkopt	61e8b427	4c280591	--panel compact --form mixed --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-complement	jkopt	61e8b427	4c280591	--panel compact --form mixed-complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-shifted	jkopt	61e8b427	4c280591	--panel compact --form shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-objective	jkopt	61e8b427	4c280591	--panel compact --form mixed-objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-prices	jkopt	61e8b427	4c280591	--panel compact --form prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-prices	jkopt	61e8b427	4c280591	--panel compact --form mixed-prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-expanded	jkopt	61e8b427	4c280591	--panel compact --form expanded --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-mixed-copies	jkopt	61e8b427	4c280591	--panel compact --form mixed-copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-complement	jkopt	61e8b427	4c280591	--panel compact --form complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-split	jkopt	61e8b427	4c280591	--panel compact --form split --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-redundant	jkopt	61e8b427	4c280591	--panel compact --form redundant --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-signed	jkopt	61e8b427	4c280591	--panel compact --form signed --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-public-odd	jkopt	61e8b427	4c280591	--panel compact --form odd --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+f-family-ordered	jkopt	61e8b427	4c280591	--panel shipments --form ordered --orders original --nodes 1 --seed 530827781 --count 16
+f-family-origins	jkopt	61e8b427	4c280591	--panel shipments --form origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-positive-origins	jkopt	61e8b427	4c280591	--panel shipments --form positive-origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-origins	jkopt	61e8b427	4c280591	--panel shipments --form mixed-origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-shifted	jkopt	61e8b427	4c280591	--panel shipments --form mixed-shifted --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-copies	jkopt	61e8b427	4c280591	--panel shipments --form copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-objective	jkopt	61e8b427	4c280591	--panel shipments --form objective --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-slack	jkopt	61e8b427	4c280591	--panel shipments --form slack --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed	jkopt	61e8b427	4c280591	--panel shipments --form mixed --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-complement	jkopt	61e8b427	4c280591	--panel shipments --form mixed-complement --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-shifted	jkopt	61e8b427	4c280591	--panel shipments --form shifted --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-objective	jkopt	61e8b427	4c280591	--panel shipments --form mixed-objective --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-prices	jkopt	61e8b427	4c280591	--panel shipments --form prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-prices	jkopt	61e8b427	4c280591	--panel shipments --form mixed-prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-expanded	jkopt	61e8b427	4c280591	--panel shipments --form expanded --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-mixed-copies	jkopt	61e8b427	4c280591	--panel shipments --form mixed-copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-complement	jkopt	61e8b427	4c280591	--panel shipments --form complement --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-split	jkopt	61e8b427	4c280591	--panel shipments --form split --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-redundant	jkopt	61e8b427	4c280591	--panel shipments --form redundant --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-signed	jkopt	61e8b427	4c280591	--panel shipments --form signed --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-family-odd	jkopt	61e8b427	4c280591	--panel shipments --form odd --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-ordered	jkopt	61e8b427	4c280591	--panel shipment-crossings --form ordered --orders original --nodes 1 --seed 530827781 --count 16
+f-cross-origins	jkopt	61e8b427	4c280591	--panel shipment-crossings --form origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-positive-origins	jkopt	61e8b427	4c280591	--panel shipment-crossings --form positive-origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-origins	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-origins --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-shifted	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-shifted --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-copies	jkopt	61e8b427	4c280591	--panel shipment-crossings --form copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-objective	jkopt	61e8b427	4c280591	--panel shipment-crossings --form objective --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-slack	jkopt	61e8b427	4c280591	--panel shipment-crossings --form slack --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-complement	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-complement --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-shifted	jkopt	61e8b427	4c280591	--panel shipment-crossings --form shifted --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-objective	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-objective --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-prices	jkopt	61e8b427	4c280591	--panel shipment-crossings --form prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-prices	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-expanded	jkopt	61e8b427	4c280591	--panel shipment-crossings --form expanded --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-mixed-copies	jkopt	61e8b427	4c280591	--panel shipment-crossings --form mixed-copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-complement	jkopt	61e8b427	4c280591	--panel shipment-crossings --form complement --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-split	jkopt	61e8b427	4c280591	--panel shipment-crossings --form split --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-redundant	jkopt	61e8b427	4c280591	--panel shipment-crossings --form redundant --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-signed	jkopt	61e8b427	4c280591	--panel shipment-crossings --form signed --orders 8832954 --nodes 1 --seed 530827781 --count 16
+f-cross-odd	jkopt	61e8b427	4c280591	--panel shipment-crossings --form odd --orders 8832954 --nodes 1 --seed 530827781 --count 16
+raw	jkopt	61e8b427	4c280591	--panel shipment-sample --form ordered --orders original --nodes 128
+shuffle	jkopt	61e8b427	4c280591	--panel shipment-sample --form ordered --orders reverse --nodes 128
+more-copies	jkopt	61e8b427	4c280591	--panel shipment-sample --form copies --orders 8832954 --nodes 128
+prices	jkopt	61e8b427	4c280591	--panel shipment-sample --form mixed-prices --orders 96138037 --nodes 128
+heap-f-public-ordered	jkopt-heap	61e8b427	4c280591	--panel compact --form ordered --orders original reverse 403302827 --nodes 1 --only neos-1396125
+heap-f-public-origins	jkopt-heap	61e8b427	4c280591	--panel compact --form origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-positive-origins	jkopt-heap	61e8b427	4c280591	--panel compact --form positive-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-origins	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-origins --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-shifted	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-copies	jkopt-heap	61e8b427	4c280591	--panel compact --form copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-objective	jkopt-heap	61e8b427	4c280591	--panel compact --form objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-slack	jkopt-heap	61e8b427	4c280591	--panel compact --form slack --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-complement	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-shifted	jkopt-heap	61e8b427	4c280591	--panel compact --form shifted --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-objective	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-objective --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-prices	jkopt-heap	61e8b427	4c280591	--panel compact --form prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-prices	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-prices --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-expanded	jkopt-heap	61e8b427	4c280591	--panel compact --form expanded --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-mixed-copies	jkopt-heap	61e8b427	4c280591	--panel compact --form mixed-copies --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-complement	jkopt-heap	61e8b427	4c280591	--panel compact --form complement --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-split	jkopt-heap	61e8b427	4c280591	--panel compact --form split --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-redundant	jkopt-heap	61e8b427	4c280591	--panel compact --form redundant --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-signed	jkopt-heap	61e8b427	4c280591	--panel compact --form signed --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-public-odd	jkopt-heap	61e8b427	4c280591	--panel compact --form odd --orders 8832954 96138037 403302827 --nodes 1 --only neos-1396125
+heap-f-family-ordered	jkopt-heap	61e8b427	4c280591	--panel shipments --form ordered --orders original --nodes 1 --seed 530827781 --count 16
+heap-f-family-copies	jkopt-heap	61e8b427	4c280591	--panel shipments --form copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-f-family-mixed-prices	jkopt-heap	61e8b427	4c280591	--panel shipments --form mixed-prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-f-family-mixed-copies	jkopt-heap	61e8b427	4c280591	--panel shipments --form mixed-copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-f-cross-ordered	jkopt-heap	61e8b427	4c280591	--panel shipment-crossings --form ordered --orders original --nodes 1 --seed 530827781 --count 16
+heap-f-cross-copies	jkopt-heap	61e8b427	4c280591	--panel shipment-crossings --form copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-f-cross-mixed-prices	jkopt-heap	61e8b427	4c280591	--panel shipment-crossings --form mixed-prices --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-f-cross-mixed-copies	jkopt-heap	61e8b427	4c280591	--panel shipment-crossings --form mixed-copies --orders 8832954 --nodes 1 --seed 530827781 --count 16
+heap-h-raw	jkopt-heap	61e8b427	4c280591	--panel shipment-sample --form ordered --orders original --nodes 1
+heap-h-copy	jkopt-heap	61e8b427	4c280591	--panel shipment-sample --form copies --orders 8832954 --nodes 1
+check-compact	jkopt	61e8b427	4c280591	--panel compact --orders original --rounds 5
+check-fixed	jkopt	61e8b427	4c280591	--panel compact --orders original --nodes 64
+check-large-shift	jkopt	61e8b427	4c280591	--panel compact --form mixed-shifted --orders 629413
+check-large-copy	jkopt	61e8b427	4c280591	--panel compact --form mixed-copies --orders 794439
+check-wide-prices	jkopt	61e8b427	4c280591	--panel compact --form prices --orders 823709
+check-wide-mixed-prices	jkopt	61e8b427	4c280591	--panel compact --form mixed-prices --orders 823709
+check-reverse	jkopt	61e8b427	4c280591	--panel compact --orders reverse --nodes 32
+check-effort-128	jkopt	61e8b427	4c280591	--panel compact --orders original --rounds 5 --nodes 128 --only neos-1396125 sp98ir
+check-effort-2048	jkopt	61e8b427	4c280591	--panel compact --orders original --rounds 5 --nodes 2048 --only gmu-35-40 gmu-35-50 neos17
+check-effort-16384	jkopt	61e8b427	4c280591	--panel compact --orders original --rounds 5 --nodes 16384 --only gen-ip002 gen-ip054 gen-ip021 mas74 mas76 pk1
+check-wide-origins	jkopt	61e8b427	4c280591	--panel compact --form origins --orders 85123145
+check-wide-positive-origins	jkopt	61e8b427	4c280591	--panel compact --form positive-origins --orders 85123145
+check-wide-mixed-origins	jkopt	61e8b427	4c280591	--panel compact --form mixed-origins --orders 85123145
+check-oos-origins	jkopt	61e8b427	4c280591	--panel sample --form origins --orders 70343813 15893746 85123145 52111854 33749879 48673124 17581493 74398516
+check-origin-origins	jkopt	61e8b427	4c280591	--panel sample --form origins --orders 320194 931028 626917 157613 983074 436591 1871423 3689521
+check-oos-positive-origins	jkopt	61e8b427	4c280591	--panel sample --form positive-origins --orders 70343813 15893746 85123145 52111854 33749879 48673124 17581493 74398516
+check-origin-positive-origins	jkopt	61e8b427	4c280591	--panel sample --form positive-origins --orders 320194 931028 626917 157613 983074 436591 1871423 3689521
+check-oos-mixed-origins	jkopt	61e8b427	4c280591	--panel sample --form mixed-origins --orders 70343813 15893746 85123145 52111854 33749879 48673124 17581493 74398516
+check-origin-mixed-origins	jkopt	61e8b427	4c280591	--panel sample --form mixed-origins --orders 320194 931028 626917 157613 983074 436591 1871423 3689521
+check-unseen-mixed-prices	jkopt	61e8b427	4c280591	--panel sample --form mixed-prices --orders 37213711
+check-unseen-prices	jkopt	61e8b427	4c280591	--panel sample --form prices --orders 37213711
+check-unseen-ordered	jkopt	61e8b427	4c280591	--panel sample --form ordered --orders 37213711
+check-unseen-mixed	jkopt	61e8b427	4c280591	--panel sample --form mixed --orders 37213711
+check-unseen-mixed-objective	jkopt	61e8b427	4c280591	--panel sample --form mixed-objective --orders 37213711
+check-unseen-mixed-shifted	jkopt	61e8b427	4c280591	--panel sample --form mixed-shifted --orders 37213711
+check-unseen-mixed-copies	jkopt	61e8b427	4c280591	--panel sample --form mixed-copies --orders 37213711
+check-unseen-objective	jkopt	61e8b427	4c280591	--panel sample --form objective --orders 37213711
+check-unseen-signed	jkopt	61e8b427	4c280591	--panel sample --form signed --orders 37213711
+check-unseen-redundant	jkopt	61e8b427	4c280591	--panel sample --form redundant --orders 37213711
+check-unseen-split	jkopt	61e8b427	4c280591	--panel sample --form split --orders 37213711
+check-unseen-odd	jkopt	61e8b427	4c280591	--panel sample --form odd --orders 37213711
+check-unseen-slack	jkopt	61e8b427	4c280591	--panel sample --form slack --orders 37213711
+check-unseen-expanded	jkopt	61e8b427	4c280591	--panel sample --form expanded --orders 37213711
+check-unseen-complement	jkopt	61e8b427	4c280591	--panel sample --form complement --orders 37213711
+check-unseen-mixed-complement	jkopt	61e8b427	4c280591	--panel sample --form mixed-complement --orders 37213711
+check-unseen-shifted	jkopt	61e8b427	4c280591	--panel sample --form shifted --orders 37213711
+check-unseen-copies	jkopt	61e8b427	4c280591	--panel sample --form copies --orders 37213711
+check-fresh-mixed-prices	jkopt	61e8b427	4c280591	--panel sample --form mixed-prices --orders 94640195 86936461
+check-fresh-prices	jkopt	61e8b427	4c280591	--panel sample --form prices --orders 94640195 86936461
+check-fresh-ordered	jkopt	61e8b427	4c280591	--panel sample --form ordered --orders 94640195 86936461
+check-fresh-mixed	jkopt	61e8b427	4c280591	--panel sample --form mixed --orders 94640195 86936461
+check-fresh-mixed-objective	jkopt	61e8b427	4c280591	--panel sample --form mixed-objective --orders 94640195 86936461
+check-fresh-mixed-shifted	jkopt	61e8b427	4c280591	--panel sample --form mixed-shifted --orders 94640195 86936461
+check-fresh-mixed-copies	jkopt	61e8b427	4c280591	--panel sample --form mixed-copies --orders 94640195 86936461
+check-fresh-objective	jkopt	61e8b427	4c280591	--panel sample --form objective --orders 94640195 86936461
+check-fresh-signed	jkopt	61e8b427	4c280591	--panel sample --form signed --orders 94640195 86936461
+check-fresh-redundant	jkopt	61e8b427	4c280591	--panel sample --form redundant --orders 94640195 86936461
+check-fresh-split	jkopt	61e8b427	4c280591	--panel sample --form split --orders 94640195 86936461
+check-fresh-odd	jkopt	61e8b427	4c280591	--panel sample --form odd --orders 94640195 86936461
+check-fresh-slack	jkopt	61e8b427	4c280591	--panel sample --form slack --orders 94640195 86936461
+check-fresh-expanded	jkopt	61e8b427	4c280591	--panel sample --form expanded --orders 94640195 86936461
+check-fresh-complement	jkopt	61e8b427	4c280591	--panel sample --form complement --orders 94640195 86936461
+check-fresh-mixed-complement	jkopt	61e8b427	4c280591	--panel sample --form mixed-complement --orders 94640195 86936461
+check-fresh-shifted	jkopt	61e8b427	4c280591	--panel sample --form shifted --orders 94640195 86936461
+check-fresh-copies	jkopt	61e8b427	4c280591	--panel sample --form copies --orders 94640195 86936461
+check-new-mixed-prices	jkopt	61e8b427	4c280591	--panel sample --form mixed-prices --orders 85311971
+check-new-prices	jkopt	61e8b427	4c280591	--panel sample --form prices --orders 85311971
+check-new-ordered	jkopt	61e8b427	4c280591	--panel sample --form ordered --orders 85311971
+check-new-mixed	jkopt	61e8b427	4c280591	--panel sample --form mixed --orders 85311971
+check-new-mixed-objective	jkopt	61e8b427	4c280591	--panel sample --form mixed-objective --orders 85311971
+check-new-mixed-shifted	jkopt	61e8b427	4c280591	--panel sample --form mixed-shifted --orders 85311971
+check-new-mixed-copies	jkopt	61e8b427	4c280591	--panel sample --form mixed-copies --orders 85311971
+check-new-objective	jkopt	61e8b427	4c280591	--panel sample --form objective --orders 85311971
+check-new-signed	jkopt	61e8b427	4c280591	--panel sample --form signed --orders 85311971
+check-new-redundant	jkopt	61e8b427	4c280591	--panel sample --form redundant --orders 85311971
+check-new-split	jkopt	61e8b427	4c280591	--panel sample --form split --orders 85311971
+check-new-odd	jkopt	61e8b427	4c280591	--panel sample --form odd --orders 85311971
+check-new-slack	jkopt	61e8b427	4c280591	--panel sample --form slack --orders 85311971
+check-new-expanded	jkopt	61e8b427	4c280591	--panel sample --form expanded --orders 85311971
+check-new-complement	jkopt	61e8b427	4c280591	--panel sample --form complement --orders 85311971
+check-new-mixed-complement	jkopt	61e8b427	4c280591	--panel sample --form mixed-complement --orders 85311971
+check-new-shifted	jkopt	61e8b427	4c280591	--panel sample --form shifted --orders 85311971
+check-new-copies	jkopt	61e8b427	4c280591	--panel sample --form copies --orders 85311971
+check-sample-repeat	jkopt	61e8b427	4c280591	--panel sample --orders original reverse 174387 --rounds 2
+check-sample-ordered	jkopt	61e8b427	4c280591	--panel sample --form ordered --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 original reverse 874231 852471 13821000 17053000
+check-sample-mixed	jkopt	61e8b427	4c280591	--panel sample --form mixed --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471 256937 810563
+check-sample-mixed-objective	jkopt	61e8b427	4c280591	--panel sample --form mixed-objective --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471 256937 810563
+check-sample-mixed-shifted	jkopt	61e8b427	4c280591	--panel sample --form mixed-shifted --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 629413 391857 497159 874231 852471 971287 387715 256937 810563
+check-sample-mixed-copies	jkopt	61e8b427	4c280591	--panel sample --form mixed-copies --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 683251 511597 371347 874231 852471 971287 387715 256937 810563 13821000 17053000
+check-sample-mixed-prices	jkopt	61e8b427	4c280591	--panel sample --form mixed-prices --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 406399 971257 698581 426077 492551 645210 713989 821369 352879 928273 509863 725487 106331 279052 91865 570871 923201 674110 467525 470033 870941 199139 398317 846923 741551 167175 13821000 17053000
+check-sample-prices	jkopt	61e8b427	4c280591	--panel sample --form prices --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 406399 971257 698581 426077 492551 645210 713989 821369 352879 928273 509863 725487 106331 279052 91865 570871 923201 674110 467525 470033 870941 199139 398317 846923 741551 167175
+check-sample-objective	jkopt	61e8b427	4c280591	--panel sample --form objective --orders 2339857 2024333 134509 867299 647963 851327 309773 491407 874231 852471
+check-sample-signed	jkopt	61e8b427	4c280591	--panel sample --form signed --orders 647963 851327 309773 491407 874231 852471
+check-sample-redundant	jkopt	61e8b427	4c280591	--panel sample --form redundant --orders 647963 851327 309773 491407 874231 852471
+check-sample-split	jkopt	61e8b427	4c280591	--panel sample --form split --orders 647963 851327 309773 491407 874231 852471
+check-sample-odd	jkopt	61e8b427	4c280591	--panel sample --form odd --orders 647963 851327 309773 491407 874231 852471
+check-sample-slack	jkopt	61e8b427	4c280591	--panel sample --form slack --orders 647963 851327 309773 491407 874231 852471
+check-sample-expanded	jkopt	61e8b427	4c280591	--panel sample --form expanded --orders 647963 851327 309773 491407 874231 852471 13821000 17053000
+check-sample-complement	jkopt	61e8b427	4c280591	--panel sample --form complement --orders 647963 851327 309773 491407 874231 852471
+check-sample-mixed-complement	jkopt	61e8b427	4c280591	--panel sample --form mixed-complement --orders 647963 851327 309773 491407 874231 852471
+check-sample-shifted	jkopt	61e8b427	4c280591	--panel sample --form shifted --orders 647963 851327 309773 491407 874231 852471
+check-sample-copies	jkopt	61e8b427	4c280591	--panel sample --form copies --orders 647963 851327 309773 491407 683251 511597 371347 874231 852471
+check-last-ordered	jkopt	61e8b427	4c280591	--panel sample --form ordered --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed	jkopt	61e8b427	4c280591	--panel sample --form mixed --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-objective	jkopt	61e8b427	4c280591	--panel sample --form mixed-objective --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-shifted	jkopt	61e8b427	4c280591	--panel sample --form mixed-shifted --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-copies	jkopt	61e8b427	4c280591	--panel sample --form mixed-copies --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-prices	jkopt	61e8b427	4c280591	--panel sample --form mixed-prices --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-prices	jkopt	61e8b427	4c280591	--panel sample --form prices --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-objective	jkopt	61e8b427	4c280591	--panel sample --form objective --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-signed	jkopt	61e8b427	4c280591	--panel sample --form signed --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-redundant	jkopt	61e8b427	4c280591	--panel sample --form redundant --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-split	jkopt	61e8b427	4c280591	--panel sample --form split --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-odd	jkopt	61e8b427	4c280591	--panel sample --form odd --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-slack	jkopt	61e8b427	4c280591	--panel sample --form slack --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-expanded	jkopt	61e8b427	4c280591	--panel sample --form expanded --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-complement	jkopt	61e8b427	4c280591	--panel sample --form complement --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-complement	jkopt	61e8b427	4c280591	--panel sample --form mixed-complement --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-shifted	jkopt	61e8b427	4c280591	--panel sample --form shifted --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-copies	jkopt	61e8b427	4c280591	--panel sample --form copies --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-origins	jkopt	61e8b427	4c280591	--panel sample --form origins --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-positive-origins	jkopt	61e8b427	4c280591	--panel sample --form positive-origins --orders 53073019 52377116 81925049 48963719 81689806 92210679
+check-last-mixed-origins	jkopt	61e8b427	4c280591	--panel sample --form mixed-origins --orders 53073019 52377116 81925049 48963719 81689806 92210679

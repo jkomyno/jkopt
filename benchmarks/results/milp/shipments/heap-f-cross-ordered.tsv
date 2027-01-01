@@ -1,0 +1,65 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	shipments-transfer-530827781	Optimal	63	63	0.0000000000000004440892098500626	0	0	20	19022	14743
+1	ordered	original	1	baseline	shipments-transfer-530827781	NodeLimit		44.098655195390236		1	3607	11165	36513472	806396
+1	ordered	original	1	baseline	shipments-turn-530827781	NodeLimit	14.5	4.651307202749453	0	1	149	1113	537290	203022
+1	ordered	original	1	jkopt	shipments-turn-530827781	Optimal	14.5	14.5	0	0	0	20	13528	10314
+1	ordered	original	1	jkopt	shipments-transfer-530827782	Optimal	23.5	23.5	0.0000000000000004996003610813204	0	0	21	32472	24739
+1	ordered	original	1	baseline	shipments-transfer-530827782	NodeLimit		7.801897508555842		1	4182	12196	71027360	1521752
+1	ordered	original	1	baseline	shipments-turn-530827782	NodeLimit		6.9999999999999964		1	3889	12047	50295732	1115096
+1	ordered	original	1	jkopt	shipments-turn-530827782	Optimal	13	13	0	0	0	21	24678	18608
+1	ordered	original	1	jkopt	shipments-transfer-530827783	Optimal	27	27	0.0000000000000026645352591003757	0	0	21	39422	28878
+1	ordered	original	1	baseline	shipments-transfer-530827783	NodeLimit		10.999999999999993		1	4722	13824	82818204	1837280
+1	ordered	original	1	baseline	shipments-turn-530827783	NodeLimit	26	4.999999999999997	0	1	155	1843	1310264	477126
+1	ordered	original	1	jkopt	shipments-turn-530827783	Optimal	13	13	0	0	0	21	38926	29339
+1	ordered	original	1	jkopt	shipments-transfer-530827784	Optimal	42	42	0.00000000000000027755575615628914	0	0	22	27658	20686
+1	ordered	original	1	baseline	shipments-transfer-530827784	NodeLimit	51	20.04819778053545	0.00000000000000018041124150158794	1	146	1511	995456	343572
+1	ordered	original	1	baseline	shipments-turn-530827784	NodeLimit	25	18.27194390384826	0	1	103	1278	604802	184160
+1	ordered	original	1	jkopt	shipments-turn-530827784	Optimal	25	25	0	0	0	20	14836	11494
+1	ordered	original	1	jkopt	shipments-transfer-530827785	Optimal	13.75	13.75	0.00000000000000005551115123125783	0	0	21	30540	23390
+1	ordered	original	1	baseline	shipments-transfer-530827785	NodeLimit		1.624999999999999		1	4504	12384	67232412	1450184
+1	ordered	original	1	baseline	shipments-turn-530827785	NodeLimit	11.5	2.572634284714269	0	1	227	2020	929116	333276
+1	ordered	original	1	jkopt	shipments-turn-530827785	Optimal	11.5	11.5	0	0	0	21	21548	16255
+1	ordered	original	1	jkopt	shipments-transfer-530827786	Optimal	166	166	0.0000000000000013322676295501878	0	0	23	39416	28873
+1	ordered	original	1	baseline	shipments-transfer-530827786	NodeLimit		123.96154715341154		1	3868	12703	82024213	1669192
+1	ordered	original	1	baseline	shipments-turn-530827786	NodeLimit	28	6.742545965382973	0	1	266	2288	1380401	517666
+1	ordered	original	1	jkopt	shipments-turn-530827786	Optimal	11	11	0	0	0	21	37408	28026
+1	ordered	original	1	jkopt	shipments-transfer-530827787	Optimal	73	73	0	0	0	22	53520	38183
+1	ordered	original	1	baseline	shipments-transfer-530827787	NodeLimit	88	45.89615354390011	0	1	265	2555	1481185	597740
+1	ordered	original	1	baseline	shipments-turn-530827787	NodeLimit	51	14.205834974046894	0	1	117	2033	1423890	500172
+1	ordered	original	1	jkopt	shipments-turn-530827787	Optimal	17	17	0	0	0	22	46942	33451
+1	ordered	original	1	jkopt	shipments-transfer-530827788	Optimal	136	136	0	0	0	20	25372	19819
+1	ordered	original	1	baseline	shipments-transfer-530827788	NodeLimit	136	122.34390826318962	0	1	160	1499	1031253	340202
+1	ordered	original	1	baseline	shipments-turn-530827788	NodeLimit	8.625	1.4999999999999991	0	1	182	1772	805958	290150
+1	ordered	original	1	jkopt	shipments-turn-530827788	Optimal	2.5	2.5	0	0	0	20	18802	14646
+1	ordered	original	1	jkopt	shipments-transfer-530827789	Optimal	21.75	21.75	0.000000000000000013877787807814457	0	0	24	41254	29072
+1	ordered	original	1	baseline	shipments-transfer-530827789	NodeLimit	21.934734513274336	3.624999999999998	0.000000000000051708637371916666	1	2189	7435	29583655	1813788
+1	ordered	original	1	baseline	shipments-turn-530827789	NodeLimit	105.00000000000001	99.08726183313277	0.00000000000004718447854656915	1	1519	5155	21440682	882907
+1	ordered	original	1	jkopt	shipments-turn-530827789	Optimal	105	105	0	0	0	21	25596	18663
+1	ordered	original	1	jkopt	shipments-transfer-530827790	Optimal	167	167	0.00000000000000255351295663786	0	0	22	43216	30356
+1	ordered	original	1	baseline	shipments-transfer-530827790	NodeLimit		126.34658462452154		1	3826	12642	84931122	1766388
+1	ordered	original	1	baseline	shipments-turn-530827790	NodeLimit	117	106.39712758550294	0.0000000000000013322676295501878	1	1044	3832	15309956	918012
+1	ordered	original	1	jkopt	shipments-turn-530827790	Optimal	117	117	0	0	0	22	29102	20662
+1	ordered	original	1	jkopt	shipments-transfer-530827791	Optimal	80	80	0.000000000000000027755575615628914	0	0	22	43646	30065
+1	ordered	original	1	baseline	shipments-transfer-530827791	NodeLimit	80	48.50209518927829	0.00000000000000005551115123125783	1	3599	10854	67498260	1786620
+1	ordered	original	1	baseline	shipments-turn-530827791	NodeLimit	53	41.23996938446664	0.00000000000002220446049250313	1	2645	8039	36504383	1065080
+1	ordered	original	1	jkopt	shipments-turn-530827791	Optimal	53	53	0	0	0	22	30478	21610
+1	ordered	original	1	jkopt	shipments-transfer-530827792	Optimal	156	156	0	0	0	21	32638	24859
+1	ordered	original	1	baseline	shipments-transfer-530827792	NodeLimit	180	125.68834573773138	0.000000000000027977620220553945	1	2820	8705	48855531	1431380
+1	ordered	original	1	baseline	shipments-turn-530827792	NodeLimit	66	36.46246659030164	0	1	81	1569	740769	224830
+1	ordered	original	1	jkopt	shipments-turn-530827792	Optimal	43	43	0	0	0	21	21566	16243
+1	ordered	original	1	jkopt	shipments-transfer-530827793	Optimal	22.75	22.75	0.000000000000001887379141862766	0	0	21	32728	24855
+1	ordered	original	1	baseline	shipments-transfer-530827793	NodeLimit		2.9506463980786517		1	4909	12445	74079177	1583332
+1	ordered	original	1	baseline	shipments-turn-530827793	NodeLimit	35	33.299497960464386	0	1	75	1790	947464	304633
+1	ordered	original	1	jkopt	shipments-turn-530827793	Optimal	35	35	0	0	0	21	24842	18645
+1	ordered	original	1	jkopt	shipments-transfer-530827794	Optimal	67	67	0.00000000000000005551115123125783	0	0	21	25236	18862
+1	ordered	original	1	baseline	shipments-transfer-530827794	NodeLimit	75	42.229112001104816	0.00000000000001509903313490213	1	2513	7579	29935523	1077920
+1	ordered	original	1	baseline	shipments-turn-530827794	NodeLimit	29.5	13.499999999999993	0.0000000000000000000000000000006717643646022679	1	1878	5751	14584075	670176
+1	ordered	original	1	jkopt	shipments-turn-530827794	Optimal	29.5	29.5	0	0	0	21	16726	12381
+1	ordered	original	1	jkopt	shipments-transfer-530827795	Optimal	34	34	0.00000000000000011102230246251565	0	0	21	39292	29055
+1	ordered	original	1	baseline	shipments-transfer-530827795	NodeLimit	47	17.90685636171562	0	1	197	2056	1390236	469428
+1	ordered	original	1	baseline	shipments-turn-530827795	NodeLimit	25	14.32814489947729	0	1	90	1594	918398	265168
+1	ordered	original	1	jkopt	shipments-turn-530827795	Optimal	17	17	0	0	0	21	25234	18750
+1	ordered	original	1	jkopt	shipments-transfer-530827796	Optimal	34.5	34.5	0.00000000000000005551115123125783	0	0	21	30758	23318
+1	ordered	original	1	baseline	shipments-transfer-530827796	NodeLimit		9.749999999999993		1	4441	11708	67617407	1428828
+1	ordered	original	1	baseline	shipments-turn-530827796	NodeLimit	46	35	0	1	124	1473	706276	226156
+1	ordered	original	1	jkopt	shipments-turn-530827796	Optimal	38	38	0	0	0	21	19280	14399

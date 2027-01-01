@@ -564,6 +564,28 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual((covers, solved_before, solved_after), (95, 41, 73))
         self.assertEqual((generated, recovered, timetables, controls), (1152, 40, 16, 264))
 
+    def test_saved_shipments_heap(self):
+        optimal = infeasible = limited = no_lp = 0
+        for run, case, a, b in self.saved_pairs("shipments", 31, (4639, 0, 0, 0)):
+            tag = (run["table"], case["name"])
+            for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if b["nodes"] == "0":
+                self.assertEqual(b["iterations"], "0", tag)
+                no_lp += 1
+            if b["status"] == "NodeLimit":
+                self.assertEqual(a["status"], "NodeLimit", tag)
+                self.assertEqual(b["nodes"], "1", tag)
+                self.assertTrue(run["table"].startswith("heap-h-"), tag)
+                limited += 1
+            elif case["status"] == "inf":
+                self.assertEqual(b["status"], "Infeasible", tag)
+                infeasible += 1
+            else:
+                self.check_optimum(case, b, tag)
+                optimal += 1
+        self.assertEqual((optimal, infeasible, limited, no_lp), (4052, 532, 55, 4530))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

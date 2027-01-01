@@ -283,6 +283,10 @@ class SavedComparisons(unittest.TestCase):
             new_forms=("origins", "positive-origins", "mixed-origins"),
         )
 
+    def test_saved_shipments(self):
+        self.check_saved_suite("shipments", 180, (22297, 22822, 12657, 13182))
+        self.check_sample_layouts("shipments", 471, 466)
+
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=()
     ):
