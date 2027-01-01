@@ -663,11 +663,12 @@ class HeapRecord(unittest.TestCase):
     def test_irregular_penalty_heap(self):
         import csv
 
-        root = TABLES / "penalties" / "irregular"
-        for names, totals in (
-            (("signed", "scattered"), (4500, 15504, 1473342, 1464372)),
-            (("new-signed", "new-scattered"), (9000, 45454, 7951125, 3358517)),
+        for study, names, totals in (
+            ("penalties", ("signed", "scattered"), (4500, 15504, 1473342, 1464372)),
+            ("penalties", ("new-signed", "new-scattered"), (9000, 45454, 7951125, 3358517)),
+            ("buffers", ("signed", "scattered"), (6000, 16331, 3549372, 1261345)),
         ):
+            root = TABLES / study / "irregular"
             sums = [0, 0, 0, 0]
             for name in names:
                 with (root / f"{name}.tsv").open() as timed, (root / f"heap-{name}.tsv").open() as heap:
@@ -725,10 +726,13 @@ class HeapRecord(unittest.TestCase):
     def test_saved_relaxations_heap(self):
         self.check_simplex_heap("relaxations", 15, (377, 0, 0, 0))
 
+    def test_saved_buffers_heap(self):
+        self.check_simplex_heap("buffers", 14, (373, 0, 0, 0))
+
     def check_simplex_heap(self, suite, size, totals):
         for run, case, a, b in self.saved_pairs(suite, size, totals):
             name = case["name"]
-            if name == "flugplinf":
+            if suite in ("throughput", "relaxations") and name == "flugplinf":
                 self.assertEqual((b["status"], b["nodes"], b["iterations"]),
                                  ("Infeasible", "0", "0"), run["table"])
             else:

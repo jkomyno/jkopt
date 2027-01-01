@@ -1,0 +1,15 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-sample	72	0	0	0
+heap-budget	72	0	0	0
+heap-short	216	0	0	0
+heap-closed	3	0	0	0
+heap-late-gen-ip002	1	0	0	0
+heap-late-gen-ip021	1	0	0	0
+heap-late-gen-ip054	1	0	0	0
+heap-late-gmu-35-40	1	0	0	0
+heap-late-gmu-35-50	1	0	0	0
+heap-late-mas74	1	0	0	0
+heap-late-mas76	1	0	0	0
+heap-late-pk1	1	0	0	0
+heap-late-sp98ir	1	0	0	0
+heap-late-mas76-weaker	1	0	0	0

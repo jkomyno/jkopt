@@ -306,10 +306,24 @@ class SavedComparisons(unittest.TestCase):
         self.check_sample_layouts("memberships", 68, 64, nonincreasing={"timtab1"})
 
     def test_irregular_penalty_controls(self):
+        self.check_irregular("penalties", {
+            "early": (24168, 27470, 519),
+            "signed": (72105, 0, 3000),
+            "scattered": (84861, 0, 1500),
+            "new-signed": (107607, 0, 4500),
+            "new-scattered": (262092, 1803, 4485),
+        })
+
+        self.check_irregular("buffers", {
+            "signed": (0, 0, 3000),
+            "scattered": (663, 663, 2991),
+        })
+
+    def check_irregular(self, study, expected):
         import csv
         from saved_milp import TABLES
 
-        root = TABLES / "penalties" / "irregular"
+        root = TABLES / study / "irregular"
         with (root / "runs.tsv").open() as manifest:
             runs = list(csv.DictReader(manifest, delimiter="\t"))
         measured = {}
@@ -353,13 +367,36 @@ class SavedComparisons(unittest.TestCase):
                                 direct += row["nodes"] == "0"
                 self.assertIsNone(next(rows, None))
             measured[name] = (old, new, direct)
-        self.assertEqual(measured, {
-            "early": (24168, 27470, 519),
-            "signed": (72105, 0, 3000),
-            "scattered": (84861, 0, 1500),
-            "new-signed": (107607, 0, 4500),
-            "new-scattered": (262092, 1803, 4485),
-        })
+        self.assertEqual(measured, expected)
+
+    def test_saved_buffers(self):
+        import csv
+        from saved_milp import TABLES
+
+        self.check_saved_suite("buffers", 50, (2182, 2298, 2182, 2298))
+        self.check_sample_layouts("buffers", 60, 44)
+
+        for stage, expected in (("first", (15, 10, 20)), ("final", (14, 1, 12))):
+            stronger = weaker = tied = 0
+            for panel in ("compact", "short", "closed"):
+                name = f"{stage}-{panel}"
+                with (TABLES / "buffers" / f"{name}.tsv").open() as stream:
+                    rows = csv.DictReader(stream, delimiter="\t")
+                    for left, right in zip(rows, rows, strict=True):
+                        a, b = sorted((left, right), key=lambda r: r["build"])
+                        tag = (name, b["round"], b["name"], b["order"])
+                        for key in ("status", "objective", "residual"):
+                            self.assertEqual(a[key], b[key], (tag, key))
+                        if b["status"] == "TimeLimit":
+                            self.assertEqual((panel, b["sense"]), ("compact", "min"), tag)
+                            change = float(b["bound"]) - float(a["bound"])
+                            stronger += change > 1e-8
+                            weaker += change < -1e-8
+                            tied += abs(change) <= 1e-8
+                        else:
+                            for key in ("bound", "nodes", "iterations"):
+                                self.assertEqual(a[key], b[key], (tag, key))
+            self.assertEqual((stronger, weaker, tied), expected)
 
     def test_saved_penalties(self):
         self.check_saved_suite("penalties", 166, (18782, 18953, 6546, 6717))

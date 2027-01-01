@@ -29,10 +29,15 @@ class RelaxationControls(unittest.TestCase):
             ("relaxations", "final-auto", "auto", 4),
             ("relaxations", "final-simplex", "simplex", 4),
             ("relaxations", "maros", "maros", 2),
+            ("buffers", "initial-auto", "auto", 4),
+            ("buffers", "initial-simplex", "simplex", 4),
+            ("buffers", "final-auto", "auto", 4),
+            ("buffers", "final-simplex", "simplex", 4),
+            ("buffers", "maros", "maros", 2),
         ):
             with self.subTest(study=study, series=series):
                 records = rows(RESULTS / study / "controls" / f"{series}.tsv")
-                counters = series.startswith("final-")
+                counters = series.startswith(("initial-", "final-"))
                 self.check_answers(method, rounds, records, counters)
 
     def check_answers(self, method, rounds, records, counters):
@@ -69,7 +74,12 @@ class RelaxationControls(unittest.TestCase):
         self.assertEqual(outside, {(k, n) for k in expected for n in misses} if qp else set())
 
     def test_simplex_heap_saves_space_on_each_matched_solve(self):
-        path = RESULTS / "relaxations/controls"
+        self.check_simplex_heap("relaxations", 91)
+        self.check_simplex_heap("buffers", 83)
+
+    def check_simplex_heap(self, study, fewer_allocations):
+        path = RESULTS / study / "controls"
+        reduced = 0
         cases = references("netlib")
         seen = set()
         for a, b in zip(rows(path / "heap-before.tsv"), rows(path / "heap-after.tsv"), strict=True):
@@ -81,7 +91,11 @@ class RelaxationControls(unittest.TestCase):
             self.assertLessEqual(abs(float(a["objective"]) - ref), 1e-8 * max(1, abs(ref)))
             for key in ("primal", "dual", "gap"):
                 self.assertTrue(0 <= float(a[key]) <= 1e-8, (name, key))
-            for key in ("allocations", "total_bytes", "peak_live_bytes"):
-                self.assertTrue(0 < int(b.pop(key)) < int(a.pop(key)), (name, key))
+            before, after = int(a.pop("allocations")), int(b.pop("allocations"))
+            self.assertTrue(0 < after <= before, (study, name))
+            reduced += after < before
+            for key in ("total_bytes", "peak_live_bytes"):
+                self.assertTrue(0 < int(b.pop(key)) < int(a.pop(key)), (study, name, key))
             self.assertEqual(a, b)
         self.assertEqual(seen, set(cases))
+        self.assertEqual(reduced, fewer_allocations)
