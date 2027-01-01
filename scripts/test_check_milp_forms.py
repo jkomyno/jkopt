@@ -116,6 +116,23 @@ class FormsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad.splitlines())
 
+    def test_long_pair_references_match_small_exhaustive_forests(self):
+        import check_parity_costs as costs
+
+        for suite in costs.SPARSE:
+            case = costs.generate(519284, suite)
+            block, = case.blocks
+            for n in range(4, 12):
+                terms = [t for t in block.terms if t[1] < 1 << n]
+                if "cycle" in suite or suite in ("ring", "shared-loop"):
+                    if not any(t[1] == (1 << (n - 1)) | 1 for t in terms):
+                        terms.append((8, (1 << (n - 1)) | 1, n % 2))
+                small = costs.Block(n, tuple(terms))
+                exact = costs.optimum(case._replace(suite="small", blocks=(small,)))
+                self.assertEqual(costs.forest(small), exact)
+            self.assertLessEqual(case.shared + block.width, 64)
+            self.assertGreaterEqual(block.width, 24)
+
     def test_parity_reference_matches_a_separate_integer_solve(self):
         import check_parity_costs as costs
         import highspy

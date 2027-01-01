@@ -4,6 +4,7 @@ A coordinate is a private bit plus a parity of shared inputs, modulo
 two. Fix the shared inputs arbitrarily. Each block can still choose
 every one of its coordinate vectors. The reference enumerates those
 vectors directly, without using the gate graph or row equations.
+Long chains and cycles use a separate two-state tree calculation.
 """
 
 from random import Random
@@ -12,6 +13,7 @@ from typing import NamedTuple
 from mps_order import binary_mps
 
 SUITES = ("small", "dense", "overlap", "bridges", "aggregate", "fanout")
+SPARSE = ("chain", "ring", "tree", "cycle-trees", "shared-chain", "shared-loop")
 
 
 class Block(NamedTuple):
@@ -27,7 +29,59 @@ class Case(NamedTuple):
     blocks: tuple[Block, ...]
 
 
+def path(seed, suite):
+    rng = Random(197 * SPARSE.index(suite) + seed)
+    shared = rng.randint(8, 24) if suite.startswith("shared-") else 0
+    size = rng.randint(24, 64 - shared)
+    cycle = 0
+    if suite == "cycle-trees":
+        cycle = rng.randint(4, size - 1)
+    if suite in ("ring", "shared-loop"):
+        cycle = size
+    masks = [1 << j for j in range(size)]
+    for j in range(1, size):
+        branch = j >= cycle and suite in ("tree", "cycle-trees")
+        parent = rng.randrange(j) if branch else j - 1
+        masks.append((1 << j) | (1 << parent))
+    if cycle:
+        masks.append((1 << (cycle - 1)) | 1)
+    terms = tuple((rng.randint(1, 21), mask, rng.randrange(2)) for mask in masks)
+    return Case(seed, suite, shared, (Block(size, terms),))
+
+
+def forest(block):
+    """Fix the root bit to break the cycle, then price the rooted trees."""
+    def bound(first):
+        price = [[0, 0] for _ in range(block.width)]
+        parent = {}
+        for c, mask, desired in block.terms:
+            j = mask.bit_length() - 1
+            rest = mask ^ (1 << j)
+            if rest <= 1:
+                wrong = 1 ^ desired ^ (first if rest else 0)
+                price[j][wrong] += c
+            else:
+                if j in parent or rest.bit_count() != 1:
+                    raise ValueError("the reference requires a forest after fixing bit zero")
+                parent[j] = rest.bit_length() - 1, c, desired
+
+        total = price[0][first]
+        for j in range(block.width - 1, 0, -1):
+            if j not in parent:
+                total += min(price[j])
+                continue
+            i, c, desired = parent[j]
+            for bit in (0, 1):
+                wanted = desired ^ bit
+                price[i][bit] += min(price[j][wanted], price[j][1 - wanted] + c)
+        return total
+
+    return min(bound(0), bound(1))
+
+
 def generate(seed, suite):
+    if suite in SPARSE:
+        return path(seed, suite)
     if suite not in SUITES:
         raise ValueError(f"unknown parity suite {suite}")
     rng = Random(5011 * SUITES.index(suite) + seed)
@@ -50,6 +104,9 @@ def generate(seed, suite):
 
 
 def optimum(case):
+    if case.suite in SPARSE:
+        return forest(case.blocks[0])
+
     def cost(terms, x):
         return sum(
             c for c, mask, desired in terms if (mask & x).bit_count() % 2 != desired
