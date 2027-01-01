@@ -506,6 +506,74 @@ fn selective_credit(width: f64) {
 }
 
 #[test]
+fn reverse_a_setup_without_rounding_the_mandatory_sale_credit() {
+    // The setup z = 2 - x and the compulsory sale y appear together
+    // in the first budget. The term -0.1 x - 0.2 y <= 0.2 admits the
+    // exact reversal, but translating y first would require 3 * 0.2.
+    for seed in [2, 6, 9] {
+        let p = fixture(seed, false);
+        let mut a = p.constraints().clone();
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+        let mut lower = p.var_bounds().lower().to_vec();
+        let mut upper = p.var_bounds().upper().to_vec();
+        upper[2] = 1.;
+        lower[3] = 1.;
+        upper[3] = 3.;
+        lower[5] = 1.;
+        upper[5] = 2.;
+
+        for r in 0..p.num_rows() {
+            let (cols, vs) = a.row_mut(r);
+
+            if cols == [2, 3] {
+                lo[r] = 2.;
+                hi[r] = 2.;
+            } else if cols == [0, 5] {
+                vs[1] = 2.;
+                hi[r] = 4.;
+            } else if cols.contains(&5) {
+                hi[r] = 0.2;
+
+                for (&j, v) in cols.iter().zip(vs) {
+                    if j == 3 {
+                        *v = -0.2;
+                    }
+
+                    if j == 5 {
+                        *v = -0.1;
+                    }
+                }
+            }
+        }
+
+        let p = Problem::minimize(
+            p.objective().to_vec(),
+            a,
+            Bounds::new(lo, hi).unwrap(),
+            Bounds::new(lower, upper).unwrap(),
+        )
+        .unwrap();
+
+        // Even selling all three assets cannot fund a purchase.
+        // Class B has to sell. Class A can keep at most one unit.
+        let expected = (0..=1)
+            .map(|keep| {
+                3 * (5 - 4 * keep) + 2 + enumerate(seed, 1, [0, keep, 0, 0], [[4, 4], [3, 3]])
+            })
+            .min()
+            .unwrap();
+
+        let ids = (0..p.num_vars()).collect::<Vec<_>>();
+        let r = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+        assert_eq!(r.status, crate::MilpStatus::Optimal);
+        assert_eq!(r.best_bound, Some(expected as f64));
+        assert_eq!(r.incumbent.unwrap().violation, 0.);
+        assert_eq!((r.nodes, r.iterations), (0, 0));
+    }
+}
+
+#[test]
 fn translated_purchases_keep_a_wide_opening_sale_in_its_own_units() {
     // An extra ulp of credit per sale cannot pay for an extra unit
     // of integer spending. Removing all three compulsory sales would

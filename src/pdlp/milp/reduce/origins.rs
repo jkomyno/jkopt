@@ -190,8 +190,7 @@ pub(in crate::pdlp::milp) fn translate(
     let mut a = vec![0.; p.num_rows()];
 
     let mut b = vec![0.; p.num_rows()];
-    let mut evaluate = |lo: &[f64]| constants(p, lo, &mut a, &mut b, &stop);
-    let offset = if let Some(value) = evaluate(&lo) {
+    let offset = if let Some(value) = constants(p, &lo, &mut a, &mut b, &stop) {
         value
     } else {
         // A later sign change can cancel an inexact constant. Leave
@@ -208,7 +207,12 @@ pub(in crate::pdlp::milp) fn translate(
             return None;
         }
 
-        if let Some(value) = evaluate(&lo) {
+        // A wide shift can use up the rounding room needed to
+        // reverse a switch later. Keep the two changes together
+        // wherever they affect the same side or objective constant.
+        if let Some(value) = constants(p, &lo, &mut a, &mut b, &stop)
+            && independent(p, &lo, &a, &b, value)
+        {
             value
         } else {
             lo.copy_from_slice(lower);
@@ -218,7 +222,7 @@ pub(in crate::pdlp::milp) fn translate(
                     lo[j] = 0.;
                 }
             }
-            evaluate(&lo)?
+            constants(p, &lo, &mut a, &mut b, &stop)?
         }
     };
 
@@ -235,6 +239,59 @@ pub(in crate::pdlp::milp) fn translate(
     model.set_var_bounds(Bounds::new(lo, hi).ok()?).ok()?;
     model.set_row_bounds(Bounds::new(a, b).ok()?).ok()?;
     Some(model)
+}
+
+// Moving wide variables alone must leave room to choose either
+// endpoint of each pending switch. Count ticks at the finest binary
+// scale of the new side and its coefficients. Endpoints are integers,
+// so all partial sums below this magnitude are exactly representable.
+fn fits(side: f64, terms: impl Iterator<Item = (f64, f64)> + Clone) -> bool {
+    if side.is_infinite() || terms.clone().next().is_none() {
+        return true;
+    }
+
+    let values = std::iter::once(side).chain(terms.clone().map(|(c, _)| c));
+    let Some(tick) = super::super::units::price_unit(values.map(Some)) else {
+        return false;
+    };
+
+    let size = terms.fold(side.abs(), |s, (c, bound)| s + c.abs() * bound);
+
+    size <= tick * (1u64 << 52) as f64
+}
+
+fn independent(p: &Problem, lo: &[f64], a: &[f64], b: &[f64], offset: f64) -> bool {
+    let v = p.var_bounds();
+    let pending = |j: usize, c: f64| {
+        let h = v.upper()[j];
+        (lo[j] != 0. && c != 0. && consecutive(lo[j], h)).then_some((c, lo[j].abs().max(h.abs())))
+    };
+
+    if offset != p.offset()
+        && !fits(
+            offset,
+            p.objective()
+                .iter()
+                .enumerate()
+                .filter_map(|(j, &c)| pending(j, c)),
+        )
+    {
+        return false;
+    }
+
+    let rows = p.row_bounds();
+
+    (0..p.num_rows()).all(|i| {
+        if a[i] == rows.lower()[i] && b[i] == rows.upper()[i] {
+            return true;
+        }
+        let (cols, values) = p.constraints().row(i);
+        let terms = cols
+            .iter()
+            .zip(values)
+            .filter_map(|(&j, &c)| pending(j as usize, c));
+        fits(a[i], terms.clone()) && fits(b[i], terms)
+    })
 }
 
 fn constants(
@@ -505,6 +562,48 @@ mod tests {
         let mut x = [2., 0., 1., large, 1., 2., 0.];
         move_point(&normal, &p, &mut x);
         assert_eq!(x, [2., 0., -large + 1., large, 0., -5., 0.]);
+    }
+
+    #[test]
+    fn keep_both_origins_when_moving_only_one_blocks_a_reversal() {
+        // x in [-3,-2], y in [1,4]. In binary64, substituting
+        // x = -2 - z into x/16 - y/8 <= 0.1 gives an exact side
+        // of 0.225. Moving y alone is exact too. Doing both in
+        // succession would require an inexact side of 0.35.
+        let lower = vec![-3., 1.];
+        let upper = vec![-2., 4.];
+        let terms = [1. / 16., -1. / 8.];
+        assert_eq!(shifted(0.1, [[-2., terms[0]]].into_iter()), Some(0.225));
+        assert!(shifted(0.225, [[1., terms[1]]].into_iter()).is_none());
+
+        for priced in [false, true] {
+            let (c, a, sides, offset) = if priced {
+                (
+                    terms.map(|v| -v).to_vec(),
+                    Csr::from_triplets(0, 2, []).unwrap(),
+                    vec![],
+                    0.1,
+                )
+            } else {
+                (
+                    vec![0.; 2],
+                    Csr::from_triplets(1, 2, [(0, 0, terms[0]), (0, 1, terms[1])]).unwrap(),
+                    vec![0.1],
+                    0.,
+                )
+            };
+
+            let p = Problem::minimize(
+                c,
+                a,
+                Bounds::at_most(sides).unwrap(),
+                Bounds::new(lower.clone(), upper.clone()).unwrap(),
+            )
+            .unwrap()
+            .with_offset(offset)
+            .unwrap();
+            assert!(translate(&p, &[0, 1], None, 1e-8, || false).is_none());
+        }
     }
 
     #[test]
