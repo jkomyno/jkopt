@@ -1,0 +1,146 @@
+table	tool	baseline	candidate	options
+partition-broad	jkopt	d861737f	eea96095	--panel grouped-covers --seed 33817455 --count 1 --form ordered --orders original reverse 49817364 1821364 1821365 1821366 1821367 1821368 1821369 1821370 1821371 1821372 1821373 1821374 1821375 1821376 1821377 1821378 1821379 1821380 1821381 1821382 1821383 1821384 1821385 1821386 1821387 1821388 1821389 1821390 1821391 1821392 1821393 1821394 1821395 1821396 1821397 1821398 1821399 1821400 1821401 1821402 1821403 1821404 1821405 1821406 1821407 1821408 --nodes 1 --only switch_covers-broad-33817455
+partition-overlap	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders original reverse 34872901 34872902 34872903 34872904 34872905 34872906 34872907 34872908 34872909 34872910 34872911 34872912 34872913 34872914 34872915 34872916 34872917 34872918 34872919 34872920 34872921 34872922 34872923 34872924 34872925 34872926 34872927 34872928 34872929 34872930 34872931 34872932 34872933 34872934 34872935 34872936 34872937 34872938 34872939 34872940 34872941 34872942 34872943 34872944 34872945 --nodes 1 --only switch_covers-triples-1168752
+switch-order-1	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012655 83012656 83012657 83012658 83012659 83012660 83012661 83012662 83012663 83012664 83012665 83012666 83012667 83012668 83012669 83012670 83012671 83012672 83012673 83012674 83012675 83012676 83012677 83012678 83012679 83012680 83012681 83012682 83012683 83012684 83012685 83012686 83012687 83012688 83012689 83012690 83012691 83012692 83012693 83012694 83012695 83012696 83012697 83012698 83012699 83012700 83012701 83012702 83012703 83012704 83012705 83012706 83012707 83012708 83012709 83012710 83012711 83012712 83012713 83012714 83012715 83012716 83012717 83012718 --nodes 1 --only switch_covers-triples-1168752
+switch-order-2	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012719 83012720 83012721 83012722 83012723 83012724 83012725 83012726 83012727 83012728 83012729 83012730 83012731 83012732 83012733 83012734 83012735 83012736 83012737 83012738 83012739 83012740 83012741 83012742 83012743 83012744 83012745 83012746 83012747 83012748 83012749 83012750 83012751 83012752 83012753 83012754 83012755 83012756 83012757 83012758 83012759 83012760 83012761 83012762 83012763 83012764 83012765 83012766 83012767 83012768 83012769 83012770 83012771 83012772 83012773 83012774 83012775 83012776 83012777 83012778 83012779 83012780 83012781 83012782 --nodes 1 --only switch_covers-triples-1168752
+switch-order-3	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012783 83012784 83012785 83012786 83012787 83012788 83012789 83012790 83012791 83012792 83012793 83012794 83012795 83012796 83012797 83012798 83012799 83012800 83012801 83012802 83012803 83012804 83012805 83012806 83012807 83012808 83012809 83012810 83012811 83012812 83012813 83012814 83012815 83012816 83012817 83012818 83012819 83012820 83012821 83012822 83012823 83012824 83012825 83012826 83012827 83012828 83012829 83012830 83012831 83012832 83012833 83012834 83012835 83012836 83012837 83012838 83012839 83012840 83012841 83012842 83012843 83012844 83012845 83012846 --nodes 1 --only switch_covers-triples-1168752
+switch-order-4	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012847 83012848 83012849 83012850 83012851 83012852 83012853 83012854 83012855 83012856 83012857 83012858 83012859 83012860 83012861 83012862 83012863 83012864 83012865 83012866 83012867 83012868 83012869 83012870 83012871 83012872 83012873 83012874 83012875 83012876 83012877 83012878 83012879 83012880 83012881 83012882 83012883 83012884 83012885 83012886 83012887 83012888 83012889 83012890 83012891 83012892 83012893 83012894 83012895 83012896 83012897 83012898 83012899 83012900 83012901 83012902 83012903 83012904 83012905 83012906 83012907 83012908 83012909 83012910 --nodes 1 --only switch_covers-triples-1168752
+switch-order-5	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012911 83012912 83012913 83012914 83012915 83012916 83012917 83012918 83012919 83012920 83012921 83012922 83012923 83012924 83012925 83012926 83012927 83012928 83012929 83012930 83012931 83012932 83012933 83012934 83012935 83012936 83012937 83012938 83012939 83012940 83012941 83012942 83012943 83012944 83012945 83012946 83012947 83012948 83012949 83012950 83012951 83012952 83012953 83012954 83012955 83012956 83012957 83012958 83012959 83012960 83012961 83012962 83012963 83012964 83012965 83012966 83012967 83012968 83012969 83012970 83012971 83012972 83012973 83012974 --nodes 1 --only switch_covers-triples-1168752
+switch-order-6	jkopt	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012975 83012976 83012977 83012978 83012979 83012980 83012981 83012982 83012983 83012984 83012985 83012986 83012987 83012988 83012989 83012990 83012991 83012992 83012993 83012994 83012995 83012996 83012997 83012998 83012999 83013000 83013001 83013002 83013003 83013004 83013005 83013006 83013007 83013008 83013009 83013010 83013011 83013012 83013013 83013014 83013015 83013016 83013017 83013018 83013019 83013020 83013021 83013022 83013023 83013024 83013025 83013026 83013027 83013028 83013029 83013030 83013031 83013032 83013033 83013034 83013035 83013036 83013037 83013038 --nodes 1 --only switch_covers-triples-1168752
+classes-overlap1	jkopt	d861737f	eea96095	--panel overlap-covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-overlap2	jkopt	d861737f	eea96095	--panel overlap-covers --seed 47259855 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-overlap3	jkopt	d861737f	eea96095	--panel overlap-covers --seed 47259879 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-overlap4	jkopt	d861737f	eea96095	--panel overlap-covers --seed 47259903 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-grouped1	jkopt	d861737f	eea96095	--panel grouped-covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-grouped2	jkopt	d861737f	eea96095	--panel grouped-covers --seed 47259855 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-grouped3	jkopt	d861737f	eea96095	--panel grouped-covers --seed 47259879 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+classes-grouped4	jkopt	d861737f	eea96095	--panel grouped-covers --seed 47259903 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+enumerate-covers1	jkopt	d861737f	eea96095	--panel covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+random-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+random-linked2	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234188 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+random-linked3	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234220 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+random-linked4	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234252 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+random-linked5	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234284 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+remap-signed	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form signed --orders 42376623 8107303 --nodes 1
+remap-redundant	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form redundant --orders 42376623 8107303 --nodes 1
+remap-complement	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form complement --orders 42376623 8107303 --nodes 1
+remap-split	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form split --orders 42376623 8107303 --nodes 1
+remap-odd	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form odd --orders 42376623 8107303 --nodes 1
+remap-mixed	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form mixed --orders 42376623 8107303 --nodes 1
+remap-copies	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form copies --orders 42376623 8107303 --nodes 1
+remap-mixed-copies	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form mixed-copies --orders 42376623 8107303 --nodes 1
+remap-origins	jkopt	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form origins --orders 42376623 8107303 --nodes 1
+extra-signed	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form signed --orders 9713517 --nodes 1
+extra-redundant	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form redundant --orders 9713517 --nodes 1
+extra-complement	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form complement --orders 9713517 --nodes 1
+extra-split	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form split --orders 9713517 --nodes 1
+extra-odd	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form odd --orders 9713517 --nodes 1
+extra-mixed	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form mixed --orders 9713517 --nodes 1
+extra-copies	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form copies --orders 9713517 --nodes 1
+extra-mixed-copies	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form mixed-copies --orders 9713517 --nodes 1
+extra-origins	jkopt	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form origins --orders 9713517 --nodes 1
+reserve-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+reserve-linked2	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539321 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+reserve-linked3	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539361 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+reserve-linked4	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539401 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+reserve-linked5	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539441 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+reserve-signed-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form signed --orders 54182921 --nodes 1
+reserve-mixed-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed --orders 54182921 --nodes 1
+reserve-mixed-copies-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed-copies --orders 54182921 --nodes 1
+reserve-mixed-prices-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed-prices --orders 54182921 --nodes 1
+reserve-redundant-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form redundant --orders 54182921 --nodes 1
+reserve-complement-linked1	jkopt	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form complement --orders 54182921 --nodes 1
+heap-partition-broad	jkopt-heap	d861737f	eea96095	--panel grouped-covers --seed 33817455 --count 1 --form ordered --orders original reverse 49817364 1821364 1821365 1821366 1821367 1821368 1821369 1821370 1821371 1821372 1821373 1821374 1821375 1821376 1821377 1821378 1821379 1821380 1821381 1821382 1821383 1821384 1821385 1821386 1821387 1821388 1821389 1821390 1821391 1821392 1821393 1821394 1821395 1821396 1821397 1821398 1821399 1821400 1821401 1821402 1821403 1821404 1821405 1821406 1821407 1821408 --nodes 1 --only switch_covers-broad-33817455
+heap-partition-overlap	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders original reverse 34872901 34872902 34872903 34872904 34872905 34872906 34872907 34872908 34872909 34872910 34872911 34872912 34872913 34872914 34872915 34872916 34872917 34872918 34872919 34872920 34872921 34872922 34872923 34872924 34872925 34872926 34872927 34872928 34872929 34872930 34872931 34872932 34872933 34872934 34872935 34872936 34872937 34872938 34872939 34872940 34872941 34872942 34872943 34872944 34872945 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-1	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012655 83012656 83012657 83012658 83012659 83012660 83012661 83012662 83012663 83012664 83012665 83012666 83012667 83012668 83012669 83012670 83012671 83012672 83012673 83012674 83012675 83012676 83012677 83012678 83012679 83012680 83012681 83012682 83012683 83012684 83012685 83012686 83012687 83012688 83012689 83012690 83012691 83012692 83012693 83012694 83012695 83012696 83012697 83012698 83012699 83012700 83012701 83012702 83012703 83012704 83012705 83012706 83012707 83012708 83012709 83012710 83012711 83012712 83012713 83012714 83012715 83012716 83012717 83012718 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-2	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012719 83012720 83012721 83012722 83012723 83012724 83012725 83012726 83012727 83012728 83012729 83012730 83012731 83012732 83012733 83012734 83012735 83012736 83012737 83012738 83012739 83012740 83012741 83012742 83012743 83012744 83012745 83012746 83012747 83012748 83012749 83012750 83012751 83012752 83012753 83012754 83012755 83012756 83012757 83012758 83012759 83012760 83012761 83012762 83012763 83012764 83012765 83012766 83012767 83012768 83012769 83012770 83012771 83012772 83012773 83012774 83012775 83012776 83012777 83012778 83012779 83012780 83012781 83012782 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-3	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012783 83012784 83012785 83012786 83012787 83012788 83012789 83012790 83012791 83012792 83012793 83012794 83012795 83012796 83012797 83012798 83012799 83012800 83012801 83012802 83012803 83012804 83012805 83012806 83012807 83012808 83012809 83012810 83012811 83012812 83012813 83012814 83012815 83012816 83012817 83012818 83012819 83012820 83012821 83012822 83012823 83012824 83012825 83012826 83012827 83012828 83012829 83012830 83012831 83012832 83012833 83012834 83012835 83012836 83012837 83012838 83012839 83012840 83012841 83012842 83012843 83012844 83012845 83012846 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-4	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012847 83012848 83012849 83012850 83012851 83012852 83012853 83012854 83012855 83012856 83012857 83012858 83012859 83012860 83012861 83012862 83012863 83012864 83012865 83012866 83012867 83012868 83012869 83012870 83012871 83012872 83012873 83012874 83012875 83012876 83012877 83012878 83012879 83012880 83012881 83012882 83012883 83012884 83012885 83012886 83012887 83012888 83012889 83012890 83012891 83012892 83012893 83012894 83012895 83012896 83012897 83012898 83012899 83012900 83012901 83012902 83012903 83012904 83012905 83012906 83012907 83012908 83012909 83012910 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-5	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012911 83012912 83012913 83012914 83012915 83012916 83012917 83012918 83012919 83012920 83012921 83012922 83012923 83012924 83012925 83012926 83012927 83012928 83012929 83012930 83012931 83012932 83012933 83012934 83012935 83012936 83012937 83012938 83012939 83012940 83012941 83012942 83012943 83012944 83012945 83012946 83012947 83012948 83012949 83012950 83012951 83012952 83012953 83012954 83012955 83012956 83012957 83012958 83012959 83012960 83012961 83012962 83012963 83012964 83012965 83012966 83012967 83012968 83012969 83012970 83012971 83012972 83012973 83012974 --nodes 1 --only switch_covers-triples-1168752
+heap-switch-order-6	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 1168752 --count 1 --form ordered --orders 83012975 83012976 83012977 83012978 83012979 83012980 83012981 83012982 83012983 83012984 83012985 83012986 83012987 83012988 83012989 83012990 83012991 83012992 83012993 83012994 83012995 83012996 83012997 83012998 83012999 83013000 83013001 83013002 83013003 83013004 83013005 83013006 83013007 83013008 83013009 83013010 83013011 83013012 83013013 83013014 83013015 83013016 83013017 83013018 83013019 83013020 83013021 83013022 83013023 83013024 83013025 83013026 83013027 83013028 83013029 83013030 83013031 83013032 83013033 83013034 83013035 83013036 83013037 83013038 --nodes 1 --only switch_covers-triples-1168752
+heap-classes-overlap1	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-overlap2	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 47259855 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-overlap3	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 47259879 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-overlap4	jkopt-heap	d861737f	eea96095	--panel overlap-covers --seed 47259903 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-grouped1	jkopt-heap	d861737f	eea96095	--panel grouped-covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-grouped2	jkopt-heap	d861737f	eea96095	--panel grouped-covers --seed 47259855 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-grouped3	jkopt-heap	d861737f	eea96095	--panel grouped-covers --seed 47259879 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-classes-grouped4	jkopt-heap	d861737f	eea96095	--panel grouped-covers --seed 47259903 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-enumerate-covers1	jkopt-heap	d861737f	eea96095	--panel covers --seed 47259831 --count 24 --form ordered --orders original reverse 18752301 --nodes 1
+heap-random-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+heap-random-linked2	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234188 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+heap-random-linked3	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234220 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+heap-random-linked4	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234252 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+heap-random-linked5	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234284 --count 32 --form ordered --orders original reverse 67210013 --nodes 1
+heap-remap-signed	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form signed --orders 42376623 8107303 --nodes 1
+heap-remap-redundant	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form redundant --orders 42376623 8107303 --nodes 1
+heap-remap-complement	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form complement --orders 42376623 8107303 --nodes 1
+heap-remap-split	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form split --orders 42376623 8107303 --nodes 1
+heap-remap-odd	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form odd --orders 42376623 8107303 --nodes 1
+heap-remap-mixed	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form mixed --orders 42376623 8107303 --nodes 1
+heap-remap-copies	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form copies --orders 42376623 8107303 --nodes 1
+heap-remap-mixed-copies	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form mixed-copies --orders 42376623 8107303 --nodes 1
+heap-remap-origins	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 70196534 --count 16 --form origins --orders 42376623 8107303 --nodes 1
+heap-extra-signed	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form signed --orders 9713517 --nodes 1
+heap-extra-redundant	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form redundant --orders 9713517 --nodes 1
+heap-extra-complement	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form complement --orders 9713517 --nodes 1
+heap-extra-split	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form split --orders 9713517 --nodes 1
+heap-extra-odd	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form odd --orders 9713517 --nodes 1
+heap-extra-mixed	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form mixed --orders 9713517 --nodes 1
+heap-extra-copies	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form copies --orders 9713517 --nodes 1
+heap-extra-mixed-copies	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form mixed-copies --orders 9713517 --nodes 1
+heap-extra-origins	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 78234156 --count 2 --form origins --orders 9713517 --nodes 1
+heap-reserve-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+heap-reserve-linked2	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539321 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+heap-reserve-linked3	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539361 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+heap-reserve-linked4	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539401 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+heap-reserve-linked5	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539441 --count 40 --form ordered --orders original reverse 15174932 --nodes 1
+heap-reserve-signed-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form signed --orders 54182921 --nodes 1
+heap-reserve-mixed-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed --orders 54182921 --nodes 1
+heap-reserve-mixed-copies-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed-copies --orders 54182921 --nodes 1
+heap-reserve-mixed-prices-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form mixed-prices --orders 54182921 --nodes 1
+heap-reserve-redundant-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form redundant --orders 54182921 --nodes 1
+heap-reserve-complement-linked1	jkopt-heap	d861737f	eea96095	--panel linked-covers --seed 67539281 --count 20 --form complement --orders 54182921 --nodes 1
+sample-original	jkopt	985d8b18	eea96095	--panel sample --orders original --rounds 5
+sample-mixed-prices	jkopt	985d8b18	eea96095	--panel sample --form mixed-prices --orders 80416273 16450371 9967135
+sample-prices	jkopt	985d8b18	eea96095	--panel sample --form prices --orders 80416273 16450371 9967135
+sample-ordered	jkopt	985d8b18	eea96095	--panel sample --form ordered --orders 80416273 16450371 9967135
+sample-mixed	jkopt	985d8b18	eea96095	--panel sample --form mixed --orders 80416273 16450371 9967135
+sample-mixed-objective	jkopt	985d8b18	eea96095	--panel sample --form mixed-objective --orders 80416273 16450371 9967135
+sample-mixed-shifted	jkopt	985d8b18	eea96095	--panel sample --form mixed-shifted --orders 80416273 16450371 9967135
+sample-mixed-copies	jkopt	985d8b18	eea96095	--panel sample --form mixed-copies --orders 80416273 16450371 9967135
+sample-objective	jkopt	985d8b18	eea96095	--panel sample --form objective --orders 80416273 16450371 9967135
+sample-signed	jkopt	985d8b18	eea96095	--panel sample --form signed --orders 80416273 16450371 9967135
+sample-redundant	jkopt	985d8b18	eea96095	--panel sample --form redundant --orders 80416273 16450371 9967135
+sample-split	jkopt	985d8b18	eea96095	--panel sample --form split --orders 80416273 16450371 9967135
+sample-odd	jkopt	985d8b18	eea96095	--panel sample --form odd --orders 80416273 16450371 9967135
+sample-slack	jkopt	985d8b18	eea96095	--panel sample --form slack --orders 80416273 16450371 9967135
+sample-expanded	jkopt	985d8b18	eea96095	--panel sample --form expanded --orders 80416273 16450371 9967135
+sample-complement	jkopt	985d8b18	eea96095	--panel sample --form complement --orders 80416273 16450371 9967135
+sample-mixed-complement	jkopt	985d8b18	eea96095	--panel sample --form mixed-complement --orders 80416273 16450371 9967135
+sample-shifted	jkopt	985d8b18	eea96095	--panel sample --form shifted --orders 80416273 16450371 9967135
+sample-copies	jkopt	985d8b18	eea96095	--panel sample --form copies --orders 80416273 16450371 9967135
+sample-origins	jkopt	985d8b18	eea96095	--panel sample --form origins --orders 80416273 16450371 9967135
+sample-positive-origins	jkopt	985d8b18	eea96095	--panel sample --form positive-origins --orders 80416273 16450371 9967135
+sample-mixed-origins	jkopt	985d8b18	eea96095	--panel sample --form mixed-origins --orders 80416273 16450371 9967135
+heap-sample-mixed-prices	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-prices --orders 80416273
+heap-sample-prices	jkopt-heap	985d8b18	eea96095	--panel sample --form prices --orders 80416273
+heap-sample-ordered	jkopt-heap	985d8b18	eea96095	--panel sample --form ordered --orders 80416273
+heap-sample-mixed	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed --orders 80416273
+heap-sample-mixed-objective	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-objective --orders 80416273
+heap-sample-mixed-shifted	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-shifted --orders 80416273
+heap-sample-mixed-copies	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-copies --orders 80416273
+heap-sample-objective	jkopt-heap	985d8b18	eea96095	--panel sample --form objective --orders 80416273
+heap-sample-signed	jkopt-heap	985d8b18	eea96095	--panel sample --form signed --orders 80416273
+heap-sample-redundant	jkopt-heap	985d8b18	eea96095	--panel sample --form redundant --orders 80416273
+heap-sample-split	jkopt-heap	985d8b18	eea96095	--panel sample --form split --orders 80416273
+heap-sample-odd	jkopt-heap	985d8b18	eea96095	--panel sample --form odd --orders 80416273
+heap-sample-slack	jkopt-heap	985d8b18	eea96095	--panel sample --form slack --orders 80416273
+heap-sample-expanded	jkopt-heap	985d8b18	eea96095	--panel sample --form expanded --orders 80416273
+heap-sample-complement	jkopt-heap	985d8b18	eea96095	--panel sample --form complement --orders 80416273
+heap-sample-mixed-complement	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-complement --orders 80416273
+heap-sample-shifted	jkopt-heap	985d8b18	eea96095	--panel sample --form shifted --orders 80416273
+heap-sample-copies	jkopt-heap	985d8b18	eea96095	--panel sample --form copies --orders 80416273
+heap-sample-origins	jkopt-heap	985d8b18	eea96095	--panel sample --form origins --orders 80416273
+heap-sample-positive-origins	jkopt-heap	985d8b18	eea96095	--panel sample --form positive-origins --orders 80416273
+heap-sample-mixed-origins	jkopt-heap	985d8b18	eea96095	--panel sample --form mixed-origins --orders 80416273

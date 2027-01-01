@@ -301,9 +301,13 @@ class SavedComparisons(unittest.TestCase):
         self.check_saved_suite("schedules", 88, (13332, 13416, 8286, 8370))
         self.check_sample_layouts("schedules", 84, 84)
 
+    def test_saved_memberships(self):
+        self.check_saved_suite("memberships", 73, (17991, 18059, 17771, 17839))
+        self.check_sample_layouts("memberships", 68, 64, nonincreasing={"timtab1"})
+
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
-        pivots=None,
+        pivots=None, nonincreasing=(),
     ):
         import csv
         from collections import Counter
@@ -340,6 +344,11 @@ class SavedComparisons(unittest.TestCase):
                             self.assertEqual(a["audited"], "1", tag)
                             for key in ("nodes", "iterations"):
                                 self.assertLess(int(b[key]), int(a[key]), (tag, key))
+                        elif b["name"] in nonincreasing:
+                            for key in ("status", "objective", "bound", "residual"):
+                                self.assertEqual(a[key], b[key], (tag, key))
+                            for key in ("nodes", "iterations"):
+                                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
                         else:
                             for key in ("status", "objective", "bound", "nodes"):
                                 self.assertEqual(a[key], b[key], (tag, key))

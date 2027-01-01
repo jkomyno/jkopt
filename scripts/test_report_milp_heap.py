@@ -637,6 +637,29 @@ class HeapRecord(unittest.TestCase):
         self.assertFalse(failures)
         self.assertFalse(restored)
 
+    def test_saved_memberships_heap(self):
+        recovered = stronger = 0
+        for run, case, a, b in self.saved_pairs("memberships", 72, (16931, 0, 0, 0)):
+            tag = (run["table"], case["name"])
+            for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+            if "--panel sample" in run["options"]:
+                for key in ("status", "objective", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+                if b["status"] == "NodeLimit":
+                    self.assertEqual(case["name"], "timtab1", tag)
+                    self.assertGreater(float(b["bound"]), float(a["bound"]), tag)
+                    stronger += 1
+                else:
+                    self.assertEqual(a["bound"], b["bound"], tag)
+                continue
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            if a["status"] != "Optimal":
+                self.assertEqual(a["status"], "NodeLimit", tag)
+                recovered += 1
+        self.assertEqual((recovered, stronger), (220, 21))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

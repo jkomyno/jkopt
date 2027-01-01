@@ -13,6 +13,7 @@ from pathlib import Path
 
 from check_milp_forms import executable, prepare, selection, trials
 
+DEFAULT_NODES = 64
 FIELDS = (
     "name",
     "status",
@@ -54,7 +55,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=executable)
     parser.add_argument("--baseline", type=executable, required=True)
-    args, cases, orders = selection(parser, default_nodes=64)
+    args, cases, orders = selection(parser, default_nodes=DEFAULT_NODES)
     programs = {"jkopt": args.binary, "baseline": args.baseline}
     keys = ("round", "form", "order", "node_limit")
     out = csv.DictWriter(

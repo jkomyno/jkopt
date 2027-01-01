@@ -8,7 +8,7 @@ from itertools import zip_longest
 from pathlib import Path
 
 from check_milp_forms import selection, trials
-from compare_milp_heap import FIELDS, validate
+from compare_milp_heap import DEFAULT_NODES, FIELDS, validate
 from report_milp_forms import main
 
 TABLES = Path(__file__).resolve().parents[1] / "benchmarks/results/milp"
@@ -68,7 +68,9 @@ def check_saved(test, name, options, counts):
 
 
 def paired_results(test, table, options, count):
-    args, cases, orders = selection(argparse.ArgumentParser(), options.split(), replay=True)
+    args, cases, orders = selection(
+        argparse.ArgumentParser(), options.split(), default_nodes=DEFAULT_NODES, replay=True
+    )
     with table.open() as stream:
         reader = csv.DictReader(stream, delimiter="\t")
         test.assertEqual(
