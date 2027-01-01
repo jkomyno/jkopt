@@ -2,8 +2,48 @@
 //! by the switches whose rows produced the conflicting bounds.
 //! Bounds on the original variables hold for every choice of payments.
 
-use super::super::{bounds, sum};
+use super::super::{Signed, bounds, sum};
 use super::{Gate, Problem, bits, rows};
+
+// Combining two unpaid rows eliminates every coordinate where
+// their signs differ. Keep unit coefficients so the same propagation
+// handles both the original requirements and their sums.
+fn requirements(gates: &[Gate], paid: u128) -> impl Iterator<Item = (u128, Signed, f64)> + '_ {
+    let active = gates
+        .iter()
+        .enumerate()
+        .filter(move |&(i, _)| paid & (1 << i) == 0);
+    let singles = active.clone().map(|(i, g)| (1u128 << i, g.terms, g.margin));
+
+    let pairs = active
+        .filter(|_| gates.len() <= 32)
+        .flat_map(move |(i, g)| {
+            gates[..i].iter().enumerate().filter_map(move |(j, h)| {
+                if paid & (1 << j) != 0 {
+                    return None;
+                }
+
+                let a = g.terms;
+                let b = h.terms;
+
+                if a.positive & b.negative == 0 && a.negative & b.positive == 0 {
+                    return None;
+                }
+                let pair = a.pair(b);
+
+                if pair.double.positive | pair.double.negative != 0 {
+                    return None;
+                }
+
+                Some((
+                    (1u128 << i) | (1u128 << j),
+                    pair.single,
+                    sum(g.margin, h.margin).0,
+                ))
+            })
+        });
+    singles.chain(pairs)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Domain {
@@ -33,6 +73,43 @@ impl Domain {
         Some(Self { low, high })
     }
 
+    fn slack(&self, terms: Signed, margin: f64) -> f64 {
+        let mut slack = -margin;
+
+        for k in bits(terms.positive) {
+            slack = sum(slack, self.high[k]).1;
+        }
+        for k in bits(terms.negative) {
+            slack = sum(slack, -self.low[k]).1;
+        }
+        slack
+    }
+
+    // Collect all immediate contradictions in one pass so they
+    // require only one price calculation, even with many forced rows.
+    pub(super) fn conflicts(&self, gates: &[Gate], edges: &mut [u128], count: usize) -> usize {
+        let mut next = count;
+        let mut forced = 0;
+
+        for (cause, terms, margin) in requirements(gates, 0) {
+            if next == edges.len() {
+                break;
+            }
+            if forced & cause == 0
+                && self.slack(terms, margin) < 0.
+                && !edges[..count].contains(&cause)
+            {
+                edges[next] = cause;
+                next += 1;
+
+                if cause.is_power_of_two() {
+                    forced |= cause;
+                }
+            }
+        }
+        next
+    }
+
     // Only the unpinned, original box can explain a new cover row.
     // Trial boxes reuse the same propagation without tracking causes.
     pub(super) fn tighten<const EXPLAIN: bool>(&mut self, gates: &[Gate], paid: u128) -> u128 {
@@ -42,28 +119,16 @@ impl Domain {
         for _ in 0..16 {
             let mut changed = false;
 
-            for (i, g) in gates.iter().enumerate() {
-                let mut cause = 1u128 << i;
-
-                if paid & cause != 0 {
-                    continue;
-                }
-
+            for (mut cause, terms, margin) in requirements(gates, paid) {
                 // At the best ends of this row, any one distance
                 // can move away by at most the remaining slack.
-                let mut slack = -g.margin;
+                let slack = self.slack(terms, margin);
 
-                for k in bits(g.terms.positive) {
-                    slack = sum(slack, self.high[k]).1;
-
-                    if EXPLAIN {
+                if EXPLAIN {
+                    for k in bits(terms.positive) {
                         cause |= upper[k];
                     }
-                }
-                for k in bits(g.terms.negative) {
-                    slack = sum(slack, -self.low[k]).1;
-
-                    if EXPLAIN {
+                    for k in bits(terms.negative) {
                         cause |= lower[k];
                     }
                 }
@@ -71,7 +136,7 @@ impl Domain {
                     return cause;
                 }
 
-                for k in bits(g.terms.positive) {
+                for k in bits(terms.positive) {
                     let bound = sum(self.high[k], -slack).0;
 
                     if bound > self.low[k] {
@@ -80,7 +145,7 @@ impl Domain {
                         changed = true;
                     }
                 }
-                for k in bits(g.terms.negative) {
+                for k in bits(terms.negative) {
                     let bound = sum(self.low[k], slack).1;
 
                     if bound < self.high[k] {
@@ -168,7 +233,6 @@ impl Domain {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::Signed;
     use super::*;
 
     fn gate(positive: u64, negative: u64, margin: f64) -> Gate {
@@ -184,6 +248,20 @@ mod tests {
             low: [0.; 64],
             high: [2.; 64],
         }
+    }
+
+    #[test]
+    fn subtract_shared_coordinates_before_charging_a_pair() {
+        // x + y - z >= 1.5 and z - x >= 1 imply y >= 2.5.
+        // On this cube both rows alone have sufficient capacity.
+        let gates = [gate(3, 4, 1.5), gate(4, 1, 1.), gate(1, 0, 2.5)];
+        let mut edges = [0; 8];
+        assert_eq!(cube().conflicts(&gates, &mut edges, 0), 2);
+        assert_eq!(&edges[..2], &[4, 3]);
+        assert_eq!(cube().tighten::<true>(&gates, 4), 3);
+        assert_eq!(cube().tighten::<true>(&gates, 5), 0);
+        assert_eq!(cube().tighten::<true>(&gates, 6), 0);
+        assert_eq!(cube().conflicts(&gates, &mut [3, 0], 1), 2);
     }
 
     #[test]

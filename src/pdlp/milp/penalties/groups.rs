@@ -218,7 +218,13 @@ pub(in crate::pdlp::milp) fn solve(
 
     let original = domain::Domain::read(p, &layout)?;
 
-    for slot in count..count + 32 {
+    let start = original.conflicts(gates, &mut edges, count);
+
+    if start > count {
+        selected = masks::minimum(&cost[..n], &edges[..start], &mut work, &stop)?;
+    }
+
+    for slot in start..start + 32 {
         if stop() {
             return None;
         }
