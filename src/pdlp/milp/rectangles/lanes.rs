@@ -215,6 +215,7 @@ fn delay_bound(tasks: &[Task], free: &[u32]) -> i64 {
 }
 
 struct Search<'a> {
+    tail: Option<&'a Balance>,
     jobs: &'a [Task],
     count: usize,
     starts: [u32; N + 1],
@@ -229,7 +230,7 @@ struct Search<'a> {
 enum Filter<'a> {
     Residual(&'a residual::Residual),
     Quota(&'a quota::Quota),
-    Equal(&'a mut Balance),
+    Equal,
     General(&'a mut Prices),
 }
 
@@ -256,10 +257,6 @@ impl Search<'_> {
             if cost < self.limit {
                 self.best = self.choices;
                 self.limit = cost;
-
-                if let Filter::Equal(bounds) = filter {
-                    bounds.update(cost);
-                }
             }
             return Some(());
         };
@@ -281,6 +278,14 @@ impl Search<'_> {
             return Some(());
         }
         let free = &times[..self.count];
+
+        if let Some(tail) = self.tail
+            && at >= tail.start
+            && cost + tail.bound(at, free) >= self.limit
+        {
+            return Some(());
+        }
+
         let mut order = std::array::from_fn::<_, LANES, _>(|k| k);
         let mut lower = [0; LANES];
 
@@ -300,11 +305,7 @@ impl Search<'_> {
                 prices.branch(at, job, free, &mut lower);
                 order[..self.count].sort_unstable_by_key(|&k| lower[k]);
             }
-            Filter::Equal(bounds) => {
-                if !bounds.possible(at, free) {
-                    return Some(());
-                }
-            }
+            Filter::Equal => {}
             Filter::General(_) => {
                 if cost + delay_bound(&self.jobs[at..], free) >= self.limit {
                     return Some(());
@@ -317,11 +318,6 @@ impl Search<'_> {
                 continue;
             }
             if cost + lower[k] >= self.limit {
-                break;
-            }
-            if let Filter::Equal(bounds) = filter
-                && !bounds.fits(times[k] + job.duration)
-            {
                 break;
             }
             // Exchanging two jobs of equal length keeps every other
@@ -393,8 +389,7 @@ impl Search<'_> {
         let last = jobs.last()?;
 
         if first.weight * i64::from(last.duration) == last.weight * i64::from(first.duration) {
-            let mut bounds = Balance::new(jobs, self.count);
-            self.visit(0, [0; LANES], 0, &mut Filter::Equal(&mut bounds))?;
+            self.visit(0, [0; LANES], 0, &mut Filter::Equal)?;
         } else if reversed {
             self.priced()?;
         } else if let Some(bounds) = quota::Quota::new(jobs, self.count) {
@@ -442,7 +437,9 @@ impl Work<'_> {
 
         let reversed = transpose(jobs, count);
         prepare(jobs);
+        let tail = Balance::new(jobs, count);
         let mut search = Search {
+            tail: tail.as_ref(),
             jobs,
             count,
             starts: [0; N + 1],

@@ -68,8 +68,7 @@ fn lower_bounds_underestimate_every_branch_on_partial_assignments() {
         prices.prepare(jobs, count, if seed % 2 == 0 { 4096 } else { 256 });
 
         let mut free = [0; LANES];
-        let mut prefix = 0;
-        let mut balance = Balance::new(jobs, count);
+        let balance = Balance::new(jobs, count);
 
         for (i, &j) in jobs.iter().enumerate() {
             let optimum = exact(&jobs[i..], free, count);
@@ -88,11 +87,9 @@ fn lower_bounds_underestimate_every_branch_on_partial_assignments() {
             }
 
             if seed / 3 % 5 == 0 {
-                balance.update(prefix + optimum + 1);
-                assert!(balance.possible(i, &free[..count]));
+                assert!(balance.as_ref().unwrap().bound(i, &free[..count]) <= optimum);
             }
             let k = (seed + i * i) % count;
-            prefix += i64::from(free[k]) * j.weight;
             free[k] += j.duration;
             free[..count].sort_unstable();
         }
@@ -153,13 +150,10 @@ fn even_durations_reject_odd_targets() {
         ],
     };
     let list = by_rate(&floor);
-    let mut bounds = Balance::new(&list[..22], 4);
+    let bounds = Balance::new(&list[..22], 4).unwrap();
     // Four loads of 11 would give a delay of 198. Splitting the work
     // into two tens and two twelves is the best even alternative.
-    bounds.update(199);
-    assert!(!bounds.possible(0, &[0; 4]));
-    bounds.update(201);
-    assert!(bounds.possible(0, &[0; 4]));
+    assert_eq!(bounds.bound(0, &[0; 4]), 200);
     assert_eq!(solve(&floor, &|| false).unwrap().0.delay, 200);
 }
 
@@ -315,5 +309,52 @@ fn transposition_keeps_lane_charges_and_restores_original_times() {
             .map(|(j, start)| j.weight * i64::from(start))
             .sum::<i64>();
         assert_eq!(restored, best);
+    }
+}
+
+#[test]
+fn attained_loads_bound_partial_schedules_with_equal_rate_suffixes() {
+    for seed in 0..84 {
+        let mut draw = crate::pdlp::milp::random_index(2318901 + seed as u64);
+        let q = 2 + seed % 3;
+        let mut floor = generated(seed, 7 + draw(5));
+        let n = floor.jobs.len();
+        let m = (4 + draw(4)).min(n - 1);
+        let scale = (1 + draw(400)) as i64;
+
+        for (i, j) in floor.jobs.iter_mut().enumerate() {
+            if i >= n - m {
+                j.duration = match seed / 3 % 3 {
+                    0 => (901 + draw(105)) as u16,
+                    1 => (16 * (1 + draw(127))) as u16,
+                    _ => (1 + draw(2048)) as u16,
+                };
+                j.weight = scale * i64::from(j.duration);
+            } else {
+                j.weight = scale * i64::from(j.duration) + 1;
+            }
+        }
+        let mut all = by_rate(&floor);
+        let jobs = &mut all[..n];
+        prepare(jobs);
+        let rest = Balance::new(jobs, q);
+
+        let mut times = [0; LANES];
+
+        for (k, j) in jobs.iter().enumerate() {
+            if k >= n - m {
+                let free = &times[..q];
+                let best = exact(&jobs[k..], times, q);
+
+                if let Some(r) = &rest
+                    && k >= r.start
+                {
+                    assert!(r.bound(k, free) <= best, "{seed} {k} rem {:?}", free);
+                }
+            }
+
+            times[draw(q)] += j.duration;
+            times[..q].sort_unstable();
+        }
     }
 }
