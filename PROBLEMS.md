@@ -333,6 +333,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   The public sample held 24/24 audited and 23/24 supplied across
   225 trials per model. The solver eliminated both LPs on
   `neos-3610040-iskar` in every trial.
+- [x] **Check both timetable branches before solving another LP.**
+  Across [225 trials of `timtab1`](benchmarks/milp-dual-checks.md),
+  the solver needed 10.05% fewer LPs and 9.53% less time. The
+  original went from 169,133 to 168,142 pivots and from 117 to
+  102 allocation requests. At one second on 42 fresh inputs,
+  completions rose from 114 to 120 in 126 trials.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-branches.md#wider-controls)
   reached 56/72 supplied and 60/72 audited. Twelve inputs timed
@@ -341,9 +347,9 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   bounds and incumbents agreed. Total time fell 1.43%, though
   `gen-ip021` took 9.17% longer. Mixed copies reached 59 audited
   with 13 timeouts. Transferred costs reached 54/72 audited or
-  51/72 with other changes. Reduce the 169,133 pivots on
-  `timtab1` and close more searches on
-  [fresh networks and fares](benchmarks/milp-pivots.md).
+  51/72 with other changes. Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)
+  still time out. At 120,000 pivots 46 of 84 trials stopped
+  early, including all 24 trials with changed fares.
 - [ ] **Compare against Orion on unseen inputs.** The [public pilot](benchmarks/orion.md)
   covers three development models. Freeze a separate manifest before
   tuning, match hardware and time limits and check the returned points.

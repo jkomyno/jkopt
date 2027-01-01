@@ -168,9 +168,10 @@ differs by more than the scoring tolerance.
 On the public sample, `neos-3610040-iskar` saved both LPs in
 each trial. Total sample time fell 0.82% and instructions fell
 0.72%. The [wider panel](benchmarks/milp-branches.md#wider-controls)
-still has 12 timeouts on the original inputs. On
-[44 timetable repeats](benchmarks/milp-pivots.md#direct-repeats-against-the-earlier-solver)
-solve time fell 3.6% with all pivot counts unchanged.
+still has 12 timeouts on the original inputs. In a separate
+[timetable comparison](benchmarks/milp-dual-checks.md),
+`timtab1` used 10.05% fewer LPs and 9.53% less solve time over
+225 trials. All objectives, bounds and residuals matched.
 
 The generated trials below allow one LP per solve. Each study
 compares its own pair of builds and repeats related models
@@ -198,9 +199,9 @@ on 53 smaller cases. All 91 used fewer allocations and a lower peak of live allo
 
 The [MILP studies](benchmarks/README.md#run-a-benchmark) cover price
 changes, shifts in integer domains, scheduling, transport and
-independent checks on generated models. On [periodic timetables](benchmarks/milp-windings.md)
-the solver still needs 169,133 pivots for `timtab1` in its original
-formulation.
+independent checks on generated models. On [42 new networks and
+fare variations](benchmarks/milp-dual-checks.md#fresh-networks-and-fares),
+one-second completions rose from 114 to 120 in 126 trials.
 
 ### December 28 regression comparison
 
