@@ -331,6 +331,11 @@ impl Model {
                 return None;
             }
             if let Some(domain) = work.prepare(self, prices, plan, false) {
+                let mut domain = domain;
+
+                if domain.n != 0 && !work.contract(&[], &mut domain, gap, 8) {
+                    return Some(());
+                }
                 let v = work.refine(&[], domain, gap, (work.calls + 256).min(cap));
 
                 if v < gap {
@@ -369,7 +374,10 @@ impl Model {
 
                     let plan = head.join(tail, self.feeding)?;
 
-                    if let Some(domain) = work.prepare(self, prices, &plan, true) {
+                    if let Some(mut domain) = work.prepare(self, prices, &plan, true) {
+                        if domain.n != 0 && !work.contract(&prices.kinks, &mut domain, gap, 12) {
+                            continue;
+                        }
                         let value =
                             work.refine(&prices.kinks, domain, gap, (work.calls + 8192).min(cap));
 

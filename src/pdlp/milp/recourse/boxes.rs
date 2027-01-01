@@ -2,12 +2,14 @@
 //! the shared endpoint and covers every real volume, including fractions
 //! with no exact fixed-point representation.
 
+mod contract;
+
 use super::support::Plan;
 use super::{Kink, Model, Prices, SPLITS};
 
 pub(super) const SCALE: i64 = 1 << 28;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Region {
     pub n: usize,
     pub lo: [i64; SPLITS],
@@ -87,6 +89,8 @@ pub(super) struct Workspace {
     branches: Vec<Branch>,
     ends: Vec<usize>,
     pub selected: [usize; 32],
+    // Last minimum per response, valid after a complete lower pass.
+    minima: [i64; 32],
     pub calls: usize,
 }
 
@@ -302,6 +306,7 @@ impl Workspace {
                 }
             }
             first = end;
+            self.minima[k] = best;
             cost += best;
         }
 
