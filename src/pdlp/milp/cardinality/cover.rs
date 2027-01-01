@@ -373,6 +373,75 @@ impl Overlap {
     fn tight(&self) -> &[u16] {
         &self.indices[..self.len]
     }
+
+    fn consider(
+        &mut self,
+        rows: &[Row<'_>],
+        n: usize,
+        need: &[u16],
+        keep: impl Fn(&Row<'_>) -> bool,
+    ) -> [u16; WIDTH] {
+        let mut hits = [0u16; WIDTH];
+        let mut indices = [0; MASK_BITS];
+        let mut len = 0;
+        let mut needed = 0;
+
+        for (i, (r, &count)) in rows.iter().zip(need).enumerate() {
+            if count == 0 || !keep(r) {
+                continue;
+            }
+
+            needed += usize::from(count);
+
+            if len < MASK_BITS {
+                indices[len] = i as u16;
+            }
+            len += 1;
+
+            for &(j, _) in r.terms {
+                hits[usize::from(j)] += 1;
+            }
+        }
+
+        let max = hits[..n].iter().copied().max().unwrap_or(0);
+
+        if max == 0 {
+            return hits;
+        }
+        let lower = needed.div_ceil(usize::from(max));
+
+        if lower > self.bound {
+            self.bound = lower;
+            self.len = 0;
+        }
+
+        if lower == self.bound
+            && self.len == 0
+            && len <= MASK_BITS
+            && needed == lower * usize::from(max)
+            && hits[..n].iter().all(|&d| d == max)
+        {
+            self.indices = indices;
+            self.len = len;
+        }
+
+        hits
+    }
+
+    fn exposed(&mut self, rows: &[Row<'_>], degree: &[u16], need: &[u16], width: Option<usize>) {
+        let Some(&min) = degree.iter().min() else {
+            return;
+        };
+
+        if min == 0 || width.is_some() && degree.iter().all(|&d| d == min) {
+            return;
+        }
+
+        self.consider(rows, degree.len(), need, |r| {
+            width.is_none_or(|w| r.terms.len() == w)
+                && r.terms.iter().any(|t| degree[usize::from(t.0)] == min)
+        });
+    }
 }
 
 // One uniform row requires ceil(demand / weight) distinct switches.
@@ -404,65 +473,21 @@ fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
         len: 0,
     };
 
-    let min = degree[..n].iter().copied().min().unwrap_or(0);
-
-    // Try large groups of equal width. For varying widths also take
-    // all rows incident to a least frequent column. A regular family
-    // of that degree would have to contain every such row.
-    for width in (0..=n).rev() {
-        if (width == 0 && min < 2) || (width > 0 && width * usize::from(frequency[width]) < n) {
+    // Check whole width classes. A few unrelated rows can make the
+    // maximum degree too large. Retry with only the rows incident to
+    // a least frequent column, both within a width and across widths.
+    for width in (1..=n).rev() {
+        if width * usize::from(frequency[width]) < n {
             continue;
         }
 
-        let mut hits = [0u16; WIDTH];
-        let mut indices = [0; MASK_BITS];
-        let mut len = 0;
-        let mut needed = 0;
+        let hits = best.consider(rows, n, &need, |r| r.terms.len() == width);
 
-        for (i, (r, &count)) in rows.iter().zip(&need).enumerate() {
-            if count == 0 || (width != 0 && r.terms.len() != width) {
-                continue;
-            }
-
-            if width == 0 && !r.terms.iter().any(|t| degree[usize::from(t.0)] == min) {
-                continue;
-            }
-
-            needed += usize::from(count);
-
-            if len < MASK_BITS {
-                indices[len] = i as u16;
-            }
-            len += 1;
-
-            for &(j, _) in r.terms {
-                hits[usize::from(j)] += 1;
-            }
-        }
-
-        let max = hits[..n].iter().copied().max().unwrap_or(0);
-
-        if max == 0 {
-            continue;
-        }
-        let lower = needed.div_ceil(usize::from(max));
-
-        if lower > best.bound {
-            best.bound = lower;
-            best.len = 0;
-        }
-
-        if lower == best.bound
-            && best.len == 0
-            && max >= 2
-            && len <= MASK_BITS
-            && needed == lower * usize::from(max)
-            && hits[..n].iter().all(|&d| d == max)
-        {
-            best.indices = indices;
-            best.len = len;
+        if best.len == 0 {
+            best.exposed(rows, &hits[..n], &need, Some(width));
         }
     }
+    best.exposed(rows, &degree[..n], &need, None);
 
     best
 }

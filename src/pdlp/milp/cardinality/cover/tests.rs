@@ -573,3 +573,57 @@ fn tight_rows_allow_free_class_counts_and_check_original_bounds() {
         }
     }
 }
+
+#[test]
+fn same_width_noise_does_not_hide_regular_overlap() {
+    // All pairs across three groups of two. Another row of the same
+    // width contains precisely the switches of higher degree.
+    let supports = [[0, 1, 2, 3], [2, 3, 4, 5], [0, 2, 4, 5], [0, 1, 4, 5]];
+    let terms = supports.map(|js| js.map(|j| (j, 1)));
+    let mut rows = terms.each_ref().map(|t| Row {
+        terms: t,
+        demand: 2,
+        ..Row::default()
+    });
+
+    // Each of the original three rows still touches a least frequent column.
+    for _ in 0..rows.len() {
+        let result = repeated_bound(&rows, 6);
+        assert_eq!(result.bound, 3);
+        assert_eq!(result.tight().len(), 3);
+        assert!(
+            result
+                .tight()
+                .iter()
+                .all(|&i| rows[usize::from(i)].terms != terms[2])
+        );
+        rows.rotate_left(1);
+    }
+}
+
+#[test]
+fn disjoint_classes_can_guide_exchanges_at_degree_one() {
+    let rows = [
+        Row {
+            terms: &[(0, 1), (1, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(2, 3), (3, 3), (4, 3)],
+            demand: 5,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1), (3, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+    ];
+    let overlap = repeated_bound(&rows, 5);
+    assert_eq!(overlap.bound, 3);
+    assert_eq!(overlap.tight(), &[0, 1]);
+    let x = propose::grouped(&rows, &mut [0.5; 5], &overlap, &mut 65536, &|| false).unwrap();
+    assert_eq!(x[..5].iter().filter(|&&b| b).count(), 3);
+    assert!(rows.iter().all(|r| r.missing(&x) <= 0));
+}
