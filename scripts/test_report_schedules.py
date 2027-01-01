@@ -63,10 +63,18 @@ class RectangleSchedules(unittest.TestCase):
                     prices=" ".join(str(rng.randint(-200000, 9000000)) for _ in jobs),
                 )
                 schedules.verify(record)
+                case = schedules.model(record)
+                self.assertEqual(schedules.optimum(case), case.base + cost(low))
                 if q > 1:
                     serial = (0,) * len(jobs)
                     with self.assertRaisesRegex(ValueError, "cheaper partition"):
                         schedules.verify(dict(record, assignment="0" * len(jobs), delay=cost(serial)))
+
+    def test_subset_cost_is_independent_of_job_order(self):
+        for suite in schedules.GRIDS:
+            case = schedules.generate(328631, suite)
+            reverse = case._replace(jobs=case.jobs[::-1], gaps=case.gaps[::-1])
+            self.assertEqual(schedules.optimum(reverse), schedules.optimum(case))
 
     def test_frozen_inputs(self):
         totals = [

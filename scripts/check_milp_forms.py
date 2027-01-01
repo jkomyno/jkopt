@@ -85,6 +85,7 @@ GENERATED = (
     "peak-loads",
     "capacity-choices",
     "interval-tilings",
+    "schedule-small",
     "spacing",
     "separations",
     "affine-separations",
@@ -306,6 +307,8 @@ def generated(seed, count, panel="generated"):
         import check_interval_tilings
 
         families = [(check_interval_tilings, suite) for suite in check_interval_tilings.SUITES]
+    elif panel == "schedule-small":
+        families = [(check_schedule_sample, suite) for suite in check_schedule_sample.GRIDS]
     elif panel == "capacity-choices":
         import check_capacity_choices
 

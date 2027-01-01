@@ -17,6 +17,7 @@ the MILP enters the solver. Prices help prune the separate exact check.
 import argparse
 import csv
 from fractions import Fraction
+from functools import cache
 from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
@@ -34,6 +35,7 @@ PANELS = {
     "schedule-varied": {"varied": 512},
     "schedule-ties": {"ties": 256},
 }
+GRIDS = {"serial": (1, 1), "pair": (1, 2), "strip": (3, 1), "square": (2, 2)}
 
 
 class Job(NamedTuple):
@@ -95,6 +97,67 @@ def instance(record):
     if sha256(text.encode()).hexdigest() != record["sha256"]:
         raise ValueError(f"changed schedule input {record['name']}")
     return text
+
+
+def generate(seed, suite):
+    """Draw small instances including both endpoints of every common cell range."""
+    nx, ny = GRIDS[suite]
+    key = 4 * seed + nx * ny
+    rng = Random(key)
+    if rng.randrange(2):
+        nx, ny = ny, nx
+    width, height = rng.randint(32, 255), rng.randint(32, 255)
+    count = rng.randint(5, 10)
+
+    def sizes(room, cells):
+        low, high = room // (cells + 1) + 1, room // cells
+        values = [low, high] + [rng.randint(low, high) for _ in range(count - 2)]
+        rng.shuffle(values)
+        return values
+
+    shape = zip(sizes(width, nx), sizes(height, ny), strict=True)
+    jobs = []
+    for w, h in shape:
+        duration = rng.choice([1, 2048, rng.randint(2, 2047)])
+        weight = rng.choice([1, 1_000_000, duration * 17, rng.randint(2, 999_999)])
+        jobs.append(Job(w, h, duration, weight))
+    gaps = tuple(rng.randrange(j.duration) for j in jobs)
+    return Case(key, width, height, tuple(jobs), rng.randrange(80), gaps)
+
+
+def optimum(case):
+    """Enumerate all subsets and all possible last jobs without assuming a rate order."""
+    nx = case.width // max(j.width for j in case.jobs)
+    ny = case.height // max(j.height for j in case.jobs)
+    assert all(
+        (nx + 1) * j.width > case.width and (ny + 1) * j.height > case.height
+        for j in case.jobs
+    )
+    n = 1 << len(case.jobs)
+    times = [0] * n
+    delay = [0] * n
+    for mask in range(1, n):
+        choices = [(mask ^ (1 << i), j) for i, j in enumerate(case.jobs) if mask & (1 << i)]
+        previous, last = choices[0]
+        times[mask] = times[previous] + last.duration
+        delay[mask] = min(delay[m] + times[m] * j.weight for m, j in choices)
+
+    @cache
+    def best(mask, cells):
+        if mask.bit_count() <= cells:
+            return 0
+        if cells == 1:
+            return delay[mask]
+        # Reserve one job for the first cell to remove equivalent permutations.
+        others = mask & (mask - 1)
+        subset = others
+        value = delay[mask]
+        while subset:
+            value = min(value, delay[mask ^ subset] + best(subset, cells - 1))
+            subset = (subset - 1) & others
+        return value
+
+    return case.base + best(n - 1, nx * ny)
 
 
 def mps(case, order=None):
