@@ -180,6 +180,8 @@ fn closest(model: &Model, rows: Vec<Row>, basis: &Basis) -> Vec<Row> {
     selected
 }
 
+pub(super) const ROW_LIMIT: usize = 8192;
+
 fn eliminate(
     model: &Model,
     rows: &mut Vec<Row>,
@@ -189,7 +191,7 @@ fn eliminate(
     let mut removed = [false; MAX];
     let mut links = [[(0u16, 0i16); 3 * LIMIT]; 2];
 
-    while rows.len() < 8192 {
+    while rows.len() < ROW_LIMIT {
         if (budget.stop)() {
             return None;
         }

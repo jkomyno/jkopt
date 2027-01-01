@@ -139,7 +139,7 @@ impl Paths {
         // A two- or three-edge walk needs no prices. Start from the
         // lower endpoint in its direction of travel. The total slack
         // must be at least the residue that closes the walk.
-        let room = rows.len() + 2048;
+        let room = rows.len() + SHORT_WALKS;
         let mut add = |links: &[&Step]| {
             if rows.len() >= room {
                 return;
@@ -438,8 +438,12 @@ impl<'a> Batch<'a> {
     }
 }
 
+const SHORT_WALKS: usize = 2048;
 const ROUNDS: usize = 40;
 const KEEP: usize = 128;
+// Two box rows per duration, the short walks, up to three prices
+// at four endpoints in the initial batch, then the kept batches.
+pub(super) const MAX_ROWS: usize = 2 * MAX + SHORT_WALKS + 3 * 4 * MAX + (ROUNDS - 1) * KEEP;
 
 // These are new proposals, all with Euclidean normalization.
 // Cache the signed distances in the norm slots for the sort, then
@@ -500,10 +504,10 @@ pub(super) fn generate(
         paths.initial(model, &mut rows, prices, budget.stop)?;
     }
 
-    let mut active: Vec<usize> = (first..rows.len()).collect();
+    let mut active = (first..rows.len()).collect();
 
     for round in 0..ROUNDS {
-        let solved = basis.solve(model, &mut rows, active.iter().copied(), budget);
+        let solved = basis.solve(model, &mut rows, active, budget);
         // Even an interrupted solve supplies candidate multipliers.
         // Recompute the bound from integer combinations and box
         // endpoints before discarding the partial basis.
@@ -539,13 +543,16 @@ pub(super) fn generate(
         }
 
         shortlist(&mut more, &basis.x);
+
         // Retain the defining rows for dual checks. Scan only close
         // inequalities and the latest proposals at the next solve.
-        active.clear();
-
         let limit = -f64::from(model.period) / 10.;
-        active.extend((first..rows.len()).filter(|&j| rows[j].violation(&basis.x) > limit));
         let start = rows.len();
+        active = (first..start)
+            .filter(|&j| rows[j].violation(&basis.x) > limit)
+            .chain(start..start + more.len())
+            .collect();
+
         // Each later LP can admit at most KEEP rows. If geometric
         // growth would exceed the remaining budget, this is the last
         // time the cut pool needs to grow.
@@ -557,7 +564,6 @@ pub(super) fn generate(
             rows.reserve_exact(remaining);
         }
         rows.append(&mut more);
-        active.extend(start..rows.len());
     }
 
     Some((rows, basis))

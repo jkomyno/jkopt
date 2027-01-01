@@ -172,7 +172,7 @@ pub(super) fn prove(
     let mut current = Basis::new(model);
     let first = 2 * model.edges.len();
     let end = rows.len();
-    current.solve(model, &mut rows, first..end, budget)?;
+    current.solve(model, &mut rows, (first..end).collect(), budget)?;
     *lower = (*lower).max(current.certify(model, &rows));
 
     if *lower >= target {

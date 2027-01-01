@@ -167,6 +167,39 @@ pub(super) struct Basis {
     pitch: usize,
 }
 
+// Before branching, both the root and projected LP must fit.
+// Projection can add at most three cuts per event on its last pass.
+const WORDS: usize = super::closure::MAX_ROWS.div_ceil(64);
+const _: () = assert!(2 * MAX + super::project::ROW_LIMIT + 3 * super::LIMIT <= WORDS * 64);
+
+pub(super) struct Active([u64; WORDS]);
+
+impl FromIterator<usize> for Active {
+    fn from_iter<I: IntoIterator<Item = usize>>(iter: I) -> Self {
+        let mut active = Self([0; WORDS]);
+
+        for j in iter {
+            active.insert(j);
+        }
+        active
+    }
+}
+
+impl Active {
+    fn insert(&mut self, j: usize) {
+        self.0[j / 64] |= 1 << (j % 64);
+    }
+
+    fn take(&mut self, j: usize) -> bool {
+        let word = &mut self.0[j / 64];
+        let bit = 1 << (j % 64);
+        let present = *word & bit != 0;
+        *word &= !bit;
+
+        present
+    }
+}
+
 impl Basis {
     pub(super) fn new(model: &Model) -> Self {
         let n = model.edges.len();
@@ -644,9 +677,8 @@ impl Basis {
         let scale = 1. / a[k];
         let dx = delta * scale;
         self.z += cost * dx;
-        // The root holds at most 512 bounds, 2048 seeds and 39*128
-        // new cuts. Projection stops at 8192 cuts plus a final batch
-        // of at most 3*LIMIT, the box and at most 256 branch rows.
+        // Only the branch LP can append a path after projection.
+        const _: () = assert!(WORDS * 64 + 256 <= u16::MAX as usize);
         self.tight[k] = row.try_into().expect("bounded cut pool");
         self.stride[k] = stride;
 
@@ -785,7 +817,7 @@ impl Basis {
         &mut self,
         model: &Model,
         rows: &mut [Row],
-        cuts: impl Iterator<Item = usize> + Clone,
+        mut cuts: Active,
         budget: &mut Budget<'_>,
     ) -> Option<()> {
         budget.begin()?;
@@ -798,9 +830,26 @@ impl Basis {
 
         let mut worst = self.violated_bound();
 
+        // The root may omit old cuts. Remember which tight rows
+        // belonged to this LP so only those return after a pivot.
+        let mut held = [false; MAX];
+
+        for (v, &j) in held.iter_mut().zip(&self.tight[..n]) {
+            *v = cuts.take(usize::from(j));
+        }
+
+        let len = rows.len().div_ceil(64);
+
         for _ in 0..4096 {
-            for j in cuts.clone() {
-                self.price_cut(&mut worst, j, &rows[j]);
+            // Increasing row order preserves ties with earlier cuts.
+            for (i, &word) in cuts.0[..len].iter().enumerate() {
+                let mut m = word;
+
+                while m != 0 {
+                    let j = 64 * i + m.trailing_zeros() as usize;
+                    worst.consider(j, rows[j].violation(&self.x));
+                    m &= m - 1;
+                }
             }
             let Some(j) = worst.row else {
                 pending.finish(self);
@@ -811,6 +860,11 @@ impl Basis {
 
             pending.direction(self, &rows[j], a);
             let k = self.leaving(&a[..n])?;
+
+            if held[k] {
+                cuts.insert(self.tight(k));
+            }
+            held[k] = cuts.take(j);
             rows[j].slot = k as u8;
             worst = self.replace(
                 a,
@@ -870,7 +924,7 @@ mod tests {
 
         let cp = basis.save();
         basis
-            .solve(&model, &mut rows, j..j + 1, &mut budget)
+            .solve(&model, &mut rows, (j..j + 1).collect(), &mut budget)
             .unwrap();
         assert_eq!(basis.x[1], 4.);
         assert_eq!(rows[j].slot, 1);
@@ -879,11 +933,79 @@ mod tests {
         basis.restore(cp);
         assert_eq!(basis.x[1], 0.);
         basis
-            .solve(&model, &mut rows, j..j + 1, &mut budget)
+            .solve(&model, &mut rows, (j..j + 1).collect(), &mut budget)
             .unwrap();
         assert_eq!(basis.x[1], 4.);
         assert_eq!(basis.certify(&model, &rows), 12);
         assert_eq!((budget.nodes, budget.steps), (0, 0));
+    }
+
+    #[test]
+    fn pricing_bits_do_not_alias_across_word_and_pool_boundaries() {
+        let indices = [
+            0,
+            63,
+            64,
+            127,
+            128,
+            8191,
+            8192,
+            super::super::closure::MAX_ROWS - 1,
+        ];
+        let mut cuts: Active = indices.into_iter().collect();
+
+        for j in indices {
+            assert!(cuts.take(j));
+            assert!(!cuts.take(j));
+            cuts.insert(j);
+            assert!(cuts.take(j));
+        }
+        assert!(cuts.0.iter().all(|&w| w == 0));
+    }
+
+    #[test]
+    fn a_leaving_cut_returns_only_when_selected_for_this_lp() {
+        let mut model = parallel(2);
+        model.edges[0].price = 1;
+        model.edges[1].price = 2;
+
+        for include in [false, true] {
+            let mut rows = model.bounds(3);
+            let mut basis = Basis::new(&model);
+            let mut budget = Budget {
+                nodes: 2,
+                steps: 8,
+                stop: &|| false,
+            };
+
+            let first = rows.len();
+
+            for (rhs, a, b) in [(4, 1, 0), (6, 1, 1), (0, -1, 1)] {
+                let mut cut = Row::new(rhs);
+                cut.push(0, a).unwrap();
+                cut.push(1, b).unwrap();
+                rows.push(cut.finish().unwrap());
+            }
+            // Give the sum priority over the comparison at (4,0).
+            rows[first + 1].norm = 2.;
+
+            // x >= 4 is tight on entry. The cheaper x supplies all of
+            // x + y >= 6, displacing that cut. Once y >= x enters, the
+            // missing cut determines whether x = y = 3 is acceptable.
+            basis
+                .solve(
+                    &model,
+                    &mut rows,
+                    [first].into_iter().collect(),
+                    &mut budget,
+                )
+                .unwrap();
+            assert_eq!(basis.x[..2], [4., 0.]);
+            let begin = first + usize::from(!include);
+            let cuts = (begin..rows.len()).collect();
+            basis.solve(&model, &mut rows, cuts, &mut budget).unwrap();
+            assert_eq!(basis.x[..2], if include { [4., 4.] } else { [3., 3.] });
+        }
     }
 
     #[test]
