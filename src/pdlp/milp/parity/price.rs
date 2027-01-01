@@ -6,6 +6,8 @@
 
 use super::super::bits;
 
+mod thin;
+
 type Term = (u64, i64);
 
 struct Basis {
@@ -145,6 +147,15 @@ pub(super) fn minimize(mut terms: Vec<Term>, stop: impl Fn() -> bool) -> Option<
     });
     terms.retain(|&(m, c)| m != 0 && c != 0);
 
+    if terms.len() > 12
+        && let Some(bit) = thin::pivot(&terms)
+    {
+        return thin::minimize(&mut terms, bit, &stop);
+    }
+    independent(&mut terms, &stop)
+}
+
+fn independent(terms: &mut [Term], stop: &impl Fn() -> bool) -> Option<(u64, i64)> {
     let mut basis = Basis {
         row: [0; 64],
         code: [0; 64],
@@ -152,7 +163,7 @@ pub(super) fn minimize(mut terms: Vec<Term>, stop: impl Fn() -> bool) -> Option<
 
     let mut preferred = 0;
 
-    for (m, c) in &mut terms {
+    for (m, c) in terms.iter_mut() {
         *m = basis.insert(*m);
 
         if m.is_power_of_two() && *c < 0 {
@@ -171,7 +182,7 @@ pub(super) fn minimize(mut terms: Vec<Term>, stop: impl Fn() -> bool) -> Option<
     let mut work = 4_000_000;
     let mut choice = 0;
     let mut cost = 0;
-    let mut pending = terms.as_mut_slice();
+    let mut pending = terms;
 
     for (i, group) in components(pending).into_iter().enumerate() {
         if group.trailing_zeros() as usize != i {
@@ -199,7 +210,7 @@ pub(super) fn minimize(mut terms: Vec<Term>, stop: impl Fn() -> bool) -> Option<
         }
         let (part, rest) = pending.split_at_mut(end);
         pending = rest;
-        let (value, price) = price(group.count_ones(), part, &mut work, &stop)?;
+        let (value, price) = price(group.count_ones(), part, &mut work, stop)?;
         cost += price;
 
         for j in bits(group) {
@@ -217,7 +228,7 @@ mod tests {
     use super::super::super::random_index;
     use super::*;
 
-    fn cost(terms: &[Term], bits: u64) -> i64 {
+    pub(super) fn cost(terms: &[Term], bits: u64) -> i64 {
         terms
             .iter()
             .map(|&(mask, c)| i64::from((mask & bits).count_ones() & 1) * c)
@@ -275,9 +286,44 @@ mod tests {
     }
 
     #[test]
+    fn long_weighted_cycles_match_two_state_dynamic_programming() {
+        let mut draw = random_index(412357);
+
+        for n in 19..=64 {
+            let mut terms = Vec::new();
+
+            for j in 0..n {
+                let v = 1_u64 << j;
+                let next = 1_u64 << ((j + 1) % n);
+                terms.extend([(v, draw(29) as i64 - 14), (v | next, draw(33) as i64 - 16)]);
+            }
+
+            let mut best = i64::MAX;
+
+            for first in 0..=1 {
+                let mut dp = [i64::MAX / 2; 2];
+                dp[first] = terms[0].1 * first as i64;
+
+                for i in 1..n {
+                    let edge = terms[2 * i - 1].1;
+                    dp = [
+                        dp[0].min(dp[1] + edge),
+                        dp[1].min(dp[0] + edge) + terms[2 * i].1,
+                    ];
+                }
+                best = best.min(dp[first].min(dp[1 - first] + terms.last().unwrap().1));
+            }
+
+            let (x, v) = minimize(terms.clone(), || false).unwrap();
+            assert_eq!(v, best);
+            assert_eq!(cost(&terms, x), best);
+        }
+    }
+
+    #[test]
     fn stop_and_work_limits_do_not_return_a_partial_minimum() {
         let terms = (0..24)
-            .map(|j| (1 << j, 1))
+            .flat_map(|j| [(1 << j, 1), ((1 << j) | (1 << ((j + 1) % 24)), 1)])
             .chain([((1 << 24) - 1, -1)])
             .collect::<Vec<_>>();
         assert!(minimize(terms, || false).is_none());
