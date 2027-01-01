@@ -382,6 +382,12 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   2,567 paired solves. On 63 layouts of `neos-4338804-snowy`
   instructions fell 76.58%. These reductions require a common
   grid or a separate placement proof.
+- [x] **Reduce the cost of each timetable pivot and fork.** All
+  [246 public trials](benchmarks/milp-durations.md) used fewer CPU
+  instructions with identical answers, bounds, LPs and pivots. On
+  52 heap checks the total bytes requested fell 4.28%. Both builds
+  passed 768 of 888 generated trials. Two deadline bounds differed
+  and both matched at the same pivot counts.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-recourse.md#public-controls)
   reached 58/72 supplied and 62/72 audited. Ten inputs timed out

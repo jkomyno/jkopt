@@ -190,6 +190,10 @@ At one LP, 48 of 10,303 allocation trials still stopped early.
 In a separate [timetable comparison](benchmarks/milp-dual-checks.md),
 `timtab1` used 10.05% fewer LPs and 9.53% less solve time over
 225 trials. All objectives, bounds and residuals matched.
+A [follow-up on the same model](benchmarks/milp-durations.md)
+cut CPU instructions by 1.93% across 246 trials with unchanged LP
+and pivot counts. Peak live memory on the original input fell from
+3.79 to 3.54 MB.
 
 The generated trials below allow one LP per solve. Each study
 compares its own pair of builds and repeats related models
