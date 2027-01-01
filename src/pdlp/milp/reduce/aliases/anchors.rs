@@ -27,22 +27,96 @@ impl Edge {
 type Profile = [u32; 3];
 
 struct Patterns {
-    entries: Vec<(u32, u32)>,
+    // One compressed list for each owner or disputed copy.
+    // The first n+1 words index the lists within the same allocation.
+    rows: Vec<u32>,
     known: Vec<Profile>,
 }
 
 impl Patterns {
-    fn rows(&self, j: u32) -> &[(u32, u32)] {
-        let start = self.entries.partition_point(|&(k, _)| k < j);
-        let tail = &self.entries[start..];
-        &tail[..tail.partition_point(|&(k, _)| k == j)]
+    fn gather(
+        p: &Problem,
+        links: &[Link],
+        anchors: &[Anchor],
+        counters: &mut [(u32, u32)],
+        stop: &impl Fn() -> bool,
+    ) -> Option<Self> {
+        let a = p.constraints();
+        let sources = |i: usize| {
+            a.row(i)
+                .0
+                .iter()
+                .map(|&j| links[j as usize].source as usize)
+        };
+
+        // Borrow the unused overlap counts to size the index exactly.
+        for i in 0..p.num_rows() {
+            if i % 512 == 0 && stop() {
+                return None;
+            }
+            if identity(p, i).is_none() {
+                for j in sources(i) {
+                    if anchors[j].needed() {
+                        counters[j].1 += 1;
+                    }
+                }
+            }
+        }
+
+        let n = links.len();
+        let mut total = u32::try_from(n.checked_add(1)?).ok()?;
+
+        for (_, offset) in counters.iter_mut() {
+            total = total.checked_add(*offset)?;
+            *offset = total;
+        }
+        let mut rows = vec![0; total as usize];
+        rows[n] = total;
+
+        for (x, (_, offset)) in rows.iter_mut().zip(counters) {
+            *x = std::mem::take(offset);
+        }
+        // Fill backward to keep every list sorted, including repeated
+        // appearances through copies that already have a unique owner.
+        for i in (0..p.num_rows()).rev() {
+            if i % 512 == 0 && stop() {
+                return None;
+            }
+            if identity(p, i).is_none() {
+                for j in sources(i) {
+                    if anchors[j].needed() {
+                        rows[j] -= 1;
+                        let next = rows[j] as usize;
+                        rows[next] = i as u32;
+                    }
+                }
+            }
+        }
+        let mut patterns = Self {
+            rows,
+            known: Vec::new(),
+        };
+
+        for (j, anchor) in anchors.iter().enumerate() {
+            if anchor.neighbors != 0 && !anchor.split {
+                patterns.known.push(patterns.profile(p, j as u32));
+            }
+        }
+        patterns.known.sort_unstable();
+        patterns.known.dedup();
+        Some(patterns)
+    }
+
+    fn rows(&self, j: u32) -> &[u32] {
+        let j = j as usize;
+        &self.rows[self.rows[j] as usize..self.rows[j + 1] as usize]
     }
 
     fn profile(&self, p: &Problem, j: u32) -> Profile {
         let mut counts = [0; 3];
         let bounds = p.row_bounds();
 
-        for &(_, i) in self.rows(j) {
+        for &i in self.rows(j) {
             let i = i as usize;
             let k = if bounds.lower()[i] == bounds.upper()[i] {
                 2
@@ -72,6 +146,12 @@ struct Anchor {
     neighbors: u32,
     split: bool,
     integer: bool,
+}
+
+impl Anchor {
+    fn needed(self) -> bool {
+        self.split || self.neighbors != 0
+    }
 }
 
 pub(super) fn resolve(
@@ -131,6 +211,7 @@ pub(super) fn resolve(
             edge.apply(links);
         } else {
             choices += 1;
+            anchors[range[0].copy as usize].split = true;
 
             for edge in range {
                 let owner = &mut anchors[edge.owner as usize];
@@ -160,39 +241,11 @@ fn choose(
     stop: &impl Fn() -> bool,
 ) -> Option<()> {
     let a = p.constraints();
-    let mut patterns = Patterns {
-        entries: Vec::with_capacity(a.nnz()),
-        known: Vec::new(),
-    };
-
-    for i in 0..p.num_rows() {
-        if i % 512 == 0 && stop() {
-            return None;
-        }
-
-        if identity(p, i).is_none() {
-            patterns.entries.extend(
-                a.row(i)
-                    .0
-                    .iter()
-                    .map(|&j| (links[j as usize].source, i as u32)),
-            );
-        }
-    }
-
-    patterns.entries.sort_unstable();
-
-    for (j, anchor) in anchors.iter().enumerate() {
-        if anchor.neighbors != 0 && !anchor.split {
-            patterns.known.push(patterns.profile(p, j as u32));
-        }
-    }
-    patterns.known.sort_unstable();
-    patterns.known.dedup();
 
     // Count the other decisions shared by two sets of rows without
     // comparing every pair. The copy index timestamps each counter.
     let mut overlap = vec![(u32::MAX, 0u32); links.len()];
+    let patterns = Patterns::gather(p, links, anchors, &mut overlap, stop)?;
     let mut selected = Vec::with_capacity(choices);
     let mut budget = a.nnz().saturating_mul(8);
 
@@ -208,7 +261,7 @@ fn choose(
         let copy = range[0].copy;
         let extra = patterns.profile(p, copy);
 
-        for &(_, r) in patterns.rows(copy) {
+        for &r in patterns.rows(copy) {
             let cols = a.row(r as usize).0;
             budget = budget.checked_sub(cols.len())?;
 
@@ -233,7 +286,7 @@ fn choose(
             let mut merges = 0;
             let mut shared = 0u64;
 
-            for &(_, r) in patterns.rows(edge.owner) {
+            for &r in patterns.rows(edge.owner) {
                 let cols = a.row(r as usize).0;
                 budget = budget.checked_sub(cols.len())?;
 
@@ -300,4 +353,62 @@ fn choose(
         edge.apply(links);
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Bounds, Csr};
+
+    #[test]
+    fn transpose_keeps_repeated_owners_and_skips_identity_rows() {
+        let p = Problem::minimize(
+            vec![0.; 6],
+            Csr::from_triplets(
+                5,
+                6,
+                [
+                    (0, 0, 1.),
+                    (0, 1, -1.),
+                    (1, 0, 3.),
+                    (1, 1, 1.),
+                    (1, 2, 6.),
+                    (2, 4, 1.),
+                    (2, 2, 1.),
+                    (2, 1, 1.),
+                    (3, 4, 1.),
+                    (4, 2, 1.),
+                    (4, 5, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![0., 0., 1., 0., 0.], vec![0., 3., 1., 4., 5.]).unwrap(),
+            Bounds::new(vec![0.; 6], vec![5.; 6]).unwrap(),
+        )
+        .unwrap();
+
+        let links = [0, 0, 2, 3, 4, 5].map(|source| Link {
+            source,
+            negative: false,
+            free: false,
+        });
+
+        let mut anchors = [Anchor::default(); 6];
+        anchors[0].neighbors = 1;
+        anchors[2].split = true;
+        anchors[5].neighbors = 1;
+        let mut scratch = [(u32::MAX, 0); 6];
+        let index = Patterns::gather(&p, &links, &anchors, &mut scratch, &|| false).unwrap();
+        assert_eq!(index.rows(0), [1, 1, 2]);
+        assert_eq!(index.rows(2), [1, 2, 4]);
+        assert!(index.rows(4).is_empty());
+        assert_eq!(index.rows(5), [4]);
+        assert_eq!(index.known, [[0, 2, 1], [1, 0, 0]]);
+        assert_eq!(scratch, [(u32::MAX, 0); 6]);
+        let second = std::cell::Cell::new(false);
+        assert!(
+            Patterns::gather(&p, &links, &anchors, &mut scratch, &|| second.replace(true))
+                .is_none()
+        );
+    }
 }
