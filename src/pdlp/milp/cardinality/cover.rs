@@ -370,7 +370,6 @@ struct Overlap {
 }
 
 impl Overlap {
-    #[cfg(test)]
     fn tight(&self) -> &[u16] {
         &self.indices[..self.len]
     }
@@ -469,20 +468,28 @@ fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
 }
 
 fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
-    let bound = if n > 16 {
-        packing(rows).max(repeated_bound(rows, n).bound)
-    } else {
-        0
-    };
-
-    let (mut best, mut size) = if n > 16 {
-        propose::project(rows, n, bound, stop).or_else(|| greedy(rows, n, stop))?
-    } else {
-        greedy(rows, n, stop)?
-    };
-
-    // Bound all pricing and enumeration work across successive covers.
+    // Bound all pricing, exchanges and enumeration across successive covers.
     let mut work = 1 << 22;
+    let (mut best, mut size, bound) = if n > 16 {
+        let overlap = repeated_bound(rows, n);
+        let bound = packing(rows).max(overlap.bound);
+        let mut y = [0.5; WIDTH];
+        let (best, size) =
+            propose::project(rows, &mut y[..n], bound, stop).or_else(|| greedy(rows, n, stop))?;
+
+        if size > bound
+            && bound == overlap.bound
+            && !overlap.tight().is_empty()
+            && let Some(x) = propose::grouped(rows, &mut y[..n], &overlap, &mut work, stop)
+        {
+            return Some(x);
+        }
+
+        (best, size, bound)
+    } else {
+        let (best, size) = greedy(rows, n, stop)?;
+        (best, size, 0)
+    };
 
     while size > bound && improve(rows, n, size - 1, &mut best, &mut work, stop)? {
         size -= 1;

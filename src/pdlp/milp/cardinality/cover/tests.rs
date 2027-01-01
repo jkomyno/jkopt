@@ -305,7 +305,7 @@ fn swaps_can_replace_two_essential_columns_and_stop_without_a_bound() {
         Some(false)
     );
     assert_eq!(best, winner);
-    assert!(propose::project(&rows, 3, 0, &|| true).is_none());
+    assert!(propose::project(&rows, &mut [0.5; 3], 0, &|| true).is_none());
 }
 
 #[test]
@@ -445,4 +445,131 @@ fn least_frequent_columns_recover_mixed_widths() {
     let weaker = repeated_bound(&rows, 6);
     assert_eq!(weaker.bound, 3);
     assert!(weaker.tight().is_empty());
+}
+
+#[test]
+fn tight_classes_repair_rounding_without_rejecting_columns() {
+    // All pairwise group sums are at least two. A cover with three
+    // switches must therefore use one from each group. Start with
+    // identical fractional values and require the second of each.
+    let terms = [0, 1, 2].map(|group| {
+        (0..18)
+            .filter(|j| j / 6 != group)
+            .map(|j| (j as u8, 1))
+            .collect::<Vec<_>>()
+    });
+
+    let mut rows = terms
+        .iter()
+        .map(|t| Row {
+            terms: t,
+            demand: 2,
+            ..Row::default()
+        })
+        .collect::<Vec<_>>();
+
+    let forced = [[(1, 1)], [(7, 1)], [(13, 1)]];
+    rows.extend(forced.iter().map(|t| Row {
+        terms: t,
+        demand: 1,
+        ..Row::default()
+    }));
+
+    for _ in 0..rows.len() {
+        let overlap = repeated_bound(&rows, 18);
+        assert_eq!(overlap.bound, 3);
+        assert_eq!(overlap.tight().len(), 3);
+        let point =
+            propose::grouped(&rows, &mut [0.5; 18], &overlap, &mut 65536, &|| false).unwrap();
+        assert_eq!(point.iter().filter(|&&b| b).count(), 3);
+        assert!(rows.iter().all(|r| r.missing(&point) <= 0));
+        assert!(point[1] && point[7] && point[13]);
+        rows.rotate_right(1);
+    }
+    let overlap = repeated_bound(&rows, 18);
+    assert!(propose::grouped(&rows, &mut [0.5; 18], &overlap, &mut 0, &|| false).is_none());
+    assert!(propose::grouped(&rows, &mut [0.5; 18], &overlap, &mut 65536, &|| true).is_none());
+
+    // Two forced switches in one group make the three-switch target
+    // impossible. The exchange may abstain but cannot prove rejection.
+    rows.push(Row {
+        terms: &[(0, 1)],
+        demand: 1,
+        ..Row::default()
+    });
+    assert!(propose::grouped(&rows, &mut [0.5; 18], &overlap, &mut 65536, &|| false).is_none());
+}
+
+#[test]
+fn tight_rows_allow_free_class_counts_and_check_original_bounds() {
+    // The four cycle sums do not determine the individual class
+    // counts. A uniform projection chooses one in each class.
+    let n = 20;
+    let terms = (0..4)
+        .map(|i| {
+            (0..n)
+                .filter(|&j| j / 5 == i || j / 5 == (i + 1) % 4)
+                .map(|j| (j as u8, 2))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+
+    let rows = terms
+        .iter()
+        .map(|t| Row {
+            terms: t,
+            demand: 3,
+            ..Row::default()
+        })
+        .collect::<Vec<_>>();
+    let overlap = repeated_bound(&rows, n);
+    let point = propose::grouped(&rows, &mut [0.5; 20], &overlap, &mut 32768, &|| false).unwrap();
+    assert_eq!(point.iter().filter(|&&b| b).count(), 4);
+    assert!(rows.iter().all(|r| r.missing(&point) <= 0));
+
+    let mut entries = Vec::new();
+    let mut lo = Vec::new();
+
+    for (i, t) in terms.iter().enumerate() {
+        let mut bound = 3.;
+
+        for &(j, _) in t {
+            let sign = if j % 2 == 0 {
+                1.
+            } else {
+                bound -= 2.;
+                -1.
+            };
+            entries.push((i, usize::from(j), 2. * sign));
+        }
+        lo.push(bound);
+    }
+
+    let costs = (0..n)
+        .map(|j| if j % 2 == 0 { 1. } else { -1. })
+        .collect::<Vec<_>>();
+
+    let a = Csr::from_triplets(4, n, entries).unwrap();
+    let vars = Bounds::new(vec![0.; n], vec![1.; n]).unwrap();
+    let ids = (0..n).rev().collect::<Vec<_>>();
+
+    for upper in [f64::INFINITY, lo[0]] {
+        let p = Problem::minimize(
+            costs.clone(),
+            a.clone(),
+            Bounds::new(lo.clone(), vec![upper; 4]).unwrap(),
+            vars.clone(),
+        )
+        .unwrap();
+        let answer = solve(&p, &ids, || false);
+
+        if upper.is_finite() {
+            // Every even activity fails the odd equality.
+            assert!(answer.is_none());
+        } else {
+            let answer = answer.unwrap();
+            assert_eq!(answer.objective, -6.);
+            assert_eq!(answer.violation, 0.);
+        }
+    }
 }

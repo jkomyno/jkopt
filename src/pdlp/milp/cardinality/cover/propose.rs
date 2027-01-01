@@ -1,7 +1,7 @@
 //! Candidate covers. The pricing and enumeration code establishes
 //! the lower bound separately. Neither search can reject a column.
 
-use super::{ROWS, Row, Set, WIDTH};
+use super::{Overlap, ROWS, Row, Set, WIDTH};
 use crate::pdlp::milp::random_index;
 
 // For strongly coupled rows a common point close to all demand
@@ -9,11 +9,12 @@ use crate::pdlp::milp::random_index;
 // Aim for equality even on rows with surplus, then verify every row.
 pub(super) fn project(
     rows: &[Row<'_>],
-    n: usize,
+    y: &mut [f64],
     bound: usize,
     stop: &impl Fn() -> bool,
 ) -> Option<(Set, usize)> {
-    let mut y = [0.5; WIDTH];
+    let n = y.len();
+    let mut last = [0.; WIDTH];
     let mut steps = [0.; ROWS];
 
     for (r, step) in rows.iter().zip(&mut steps) {
@@ -36,7 +37,7 @@ pub(super) fn project(
             return None;
         }
 
-        let last = y;
+        last[..n].copy_from_slice(y);
 
         for (r, &step) in rows.iter().zip(&steps) {
             let mut gap = r.demand as f64;
@@ -54,7 +55,7 @@ pub(super) fn project(
         // Extrapolate the net movement of a whole sweep. Relaxing each
         // row separately can undo most of the progress on nearby rows.
         if sweep > 0 {
-            for (v, &prior) in y[..n].iter_mut().zip(&last) {
+            for (v, &prior) in y.iter_mut().zip(&last) {
                 *v += 0.75 * (*v - prior);
             }
         }
@@ -62,7 +63,7 @@ pub(super) fn project(
         let mut x = [false; WIDTH];
         let mut k = 0;
 
-        for (b, v) in x.iter_mut().zip(&mut y[..n]) {
+        for (b, v) in x.iter_mut().zip(y.iter_mut()) {
             *v = v.clamp(0., 1.);
             *b = *v >= 0.5;
             k += usize::from(*b);
@@ -132,10 +133,89 @@ pub(super) fn losses(
     cost
 }
 
-// First drop one switch. Then exchange one for one, charging more
-// for each time a row goes short. Break near ties reproducibly and
-// avoid reversing the previous move if another repair is available.
-// All f32 quantities are rankings. Only exact deficits accept a point.
+// Each switch gets a bit per tight row containing it. Within a class
+// the count determines every contribution to those rows. Estimate the
+// class counts by projecting the existing fractional point onto the
+// required equalities. Rounding can fail even when a solution exists.
+pub(super) fn grouped(
+    rows: &[Row<'_>],
+    y: &mut [f64],
+    overlap: &Overlap,
+    work: &mut usize,
+    stop: &impl Fn() -> bool,
+) -> Option<Set> {
+    let n = y.len();
+    let mut masks = [0_u64; WIDTH];
+    let mut width = n;
+    let tight = overlap.tight();
+
+    for (bit, &i) in tight.iter().enumerate() {
+        let r = &rows[usize::from(i)];
+        width += 1 + r.terms.len();
+
+        for &(j, _) in r.terms {
+            masks[usize::from(j)] |= 1 << bit;
+        }
+    }
+
+    for _ in 0..128 {
+        *work = work.checked_sub(width)?;
+
+        if stop() {
+            return None;
+        }
+
+        let mut worst = 0_f64;
+
+        for &i in tight {
+            let row = &rows[usize::from(i)];
+            let count = (row.demand as usize).div_ceil(usize::from(row.terms[0].1));
+            let mut gap = count as f64;
+
+            for &(j, _) in row.terms {
+                gap -= y[usize::from(j)];
+            }
+            worst = worst.max(gap.abs());
+            let step = gap / row.terms.len() as f64;
+
+            for &(j, _) in row.terms {
+                y[usize::from(j)] += step;
+            }
+        }
+        if worst < 0.01 {
+            break;
+        }
+    }
+
+    let mut order = std::array::from_fn::<_, WIDTH, _>(|j| j);
+    order[..n].sort_unstable_by(|&a, &b| {
+        masks[a]
+            .cmp(&masks[b])
+            .then_with(|| y[b].total_cmp(&y[a]))
+            .then(a.cmp(&b))
+    });
+    let mut x = [false; WIDTH];
+    let mut count = 0;
+
+    for class in order[..n].chunk_by(|&a, &b| masks[a] == masks[b]) {
+        let quota = class.iter().map(|&j| y[j]).sum::<f64>().round() as usize;
+
+        for &j in class.get(..quota)? {
+            x[j] = true;
+        }
+        count += quota;
+    }
+
+    if count != overlap.bound || tight.iter().any(|&i| rows[usize::from(i)].missing(&x) > 0) {
+        return None;
+    }
+
+    // Swaps with equal masks preserve every tight row. The search
+    // still checks all deficits and keeps half its scans for fallback.
+    walk(rows, n, &mut x, Some(&masks), work, stop)?.then_some(x)
+}
+
+// The unrestricted search starts by dropping a switch from the full cover.
 pub(super) fn exchange(
     rows: &[Row<'_>],
     n: usize,
@@ -143,18 +223,37 @@ pub(super) fn exchange(
     work: &mut usize,
     stop: &impl Fn() -> bool,
 ) -> Option<bool> {
+    walk(rows, n, best, None, work, stop)
+}
+
+// Exchange one for one, charging more each time a row goes short.
+// Break near ties reproducibly. Only exact deficits accept a point.
+// A grouped start already has the desired size and never drops alone.
+fn walk(
+    rows: &[Row<'_>],
+    n: usize,
+    best: &mut Set,
+    groups: Option<&[u64; WIDTH]>,
+    work: &mut usize,
+    stop: &impl Fn() -> bool,
+) -> Option<bool> {
     let mut x = *best;
+    let mut free_at = [0; WIDTH];
     let mut prices = [1u16; ROWS];
     let mut draw = random_index(521675);
     let width = n + rows.iter().map(|r| 1 + r.terms.len()).sum::<usize>();
     let mut dropped = None;
     let mut protected = None;
 
-    // Spend up to a quarter of the remaining scans on extra moves
-    // beyond the usual short search, under the same total work cap.
-    let moves = (*work / 4 / width).clamp(256, 1024);
+    // Reserve scans for the remaining work. Both move limits keep
+    // prices below u16::MAX even for a row that always goes short.
+    let moves = if groups.is_some() {
+        (*work / 2 / width).min(2048)
+    } else {
+        (*work / 4 / width).clamp(256, 1024)
+    };
 
-    for _ in 0..=moves {
+    for turn in 0..=moves {
         if stop() {
             return None;
         }
@@ -178,7 +277,7 @@ pub(super) fn exchange(
             for &(j, w) in r.terms {
                 let j = j as usize;
 
-                if !x[j] && Some(j) != dropped {
+                if !x[j] && Some(j) != dropped && turn >= free_at[j] {
                     if gain[j] == 0. {
                         offers[count] = j;
                         count += 1;
@@ -188,13 +287,17 @@ pub(super) fn exchange(
             }
         }
 
-        if let Some(j) = dropped {
-            if feasible {
-                *best = x;
-                return Some(true);
+        if feasible && (groups.is_some() || dropped.is_some()) {
+            *best = x;
+            return Some(true);
+        }
+
+        if count == 0 {
+            if groups.is_some() {
+                continue;
             }
 
-            if count == 0 {
+            if let Some(j) = dropped {
                 offers[0] = j;
                 count = 1;
             }
@@ -217,13 +320,20 @@ pub(super) fn exchange(
         let mut next = None;
 
         for i in 0..n {
-            if !x[i] || Some(i) == protected {
+            if !x[i] || Some(i) == protected || turn < free_at[i] {
                 continue;
             }
 
             // The first pass has no addition and uses the unadjusted drop loss.
             for (t, &loss) in cost[i][..count.max(1)].iter().enumerate() {
                 let add = offers.get(t).copied();
+
+                if let Some(masks) = groups
+                    && !add.is_some_and(|j| masks[i] == masks[j])
+                {
+                    continue;
+                }
+
                 let delta = f64::from(loss) * (1. + draw(65536) as f64 / 524288.)
                     - add.map_or(0., |j| gain[j]);
 
@@ -235,12 +345,21 @@ pub(super) fn exchange(
         }
 
         let Some((i, add)) = next else {
+            if groups.is_some() {
+                continue;
+            }
             return Some(false);
         };
         x[i] = false;
 
         if let Some(j) = add {
             x[j] = true;
+
+            // In a small class, avoid undoing either of the last two swaps.
+            if groups.is_some() {
+                free_at[i] = turn + 3;
+                free_at[j] = turn + 3;
+            }
         }
 
         dropped = Some(i);
