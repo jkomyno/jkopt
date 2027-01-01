@@ -46,32 +46,18 @@ impl Pool {
     // Let recent cuts compete with the bounds and branch path on every
     // pivot. Allow one pass over the entire pool per child.
     fn violated(&self, mut worst: Violation, basis: &Basis, scan: &mut bool) -> Option<usize> {
-        let x = &basis.x;
-
         for &j in &self.front {
-            let row = &self.rows[j];
-
-            // Only the current basis can confirm that a cut is tight.
-            // A stale slot just costs an extra dot product.
-            if basis.tight(row.slot as usize) == j {
-                continue;
-            }
-
-            worst.consider(j, row.violation(x));
+            basis.price_cut(&mut worst, j, &self.rows[j]);
         }
-        for (j, r) in self.rows[self.end..].iter().enumerate() {
-            if basis.tight(r.slot as usize) == self.end + j {
-                continue;
-            }
-
-            worst.consider(self.end + j, r.violation(x));
+        for (i, row) in self.rows[self.end..].iter().enumerate() {
+            basis.price_cut(&mut worst, self.end + i, row);
         }
 
         if worst.row.is_none() && *scan {
             *scan = false;
 
-            for (j, row) in self.rows[self.start..self.end].iter().enumerate() {
-                worst.consider(self.start + j, row.violation(x));
+            for (i, row) in self.rows[self.start..self.end].iter().enumerate() {
+                basis.price_cut(&mut worst, self.start + i, row);
             }
         }
 
@@ -179,7 +165,8 @@ pub(super) fn prove(
 
     let mut current = Basis::new(model);
     let first = 2 * model.edges.len();
-    current.solve(model, &rows, first..rows.len(), budget)?;
+    let end = rows.len();
+    current.solve(model, &mut rows, first..end, budget)?;
     *lower = (*lower).max(current.certify(model, &rows));
 
     if *lower >= target {

@@ -483,7 +483,7 @@ pub(super) fn generate(
     let mut active: Vec<usize> = (first..rows.len()).collect();
 
     for round in 0..ROUNDS {
-        let solved = basis.solve(model, &rows, active.iter().copied(), budget);
+        let solved = basis.solve(model, &mut rows, active.iter().copied(), budget);
         // Even an interrupted solve supplies candidate multipliers.
         // Recompute the bound from integer combinations and box
         // endpoints before discarding the partial basis.

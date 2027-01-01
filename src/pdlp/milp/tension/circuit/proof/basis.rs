@@ -165,7 +165,9 @@ impl Basis {
             stride: [1; MAX],
             x: [0.; MAX],
             price,
-            tight: std::array::from_fn(|i| (2 * i) as u16),
+            // Projection can leave a cut with a slot in the padding.
+            // Those entries must never name an inequality.
+            tight: std::array::from_fn(|i| if i < n { (2 * i) as u16 } else { u16::MAX }),
             n,
             widths,
             inverse,
@@ -175,6 +177,15 @@ impl Basis {
 
     pub(super) fn tight(&self, i: usize) -> usize {
         self.tight[i] as usize
+    }
+
+    // Only the current basis can confirm that a cut is tight. After
+    // rollback a stale slot at worst costs another dot product.
+    #[inline]
+    pub(super) fn price_cut(&self, worst: &mut Violation, j: usize, row: &Row) {
+        if self.tight(usize::from(row.slot)) != j {
+            worst.consider(j, row.violation(&self.x));
+        }
     }
 
     pub(super) fn save(&mut self) {
@@ -643,7 +654,7 @@ impl Basis {
     pub(super) fn solve(
         &mut self,
         model: &Model,
-        rows: &[Row],
+        rows: &mut [Row],
         cuts: impl Iterator<Item = usize> + Clone,
         budget: &mut Budget<'_>,
     ) -> Option<()> {
@@ -659,7 +670,7 @@ impl Basis {
 
         for _ in 0..4096 {
             for j in cuts.clone() {
-                worst.consider(j, rows[j].violation(&self.x));
+                self.price_cut(&mut worst, j, &rows[j]);
             }
             let Some(j) = worst.row else {
                 pending.finish(self);
@@ -670,6 +681,7 @@ impl Basis {
 
             pending.direction(self, &rows[j], a);
             let k = self.leaving(&a[..n])?;
+            rows[j].slot = k as u8;
             worst = self.replace(
                 a,
                 worst.distance / rows[j].norm,
@@ -688,8 +700,8 @@ mod tests {
     use super::super::Edge;
     use super::*;
 
-    fn basis_with_size(n: usize) -> Basis {
-        let model = Model {
+    fn parallel(n: usize) -> Model {
+        Model {
             n: 2,
             period: 10,
             edges: (0..n)
@@ -702,8 +714,46 @@ mod tests {
                     price: 3,
                 })
                 .collect(),
+        }
+    }
+
+    fn basis_with_size(n: usize) -> Basis {
+        Basis::new(&parallel(n))
+    }
+
+    #[test]
+    fn root_cut_positions_expire_after_rollback_or_projection() {
+        let model = parallel(2);
+        let mut basis = Basis::new(&model);
+        let mut rows = model.bounds(1);
+        let j = rows.len();
+        let mut cut = Row::new(4);
+        cut.push(1, 1).unwrap();
+        // Extending the box numbering into padding would skip this cut.
+        cut.slot = 2;
+        rows.push(cut.finish().unwrap());
+        let mut budget = Budget {
+            nodes: 2,
+            steps: 2,
+            stop: &|| false,
         };
-        Basis::new(&model)
+
+        basis.save();
+        basis
+            .solve(&model, &mut rows, j..j + 1, &mut budget)
+            .unwrap();
+        assert_eq!(basis.x[1], 4.);
+        assert_eq!(rows[j].slot, 1);
+        assert_eq!(basis.tight(1), j);
+
+        basis.restore();
+        assert_eq!(basis.x[1], 0.);
+        basis
+            .solve(&model, &mut rows, j..j + 1, &mut budget)
+            .unwrap();
+        assert_eq!(basis.x[1], 4.);
+        assert_eq!(basis.certify(&model, &rows), 12);
+        assert_eq!((budget.nodes, budget.steps), (0, 0));
     }
 
     #[test]
