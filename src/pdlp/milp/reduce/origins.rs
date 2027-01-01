@@ -245,17 +245,19 @@ pub(in crate::pdlp::milp) fn translate(
 // endpoint of each pending switch. Count ticks at the finest binary
 // scale of the new side and its coefficients. Endpoints are integers,
 // so all partial sums below this magnitude are exactly representable.
-fn fits(side: f64, terms: impl Iterator<Item = (f64, f64)> + Clone) -> bool {
+fn fits(side: f64, scale: f64, terms: impl Iterator<Item = (f64, f64)> + Clone) -> bool {
     if side.is_infinite() || terms.clone().next().is_none() {
         return true;
     }
 
-    let values = std::iter::once(side).chain(terms.clone().map(|(c, _)| c));
-    let Some(tick) = super::super::units::price_unit(values.map(Some)) else {
+    let values =
+        std::iter::once(Some(side)).chain(terms.clone().map(|(c, _)| exact(product(scale, c))));
+
+    let Some(tick) = super::super::units::price_unit(values) else {
         return false;
     };
 
-    let size = terms.fold(side.abs(), |s, (c, bound)| s + c.abs() * bound);
+    let size = terms.fold(side.abs(), |s, (c, bound)| s + (scale * c).abs() * bound);
 
     size <= tick * (1u64 << 52) as f64
 }
@@ -270,6 +272,7 @@ fn independent(p: &Problem, lo: &[f64], a: &[f64], b: &[f64], offset: f64) -> bo
     if offset != p.offset()
         && !fits(
             offset,
+            1.,
             p.objective()
                 .iter()
                 .enumerate()
@@ -280,6 +283,7 @@ fn independent(p: &Problem, lo: &[f64], a: &[f64], b: &[f64], offset: f64) -> bo
     }
 
     let rows = p.row_bounds();
+    let total = super::total_column(p);
 
     (0..p.num_rows()).all(|i| {
         if a[i] == rows.lower()[i] && b[i] == rows.upper()[i] {
@@ -290,7 +294,23 @@ fn independent(p: &Problem, lo: &[f64], a: &[f64], b: &[f64], offset: f64) -> bo
             .iter()
             .zip(values)
             .filter_map(|(&j, &c)| pending(j as usize, c));
-        fits(a[i], terms.clone()) && fits(b[i], terms)
+
+        if fits(a[i], 1., terms.clone()) && fits(b[i], 1., terms.clone()) {
+            return true;
+        }
+
+        // A price equation can have a very fine grid even when its
+        // constant cancels the objective offset. Test the direct costs
+        // that would survive substitution. The projection still checks
+        // the column and each product before eliminating anything.
+        if a[i] == b[i]
+            && let Some(j) = total
+            && let Ok(k) = cols.binary_search(&(j as u32))
+            && let Some((rate, cost)) = super::singletons::direct_cost(p, j, values[k], a[i])
+        {
+            return fits(cost, rate, terms);
+        }
+        false
     })
 }
 
@@ -562,6 +582,37 @@ mod tests {
         let mut x = [2., 0., 1., large, 1., 2., 0.];
         move_point(&normal, &p, &mut x);
         assert_eq!(x, [2., 0., -large + 1., large, 0., -5., 0.]);
+    }
+
+    #[test]
+    fn exact_price_cancellation_restores_room_for_either_switch_endpoint() {
+        // x + y/10 + 2z = 0. Translating y alone leaves -0.1
+        // on the right, which cannot absorb either endpoint of x.
+        // Eliminating z first cancels this constant against the
+        // offset, leaving the switch price on an integer grid.
+        for rate in [-2., 2.] {
+            for cancel in [true, false] {
+                let p = Problem::minimize(
+                    vec![0., 0., 2. * rate],
+                    Csr::from_triplets(1, 3, [(0, 0, 1.), (0, 1, 0.1), (0, 2, 2.)]).unwrap(),
+                    Bounds::equal_to(vec![0.]).unwrap(),
+                    Bounds::new(vec![2., 1., f64::NEG_INFINITY], vec![3., 4., f64::INFINITY])
+                        .unwrap(),
+                )
+                .unwrap()
+                .with_offset(if cancel { 0.1 * rate } else { 0. })
+                .unwrap();
+                let q = translate(&p, &[0], None, 1e-8, || false).unwrap();
+                let expected = if cancel { [2., 0.] } else { [0., 1.] };
+                assert_eq!(&q.var_bounds().lower()[..2], &expected);
+
+                if cancel {
+                    let r = super::super::project(&q, &[0], || false).unwrap();
+                    assert_eq!(r.problem.offset(), 0.);
+                    assert_eq!(r.problem.objective(), &[-rate, -0.1 * rate]);
+                }
+            }
+        }
     }
 
     #[test]
