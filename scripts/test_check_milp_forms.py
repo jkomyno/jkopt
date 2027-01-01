@@ -116,6 +116,41 @@ class FormsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad.splitlines())
 
+    def test_parity_reference_matches_a_separate_integer_solve(self):
+        import check_parity_costs as costs
+        import highspy
+
+        for suite in costs.SUITES:
+            # Exercise each serializer on a small exhaustive instance,
+            # including overlap through two shared binary inputs.
+            model = costs.generate(34568, "small")._replace(suite=suite, shared=2)
+            self.model.write_text(costs.mps(model))
+            changed, _ = form(self.model, self.changed, "mixed-origins", 756819)
+            with self.subTest(suite=suite):
+                solver = highspy.Highs()
+                solver.setOptionValue("output_flag", False)
+                solver.setOptionValue("threads", 1)
+                solver.setOptionValue("mip_rel_gap", 0.0)
+                self.assertEqual(solver.readModel(str(changed)), highspy.HighsStatus.kOk)
+                self.assertEqual(solver.run(), highspy.HighsStatus.kOk)
+                self.assertEqual(solver.getModelStatus(), highspy.HighsModelStatus.kOptimal)
+                self.assertAlmostEqual(solver.getObjectiveValue(), costs.optimum(model), places=6)
+
+    def test_parity_references_use_every_block_and_both_phases(self):
+        import check_parity_costs as costs
+
+        a = costs.Block(2, ((5, 1, 0), (7, 2, 0), (11, 3, 1)))
+        b = costs.Block(1, ((2, 1, 1), (6, 1, 0)))
+        case = costs.Case(1, "overlap", 24, (a, b))
+        self.assertEqual(costs.optimum(case), 7)
+        cases = list(generated(92461, 1, "parity-costs"))
+        self.assertEqual(len(cases), len(costs.SUITES))
+        for (reference, _), suite in zip(cases, costs.SUITES, strict=True):
+            model = costs.generate(92461, suite)
+            self.assertEqual(reference["original"], costs.mps(model))
+            self.assertEqual(int(reference["objective"]), costs.optimum(model))
+            self.assertLessEqual(model.shared + sum(b.width for b in model.blocks), 64)
+
     def test_purchased_capacity_references_match_an_independent_integer_solve(self):
         import highspy
 

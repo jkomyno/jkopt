@@ -99,6 +99,7 @@ GENERATED = (
     "start-windows",
     "selections",
     "selection-limits",
+    "parity-costs",
     *check_optional_paths.PANELS,
     *check_slack_steps.PANELS,
     "products",
@@ -226,6 +227,10 @@ def generated(seed, count, panel="generated"):
         import check_product_bounds as products
 
         families = [(products, suite) for suite in products.SUITES]
+    elif panel == "parity-costs":
+        import check_parity_costs
+
+        families = [(check_parity_costs, suite) for suite in check_parity_costs.SUITES]
     elif panel in check_optional_paths.PANELS:
         families = [
             (check_optional_paths, suite) for suite in check_optional_paths.PANELS[panel]
