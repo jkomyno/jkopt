@@ -93,14 +93,17 @@ impl Model {
             || p.num_rows() > 2 * ids.len()
             || p.constraints().nnz() != 3 * p.num_rows()
             || p.sense() != Sense::Minimize
+            || ids.iter().any(|&j| p.objective()[j] < 0.)
         {
             return None;
         }
-        let mut index = vec![None; n];
+        // Lap indices start at one. Potential columns stay zero
+        // until we assemble the implied objective in the same buffer.
+        let mut index = vec![0_i32; n];
         let mut arcs = Vec::with_capacity(ids.len());
 
         for &j in ids {
-            index[j] = Some(arcs.len());
+            index[j] = arcs.len() as i32 + 1;
             arcs.push(Event {
                 a: n,
                 b: n,
@@ -127,7 +130,9 @@ impl Model {
             for (&j, &v) in cols.iter().zip(vs) {
                 let j = j as usize;
 
-                if let Some(k) = index[j] {
+                if index[j] != 0 {
+                    let k = (index[j] - 1) as usize;
+
                     if !(2.0..=MAX_PERIOD as f64).contains(&v.abs())
                         || v.fract() != 0.
                         || (period != 0 && period != v.abs() as i32)
@@ -176,7 +181,9 @@ impl Model {
 
         // Match every potential coefficient to the weighted incidence
         // vector. This is what makes a common phase shift cost neutral.
-        let mut balance = vec![0_i64; n];
+        // At most 2048 events contribute 8192 each. A lap costs
+        // at most 64 times that weight. Every value fits i32.
+        let mut balance = index;
 
         for e in &mut arcs {
             let c = p.objective()[e.lap];
@@ -194,11 +201,16 @@ impl Model {
                 return None;
             }
             e.weight = weight as i64;
-            balance[e.a] -= e.weight;
-            balance[e.b] += e.weight;
+            balance[e.lap] = c as i32;
+            balance[e.a] -= weight as i32;
+            balance[e.b] += weight as i32;
         }
 
-        if (0..n).any(|j| index[j].is_none() && balance[j] as f64 != p.objective()[j]) {
+        if balance
+            .into_iter()
+            .zip(p.objective())
+            .any(|(v, &c)| f64::from(v) != c)
+        {
             return None;
         }
 
