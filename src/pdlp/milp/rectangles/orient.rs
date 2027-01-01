@@ -6,6 +6,8 @@
 
 use super::{Floor, N, Placement, Plan};
 
+mod region;
+
 #[derive(Clone, Copy, Default)]
 struct Axis {
     // Measured inwards from either end. The reverse order on the
@@ -213,7 +215,20 @@ impl Search<'_> {
             required,
         }) = self.collision(state, &mut active, front)
         {
+            // Restart at i even when tightening avoids a branch. We
+            // consumed the old movement flags to find this row.
             front = i;
+
+            // Keep forced moves cheap. With several directions, trim
+            // the entire domain before copying the state for a child.
+            if i >= 2 && possible.count_ones() > 1 {
+                match self.tighten(state, active, i) {
+                    None => return Some(()),
+                    Some(true) => continue 'propagate,
+                    Some(false) => {}
+                }
+            }
+
             let skip = active & !required;
 
             if skip != 0 {
