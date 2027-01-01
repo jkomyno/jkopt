@@ -54,19 +54,20 @@ class KnownPanel(unittest.TestCase):
         self.assertEqual(list(cases), [(7, 8, Fraction(8, 3))])
         self.assertEqual(log, [(6, "small"), (7, "small")])
 
-    def run_models(self, check):
+    def run_models(self, check, capture=False):
         def cases(suite, seed, count):
             yield seed, 7, Fraction(2, 3)
 
         def mps(case, order=None):
             return f"{case}:{order}"
 
-        def worker(binary, path, reference, nodes, point):
+        def worker(binary, path, reference, nodes, point, *, counters=False):
+            self.assertEqual(counters, capture)
             self.assertEqual(reference["original"], "7:None")
             self.assertEqual(path.read_text(), "7:13")
             self.assertFalse(point.exists())
             point.write_text(binary.name)
-            return {"status": "NodeLimit", "check": check}
+            return {"status": "NodeLimit", "check": check, "instructions": 30, "cycles": 10}
 
         options = SimpleNamespace(
             binaries=[Path("a"), Path("b")],
@@ -82,15 +83,22 @@ class KnownPanel(unittest.TestCase):
             patch("compare_miplib.solve_checked", worker),
             redirect_stdout(self.output),
         ):
-            run_panel(options, cases, mps, lambda case: {"jobs": case})
+            run_panel(options, cases, mps, lambda case: {"jobs": case}, counters=capture)
 
     def test_orders_positions_and_fresh_paths(self):
         self.run_models("")
         rows = list(csv.DictReader(self.output.getvalue().splitlines(), delimiter="\t"))
+        self.assertNotIn("instructions", rows[0])
         self.assertEqual([r["build"] for r in rows], list("10011001"))
         self.assertEqual([r["position"] for r in rows], list("12121212"))
         self.assertTrue(all(r["exact"] == "2/3" and r["jobs"] == "7" for r in rows))
         self.assertTrue(all(r["bound"] == r["check"] == "-" for r in rows))
+
+    def test_requested_process_counters_follow_each_build(self):
+        self.run_models("", capture=True)
+        rows = list(csv.DictReader(self.output.getvalue().splitlines(), delimiter="\t"))
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(all((r["instructions"], r["cycles"]) == ("30", "10") for r in rows))
 
     def test_report_every_failure_before_exit(self):
         with self.assertRaisesRegex(SystemExit, "8 failed claims"):

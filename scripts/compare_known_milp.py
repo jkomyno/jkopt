@@ -87,13 +87,15 @@ RESULT_FIELDS = (
 )
 
 
-def run_panel(opts, cases, mps, dimensions, *, reference_field="exact"):
+def run_panel(opts, cases, mps, dimensions, *, reference_field="exact", counters=False):
     from compare_miplib import solve_checked
 
     builds = [p.resolve() for p in opts.binaries]
     errors = 0
     out = None
     columns = list(RESULT_FIELDS)
+    if counters:
+        columns.extend(("instructions", "cycles"))
     columns[columns.index("exact")] = reference_field
     for seed, case, value in cases(opts.suite, opts.seed, opts.count):
         fields = dimensions(case)
@@ -128,7 +130,7 @@ def run_panel(opts, cases, mps, dimensions, *, reference_field="exact"):
                                 f"point-{cap_id}-{repeat}-{index}.tsv"
                             )
                             result = solve_checked(
-                                builds[index], path, reference, nodes, point
+                                builds[index], path, reference, nodes, point, counters=counters
                             )
                             errors += bool(result["check"])
                             result.update(

@@ -103,4 +103,5 @@ if __name__ == "__main__":
         mps,
         lambda case: {"shared": case.dimensions, "rows": len(case.rows)},
         reference_field="highs",
+        counters=True,
     )
