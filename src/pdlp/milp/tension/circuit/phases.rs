@@ -16,6 +16,8 @@ struct Link {
     b: usize,
     cost: Phases,
     narrow: bool,
+    // Add to the oriented time difference before taking its residue.
+    bias: i32,
     table: [u16; LEVELS.len()],
 }
 
@@ -38,6 +40,7 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
                 cost: [0; LIMIT],
                 table: [0; LEVELS.len()],
                 narrow: false,
+                bias: 2 * graph.period,
             });
         }
         let link = &mut links[*k];
@@ -60,8 +63,16 @@ fn links(graph: &Graph) -> Option<Vec<Link>> {
             return None;
         }
         link.narrow = count * 6 <= p;
+        // Put a largest price drop at the start of the period.
+        // Tied drops can leave two rotations apart. Only identical
+        // cost vectors will share storage, so this is harmless.
+        let shift =
+            (0..p).max_by_key(|&j| (link.cost[(j + p - 1) % p] - link.cost[j], -link.cost[j]))?;
+        link.cost[..p].rotate_left(shift);
+        link.bias -= shift as i32;
     }
 
+    links.sort_unstable_by(|a, b| a.cost.cmp(&b.cost));
     Some(links)
 }
 
@@ -214,6 +225,7 @@ fn choices(score: &Phases, p: usize, limit: i32) -> u64 {
 
 struct Search {
     period: i32,
+    modulo: [u8; LIMIT * 3],
     reverse_end: [u8; LIMIT],
     links: Vec<Link>,
     terms: Vec<u16>,
@@ -223,22 +235,28 @@ struct Search {
 impl Search {
     fn new(period: i32, mut links: Vec<Link>, terms: Vec<u16>) -> Self {
         let p = period as usize;
+        let same = |a: &Link, b: &Link| a.narrow == b.narrow && a.cost == b.cost;
         let size = links
-            .iter()
-            .map(|e| if e.narrow { 2 } else { LEVELS.len() })
+            .chunk_by(same)
+            .map(|group| if group[0].narrow { 2 } else { LEVELS.len() })
             .sum();
         let mut tables = Vec::with_capacity(size);
+        for group in links.chunk_by_mut(same) {
+            let (link, others) = group.split_first_mut().unwrap();
 
-        for (level, rate) in LEVELS.into_iter().enumerate() {
-            for link in &mut links {
-                // Several sweeps can use the same slope on narrow links.
-                // All links together need at most (512+63)*7 entries.
+            for (level, rate) in LEVELS.into_iter().enumerate() {
+                // Narrow links use just one slope before the final
+                // exact sweep. Even with no sharing, 575*7 fits u16.
                 if link.narrow && level > 0 && rate <= NARROW_RATE {
                     link.table[level] = link.table[0];
                 } else {
                     link.table[level] = tables.len() as u16;
                     tables.push(profile(link, p, rate));
                 }
+            }
+
+            for other in others {
+                other.table = link.table;
             }
         }
 
@@ -248,6 +266,9 @@ impl Search {
 
         Self {
             period,
+            // The input is in (0, 3p) for every directed link,
+            // including the shift to its common tariff.
+            modulo: std::array::from_fn(|i| (i % p) as u8),
             reverse_end,
             links,
             terms,
@@ -275,8 +296,8 @@ impl Search {
         ] {
             for &i in &self.terms[indexes] {
                 let link = &self.links[i as usize];
-                let diff = (time[link.b] - time[link.a] + self.period) as usize;
-                let d = if diff >= p { diff - p } else { diff };
+                let diff = (time[link.b] - time[link.a] + link.bias) as usize;
+                let d = self.modulo[diff] as usize;
                 let table = &self.tables[link.table[level] as usize];
 
                 if reverse {
@@ -355,7 +376,7 @@ impl Search {
         let mut total = 0;
 
         for link in &self.links {
-            let diff = (time[link.b] - time[link.a]).rem_euclid(self.period);
+            let diff = self.modulo[(time[link.b] - time[link.a] + link.bias) as usize];
             let c = link.cost[diff as usize];
 
             if c == BLOCKED {
@@ -424,11 +445,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rotated_links_reuse_the_same_prices_at_every_phase() {
+        for p in 2..=LIMIT as i32 {
+            let width = (p - 1) / 2;
+            let edges = (0..p.min((LIMIT - 1) as i32))
+                .map(|origin| super::super::Edge {
+                    a: 0,
+                    b: origin as usize + 1,
+                    origin,
+                    width,
+                    price: 71,
+                    column: 0,
+                })
+                .collect();
+
+            let graph = Graph {
+                n: (p as usize + 1).min(LIMIT),
+                period: p,
+                edges,
+                chords: Vec::new(),
+            };
+            let group = links(&graph).unwrap();
+            let engine = Search::new(p, group, Vec::new());
+            assert_eq!(
+                engine.tables.len(),
+                if engine.links[0].narrow {
+                    2
+                } else {
+                    LEVELS.len()
+                }
+            );
+
+            for link in &engine.links {
+                let origin = link.b as i32 - 1;
+                for d in 1 - p..p {
+                    let k = engine.modulo[(d + link.bias) as usize] as usize;
+                    let lag = (d - origin).rem_euclid(p);
+                    let direct = if lag <= width { 71 * lag } else { BLOCKED };
+                    assert_eq!(link.cost[k], direct);
+                    assert_eq!(
+                        engine.tables[link.table[LEVELS.len() - 1] as usize][k],
+                        direct
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn both_orientations_sum_the_same_circular_arcs_as_a_direct_scan() {
         let mut draw = random_index(982147);
         for p in 2..=LIMIT {
             let links = (0..12)
                 .map(|i| Link {
+                    bias: 2 * p as i32,
                     a: i.min(6),
                     b: if i < 6 { 6 } else { i + 1 },
                     narrow: i % 3 == 0,
@@ -483,6 +553,7 @@ mod tests {
             });
             cost[0] = 16;
             let link = Link {
+                bias: 2 * p as i32,
                 a: 0,
                 b: 1,
                 cost,
@@ -532,6 +603,7 @@ mod tests {
             let links = [true, false]
                 .into_iter()
                 .map(|narrow| Link {
+                    bias: 2 * p as i32,
                     a: 0,
                     b: 1,
                     narrow,
@@ -581,6 +653,7 @@ mod tests {
         for p in 2..=LIMIT {
             let links = (0..LIMIT)
                 .map(|a| Link {
+                    bias: 2 * p as i32,
                     a,
                     b: (a + 1) % LIMIT,
                     table: [0; LEVELS.len()],
