@@ -10,12 +10,22 @@ pub(super) fn entries(p: &Problem, i: usize) -> impl Iterator<Item = (usize, f64
     js.iter().zip(vs).map(|(&j, &v)| (j as usize, v))
 }
 
-pub(super) fn rhs(p: &Problem, (i, sign): (usize, f64)) -> f64 {
-    if sign > 0. {
-        p.row_bounds().lower()[i]
+pub(super) fn rhs(p: &Problem, (i, divisor): (usize, f64)) -> f64 {
+    if divisor > 0. {
+        p.row_bounds().lower()[i] / divisor
     } else {
-        -p.row_bounds().upper()[i]
+        p.row_bounds().upper()[i] / divisor
     }
+}
+
+// Integer normalization may leave a tariff variable with a non-unit
+// coefficient. Use that face only if dividing the entire row is exact.
+fn divisible(p: &Problem, i: usize, side: f64, divisor: f64) -> bool {
+    let exact = |v| {
+        let (lo, hi) = rounding::quotient(v, divisor);
+        lo == hi && lo.is_finite()
+    };
+    divisor.abs() == 1. || exact(side) && entries(p, i).all(|(_, v)| exact(v))
 }
 
 fn capacity(v: f64) -> Option<u32> {
@@ -290,9 +300,13 @@ impl Model {
             }
 
             if let Some((j, v)) = z {
-                if v == -s && c[j] > 0. && (owners[j] == 0 || k == 0 || owners[j] == k) {
+                if v.signum() == -s
+                    && c[j] > 0.
+                    && (owners[j] == 0 || k == 0 || owners[j] == k)
+                    && divisible(p, i, b, v)
+                {
                     owners[j] = owners[j].max(k);
-                    faces[j].push((i, -s));
+                    faces[j].push((i, v));
                 }
             } else if rows.lower()[i] != rows.upper()[i]
                 && let Some(cap) = capacity(b)

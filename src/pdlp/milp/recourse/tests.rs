@@ -479,3 +479,35 @@ fn the_projection_merges_both_faces_before_emitting_columns() {
         }
     }
 }
+
+#[test]
+fn recover_each_tariff_face_at_its_own_exact_scale() {
+    for sign in [1., -1.] {
+        let src = instance(2.5, sign, true);
+        let mut lo = src.row_bounds().lower().to_vec();
+        let mut hi = src.row_bounds().upper().to_vec();
+        let mut triples = vec![];
+
+        for i in 0..src.num_rows() {
+            let scale = if i < 11 { 1. } else { [3., 16., 0.125][i - 11] };
+            lo[i] *= scale;
+            hi[i] *= scale;
+            triples.extend(read::entries(&src, i).map(|(j, a)| (i, j, a * scale)));
+        }
+        let scaled = Problem::minimize(
+            src.objective().to_vec(),
+            Csr::from_triplets(src.num_rows(), src.num_vars(), triples).unwrap(),
+            Bounds::new(lo, hi).unwrap(),
+            src.var_bounds().clone(),
+        )
+        .unwrap()
+        .with_offset(src.offset())
+        .unwrap();
+        let mut model = Model::read(&scaled, IDS).unwrap();
+        model.split_tariffs(&scaled).unwrap();
+        assert_eq!(model.charges.len(), 2);
+        let (point, bound) = trial(&scaled, IDS, 1e-8, || false, || {}, |_| None).unwrap();
+        assert_eq!(point.objective, optimum(2.5));
+        assert!(bound <= point.objective && point.objective - bound <= 1e-8 * point.objective);
+    }
+}

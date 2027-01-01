@@ -26,8 +26,8 @@ impl Model {
                     break;
                 }
 
-                let x = first.next_if(|v| v.0 == j).map_or(0., |v| -a * v.1 * w);
-                let y = second.next_if(|v| v.0 == j).map_or(0., |v| -b * v.1 * w);
+                let x = first.next_if(|v| v.0 == j).map_or(0., |v| -v.1 / a * w);
+                let y = second.next_if(|v| v.0 == j).map_or(0., |v| -v.1 / b * w);
 
                 if j != z.col && (x != y || !x.is_finite()) {
                     emit(self.slot[j], i, x - y);
@@ -117,7 +117,7 @@ impl Model {
 
                 for (j, a) in entries(p, row) {
                     if j != z.col {
-                        base[self.slot[j]] += -s * a * w;
+                        base[self.slot[j]] += -a / s * w;
                     }
                 }
             }

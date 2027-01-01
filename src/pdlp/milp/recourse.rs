@@ -43,7 +43,7 @@ struct Charge {
     // Only the first pair contributes its initial affine price.
     increment: bool,
     col: usize,
-    // Row and sign for z >= intercept + slope . flow.
+    // Row and divisor for z >= intercept + slope . flow.
     faces: Vec<(usize, f64)>,
 }
 

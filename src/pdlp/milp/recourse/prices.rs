@@ -80,7 +80,7 @@ impl Model {
             for (&(row, s), dest) in z.faces.iter().zip([&mut first[..], &mut *slope]) {
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        dest[self.slot[j]] = weighted(-v * s)?;
+                        dest[self.slot[j]] = weighted(-v / s)?;
                     }
                 }
             }
@@ -105,7 +105,7 @@ impl Model {
 
                 for (j, v) in entries(p, row) {
                     if j != z.col {
-                        face[self.slot[j]] = weighted(-v * s)?;
+                        face[self.slot[j]] = weighted(-v / s)?;
                     }
                 }
 
@@ -266,7 +266,7 @@ impl Model {
 
             for (j, c) in entries(p, i) {
                 if j != charge.col {
-                    scratch[dest + self.slot[j]] = price(-s * c)?;
+                    scratch[dest + self.slot[j]] = price(-c / s)?;
                 }
             }
 

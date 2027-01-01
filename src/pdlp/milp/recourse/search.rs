@@ -45,7 +45,7 @@ impl Model {
                 .map(|&(i, s)| {
                     entries(p, i)
                         .filter(|&(j, _)| j != z.col)
-                        .fold(rhs(p, (i, s)), |sum, (j, a)| sum - s * a * point[j])
+                        .fold(rhs(p, (i, s)), |sum, (j, a)| sum - (a / s) * point[j])
                 })
                 .fold(
                     if z.increment {
