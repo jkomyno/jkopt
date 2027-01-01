@@ -132,8 +132,14 @@ impl Pool {
 // a checkpoint nor a rollback. Defer the gain observation so that
 // the first child still sees only evidence from earlier searches.
 enum Resume {
-    Restore { len: u16, target: i64 },
-    Record { z: f64 },
+    Restore {
+        len: u16,
+        target: i64,
+        checkpoint: super::basis::Checkpoint,
+    },
+    Record {
+        z: f64,
+    },
 }
 
 struct Sibling {
@@ -196,9 +202,10 @@ pub(super) fn prove(
                 Resume::Restore {
                     len,
                     target: previous,
+                    checkpoint,
                 } => {
                     pool.rows.truncate(usize::from(len));
-                    current.restore();
+                    current.restore(checkpoint);
 
                     if target < previous {
                         current.fix(model, &pool.rows, target);
@@ -271,8 +278,11 @@ pub(super) fn prove(
 
                 let len = pool.rows.len().try_into().ok()?;
 
-                current.save();
-                resume = Some(Resume::Restore { len, target });
+                resume = Some(Resume::Restore {
+                    len,
+                    target,
+                    checkpoint: current.save(),
+                });
             }
         }
 
@@ -362,7 +372,7 @@ mod tests {
                 pool.rows.push(cut);
             }
 
-            basis.save();
+            let cp = basis.save();
             assert_eq!(
                 pool.closed(&model, &mut basis, 5, false, &mut work, &mut budget),
                 Some(false)
@@ -370,7 +380,7 @@ mod tests {
             assert_eq!(pool.rows[index].slot, 1);
             assert_eq!(basis.tight(1), index);
             assert_eq!(basis.x[1], 2.);
-            basis.restore();
+            basis.restore(cp);
             assert_ne!(basis.tight(1), index);
             let mut scan = false;
             assert_eq!(
@@ -380,7 +390,7 @@ mod tests {
 
             // The very same pivot now proves the cutoff. Leave the
             // primal point alone and certify from the new dual basis.
-            basis.save();
+            let cp = basis.save();
             basis.direction(&cut, &mut work.0);
             assert_eq!(
                 pool.closed(&model, &mut basis, 2, !recent, &mut work, &mut budget),
@@ -388,17 +398,17 @@ mod tests {
             );
             assert_eq!(basis.certify(&model, &pool.rows), 2);
             assert_eq!(basis.x[1], 0.);
-            basis.restore();
+            basis.restore(cp);
             assert_eq!(basis.certify(&model, &pool.rows), 0);
 
             // A floating estimate by itself cannot close a branch.
-            basis.save();
+            let cp = basis.save();
             basis.z = 1.75;
             assert_eq!(
                 pool.closed(&model, &mut basis, 2, false, &mut work, &mut budget),
                 None
             );
-            basis.restore();
+            basis.restore(cp);
         }
     }
 }

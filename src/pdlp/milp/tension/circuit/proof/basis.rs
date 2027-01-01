@@ -8,28 +8,50 @@ use super::{Budget, MAX, Model, Point, Row, Term, Violation};
 const SCALE: i128 = 1 << 20;
 const BLOCK_ROWS: usize = MAX;
 
-// Save scalar data at a fork. Keep a log of inverse rows in the
-// order they are first overwritten below this fork. Descending again
-// starts an independent log, even if a row is already in this one.
-struct Parent {
+// One per live column at each fork. Pack the records so that saving a
+// full-width basis needs no more space than the original parallel arrays.
+// Copy the numeric fields by value since they may be unaligned.
+#[repr(C, packed)]
+struct Snapshot {
+    x: f64,
+    price: f64,
+    tight: u16,
+    stride: u8,
+    marked: bool,
+    // The first slots also list the inverse rows in first-write order.
+    changed: u8,
+}
+
+// Kept with the unexplored sibling. Its parent may already have
+// backed up some rows before we start the next independent log.
+#[must_use]
+pub(super) struct Checkpoint {
     z: f64,
-    stride: [u8; MAX],
-    x: Point,
-    price: Point,
-    tight: [u16; MAX],
-    marked: [bool; MAX],
-    changed: [u8; MAX],
-    len: usize,
+    parent: usize,
 }
 
 // Fixed-size blocks keep the live log in one stack across all depths.
 // Reuse a block after popping it. Extending the stack does not copy
 // the earlier snapshots.
-#[derive(Default)]
 struct History {
-    parents: Vec<Parent>,
+    // Marks on the current path level are tested on every update.
+    current: [bool; MAX],
+    columns: Vec<Snapshot>,
+    start: usize,
     blocks: Vec<Vec<f64>>,
     count: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            current: [false; MAX],
+            start: 0,
+            columns: Vec::new(),
+            blocks: Vec::new(),
+            count: 0,
+        }
+    }
 }
 
 // Keep the dense update vector aligned and reuse it across pivots.
@@ -188,29 +210,46 @@ impl Basis {
         }
     }
 
-    pub(super) fn save(&mut self) {
-        self.history.parents.push(Parent {
-            z: self.z,
-            stride: self.stride,
-            x: self.x,
-            price: self.price,
-            tight: self.tight,
-            marked: [false; MAX],
-            changed: [0; MAX],
-            len: 0,
-        });
+    pub(super) fn save(&mut self) -> Checkpoint {
+        let history = &mut self.history;
+
+        // Fit whole checkpoints in the space of one maximum-width
+        // basis. Start with a power of two to keep that property when
+        // the stack doubles.
+        if history.columns.capacity() == 0 {
+            let levels = MAX / self.n.next_power_of_two();
+            history.columns.reserve(levels * self.n);
+        }
+
+        let parent = std::mem::replace(&mut history.start, history.count);
+        history.columns.extend((0..self.n).map(|i| Snapshot {
+            x: self.x[i],
+            price: self.price[i],
+            tight: self.tight[i],
+            stride: self.stride[i],
+            marked: history.current[i],
+            changed: 0,
+        }));
+        history.current.fill(false);
+
+        Checkpoint { z: self.z, parent }
     }
 
-    pub(super) fn restore(&mut self) {
+    pub(super) fn restore(&mut self, checkpoint: Checkpoint) {
         let history = &mut self.history;
-        let saved = history.parents.pop().expect("saved basis");
-        self.z = saved.z;
-        self.stride = saved.stride;
-        self.x = saved.x;
-        self.price = saved.price;
-        self.tight = saved.tight;
+        self.z = checkpoint.z;
+        let pos = history.columns.len() - self.n;
+        let saved = &history.columns[pos..];
 
-        for &i in saved.changed[..saved.len].iter().rev() {
+        for (i, u) in saved.iter().enumerate() {
+            history.current[i] = u.marked;
+            self.x[i] = u.x;
+            self.price[i] = u.price;
+            self.stride[i] = u.stride;
+            self.tight[i] = u.tight;
+        }
+        for u in saved[..history.count - history.start].iter().rev() {
+            let i = u.changed;
             history.count -= 1;
             let block = &mut history.blocks[history.count / BLOCK_ROWS];
             let j = block.len() - self.n;
@@ -218,28 +257,30 @@ impl Basis {
             self.inverse[begin..begin + self.n].copy_from_slice(&block[j..]);
             block.truncate(j);
         }
+
+        history.columns.truncate(pos);
+        history.start = checkpoint.parent;
     }
 
     // A row that skips this pivot needs no backup. The update below
     // uses this same list and can skip the row again in later pivots.
     fn preserve(&mut self, list: &[u8]) {
         let history = &mut self.history;
-        let Some(saved) = history.parents.last_mut() else {
-            return;
-        };
 
-        if saved.len == self.n {
+        if history.columns.is_empty() || history.count - history.start == self.n {
             return;
         }
+        let pos = history.columns.len() - self.n;
+        let saved = &mut history.columns[pos..];
+
         for &u in list {
             let i = u as usize;
 
-            if saved.marked[i] {
+            if history.current[i] {
                 continue;
             }
-            saved.marked[i] = true;
-            saved.changed[saved.len] = u;
-            saved.len += 1;
+            history.current[i] = true;
+            saved[history.count - history.start].changed = u;
             let b = history.count / BLOCK_ROWS;
 
             if b == history.blocks.len() {
@@ -759,7 +800,7 @@ mod tests {
             stop: &|| false,
         };
 
-        basis.save();
+        let cp = basis.save();
         basis
             .solve(&model, &mut rows, j..j + 1, &mut budget)
             .unwrap();
@@ -767,7 +808,7 @@ mod tests {
         assert_eq!(rows[j].slot, 1);
         assert_eq!(basis.tight(1), j);
 
-        basis.restore();
+        basis.restore(cp);
         assert_eq!(basis.x[1], 0.);
         basis
             .solve(&model, &mut rows, j..j + 1, &mut budget)
@@ -882,7 +923,7 @@ mod tests {
                 basis.widths[i] = draw(10) as f64;
             }
             let before = basis.violated_bound();
-            basis.save();
+            let cp = basis.save();
 
             for step in 0..5 {
                 let k = draw(n);
@@ -895,7 +936,7 @@ mod tests {
                 assert_eq!(found, basis.violated_bound());
             }
 
-            basis.restore();
+            basis.restore(cp);
             assert_eq!(basis.violated_bound(), before);
         }
     }
@@ -929,10 +970,10 @@ mod tests {
             let mut right = [0.; MAX];
 
             let batches = [4, 5, 6, 8];
+            let mut parents = Vec::new();
 
             for pivots in batches {
-                a.save();
-                b.save();
+                parents.push((a.save(), b.save()));
 
                 let mut pending = Pending::new(None);
 
@@ -978,9 +1019,9 @@ mod tests {
                 }
             }
 
-            for _ in batches {
-                a.restore();
-                b.restore();
+            for (left, right) in parents.into_iter().rev() {
+                a.restore(left);
+                b.restore(right);
                 same(&a, &b);
             }
         }
@@ -993,7 +1034,7 @@ mod tests {
             let before = basis.inverse.clone();
             let mut a = [f64::NAN; MAX];
 
-            basis.save();
+            let cp = basis.save();
 
             for k in 0..n {
                 let mut row = Row::new(1);
@@ -1008,7 +1049,9 @@ mod tests {
                 assert_eq!(basis.tight(k), 9000 + k);
             }
             assert_eq!(basis.history.blocks[0].len(), n * n);
-            basis.restore();
+            assert_eq!(basis.history.columns.len(), n);
+            assert!(basis.history.columns.capacity() <= MAX);
+            basis.restore(cp);
             assert_eq!(basis.inverse, before);
 
             for k in 0..n {
@@ -1033,26 +1076,29 @@ mod tests {
         let initial = state(&basis);
 
         for _ in 0..2 {
-            basis.save();
+            let cp = basis.save();
 
             for i in 0..MAX - 1 {
                 pivot(&mut basis, i);
             }
             let mid = state(&basis);
-            basis.save();
+            let nested = basis.save();
             pivot(&mut basis, 0);
             pivot(&mut basis, 0);
             pivot(&mut basis, MAX - 1);
             assert_eq!(basis.history.count, MAX + 1);
             assert_eq!(basis.history.blocks.len(), 2);
-            basis.restore();
+            basis.restore(nested);
             assert_eq!(state(&basis), mid);
             pivot(&mut basis, MAX - 1);
             pivot(&mut basis, 1);
             assert_eq!(basis.history.count, MAX);
-            basis.restore();
+            basis.restore(cp);
             assert_eq!(state(&basis), initial);
             assert_eq!(basis.history.count, 0);
+            assert_eq!(basis.history.start, 0);
+            assert!(basis.history.columns.is_empty());
+            assert!(basis.history.current.iter().all(|&m| !m));
             assert!(basis.history.blocks.iter().all(Vec::is_empty));
         }
     }
