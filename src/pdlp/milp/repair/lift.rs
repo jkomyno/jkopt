@@ -14,6 +14,8 @@ enum Goal {
     Polish,
 }
 
+const DIM: usize = 64;
+
 struct Lift<'a> {
     p: &'a Problem,
     pivot: Vec<Option<(usize, f64)>>,
@@ -137,19 +139,33 @@ impl<'a> Lift<'a> {
                 continue;
             }
 
+            // Eliminate the private term with the largest range
+            // of contributions. Preserve the previous one as a
+            // search direction when a wider interval replaces it.
+            let mut shared = j;
+
             if let &[i] = rows
                 && p.row_bounds().lower()[i as usize] == p.row_bounds().upper()[i as usize]
                 && values[0] != 0.
-                && lift.pivot[i as usize].is_none()
             {
-                lift.pivot[i as usize] = Some((j, values[0]));
-            } else {
-                if lift.shared.len() == 64 {
-                    return None;
+                let pivot = &mut lift.pivot[i as usize];
+                let width = (hi - lo) * values[0].abs();
+
+                if pivot.is_none_or(|(old, b)| {
+                    width > (vars.upper()[old] - vars.lower()[old]) * b.abs()
+                }) {
+                    let Some((old, _)) = pivot.replace((j, values[0])) else {
+                        continue;
+                    };
+                    shared = old;
                 }
-                lift.slot[j] = lift.shared.len();
-                lift.shared.push(j);
             }
+
+            if lift.shared.len() == DIM {
+                return None;
+            }
+            lift.slot[shared] = lift.shared.len();
+            lift.shared.push(shared);
         }
 
         Some(lift)
@@ -237,8 +253,8 @@ impl<'a> Lift<'a> {
     }
 
     // An interval wider than one float spacing is easy to hit after
-    // other coordinates change. Prefer exchanges that reduce the excess
-    // spacing, giving current violations higher priority.
+    // other coordinates change. First score the available room for
+    // movement. On a retry give current violations higher priority.
     fn penalty(&self, i: usize, x: &[f64]) -> Option<f64> {
         let error = self.distance(i, x);
         let tol = self.tolerance(i);
@@ -258,7 +274,11 @@ impl<'a> Lift<'a> {
             return (error <= tol).then_some(term);
         };
         let width = spacing(x[j]) * a.abs();
-        let miss = if error > tol { 16. * error } else { 0. };
+        let miss = if self.goal == Goal::Full && error > tol {
+            16. * error
+        } else {
+            0.
+        };
         Some(term + miss + (width - 2. * tol).max(0.))
     }
 
@@ -415,11 +435,11 @@ pub(in super::super) fn repair(
         }
     }
 
-    // Score only coarse slacks and use the full row tolerance.
+    // Change the switch priorities before spending the full tolerance.
     lift.goal = Goal::Full;
     let point = moves::probe(&lift, x, ids, price, &stop)?;
 
-    // Recenter only after using the full tolerance. Keep the verified
+    // Recenter the result of the fallback search. Keep the verified
     // point if the shorter search fails or is interrupted.
     if !stop() && !lift.has_margin(&point.x) {
         lift.goal = Goal::Polish;

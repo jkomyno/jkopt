@@ -1,258 +1,335 @@
-//! Bounded integer moves around a projected point. One step on each
-//! coordinate is a multiple of the local floating-point spacing.
+//! Restore an exactly priced point after projecting singleton rows.
+//! A shared variable moves by an integer number of local spacings.
+//! Eliminate each private movement immediately, keeping the intervals
+//! of shared activity it can accommodate. Only original row checks
+//! decide whether a proposal is feasible.
 
-use super::super::super::{
-    point_objective,
-    propagator::{Domain, Propagator},
-    random_index,
-};
-use super::{Goal, Incumbent, Lift, Problem, activity_minus, spacing, take_candidate};
-use crate::{Bounds, Csr};
+use super::super::super::{point_objective, random_index};
+use super::{DIM, Goal, Incumbent, Lift, activity_minus, spacing, take_candidate};
 
-impl Lift<'_> {
-    // Measure displacements in whole spacings. A private variable
-    // needs its own integer only if one step can skip the tolerance
-    // interval. Otherwise its range is enough to bound its contribution.
-    fn moves(&self, x: &[f64], step: &[f64], radius: f64, price: f64) -> Option<Problem> {
-        let vars = self.p.var_bounds();
-        let rows = self.p.row_bounds();
-        let mut lower = Vec::with_capacity(self.shared.len());
-        let mut upper = Vec::with_capacity(self.shared.len());
-        let mut bounds = |j: usize, unit: f64, size: f64| {
-            lower.push(((vars.lower()[j] - x[j]) / unit).ceil().max(-size));
-            upper.push(((vars.upper()[j] - x[j]) / unit).floor().min(size));
-        };
+mod project;
 
-        for (&j, &unit) in self.shared.iter().zip(step) {
-            bounds(j, unit, (radius / unit).floor());
-        }
+// The shared columns are bounded in Lift::new. Private slacks do
+// not need a search column, even at very coarse spacings.
 
-        let mut n = self.shared.len();
-        let mut low = Vec::new();
-        let mut high = Vec::new();
-        let mut ptr = vec![0];
-        let mut index = Vec::new();
-        let mut terms = Vec::new();
+const BUCKETS: usize = u128::BITS as usize;
+const STEPS: f64 = 32768.;
 
-        // Restrict changes to priced coordinates. Only equality with
-        // the recomputed original price can commit a proposed point.
-        let margin = self.tol.min(spacing(price) * 0.25);
-        let unit = if margin > 0. { margin } else { self.tol };
+struct Grid<'a> {
+    center: &'a [f64],
+    step: &'a [f64],
+    scale: f64,
+    radius: f64,
+    price: f64,
+}
 
-        for (k, &j) in self.shared.iter().enumerate() {
-            if self.p.objective()[j] != 0. {
-                index.push(k as u32);
-                terms.push(self.p.objective()[j] * step[k] / unit);
-            }
-        }
-        if !terms.is_empty() {
-            low.push(-margin / unit);
-            high.push(margin / unit);
-            ptr.push(terms.len() as u32);
-        }
+#[derive(Clone, Copy, Default)]
+struct Interval {
+    lo: i32,
+    hi: i32,
+}
 
-        for i in 0..self.p.num_rows() {
-            let (cols, values) = self.p.constraints().row(i);
-            let mut spread = 0.;
+impl Interval {
+    fn center(self) -> i32 {
+        // At most STEPS times the ratio of the two spacing limits.
+        (self.lo + self.hi) / 2
+    }
+}
 
-            for (&j, &a) in cols.iter().zip(values) {
-                if self.slot[j as usize] < step.len() {
-                    spread += a.abs() * radius;
+// Accept x if start + k * period <= x <= end + k * period
+// for some integer k. Endpoints guide search only. In particular,
+// a failed test can never certify infeasibility.
+#[derive(Clone, Copy)]
+struct Window {
+    start: f64,
+    end: f64,
+    period: f64,
+    inv: f64,
+}
+
+impl Window {
+    fn contains(self, x: f64) -> bool {
+        x <= self.end + self.period * ((x - self.start) * self.inv).floor()
+    }
+
+    fn narrow(self, lo: &mut f64, hi: &mut f64) {
+        let first = ((*lo - self.end) * self.inv).ceil();
+        let last = ((*hi - self.start) * self.inv).floor();
+        *lo = lo.max(self.start + first * self.period);
+        *hi = hi.min(self.end + last * self.period);
+    }
+}
+
+struct Row {
+    terms: std::ops::Range<usize>,
+    windows: std::ops::Range<usize>,
+    low: f64,
+    high: f64,
+    weight: f64,
+    failures: usize,
+}
+
+struct Search {
+    rows: Vec<Row>,
+    terms: Vec<(usize, f64)>,
+    windows: Vec<Window>,
+    active: [u128; DIM],
+    left: usize,
+    phase: usize,
+}
+
+impl Search {
+    // When a bound moves, revisit its incident rows. Very large
+    // systems can share a bucket. This only causes extra visits.
+    fn propagate(
+        &mut self,
+        bounds: &mut [Interval],
+        mut queue: u128,
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        while queue != 0 {
+            let first = queue.trailing_zeros() as usize;
+            queue &= queue - 1;
+
+            for i in (first..self.rows.len()).step_by(BUCKETS) {
+                if self.left == 0 || self.left.is_multiple_of(1024) && stop() {
+                    return false;
                 }
-            }
-            if spread == 0. {
-                continue;
-            }
 
-            // Leave headroom on active sides, including tight
-            // inequalities converted to equalities with zero slack.
-            let mut tol = self.tolerance(i);
+                self.left -= 1;
+                let row = &mut self.rows[i];
+                let terms = &self.terms[row.terms.clone()];
+                let mut min = 0.;
+                let mut max = 0.;
 
-            if !self.free_slack(i, x) {
-                tol = match self.goal {
-                    Goal::Interior => 0.75 * tol,
-                    Goal::Full => tol,
-                    Goal::Polish => self.margin(i, tol),
-                };
-            }
+                for &(j, c) in terms {
+                    let a = c * f64::from(bounds[j].lo);
+                    let b = c * f64::from(bounds[j].hi);
+                    min += a.min(b);
+                    max += a.max(b);
+                }
 
-            if tol <= 0. || !spread.is_finite() {
-                return None;
-            }
-            let mut lo = if rows.lower()[i].is_finite() {
-                -activity_minus(self.p, i, x, rows.lower()[i]) - tol
-            } else {
-                f64::NEG_INFINITY
-            };
+                // A later window can move an endpoint into an
+                // earlier gap. Cap these passes for near misses
+                // between two incommensurate periods.
+                let mut lo = row.low.max(min);
+                let mut hi = row.high.min(max);
+                let windows = &self.windows[row.windows.clone()];
 
-            let mut hi = if rows.upper()[i].is_finite() {
-                -activity_minus(self.p, i, x, rows.upper()[i]) + tol
-            } else {
-                f64::INFINITY
-            };
+                for _ in 0..if windows.len() <= 1 { 1 } else { 12 } {
+                    let prev = (lo, hi);
 
-            if lo <= -spread && hi >= spread {
-                continue;
-            }
+                    for w in windows {
+                        w.narrow(&mut lo, &mut hi);
+                    }
+                    if lo > hi || prev == (lo, hi) {
+                        break;
+                    }
+                }
+                if lo > hi {
+                    row.failures += 1;
+                    return false;
+                }
+                if min == lo && max == hi {
+                    continue;
+                }
 
-            let mut coarse = None;
+                // Measure the distance from each extreme in
+                // whole steps of the variable being tightened.
+                let lower = max - lo;
+                let upper = hi - min;
 
-            if let Some((j, a)) = self.pivot[i] {
-                let unit = spacing(x[j]);
+                for &(j, c) in terms {
+                    let v = &mut bounds[j];
 
-                if a.abs() * unit <= 2. * tol {
-                    let l = (vars.lower()[j] - x[j]) * a;
-                    let h = (vars.upper()[j] - x[j]) * a;
-                    lo -= l.max(h);
-                    hi -= l.min(h);
-
-                    if lo <= -spread && hi >= spread {
+                    if f64::from(v.hi - v.lo) * c.abs() <= lower.min(upper) {
                         continue;
                     }
-                } else {
-                    if n >= 256 {
-                        return None;
+                    let (dl, du) = if c > 0. {
+                        (lower, upper)
+                    } else {
+                        (upper, lower)
+                    };
+
+                    let l = v.hi.saturating_sub((dl / c.abs() + 1e-8) as i32).max(v.lo);
+                    let h = v.lo.saturating_add((du / c.abs() + 1e-8) as i32).min(v.hi);
+
+                    if l > h {
+                        row.failures += 1;
+                        return false;
                     }
 
-                    let size = ((spread + lo.abs() + hi.abs()) / (a.abs() * unit)).ceil() + 1.;
-                    bounds(j, unit, size.min(1_048_576.));
-                    coarse = Some(a * unit / tol);
+                    if l != v.lo || h != v.hi {
+                        *v = Interval { lo: l, hi: h };
+                        queue |= self.active[j];
+                    }
                 }
             }
+        }
+        true
+    }
 
-            if low.len() >= 512 || terms.len() + cols.len() > 4096 {
-                return None;
+    // Give extra weight to rows that have closed branches and to
+    // directions with little freedom left. Vary their relative
+    // importance when restarting in a different box.
+    fn choose(&self, bounds: &[Interval], rng: &mut impl FnMut(usize) -> usize) -> Option<usize> {
+        let mut score = [0.; DIM];
+        let mut best = 0.;
+        let mut pick = None;
+
+        for row in &self.rows {
+            let terms = &self.terms[row.terms.clone()];
+            let mut x = 0.;
+            let mut width = 0.;
+
+            for &(j, c) in terms {
+                let v = bounds[j];
+                width += f64::from(v.hi - v.lo) * c.abs();
+                x += f64::from(v.center()) * c;
             }
-            for (&j, &a) in cols.iter().zip(values) {
-                let k = self.slot[j as usize];
 
-                if k < step.len() && a != 0. {
-                    index.push(k as u32);
-                    terms.push(a * step[k] / tol);
+            if x >= row.low
+                && x <= row.high
+                && self.windows[row.windows.clone()]
+                    .iter()
+                    .all(|w| w.contains(x))
+            {
+                continue;
+            }
+
+            let p = 1. + row.weight * width;
+            let f = row.failures as f64;
+            let pressure = match self.phase % 4 {
+                1 => (1. + f.sqrt()) / p,
+                2 => (1. + f) / p.sqrt(),
+                3 => ((1. + f) / p).sqrt(),
+                _ => (1. + f.sqrt()) / p.sqrt(),
+            };
+
+            for &(j, _) in terms {
+                if bounds[j].lo == bounds[j].hi {
+                    continue;
                 }
-            }
-            if let Some(a) = coarse {
-                index.push(n as u32);
-                terms.push(a);
-                n += 1;
-            }
-
-            low.push(lo / tol);
-            high.push(hi / tol);
-            ptr.push(index.len() as u32);
-        }
-
-        if low.is_empty() || terms.iter().any(|a| !a.is_finite() || a.abs() > 1e100) {
-            return None;
-        }
-
-        Problem::minimize(
-            vec![0.; n],
-            Csr::from_raw_parts(low.len(), n, ptr, index, terms).ok()?,
-            Bounds::new(low, high).ok()?,
-            Bounds::new(lower, upper).ok()?,
-        )
-        .ok()
-    }
-}
-
-fn middle(v: Domain) -> f64 {
-    v.lo.midpoint(v.hi).trunc()
-}
-
-// Score a move by all the midpoint violations it can help. Once
-// rows are in tolerance units, a small miss in a nearly fixed row
-// can be more restrictive than a large miss with ample movement.
-fn dive(
-    s: &mut Propagator<'_>,
-    narrow: bool,
-    score: &mut [f64],
-    rng: &mut impl FnMut(usize) -> usize,
-    stop: &impl Fn() -> bool,
-) -> bool {
-    if s.depth >= 128 || s.budget == 0 || stop() || !s.propagate(&|| false) {
-        return false;
-    }
-
-    score.fill(0.);
-
-    let mut best = 0.;
-    let mut chosen = None;
-
-    for i in 0..s.p.num_rows() {
-        let (cols, values) = s.p.constraints().row(i);
-        let b = s.p.row_bounds();
-        let value = cols
-            .iter()
-            .zip(values)
-            .map(|(&j, a)| middle(s.vars[j as usize]) * a)
-            .sum::<f64>();
-
-        let need = value.clamp(b.lower()[i], b.upper()[i]) - value;
-
-        if need.abs() <= 1e-10 {
-            continue;
-        }
-        let room = if need > 0. {
-            s.rows[i].max - value
-        } else {
-            value - s.rows[i].min
-        };
-
-        if room <= 0. {
-            return false;
-        }
-
-        let pressure = if narrow {
-            1. / (1. + room).sqrt()
-        } else {
-            need.abs() / room
-        };
-
-        for (&j, &a) in cols.iter().zip(values) {
-            let j = j as usize;
-            let v = s.vars[j];
-            let end = if need * a > 0. { v.hi } else { v.lo };
-
-            if end != middle(v) {
-                score[j] += pressure * (1. + rng(17) as f64 / 80.);
+                score[j] += pressure * (1. + rng(21) as f64 / 64.);
 
                 if score[j] > best {
                     best = score[j];
-                    chosen = Some(j);
+                    pick = Some(j);
                 }
             }
         }
+
+        pick
     }
 
-    let Some(j) = chosen else {
-        return true;
-    };
-
-    let mark = s.trail.len();
-    let v = s.vars[j];
-    let width = v.hi - v.lo;
-    let mid = (v.lo + width * (0.375 + rng(17) as f64 / 64.)).floor();
-    let mut halves = [Domain { hi: mid, ..v }, Domain { lo: mid + 1., ..v }];
-
-    if (v.lo.abs() > v.hi.abs()) ^ (rng(4) == 0) {
-        halves.reverse();
-    }
-    for branch in halves {
-        s.depth += 1;
-        s.set(j, branch, true);
-
-        if dive(s, narrow, score, rng, stop) {
+    fn dive(
+        &mut self,
+        bounds: &mut [Interval],
+        depth: usize,
+        queue: u128,
+        rng: &mut impl FnMut(usize) -> usize,
+        stop: &impl Fn() -> bool,
+    ) -> bool {
+        if depth >= 160 || stop() || !self.propagate(bounds, queue, stop) {
+            return false;
+        }
+        let Some(j) = self.choose(bounds, rng) else {
             return true;
-        }
-        s.depth -= 1;
-        s.undo(mark);
+        };
+        let v = bounds[j];
+        let mid = if self.phase % 2 == 1 && v.lo < 0 && v.hi > 0 {
+            0
+        } else {
+            v.lo + (v.hi - v.lo) * (24 + rng(17) as i32) / 64
+        };
 
-        if s.budget == 0 {
-            break;
+        let mut parts = [Interval { hi: mid, ..v }, Interval { lo: mid + 1, ..v }];
+
+        if (v.lo.abs() > v.hi.abs()) ^ (rng(4) == 0) {
+            parts.reverse();
         }
+
+        let mut copy = [Interval::default(); DIM];
+        let saved = &mut copy[..bounds.len()];
+        saved.copy_from_slice(bounds);
+
+        for part in parts {
+            bounds.copy_from_slice(saved);
+            bounds[j] = part;
+
+            if self.dive(bounds, depth + 1, self.active[j], rng, stop) {
+                return true;
+            }
+            if self.left == 0 || stop() {
+                break;
+            }
+        }
+        false
     }
-    false
+
+    fn find(
+        &mut self,
+        lift: &Lift<'_>,
+        grid: &Grid<'_>,
+        mut budget: usize,
+        stop: &impl Fn() -> bool,
+        mut check: impl FnMut(&[Interval]) -> Option<Incumbent>,
+    ) -> Option<Incumbent> {
+        let vars = lift.p.var_bounds();
+        let polish = lift.goal == Goal::Polish;
+        let mut saved = [Interval::default(); DIM];
+        let bounds = &mut saved[..grid.step.len()];
+        let mut rng = random_index(73);
+        let queue = u128::MAX >> (BUCKETS - self.rows.len().min(BUCKETS));
+
+        for phase in 0..5 {
+            self.phase = phase;
+
+            for r in &mut self.rows {
+                r.failures = 0;
+            }
+            for w in [4096., 16384., 2048., 8192., STEPS, 1024.] {
+                for _ in 0..if polish { 1 } else { 3 } {
+                    let width = if phase == 0 {
+                        w
+                    } else {
+                        w * (0.6 + rng(401) as f64 / 500.)
+                    };
+                    let work = if phase == 0 { 165_000 } else { 220_000 };
+
+                    if stop() || budget == 0 {
+                        return None;
+                    }
+
+                    for (k, &unit) in grid.step.iter().enumerate() {
+                        let size = ((width * grid.scale).min(grid.radius) / unit).floor();
+                        let j = lift.shared[k];
+                        bounds[k] = Interval {
+                            lo: ((vars.lower()[j] - grid.center[j]) / unit)
+                                .ceil()
+                                .max(-size) as i32,
+                            hi: ((vars.upper()[j] - grid.center[j]) / unit)
+                                .floor()
+                                .min(size) as i32,
+                        };
+                    }
+
+                    let cap = work.min(budget);
+                    self.left = cap;
+
+                    if self.dive(bounds, 0, queue, &mut rng, stop)
+                        && let Some(point) = check(bounds)
+                    {
+                        return Some(point);
+                    }
+                    // Bound repeated work even when every trial is
+                    // rejected near the root or at final verification.
+                    budget = budget.saturating_sub((cap - self.left).max(cap / 8));
+                }
+            }
+        }
+        None
+    }
 }
 
 pub(super) fn probe(
@@ -265,7 +342,10 @@ pub(super) fn probe(
     if stop() {
         return None;
     }
-    if lift.switches.contains(&true) {
+
+    let switches = lift.switches.contains(&true);
+
+    if switches {
         lift.exchange(&mut x, stop);
     }
 
@@ -295,91 +375,65 @@ pub(super) fn probe(
         return None;
     }
 
-    let mut step = [0.; 64];
+    let mut unit = [0.; DIM];
+    let step = &mut unit[..lift.shared.len()];
 
     for (unit, &j) in step.iter_mut().zip(&lift.shared) {
         *unit = spacing(x[j]).max(scale / 32.);
     }
-    let step = &step[..lift.shared.len()];
-    let model = lift.moves(&x, step, tol.min(scale * 32768.), price)?;
-    let cols = model.constraints().transpose();
-    let ints = &[true; 256][..model.num_vars()];
-    let order: Vec<_> = (0..model.num_rows() as u32).collect();
-    let b = model.var_bounds();
-    const WORK: usize = 240_000;
+    let grid = Grid {
+        center: &x,
+        step,
+        scale,
+        radius: tol.min(scale * STEPS),
+        price,
+    };
 
-    let mut state = Propagator::new(&model, &cols, ints, b.lower(), b.upper(), &order, 2 * WORK);
-    let mut score = [0.; 256];
+    let mut search = Search::new(lift);
     let mut trial = Vec::new();
-    let mut first = true;
 
-    // Give narrow rows fewer, deeper searches. If they fail, retry
-    // over the full range by fraction of available movement needed.
-    // Reuse the matrix, column index, trail and work vectors.
-    let widths = &[64., 256., 1024., 4096., 16384., 32768.];
+    // Reserve room on active sides before using all the tolerance.
+    // Retry with a margin derived from the size of the row bound.
+    // A second switch assignment can expose different active rows.
+    let stages: &[(Goal, usize)] = match lift.goal {
+        Goal::Interior => &[(Goal::Interior, 10_200_000), (Goal::Polish, 2_000_000)],
+        Goal::Full if switches => &[(Goal::Interior, 10_200_000), (Goal::Full, 1_400_000)],
+        Goal::Full => &[(Goal::Full, 10_200_000)],
+        Goal::Polish => &[(Goal::Polish, 550_000)],
+    };
 
-    for (narrow, radii, budget) in [(true, &widths[2..5], 2 * WORK), (false, &widths[..], WORK)] {
-        if polish && !narrow {
-            break;
+    for &(goal, budget) in stages {
+        if stop() {
+            return None;
         }
 
-        let mut rng = random_index(73);
+        if search.project(lift, &grid, goal).is_none() {
+            continue;
+        }
 
-        for &width in radii {
-            for _ in 0..6 {
-                if stop() {
-                    return None;
-                }
+        let answer = search.find(lift, &grid, budget, stop, |bounds| {
+            trial.clone_from(&x);
 
-                if !first {
-                    state.restart(b.lower(), b.upper(), &order, budget);
-                }
-                first = false;
-
-                for (j, &unit) in step.iter().enumerate() {
-                    let size = (width * scale / unit).floor();
-                    let v = state.vars[j];
-                    state.set(
-                        j,
-                        Domain {
-                            lo: v.lo.max(-size),
-                            hi: v.hi.min(size),
-                        },
-                        false,
-                    );
-                }
-                if !dive(
-                    &mut state,
-                    narrow,
-                    &mut score[..model.num_vars()],
-                    &mut rng,
-                    stop,
-                ) {
-                    continue;
-                }
-
-                trial.clone_from(&x);
-
-                for (k, &j) in lift.shared.iter().enumerate() {
-                    trial[j] += step[k] * middle(state.vars[k]);
-                }
-                for i in 0..p.num_rows() {
-                    lift.set_slack(i, &mut trial);
-                }
-
-                if !stop()
-                    && trial.iter().all(|v| v.is_finite())
-                    && point_objective(p, &trial) == price
-                    && (!polish || lift.has_margin(&trial))
-                    && let Some(point) = take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
-                {
-                    return Some(point);
-                }
+            for (k, &j) in lift.shared.iter().enumerate() {
+                trial[j] += step[k] * f64::from(bounds[k].center());
+            }
+            for i in 0..p.num_rows() {
+                lift.set_slack(i, &mut trial);
             }
 
-            if width * scale >= tol {
-                break;
+            if stop()
+                || trial.iter().any(|v| !v.is_finite())
+                || point_objective(p, &trial) != price
+                || (polish && !lift.has_margin(&trial))
+            {
+                return None;
             }
+
+            take_candidate(p, p.row_bounds(), &mut trial, ids, tol)
+        });
+
+        if answer.is_some() {
+            return answer;
         }
     }
     None
