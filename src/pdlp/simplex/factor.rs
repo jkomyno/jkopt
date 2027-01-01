@@ -127,8 +127,6 @@ pub(super) struct Factor {
     // Bit k marks an input of the transpose of update k, including
     // its diagonal. The update chain is rebuilt at most every 100 pivots.
     readers: Vec<u128>,
-    // First triangular scatter using each row as a source.
-    first: Vec<usize>,
     transpose: PackedEtas,
     factor_nnz: usize,
     // Count actual entries, excluding dense padding, for the rebuild policy.
@@ -183,7 +181,13 @@ impl Factor {
 
         let updates = &self.updates.pivots;
 
-        let mut start = self.first.get(row).copied().unwrap_or(0);
+        // First triangular scatter using each row as a source.
+        let first = self
+            .rebuild
+            .as_deref()
+            .map_or(&[][..], |r| r.elimination.positions.as_slice());
+
+        let mut start = first.get(row).copied().unwrap_or(0);
 
         if self.readers.is_empty() || updates.len() > u128::BITS as usize {
             for e in updates.iter().rev() {
@@ -257,8 +261,8 @@ impl Factor {
                     }
                     pending |= self.readers[e.row];
 
-                    if !self.first.is_empty() {
-                        start = start.min(self.first[e.row]);
+                    if !first.is_empty() {
+                        start = start.min(first[e.row]);
                     }
                 }
                 pending &= (1u128 << k) - 1;
@@ -569,14 +573,18 @@ impl Factor {
         // Keep small reusable buffers. Discard excess capacity from
         // dense columns as soon as the new factors are complete.
         workspace.retain(|v| v.capacity() <= 32);
-        self.first.clear();
+        // Once the last transpose has been scattered, its row cursors
+        // can hold the first pivot reachable from each unit vector.
+        let first = &mut matrix.positions;
 
         if m >= 128 {
-            self.first.resize(m, self.transpose.pivots.len());
+            first.fill(self.transpose.pivots.len());
 
             for (i, e) in self.transpose.pivots.iter().enumerate().rev() {
-                self.first[e.row] = i;
+                first[e.row] = i;
             }
+        } else {
+            first.clear();
         }
         self.factors.extend(upper.drain(..).rev());
         self.factor_nnz = self.factors.iter().map(|e| e.entries.len()).sum();
@@ -695,7 +703,7 @@ struct Elimination {
     // Active column numbers fit the CSR dimensions.
     rows: Vec<Vec<u32>>,
     buckets: Buckets,
-    // Dense row numbering during elimination, then transpose cursors.
+    // Dense row numbering, transpose cursors, then the starting pivot per row.
     positions: Vec<usize>,
 }
 
@@ -715,8 +723,7 @@ impl Elimination {
             row.clear();
         }
         self.buckets.reset(m);
-        self.positions.clear();
-        self.positions.resize(m, usize::MAX);
+        self.positions.resize(m, 0);
     }
 
     fn add_column(
@@ -797,6 +804,7 @@ impl Elimination {
     // can create entries only in rows still present at this point.
     fn index_columns(&mut self, slots: &mut Vec<u32>, stride: usize) {
         slots.clear();
+        self.positions.fill(usize::MAX);
         slots.reserve_exact(stride * stride);
         slots.resize(stride * stride, u32::MAX);
 
@@ -1182,6 +1190,33 @@ mod tests {
                             .all(|(i, &v)| v == 0. || touched.binary_search(&i).is_ok())
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn transpose_cursors_follow_changes_in_basis_size() {
+        let mut factor = Factor::default();
+
+        for n in [128, 9, 245, 127, 256] {
+            let columns = Csr::from_triplets(
+                n,
+                n,
+                (0..n).flat_map(|i| [(i, i, 1.), (i, (i + 1) % n, 0.25)]),
+            )
+            .unwrap();
+
+            let mut basic: Vec<_> = (0..n).collect();
+
+            assert!(factor.rebuild(&columns, &mut basic, &mut vec![1.; n]));
+
+            for j in [0, n / 2, n - 1] {
+                let mut expected = vec![0.; n];
+                expected[j] = 1.;
+                factor.solve_transpose(&mut expected);
+                let mut actual = vec![0.; n];
+                factor.unit_transpose(j, &mut actual, &mut Vec::new());
+                assert_eq!(expected, actual);
             }
         }
     }
