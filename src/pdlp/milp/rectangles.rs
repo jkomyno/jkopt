@@ -6,6 +6,7 @@
 
 mod calendar;
 mod geometry;
+mod lanes;
 mod layout;
 mod orient;
 mod read;
@@ -48,12 +49,21 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     let Some(model) = read::Model::parse(p, ids) else {
         return layout::trial(p, ids, &stop);
     };
+
+    let lift = |plan: &Plan, positions| {
+        let x = model.expand(p, plan, positions)?;
+        let point = candidate(p, x, ids, 0.)?;
+        (point.objective == (model.base + plan.delay) as f64).then_some(point)
+    };
+
+    if let Some((plan, placement)) = lanes::solve(&model.floor, &stop)
+        && let Some(point) = lift(&plan, placement.positions)
+    {
+        return Some(point);
+    }
     let plans = calendar::generate(&model.floor, &stop)?;
     let placement = orient::place(&model.floor, &plans, &stop)?;
-    let plan = &plans[placement.plan];
-    let x = model.expand(p, plan, placement.positions)?;
-    let point = candidate(p, x, ids, 0.)?;
-    (point.objective == (model.base + plan.delay) as f64).then_some(point)
+    lift(&plans[placement.plan], placement.positions)
 }
 
 #[cfg(test)]

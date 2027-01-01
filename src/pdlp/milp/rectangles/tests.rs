@@ -191,6 +191,31 @@ fn shared_schedule_search_agrees_with_absolute_placement() {
 }
 
 #[test]
+fn common_cells_lift_through_shifted_columns_and_signed_switches() {
+    let floor = Floor {
+        size: [41, 47],
+        jobs: (0..24)
+            .map(|i| Job {
+                size: [14 + i % 7, 16 + (i * 3) % 8],
+                duration: 7,
+                weight: i64::from(i + 1),
+            })
+            .collect(),
+    };
+
+    // At most four jobs run at once. There are exactly four starts
+    // in each wave, with the largest weights getting the first slots.
+    let delay: i64 = (0..24).map(|k| (24 - k) * 7 * (k / 4)).sum();
+
+    for seed in [325, 360, 427] {
+        let (p, ids, base) = encode(&floor, seed, false);
+        let answer = trial(&p, &ids, || false).unwrap();
+        assert_eq!(answer.violation, 0.);
+        assert_eq!(answer.objective, (base + delay) as f64);
+    }
+}
+
+#[test]
 fn inconsistent_size_or_interruption_cannot_close_a_bound() {
     let f = example(7);
     let (p, ids, _) = encode(&f, 7, true);
