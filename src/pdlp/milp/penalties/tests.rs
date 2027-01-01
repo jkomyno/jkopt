@@ -79,7 +79,8 @@ fn signed_pair_test_agrees_with_scalar_addition() {
             for c in -1..=1 {
                 for d in -1..=1 {
                     assert_eq!(
-                        left.opposes(direction(c).pair(direction(d))),
+                        left.remaining(direction(c))
+                            .is_some_and(|need| need.opposes(direction(d))),
                         a + b + c + d <= 0
                     );
                 }

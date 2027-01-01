@@ -49,8 +49,22 @@ struct Pair {
 }
 
 impl Pair {
-    fn opposes(self, other: Self) -> bool {
-        self.single.opposes(other.single) && self.double.opposes(other.double)
+    // At most one further unit can be subtracted in each coordinate.
+    // Once three rows leave two positive units, no fourth can suffice.
+    // Otherwise only their signs matter for testing every fourth row.
+    fn remaining(self, third: Signed) -> Option<Signed> {
+        if self.double.positive & !third.negative != 0 || self.single.positive & third.positive != 0
+        {
+            return None;
+        }
+        Some(Signed {
+            positive: self.double.positive
+                | (self.single.positive & !third.negative)
+                | (third.positive & !self.single.negative),
+            negative: self.double.negative
+                | (self.single.negative & !third.positive)
+                | (third.negative & !self.single.positive),
+        })
     }
 }
 
@@ -103,11 +117,14 @@ impl Search<'_> {
                     if price[u] == 0. {
                         continue;
                     }
+                    let Some(need) = left.remaining(a.terms) else {
+                        continue;
+                    };
                     self.work = self.work.checked_sub(self.right.len() - u)?;
                     let (p, rest) = price[u..].split_first_mut()?;
 
                     for (q, b) in rest.iter_mut().zip(&self.right[u + 1..]) {
-                        if *q > 0. && left.opposes(a.terms.pair(b.terms)) {
+                        if *q > 0. && need.opposes(b.terms) {
                             charge(&mut total, p, q);
 
                             if *p == 0. {
