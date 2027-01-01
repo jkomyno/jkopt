@@ -109,9 +109,10 @@ impl Search<'_> {
 pub(in crate::pdlp::milp) fn minimum(
     cost: &[u32],
     rows: &[u128],
+    work: &mut usize,
     stop: &impl Fn() -> bool,
 ) -> Option<u128> {
-    if cost.is_empty() || cost.len() > WIDTH || rows.is_empty() || rows.len() > LIMIT {
+    if cost.is_empty() || cost.len() > WIDTH || rows.len() > LIMIT {
         return None;
     }
     let full = u128::MAX >> (WIDTH - cost.len());
@@ -124,9 +125,11 @@ pub(in crate::pdlp::milp) fn minimum(
         rows,
         best: u64::MAX,
         selection: 0,
-        work: 1 << 20,
+        work: *work,
     };
     search.visit(0, 0, 0, stop)?;
+    *work = search.work;
+
     Some(search.selection)
 }
 
@@ -154,7 +157,7 @@ mod tests {
                 let price = |mask| wide_bits(mask).map(|j| cost[j]).sum::<u32>();
                 let feasible = |mask: &u128| rows.iter().all(|r| r & mask != 0);
                 let opt = (0..=full).filter(feasible).map(price).min().unwrap();
-                let x = minimum(&cost, &rows, &|| false).unwrap();
+                let x = minimum(&cost, &rows, &mut (1 << 20), &|| false).unwrap();
                 assert!(feasible(&x));
                 assert_eq!(price(x), opt);
             }
@@ -166,11 +169,15 @@ mod tests {
         let cost = [u32::MAX; WIDTH];
         let top = 1 << 127;
         let rows = [1, top | 1, top, (1 << 63) | (1 << 64)];
-        let x = minimum(&cost, &rows, &|| false).unwrap();
+        let mut budget = cost.len();
+        assert_eq!(minimum(&cost, &[], &mut budget, &|| false), Some(0));
+        assert_eq!(budget, 0);
+        assert!(minimum(&cost, &rows, &mut budget, &|| false).is_none());
+        let x = minimum(&cost, &rows, &mut (1 << 20), &|| false).unwrap();
         assert_eq!(x.count_ones(), 3);
         assert!(rows.iter().all(|r| r & x != 0));
-        assert!(minimum(&cost, &rows, &|| true).is_none());
-        assert!(minimum(&cost[..9], &rows, &|| false).is_none());
-        assert!(minimum(&cost, &[0], &|| false).is_none());
+        assert!(minimum(&cost, &rows, &mut (1 << 20), &|| true).is_none());
+        assert!(minimum(&cost[..9], &rows, &mut (1 << 20), &|| false).is_none());
+        assert!(minimum(&cost, &[0], &mut (1 << 20), &|| false).is_none());
     }
 }

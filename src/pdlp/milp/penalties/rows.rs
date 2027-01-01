@@ -3,7 +3,7 @@
 //! per switch. Other constraints remain in the model.
 
 use super::{Gate, MAX_LEFT, Problem, Signed};
-use crate::pdlp::rounding::{product, sum};
+use crate::pdlp::rounding::{product, quotient, sum};
 
 pub(super) const COLUMNS: usize = 2048;
 
@@ -66,7 +66,7 @@ fn requirement(
     (need > 0. && need.is_finite() && unit != 0.).then_some(Gate {
         column,
         price: c.abs(),
-        margin: need / unit,
+        margin: quotient(need, unit).0,
         reversed,
         terms,
         conflicts: 0,

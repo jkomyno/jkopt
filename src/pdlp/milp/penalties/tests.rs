@@ -116,6 +116,7 @@ fn partial_prices_are_valid_in_both_senses_and_all_complements() {
 fn infeasible_first_split_does_not_exclude_a_better_alternative() {
     let p = example(false, 5, true);
     assert!(split(&p, &IDS, || false).is_some());
+    assert_eq!(groups::solve(&p, &IDS, || false).unwrap().objective, 19.);
     let answer = solve_milp(&p, &IDS, Settings::default(), 100).unwrap();
     assert_eq!(answer.status, MilpStatus::Optimal);
     assert_eq!(answer.incumbent.unwrap().objective, 19.);
@@ -355,13 +356,16 @@ fn an_irreducible_four_row_conflict_requires_one_payment() {
         assert_eq!(result.nodes, 0);
     }
 
-    // A cover of the sign conflicts can still miss a finite capacity.
+    // Both negative rows have capacity at most 1 - 2 * 0.25.
+    // These two payments suffice with unit scores and threshold 1.
     let mut low = vec![0.; 9];
     low[..5].fill(0.25);
     let vars = Bounds::new(low, vec![1.; 9]).unwrap();
     let cost = vec![0., 0., 0., 0., 0., 1., 3., 5., 4.];
     let p = Problem::minimize(cost, matrix, rows, vars).unwrap();
-    assert!(groups::solve(&p, &ids, || false).is_none());
+    let point = groups::solve(&p, &ids, || false).unwrap();
+    assert_eq!(point.objective, 9.);
+    assert_eq!(&point.x[5..], &[0., 0., 1., 1.]);
 }
 
 #[test]
@@ -398,7 +402,7 @@ fn copies_and_extra_inequalities_are_checked_on_the_lifted_point() {
     let mut q = p;
     hi[8] = 0.;
     q.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
-    assert!(groups::solve(&q, &IDS, || false).is_none());
+    assert_eq!(groups::solve(&q, &IDS, || false).unwrap().objective, 19.);
     assert_eq!(vertices::solve(&q, &IDS, || false).unwrap().objective, 19.);
     let result = solve_milp(&q, &IDS, Settings::default(), 100).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);

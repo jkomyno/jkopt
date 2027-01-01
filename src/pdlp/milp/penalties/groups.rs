@@ -5,6 +5,8 @@
 use super::super::{Incumbent, assess_point, set_cover::masks, units};
 use super::{Gate, Problem, bits, rows};
 
+mod domain;
+
 fn conflicts(
     gates: &[Gate],
     side: usize,
@@ -59,32 +61,17 @@ fn conflicts(
 
 fn propose(
     p: &Problem,
-    ids: &[usize],
     gates: &[Gate],
     selected: u128,
     layout: &rows::Layout,
+    mut check: impl FnMut(&[f64; 64]) -> Option<Incumbent>,
 ) -> Option<Incumbent> {
     let bounds = p.var_bounds();
-    let mut x = [0.; masks::WIDTH + 64];
-    let x = &mut x[..p.num_vars()];
-    let upper = |j: usize| bounds.upper()[j].abs() < bounds.lower()[j].abs();
-
-    for (j, value) in x.iter_mut().enumerate() {
-        *value = if upper(j) {
-            bounds.upper()[j]
-        } else {
-            bounds.lower()[j]
-        };
-    }
-
     let mut positive = 0;
     let mut negative = 0;
 
     for (i, g) in gates.iter().enumerate() {
-        let paid = selected & (1 << i) != 0;
-        x[g.column] = f64::from(paid != g.reversed);
-
-        if !paid {
+        if selected & (1 << i) == 0 {
             positive |= g.terms.positive;
             negative |= g.terms.negative;
         }
@@ -128,22 +115,55 @@ fn propose(
             }
         }
 
-        for (k, &j) in columns.iter().enumerate() {
-            x[j] = if upper(j) {
-                bounds.upper()[j] - amount[k]
-            } else {
-                bounds.lower()[j] + amount[k]
-            };
-        }
-        if let Some((objective, violation)) = assess_point(p, p.row_bounds(), x, ids, 0.) {
-            return Some(Incumbent {
-                x: x.to_vec(),
-                objective,
-                violation,
-            });
+        if let Some(point) = check(&amount) {
+            return Some(point);
         }
     }
     None
+}
+
+// Only the final point is allocated. Every candidate has to meet
+// all original rows, including sides unused by the cover.
+fn lift(
+    p: &Problem,
+    ids: &[usize],
+    gates: &[Gate],
+    selected: u128,
+    layout: &rows::Layout,
+    amount: &[f64; 64],
+) -> Option<Incumbent> {
+    let bounds = p.var_bounds();
+    let mut x = [0.; masks::WIDTH + 64];
+    let x = &mut x[..p.num_vars()];
+    let upper = |j: usize| bounds.upper()[j].abs() < bounds.lower()[j].abs();
+
+    for (j, value) in x.iter_mut().enumerate() {
+        *value = if upper(j) {
+            bounds.upper()[j]
+        } else {
+            bounds.lower()[j]
+        };
+    }
+
+    for (i, g) in gates.iter().enumerate() {
+        let paid = selected & (1 << i) != 0;
+        x[g.column] = f64::from(paid != g.reversed);
+    }
+
+    for (k, &j) in layout.columns[..layout.count].iter().enumerate() {
+        if upper(j) {
+            x[j] -= amount[k];
+        } else {
+            x[j] += amount[k];
+        }
+    }
+
+    let (objective, violation) = assess_point(p, p.row_bounds(), x, ids, 0.)?;
+    Some(Incumbent {
+        x: x.to_vec(),
+        objective,
+        violation,
+    })
 }
 
 pub(in crate::pdlp::milp) fn solve(
@@ -188,6 +208,32 @@ pub(in crate::pdlp::milp) fn solve(
 
     let mut edges = [0; masks::LIMIT];
     let count = conflicts(gates, layout.side, &mut edges, &stop)?;
-    let selected = masks::minimum(&cost[..n], &edges[..count], &stop)?;
-    propose(p, ids, gates, selected, &layout)
+    let mut work = 1 << 20;
+    let mut selected = masks::minimum(&cost[..n], &edges[..count], &mut work, &stop)?;
+    let check = |paid, amount: &[f64; 64]| lift(p, ids, gates, paid, &layout, amount);
+
+    if let Some(point) = propose(p, gates, selected, &layout, |x| check(selected, x)) {
+        return Some(point);
+    }
+
+    let original = domain::Domain::read(p, &layout)?;
+
+    for slot in count..count + 32 {
+        if stop() {
+            return None;
+        }
+
+        let mut trial = original;
+        let conflict = trial.tighten::<true>(gates, selected);
+
+        if conflict == 0 {
+            return trial.witness(gates, selected, &layout, &stop, |x| check(selected, x));
+        }
+
+        // Every feasible payment must hit this set. Reprice the
+        // cover from scratch and discard all conditional bounds.
+        *edges.get_mut(slot)? = conflict;
+        selected = masks::minimum(&cost[..n], &edges[..=slot], &mut work, &stop)?;
+    }
+    None
 }
