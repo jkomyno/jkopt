@@ -400,14 +400,24 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   A further 1,200 models in 4,320 of those trials accounted for
   five gains and used 9.69% fewer instructions. Across all covers
   allocation requests fell 58.08% and bytes requested fell 47.09%.
+- [x] **Trace conflicts among paid and required rows.** On
+  [12,480 structured trials](benchmarks/milp-penalties.md#one-lp-per-solve)
+  at one LP, passes rose from 342 to 12,480 with zero LPs used.
+  On [3,000 new random models](benchmarks/milp-penalties.md#new-random-models)
+  in three orders, both builds passed all 9,000 checks against HiGHS.
+  The new build used 288 LPs and 1,803 pivots, down from 58,030
+  and 369,699. No individual trial used more pivots, allocations
+  or peak live memory. Six models still needed LPs on 15 trials.
 - [ ] **Close more of the compact panel.** The
-  [latest five rounds](benchmarks/milp-recourse.md#public-controls)
-  reached 58/72 supplied and 62/72 audited. Ten inputs timed out
-  in each original round. Of the 50 unfinished searches, 13 bounds
-  strengthened and 13 weakened beyond `1e-8`. At matching LP limits,
-  every incumbent, bound and pivot count agreed. Mixed copies
-  reached 61 audited. Transferred costs reached 56/72 audited
-  or 53/72 with other changes.
+  [11 original rounds](benchmarks/milp-penalties.md#public-controls)
+  reached 59/72 supplied and 63/72 audited. `neos17` also closed
+  on all 84 transformed trials. Its median time to the first point
+  rose from 0.73 to 3.03 ms. Nine other models timed out per round.
+  Of the 99 unfinished searches, 39 bounds strengthened, 25 weakened
+  and 35 tied within `1e-8`. At 64 LPs only `neos17` changed its
+  cost, bound or pivot count in the final 216 pairs.
+  Earlier mixed copies reached 61 audited. Transferred costs reached
+  56/72 audited or 53/72 with other changes.
   Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)
   still time out. At 120,000 pivots 46 of 84 trials stopped
   early, including all 24 trials with changed fares.

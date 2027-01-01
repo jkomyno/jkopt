@@ -166,17 +166,26 @@ at 18,014,136 bytes.
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
-| 72 models, each of five rounds | 58/72 | 62/72 |
+| 72 models, [11 original rounds](benchmarks/milp-penalties.md#public-controls) | 59/72 | 63/72 |
 | 72 with shifts and other changes | 58/72 | 62/72 |
 | 72 with signed copies and other changes | 57/72 | 61/72 |
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-On the [wider panel](benchmarks/milp-recourse.md#public-controls),
-ten original inputs still time out in each of five rounds.
-Of 50 interrupted pairs, 13 had stronger and 13 had weaker
-bounds at one second. At matching LP limits every incumbent,
-bound and pivot count agreed.
+The [compact panel](benchmarks/milp-penalties.md#public-controls)
+gained one solution per round. `neos17` also closed on all 84
+changes of formulation or order, with 78.33% fewer pivots. Its
+first point arrived later. Nine models still timed out in each
+original round. Of those 99 interrupted pairs, 39 had stronger
+bounds, 25 had weaker bounds and 35 tied within `1e-8`.
+
+On [3,000 new penalty models](benchmarks/milp-penalties.md#new-random-models)
+in three orders, both builds matched HiGHS in all 9,000 trials.
+The new solver finished 8,985 without an LP. Pivots fell from
+369,699 to 1,803, instructions fell 14.98% and requested heap
+bytes fell from 1.19 GB to 7.95 MB. The final public sample
+comparison had unchanged pivot counts and 0.11% more instructions.
+
 On [2,064 shipment networks](benchmarks/milp-shipments.md#split-loads)
 in four forms, 1,050 passes rose to 8,256 with a limit of 128 LPs
 per solve. The new build used 910 LPs in total, down from 975,519.
@@ -205,6 +214,7 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Step and linear penalties](benchmarks/milp-penalties.md#one-lp-per-solve) | 342 → 12,480 | 0 |
 | [Overlapping switch requirements](benchmarks/milp-memberships.md#paired-results) | 16,207 → 16,427 | 0 |
 | [Rectangles with common cells](benchmarks/milp-schedules.md#paired-results) | 150 → 4,368 | 0 |
 | [Split shipments](benchmarks/milp-shipments.md#one-lp-per-trial) | 0 → 2,352 | 0 |
