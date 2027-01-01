@@ -40,6 +40,96 @@ struct Switch {
     relaxed: bool,
 }
 
+// If clock i is recorded as start_i + a_i, its lag to j must be
+// w_ij = p_i + a_j - a_i. Store only the outgoing and incoming sums
+// and the sum of squares. This avoids keeping an extra matrix of lags
+// or scanning the switch rows a third time.
+#[derive(Default)]
+struct Lags {
+    out: [i64; MAX],
+    incoming: [i64; MAX],
+    squares: i64,
+}
+
+impl Lags {
+    fn add(&mut self, i: usize, j: usize, w: i64) {
+        self.out[i] += w;
+        self.incoming[j] += w;
+        self.squares += w * w;
+    }
+
+    fn recover(&self, jobs: &mut [Job]) -> Option<i64> {
+        let n = jobs.len() as i64;
+        let sum: i64 = self.out[..jobs.len()].iter().sum();
+        let total = sum / (n - 1);
+
+        if total * (n - 1) != sum || total < n || total > n * LIMIT as i64 {
+            return None;
+        }
+
+        let mut residual = self.squares;
+        let mut reference = None;
+        let mut offset = 0;
+        let mut first = 0;
+
+        for (i, job) in jobs.iter_mut().enumerate() {
+            let (r, c) = (self.out[i], self.incoming[i]);
+            // r+c = (n-2) p_i + sum(p). For two jobs only the sum
+            // matters. Keep the original lengths when possible.
+            let p = if n == 2 {
+                if self.out[..2]
+                    .iter()
+                    .all(|&x| (1..=LIMIT as i64).contains(&x))
+                {
+                    r
+                } else {
+                    (total + i as i64) / 2
+                }
+            } else {
+                (r + c - total) / (n - 2)
+            };
+
+            if p < 1 || p > LIMIT as i64 || (n - 2) * p + total != r + c {
+                return None;
+            }
+            // (n-1) p_i - r = n a_i - sum(a). Pin the first
+            // origin temporarily and require integral differences.
+            let phase = (n - 1) * p - r;
+            let difference = phase - *reference.get_or_insert(phase);
+
+            if difference % n != 0 {
+                return None;
+            }
+            let a = difference / n;
+            job.duration = p;
+            job.release -= a;
+            job.due -= a;
+            first = first.min(job.release);
+            offset += a;
+            residual -= p * r + a * (c - r);
+        }
+
+        // The fit has the same row and column sums as w. Its dot
+        // product with w equals its own squared norm, leaving exactly
+        // sum((w_ij - p_i - a_j + a_i)^2). With <= 24 jobs and
+        // |w| <= 2e6, all intermediate magnitudes are below 2e16.
+        if residual != 0 {
+            return None;
+        }
+
+        for job in jobs {
+            job.release -= first;
+            job.due -= first;
+
+            if job.release > LIMIT as i64 || job.due.abs() > LIMIT as i64 {
+                return None;
+            }
+        }
+
+        Some(offset + n * first)
+    }
+}
+
 struct Model {
     jobs: Vec<Job>,
     // switch[i*n+j] controls the requirement that i precede j.
@@ -105,7 +195,7 @@ impl Model {
                     let (start, late) = if *s == sign { (a, b) } else { (b, a) };
                     let release = small(vars.lower()[start])?;
 
-                    if release < 0 || vars.lower()[late] != 0. || jobs.len() == MAX {
+                    if vars.lower()[late] != 0. || jobs.len() == MAX {
                         return None;
                     }
                     jobs.push(Job {
@@ -174,6 +264,7 @@ impl Model {
         }
 
         let mut switch = vec![None; n * n];
+        let mut lags = Lags::default();
 
         // Read switch rows again only after all job indices are
         // known. Write each direction straight into its final slot.
@@ -206,22 +297,15 @@ impl Model {
                 if !rhs.is_finite() {
                     continue;
                 }
-                let duration = big.max(0) - small(rhs)?;
 
-                if duration <= 0
-                    || duration > LIMIT as i64
-                    || i == j
-                    || switch[i * n + j].is_some()
-                    || (jobs[i].duration != 0 && jobs[i].duration != duration)
-                {
+                if i == j || switch[i * n + j].is_some() {
                     return None;
                 }
+                lags.add(i, j, big.max(0) - small(rhs)?);
                 switch[i * n + j] = Some(Switch {
                     column: z as u16,
                     relaxed: big < 0,
                 });
-
-                jobs[i].duration = duration;
             }
         }
 
@@ -252,6 +336,7 @@ impl Model {
             return None;
         }
 
+        offset += lags.recover(&mut jobs)?;
         Some(Self {
             jobs,
             switch,
@@ -297,7 +382,7 @@ impl Model {
         for (k, &i) in order.iter().enumerate() {
             let job = &self.jobs[i];
             let start = time.max(job.release);
-            x[job.start] = start as f64;
+            x[job.start] = p.var_bounds().lower()[job.start] + (start - job.release) as f64;
             x[job.late] = (start - job.due).max(0) as f64;
 
             for &j in &order[..k] {
@@ -651,6 +736,125 @@ mod tests {
         best
     }
 
+    fn translated(p: &Problem, origins: &[i64]) -> Problem {
+        let mut lower = p.var_bounds().lower().to_vec();
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+
+        for (x, &a) in lower.iter_mut().zip(origins) {
+            *x += a as f64;
+        }
+
+        for r in 0..p.num_rows() {
+            let (cols, vs) = p.constraints().row(r);
+            let d = cols
+                .iter()
+                .zip(vs)
+                .map(|(&j, &v)| v * origins.get(j as usize).copied().unwrap_or(0) as f64)
+                .sum::<f64>();
+            lo[r] += d;
+            hi[r] += d;
+        }
+        let mut q = p
+            .clone()
+            .with_offset(p.offset() - origins.iter().sum::<i64>() as f64)
+            .unwrap();
+        q.set_var_bounds(Bounds::new(lower, p.var_bounds().upper().to_vec()).unwrap())
+            .unwrap();
+        q.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
+        q
+    }
+
+    #[test]
+    fn independent_start_origins_preserve_the_optimum() {
+        let mut draw = super::super::random_index(713906);
+
+        for size in 2..=7 {
+            for _ in 0..24 {
+                let jobs: Vec<_> = (0..size)
+                    .map(|_| (draw(15) as i64, draw(29) as i64 - 3, 1 + draw(10) as i64))
+                    .collect();
+                let (p, ids) = instance(&jobs, 500., false);
+                let mut order: Vec<_> = (0..size).collect();
+                let best = enumerate(&jobs, &mut order, 0) as f64;
+                let origin: Vec<_> = jobs.iter().map(|_| draw(45) as i64 - 22).collect();
+                let q = translated(&p, &origin);
+                let (point, bound) = trial(&q, &ids, || false, || {}).unwrap();
+                assert_eq!(bound, Some(best));
+                assert_eq!(point.violation, 0.);
+                assert_eq!(point.objective, best);
+            }
+        }
+    }
+
+    #[test]
+    fn signed_lags_must_form_one_consistent_clock_per_job() {
+        let mut draw = super::super::random_index(75313);
+
+        for n in 2..=MAX {
+            let mut lags = Lags::default();
+            let origins: Vec<_> = (0..n).map(|_| draw(500_001) as i64 - 250_000).collect();
+            let duration: Vec<_> = (0..n).map(|_| draw(499_999) as i64 + 1).collect();
+            let mut jobs: Vec<_> = origins
+                .iter()
+                .enumerate()
+                .map(|(i, &a)| Job {
+                    start: i,
+                    late: n + i,
+                    release: a,
+                    due: a + 1,
+                    duration: 0,
+                })
+                .collect();
+
+            for i in 0..n {
+                for j in 0..n {
+                    if i != j {
+                        lags.add(i, j, duration[i] + origins[j] - origins[i]);
+                    }
+                }
+            }
+            let cost = lags.recover(&mut jobs).unwrap();
+            let recovered: Vec<_> = jobs
+                .iter()
+                .zip(&origins)
+                .map(|(job, &a)| a - job.release)
+                .collect();
+            assert_eq!(cost, recovered.iter().sum::<i64>());
+
+            for i in 0..n {
+                for j in 0..n {
+                    if i != j {
+                        assert_eq!(
+                            jobs[i].duration + recovered[j] - recovered[i],
+                            duration[i] + origins[j] - origins[i]
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_row_and_column_sums_can_hide_inconsistent_lags() {
+        let (mut p, ids) = instance(&[(0, 2, 7); 3], 100., false);
+        // Add one around a cycle and subtract one on its reverse.
+        // Every total and every two-job round trip is unchanged.
+        let mut lo = p.row_bounds().lower().to_vec();
+
+        for (r, side) in lo.iter_mut().enumerate() {
+            let (cols, vs) = p.constraints().row(r);
+
+            if let ([a, b, _], [s, _, _]) = (cols, vs) {
+                let forward = (*a + 1) % 3 == *b;
+                *side += if forward { *s } else { -*s };
+            }
+        }
+        p.set_row_bounds(Bounds::new(lo, p.row_bounds().upper().to_vec()).unwrap())
+            .unwrap();
+        assert!(Model::read(&p, &ids).is_none());
+    }
+
     #[test]
     fn both_cost_bounds_hold_under_every_permutation_after_a_fixed_start() {
         let mut stronger = 0;
@@ -811,7 +1015,9 @@ mod tests {
                 let mut hi = vec![2., 20., f64::INFINITY];
 
                 if merged {
-                    hi[2] = if broken { 50. } else { 45. };
+                    // Only the round trip is invariant under translation.
+                    // A zero-length round trip admits no positive split.
+                    hi[2] = if broken { 53. } else { 45. };
                 } else {
                     entries.extend([
                         (3, 0, -1.),
