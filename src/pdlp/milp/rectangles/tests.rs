@@ -216,6 +216,59 @@ fn common_cells_lift_through_shifted_columns_and_signed_switches() {
 }
 
 #[test]
+fn each_spatial_coordinate_can_run_in_either_direction() {
+    let floor = Floor {
+        size: [4, 5],
+        jobs: (0..4)
+            .map(|i| Job {
+                size: [1 + (i * 3 + 2) % 4, 1 + (i * 2) % 4],
+                duration: 2 + u16::from(i),
+                weight: i64::from(i + 1),
+            })
+            .collect(),
+    };
+    let (p, ids, base) = encode(&floor, 333, false);
+    let optimum = (base + exhaustive(&floor)) as f64;
+    let vars = p.var_bounds();
+
+    for mask in 0..256 {
+        let mut a = p.constraints().clone();
+        let mut lo = p.row_bounds().lower().to_vec();
+        let mut hi = p.row_bounds().upper().to_vec();
+
+        for r in 0..p.num_rows() {
+            let (cols, values) = a.row_mut(r);
+
+            for (&j, v) in cols.iter().zip(values) {
+                let j = j as usize;
+
+                if j < 16 && j % 4 >= 2 && mask & (1 << (j / 4 * 2 + j % 2)) != 0 {
+                    let shift = *v * (vars.lower()[j] + vars.upper()[j]);
+                    lo[r] -= shift;
+                    hi[r] -= shift;
+                    *v = -*v;
+                }
+            }
+        }
+
+        let q = p.with_linear_rows(a, Bounds::new(lo, hi).unwrap()).unwrap();
+        let answer = trial(&q, &ids, || false).unwrap_or_else(|| panic!("missing mask {mask}"));
+        assert_eq!(answer.violation, 0.);
+        assert_eq!(answer.objective, optimum, "mask {mask}");
+    }
+
+    // Reversing just one occurrence makes the two directions disagree.
+    let mut a = p.constraints().clone();
+    let row = (0..p.num_rows())
+        .find(|&r| a.row(r).0.contains(&2))
+        .unwrap();
+    let (cols, values) = a.row_mut(row);
+    values[cols.iter().position(|&j| j == 2).unwrap()] *= -1.;
+    let q = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
+    assert!(read::Model::parse(&q, &ids).is_none());
+}
+
+#[test]
 fn inconsistent_size_or_interruption_cannot_close_a_bound() {
     let f = example(7);
     let (p, ids, _) = encode(&f, 7, true);

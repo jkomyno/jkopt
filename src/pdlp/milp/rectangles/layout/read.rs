@@ -155,7 +155,7 @@ impl Model {
         }
 
         let mut columns = [[None; K]; 2];
-        let size = space.assign(p, |i, k, j| agree(&mut columns[k][i + 1], j))?;
+        let size = space.assign(|i, k, j| agree(&mut columns[k][i + 1], j))?;
 
         for e in edges.iter().flatten() {
             if space.owners(e.from) == space.owners(e.to) {
@@ -177,7 +177,7 @@ impl Model {
                 let col = columns[k][i]?;
                 roles[col] = Role::Position(k, i);
                 coordinates[k][i] = col;
-                layout.axes[k].width[i] = i32::from(space.width(col)?);
+                layout.axes[k].width[i] = i32::from(space.width(p, col)?);
             }
         }
 

@@ -5,7 +5,9 @@
 
 use super::{
     Floor, Job, N, Plan, Problem,
-    geometry::{Literal, Separation, Spatial, agree, choice, difference, integer, select},
+    geometry::{
+        Literal, Separation, Spatial, agree, choice, comparison, difference, integer, select,
+    },
 };
 use crate::Sense;
 use std::cmp::Reverse;
@@ -19,13 +21,20 @@ enum Role {
     Finish(u8),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Position {
+    column: u16,
+    reversed: bool,
+    width: u8,
+}
+
 struct Work {
     start: usize,
     finish: usize,
     release: i32,
     span: i32,
     gap: Option<i32>,
-    coordinates: [Option<usize>; 2],
+    coordinates: [Option<Position>; 2],
 }
 
 pub(super) struct Model {
@@ -141,7 +150,7 @@ impl Model {
                 if selected.next().is_some() || edges[z].is_some() {
                     return None;
                 }
-                edges[z] = Some(difference(p, i, Some(z))?);
+                edges[z] = Some(comparison(p, i, Some(z))?);
             }
         }
 
@@ -160,7 +169,7 @@ impl Model {
                         return None;
                     };
 
-                    if i == j {
+                    if i == j || !e.is_difference() {
                         return None;
                     }
                     // Subtract each start's own lower bound. After this
@@ -199,7 +208,16 @@ impl Model {
             return None;
         }
 
-        let mut size = space.assign(p, |i, k, j| agree(&mut jobs[i].coordinates[k], j))?;
+        let mut size = space.assign(|i, k, j| {
+            agree(
+                &mut jobs[i].coordinates[k],
+                Position {
+                    column: j as u16,
+                    reversed: space.reversed(j),
+                    width: space.width(p, j)?,
+                },
+            )
+        })?;
 
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
@@ -216,7 +234,7 @@ impl Model {
 
         for job in &jobs {
             for (k, v) in total.iter_mut().enumerate() {
-                *v += u32::from(space.width(job.coordinates[k]?)?);
+                *v += u32::from(job.coordinates[k]?.width);
             }
         }
         if total[0] * u32::from(size[1]) < total[1] * u32::from(size[0]) {
@@ -236,10 +254,7 @@ impl Model {
                 return None;
             }
             let item = Job {
-                size: [
-                    space.width(job.coordinates[0]?)?,
-                    space.width(job.coordinates[1]?)?,
-                ],
+                size: [job.coordinates[0]?.width, job.coordinates[1]?.width],
                 duration,
                 weight: p.objective()[job.finish] as i64,
             };
@@ -266,8 +281,14 @@ impl Model {
             x[job.finish] = x[job.start] + f64::from(job.span);
 
             for (k, axis) in pos.iter().enumerate() {
-                let j = job.coordinates[k]?;
-                x[j] = p.var_bounds().lower()[j] + f64::from(axis[i]);
+                let position = job.coordinates[k]?;
+                let j = position.column as usize;
+                let offset = f64::from(axis[i]);
+                x[j] = if position.reversed {
+                    p.var_bounds().upper()[j] - offset
+                } else {
+                    p.var_bounds().lower()[j] + offset
+                };
             }
         }
         select(&mut x, &self.choices, &self.edges)?;

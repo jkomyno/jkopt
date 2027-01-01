@@ -4,12 +4,36 @@
 
 use super::Problem;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Difference,
+    Sum,
+    NegativeSum,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Separation {
     pub(super) from: usize,
     pub(super) to: usize,
     pub(super) distance: i32,
     zero: bool,
+    form: Form,
+}
+
+impl Separation {
+    pub(super) fn is_difference(self) -> bool {
+        self.form == Form::Difference
+    }
+
+    fn holds(self, x: &[f64]) -> bool {
+        let (a, b) = (x[self.from], x[self.to]);
+        let value = match self.form {
+            Form::Difference => b - a,
+            Form::Sum => a + b,
+            Form::NegativeSum => -a - b,
+        };
+        value >= f64::from(self.distance)
+    }
 }
 
 pub(super) fn integer(v: f64) -> Option<i32> {
@@ -20,10 +44,14 @@ pub(super) fn agree<T: Eq + Copy>(slot: &mut Option<T>, value: T) -> Option<()> 
     (*slot.get_or_insert(value) == value).then_some(())
 }
 
-// Normalize the side of a row that gives "to - from >= minimum".
+pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
+    comparison(p, row, switch).filter(|e| e.is_difference())
+}
+
+// Reversing one spatial coordinate turns a difference into a signed sum.
 // A switch with positive coefficient tightens the row at zero.
 // Its activating endpoint must agree with the covering literal.
-pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
+pub(super) fn comparison(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
     let (cols, values) = p.constraints().row(row);
     let bounds = p.row_bounds();
     let (sign, rhs) = if bounds.lower()[row].is_finite() {
@@ -34,7 +62,8 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
 
     let mut distance = integer(rhs)?;
     let mut zero = false;
-    let (mut from, mut to) = (None, None);
+    let mut pair = [(0, 0.); 2];
+    let mut terms = pair.iter_mut();
 
     for (&j, &a) in cols.iter().zip(values) {
         let j = j as usize;
@@ -49,19 +78,27 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
             if !zero {
                 distance -= integer(v)?;
             }
-        } else if v == 1. {
-            to = Some(j);
-        } else if v == -1. {
-            from = Some(j);
+        } else if v.abs() == 1. {
+            *terms.next()? = (j, v);
         } else {
             return None;
         }
     }
+
+    let [(i, u), (j, v)] = pair;
+    let (from, to, form) = match (u, v) {
+        (-1., 1.) => (i, j, Form::Difference),
+        (1., -1.) => (j, i, Form::Difference),
+        (1., 1.) => (i, j, Form::Sum),
+        (-1., -1.) => (i, j, Form::NegativeSum),
+        _ => return None,
+    };
     Some(Separation {
-        from: from?,
-        to: to?,
+        from,
+        to,
         distance,
         zero,
+        form,
     })
 }
 
@@ -107,7 +144,8 @@ pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[Literal; 
 struct Coordinate {
     owners: u32,
     component: u16,
-    width: Option<u8>,
+    room: u8,
+    reversed: bool,
 }
 
 pub(super) struct Spatial {
@@ -121,7 +159,8 @@ impl Spatial {
                 .map(|j| Coordinate {
                     owners: u32::MAX,
                     component: j as u16,
-                    width: None,
+                    room: 0,
+                    reversed: false,
                 })
                 .collect(),
         }
@@ -131,28 +170,56 @@ impl Spatial {
         self.columns[j].owners
     }
 
-    pub(super) fn width(&self, j: usize) -> Option<u8> {
-        self.columns[j].width
+    pub(super) fn reversed(&self, j: usize) -> bool {
+        self.columns[j].reversed
+    }
+
+    pub(super) fn width(&self, p: &Problem, j: usize) -> Option<u8> {
+        let b = p.var_bounds();
+        let travel = integer(b.upper()[j])? - integer(b.lower()[j])?;
+        u8::try_from(i32::from(self.columns[j].room) - travel)
+            .ok()
+            .filter(|&v| v > 0)
     }
 
     pub(super) fn record(&mut self, p: &Problem, e: Separation, pair: u32) -> Option<()> {
         let (i, j) = (e.from, e.to);
-        self.columns[i].owners &= pair;
-        self.columns[j].owners &= pair;
-        // Measure each position from its own lower bound. On a
-        // narrow axis only some columns may be translated to [0,1].
-        // Retain the original edge for testing the lifted positions.
-        let lower = p.var_bounds().lower();
-        let width = e.distance + integer(lower[i])? - integer(lower[j])?;
-        let width = u8::try_from(width).ok().filter(|&v| v > 0)?;
-        agree(&mut self.columns[i].width, width)?;
-        let (a, b) = (self.columns[i].component, self.columns[j].component);
+        // The largest shortfall of a separation over the two independent
+        // coordinate domains is the full length of this axis. It equals
+        // the first rectangle's width plus all its available travel.
+        let bounds = p.var_bounds();
+        let lo = bounds.lower();
+        let hi = bounds.upper();
+        let minimum = match e.form {
+            Form::Difference => integer(lo[j])? - integer(hi[i])?,
+            Form::Sum => integer(lo[i])? + integer(lo[j])?,
+            Form::NegativeSum => -integer(hi[i])? - integer(hi[j])?,
+        };
 
-        if a != b {
-            for c in &mut self.columns {
-                if c.component == b {
-                    c.component = a;
-                }
+        let room = u8::try_from(e.distance - minimum).ok().filter(|&v| v > 0)?;
+
+        for k in [i, j] {
+            let c = &mut self.columns[k];
+            c.owners &= pair;
+
+            if c.room != 0 && c.room != room {
+                return None;
+            }
+            c.room = room;
+        }
+
+        // A sum needs opposite orientations. The absolute direction
+        // of a whole component is arbitrary, so flip it on union.
+        let (a, b) = (self.columns[i].component, self.columns[j].component);
+        let flip = self.columns[i].reversed ^ self.columns[j].reversed ^ !e.is_difference();
+
+        if a == b {
+            return (!flip).then_some(());
+        }
+        for c in &mut self.columns {
+            if c.component == b {
+                c.component = a;
+                c.reversed ^= flip;
             }
         }
         Some(())
@@ -160,12 +227,10 @@ impl Spatial {
 
     pub(super) fn assign(
         &self,
-        p: &Problem,
         mut claim: impl FnMut(usize, usize, usize) -> Option<()>,
     ) -> Option<[u8; 2]> {
         let mut axes = [None; 2];
         let mut sizes = [None; 2];
-        let b = p.var_bounds();
 
         for (j, c) in self.columns.iter().enumerate() {
             let owner = c.owners;
@@ -182,11 +247,7 @@ impl Spatial {
                 .position(|v| v.is_none_or(|x| x == c.component))?;
             axes[side] = Some(c.component);
             claim(job, side, j)?;
-            let low = integer(b.lower()[j])?;
-            let high = integer(b.upper()[j])?;
-
-            let width = i32::from(c.width?);
-            agree(&mut sizes[side], u8::try_from(high - low + width).ok()?)?;
+            agree(&mut sizes[side], c.room)?;
         }
 
         Some([sizes[0]?, sizes[1]?])
@@ -205,10 +266,9 @@ pub(super) fn select<const M: usize>(
     }
 
     for group in choices {
-        let z = group.iter().find(|z| {
-            z.edge(edges)
-                .is_some_and(|e| x[e.to] - x[e.from] >= f64::from(e.distance))
-        })?;
+        let z = group
+            .iter()
+            .find(|z| z.edge(edges).is_some_and(|e| e.holds(x)))?;
         x[z.column()] = f64::from(!z.zero);
     }
     Some(())
