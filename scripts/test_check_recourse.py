@@ -43,7 +43,10 @@ class RecourseChecks(unittest.TestCase):
     def test_pinned_inputs_and_new_families(self):
         first = {}
         names = set()
-        for panel, size in (("sample", 3200), ("holdout", 640)):
+        panels = {"sample": 3200, "holdout": 640, "stress": 480, "validation": 800}
+        self.assertEqual(list(panels), list(sample.GROUPS))
+        self.assertEqual(tuple(f"recourse-{k}" for k in panels), forms.RECOURSE)
+        for panel, size in panels.items():
             records = list(sample.references(panel))
             self.assertEqual(len(records), size)
             for record in records:
@@ -53,7 +56,9 @@ class RecourseChecks(unittest.TestCase):
                 suite, seed = name.rsplit("-", 1)
                 first.setdefault(suite, record)
                 self.assertEqual(sample.instance(record), mps(sample.vary(suite, int(seed))))
-        self.assertEqual(set(first), set(sample.BASIC + sample.VARIANTS + sample.EXTRA))
+        self.assertEqual(
+            set(first), set(sample.BASIC + sample.VARIANTS + sample.EXTRA + sample.STRESS)
+        )
         for suite, record in first.items():
             with self.subTest(suite=suite):
                 value = highs_objective(sample.instance(record))
@@ -62,23 +67,34 @@ class RecourseChecks(unittest.TestCase):
             sample.instance(dict(first["triple"], sha256="0" * 64))
 
     def test_recurring_costs_use_the_original_coordinates(self):
-        name = "triple-2526098"
+        for panel, name in (
+            ("sample", "triple-2526098"),
+            ("stress", "tiered-87394396"),
+            ("stress", "discount-87394225"),
+            ("stress", "partial-87394465"),
+        ):
+            with self.subTest(name=name):
+                self.check_cost_transfer(panel, name)
+
+    def check_cost_transfer(self, panel, name):
         args, cases, orders = forms.selection(
             argparse.ArgumentParser(),
             [
-                "--panel", "recourse-sample", "--only", name,
+                "--panel", f"recourse-{panel}", "--only", name,
                 "--form", "mixed-prices", "--orders", "97352",
             ],
         )
         self.assertEqual(len(cases), 1)
         case, reference = cases[0]
         self.assertEqual(case["name"], name)
-        self.assertAlmostEqual(float(reference["objective"]), 122)
+        expected = float(reference["objective"])
+        if name == "triple-2526098":
+            self.assertAlmostEqual(expected, 122)
         with TemporaryDirectory() as tmp:
             original, variant, _ = forms.prepare(case, Path(tmp), args.form, orders[0])
             self.assertNotEqual(original.read_text(), variant.read_text())
             for path in (original, variant):
-                self.assertAlmostEqual(highs_objective(path.read_text()), 122)
+                self.assertAlmostEqual(highs_objective(path.read_text()), expected)
 
     def test_reference_order_and_length_are_checked(self):
         with TemporaryDirectory() as tmp:

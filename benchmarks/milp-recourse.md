@@ -28,6 +28,15 @@ The comparison never passes these objectives to jkopt.
   marginal prices of individual routes, let one tariff plane
   overtake an intermediate plane, or send an entire demand
   through a secondary branch regardless of its primary route.
+- `recourse-stress` has 48 cases for each of ten additional
+  families. They can change the relative costs of routes between
+  tariff tiers, skip a tier, or introduce additional cost planes.
+  Other cases add response fees, remove some primary fees, constrain
+  a small fraction of a load or combine several of these changes.
+- `recourse-validation` uses 80 further seeds in each of those ten
+  families. The 800 cases and their independent objective values
+  were fixed before testing jkopt on this group. No trial depends
+  on the result of an earlier solve.
 
 The [reader](../scripts/check_recourse_sample.py) rebuilds the MPS
 from the family and seed. It verifies the digest before the

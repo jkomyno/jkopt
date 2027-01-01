@@ -22,6 +22,11 @@ VARIANTS = (
     "multi", "triple", "eighth", "balanced", "tiny", "varied",
 )
 EXTRA = ("oblique", "overtake", "early", "bundled")
+STRESS = (
+    "tilted", "discount", "enter", "leap", "tiered",
+    "responses", "partial", "narrow", "spread", "blended",
+)
+GROUPS = ("sample", "holdout", "stress", "validation")
 
 
 def schedule():
@@ -40,9 +45,88 @@ def schedule():
         for i, suite in enumerate(suites):
             for seed in range(first + i * count, first + (i + 1) * count):
                 yield "holdout", suite, seed
+    for group, first, n in (("stress", 87_394_177, 48), ("validation", 530_917_623, 80)):
+        for i, suite in enumerate(STRESS):
+            for seed in range(first + i * n, first + (i + 1) * n):
+                yield group, suite, seed
 
 
 def vary(suite, seed):
+    if suite in STRESS:
+        return stress(suite, seed)
+    return standard(suite, seed)
+
+
+def stress(suite, seed):
+    multiple = suite in ("spread", "blended")
+    base = "mixed" if suite == "partial" else "split"
+    if multiple:
+        base = "multi"
+    case = standard(base, seed)
+    rng = Random(seed + 192_857_761)
+    rows, cols = case.rows, case.cols
+    if suite == "partial":
+        # Include both optional and free primary routes.
+        for name, col in cols.items():
+            if name.startswith("sp") and (name.endswith("_0") or rng.randrange(3) == 0):
+                col.pop("obj", None)
+        return case
+    if suite == "narrow":
+        # A non-integral cap can leave only a small fraction for the second route.
+        kind, side = rows["limit"]
+        amount = abs(rows["d0"][1])
+        rows["limit"] = kind, math.copysign(amount - 2 ** -rng.randint(2, 8), side)
+        return case
+    if suite in ("responses", "blended"):
+        for name, col in cols.items():
+            if name.startswith("sb"):
+                value = rng.randrange(-8, 24) / 8
+                if value:
+                    col["obj"] = value
+        if suite == "responses":
+            return case
+
+    for z in range(case.resources):
+        peak = cols[f"z{z}"]
+        prefix = f"t{z}_"
+        keys = [k for k in peak if k.startswith(prefix)]
+        first = keys[0]
+        used = [
+            col for name, col in cols.items()
+            if name.startswith(("p", "b")) and first in col
+        ]
+        if suite == "leap":
+            # Make the next price increase early enough to skip the middle rate.
+            for k in keys[2:]:
+                kind, rhs = rows[k]
+                rows[k] = kind, rhs / 2
+        elif suite == "tiered":
+            # Introduce two further load axes with distinct active routes.
+            for index in range(2):
+                k = prefix + str(len(keys) + index)
+                kind, side = rows[keys[-1]]
+                rows[k] = kind, side * (index + 2)
+                peak[k] = peak[keys[-1]]
+                for col in used:
+                    col[k] = col[keys[-1]] * rng.choice((0.5, 1, 2, 4))
+        elif suite == "enter":
+            # A new marginal cost on a route with no initial usage.
+            unused = [c for name, c in cols.items() if name.startswith("p") and first not in c]
+            if unused:
+                col = rng.choice(unused)
+                k = keys[-1]
+                col[k] = -peak[k] * rng.choice((0.25, 0.5, 1))
+        elif suite == "discount":
+            col = rng.choice(used)
+            col[keys[1]] *= 1 / 8
+        else:
+            for k in keys[1:]:
+                for col in used:
+                    col[k] *= rng.choice((0.5, 0.75, 1, 1.25, 2))
+    return case
+
+
+def standard(suite, seed):
     if suite in BASIC:
         return generate(seed, suite)
     if suite not in VARIANTS + EXTRA:
@@ -135,7 +219,7 @@ def instance(record):
 
 
 def references(panel, path=DATA):
-    if panel not in ("sample", "holdout"):
+    if panel not in GROUPS:
         raise ValueError(f"unknown recourse panel {panel}")
     with path.open() as f:
         rows = csv.DictReader(f, delimiter="\t")
@@ -167,7 +251,7 @@ def main():
 
     requested = set(args.only or ())
     checked = set()
-    for group in ("sample", "holdout"):
+    for group in GROUPS:
         for record in references(group):
             name = record["name"]
             if requested and name not in requested:

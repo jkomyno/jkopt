@@ -28,6 +28,7 @@ SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 REPRICED = ("prices", "mixed-prices")
 COPIED = ("copies", "mixed-copies", "mixed-prices")
+RECOURSE = ("recourse-sample", "recourse-holdout", "recourse-stress", "recourse-validation")
 GENERAL_ONLY = ("origins", "positive-origins")
 ORIGINS = (*GENERAL_ONLY, "mixed-origins")
 SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", *ORIGINS)
@@ -520,7 +521,7 @@ def generated_references(seed, count, panel):
 
 
 def inputs(panel):
-    if panel in ("recourse-sample", "recourse-holdout"):
+    if panel in RECOURSE:
         from check_recourse_sample import references
 
         return [(record, record) for record in references(panel.removeprefix("recourse-"))]
@@ -678,7 +679,7 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
         "--panel",
         choices=(
             "sample", "compact", "shipment-sample",
-            "recourse-sample", "recourse-holdout", *GENERATED,
+            *RECOURSE, *GENERATED,
         ),
         default="sample",
     )
