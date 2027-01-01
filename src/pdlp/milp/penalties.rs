@@ -27,6 +27,23 @@ impl Signed {
         self.positive & !other.negative == 0 && other.positive & !self.negative == 0
     }
 
+    // A fourth row must be negative on every remaining positive
+    // coordinate. Intersect the incidence lists 64 rows at a time,
+    // keeping only later rows so the two switches are distinct.
+    fn partners(self, neg: &[u64; 64], mut active: u64, word: usize, first: usize) -> u64 {
+        if word == first / 64 {
+            active &= !1u64 << (first % 64);
+        }
+        for feature in bits(self.positive) {
+            active &= neg[feature];
+
+            if active == 0 {
+                break;
+            }
+        }
+        active
+    }
+
     fn pair(self, other: Self) -> Pair {
         Pair {
             single: Self {
@@ -99,9 +116,21 @@ impl Search<'_> {
     fn pairs(&mut self, keep: u32, mut total: f64, stop: &impl Fn() -> bool) -> Option<f64> {
         let mut price = [0.; MAX_ROWS];
 
-        for (x, row) in price.iter_mut().zip(self.right) {
-            if row.conflicts & keep == 0 {
-                *x = row.price;
+        let mut active = [0u64; MAX_ROWS / 64];
+        let mut neg = [[0u64; 64]; MAX_ROWS / 64];
+        let words = self.right.len().div_ceil(64);
+
+        for (u, a) in self.right.iter().enumerate() {
+            if a.conflicts & keep != 0 {
+                continue;
+            }
+
+            price[u] = a.price;
+            let bit = 1u64 << (u % 64);
+            active[u / 64] |= bit;
+
+            for feature in bits(a.terms.negative) {
+                neg[u / 64][feature] |= bit;
             }
         }
 
@@ -113,22 +142,38 @@ impl Search<'_> {
                     return None;
                 }
 
+                self.work = self.work.checked_sub(self.right.len())?;
+
                 for (u, a) in self.right.iter().enumerate() {
                     if price[u] == 0. {
                         continue;
                     }
+
                     let Some(need) = left.remaining(a.terms) else {
                         continue;
                     };
-                    self.work = self.work.checked_sub(self.right.len() - u)?;
+
+                    self.work = self.work.checked_sub(words)?;
                     let (p, rest) = price[u..].split_first_mut()?;
 
-                    for (q, b) in rest.iter_mut().zip(&self.right[u + 1..]) {
-                        if *q > 0. && need.opposes(b.terms) {
+                    'partners: for word in u / 64..words {
+                        let eligible = need.partners(&neg[word], active[word], word, u);
+
+                        for offset in bits(eligible) {
+                            let v = 64 * word + offset;
+
+                            if self.right[v].terms.positive & !need.negative != 0 {
+                                continue;
+                            }
+                            let q = &mut rest[v - u - 1];
                             charge(&mut total, p, q);
 
+                            if *q == 0. {
+                                active[word] &= !(1 << offset);
+                            }
                             if *p == 0. {
-                                break;
+                                active[u / 64] &= !(1 << (u % 64));
+                                break 'partners;
                             }
                         }
                     }

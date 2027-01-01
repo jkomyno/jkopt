@@ -130,3 +130,19 @@ fn interrupted_and_nonstrict_requirements_do_not_fix_any_switch() {
     p.set_row_bounds(Bounds::at_least(rhs).unwrap()).unwrap();
     assert!(split(&p, &IDS, || false).is_none());
 }
+
+#[test]
+fn residual_masks_exclude_the_same_and_previous_switches_across_words() {
+    let mut neg = [0; 64];
+    neg[2] = 0b1111;
+    neg[63] = 0b1101;
+    let terms = Signed {
+        positive: (1 << 63) | 4,
+        negative: 0,
+    };
+
+    assert_eq!(terms.partners(&neg, !0, 0, 63), 0);
+    assert_eq!(terms.partners(&neg, !0, 1, 63), 0b1101);
+    assert_eq!(terms.partners(&neg, 0b0111, 1, 64), 0b0100);
+    assert_eq!(terms.partners(&neg, !0, 1, 67), 0);
+}
