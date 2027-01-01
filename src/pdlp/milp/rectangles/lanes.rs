@@ -104,7 +104,11 @@ fn by_rate(floor: &Floor) -> [Task; N] {
             prev: N,
         };
     }
-    let used = &mut tasks[..floor.jobs.len()];
+    rate_order(&mut tasks[..floor.jobs.len()]);
+    tasks
+}
+
+fn rate_order(used: &mut [Task]) {
     // For two neighbors a,b the only variable cross term is
     // duration(a) * weight(b) or duration(b) * weight(a). On every
     // lane an optimal order therefore follows this same global list.
@@ -113,8 +117,43 @@ fn by_rate(floor: &Floor) -> [Task; N] {
             .cmp(&(i64::from(b.duration) * a.weight))
             .then(b.duration.cmp(&a.duration))
     });
+}
 
-    tasks
+// The pair charge min(d_i*w_j, d_j*w_i) is invariant under
+// exchanging durations with weights. This reverses rate order.
+// A long equal-rate prefix has many nearly indistinguishable ways
+// to spread its load. Leave it for last so earlier decisions have
+// different marginal costs. Rebuild the schedule in original units.
+fn transpose(jobs: &mut [Task], count: usize) -> bool {
+    let tie =
+        |x: Task, y: &Task| x.weight * i64::from(y.duration) == y.weight * i64::from(x.duration);
+
+    let front = jobs.iter().take_while(|j| tie(jobs[0], j)).count();
+    let back = jobs
+        .iter()
+        .rev()
+        .take_while(|j| tie(jobs[jobs.len() - 1], j))
+        .count();
+
+    // Below one price bin of relative spread the shorter time
+    // horizon usually gives a sharper bound. Keep it in input units.
+    let bins = prices::INITIAL as i64;
+    let reverse = front > count
+        && front > back
+        && jobs[0].duration != jobs[front - 1].duration
+        && jobs[jobs.len() - 1].rate * bins < jobs[0].rate * (bins - 1);
+
+    if reverse {
+        for j in jobs.iter_mut() {
+            let weight = j.weight;
+            j.weight = i64::from(j.duration);
+            j.duration = weight as u32;
+            j.rate = SCALE * j.weight / weight;
+        }
+        rate_order(jobs);
+    }
+
+    reverse
 }
 
 fn prepare(jobs: &mut [Task]) {
@@ -330,7 +369,7 @@ impl Search<'_> {
         )
     }
 
-    fn assign(&mut self, offset: u8, assignment: &mut [u8; N]) -> Option<i64> {
+    fn assign(&mut self, offset: u8, assignment: &mut [u8; N], reversed: bool) -> Option<i64> {
         let jobs = self.jobs;
 
         if self.count == 1
@@ -356,6 +395,8 @@ impl Search<'_> {
         if first.weight * i64::from(last.duration) == last.weight * i64::from(first.duration) {
             let mut bounds = Balance::new(jobs, self.count);
             self.visit(0, [0; LANES], 0, &mut Filter::Equal(&mut bounds))?;
+        } else if reversed {
+            self.priced()?;
         } else if let Some(bounds) = quota::Quota::new(jobs, self.count) {
             self.visit(0, [0; LANES], 0, &mut Filter::Quota(&bounds))?;
         } else if let Some(bounds) = residual::Residual::new(jobs, self.count) {
@@ -399,6 +440,7 @@ impl Work<'_> {
             return None;
         }
 
+        let reversed = transpose(jobs, count);
         prepare(jobs);
         let mut search = Search {
             jobs,
@@ -411,7 +453,7 @@ impl Work<'_> {
             visits: self.visits,
             known: [([0; LANES], i64::MAX); CACHE],
         };
-        let cost = search.assign(offset, assignment)?;
+        let cost = search.assign(offset, assignment, reversed)?;
         self.visits = search.visits;
 
         Some(cost)
@@ -462,11 +504,12 @@ impl Work<'_> {
 
 pub(super) fn solve(floor: &Floor, stop: &dyn Fn() -> bool) -> Option<(Plan, Placement)> {
     let grid = Grid::build(floor)?;
-    let mut sorted = by_rate(floor);
-    let jobs = &mut sorted[..floor.jobs.len()];
+    let sorted = by_rate(floor);
+    let mut worklist = sorted;
+    let jobs = &mut worklist[..floor.jobs.len()];
     let mut work = Work { visits: 0, stop };
     let (lanes, best) = work.assign(jobs, grid.count)?;
-    let result = grid.place(jobs, &lanes);
+    let result = grid.place(&sorted[..floor.jobs.len()], &lanes);
     debug_assert_eq!(result.0.delay, best);
 
     Some(result)

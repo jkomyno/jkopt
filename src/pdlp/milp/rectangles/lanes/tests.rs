@@ -287,3 +287,33 @@ fn forward_and_reversed_start_bounds_allow_every_partial_optimum() {
         }
     }
 }
+
+#[test]
+fn transposition_keeps_lane_charges_and_restores_original_times() {
+    for seed in 0..18 {
+        let mut floor = generated(seed, 8);
+
+        for (i, j) in floor.jobs.iter_mut().enumerate() {
+            j.duration = (2000 + i * 6) as u16;
+            j.weight = i64::from(j.duration) * if i < 6 { 481 } else { 17 };
+        }
+
+        let count = 2 + seed % 3;
+        let mut reversed = by_rate(&floor);
+        assert!(transpose(&mut reversed[..8], count));
+        assert!(
+            reversed[0].duration > u32::from(u16::MAX)
+                || reversed[7].duration > u32::from(u16::MAX)
+        );
+        let best = partition(&floor.jobs, count);
+        let (plan, _) = solve(&floor, &|| false).unwrap();
+        assert_eq!(plan.delay, best);
+        let restored = floor
+            .jobs
+            .iter()
+            .zip(plan.starts)
+            .map(|(j, start)| j.weight * i64::from(start))
+            .sum::<i64>();
+        assert_eq!(restored, best);
+    }
+}

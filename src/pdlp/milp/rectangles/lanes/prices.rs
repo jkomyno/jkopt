@@ -13,7 +13,7 @@
 
 use super::{LANES, N, Task};
 
-const INITIAL: usize = 512;
+pub(super) const INITIAL: usize = 512;
 const BINS: usize = 2 * INITIAL;
 const DENSE: usize = 8192;
 
