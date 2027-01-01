@@ -57,6 +57,11 @@ fn enumerate(
 
 #[test]
 fn signed_weighted_switches_match_exhaustive_coordinates_and_subsets() {
+    compare_switches(false);
+    compare_switches(true);
+}
+
+fn compare_switches(reverse: bool) {
     let mut draw = random_index(135773);
     let mut interior = 0;
 
@@ -134,8 +139,19 @@ fn signed_weighted_switches_match_exhaustive_coordinates_and_subsets() {
         let expected = enumerate(&arcs, &groups, &cost[CLOCKS..FIRST], preferred);
         let mut lower = vec![0.; COLS];
         let mut upper = vec![1.; COLS];
-        lower[..CLOCKS].fill(-1.);
-        upper[..CLOCKS].fill(2.);
+        // Reversing any subset of the clock axes preserves the
+        // exhaustive reference and can turn differences into sums.
+        let flip = |j: usize| reverse && j < CLOCKS && (seed >> j) & 1 == 1;
+
+        for j in 0..CLOCKS {
+            (lower[j], upper[j]) = if flip(j) { (-2., 1.) } else { (-1., 2.) };
+        }
+
+        for (_, j, value) in &mut entries {
+            if flip(*j) {
+                *value = -*value;
+            }
+        }
 
         let sign = if seed % 2 == 0 { 1. } else { -1. };
         let build = if sign > 0. {
@@ -441,6 +457,48 @@ fn binary_time_windows_match_shifted_integer_clocks() {
             assert_eq!(result.incumbent.unwrap().violation, 0.);
         }
     }
+}
+
+#[test]
+fn a_complemented_binary_clock_can_require_a_reversed_difference() {
+    // At a = 1, x - (1 - y) must be at least one, forcing x = y = 1.
+    // Negating the second clock restores an ordinary difference.
+    let model = |coefficient| {
+        Problem::maximize(
+            vec![0., 0., 0., 1.],
+            Csr::from_triplets(
+                3,
+                4,
+                [
+                    (0, 0, 1.),
+                    (0, 1, 1.),
+                    (0, 2, -2.),
+                    (1, 0, 1.),
+                    (1, 1, coefficient),
+                    (2, 2, 1.),
+                    (2, 3, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::at_least(vec![0., -3., 0.]).unwrap(),
+            Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let ids = [0, 1, 2, 3];
+    let p = model(1.);
+    let point = solve(&p, &ids, || false).unwrap();
+    assert_eq!(point.x, [1.; 4]);
+    assert_eq!(point.objective, 1.);
+    let result = crate::solve_milp(&p, &ids, crate::Settings::default(), 1).unwrap();
+    assert_eq!(result.status, crate::MilpStatus::Optimal);
+    assert_eq!(result.best_bound, Some(1.));
+    assert_eq!((result.nodes, result.iterations), (0, 0));
+
+    // Contradictory directions or unequal slopes cannot be signed.
+    assert!(solve(&model(-1.), &ids, || false).is_none());
+    assert!(solve(&model(2.), &ids, || false).is_none());
 }
 
 #[test]

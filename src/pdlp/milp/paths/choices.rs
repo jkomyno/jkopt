@@ -4,7 +4,11 @@
 //! A positive cycle excludes only the decisions that explain it. Reuse
 //! these exclusions in the search for the highest total reward.
 
-use super::super::{Incumbent, Problem, candidate, integral::gcd, units};
+use super::super::{
+    Incumbent, Problem, candidate,
+    integral::{Signs, gcd},
+    units,
+};
 
 mod capacity;
 mod cuts;
@@ -39,7 +43,10 @@ struct Arc {
 enum Column {
     #[default]
     Free,
-    Clock(u16),
+    Clock {
+        vertex: u16,
+        reversed: bool,
+    },
     Reward {
         bit: u64,
         one: bool,
@@ -135,7 +142,7 @@ impl Choices {
 // Find a common power-of-two clock unit after stripping each row multiplier.
 // If a/b is an exact dyadic, its exponent is the difference of the
 // exponents of a and b. The actual division is checked separately.
-fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64)> {
+fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64, bool)> {
     let mut least = i32::MAX;
     let mut include = |v: f64, offset: i32| {
         if v != 0. && v.is_finite() {
@@ -148,6 +155,7 @@ fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64)> {
     };
 
     let mut rows = 0;
+    let mut signed = false;
 
     for i in 0..p.num_rows() {
         let (js, values) = p.constraints().row(i);
@@ -165,6 +173,8 @@ fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64)> {
         for (&j, &a) in js.iter().zip(values) {
             if binary[j as usize] {
                 include(a, exponent)?;
+            } else if j != js[k] && a == scale {
+                signed = true;
             }
         }
 
@@ -193,7 +203,40 @@ fn clock_units(p: &Problem, binary: &[bool]) -> Option<(usize, f64)> {
     } else {
         return None;
     };
-    Some((rows, tick))
+    Some((rows, tick, signed))
+}
+
+// A change of coordinates can reverse individual clocks. Find a
+// consistent orientation in each connected component. Only models
+// containing a same-sign pair need this pass or its temporary storage.
+fn orient(p: &Problem, cols: &mut [Column], vertices: usize) -> Option<()> {
+    let mut signs = Signs::new(vertices);
+
+    for i in 0..p.num_rows() {
+        let (js, values) = p.constraints().row(i);
+        let mut first = None;
+
+        for (&j, &a) in js.iter().zip(values) {
+            if let Column::Clock { vertex, .. } = cols[j as usize] {
+                let v = usize::from(vertex);
+
+                if let Some((u, b)) = first {
+                    if !signs.join(u, v, a == b) {
+                        return None;
+                    }
+                } else {
+                    first = Some((v, a));
+                }
+            }
+        }
+    }
+
+    for col in cols {
+        if let Column::Clock { vertex, reversed } = col {
+            *reversed = signs.root(usize::from(*vertex)).1;
+        }
+    }
+    Some(())
 }
 
 fn integer(value: f64, tick: f64) -> Option<i32> {
@@ -217,7 +260,7 @@ fn rewards(p: &Problem, ids: &[usize], cols: &mut [Column]) -> Option<Choices> {
     for &j in ids {
         let c = p.objective()[j];
 
-        if c == 0. || matches!(cols[j], Column::Clock(_)) {
+        if c == 0. || matches!(cols[j], Column::Clock { .. }) {
             continue;
         }
         if !c.is_normal() || count == 64 {
@@ -284,8 +327,17 @@ fn difference(
             let a = sign * value;
 
             match columns[j] {
-                Column::Clock(v) if a == scale && to == 0 => to = v,
-                Column::Clock(v) if a == -scale && from == 0 => from = v,
+                Column::Clock { vertex, reversed } => {
+                    let step = if reversed { -a } else { a };
+
+                    if step == scale && to == 0 {
+                        to = vertex;
+                    } else if step == -scale && from == 0 {
+                        from = vertex;
+                    } else {
+                        return None;
+                    }
+                }
                 Column::Free | Column::Switch { .. } if gate.is_none() => {
                     gate = Some((j, integer(units::quotient(a, scale)?, tick)?));
                 }
@@ -423,32 +475,53 @@ impl Model {
             return None;
         }
 
-        let (rows, tick) = clock_units(p, binary)?;
+        let (rows, tick, signed) = clock_units(p, binary)?;
 
         let mut columns = vec![Column::Free; n];
-        let mut graph = Distances::new(clocks + 1);
         let mut index = 0;
 
         for (j, col) in columns.iter_mut().enumerate() {
-            if binary[j] {
-                continue;
+            if !binary[j] {
+                index += 1;
+                *col = Column::Clock {
+                    vertex: index,
+                    reversed: false,
+                };
             }
+        }
 
-            index += 1;
-            *col = Column::Clock(index);
+        if signed {
+            orient(p, &mut columns, clocks + 1)?;
+        }
 
-            if bounds.lower()[j].is_finite() {
+        let mut graph = Distances::new(clocks + 1);
+
+        for (j, &col) in columns.iter().enumerate() {
+            let Column::Clock {
+                vertex: index,
+                reversed,
+            } = col
+            else {
+                continue;
+            };
+            let (lo, hi) = if reversed {
+                (-bounds.upper()[j], -bounds.lower()[j])
+            } else {
+                (bounds.lower()[j], bounds.upper()[j])
+            };
+
+            if lo.is_finite() {
                 graph.insert(Arc {
                     from: 0,
                     to: index,
-                    lag: integer(bounds.lower()[j], tick)?,
+                    lag: integer(lo, tick)?,
                 });
             }
-            if bounds.upper()[j].is_finite() {
+            if hi.is_finite() {
                 graph.insert(Arc {
                     from: index,
                     to: 0,
-                    lag: integer(-bounds.upper()[j], tick)?,
+                    lag: integer(-hi, tick)?,
                 });
             }
         }
@@ -486,7 +559,7 @@ impl Model {
         graph.close(stop)?;
 
         for (j, col) in columns.iter().enumerate() {
-            if let Column::Clock(v) = *col
+            if let Column::Clock { vertex: v, .. } = *col
                 && p.objective()[j] != 0.
                 && !graph.fixed(0, v)
             {
@@ -537,7 +610,10 @@ impl Model {
             .columns
             .iter()
             .map(|&col| match col {
-                Column::Clock(i) => self.tick * f64::from(point[usize::from(i)] - point[0]),
+                Column::Clock { vertex, reversed } => {
+                    let time = point[usize::from(vertex)] - point[0];
+                    self.tick * f64::from(if reversed { -time } else { time })
+                }
                 Column::Reward { bit, one } => f64::from((mask & bit != 0) == one),
                 Column::Switch { one, active, .. } => f64::from(active == one),
                 Column::Free => 0.,
