@@ -1,0 +1,269 @@
+table	tool	baseline	candidate	options
+sample-original	jkopt	eea96095	fb309941	--panel sample --orders original --rounds 5
+sample-mixed-prices	jkopt	eea96095	fb309941	--panel sample --form mixed-prices --orders 35771401 5478213 90375012
+sample-prices	jkopt	eea96095	fb309941	--panel sample --form prices --orders 35771401 5478213 90375012
+sample-ordered	jkopt	eea96095	fb309941	--panel sample --form ordered --orders 35771401 5478213 90375012
+sample-mixed	jkopt	eea96095	fb309941	--panel sample --form mixed --orders 35771401 5478213 90375012
+sample-mixed-objective	jkopt	eea96095	fb309941	--panel sample --form mixed-objective --orders 35771401 5478213 90375012
+sample-mixed-shifted	jkopt	eea96095	fb309941	--panel sample --form mixed-shifted --orders 35771401 5478213 90375012
+sample-mixed-copies	jkopt	eea96095	fb309941	--panel sample --form mixed-copies --orders 35771401 5478213 90375012
+sample-objective	jkopt	eea96095	fb309941	--panel sample --form objective --orders 35771401 5478213 90375012
+sample-signed	jkopt	eea96095	fb309941	--panel sample --form signed --orders 35771401 5478213 90375012
+sample-redundant	jkopt	eea96095	fb309941	--panel sample --form redundant --orders 35771401 5478213 90375012
+sample-split	jkopt	eea96095	fb309941	--panel sample --form split --orders 35771401 5478213 90375012
+sample-odd	jkopt	eea96095	fb309941	--panel sample --form odd --orders 35771401 5478213 90375012
+sample-slack	jkopt	eea96095	fb309941	--panel sample --form slack --orders 35771401 5478213 90375012
+sample-expanded	jkopt	eea96095	fb309941	--panel sample --form expanded --orders 35771401 5478213 90375012
+sample-complement	jkopt	eea96095	fb309941	--panel sample --form complement --orders 35771401 5478213 90375012
+sample-mixed-complement	jkopt	eea96095	fb309941	--panel sample --form mixed-complement --orders 35771401 5478213 90375012
+sample-shifted	jkopt	eea96095	fb309941	--panel sample --form shifted --orders 35771401 5478213 90375012
+sample-copies	jkopt	eea96095	fb309941	--panel sample --form copies --orders 35771401 5478213 90375012
+sample-origins	jkopt	eea96095	fb309941	--panel sample --form origins --orders 35771401 5478213 90375012
+sample-positive-origins	jkopt	eea96095	fb309941	--panel sample --form positive-origins --orders 35771401 5478213 90375012
+sample-mixed-origins	jkopt	eea96095	fb309941	--panel sample --form mixed-origins --orders 35771401 5478213 90375012
+compact-original	jkopt	eea96095	fb309941	--panel compact --orders original --rounds 5
+compact-short	jkopt	eea96095	fb309941	--panel compact --orders reverse 9027122 --nodes 64
+conflicts-mixed-prices	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-prices --orders 35771401 5478213 90375012
+conflicts-prices	jkopt	eea96095	fb309941	--panel compact --only neos17 --form prices --orders 35771401 5478213 90375012
+conflicts-ordered	jkopt	eea96095	fb309941	--panel compact --only neos17 --form ordered --orders 35771401 5478213 90375012
+conflicts-mixed	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed --orders 35771401 5478213 90375012
+conflicts-mixed-objective	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-objective --orders 35771401 5478213 90375012
+conflicts-mixed-shifted	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-shifted --orders 35771401 5478213 90375012
+conflicts-mixed-copies	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-copies --orders 35771401 5478213 90375012
+conflicts-objective	jkopt	eea96095	fb309941	--panel compact --only neos17 --form objective --orders 35771401 5478213 90375012
+conflicts-signed	jkopt	eea96095	fb309941	--panel compact --only neos17 --form signed --orders 35771401 5478213 90375012
+conflicts-redundant	jkopt	eea96095	fb309941	--panel compact --only neos17 --form redundant --orders 35771401 5478213 90375012
+conflicts-split	jkopt	eea96095	fb309941	--panel compact --only neos17 --form split --orders 35771401 5478213 90375012
+conflicts-odd	jkopt	eea96095	fb309941	--panel compact --only neos17 --form odd --orders 35771401 5478213 90375012
+conflicts-slack	jkopt	eea96095	fb309941	--panel compact --only neos17 --form slack --orders 35771401 5478213 90375012
+conflicts-expanded	jkopt	eea96095	fb309941	--panel compact --only neos17 --form expanded --orders 35771401 5478213 90375012
+conflicts-complement	jkopt	eea96095	fb309941	--panel compact --only neos17 --form complement --orders 35771401 5478213 90375012
+conflicts-mixed-complement	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-complement --orders 35771401 5478213 90375012
+conflicts-shifted	jkopt	eea96095	fb309941	--panel compact --only neos17 --form shifted --orders 35771401 5478213 90375012
+conflicts-copies	jkopt	eea96095	fb309941	--panel compact --only neos17 --form copies --orders 35771401 5478213 90375012
+conflicts-origins	jkopt	eea96095	fb309941	--panel compact --only neos17 --form origins --orders 35771401 5478213 90375012
+conflicts-positive-origins	jkopt	eea96095	fb309941	--panel compact --only neos17 --form positive-origins --orders 35771401 5478213 90375012
+conflicts-mixed-origins	jkopt	eea96095	fb309941	--panel compact --only neos17 --form mixed-origins --orders 35771401 5478213 90375012
+one-small	jkopt	eea96095	fb309941	--panel penalty-small --seed 7500312 --count 120 --orders original reverse 661729 --nodes 1
+full-small	jkopt	eea96095	fb309941	--panel penalty-small --seed 7500312 --count 120 --orders original reverse 661729 --nodes 10000
+one-groups	jkopt	eea96095	fb309941	--panel penalty-groups --seed 7500312 --count 120 --orders original reverse 661729 --nodes 1
+full-groups	jkopt	eea96095	fb309941	--panel penalty-groups --seed 7500312 --count 120 --orders original reverse 661729 --nodes 10000
+rewrite-small-mixed-prices	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-prices --orders 6910033 32819177 --nodes 1
+rewrite-small-prices	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form prices --orders 6910033 32819177 --nodes 1
+rewrite-small-ordered	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form ordered --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed-objective	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-objective --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed-shifted	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-shifted --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed-copies	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-copies --orders 6910033 32819177 --nodes 1
+rewrite-small-objective	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form objective --orders 6910033 32819177 --nodes 1
+rewrite-small-signed	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form signed --orders 6910033 32819177 --nodes 1
+rewrite-small-redundant	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form redundant --orders 6910033 32819177 --nodes 1
+rewrite-small-split	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form split --orders 6910033 32819177 --nodes 1
+rewrite-small-odd	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form odd --orders 6910033 32819177 --nodes 1
+rewrite-small-slack	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form slack --orders 6910033 32819177 --nodes 1
+rewrite-small-expanded	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form expanded --orders 6910033 32819177 --nodes 1
+rewrite-small-complement	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form complement --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed-complement	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-complement --orders 6910033 32819177 --nodes 1
+rewrite-small-shifted	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form shifted --orders 6910033 32819177 --nodes 1
+rewrite-small-copies	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form copies --orders 6910033 32819177 --nodes 1
+rewrite-small-origins	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form origins --orders 6910033 32819177 --nodes 1
+rewrite-small-positive-origins	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form positive-origins --orders 6910033 32819177 --nodes 1
+rewrite-small-mixed-origins	jkopt	eea96095	fb309941	--panel penalty-small --count 8 --seed 60753624 --form mixed-origins --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-prices	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-prices --orders 6910033 32819177 --nodes 1
+rewrite-groups-prices	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form prices --orders 6910033 32819177 --nodes 1
+rewrite-groups-ordered	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form ordered --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-objective	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-objective --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-shifted	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-shifted --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-copies	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-copies --orders 6910033 32819177 --nodes 1
+rewrite-groups-objective	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form objective --orders 6910033 32819177 --nodes 1
+rewrite-groups-signed	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form signed --orders 6910033 32819177 --nodes 1
+rewrite-groups-redundant	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form redundant --orders 6910033 32819177 --nodes 1
+rewrite-groups-split	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form split --orders 6910033 32819177 --nodes 1
+rewrite-groups-odd	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form odd --orders 6910033 32819177 --nodes 1
+rewrite-groups-slack	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form slack --orders 6910033 32819177 --nodes 1
+rewrite-groups-expanded	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form expanded --orders 6910033 32819177 --nodes 1
+rewrite-groups-complement	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form complement --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-complement	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-complement --orders 6910033 32819177 --nodes 1
+rewrite-groups-shifted	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form shifted --orders 6910033 32819177 --nodes 1
+rewrite-groups-copies	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form copies --orders 6910033 32819177 --nodes 1
+rewrite-groups-origins	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form origins --orders 6910033 32819177 --nodes 1
+rewrite-groups-positive-origins	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form positive-origins --orders 6910033 32819177 --nodes 1
+rewrite-groups-mixed-origins	jkopt	eea96095	fb309941	--panel penalty-groups --count 8 --seed 60753624 --form mixed-origins --orders 6910033 32819177 --nodes 1
+extra-small	jkopt	eea96095	fb309941	--panel penalty-small --seed 5317202 --count 240 --orders original reverse 35071325 --nodes 1
+extra-groups	jkopt	eea96095	fb309941	--panel penalty-groups --seed 5317202 --count 240 --orders original reverse 35071325 --nodes 1
+heap-short-sample	jkopt-heap	eea96095	fb309941	--panel sample --orders original --nodes 64
+heap-mix-sample	jkopt-heap	eea96095	fb309941	--panel sample --orders 4512093 --form mixed --nodes 64
+heap-short-compact	jkopt-heap	eea96095	fb309941	--panel compact --orders original reverse 8863138 --nodes 64
+heap-closed	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --orders original reverse 80341165 --nodes 4096
+heap-forms-mixed-prices	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-prices --orders 5478213 --nodes 4096
+heap-forms-prices	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form prices --orders 5478213 --nodes 4096
+heap-forms-ordered	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form ordered --orders 5478213 --nodes 4096
+heap-forms-mixed	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed --orders 5478213 --nodes 4096
+heap-forms-mixed-objective	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-objective --orders 5478213 --nodes 4096
+heap-forms-mixed-shifted	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-shifted --orders 5478213 --nodes 4096
+heap-forms-mixed-copies	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-copies --orders 5478213 --nodes 4096
+heap-forms-objective	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form objective --orders 5478213 --nodes 4096
+heap-forms-signed	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form signed --orders 5478213 --nodes 4096
+heap-forms-redundant	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form redundant --orders 5478213 --nodes 4096
+heap-forms-split	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form split --orders 5478213 --nodes 4096
+heap-forms-odd	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form odd --orders 5478213 --nodes 4096
+heap-forms-slack	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form slack --orders 5478213 --nodes 4096
+heap-forms-expanded	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form expanded --orders 5478213 --nodes 4096
+heap-forms-complement	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form complement --orders 5478213 --nodes 4096
+heap-forms-mixed-complement	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-complement --orders 5478213 --nodes 4096
+heap-forms-shifted	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form shifted --orders 5478213 --nodes 4096
+heap-forms-copies	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form copies --orders 5478213 --nodes 4096
+heap-forms-origins	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form origins --orders 5478213 --nodes 4096
+heap-forms-positive-origins	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form positive-origins --orders 5478213 --nodes 4096
+heap-forms-mixed-origins	jkopt-heap	eea96095	fb309941	--panel compact --only neos17 --form mixed-origins --orders 5478213 --nodes 4096
+heap-one-small	jkopt-heap	eea96095	fb309941	--panel penalty-small --seed 7500312 --count 50 --orders original reverse 661729 --nodes 1
+heap-full-small	jkopt-heap	eea96095	fb309941	--panel penalty-small --seed 7500312 --count 50 --orders original reverse 661729 --nodes 10000
+heap-one-groups	jkopt-heap	eea96095	fb309941	--panel penalty-groups --seed 7500312 --count 50 --orders original reverse 661729 --nodes 1
+heap-full-groups	jkopt-heap	eea96095	fb309941	--panel penalty-groups --seed 7500312 --count 50 --orders original reverse 661729 --nodes 10000
+heap-rewrite-small-mixed-prices	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-prices --orders 6910033 --nodes 1
+heap-rewrite-small-prices	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form prices --orders 6910033 --nodes 1
+heap-rewrite-small-ordered	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form ordered --orders 6910033 --nodes 1
+heap-rewrite-small-mixed	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed --orders 6910033 --nodes 1
+heap-rewrite-small-mixed-objective	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-objective --orders 6910033 --nodes 1
+heap-rewrite-small-mixed-shifted	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-shifted --orders 6910033 --nodes 1
+heap-rewrite-small-mixed-copies	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-copies --orders 6910033 --nodes 1
+heap-rewrite-small-objective	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form objective --orders 6910033 --nodes 1
+heap-rewrite-small-signed	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form signed --orders 6910033 --nodes 1
+heap-rewrite-small-redundant	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form redundant --orders 6910033 --nodes 1
+heap-rewrite-small-split	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form split --orders 6910033 --nodes 1
+heap-rewrite-small-odd	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form odd --orders 6910033 --nodes 1
+heap-rewrite-small-slack	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form slack --orders 6910033 --nodes 1
+heap-rewrite-small-expanded	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form expanded --orders 6910033 --nodes 1
+heap-rewrite-small-complement	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form complement --orders 6910033 --nodes 1
+heap-rewrite-small-mixed-complement	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-complement --orders 6910033 --nodes 1
+heap-rewrite-small-shifted	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form shifted --orders 6910033 --nodes 1
+heap-rewrite-small-copies	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form copies --orders 6910033 --nodes 1
+heap-rewrite-small-origins	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form origins --orders 6910033 --nodes 1
+heap-rewrite-small-positive-origins	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form positive-origins --orders 6910033 --nodes 1
+heap-rewrite-small-mixed-origins	jkopt-heap	eea96095	fb309941	--panel penalty-small --count 4 --seed 60753624 --form mixed-origins --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-prices	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-prices --orders 6910033 --nodes 1
+heap-rewrite-groups-prices	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form prices --orders 6910033 --nodes 1
+heap-rewrite-groups-ordered	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form ordered --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-objective	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-objective --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-shifted	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-shifted --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-copies	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-copies --orders 6910033 --nodes 1
+heap-rewrite-groups-objective	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form objective --orders 6910033 --nodes 1
+heap-rewrite-groups-signed	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form signed --orders 6910033 --nodes 1
+heap-rewrite-groups-redundant	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form redundant --orders 6910033 --nodes 1
+heap-rewrite-groups-split	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form split --orders 6910033 --nodes 1
+heap-rewrite-groups-odd	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form odd --orders 6910033 --nodes 1
+heap-rewrite-groups-slack	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form slack --orders 6910033 --nodes 1
+heap-rewrite-groups-expanded	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form expanded --orders 6910033 --nodes 1
+heap-rewrite-groups-complement	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form complement --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-complement	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-complement --orders 6910033 --nodes 1
+heap-rewrite-groups-shifted	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form shifted --orders 6910033 --nodes 1
+heap-rewrite-groups-copies	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form copies --orders 6910033 --nodes 1
+heap-rewrite-groups-origins	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form origins --orders 6910033 --nodes 1
+heap-rewrite-groups-positive-origins	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form positive-origins --orders 6910033 --nodes 1
+heap-rewrite-groups-mixed-origins	jkopt-heap	eea96095	fb309941	--panel penalty-groups --count 4 --seed 60753624 --form mixed-origins --orders 6910033 --nodes 1
+cuts-plain	jkopt	8eddda74	fb309941	--panel compact --only neos17 --orders original reverse --rounds 2
+cuts-pair-mixed-prices	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-prices --orders 4063107 9812574 21765892
+cuts-pair-prices	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form prices --orders 4063107 9812574 21765892
+cuts-pair-ordered	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form ordered --orders 4063107 9812574 21765892
+cuts-pair-mixed	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed --orders 4063107 9812574 21765892
+cuts-pair-mixed-objective	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-objective --orders 4063107 9812574 21765892
+cuts-pair-mixed-shifted	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-shifted --orders 4063107 9812574 21765892
+cuts-pair-mixed-copies	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-copies --orders 4063107 9812574 21765892
+cuts-pair-objective	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form objective --orders 4063107 9812574 21765892
+cuts-pair-signed	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form signed --orders 4063107 9812574 21765892
+cuts-pair-redundant	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form redundant --orders 4063107 9812574 21765892
+cuts-pair-split	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form split --orders 4063107 9812574 21765892
+cuts-pair-odd	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form odd --orders 4063107 9812574 21765892
+cuts-pair-slack	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form slack --orders 4063107 9812574 21765892
+cuts-pair-expanded	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form expanded --orders 4063107 9812574 21765892
+cuts-pair-complement	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form complement --orders 4063107 9812574 21765892
+cuts-pair-mixed-complement	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-complement --orders 4063107 9812574 21765892
+cuts-pair-shifted	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form shifted --orders 4063107 9812574 21765892
+cuts-pair-copies	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form copies --orders 4063107 9812574 21765892
+cuts-pair-origins	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form origins --orders 4063107 9812574 21765892
+cuts-pair-positive-origins	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form positive-origins --orders 4063107 9812574 21765892
+cuts-pair-mixed-origins	jkopt	8eddda74	fb309941	--panel compact --only neos17 --form mixed-origins --orders 4063107 9812574 21765892
+heap-cuts-closed	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --orders original reverse 80341165 --nodes 4096
+heap-cuts-forms-mixed-prices	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-prices --orders 5478213 --nodes 4096
+heap-cuts-forms-prices	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form prices --orders 5478213 --nodes 4096
+heap-cuts-forms-ordered	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form ordered --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed-objective	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-objective --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed-shifted	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-shifted --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed-copies	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-copies --orders 5478213 --nodes 4096
+heap-cuts-forms-objective	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form objective --orders 5478213 --nodes 4096
+heap-cuts-forms-signed	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form signed --orders 5478213 --nodes 4096
+heap-cuts-forms-redundant	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form redundant --orders 5478213 --nodes 4096
+heap-cuts-forms-split	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form split --orders 5478213 --nodes 4096
+heap-cuts-forms-odd	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form odd --orders 5478213 --nodes 4096
+heap-cuts-forms-slack	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form slack --orders 5478213 --nodes 4096
+heap-cuts-forms-expanded	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form expanded --orders 5478213 --nodes 4096
+heap-cuts-forms-complement	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form complement --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed-complement	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-complement --orders 5478213 --nodes 4096
+heap-cuts-forms-shifted	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form shifted --orders 5478213 --nodes 4096
+heap-cuts-forms-copies	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form copies --orders 5478213 --nodes 4096
+heap-cuts-forms-origins	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form origins --orders 5478213 --nodes 4096
+heap-cuts-forms-positive-origins	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form positive-origins --orders 5478213 --nodes 4096
+heap-cuts-forms-mixed-origins	jkopt-heap	8eddda74	fb309941	--panel compact --only neos17 --form mixed-origins --orders 5478213 --nodes 4096
+repeat-timtab-signed	jkopt	eea96095	28851c1b	--panel sample --only timtab1 --form signed --orders 90375012 --rounds 5
+repeat-sample	jkopt	eea96095	28851c1b	--panel sample --orders original --rounds 3
+repeat-compact-nodes	jkopt	eea96095	28851c1b	--panel compact --orders original reverse 8863138 --nodes 64
+repeat-compact-full	jkopt	eea96095	28851c1b	--panel compact --orders original --rounds 3
+heap-repeat-short-sample	jkopt-heap	eea96095	28851c1b	--panel sample --orders original --nodes 64
+heap-repeat-mix-sample	jkopt-heap	eea96095	28851c1b	--panel sample --orders 4512093 --form mixed --nodes 64
+heap-repeat-short-compact	jkopt-heap	eea96095	28851c1b	--panel compact --orders original reverse 8863138 --nodes 64
+heap-repeat-closed	jkopt-heap	eea96095	28851c1b	--panel compact --only neos17 --orders original reverse 80341165 --nodes 4096
+final-sample	jkopt	eea96095	a9f0280c	--panel sample --orders original reverse 71820331
+final-sample-mixed-prices	jkopt	eea96095	a9f0280c	--panel sample --form mixed-prices --orders 71820331
+final-sample-prices	jkopt	eea96095	a9f0280c	--panel sample --form prices --orders 71820331
+final-sample-ordered	jkopt	eea96095	a9f0280c	--panel sample --form ordered --orders 71820331
+final-sample-mixed	jkopt	eea96095	a9f0280c	--panel sample --form mixed --orders 71820331
+final-sample-mixed-objective	jkopt	eea96095	a9f0280c	--panel sample --form mixed-objective --orders 71820331
+final-sample-mixed-shifted	jkopt	eea96095	a9f0280c	--panel sample --form mixed-shifted --orders 71820331
+final-sample-mixed-copies	jkopt	eea96095	a9f0280c	--panel sample --form mixed-copies --orders 71820331
+final-sample-objective	jkopt	eea96095	a9f0280c	--panel sample --form objective --orders 71820331
+final-sample-signed	jkopt	eea96095	a9f0280c	--panel sample --form signed --orders 71820331
+final-sample-redundant	jkopt	eea96095	a9f0280c	--panel sample --form redundant --orders 71820331
+final-sample-split	jkopt	eea96095	a9f0280c	--panel sample --form split --orders 71820331
+final-sample-odd	jkopt	eea96095	a9f0280c	--panel sample --form odd --orders 71820331
+final-sample-slack	jkopt	eea96095	a9f0280c	--panel sample --form slack --orders 71820331
+final-sample-expanded	jkopt	eea96095	a9f0280c	--panel sample --form expanded --orders 71820331
+final-sample-complement	jkopt	eea96095	a9f0280c	--panel sample --form complement --orders 71820331
+final-sample-mixed-complement	jkopt	eea96095	a9f0280c	--panel sample --form mixed-complement --orders 71820331
+final-sample-shifted	jkopt	eea96095	a9f0280c	--panel sample --form shifted --orders 71820331
+final-sample-copies	jkopt	eea96095	a9f0280c	--panel sample --form copies --orders 71820331
+final-sample-origins	jkopt	eea96095	a9f0280c	--panel sample --form origins --orders 71820331
+final-sample-positive-origins	jkopt	eea96095	a9f0280c	--panel sample --form positive-origins --orders 71820331
+final-sample-mixed-origins	jkopt	eea96095	a9f0280c	--panel sample --form mixed-origins --orders 71820331
+final-compact	jkopt	eea96095	a9f0280c	--panel compact --orders original --rounds 3
+final-short	jkopt	eea96095	a9f0280c	--panel compact --orders original reverse 71820331 --nodes 64
+final-conflicts-mixed-prices	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-prices --orders 71820331
+final-conflicts-prices	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form prices --orders 71820331
+final-conflicts-ordered	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form ordered --orders 71820331
+final-conflicts-mixed	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed --orders 71820331
+final-conflicts-mixed-objective	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-objective --orders 71820331
+final-conflicts-mixed-shifted	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-shifted --orders 71820331
+final-conflicts-mixed-copies	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-copies --orders 71820331
+final-conflicts-objective	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form objective --orders 71820331
+final-conflicts-signed	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form signed --orders 71820331
+final-conflicts-redundant	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form redundant --orders 71820331
+final-conflicts-split	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form split --orders 71820331
+final-conflicts-odd	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form odd --orders 71820331
+final-conflicts-slack	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form slack --orders 71820331
+final-conflicts-expanded	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form expanded --orders 71820331
+final-conflicts-complement	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form complement --orders 71820331
+final-conflicts-mixed-complement	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-complement --orders 71820331
+final-conflicts-shifted	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form shifted --orders 71820331
+final-conflicts-copies	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form copies --orders 71820331
+final-conflicts-origins	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form origins --orders 71820331
+final-conflicts-positive-origins	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form positive-origins --orders 71820331
+final-conflicts-mixed-origins	jkopt	eea96095	a9f0280c	--panel compact --only neos17 --form mixed-origins --orders 71820331
+final-pressure-small	jkopt	eea96095	a9f0280c	--panel penalty-small --count 48 --seed 791154131 --orders original reverse 7121151 --nodes 1
+final-pressure-groups	jkopt	eea96095	a9f0280c	--panel penalty-groups --count 48 --seed 791154131 --orders original reverse 7121151 --nodes 1
+heap-final-short-sample	jkopt-heap	eea96095	a9f0280c	--panel sample --orders original reverse 71820331 --nodes 64
+heap-final-short-compact	jkopt-heap	eea96095	a9f0280c	--panel compact --orders original reverse 71820331 --nodes 64
+heap-final-closed	jkopt-heap	eea96095	a9f0280c	--panel compact --only neos17 --orders original reverse 71820331 --nodes 4096
+heap-final-pressure-small	jkopt-heap	eea96095	a9f0280c	--panel penalty-small --count 48 --seed 791154131 --orders original reverse 7121151 --nodes 10000
+heap-final-pressure-groups	jkopt-heap	eea96095	a9f0280c	--panel penalty-groups --count 48 --seed 791154131 --orders original reverse 7121151 --nodes 10000

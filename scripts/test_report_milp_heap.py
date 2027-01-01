@@ -686,6 +686,31 @@ class HeapRecord(unittest.TestCase):
                             sums[i] += int(b[key])
             self.assertEqual(tuple(sums), totals)
 
+    def test_saved_penalties_heap(self):
+        solved = closed = tighter = 0
+        for run, case, a, b in self.saved_pairs("penalties", 102, (5094, 10, 5, 19)):
+            tag = (run["table"], case["name"])
+            if "--panel penalty-" in run["options"]:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                solved += 1
+            elif "--only neos17" in run["options"]:
+                self.check_optimum(case, b, tag)
+                closed += 1
+            elif case["name"] == "neos17":
+                self.assertEqual((a["nodes"], b["nodes"]), ("64", "64"), tag)
+                self.assertLess(float(b["objective"]), float(a["objective"]), tag)
+                self.assertGreater(float(b["bound"]), float(a["bound"]), tag)
+                self.assertLess(int(b["iterations"]), int(a["iterations"]), tag)
+                tighter += 1
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+            if run["table"].startswith(("heap-repeat-", "heap-final-")):
+                for key in ("allocations", "total_bytes", "peak_live_bytes"):
+                    self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+        self.assertEqual((solved, closed, tighter), (4224, 54, 9))
+
     def check_optimum(self, case, row, tag):
         self.assertEqual(row["status"], "Optimal", tag)
         self.assertLessEqual(float(row["violation"]), 1e-8, tag)

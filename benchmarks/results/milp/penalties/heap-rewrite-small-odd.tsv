@@ -1,0 +1,33 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	odd	6910033	1	jkopt	penalties-votes-60753624	Optimal	-62	-62	0	0	0	1	80	80
+1	odd	6910033	1	baseline	penalties-votes-60753624	Optimal	-62	-62	0	1	12	194	21144	6525
+1	odd	6910033	1	baseline	penalties-margins-60753624	NodeLimit	-54	-152	0	1	18	218	43041	13525
+1	odd	6910033	1	jkopt	penalties-margins-60753624	Optimal	-72	-72	0	0	0	1	168	168
+1	odd	6910033	1	jkopt	penalties-hinges-60753624	Optimal	178	178	0	0	0	3	315	168
+1	odd	6910033	1	baseline	penalties-hinges-60753624	NodeLimit		136.7499999999998		1	27	285	54620	26091
+1	odd	6910033	1	baseline	penalties-bills-60753624	NodeLimit	85	5.919080919080849	0	1	21	220	41523	15316
+1	odd	6910033	1	jkopt	penalties-bills-60753624	Optimal	76	76	0	0	0	1	152	152
+1	odd	6910033	1	jkopt	penalties-votes-60753625	Optimal	-28	-28	0	0	0	1	112	112
+1	odd	6910033	1	baseline	penalties-votes-60753625	NodeLimit	-28	-50	0	1	17	213	32141	10818
+1	odd	6910033	1	baseline	penalties-margins-60753625	NodeLimit		36		1	6	199	20680	6437
+1	odd	6910033	1	jkopt	penalties-margins-60753625	Optimal	51	51	0	0	0	1	80	80
+1	odd	6910033	1	jkopt	penalties-hinges-60753625	Optimal	218	218	0	0	0	1	168	168
+1	odd	6910033	1	baseline	penalties-hinges-60753625	NodeLimit	240	176.30303030303023	0	1	18	210	62355	28309
+1	odd	6910033	1	baseline	penalties-bills-60753625	NodeLimit		242.85555555555553		1	13	175	23859	9657
+1	odd	6910033	1	jkopt	penalties-bills-60753625	Optimal	303	303	0	0	0	1	120	120
+1	odd	6910033	1	jkopt	penalties-votes-60753626	Optimal	7	7	0	0	0	1	152	152
+1	odd	6910033	1	baseline	penalties-votes-60753626	NodeLimit	30	-32	0	1	23	254	48354	14477
+1	odd	6910033	1	baseline	penalties-margins-60753626	NodeLimit		-71		1	11	180	18945	6773
+1	odd	6910033	1	jkopt	penalties-margins-60753626	Optimal	-59	-59	0	0	0	1	80	80
+1	odd	6910033	1	jkopt	penalties-hinges-60753626	Optimal	246	246	0	0	0	3	300	160
+1	odd	6910033	1	baseline	penalties-hinges-60753626	NodeLimit		219.59999999999982		1	19	204	39037	14914
+1	odd	6910033	1	baseline	penalties-bills-60753626	NodeLimit		597.8315018315017		1	12	190	28525	10752
+1	odd	6910033	1	jkopt	penalties-bills-60753626	Optimal	626	626	0	0	0	1	136	136
+1	odd	6910033	1	jkopt	penalties-votes-60753627	Optimal	-100	-100	0	0	0	1	160	160
+1	odd	6910033	1	baseline	penalties-votes-60753627	NodeLimit	-100	-131	0	1	21	260	48909	13400
+1	odd	6910033	1	baseline	penalties-margins-60753627	NodeLimit	-69	-75	0	1	20	226	40235	12919
+1	odd	6910033	1	jkopt	penalties-margins-60753627	Optimal	-69	-69	0	0	0	1	136	136
+1	odd	6910033	1	jkopt	penalties-hinges-60753627	Optimal	34	34	0	0	0	1	80	80
+1	odd	6910033	1	baseline	penalties-hinges-60753627	Optimal	34	33.999999999999964	0	1	6	134	10696	4777
+1	odd	6910033	1	baseline	penalties-bills-60753627	NodeLimit		141.99999999999994		1	15	168	23325	9920
+1	odd	6910033	1	jkopt	penalties-bills-60753627	Optimal	154	154	0	0	0	1	128	128

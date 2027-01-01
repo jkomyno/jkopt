@@ -361,9 +361,17 @@ class SavedComparisons(unittest.TestCase):
             "new-scattered": (262092, 1803, 4485),
         })
 
+    def test_saved_penalties(self):
+        self.check_saved_suite("penalties", 166, (18782, 18953, 6546, 6717))
+        self.check_sample_layouts(
+            "penalties", 95, 86,
+            recovered={("timtab1", "signed", "90375012")},
+            recovery_work=("8334", "168142"),
+        )
+
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
-        pivots=None, nonincreasing=(),
+        pivots=None, nonincreasing=(), recovery_work=("0", "0"),
     ):
         import csv
         from collections import Counter
@@ -395,7 +403,7 @@ class SavedComparisons(unittest.TestCase):
                             self.assertEqual(
                                 (a["status"], b["status"]), ("TimeLimit", "Optimal"), tag
                             )
-                            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                            self.assertEqual((b["nodes"], b["iterations"]), recovery_work, tag)
                         elif b["name"] in faster:
                             self.assertEqual(a["audited"], "1", tag)
                             for key in ("nodes", "iterations"):
