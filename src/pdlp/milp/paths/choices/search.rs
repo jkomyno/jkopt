@@ -2,6 +2,7 @@
 //! by positive cycles. The explanations are inequalities on the
 //! original rewards, so later tries can reuse them after backtracking.
 
+use super::cuts::{Cuts, Paid};
 use super::{Arc, Choices, Clause, Distances, PORTS, SPAN, UNREACHED};
 
 struct Undo {
@@ -29,7 +30,8 @@ pub(super) struct Optimizer<'a> {
     graph: Distances,
     reason: Vec<u64>,
     trail: Vec<Undo>,
-    cuts: Vec<u64>,
+    cuts: Cuts,
+    unit_weights: bool,
     levels: Vec<Level>,
     order: Vec<u16>,
     endpoints: Vec<u16>,
@@ -48,7 +50,8 @@ impl<'a> Optimizer<'a> {
             graph,
             choices,
             trail: Vec::new(),
-            cuts: Vec::new(),
+            cuts: Cuts::new(),
+            unit_weights: choices.weights.iter().all(|&v| v <= 1),
             levels: Vec::new(),
             work: 1 << 29,
             stop,
@@ -358,26 +361,30 @@ impl<'a> Optimizer<'a> {
 
     // Every conflict still contained in the selection costs at
     // least one unlocked reward. Disjoint sets can be paid together.
-    fn choose(&mut self, mask: u64, locked: u64, value: u64, target: u64) -> Option<Selection> {
+    fn choose(
+        &mut self,
+        mask: u64,
+        locked: u64,
+        value: u64,
+        target: u64,
+        paid: &Paid,
+    ) -> Option<Selection> {
         if value < target {
             return Some(Selection::Bound(value));
         }
         // Learning can only remove selections. Retry from the current
         // choices to avoid rebuilding the path from the root.
-        let (mut branch, count) = loop {
-            self.charge(self.cuts.len())?;
+        let mut branch = loop {
+            self.charge(self.cuts.len)?;
 
             let mut upper = value;
             let mut counted = 0;
-            let mut count = [0u16; 64];
+
             let mut fewest = u32::MAX;
             let mut branch = 0;
 
-            for &cut in &self.cuts {
-                if cut & mask != cut {
-                    continue;
-                }
-                let mut options = cut & !locked;
+            for cut in self.cuts.remaining(paid) {
+                let options = cut & !locked;
 
                 if options == 0 {
                     return Some(Selection::Bound(0));
@@ -387,18 +394,20 @@ impl<'a> Optimizer<'a> {
                     branch = options;
                 }
 
-                let mut cheapest = u32::MAX;
-                let group = options;
+                if options & counted == 0 {
+                    counted |= options;
+                    let mut price = 1;
 
-                while options != 0 {
-                    let j = options.trailing_zeros() as usize;
-                    cheapest = cheapest.min(self.choices.weights[j]);
-                    count[j] += 1;
-                    options &= options - 1;
-                }
-                if group & counted == 0 {
-                    counted |= group;
-                    upper -= u64::from(cheapest);
+                    if !self.unit_weights {
+                        price = u64::MAX;
+                        let mut rest = options;
+
+                        while rest != 0 {
+                            price = price.min(self.weight(rest));
+                            rest &= rest - 1;
+                        }
+                    }
+                    upper -= price;
 
                     if upper < target {
                         return Some(Selection::Bound(upper));
@@ -406,7 +415,7 @@ impl<'a> Optimizer<'a> {
                 }
             }
             if branch != 0 {
-                break (branch, count);
+                break branch;
             }
 
             // A window overload already selects a small conflicting
@@ -430,10 +439,7 @@ impl<'a> Optimizer<'a> {
                 }
                 rest = (rest & (rest - 1)) & core;
             }
-            if self.cuts.len() >= 4096 {
-                return None;
-            }
-            self.cuts.push(core);
+            self.cuts.insert(core)?;
         };
 
         // Branch on the first reward omitted from this conflict.
@@ -441,21 +447,32 @@ impl<'a> Optimizer<'a> {
         let mut locked = locked;
         let mut best = 0;
 
+        // A conflict learned in one child may change the next vote.
+        let mut next = [0; 64];
+
         while branch != 0 {
             let mut bit = branch.isolate_lowest_one();
             let mut rest = branch & (branch - 1);
-            let votes = |v: u64| u64::from(count[v.trailing_zeros() as usize]);
+            let mut score = if rest == 0 {
+                0
+            } else {
+                self.cuts.votes(paid, bit)
+            };
 
             while rest != 0 {
-                let next = rest.isolate_lowest_one();
+                let other = rest.isolate_lowest_one();
+                let votes = self.cuts.votes(paid, other);
 
-                if votes(next) * self.weight(bit) > votes(bit) * self.weight(next) {
-                    bit = next;
+                if votes * self.weight(bit) > score * self.weight(other) {
+                    bit = other;
+                    score = votes;
                 }
 
                 rest &= rest - 1;
             }
-            match self.choose(mask ^ bit, locked, value - self.weight(bit), target)? {
+            self.cuts.pay(paid, bit, &mut next);
+
+            match self.choose(mask ^ bit, locked, value - self.weight(bit), target, &next)? {
                 Selection::Picked(set) => return Some(Selection::Picked(set)),
                 Selection::Bound(bound) => best = best.max(bound),
             }
@@ -475,7 +492,7 @@ impl<'a> Optimizer<'a> {
             if (self.stop)() {
                 return None;
             }
-            match self.choose(all, 0, total, target)? {
+            match self.choose(all, 0, total, target, &[0; 64])? {
                 Selection::Bound(upper) => {
                     if upper >= target {
                         return None;

@@ -7,6 +7,7 @@
 use super::super::{Incumbent, Problem, candidate, integral::gcd, units};
 
 mod capacity;
+mod cuts;
 mod network;
 mod search;
 
