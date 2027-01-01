@@ -9,6 +9,7 @@ pub(super) struct Separation {
     pub(super) from: usize,
     pub(super) to: usize,
     pub(super) distance: i32,
+    zero: bool,
 }
 
 pub(super) fn integer(v: f64) -> Option<i32> {
@@ -20,7 +21,8 @@ pub(super) fn agree<T: Eq + Copy>(slot: &mut Option<T>, value: T) -> Option<()> 
 }
 
 // Normalize the side of a row that gives "to - from >= minimum".
-// A third column, if present, must increase the minimum when set.
+// A switch with positive coefficient tightens the row at zero.
+// Its activating endpoint must agree with the covering literal.
 pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Option<Separation> {
     let (cols, values) = p.constraints().row(row);
     let bounds = p.row_bounds();
@@ -31,6 +33,7 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
     };
 
     let mut distance = integer(rhs)?;
+    let mut zero = false;
     let (mut from, mut to) = (None, None);
 
     for (&j, &a) in cols.iter().zip(values) {
@@ -38,10 +41,14 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
         let v = sign * a;
 
         if Some(j) == switch {
-            if v >= 0. {
+            if v == 0. {
                 return None;
             }
-            distance -= integer(v)?;
+            zero = v > 0.;
+
+            if !zero {
+                distance -= integer(v)?;
+            }
         } else if v == 1. {
             to = Some(j);
         } else if v == -1. {
@@ -54,20 +61,47 @@ pub(super) fn difference(p: &Problem, row: usize, switch: Option<usize>) -> Opti
         from: from?,
         to: to?,
         distance,
+        zero,
     })
 }
 
-pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[u32; M]> {
-    let (cols, a) = p.constraints().row(i);
-    let b = p.row_bounds();
+#[derive(Clone, Copy)]
+pub(super) struct Literal {
+    column: u16,
+    zero: bool,
+}
 
-    if (b.lower()[i] == 1. && a.iter().all(|&x| x == 1.))
-        || (b.upper()[i] == -1. && a.iter().all(|&x| x == -1.))
-    {
-        cols.try_into().ok()
-    } else {
-        None
+impl Literal {
+    pub(super) fn column(self) -> usize {
+        usize::from(self.column)
     }
+
+    pub(super) fn edge(self, edges: &[Option<Separation>]) -> Option<Separation> {
+        edges[self.column()].filter(|e| self.zero == e.zero)
+    }
+}
+
+// Read sum of literals >= 1 in either row orientation. Both
+// rectangle readers bound the number of columns below 2^16.
+pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[Literal; M]> {
+    let (cols, a) = p.constraints().row(i);
+
+    if cols.len() != M || a.iter().any(|v| v.abs() != 1.) {
+        return None;
+    }
+
+    let b = p.row_bounds();
+    let negative = a.iter().filter(|&&v| v < 0.).count();
+    let upper = b.lower()[i] != 1. - negative as f64;
+
+    if upper && b.upper()[i] != (M - negative) as f64 - 1. {
+        return None;
+    }
+
+    Some(std::array::from_fn(|k| Literal {
+        column: cols[k] as u16,
+        zero: (a[k] < 0.) != upper,
+    }))
 }
 
 struct Coordinate {
@@ -161,15 +195,21 @@ impl Spatial {
 
 pub(super) fn select<const M: usize>(
     x: &mut [f64],
-    choices: &[[u32; M]],
+    choices: &[[Literal; M]],
     edges: &[Option<Separation>],
 ) -> Option<()> {
+    for (v, e) in x.iter_mut().zip(edges) {
+        if let Some(e) = e {
+            *v = f64::from(e.zero);
+        }
+    }
+
     for group in choices {
-        let z = group
-            .iter()
-            .map(|&j| j as usize)
-            .find(|&j| edges[j].is_some_and(|e| x[e.to] - x[e.from] >= f64::from(e.distance)))?;
-        x[z] = 1.;
+        let z = group.iter().find(|z| {
+            z.edge(edges)
+                .is_some_and(|e| x[e.to] - x[e.from] >= f64::from(e.distance))
+        })?;
+        x[z.column()] = f64::from(!z.zero);
     }
     Some(())
 }

@@ -3,7 +3,9 @@
 //! an absolute distance. Any other input rows are relaxed for the
 //! lower bound and checked again on the reconstructed point.
 
-use super::super::geometry::{Separation, Spatial, agree, choice, difference, integer, select};
+use super::super::geometry::{
+    Literal, Separation, Spatial, agree, choice, difference, integer, select,
+};
 use super::{K, Layout, Problem};
 use crate::Sense;
 
@@ -27,7 +29,7 @@ pub(super) struct Model {
     pub(super) layout: Layout,
     coordinates: [[usize; K]; 2],
     edges: Vec<Option<Separation>>,
-    groups: Vec<[u32; 4]>,
+    groups: Vec<[Literal; 4]>,
     prices: Vec<Option<Distance>>,
 }
 
@@ -62,7 +64,7 @@ impl Model {
         for i in 0..p.num_rows() {
             if let Some(group) = choice::<4>(p, i) {
                 for &j in &group {
-                    let j = j as usize;
+                    let j = j.column();
 
                     if roles[j] == Role::Cost || bounds.lower()[j] != 0. || bounds.upper()[j] != 1.
                     {
@@ -108,7 +110,7 @@ impl Model {
 
         // Every rectangle is compared to every other one. Neighbors
         // of any one coordinate therefore label one complete axis.
-        let pivot = edges[groups.first()?[0] as usize]?.from;
+        let pivot = groups.first()?[0].edge(&edges)?.from;
 
         let mut primary = vec![0u32; n];
         primary[pivot] = 1;
@@ -134,7 +136,7 @@ impl Model {
             let mut pair = 0u32;
 
             for &z in group {
-                let e = edges[z as usize]?;
+                let e = z.edge(&edges)?;
                 pair |= primary[e.from] | primary[e.to];
             }
             if pair.count_ones() != 2 {
@@ -144,7 +146,7 @@ impl Model {
             seen[i] |= pair & !(1 << i);
 
             for &z in group {
-                space.record(p, edges[z as usize]?, pair)?;
+                space.record(p, z.edge(&edges)?, pair)?;
             }
         }
 

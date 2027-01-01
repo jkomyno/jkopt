@@ -134,14 +134,24 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
             for (k, axis) in g.axes.iter().enumerate() {
                 for (u, v) in [(i, j), (j, i)] {
                     let z = add_col(0., 0., 1.);
-                    group.push((z, 1.));
+                    let zero = seed >= 96 && (z + seed) % 3 == 1;
+                    let sign = if zero { -1. } else { 1. };
+                    let slack = if zero { 0. } else { 50. };
+
+                    group.push((z, sign));
                     row(
-                        f64::from(axis.width[u] + origin(k, v) - origin(k, u)) - 50.,
-                        &[(q[k][u].unwrap(), -1.), (q[k][v].unwrap(), 1.), (z, -50.)],
+                        f64::from(axis.width[u] + origin(k, v) - origin(k, u)) - slack,
+                        &[
+                            (q[k][u].unwrap(), -1.),
+                            (q[k][v].unwrap(), 1.),
+                            (z, -50. * sign),
+                        ],
                     );
                 }
             }
-            row(1., &group);
+
+            let rhs = 1. - group.iter().filter(|(_, v)| *v < 0.).count() as f64;
+            row(rhs, &group);
         }
     }
 
@@ -184,7 +194,7 @@ fn encode(g: &Layout, seed: usize, wrong: bool) -> (Problem, Vec<usize>) {
 
 #[test]
 fn both_distance_signs_and_a_valid_lift_are_required() {
-    for seed in 0..96 {
+    for seed in 0..192 {
         let layout = example(seed);
         let Some(expected) = exhaustive(&layout) else {
             continue;

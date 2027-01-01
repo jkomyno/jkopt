@@ -82,16 +82,29 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
     let release = (seed % 3) as i64;
     let gap = (seed % 2) as i64;
     let mut base = 0;
+    let mut offset = 0;
 
     for (i, a) in f.jobs.iter().enumerate() {
         let k = 4 * i;
         let span = i64::from(a.duration) - gap;
         base += a.weight * (span + release);
-        lower[k] = release as f64;
+        let start = if seed >= 192 {
+            ((i * 13 + seed) % 17) as i64 - 8
+        } else {
+            0
+        };
+        let finish = if seed >= 192 {
+            ((i * 5 + seed) % 11) as i64 - 5
+        } else {
+            0
+        };
+        offset -= a.weight * finish;
+        lower[k] = (release + start) as f64;
+        lower[k + 1] = finish as f64;
         upper[k] = f64::INFINITY;
         upper[k + 1] = f64::INFINITY;
         cost[k + 1] = a.weight as f64;
-        add(span as f64, &[(k, -1.), (k + 1, 1.)]);
+        add((span + finish - start) as f64, &[(k, -1.), (k + 1, 1.)]);
 
         for r in 0..2 {
             let j = k + 2 + r;
@@ -126,20 +139,29 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
                     (k + 2, b + 2, f64::from(w) + delta),
                     (k + 3, b + 3, f64::from(h)),
                 ] {
-                    let shift = if from == k + 1 {
-                        0.
-                    } else {
-                        lower[to] - lower[from]
-                    };
-                    add(d + shift - 200., &[(from, -1.), (to, 1.), (z, -200.)]);
-                    group.push((z, 1.));
+                    let mut shift = lower[to] - lower[from];
+
+                    if from == k + 1 {
+                        shift -= release as f64;
+                    }
+
+                    let zero = seed >= 320 && (seed * 7 + z * 3) % 11 < 6;
+                    let sign = if zero { -1. } else { 1. };
+                    let slack = if zero { 0. } else { 200. };
+                    add(
+                        d + shift - slack,
+                        &[(from, -1.), (to, 1.), (z, -200. * sign)],
+                    );
+                    group.push((z, sign));
                     z += 1;
                 }
             }
-            add(1., &group);
+
+            let rhs = 1. - group.iter().filter(|(_, v)| *v < 0.).count() as f64;
+            add(rhs, &group);
 
             if seed % 3 == 1 {
-                add(1., &group);
+                add(rhs, &group);
             }
         }
     }
@@ -150,13 +172,15 @@ fn encode(f: &Floor, seed: usize, wrong: bool) -> (Problem, Vec<usize>, i64) {
         Bounds::new(lo, hi).unwrap(),
         Bounds::new(lower, upper).unwrap(),
     )
+    .unwrap()
+    .with_offset(offset as f64)
     .unwrap();
     (p, ids, base)
 }
 
 #[test]
 fn shared_schedule_search_agrees_with_absolute_placement() {
-    for k in 0..192 {
+    for k in 0..512 {
         let f = example(k);
         let expected = exhaustive(&f);
         let (p, ids, base) = encode(&f, k, false);
@@ -178,4 +202,19 @@ fn inconsistent_size_or_interruption_cannot_close_a_bound() {
     let result = solve_milp(&p, &ids, Settings::default(), 1).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.best_bound, Some((base + exhaustive(&f)) as f64));
+}
+
+#[test]
+fn a_reversed_clause_must_match_the_active_separation() {
+    let (p, ids, _) = encode(&example(425), 425, false);
+    assert!(read::Model::parse(&p, &ids).is_some());
+    let mut a = p.constraints().clone();
+    let r = (0..p.num_rows()).find(|&r| a.row(r).0.len() == 6).unwrap();
+    // Swap two opposing signs to keep the threshold unchanged.
+    let (_, v) = a.row_mut(r);
+    let at = v.iter().position(|&x| x != v[0]).unwrap();
+    v.swap(0, at);
+
+    let q = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
+    assert!(read::Model::parse(&q, &ids).is_none());
 }

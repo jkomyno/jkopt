@@ -5,7 +5,7 @@
 
 use super::{
     Floor, Job, N, Plan, Problem,
-    geometry::{Separation, Spatial, agree, choice, difference, integer, select},
+    geometry::{Literal, Separation, Spatial, agree, choice, difference, integer, select},
 };
 use crate::Sense;
 use std::cmp::Reverse;
@@ -22,6 +22,7 @@ enum Role {
 struct Work {
     start: usize,
     finish: usize,
+    release: i32,
     span: i32,
     gap: Option<i32>,
     coordinates: [Option<usize>; 2],
@@ -31,9 +32,8 @@ pub(super) struct Model {
     pub(super) floor: Floor,
     pub(super) base: i64,
     jobs: Vec<Work>,
-    release: i32,
     edges: Vec<Option<Separation>>,
-    choices: Vec<[u32; 6]>,
+    choices: Vec<[Literal; 6]>,
 }
 
 impl Model {
@@ -44,7 +44,6 @@ impl Model {
             || p.num_rows() > 8192
             || ids.len() < 18
             || p.sense() != Sense::Minimize
-            || p.offset() != 0.
         {
             return None;
         }
@@ -72,8 +71,7 @@ impl Model {
         // duration row. The remainder includes repeated choices.
         let mut choices = Vec::with_capacity(p.num_rows() - count - 6 * pairs);
         let mut jobs = Vec::with_capacity(count);
-        let mut release = None;
-        let mut base = 0;
+        let mut base = i64::from(integer(p.offset())?);
 
         for i in 0..p.num_rows() {
             let (cols, _) = p.constraints().row(i);
@@ -86,7 +84,6 @@ impl Model {
 
                     if p.objective()[u] != 0.
                         || weight <= 0
-                        || e.distance < 0
                         || !matches!(role[u], Role::Unknown | Role::Binary)
                         || !matches!(role[v], Role::Unknown | Role::Binary)
                         || jobs.len() >= count
@@ -94,13 +91,13 @@ impl Model {
                         return None;
                     }
                     let low = integer(b.lower()[u])?;
-                    agree(&mut release, low)?;
                     base += i64::from(low + e.distance) * i64::from(weight);
                     role[u] = Role::Start(jobs.len() as u8);
                     role[v] = Role::Finish(jobs.len() as u8);
                     jobs.push(Work {
                         start: u,
                         finish: v,
+                        release: low,
                         span: e.distance,
                         gap: None,
                         coordinates: [None; 2],
@@ -111,7 +108,7 @@ impl Model {
                     let group = choice::<6>(p, i)?;
 
                     for z in group {
-                        let kind = &mut role[z as usize];
+                        let kind = &mut role[z.column()];
 
                         if !matches!(kind, Role::Binary | Role::Switch) {
                             return None;
@@ -156,17 +153,21 @@ impl Model {
             let mut directions = 0u32;
 
             for &z in group {
-                let e = edges[z as usize]?;
+                let e = z.edge(&edges)?;
 
                 if let Role::Finish(i) = role[e.from] {
                     let Role::Start(j) = role[e.to] else {
                         return None;
                     };
 
-                    if i == j || e.distance < 0 {
+                    if i == j {
                         return None;
                     }
-                    agree(&mut jobs[usize::from(i)].gap, e.distance)?;
+                    // Subtract each start's own lower bound. After this
+                    // change the separation can depend only on the source.
+                    let gap =
+                        e.distance + jobs[usize::from(i)].release - jobs[usize::from(j)].release;
+                    agree(&mut jobs[usize::from(i)].gap, gap)?;
                     agree(&mut pair, (1u32 << i) | (1 << j))?;
                     directions |= 1 << i;
                 }
@@ -180,7 +181,7 @@ impl Model {
             seen[i] |= pair & !(1 << i);
 
             for &z in group {
-                let e = edges[z as usize]?;
+                let e = z.edge(&edges)?;
 
                 if !matches!(role[e.from], Role::Finish(_)) {
                     if ![e.from, e.to]
@@ -252,7 +253,6 @@ impl Model {
             floor,
             base,
             jobs,
-            release: release?,
             edges,
             choices,
         })
@@ -262,7 +262,7 @@ impl Model {
         let mut x = vec![0.; self.edges.len()];
 
         for (i, job) in self.jobs.iter().enumerate() {
-            x[job.start] = f64::from(self.release) + f64::from(plan.starts[i]);
+            x[job.start] = f64::from(job.release) + f64::from(plan.starts[i]);
             x[job.finish] = x[job.start] + f64::from(job.span);
 
             for (k, axis) in pos.iter().enumerate() {
