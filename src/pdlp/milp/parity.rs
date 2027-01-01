@@ -61,11 +61,13 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
     let mut gates = 0;
     let mut pairs = 0;
     let mut uniform = false;
+
     for (i, w) in p.constraints().row_ptr().windows(2).enumerate() {
         match w[1] - w[0] {
             2 if rows.lower()[i] == rows.upper()[i] => pairs += 1,
             3 => {
                 gates += 1;
+
                 if !uniform {
                     let a = p.constraints().row(i).1;
                     uniform = a[0] != 0.
@@ -138,6 +140,7 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
             phase: false,
         });
     }
+
     // A changed pass determines at least one new column. Drop
     // resolved relations and alternate directions so reversed
     // chains take two passes regardless of their length.
@@ -178,12 +181,15 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
             changed = true;
             false
         });
+
         if !changed {
             break;
         }
+
         copies.reverse();
         triples.reverse();
     }
+
     Some(known)
 }
 
@@ -289,8 +295,10 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     if let Some(j) = total {
         tick = cost.expand(p, &known, j, tick)?;
     }
+
     cost.terms
         .reserve(p.objective().iter().filter(|&&c| c != 0.).count() - usize::from(total.is_some()));
+
     for (&v, &bit) in p.objective().iter().zip(&known) {
         if v != 0.
             && let Some(bit) = bit
@@ -385,14 +393,17 @@ mod tests {
                 (3, 1, -1.),
                 (3, 2, 1.),
             ];
+
             let mut lo = vec![f64::NEG_INFINITY, f64::NEG_INFINITY, 0., 0.];
             let mut hi = vec![0., 2., f64::INFINITY, f64::INFINITY];
+
             for i in 0..len {
                 let j = n - 1 - i;
                 rows.extend([(4 + i, j, 1.), (4 + i, j - 1, 1.)]);
                 lo.push(1.);
                 hi.push(1.);
             }
+
             let mut prices = vec![0.; n];
             prices[n - 1] = -1.;
             let p = Problem::minimize(

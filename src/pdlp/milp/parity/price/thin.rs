@@ -20,6 +20,7 @@ impl Rule {
     fn restore(self, x: u64) -> u64 {
         let parity = |m: u64| (x & m).count_ones() & 1;
         let mut i = 0;
+
         for (k, m) in self.axes.iter().enumerate() {
             i |= parity(*m) << k;
         }
@@ -68,15 +69,19 @@ impl Group {
                     return None;
                 }
                 group.rule.axes[n.trailing_zeros() as usize] = change;
+
                 for i in 0..n {
                     group.masks[n + i] = group.masks[i] ^ change;
                 }
+
                 group.len *= 2;
+
                 n
             };
             group.prices[j] = price;
             group.count += 1;
         }
+
         Some(group)
     }
 
@@ -88,6 +93,7 @@ impl Group {
         // T = D[0] is the sum of incident weights. The cheaper
         // alternative costs (T - |D|)/2, with constant min(0,T).
         *fixed += prices[0].min(0);
+
         for (i, d) in prices.iter_mut().enumerate() {
             if *d < 0 {
                 self.rule.high |= 1 << i;
@@ -101,10 +107,12 @@ impl Group {
         // which divides 2*SCALE. Thus every division below is exact.
         transform(prices);
         terms.retain(|t| t.0 & self.rule.bit == 0);
+
         for (i, &v) in prices.iter().enumerate().skip(1) {
             debug_assert_eq!(v % self.len as i64, 0);
             add(terms, self.masks[i], v / self.len as i64);
         }
+
         self.rule
     }
 }
@@ -113,6 +121,7 @@ impl Group {
 // On a closed strip, prefer continuing next to the last pivot.
 fn pivot(terms: &[Term], near: u64, work: &mut usize, stop: &impl Fn() -> bool) -> Option<Group> {
     let (mut one, mut two, mut three, mut four) = (0, 0, 0, 0);
+
     for &(mask, _) in terms {
         four |= three & mask;
         three |= two & mask;
@@ -126,18 +135,22 @@ fn pivot(terms: &[Term], near: u64, work: &mut usize, stop: &impl Fn() -> bool) 
     }
 
     let mut best: Option<Group> = None;
+
     for i in bits(near & four).chain(bits(four & !near)) {
         let Some(left) = work.checked_sub(terms.len()) else {
             break;
         };
         *work = left;
+
         if stop() {
             return None;
         }
+
         if let Some(group) = Group::gather(terms, 1 << i) {
             if group.len <= group.count {
                 return Some(group);
             }
+
             if best
                 .as_ref()
                 .is_none_or(|b| group.len - group.count < b.len - b.count)
@@ -146,6 +159,7 @@ fn pivot(terms: &[Term], near: u64, work: &mut usize, stop: &impl Fn() -> bool) 
             }
         }
     }
+
     best
 }
 
@@ -162,6 +176,12 @@ fn add(terms: &mut Vec<Term>, mask: u64, weight: i64) {
             terms.swap_remove(k);
         }
     } else {
+        // A closing cycle can create a handful of new terms.
+        // Leave space for the local table without doubling the
+        // allocation holding every other part of the objective.
+        if terms.len() == terms.capacity() {
+            terms.reserve_exact(CELLS);
+        }
         terms.push((mask, weight));
     }
 }
@@ -177,13 +197,16 @@ pub(super) fn minimize(terms: &mut Vec<Term>, stop: &impl Fn() -> bool) -> Optio
     let mut n = 0;
     let mut near = 0;
     let mut work = 1_000_000;
+
     for t in terms.iter_mut() {
         t.1 *= SCALE;
     }
+
     while let Some(group) = pivot(terms, near, &mut work, stop) {
         if stop() {
             return None;
         }
+
         let rule = group.eliminate(terms, &mut fixed);
         near = rule.axes.iter().fold(0, |m, &a| m | a);
         history[n] = rule;
@@ -194,10 +217,13 @@ pub(super) fn minimize(terms: &mut Vec<Term>, stop: &impl Fn() -> bool) -> Optio
         return None;
     }
     let (mut x, cost) = super::independent(terms, stop)?;
+
     for rule in history[..n].iter().rev() {
         x = rule.restore(x);
     }
+
     debug_assert_eq!((cost + fixed) % SCALE, 0);
+
     Some((x, (cost + fixed) / SCALE))
 }
 
@@ -210,8 +236,10 @@ mod tests {
         let independent = [17, 18, 20, 24, 1, 2, 4, 8, 3, 5, 6, 9, 10, 12].map(|m| (m, 1));
         assert_eq!(Group::gather(&independent, 16).unwrap().len, 8);
         let high = 1u64 << 63;
+
         for code in 0..7_i64.pow(4) {
             let weights = std::array::from_fn::<_, 4, _>(|i| code / 7i64.pow(i as u32) % 7 - 3);
+
             if weights.contains(&0) {
                 continue;
             }
@@ -236,6 +264,7 @@ mod tests {
             let rule = Group::gather(&live, high)
                 .unwrap()
                 .eliminate(&mut live, &mut fixed);
+
             for x in 0..8 {
                 let expected = cost(&original, x).min(cost(&original, x | high));
                 assert_eq!(cost(&original, rule.restore(x)), expected);
@@ -249,17 +278,21 @@ mod tests {
         let pivot = 1u64 << 63;
         let mut draw = crate::pdlp::milp::random_index(149581);
         let change = [17, 34, 52, 24];
+
         for trial in 0..192 {
             let base = pivot | draw(64) as u64;
             let mut original = Vec::new();
+
             for mask in 0..16u64 {
                 let difference = super::bits(mask).fold(0, |v, i| v ^ change[i]);
                 let charge = (if draw(2) == 0 { -1 } else { 1 }) * (1 + draw(1_000_000_000) as i64);
                 original.push((base ^ difference, charge));
+
                 if mask > 0 && draw(3) == 0 {
                     original.push((difference, -charge));
                 }
             }
+
             let mut live = original
                 .iter()
                 .map(|&(m, w)| (m, SCALE * w))
@@ -268,11 +301,13 @@ mod tests {
             assert_eq!(group.len, 16);
             let mut fixed = 0;
             let rule = group.eliminate(&mut live, &mut fixed);
+
             for x in 0..64 {
                 let expected = cost(&original, x).min(cost(&original, x | pivot));
                 assert_eq!(cost(&original, rule.restore(x)), expected);
                 assert_eq!(cost(&live, x) + fixed, SCALE * expected, "{trial} {x}");
             }
+
             original.push((base ^ 32, 7));
             assert!(Group::gather(&original, pivot).is_none());
         }
