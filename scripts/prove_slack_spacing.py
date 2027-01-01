@@ -12,12 +12,11 @@ use rationals or outward integer bounds on real variables.
 from collections import defaultdict
 from fractions import Fraction
 from itertools import combinations
-from math import ceil, floor, isfinite
+from math import ceil, floor, gcd, isfinite, lcm
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import highspy
-
 from check_milp_forms import form, inputs, prepare
 from report_miplib import TOL, slack
 
@@ -26,11 +25,8 @@ LAYOUTS = (
     ("expanded", 438273),
     ("expanded", 687751),
     ("mixed", 533219),
+    ("expanded", 76122779),
 )
-
-# A binary64 value at least 2^27 has spacing at least 2^-25.
-LARGE = 1 << 27
-GRID = Fraction(1, 1 << 25)
 
 
 def require(condition):
@@ -190,8 +186,8 @@ def placement(original, reference):
 
 
 def conflict(rows, lower, cols, bits, lo, hi):
-    """Derive a necessary inequality for any accepted binary64 witness."""
-    require(2 * Fraction(TOL) < GRID and 4 * TOL <= 1)
+    """Derive a disjunction necessary for any accepted binary64 witness."""
+    require(0 < TOL < 1)
     by_terms = defaultdict(list)
     for row, b, h in rows:
         if b != h or not isfinite(b):
@@ -201,32 +197,54 @@ def conflict(rows, lower, cols, bits, lo, hi):
         if len(rest) != 1 or len(switches) != 1:
             continue
         y = next(iter(rest))
-        if abs(row[y]) != 3 or lower[y] < 0 or int(b) != b:
+        if lower[y] < 0 or int(b) != b:
             continue
-        if any(v != int(v) for v in row.values()):
+        if any(v != int(v) for k, v in row.items() if k != y):
             continue
+
+        # z*y + a.x + w*bit = B, with z positive.
+        z = abs(Fraction(row[y]))
         s = 1 if row[y] > 0 else -1
-        # 3y + a.x + w*bit = B
         a = tuple(sorted((cols[k], s * int(v)) for k, v in row.items() if k in cols))
         w = s * int(row[next(iter(switches))])
         b = s * exact(b)
         low = b - sum(max(v * hi[j], v * lo[j]) for j, v in a)
-        if low - 1 >= 3 * LARGE:
-            by_terms[a].append((w, b))
+        if not a or not z or low - 1 < z:
+            continue
+        # With the switch off, y >= (low-1)/z. Round this positive
+        # lower bound down to a power of two. Every binary64 y in
+        # that range is a multiple of the corresponding spacing.
+        exponent = ((low - 1) // z).bit_length() - 1
+        step = z * Fraction(2) ** (exponent - 52)
+        if step <= 4 * Fraction(TOL):
+            continue
+
+        # Index a and -a together. If the switch is on, allow for
+        # the tolerance on both the equation and the bound y >= 0.
+        sign = 1 if a[0][1] > 0 else -1
+        key = tuple((j, sign * v) for j, v in a)
+        rhs = w - b - ceil((1 + z) * Fraction(TOL))
+        by_terms[key].append((sign, b, step, rhs))
+
     for a, pairs in by_terms.items():
-        for (u, b), (v, d) in combinations(pairs, 2):
-            # With both bits zero, 3(y1-y2) is a multiple of 3 * 2^-25.
-            # Its distance from an integer not divisible by three is at
-            # least 2^-25 since 2^25 and 3 are coprime. Two residuals
-            # of 1e-8 cannot cover this.
-            if (b - d) % 3:
-                # A switch must be one. Nonnegativity of the associated
-                # slack gives -a.x >= w-B to within four tolerances.
-                return [([(j, -c) for j, c in a], min(u - b, v - d) - 1)]
+        for (s, b, x, u), (t, d, y, v) in combinations(pairs, 2):
+            # Eliminate a.x. With both switches off, the remaining
+            # terms are multiples of a common rational spacing.
+            grid = Fraction(
+                gcd(x.numerator, y.numerator), lcm(x.denominator, y.denominator)
+            )
+            gap = (s * b - t * d) % grid
+            if min(gap, grid - gap) > 2 * Fraction(TOL):
+                # One of the switches must be on. Keep the union
+                # of the two resulting restrictions.
+                return [
+                    [([(j, -s * c) for j, c in a], u)],
+                    [([(j, -t * c) for j, c in a], v)],
+                ]
     raise ValueError("no incompatible slack pair")
 
 
-def check():
+def check(layouts=LAYOUTS):
     case, audited = next(pair for pair in inputs("compact") if pair[0]["name"] == "glass4")
     require(case["status"] == audited["status"] == "opt")
     require(case["objective"] == audited["objective"])
@@ -234,14 +252,14 @@ def check():
         original, _, _ = prepare(case, Path(tmp), "ordered", "original")
         cols, bits, lo, hi, groups = placement(original, case["objective"])
         trials = []
-        for style, seed in LAYOUTS:
+        for style, seed in layouts:
             transformed, changes = form(original, Path(tmp) / "variant.mps", style, seed)
             # Original coordinate values pass through the projection unchanged.
             require(not changes)
             p, rows = read(transformed)
             lower = dict(zip(p.col_names_, p.col_lower_, strict=True))
-            trials.append(conflict(rows, lower, cols, bits, lo, hi))
-        # A witness for ANY layout would satisfy the union of the four
+            trials.extend(conflict(rows, lower, cols, bits, lo, hi))
+        # A witness for ANY layout would satisfy the union of the
         # necessary conditions, along with every original placement group.
         return exclude(lo, hi, [trials, *groups])
 

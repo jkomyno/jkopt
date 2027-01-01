@@ -8,33 +8,49 @@ import unittest
 from fractions import Fraction
 from itertools import product
 
-from prove_slack_spacing import LARGE, conflict, enclose, exclude, tighten
+from prove_slack_spacing import conflict, enclose, exclude, tighten
+
+LARGE = 1 << 27
 
 
 class SlackSpacing(unittest.TestCase):
     @staticmethod
-    def restriction(*, shift=1, scale=3, base=3 * LARGE + 5, direction=1):
-        a = {"x": 1, "b": base + 10, "p": 3}
+    def restriction(*, shift=1, scale=3, base=3 * LARGE + 5, direction=1, first=3):
+        a = {"x": 1, "b": base + 10, "p": first}
         b = {"x": direction, "c": base + 7, "q": scale}
         rows = [(a, base, base), (b, base + shift, base + shift)]
         return conflict(rows, {"p": 0, "q": 0}, {"x": 0}, {"b", "c"}, [-2], [4])
 
     def test_conflict_requires_an_active_switch(self):
         # Both zero would put two large slacks on incompatible grids.
-        # Either one active implies -x >= min(10, 6), less one unit.
-        self.assertEqual(self.restriction(), [([(0, -1)], 5)])
+        # Either one active implies -x >= 10 or -x >= 6, less one unit.
+        self.assertEqual(self.restriction(), [[([(0, -1)], 9)], [([(0, -1)], 5)]])
+
+    def test_opposite_terms_cancel_by_addition(self):
+        # Both zero would leave a gap of 3 * 2^-27. Reducing the sum
+        # by one makes the gap small enough to fit two tolerances.
+        args = {"first": 7, "scale": 7, "direction": -1, "base": 7 * (1 << 25) + 5}
+        self.assertEqual(
+            self.restriction(shift=0, **args),
+            [[([(0, -1)], 9)], [([(0, 1)], 6)]],
+        )
+        with self.assertRaisesRegex(ValueError, "no incompatible"):
+            self.restriction(shift=-1, **args)
 
     def test_compatible_or_unbounded_spacing_fails_closed(self):
         for changes in (
             {"shift": 3},
             {"scale": 2},
+            {"scale": 0.5},
             {"base": 3 * LARGE + 4},
-            {"direction": -1},
+            {"direction": -1, "shift": 2},
             {"shift": 0.5},
         ):
-            with self.subTest(changes=changes):
-                with self.assertRaisesRegex(ValueError, "no incompatible"):
-                    self.restriction(**changes)
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(ValueError, "no incompatible"),
+            ):
+                self.restriction(**changes)
 
     def test_contraction_keeps_fractional_coordinates(self):
         # Exhaust the half-unit grid, including negative coefficients.

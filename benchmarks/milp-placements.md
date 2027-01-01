@@ -116,10 +116,10 @@ This concerns the coordinates the solver can export. All four
 remain failures in the score.
 
 The [spacing diagnostic](../scripts/prove_slack_spacing.py)
-finds two equations in each rewrite with the same continuous
-terms. Each also has a switch, a nonnegative slack with
-coefficient three and an integer right side. If both switches
-are off, each slack is at least `2^27`, so both binary64 values
+finds two equations with the same continuous terms in each of
+these four rewrites. Each equation also has a switch, a nonnegative
+slack with coefficient three and an integer right side. If both
+switches are off, each slack is at least `2^27`, so both binary64 values
 are multiples of `2^-25`. Subtraction cancels the shared terms.
 The difference of the right sides is indivisible by three, so
 the distance to the nearest multiple of `3 × 2^-25` is at least
@@ -129,9 +129,22 @@ At least one switch must therefore be on. The checker uses
 nonnegativity of the corresponding slack to bound the shared
 terms. It tests the union of the four necessary conditions against
 the original placement choices, with bounds rounded outward.
-It excludes every branch after examining 17,097 boxes. This
-argument applies to these four rewrites only. It leaves the
-other 132 failures open.
+For these four layouts the checker excludes every branch after
+examining 17,097 boxes. The other 132 failures in that panel
+remained open at the time.
+
+A later test found a fifth such layout, expanded seed `76122779`.
+Its shared terms have opposite signs, so adding the equations
+eliminates them. With both switches off, the slacks are at least
+`2^25` and both have coefficient seven. The sum of the right sides
+is 662,400,000. Its distance from the nearest multiple of
+`7 × 2^-27` is `3 × 2^-27`, again more than `2 × 10^-8`.
+
+The diagnostic derives each spacing from the slack's lower bound
+and coefficient. It keeps both possibilities for which switch is
+on and checks the union across all five layouts in 17,279 boxes.
+This rules out an acceptable binary64 point on those five layouts.
+It leaves the real-valued feasible regions and the scores unchanged.
 
 With the compact panel cached, replay the calculation and its
 [negative controls](../scripts/test_prove_slack_spacing.py).
