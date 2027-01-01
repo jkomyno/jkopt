@@ -10,6 +10,7 @@
 use super::super::{Incumbent, Problem, candidate, units};
 
 const ROWS: usize = 32;
+pub(in crate::pdlp::milp) const MAX_COLUMNS: usize = ROWS + 3;
 const MAX: i64 = 1 << 16;
 
 type Point = [i64; 3];
@@ -159,7 +160,7 @@ pub(in crate::pdlp::milp) fn solve(
     let n = p.num_vars();
     let m = p.num_rows();
 
-    if !(2..=ROWS + 3).contains(&n)
+    if !(2..=MAX_COLUMNS).contains(&n)
         || !(n.saturating_sub(3)..=1024).contains(&m)
         || ids.is_empty()
         || ids.len() > m
@@ -169,10 +170,10 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
 
-    let mut step = [false; ROWS + 3];
+    let mut step = [false; MAX_COLUMNS];
 
     for &j in ids {
-        *step.get_mut(j)? = true;
+        *step[..n].get_mut(j)? = true;
     }
 
     let mut shared = [0; 3];

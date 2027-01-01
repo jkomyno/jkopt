@@ -1091,22 +1091,37 @@ fn solve(
         (problem, integer_columns, &mut hint, learning)
     };
 
-    let translated = if prepare
-        && (copies.is_some()
-            || seed.is_some()
-            || learning.is_some()
-            || reduce::translation(base, ids) == reduce::Translation::Early)
-    {
-        reduce::translate(
-            base,
-            ids,
-            seed.as_ref().map(|s| s.x.as_slice()),
-            tolerance,
-            || settings.expired(start),
-        )
-    } else {
-        None
-    };
+    let cold = copies.is_none() && seed.is_none() && learning.is_none();
+    let translated =
+        if prepare && (!cold || reduce::translation(base, ids) == reduce::Translation::Early) {
+            // A private step can start at any integer. An exact vertex in
+            // the original coordinates saves a copy of every bound and row.
+            // Leave device and thread normalization to search.
+            if cold
+                && base.num_vars() <= penalties::vertices::MAX_COLUMNS
+                && validate_search(base, &settings).is_ok()
+                && let Some(point) =
+                    penalties::vertices::solve(base, ids, || fraction_spent(&settings, start, 5))
+                && !settings.expired(start)
+            {
+                let elapsed = start.elapsed();
+                let mut result =
+                    MilpSolution::presolve(MilpStatus::Optimal, elapsed).presolved(point, elapsed);
+                report(result.progress());
+                result.solve_time = start.elapsed();
+                return Ok(result);
+            }
+
+            reduce::translate(
+                base,
+                ids,
+                seed.as_ref().map(|s| s.x.as_slice()),
+                tolerance,
+                || settings.expired(start),
+            )
+        } else {
+            None
+        };
 
     let model = if let Some(model) = &translated {
         if let Some(point) = seed.as_mut() {
@@ -1500,6 +1515,22 @@ fn project_prices(
     Some(solution)
 }
 
+fn validate_search(problem: &Problem, settings: &Settings) -> Result<(), MilpError> {
+    auto::validate_lp(problem, settings).map_err(MilpError::Relaxation)?;
+
+    if settings.tolerance >= 1.0 {
+        return Err(MilpError::InvalidTolerance);
+    }
+    Ok(())
+}
+
+fn fraction_spent(settings: &Settings, start: Instant, divisor: u32) -> bool {
+    settings.cancelled()
+        || settings
+            .time_limit
+            .is_some_and(|t| start.elapsed() >= t / divisor)
+}
+
 fn search(
     problem: &Problem,
     integer_columns: &[usize],
@@ -1529,11 +1560,7 @@ fn search(
         settings.threads = 1;
     }
 
-    auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
-
-    if settings.tolerance >= 1.0 {
-        return Err(MilpError::InvalidTolerance);
-    }
+    validate_search(problem, &settings)?;
 
     let ordered_cover = match &origin {
         Origin::Ordered(order) => Some(*order),
@@ -1587,12 +1614,7 @@ fn search(
     };
 
     let expired = || settings.expired(start);
-    let fraction_expired = |divisor: u32| {
-        settings.cancelled()
-            || settings
-                .time_limit
-                .is_some_and(|t| start.elapsed() >= t / divisor)
-    };
+    let fraction_expired = |divisor| fraction_spent(&settings, start, divisor);
 
     if expired() || node_limit == 0 || settings.iteration_limit == 0 {
         result.status = if expired() {

@@ -248,6 +248,100 @@ fn fractional(d: usize) -> Problem {
     .unwrap()
 }
 
+fn shifted_steps() -> Problem {
+    let mut p = fractional(2);
+    // Shift the two private steps by +3 and -2. Compensate for
+    // both shifts in the requirements and in the constant price.
+    p.set_var_bounds(Bounds::new(vec![0., 0., 3., -2., 0.], vec![2., 2., 4., -1., 2.]).unwrap())
+        .unwrap();
+    p.set_row_bounds(Bounds::at_least(vec![13., -8., 0.]).unwrap())
+        .unwrap();
+    p.set_offset(-5.).unwrap();
+    p
+}
+
+#[test]
+fn signed_steps_keep_original_coordinates_and_objective() {
+    let p = shifted_steps();
+
+    for ids in [&[2, 3][..], &[3, 2, 3]] {
+        let answer = solve_milp(&p, ids, Settings::default(), 1).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        assert_eq!((answer.nodes, answer.iterations), (0, 0));
+        assert_eq!(answer.best_bound, Some(0.5));
+        assert_eq!(answer.gap, Some(0.));
+        assert!(
+            answer
+                .first_incumbent_time
+                .is_some_and(|t| t <= answer.solve_time)
+        );
+        let point = answer.incumbent.unwrap();
+        assert_eq!(point.x, [0.5, 0.5, 3., -2., 0.5]);
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, 0.5);
+    }
+}
+
+#[test]
+fn shifted_steps_obey_validation_and_budgets_before_search() {
+    use crate::MilpError;
+    let p = shifted_steps();
+    let ids = &[2, 3];
+    assert!(vertices::solve(&p, &[2, 3, 5], || false).is_none());
+    assert!(matches!(
+        solve_milp(&p, &[2, 3, 5], Settings::default(), 1),
+        Err(MilpError::InvalidColumn(5))
+    ));
+    assert!(matches!(
+        solve_milp(
+            &p,
+            ids,
+            Settings {
+                tolerance: 1.,
+                ..Settings::default()
+            },
+            1
+        ),
+        Err(MilpError::InvalidTolerance)
+    ));
+    assert!(matches!(
+        solve_milp(
+            &p,
+            ids,
+            Settings {
+                check_every: 0,
+                ..Settings::default()
+            },
+            1
+        ),
+        Err(MilpError::Relaxation(_))
+    ));
+
+    for (settings, limit, status) in [
+        (Settings::default(), 0, MilpStatus::NodeLimit),
+        (
+            Settings {
+                iteration_limit: 0,
+                ..Settings::default()
+            },
+            1,
+            MilpStatus::IterationLimit,
+        ),
+        (
+            Settings {
+                time_limit: Some(std::time::Duration::ZERO),
+                ..Settings::default()
+            },
+            1,
+            MilpStatus::TimeLimit,
+        ),
+    ] {
+        let answer = solve_milp(&p, ids, settings, limit).unwrap();
+        assert_eq!(answer.status, status);
+        assert!(answer.incumbent.is_none());
+    }
+}
+
 #[test]
 fn fractions_on_box_intersections_are_never_rounded_into_a_proof() {
     let p = fractional(2);
