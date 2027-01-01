@@ -520,6 +520,10 @@ def generated_references(seed, count, panel):
 
 
 def inputs(panel):
+    if panel in ("recourse-sample", "recourse-holdout"):
+        from check_recourse_sample import references
+
+        return [(record, record) for record in references(panel.removeprefix("recourse-"))]
     if panel == "shipment-sample":
         from check_shipment_sample import references
 
@@ -672,7 +676,10 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
-        choices=("sample", "compact", "shipment-sample", *GENERATED),
+        choices=(
+            "sample", "compact", "shipment-sample",
+            "recourse-sample", "recourse-holdout", *GENERATED,
+        ),
         default="sample",
     )
     parser.add_argument(
@@ -767,6 +774,10 @@ def prepare(case, tmp, style, order, *, fields=None):
     original = tmp / f"{name}.mps"
     if group == "generated":
         original.write_text(case["original"])
+    elif group == "recourse":
+        from check_recourse_sample import instance
+
+        original.write_text(instance(case))
     elif group == "shipments":
         from check_shipment_sample import instance
 
