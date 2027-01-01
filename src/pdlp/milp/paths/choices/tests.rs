@@ -325,3 +325,69 @@ fn compressing_slack_preserves_every_switch_pattern() {
     }
     assert!(compressed > 0 && blocked > 0);
 }
+
+// Initially the latest schedule sets both clocks to two. The last
+// two groups force both to one, invalidating the first group.
+#[test]
+fn the_latest_potential_is_rechecked_after_propagation() {
+    let mut base = Distances::new(3);
+
+    for j in [1, 2] {
+        base.insert(Arc {
+            from: 0,
+            to: j,
+            lag: 0,
+        });
+        base.insert(Arc {
+            from: j,
+            to: 0,
+            lag: -2,
+        });
+    }
+
+    base.close(&|| false).unwrap();
+
+    let mut weights = [0; 64];
+    weights[0] = 1;
+    let mut choices = Choices {
+        clauses: vec![
+            Clause {
+                requires: 1,
+                start: 0,
+                len: 2,
+            },
+            Clause {
+                requires: 1,
+                start: 2,
+                len: 1,
+            },
+            Clause {
+                requires: 1,
+                start: 3,
+                len: 1,
+            },
+        ],
+        options: [(0, 1, 2), (0, 2, 2), (1, 0, -1), (2, 0, -1)]
+            .map(|(from, to, lag)| OptionArc {
+                edge: Arc { from, to, lag },
+                column: 0,
+            })
+            .into(),
+        weights,
+        all: 1,
+    };
+
+    let mut initial = Distances {
+        n: base.n,
+        d: base.d.clone(),
+    };
+    let graph = initial.project(&mut choices, &|| false).unwrap();
+    let mut optimizer = Optimizer::new(&choices, graph, &|| false);
+    assert_eq!(optimizer.maximum(), Some(0));
+    choices.clauses.pop();
+    let graph = base.project(&mut choices, &|| false).unwrap();
+    let mut optimizer = Optimizer::new(&choices, graph, &|| false);
+    assert_eq!(optimizer.maximum(), Some(1));
+    assert!(!optimizer.supports(choices.options[0].edge));
+    assert!(optimizer.supports(choices.options[1].edge));
+}

@@ -85,8 +85,18 @@ impl<'a> Optimizer<'a> {
         }
     }
 
-    pub(super) fn implies(&self, e: Arc) -> bool {
-        self.value(e.from, e.to).0 >= e.lag
+    // On clocks with a finite latest time, -d[i,0] is one
+    // simultaneous potential. Mandatory paths and any supported
+    // alternatives hold together on that face. Unbounded clocks
+    // can still be recovered from the full network at the end.
+    fn fits_latest(&self, e: Arc) -> bool {
+        let last = self.graph.get(e.from, 0);
+        let next = self.graph.get(e.to, 0);
+        last != UNREACHED && next != UNREACHED && last - next >= e.lag
+    }
+
+    pub(super) fn supports(&self, e: Arc) -> bool {
+        self.fits_latest(e) || self.value(e.from, e.to).0 >= e.lag
     }
 
     // No positive cycle was possible for this arc, so every path
@@ -163,6 +173,7 @@ impl<'a> Optimizer<'a> {
                 let mut reason = clause.requires;
                 let mut remaining = 0u8;
                 let mut score = 0_i64;
+                let mut supported = false;
 
                 for (j, arm) in self.choices.arms(clause).iter().enumerate() {
                     let e = arm.edge;
@@ -181,6 +192,7 @@ impl<'a> Optimizer<'a> {
                     }
 
                     remaining |= 1 << j;
+                    supported |= self.fits_latest(e);
 
                     if lo != UNREACHED && back != UNREACHED {
                         score += 1024 * i64::from(e.lag - lo) / i64::from(-back - lo);
@@ -197,6 +209,13 @@ impl<'a> Optimizer<'a> {
                 }
                 self.order.swap(k, live);
                 live += 1;
+
+                // Keep supported groups live. Another branch may move
+                // the potential and make one of them fail later.
+                if supported {
+                    continue;
+                }
+
                 let key = (remaining.count_ones(), -score, index);
 
                 if key < rank {
@@ -214,12 +233,12 @@ impl<'a> Optimizer<'a> {
                     }
                 }
             }
-            if let Some(level) = &mut best {
-                if changed && level.remaining != 0 {
-                    count = live;
-                    continue;
-                }
 
+            if changed && best.as_ref().is_none_or(|v| v.remaining != 0) {
+                count = live;
+                continue;
+            }
+            if let Some(level) = &mut best {
                 level.live = live;
             }
             return Some(best);

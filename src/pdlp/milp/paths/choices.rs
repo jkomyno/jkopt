@@ -402,7 +402,7 @@ impl Model {
                 self.choices
                     .arms(group)
                     .iter()
-                    .find(|r| optimizer.implies(r.edge))?
+                    .find(|r| optimizer.supports(r.edge))?
                     .column,
             );
 
