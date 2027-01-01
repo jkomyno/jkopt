@@ -184,6 +184,41 @@ impl Domain {
         0
     }
 
+    // A smaller conflict forbids more covers. Try removing cheap
+    // switches first so a surviving conflict has a higher minimum
+    // payment. Each removal requires a new proof in the original box.
+    pub(super) fn shrink(
+        &self,
+        gates: &[Gate],
+        mut conflict: u128,
+        stop: &impl Fn() -> bool,
+    ) -> u128 {
+        let mut pending = conflict;
+
+        for _ in 0..8 {
+            if conflict.count_ones() <= 2 || pending == 0 || stop() {
+                break;
+            }
+
+            let Some(k) =
+                wide_bits(pending).min_by(|&a, &b| gates[a].price.total_cmp(&gates[b].price))
+            else {
+                break;
+            };
+            let bit = 1u128 << k;
+            pending &= !bit;
+            let mut trial = *self;
+            let proof = trial.tighten::<true>(gates, !(conflict & !bit));
+
+            if proof != 0 {
+                conflict = proof;
+                pending &= proof;
+            }
+        }
+
+        conflict
+    }
+
     // Search for a positive combination of unpaid requirements
     // whose margin exceeds every attainable value of its left side.
     // The corner and the choice of the next row are heuristics.
@@ -418,6 +453,22 @@ mod tests {
                     .separate(&cube(), &gates, 1 << i, &|| false)
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn shrinking_keeps_only_the_requirements_needed_for_a_proof() {
+        let rows = [
+            gate(1, 2, 1.),
+            gate(2, 4, 1.),
+            gate(4, 0, 1.),
+            gate(8, 0, 1.),
+        ];
+        assert_eq!(cube().shrink(&rows, 15, &|| false), 7);
+        assert_eq!(cube().shrink(&rows, 15, &|| true), 15);
+
+        for j in 0..3 {
+            assert_eq!(cube().tighten::<true>(&rows, 1 << j), 0);
         }
     }
 

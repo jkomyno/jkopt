@@ -243,6 +243,11 @@ pub(in crate::pdlp::milp) fn solve(
 
         // Every feasible payment must hit this set. Reprice the
         // cover from scratch and discard all conditional bounds.
+        // Avoid extra work on covers that settle after a few cuts.
+        if slot - start >= 4 {
+            conflict = original.shrink(gates, conflict, &stop);
+        }
+
         *edges.get_mut(slot)? = conflict;
         selected = masks::minimum(&cost[..n], &edges[..=slot], &mut work, &stop)?;
     }
