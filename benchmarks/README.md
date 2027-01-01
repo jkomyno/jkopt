@@ -28,6 +28,7 @@ Each study below links to its paired measurements and reproduction commands.
 
 | MILP study | What changes across runs |
 | --- | --- |
+| [Splitting shipments](milp-shipments.md) | Vehicle capacities, transfers and 2,064 independently priced networks |
 | [Delivery](milp-delivery.md) and [shared vehicles](milp-fleet.md) | Stock limits, dispatch charges, divisible loads and competing suppliers |
 | [Calendars](milp-calendars.md) and [shifts](milp-shifts.md) | Schedule length, workload, due dates, resource units and price reuse |
 | [Integer coordinates](milp-coordinates.md) and [signed copies](milp-copies.md) | Binary origins and decisions split across linked columns, with heap counters |

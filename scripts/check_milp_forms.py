@@ -35,6 +35,8 @@ PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "pric
 GENERATED = (
     "generated",
     "delivery",
+    "shipments",
+    "shipment-crossings",
     "fleet",
     "volume",
     "horizon",
@@ -433,6 +435,11 @@ def generated(seed, count, panel="generated"):
         ]
     elif panel == "renewal":
         families = [(check_renewals, suite) for suite in check_renewals.SUITES]
+    elif panel in ("shipments", "shipment-crossings"):
+        import check_shipments as source
+
+        suites = source.SUITES if panel == "shipments" else source.CROSSINGS
+        families = [(source, suite) for suite in suites]
     elif panel == "delivery":
         import check_backlogs
         import check_supply
@@ -513,6 +520,10 @@ def generated_references(seed, count, panel):
 
 
 def inputs(panel):
+    if panel == "shipment-sample":
+        from check_shipment_sample import references
+
+        return [(record, record) for record in references()]
     cases = manifest("compact")
     if panel == "sample":
         with SAMPLE.open() as f:
@@ -661,7 +672,7 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument(
         "--panel",
-        choices=("sample", "compact", *GENERATED),
+        choices=("sample", "compact", "shipment-sample", *GENERATED),
         default="sample",
     )
     parser.add_argument(
@@ -756,6 +767,10 @@ def prepare(case, tmp, style, order, *, fields=None):
     original = tmp / f"{name}.mps"
     if group == "generated":
         original.write_text(case["original"])
+    elif group == "shipments":
+        from check_shipment_sample import instance
+
+        original.write_text(instance(case)[1])
     elif not unpack(case, original, 128 << 20, ROOT / ".cache/benchmarks" / group):
         raise ValueError(f"input too large for {name}")
     path, changes = form(original, tmp / "variant.mps", style, order, fields=fields)
