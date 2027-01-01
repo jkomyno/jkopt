@@ -197,6 +197,7 @@ under changes of formulation or order.
 
 | Generated trials | Passes before → after | LPs after |
 | --- | ---: | ---: |
+| [Rectangles with common cells](benchmarks/milp-schedules.md#paired-results) | 150 → 4,368 | 0 |
 | [Split shipments](benchmarks/milp-shipments.md#one-lp-per-trial) | 0 → 2,352 | 0 |
 | [Overlapping binary costs](benchmarks/milp-origins.md#eliminating-a-binary-choice) | 671 → 2,016 | 0 |
 | [Optional reservations and inventory](benchmarks/milp-optional-paths.md) | 3,804 → 21,700 | 0 |
@@ -205,6 +206,12 @@ under changes of formulation or order.
 | [Shared production](benchmarks/milp-horizons.md#one-lp-per-solve) | 6,807 → 10,702 | 0 |
 | [Purchased capacity](benchmarks/milp-purchases.md#generated-orders) | 4,177 → 19,344 | 0 |
 | [Scheduling](benchmarks/milp-loads.md) | 2,448 → 3,808 | 1 |
+
+On [256 fresh rectangle schedules](benchmarks/milp-schedules.md#reversing-individual-coordinates)
+in four forms, the solver also passed all 1,024 checks at zero LPs
+after a fix for reversed coordinates. Across 63 layouts of
+`neos-4338804-snowy`, instructions fell 76.58% and solve time
+fell from 11.97 to 3.66 seconds.
 
 The optional reservation and inventory trials cover 1,568 models,
 including 306 generated after the solver was frozen. Solve time

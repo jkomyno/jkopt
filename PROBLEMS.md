@@ -373,6 +373,15 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   still stopped early 48 times. The final build requested 29.76%
   fewer bytes in total, with 1,050 individual increases in peak
   live bytes.
+- [x] **Use shared cells to solve rectangle schedules.** All
+  [4,368 development trials](benchmarks/milp-schedules.md#paired-results)
+  finished at zero LPs, up from 150 passes at one LP. After
+  accounting for reversed positions, the solver passed 1,024
+  trials on fresh schedules and 2,184 extra changes of origin.
+  The compact reader used fewer requests and bytes on each of
+  2,567 paired solves. On 63 layouts of `neos-4338804-snowy`
+  instructions fell 76.58%. These reductions require a common
+  grid or a separate placement proof.
 - [ ] **Close more of the compact panel.** The
   [latest five rounds](benchmarks/milp-recourse.md#public-controls)
   reached 58/72 supplied and 62/72 audited. Ten inputs timed out
