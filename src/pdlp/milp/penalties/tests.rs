@@ -195,3 +195,95 @@ fn prices_on_a_shared_balance_leave_both_penalty_bounds_unchanged() {
         assert_eq!(answer.incumbent.unwrap().objective, 15.);
     }
 }
+
+#[test]
+fn box_vertices_recover_complements_and_signs_without_an_lp() {
+    for max in [false, true] {
+        for flip in 0..32 {
+            let p = example(max, flip, false);
+            let want = 15. * p.sense().sign();
+            let point = vertices::solve(&p, &IDS, || false).unwrap();
+            assert_eq!(point.objective, want);
+            let answer = solve_milp(&p, &IDS, Settings::default(), 1).unwrap();
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            assert_eq!((answer.nodes, answer.iterations), (0, 0));
+            assert_eq!(answer.best_bound, Some(want));
+        }
+    }
+}
+
+// Unless a switch pays, x dominates every other coordinate and
+// their sum is at least one. Minimize x through a separate hinge.
+fn fractional(d: usize) -> Problem {
+    let n = 2 * d + 1;
+    let mut terms = Vec::new();
+
+    let mut rhs = vec![0.; d + 1];
+
+    let mut cost = vec![0.; n];
+
+    let mut high = vec![2.; n];
+    rhs[0] = 1.;
+
+    for i in 0..d {
+        terms.push((0, i, 1.));
+
+        if i != 0 {
+            terms.extend([(i, 0, 1.), (i, i, -1.)]);
+        }
+        terms.push((i, d + i, 4.));
+        cost[d + i] = 5.;
+        high[d + i] = 1.;
+    }
+    terms.extend([(d, 0, -1.), (d, n - 1, 1.)]);
+    cost[n - 1] = 1.;
+
+    Problem::minimize(
+        cost,
+        Csr::from_triplets(d + 1, n, terms).unwrap(),
+        Bounds::at_least(rhs).unwrap(),
+        Bounds::new(vec![0.; n], high).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn fractions_on_box_intersections_are_never_rounded_into_a_proof() {
+    let p = fractional(2);
+    let point = vertices::solve(&p, &[2, 3], || false).unwrap();
+    assert_eq!(point.objective, 0.5);
+    assert_eq!(point.violation, 0.);
+    assert!(vertices::solve(&fractional(3), &[3, 4, 5], || false).is_none());
+}
+
+#[test]
+fn reject_unsupported_or_interrupted_vertex_searches() {
+    let mut p = example(false, 5, false);
+    assert!(vertices::solve(&p, &IDS, || true).is_none());
+    assert!(vertices::solve(&example(false, 5, true), &IDS, || false).is_none());
+    assert!(vertices::solve(&p, &[0, 4, 5, 6, 7], || false).is_none());
+    let mut c = p.objective().to_vec();
+    c[3] = 0.1;
+    p.set_objective(c).unwrap();
+    assert!(vertices::solve(&p, &IDS, || false).is_none());
+
+    // Reusing a priced column in two rows leaves another unused.
+    let mut p = fractional(2);
+    let a = Csr::from_triplets(
+        3,
+        5,
+        [
+            (0, 0, 1.),
+            (0, 1, 1.),
+            (0, 2, 4.),
+            (1, 0, 1.),
+            (1, 1, -1.),
+            (1, 2, 4.),
+            (2, 0, -1.),
+            (2, 4, 1.),
+        ],
+    )
+    .unwrap();
+    p = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
+    assert!(vertices::solve(&p, &[2, 3], || false).is_none());
+}

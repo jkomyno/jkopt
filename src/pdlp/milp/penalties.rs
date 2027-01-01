@@ -10,6 +10,7 @@ use super::{Problem, bits, rounding::sum};
 mod rows;
 #[cfg(test)]
 mod tests;
+pub(super) mod vertices;
 
 const MAX_LEFT: usize = 32;
 const MAX_ROWS: usize = 512;

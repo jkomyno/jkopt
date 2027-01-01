@@ -1598,6 +1598,16 @@ fn search(
         None
     };
 
+    if original_search
+        && indicators.is_none()
+        && result.incumbent.is_none()
+        && let Some(point) =
+            penalties::vertices::solve(problem, integer_columns, || fraction_expired(5))
+        && !expired()
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
+
     if indicators.is_none()
         && let Some(point) =
             cardinality::cover::solve(problem, integer_columns, || fraction_expired(5))
