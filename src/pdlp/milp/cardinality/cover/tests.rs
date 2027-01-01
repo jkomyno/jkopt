@@ -53,7 +53,7 @@ fn priced_decisions_match_every_cardinality() {
             .unwrap() as usize;
 
         assert!(packing(&rows) <= expected, "{trial}");
-        assert!(repeated_bound(&rows, n) <= expected, "{trial}");
+        assert!(repeated_bound(&rows, n).bound <= expected, "{trial}");
 
         for k in 0..=n {
             let mut x = [false; WIDTH];
@@ -374,16 +374,16 @@ fn overlapping_rows_charge_each_switch_only_up_to_its_degree() {
         },
     ];
     assert_eq!(packing(&rows), 1);
-    assert_eq!(repeated_bound(&rows, 3), 2);
+    assert_eq!(repeated_bound(&rows, 3).bound, 2);
     rows.reverse();
-    assert_eq!(repeated_bound(&rows, 3), 2);
+    assert_eq!(repeated_bound(&rows, 3).bound, 2);
 
     // All rows now meet at column 0. Average incidence would give
     // an invalid bound. Unequal coefficients cannot count as a unit.
     rows[1].terms = &[(0, 7), (2, 7)];
-    assert_eq!(repeated_bound(&rows, 3), 1);
+    assert_eq!(repeated_bound(&rows, 3).bound, 1);
     rows[1].terms = &[(0, 1), (1, 7)];
-    assert_eq!(repeated_bound(&rows, 3), 1);
+    assert_eq!(repeated_bound(&rows, 3).bound, 1);
 }
 
 #[test]
@@ -394,5 +394,55 @@ fn repeated_counts_cover_the_full_row_and_column_limits() {
         demand: i64::from(u16::MAX) * WIDTH as i64 - 1,
         ..Row::default()
     };
-    assert_eq!(repeated_bound(&[row; ROWS], WIDTH), WIDTH);
+    let all = repeated_bound(&[row; ROWS], WIDTH);
+    assert_eq!(all.bound, WIDTH);
+    assert!(all.tight().is_empty());
+    assert_eq!(
+        repeated_bound(&[row; MASK_BITS], WIDTH).tight().len(),
+        MASK_BITS
+    );
+}
+
+#[test]
+fn least_frequent_columns_recover_mixed_widths() {
+    // Groups of one, two and three switches. Every pair of groups
+    // needs two switches. One more row only hits the last group.
+    let mut rows = [
+        Row {
+            terms: &[(0, 3), (1, 3), (2, 3)],
+            demand: 5,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(1, 1), (2, 1), (3, 1), (4, 1), (5, 1)],
+            demand: 2,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(3, 1), (4, 1)],
+            demand: 1,
+            ..Row::default()
+        },
+        Row {
+            terms: &[(0, 2), (3, 2), (4, 2), (5, 2)],
+            demand: 4,
+            ..Row::default()
+        },
+    ];
+
+    for _ in 0..rows.len() {
+        let best = repeated_bound(&rows, 6);
+        assert_eq!(best.bound, 3);
+        assert_eq!(best.tight().len(), 3);
+        assert!(
+            best.tight()
+                .iter()
+                .all(|&i| rows[usize::from(i)].terms.len() > 2)
+        );
+        rows.rotate_left(1);
+    }
+    rows[0].demand = 3;
+    let weaker = repeated_bound(&rows, 6);
+    assert_eq!(weaker.bound, 3);
+    assert!(weaker.tight().is_empty());
 }

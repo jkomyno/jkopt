@@ -357,50 +357,111 @@ fn packing(rows: &[Row<'_>]) -> usize {
     total
 }
 
-// A uniform row requires at least ceil(demand / weight) switches.
-// For each support size, try adding all such requirements. Each
-// switch can contribute at most one hit per row containing it,
-// even when the supports overlap.
-fn repeated_bound(rows: &[Row<'_>], n: usize) -> usize {
-    let mut frequency = [0u16; WIDTH + 1];
+// If a set of uniform rows requires exactly k times the largest
+// column degree, every one of these rows must be tight in a k-cover.
+// Keep up to 64 row indices for proposing exchanges by membership.
+// Larger sets still supply the same lower bound.
+const MASK_BITS: usize = u64::BITS as usize;
 
-    for row in rows {
-        frequency[row.terms.len()] += 1;
+struct Overlap {
+    bound: usize,
+    indices: [u16; MASK_BITS],
+    len: usize,
+}
+
+impl Overlap {
+    #[cfg(test)]
+    fn tight(&self) -> &[u16] {
+        &self.indices[..self.len]
+    }
+}
+
+// One uniform row requires ceil(demand / weight) distinct switches.
+// Adding requirements over overlapping rows charges each selected
+// switch at most once per incidence. Divide by the maximum degree.
+fn repeated_bound(rows: &[Row<'_>], n: usize) -> Overlap {
+    let mut frequency = [0u16; WIDTH + 1];
+    let mut degree = [0u16; WIDTH];
+    let mut need = [0u16; ROWS];
+
+    for (r, count) in rows.iter().zip(&mut need) {
+        let unit = r.terms[0].1;
+
+        if r.terms.iter().any(|t| t.1 != unit) {
+            continue;
+        }
+
+        *count = (r.demand as usize).div_ceil(usize::from(unit)) as u16;
+        frequency[r.terms.len()] += 1;
+
+        for &(j, _) in r.terms {
+            degree[usize::from(j)] += 1;
+        }
     }
 
-    let mut best = 0;
+    let mut best = Overlap {
+        bound: 0,
+        indices: [0; MASK_BITS],
+        len: 0,
+    };
 
-    // Limit work to groups large enough to touch every column.
-    for (width, &count) in frequency[..=n].iter().enumerate().skip(1) {
-        if width * usize::from(count) < n {
+    let min = degree[..n].iter().copied().min().unwrap_or(0);
+
+    // Try large groups of equal width. For varying widths also take
+    // all rows incident to a least frequent column. A regular family
+    // of that degree would have to contain every such row.
+    for width in (0..=n).rev() {
+        if (width == 0 && min < 2) || (width > 0 && width * usize::from(frequency[width]) < n) {
             continue;
         }
 
         let mut hits = [0u16; WIDTH];
+        let mut indices = [0; MASK_BITS];
+        let mut len = 0;
         let mut needed = 0;
 
-        for row in rows {
-            if row.terms.len() != width {
+        for (i, (r, &count)) in rows.iter().zip(&need).enumerate() {
+            if count == 0 || (width != 0 && r.terms.len() != width) {
                 continue;
             }
 
-            let unit = row.terms[0].1;
-
-            if row.terms.iter().any(|t| t.1 != unit) {
+            if width == 0 && !r.terms.iter().any(|t| degree[usize::from(t.0)] == min) {
                 continue;
             }
 
-            needed += (row.demand as usize).div_ceil(usize::from(unit));
+            needed += usize::from(count);
 
-            for &(j, _) in row.terms {
+            if len < MASK_BITS {
+                indices[len] = i as u16;
+            }
+            len += 1;
+
+            for &(j, _) in r.terms {
                 hits[usize::from(j)] += 1;
             }
         }
 
-        let degree = hits[..n].iter().copied().max().unwrap_or(0);
+        let max = hits[..n].iter().copied().max().unwrap_or(0);
 
-        if degree > 0 {
-            best = best.max(needed.div_ceil(usize::from(degree)));
+        if max == 0 {
+            continue;
+        }
+        let lower = needed.div_ceil(usize::from(max));
+
+        if lower > best.bound {
+            best.bound = lower;
+            best.len = 0;
+        }
+
+        if lower == best.bound
+            && best.len == 0
+            && max >= 2
+            && len <= MASK_BITS
+            && needed == lower * usize::from(max)
+            && hits[..n].iter().all(|&d| d == max)
+        {
+            best.indices = indices;
+            best.len = len;
         }
     }
 
@@ -409,7 +470,7 @@ fn repeated_bound(rows: &[Row<'_>], n: usize) -> usize {
 
 fn minimum(rows: &mut [Row<'_>], n: usize, stop: &impl Fn() -> bool) -> Option<Set> {
     let bound = if n > 16 {
-        packing(rows).max(repeated_bound(rows, n))
+        packing(rows).max(repeated_bound(rows, n).bound)
     } else {
         0
     };
