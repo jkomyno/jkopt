@@ -352,16 +352,19 @@ fn the_latest_potential_is_rechecked_after_propagation() {
     let mut choices = Choices {
         clauses: vec![
             Clause {
+                block: 0,
                 requires: 1,
                 start: 0,
                 len: 2,
             },
             Clause {
+                block: 0,
                 requires: 1,
                 start: 2,
                 len: 1,
             },
             Clause {
+                block: 0,
                 requires: 1,
                 start: 3,
                 len: 1,
@@ -478,6 +481,83 @@ fn scaled_clocks_recover_exact_times_on_both_sides_of_a_window() {
                     assert_eq!(point.x[0], 3. * tick);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn blocks_share_rewards_but_only_coupled_clocks_share_a_search() {
+    let mut full = Distances::new(5);
+
+    for v in 1..=4 {
+        full.insert(Arc {
+            from: 0,
+            to: v,
+            lag: 0,
+        });
+        full.insert(Arc {
+            from: v,
+            to: 0,
+            lag: -2,
+        });
+    }
+    full.insert(Arc {
+        from: 3,
+        to: 4,
+        lag: 0,
+    });
+    full.close(&|| false).unwrap();
+
+    let mut choices = Choices {
+        clauses: Vec::new(),
+        options: Vec::new(),
+        weights: [0; 64],
+        all: 7,
+    };
+    choices.weights[..3].copy_from_slice(&[1, 2, 4]);
+    let mut add = |requires, options: &[(u16, u16, i32)]| {
+        choices.clauses.push(Clause {
+            requires,
+            start: choices.options.len() as u16,
+            len: options.len() as u8,
+            block: 0,
+        });
+        choices
+            .options
+            .extend(options.iter().map(|&(from, to, lag)| OptionArc {
+                edge: Arc { from, to, lag },
+                column: 0,
+            }));
+    };
+
+    // The first two clocks are coupled by a disjunction, the last
+    // two by a mandatory arc. All four have common activation bits.
+    add(1, &[(1, 0, -1)]);
+    add(2, &[(4, 0, -1)]);
+    add(4, &[(2, 0, -1)]);
+    add(1, &[(0, 3, 2)]);
+    add(2, &[(0, 1, 2), (0, 2, 2)]);
+    add(4, &[(3, 0, -2), (0, 4, 0)]);
+
+    let graph = full.project(&mut choices, &|| false).unwrap();
+    assert_eq!(graph.n, 5);
+    let block = |i| choices.clauses.iter().find(|c| c.start == i).unwrap().block;
+    assert_eq!(block(0), block(2));
+    assert_eq!(block(0), block(4));
+    assert_eq!(block(1), block(3));
+    assert_ne!(block(0), block(1));
+
+    let mut search = Optimizer::new(&choices, graph, &|| false);
+    assert_eq!(search.maximum(), Some(6));
+
+    for &clause in &choices.clauses {
+        if clause.requires & 1 == 0 {
+            assert!(
+                choices
+                    .arms(clause)
+                    .iter()
+                    .any(|arm| search.supports(arm.edge))
+            );
         }
     }
 }

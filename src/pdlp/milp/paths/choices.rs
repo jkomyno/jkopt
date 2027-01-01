@@ -58,6 +58,7 @@ struct OptionArc {
 struct Clause {
     requires: u64,
     start: u16,
+    block: u8,
     len: u8,
 }
 
@@ -121,6 +122,7 @@ impl Choices {
         self.clauses.push(Clause {
             requires,
             start: start as u16,
+            block: 0,
             len: len as u8,
         });
         Some(())

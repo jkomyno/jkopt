@@ -250,6 +250,56 @@ impl Distances {
                 }
             }
         }
+        grid.separate(choices);
+
         Some(grid)
+    }
+
+    // After eliminating paths through zero, a positive cycle must already
+    // occur inside one connected component. Join the endpoints of every
+    // alternative of a clause, since the clause itself can link components.
+    // With a fixed reward set each block then admits its own witness.
+    fn separate(&self, choices: &mut Choices) {
+        let mut label: [u8; PORTS] = std::array::from_fn(|i| i as u8);
+        let mut join = |a: u16, b: u16| {
+            let from = label[usize::from(a)];
+            let to = label[usize::from(b)];
+
+            if from != to {
+                for v in &mut label[1..self.n] {
+                    if *v == from {
+                        *v = to;
+                    }
+                }
+            }
+        };
+
+        for (i, row) in self.d.chunks_exact(self.n).enumerate().skip(1) {
+            for (j, &d) in row.iter().enumerate().skip(1) {
+                if d != UNREACHED {
+                    join(i as u16, j as u16);
+                }
+            }
+        }
+
+        for i in 0..choices.clauses.len() {
+            let mut vertices = choices
+                .arms(choices.clauses[i])
+                .iter()
+                .flat_map(|arm| [arm.edge.from, arm.edge.to])
+                .filter(|&v| v != 0);
+            let first = vertices.next().unwrap_or(0);
+
+            for v in vertices {
+                join(first, v);
+            }
+
+            choices.clauses[i].block = first as u8;
+        }
+        for group in &mut choices.clauses {
+            group.block = label[usize::from(group.block)];
+        }
+
+        choices.clauses.sort_unstable_by_key(|g| (g.block, g.start));
     }
 }

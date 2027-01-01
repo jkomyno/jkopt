@@ -262,6 +262,23 @@ impl<'a> Optimizer<'a> {
     fn check(&mut self, mask: u64) -> Option<u64> {
         self.charge(self.choices.clauses.len())?;
         self.undo(0);
+
+        let mut start = 0;
+
+        for block in self.choices.clauses.chunk_by(|a, b| a.block == b.block) {
+            let end = start + block.len();
+            let conflict = self.check_block(mask, start..end)?;
+
+            if conflict != 0 {
+                return Some(conflict);
+            }
+
+            start = end;
+        }
+        Some(0)
+    }
+
+    fn check_block(&mut self, mask: u64, range: std::ops::Range<usize>) -> Option<u64> {
         self.levels.clear();
         self.order.clear();
         self.endpoints.clear();
@@ -269,7 +286,9 @@ impl<'a> Optimizer<'a> {
         let mut used = [false; PORTS];
         used[0] = true;
 
-        for (i, &c) in self.choices.clauses.iter().enumerate() {
+        for i in range {
+            let c = self.choices.clauses[i];
+
             if c.requires & mask != c.requires {
                 continue;
             }
