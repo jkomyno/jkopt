@@ -39,7 +39,7 @@ impl Model {
         let c = p.objective();
 
         if ids.is_empty()
-            || ids.len() > 512
+            || ids.len() > super::MAX_ROUTES
             || n < 2 * ids.len() + 1
             || n > 1536
             || p.num_rows() > 4096

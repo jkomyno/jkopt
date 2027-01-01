@@ -61,16 +61,30 @@ pub(super) struct Supports<'a> {
 
 impl Supports<'_> {
     pub fn visit(&self, start: usize, f: &mut impl FnMut(&Plan) -> Option<()>) -> Option<()> {
-        self.filtered(start, |_, _| false, f)
+        self.filtered(start, |plan, end| {
+            if end == self.end {
+                f(plan)?;
+            }
+            Some(0)
+        })
     }
 
+    // Visit each completed prefix exactly once. Its lower bound on
+    // extra tariffs remains valid while choosing routes for the next
+    // demand. At the leaf the caller can evaluate the full assignment.
     pub fn filtered(
         &self,
         start: usize,
-        skip: impl Fn(&Plan, usize) -> bool,
-        f: &mut impl FnMut(&Plan) -> Option<()>,
+        mut visit: impl FnMut(&Plan, usize) -> Option<i64>,
     ) -> Option<()> {
-        self.walk(&mut Plan::default(), start, 0, &mut 0, &skip, f)
+        self.walk(
+            &mut Plan::default(),
+            start,
+            0,
+            self.limit,
+            &mut 0,
+            &mut visit,
+        )
     }
 
     // The chosen routes must cover the entire demand even if each
@@ -94,28 +108,29 @@ impl Supports<'_> {
         plan: &mut Plan,
         i: usize,
         first: usize,
+        mut limit: i64,
         steps: &mut usize,
-        skip: &impl Fn(&Plan, usize) -> bool,
-        f: &mut impl FnMut(&Plan) -> Option<()>,
+        visit: &mut impl FnMut(&Plan, usize) -> Option<i64>,
     ) -> Option<()> {
         *steps += 1;
 
         if *steps > 4_000_000 || ((*steps - 1) & 127 == 0 && (self.stop)()) {
             return None;
         }
-        if i == self.end {
-            return f(plan);
-        }
-        if first > 0 {
-            if self.enough(plan, i) {
-                self.walk(plan, i + 1, 0, steps, skip, f)?;
-            }
+        if first == 0 {
+            let surcharge = visit(plan, i)?;
+            limit = self.limit - surcharge;
 
-            if self.truncate == Some(plan.len) || plan.excess + self.min_fee >= self.limit {
+            if i == self.end || plan.excess >= limit {
                 return Some(());
             }
-        } else if skip(plan, i) {
-            return Some(());
+        } else {
+            if self.enough(plan, i) {
+                self.walk(plan, i + 1, 0, self.limit, steps, visit)?;
+            }
+            if self.truncate == Some(plan.len) || plan.excess + self.min_fee >= limit {
+                return Some(());
+            }
         }
 
         let choices = &self.model.demands[i].routes;
@@ -127,7 +142,7 @@ impl Supports<'_> {
                 self.prices.fee[j]
             };
 
-            if plan.excess + cost >= self.limit {
+            if plan.excess + cost >= limit {
                 continue;
             }
 
@@ -154,7 +169,7 @@ impl Supports<'_> {
             }
 
             plan.excess += cost;
-            self.walk(plan, i, u + 1, steps, skip, f)?;
+            self.walk(plan, i, u + 1, limit, steps, visit)?;
             plan.excess -= cost;
             plan.len -= usize::from(first != 0);
         }

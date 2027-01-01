@@ -11,7 +11,7 @@ fn target(p: &Problem) -> Target<'_> {
     }
 }
 
-fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
+pub(super) fn instance(limit: f64, sign: f64, exclusive: bool) -> Problem {
     fixture(limit, sign, exclusive, false)
 }
 

@@ -3,14 +3,14 @@
 //! If any set is unfinished, keep only the independent root bound.
 
 use super::super::SPLITS;
-use super::{Margin, Model, Plan, Supports, Workspace};
+use super::{Margins, Model, Plan, Supports, Workspace};
 
 impl Model {
     pub(super) fn certify(
         &self,
         all: Supports<'_>,
         work: &mut Workspace,
-        margins: &[Margin<'_>],
+        margins: &mut Margins<'_>,
         cap: usize,
         mut improve: impl FnMut(&Plan, [f64; SPLITS], &[usize]) -> i64,
     ) -> Option<i64> {
@@ -42,14 +42,15 @@ impl Model {
                     if kept.len() >= 4096 {
                         return None;
                     }
-                    kept.push((v, *plan));
+                    kept.push((v, *plan, domain));
                 }
             }
             Some(())
         })?;
-        kept.sort_unstable_by_key(|&(v, _)| v);
+        kept.sort_unstable_by_key(|&(v, ..)| v);
 
-        if let Some(&(least, _)) = kept.first() {
+        if let Some(&(least, ..)) = kept.first() {
+            self.ranges(prices, margins, &kept, gap - least, true);
             let others = Supports {
                 limit: gap - least,
                 truncate: None,
@@ -57,9 +58,24 @@ impl Model {
                 ..all
             };
 
-            let skip = |plan: &Plan, end: usize| {
-                end > self.feeding && self.penalty(plan, end, margins, gap - least) >= gap - least
-            };
+            // Cache one interval per surviving first support and
+            // active price if the table is small. A missing table
+            // only requires recomputing the same intervals.
+            let n = margins.terms.len();
+            let mut known = Vec::new();
+
+            if n * kept.len() <= 16384 && kept.len() > 1 {
+                known.reserve_exact(n * kept.len());
+
+                for (_, head, range) in &kept {
+                    known.extend(
+                        margins
+                            .terms
+                            .iter()
+                            .map(|m| self.restricted(head, m, range)),
+                    );
+                }
+            }
 
             // Cheap low-dimensional intersections often tighten
             // the target before any larger sets have to be visited.
@@ -118,10 +134,17 @@ impl Model {
                 *current = target;
                 Some(())
             };
-            others.filtered(self.feeding, skip, &mut |tail| {
-                let b = self.penalty(tail, self.demands.len(), margins, gap - least);
+            others.filtered(self.feeding, |tail, end| {
+                if end == self.feeding {
+                    return Some(0);
+                }
+                let b = self.penalty(prices, tail, end, margins, gap - least);
 
-                for (price, head) in &kept {
+                if end < others.end {
+                    return Some(b - tail.excess);
+                }
+
+                for (slot, (price, head, range)) in kept.iter().enumerate() {
                     if b + price >= target {
                         break;
                     }
@@ -130,6 +153,18 @@ impl Model {
                         return None;
                     }
 
+                    if kept.len() > 1
+                        && self.envelope(
+                            tail,
+                            head,
+                            range,
+                            margins,
+                            gap - price,
+                            known.get(slot * n..).unwrap_or_default(),
+                        )
+                    {
+                        continue;
+                    }
                     if head.len + tail.len <= 3 {
                         test(work, head.join(tail, self.feeding)?, &mut target)?;
                     } else {
@@ -147,7 +182,7 @@ impl Model {
                         }
                     }
                 }
-                Some(())
+                Some(0)
             })?;
             pending.sort_unstable_by_key(|&(d, b, _)| (d, b));
 

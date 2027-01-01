@@ -3,121 +3,17 @@
 //! costs. Reprice surviving pairs together on the original resources.
 
 mod certify;
+mod margins;
 
-use super::boxes::{SCALE, Workspace};
+use margins::Margins;
+
+use super::boxes::{Region, SCALE, Workspace};
 use super::prices::ticks;
 use super::read::{entries, rhs};
 use super::support::{Plan, Supports};
-use super::{GROUPS, Incumbent, Kink, Model, Prices, Problem, Q, candidate};
-
-struct Margin<'a> {
-    kink: &'a Kink,
-    slope: &'a [i64],
-    // Add these load intervals for every group without a chosen support.
-    suffix: [(i64, i64); GROUPS + 1],
-}
+use super::{Incumbent, Kink, Model, Prices, Problem, Q, candidate};
 
 impl Model {
-    // Limit the load from the feeding demands and all responses by
-    // comparing the kink slope with each nonnegative capacity row.
-    fn margins<'a>(&self, prices: &'a Prices) -> Vec<Margin<'a>> {
-        let routes: Vec<_> = self.demands[..self.feeding]
-            .iter()
-            .flat_map(|d| &d.routes)
-            .chain(self.responses[1..].iter().flat_map(|r| &r.branches))
-            .copied()
-            .collect();
-
-        let total = self.demands[..self.feeding]
-            .iter()
-            .map(|d| d.amount)
-            .sum::<i64>();
-
-        let mut margins = Vec::with_capacity(prices.kinks.len());
-        let mut terms = Vec::with_capacity(routes.len());
-
-        for (i, kink) in prices.kinks.iter().enumerate() {
-            let slope = prices.slope(i);
-
-            terms.clear();
-            terms.extend(routes.iter().copied().filter(|&j| slope[j] != 0));
-            let mut ceiling = 2 * total * terms.iter().map(|&j| slope[j]).max().unwrap_or(0);
-
-            'cap: for row in self.responses.iter().flat_map(|r| &r.limits) {
-                let mut upper = 0;
-
-                for &j in &terms {
-                    let a = self.load(row)[j] as i128;
-
-                    if a == 0 {
-                        continue 'cap;
-                    }
-                    let bound = (row.capacity as i128 * slope[j] as i128 + a - 1) / a;
-
-                    if bound >= ceiling as i128 {
-                        continue 'cap;
-                    }
-                    upper = upper.max(bound as i64);
-                }
-                ceiling = upper;
-            }
-
-            let mut suffix = [(0, ceiling); GROUPS + 1];
-
-            for i in (self.feeding..self.demands.len()).rev() {
-                let d = &self.demands[i];
-                let lo = d.routes.iter().map(|&j| slope[j]).min().unwrap();
-                let hi = d.routes.iter().map(|&j| slope[j]).max().unwrap();
-                suffix[i] = (
-                    suffix[i + 1].0 + d.amount * lo,
-                    suffix[i + 1].1 + d.amount * hi,
-                );
-            }
-
-            margins.push(Margin {
-                kink,
-                slope,
-                suffix,
-            });
-        }
-
-        margins.sort_unstable_by_key(|m| std::cmp::Reverse(m.kink.fraction));
-
-        margins
-    }
-
-    fn penalty(&self, plan: &Plan, end: usize, margins: &[Margin<'_>], cut: i64) -> i64 {
-        let mut score = plan.excess;
-
-        for m in margins {
-            let a = m.slope;
-            // Bound every paid shift independently over its full range.
-            let assigned = self.demands[self.feeding..end]
-                .iter()
-                .zip(plan.anchors(self.feeding))
-                .map(|(d, j)| d.amount * a[j])
-                .sum::<i64>();
-
-            let (mut lo, mut hi) = m.suffix[end];
-
-            for s in &plan.shifts[..plan.len] {
-                let delta =
-                    self.demands[s.group()].amount * (a[s.route()] - a[plan.anchor(s.group())]);
-                lo += delta.min(0);
-                hi += delta.max(0);
-            }
-            lo += assigned;
-            hi += assigned;
-            score += m.kink.residual(lo, hi);
-
-            if score >= cut {
-                break;
-            }
-        }
-
-        score
-    }
-
     fn expand(&self, p: &Problem, plan: &Plan, values: &[f64], selected: &[usize]) -> Vec<f64> {
         let mut point = vec![0.; p.num_vars()];
 
@@ -226,7 +122,7 @@ impl Model {
             ..feeding
         };
 
-        let margins = self.margins(prices);
+        let mut margins = self.margins(prices);
         let mut gap = i64::MAX / 4;
         let mut incumbent = None;
         let mut try_plan = |plan: &Plan, t: Option<i64>, gap: &mut i64| {
@@ -270,13 +166,37 @@ impl Model {
         };
 
         if let Some((head, t)) = head {
-            let _ = ordinary.visit(self.feeding, &mut |tail| {
-                let cost = self.penalty(tail, self.demands.len(), &margins, gap - best);
+            let mut range = Region {
+                n: head.len,
+                ..Region::default()
+            };
+            range.lo[0] = t;
+            range.hi[0] = t;
+            self.ranges(
+                prices,
+                &mut margins,
+                &[(best, head, range)],
+                ordinary.limit,
+                false,
+            );
+            let _ = ordinary.filtered(self.feeding, |tail, end| {
+                if end == self.feeding {
+                    return Some(0);
+                }
+                let cost = self.penalty(prices, tail, end, &mut margins, gap - best);
+
+                if end < ordinary.end {
+                    return Some(if best + cost >= gap {
+                        ordinary.limit
+                    } else {
+                        0
+                    });
+                }
 
                 if best + cost < gap {
                     try_plan(&head.join(tail, self.feeding)?, Some(t), &mut gap);
                 }
-                Some(())
+                Some(0)
             });
         }
 
@@ -319,16 +239,23 @@ impl Model {
         let mut lower = prices.lower;
 
         if gap > 0 {
-            let improved = self.certify(all, &mut work, &margins, cap, |plan, values, selected| {
-                if let Some(new) = candidate(p, self.expand(p, plan, &values, selected), ids, tol)
-                    && new.objective < point.objective
-                    && let Some(level) = target(&new)
-                {
-                    point = new;
-                    gap = level - prices.lower;
-                }
-                gap
-            });
+            let improved = self.certify(
+                all,
+                &mut work,
+                &mut margins,
+                cap,
+                |plan, values, selected| {
+                    if let Some(new) =
+                        candidate(p, self.expand(p, plan, &values, selected), ids, tol)
+                        && new.objective < point.objective
+                        && let Some(level) = target(&new)
+                    {
+                        point = new;
+                        gap = level - prices.lower;
+                    }
+                    gap
+                },
+            );
             if let Some(v) = improved {
                 lower += v.min(gap).max(0);
             }
