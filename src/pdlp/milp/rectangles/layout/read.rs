@@ -110,18 +110,20 @@ impl Model {
 
         // Every rectangle is compared to every other one. Neighbors
         // of any one coordinate therefore label one complete axis.
-        let pivot = groups.first()?[0].edge(&edges)?.from;
+        let (pivot, _) = groups.first()?[0].edge(&edges)?.endpoints();
 
         let mut primary = vec![0u32; n];
         primary[pivot] = 1;
         let mut used = 1;
 
         for e in edges.iter().flatten() {
-            if e.from == pivot && primary[e.to] == 0 {
+            let (from, to) = e.endpoints();
+
+            if from == pivot && primary[to] == 0 {
                 if used >= count {
                     return None;
                 }
-                primary[e.to] = 1 << used;
+                primary[to] = 1 << used;
                 used += 1;
             }
         }
@@ -129,15 +131,15 @@ impl Model {
             return None;
         }
 
-        let mut space = Spatial::new(n);
+        let mut space = Spatial::new(n)?;
         let mut seen = [0u32; K];
 
         for group in &groups {
             let mut pair = 0u32;
 
             for &z in group {
-                let e = z.edge(&edges)?;
-                pair |= primary[e.from] | primary[e.to];
+                let (from, to) = z.edge(&edges)?.endpoints();
+                pair |= primary[from] | primary[to];
             }
             if pair.count_ones() != 2 {
                 return None;
@@ -158,7 +160,9 @@ impl Model {
         let size = space.assign(|i, k, j| agree(&mut columns[k][i + 1], j))?;
 
         for e in edges.iter().flatten() {
-            if space.owners(e.from) == space.owners(e.to) {
+            let (from, to) = e.endpoints();
+
+            if space.owners(from) == space.owners(to) {
                 return None;
             }
         }

@@ -14,6 +14,7 @@ mod read;
 use super::{Incumbent, Problem, candidate};
 
 const N: usize = 24;
+const MAX_COLUMNS: usize = 4 * N + 3 * N * (N - 1);
 const BATCH: usize = u32::BITS as usize;
 
 #[derive(Clone, Copy, Debug)]

@@ -4,7 +4,7 @@
 //! Connected components of spatial comparisons give the two axes.
 
 use super::{
-    Floor, Job, N, Plan, Problem,
+    Floor, Job, MAX_COLUMNS, N, Plan, Problem,
     geometry::{
         Literal, Separation, Spatial, agree, choice, comparison, difference, integer, select,
     },
@@ -49,7 +49,7 @@ impl Model {
     pub(super) fn parse(p: &Problem, ids: &[usize]) -> Option<Self> {
         let n = p.num_vars();
 
-        if !(30..=4 * N + 3 * N * (N - 1)).contains(&n)
+        if !(30..=MAX_COLUMNS).contains(&n)
             || p.num_rows() > 8192
             || ids.len() < 18
             || p.sense() != Sense::Minimize
@@ -88,7 +88,7 @@ impl Model {
             match cols.len() {
                 2 => {
                     let e = difference(p, i, None)?;
-                    let (u, v) = (e.from, e.to);
+                    let (u, v) = e.endpoints();
                     let weight = integer(p.objective()[v])?;
 
                     if p.objective()[u] != 0.
@@ -154,7 +154,7 @@ impl Model {
             }
         }
 
-        let mut space = Spatial::new(n);
+        let mut space = Spatial::new(n)?;
         let mut seen = [0u32; N];
 
         for group in &choices {
@@ -163,9 +163,10 @@ impl Model {
 
             for &z in group {
                 let e = z.edge(&edges)?;
+                let (from, to) = e.endpoints();
 
-                if let Role::Finish(i) = role[e.from] {
-                    let Role::Start(j) = role[e.to] else {
+                if let Role::Finish(i) = role[from] {
+                    let Role::Start(j) = role[to] else {
                         return None;
                     };
 
@@ -191,14 +192,16 @@ impl Model {
 
             for &z in group {
                 let e = z.edge(&edges)?;
+                let (from, to) = e.endpoints();
 
-                if !matches!(role[e.from], Role::Finish(_)) {
-                    if ![e.from, e.to]
+                if !matches!(role[from], Role::Finish(_)) {
+                    if ![from, to]
                         .iter()
                         .all(|&j| matches!(role[j], Role::Unknown | Role::Binary))
                     {
                         return None;
                     }
+
                     space.record(p, e, pair)?;
                 }
             }
@@ -222,10 +225,12 @@ impl Model {
         // Check every spatial option against the inferred owners. Even
         // repeated groups and opposite signs must imply non-overlap.
         for e in edges.iter().flatten() {
-            if matches!(role[e.from], Role::Finish(_)) {
+            let (from, to) = e.endpoints();
+
+            if matches!(role[from], Role::Finish(_)) {
                 continue;
             }
-            if space.owners(e.from) == space.owners(e.to) {
+            if space.owners(from) == space.owners(to) {
                 return None;
             }
         }

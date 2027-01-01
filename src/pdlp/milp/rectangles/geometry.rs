@@ -2,7 +2,7 @@
 //! variable order. Membership in several pairs identifies a rectangle.
 //! Comparisons along an axis must connect columns of that axis.
 
-use super::Problem;
+use super::{MAX_COLUMNS, N, Problem};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
@@ -13,20 +13,25 @@ enum Form {
 
 #[derive(Clone, Copy)]
 pub(super) struct Separation {
-    pub(super) from: usize,
-    pub(super) to: usize,
+    from: u16,
+    to: u16,
     pub(super) distance: i32,
     zero: bool,
     form: Form,
 }
 
 impl Separation {
+    pub(super) fn endpoints(self) -> (usize, usize) {
+        (self.from.into(), self.to.into())
+    }
+
     pub(super) fn is_difference(self) -> bool {
         self.form == Form::Difference
     }
 
     fn holds(self, x: &[f64]) -> bool {
-        let (a, b) = (x[self.from], x[self.to]);
+        let (i, j) = self.endpoints();
+        let (a, b) = (x[i], x[j]);
         let value = match self.form {
             Form::Difference => b - a,
             Form::Sum => a + b,
@@ -94,8 +99,8 @@ pub(super) fn comparison(p: &Problem, row: usize, switch: Option<usize>) -> Opti
         _ => return None,
     };
     Some(Separation {
-        from,
-        to,
+        from: from as u16,
+        to: to as u16,
         distance,
         zero,
         form,
@@ -141,49 +146,63 @@ pub(super) fn choice<const M: usize>(p: &Problem, i: usize) -> Option<[Literal; 
     }))
 }
 
+#[derive(Clone, Copy)]
 struct Coordinate {
     owners: u32,
-    component: u16,
+    component: u8,
     room: u8,
     reversed: bool,
 }
 
 pub(super) struct Spatial {
-    columns: Vec<Coordinate>,
+    // Zero denotes a column outside the spatial graph. Only two
+    // coordinates per rectangle can ever be part of a valid graph.
+    slot: [u8; MAX_COLUMNS],
+    columns: [Coordinate; 2 * N + 1],
+    used: usize,
+    end: usize,
 }
 
 impl Spatial {
-    pub(super) fn new(n: usize) -> Self {
-        Self {
-            columns: (0..n)
-                .map(|j| Coordinate {
-                    owners: u32::MAX,
-                    component: j as u16,
-                    room: 0,
-                    reversed: false,
-                })
-                .collect(),
+    pub(super) fn new(n: usize) -> Option<Self> {
+        if n > MAX_COLUMNS {
+            return None;
         }
+        Some(Self {
+            slot: [0; MAX_COLUMNS],
+            columns: [Coordinate {
+                owners: u32::MAX,
+                component: 0,
+                room: 0,
+                reversed: false,
+            }; 2 * N + 1],
+            used: 0,
+            end: n,
+        })
+    }
+
+    fn column(&self, j: usize) -> &Coordinate {
+        &self.columns[self.slot[j] as usize]
     }
 
     pub(super) fn owners(&self, j: usize) -> u32 {
-        self.columns[j].owners
+        self.column(j).owners
     }
 
     pub(super) fn reversed(&self, j: usize) -> bool {
-        self.columns[j].reversed
+        self.column(j).reversed
     }
 
     pub(super) fn width(&self, p: &Problem, j: usize) -> Option<u8> {
         let b = p.var_bounds();
         let travel = integer(b.upper()[j])? - integer(b.lower()[j])?;
-        u8::try_from(i32::from(self.columns[j].room) - travel)
+        u8::try_from(i32::from(self.column(j).room) - travel)
             .ok()
             .filter(|&v| v > 0)
     }
 
     pub(super) fn record(&mut self, p: &Problem, e: Separation, pair: u32) -> Option<()> {
-        let (i, j) = (e.from, e.to);
+        let (i, j) = e.endpoints();
         // The largest shortfall of a separation over the two independent
         // coordinate domains is the full length of this axis. It equals
         // the first rectangle's width plus all its available travel.
@@ -199,7 +218,13 @@ impl Spatial {
         let room = u8::try_from(e.distance - minimum).ok().filter(|&v| v > 0)?;
 
         for k in [i, j] {
-            let c = &mut self.columns[k];
+            if self.slot[k] == 0 {
+                self.used += 1;
+                let c = self.columns.get_mut(self.used)?;
+                c.component = self.used as u8;
+                self.slot[k] = c.component;
+            }
+            let c = &mut self.columns[self.slot[k] as usize];
             c.owners &= pair;
 
             if c.room != 0 && c.room != room {
@@ -210,13 +235,13 @@ impl Spatial {
 
         // A sum needs opposite orientations. The absolute direction
         // of a whole component is arbitrary, so flip it on union.
-        let (a, b) = (self.columns[i].component, self.columns[j].component);
-        let flip = self.columns[i].reversed ^ self.columns[j].reversed ^ !e.is_difference();
+        let (a, b) = (self.column(i).component, self.column(j).component);
+        let flip = self.reversed(i) ^ self.reversed(j) ^ !e.is_difference();
 
         if a == b {
             return (!flip).then_some(());
         }
-        for c in &mut self.columns {
+        for c in &mut self.columns[1..=self.used] {
             if c.component == b {
                 c.component = a;
                 c.reversed ^= flip;
@@ -232,12 +257,13 @@ impl Spatial {
         let mut axes = [None; 2];
         let mut sizes = [None; 2];
 
-        for (j, c) in self.columns.iter().enumerate() {
-            let owner = c.owners;
-
-            if owner == u32::MAX {
+        for (j, &slot) in self.slot[..self.end].iter().enumerate() {
+            if slot == 0 {
                 continue;
             }
+            let c = &self.columns[slot as usize];
+            let owner = c.owners;
+
             if !owner.is_power_of_two() {
                 return None;
             }
