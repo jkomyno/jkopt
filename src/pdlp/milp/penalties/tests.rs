@@ -257,10 +257,27 @@ fn fractions_on_box_intersections_are_never_rounded_into_a_proof() {
 }
 
 #[test]
+fn exact_signed_row_limits_move_the_minimizing_vertex() {
+    let p = fractional(2);
+    let restrict = |rhs| {
+        let (a, b) = super::super::extend_upper(&p, 1, [([0], [-3.], rhs)].into_iter()).unwrap();
+        p.with_linear_rows(a, b).unwrap()
+    };
+    let point = vertices::solve(&restrict(-3.), &[2, 3], || false).unwrap();
+    assert_eq!(point.x[0], 1.);
+    assert_eq!(point.objective, 1.);
+    assert_eq!(point.violation, 0.);
+    assert!(vertices::solve(&restrict(-2.), &[2, 3], || false).is_none());
+    assert!(vertices::solve(&restrict(-9.), &[2, 3], || false).is_none());
+}
+
+#[test]
 fn reject_unsupported_or_interrupted_vertex_searches() {
     let mut p = example(false, 5, false);
     assert!(vertices::solve(&p, &IDS, || true).is_none());
-    assert!(vertices::solve(&example(false, 5, true), &IDS, || false).is_none());
+    let (a, b) = super::super::extend_upper(&p, 2, [([0, 1], [1., 1.], 0.)].into_iter()).unwrap();
+    let coupled = p.with_linear_rows(a, b).unwrap();
+    assert!(vertices::solve(&coupled, &IDS, || false).is_none());
     assert!(vertices::solve(&p, &[0, 4, 5, 6, 7], || false).is_none());
     let mut c = p.objective().to_vec();
     c[3] = 0.1;
@@ -382,7 +399,7 @@ fn copies_and_extra_inequalities_are_checked_on_the_lifted_point() {
     hi[8] = 0.;
     q.set_row_bounds(Bounds::new(lo, hi).unwrap()).unwrap();
     assert!(groups::solve(&q, &IDS, || false).is_none());
-    assert!(vertices::solve(&q, &IDS, || false).is_none());
+    assert_eq!(vertices::solve(&q, &IDS, || false).unwrap().objective, 19.);
     let result = solve_milp(&q, &IDS, Settings::default(), 100).unwrap();
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.incumbent.unwrap().objective, 19.);

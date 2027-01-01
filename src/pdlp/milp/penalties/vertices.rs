@@ -191,6 +191,7 @@ pub(in crate::pdlp::milp) fn solve(
         return None;
     }
     let axes = &shared[..d];
+    let (low, high) = super::bounds::<3>(p, axes)?;
     let mut lo = [0; 3];
     let mut hi = [0; 3];
     let mut planes = [Plane::default(); 2 * ROWS + 6];
@@ -204,8 +205,8 @@ pub(in crate::pdlp::milp) fn solve(
 
     for k in 0..3 {
         if k < d {
-            lo[k] = integer(p.var_bounds().lower()[shared[k]])?;
-            hi[k] = integer(p.var_bounds().upper()[shared[k]])?;
+            lo[k] = integer(low[k])?;
+            hi[k] = integer(high[k])?;
         }
 
         let mut a = [0; 3];

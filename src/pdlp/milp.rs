@@ -644,6 +644,7 @@ fn extend_upper<C: AsRef<[u32]>, V: AsRef<[f64]>>(
     let height = p.num_rows().checked_add(cuts.len())?;
     let entries = a.nnz().checked_add(extra)?;
     u32::try_from(entries).ok()?;
+
     u32::try_from(height).ok()?;
 
     let mut ptr = copy_prefix(a.row_ptr(), height + 1);

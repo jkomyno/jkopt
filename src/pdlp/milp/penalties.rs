@@ -97,6 +97,51 @@ struct Gate {
     conflicts: u32,
 }
 
+// A single-coordinate row can move the cheapest vertex or force a
+// payment. Tighten only with integral endpoints obtained exactly.
+// The remaining constraints are still checked on the returned point.
+fn bounds<const N: usize>(p: &Problem, axes: &[usize]) -> Option<([f64; N], [f64; N])> {
+    let v = p.var_bounds();
+    let b = p.row_bounds();
+    let mut lo = [0.; N];
+    let mut hi = [0.; N];
+
+    for (k, &j) in axes.iter().enumerate() {
+        lo[k] = v.lower()[j];
+        hi[k] = v.upper()[j];
+    }
+
+    for i in 0..p.num_rows() {
+        let ([j], [a]) = p.constraints().row(i) else {
+            continue;
+        };
+
+        let Some(k) = axes.iter().position(|&id| id == *j as usize) else {
+            continue;
+        };
+
+        let (left, right) = if *a < 0. {
+            (b.upper()[i], b.lower()[i])
+        } else {
+            (b.lower()[i], b.upper()[i])
+        };
+
+        let exact = |x| super::units::quotient(x, *a).filter(|v| v.fract() == 0.);
+
+        if let Some(x) = exact(left) {
+            lo[k] = lo[k].max(x);
+        }
+        if let Some(x) = exact(right) {
+            hi[k] = hi[k].min(x);
+        }
+        if lo[k] > hi[k] {
+            return None;
+        }
+    }
+
+    Some((lo, hi))
+}
+
 fn charge(total: &mut f64, a: &mut f64, b: &mut f64) {
     let price = a.min(*b);
     *total = sum(*total, price).0;
