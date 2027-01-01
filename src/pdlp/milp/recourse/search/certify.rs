@@ -86,7 +86,14 @@ impl Model {
                 if let Some(domain) = work.prepare(self, prices, &plan, true) {
                     let mut v = work.lower(&prices.kinks, &domain, target);
 
-                    if v < target {
+                    if v < target && domain.n == 0 {
+                        // A plan without splits is already a point. It has no intersections to visit.
+                        if (all.stop)() {
+                            return None;
+                        }
+
+                        target = improve(&plan, [0.; SPLITS], &work.selected);
+                    } else if v < target {
                         let mut domain = domain;
 
                         if !work.contract(&prices.kinks, &mut domain, target, 12) {
@@ -200,4 +207,50 @@ impl Model {
 
         Some(lowest)
     }
+}
+
+#[test]
+fn offer_unsplit_routes_during_the_proof() {
+    use super::super::tests::instance;
+
+    let p = instance(2.5, 1., true);
+    let mut model = Model::read(&p, &[6, 7, 8, 9, 10, 11]).unwrap();
+    let prices = model.prices(&p, Some(&[0.])).unwrap();
+
+    for d in &mut model.demands {
+        d.routes.sort_unstable_by_key(|&j| prices.unit[j]);
+    }
+
+    let limit = i64::MAX / 4;
+    let all = Supports {
+        model: &model,
+        prices: &prices,
+        end: model.feeding,
+        limit,
+        truncate: None,
+        min_fee: 0,
+        stop: &|| false,
+    };
+
+    let mut offered = false;
+    let bound = model.certify(
+        all,
+        &mut Workspace::default(),
+        &mut model.margins(&prices),
+        65536,
+        |plan, values, selected| {
+            if plan.len == 0 {
+                let x = model.expand(&p, plan, &values, selected);
+                // Only route 1 has room for the entire demand of six.
+                assert_eq!(&x[..2], &[0., 6.]);
+                assert_eq!(x[4] + x[5], 0.);
+                assert_eq!(x[10] + x[11], 1.);
+                offered = true;
+            }
+
+            limit
+        },
+    );
+    assert!(bound.is_some());
+    assert!(offered);
 }
