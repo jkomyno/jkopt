@@ -300,13 +300,13 @@ impl Basis {
     // With a proposed infeasibility ray, use objective zero and give
     // the violated row multiplier one. A positive result contradicts
     // feasibility. Fixed rows are equalities and allow signed prices.
-    fn combination(
+    fn combination<const N: usize>(
         &self,
         model: &Model,
         rows: &[Row],
         objective: bool,
         price: impl Fn(usize) -> f64,
-        additional: Option<(&Row, f64)>,
+        additional: [(&Row, f64); N],
     ) -> i128 {
         let mut cost = [0_i128; MAX];
 
@@ -327,7 +327,7 @@ impl Basis {
 
         let round = |v: f64| (v * SCALE as f64).round() as i64;
 
-        if let Some((r, y)) = additional {
+        for (r, y) in additional {
             add(r, i128::from(round(y).max(0)));
         }
 
@@ -345,7 +345,7 @@ impl Basis {
     }
 
     fn bound(&self, model: &Model, rows: &[Row]) -> i128 {
-        self.combination(model, rows, true, |i| self.price[i], None)
+        self.combination(model, rows, true, |i| self.price[i], [])
     }
 
     fn integral(bound: i128) -> i64 {
@@ -358,7 +358,7 @@ impl Basis {
     }
 
     pub(super) fn contradicts(&self, model: &Model, rows: &[Row], a: &Point, r: &Row) -> bool {
-        self.combination(model, rows, false, |i| -a[i], Some((r, 1.))) > 0
+        self.combination(model, rows, false, |i| -a[i], [(r, 1.)]) > 0
     }
 
     // The branch rows have opposite left hand sides. A price y
@@ -394,7 +394,7 @@ impl Basis {
                 rows,
                 true,
                 |j| self.price[j] - y * a[j],
-                Some((row, rate)),
+                [(row, rate)],
             );
 
             Self::integral(bound) >= target
@@ -418,15 +418,85 @@ impl Basis {
             };
         };
         let y = (self.price[k] / a[k]).max(0.);
-        let bound = self.combination(
+        let bound = self.combination(model, rows, true, |i| self.price[i] - y * a[i], [(r, y)]);
+
+        let initial = Self::integral(bound).min(target);
+
+        if initial >= target {
+            return initial;
+        }
+
+        // At that price the kth multiplier vanishes. Check which
+        // other inequalities the implied primal step would cross.
+        // This calculation changes neither the basis nor its history.
+        let step = (f64::from(r.rhs) - r.activity(&self.x)) / a[k];
+        let mut x = self.x;
+
+        for (v, p) in x.iter_mut().zip(self.inverse.chunks_exact(self.pitch)) {
+            *v += p[k] * step;
+        }
+
+        let mut gain = 0.;
+        let mut best = None;
+        let mut d = Direction::new();
+
+        for (index, cut) in rows.iter().enumerate() {
+            if self.tight(usize::from(cut.slot)) == index {
+                continue;
+            }
+
+            let violation = f64::from(cut.rhs) - cut.activity(&x);
+
+            if violation <= 1e-6 {
+                continue;
+            }
+
+            self.direction(cut, &mut d.0);
+            let shift = d.0[k] / a[k];
+
+            if shift >= 0. {
+                continue;
+            }
+
+            // Give the crossed row price h and raise the branch price
+            // by -h * shift. This keeps the kth multiplier at zero.
+            // Other unfixed prices limit h in the usual ratio test.
+            let mut h = ((target - initial) as f64 + 1.) / violation;
+
+            for (j, (&p, &q)) in d.0.iter().zip(&a).take(self.n).enumerate() {
+                let rate = p - shift * q;
+
+                if rate > 1e-6 && self.stride[j] != 0 && j != k {
+                    h = h.min((self.price[j] - y * q).max(0.) / rate);
+
+                    if h * violation <= gain {
+                        break;
+                    }
+                }
+            }
+
+            if h * violation > gain {
+                gain = h * violation;
+                best = Some((cut, h, y - shift * h));
+            }
+        }
+
+        let Some((cut, h, price)) = best else {
+            return initial;
+        };
+
+        // Pay for only one extra integer check. The estimated gain
+        // alone cannot raise a bound or close a branch.
+        self.direction(cut, &mut d.0);
+        let corrected = self.combination(
             model,
             rows,
             true,
-            |i| self.price[i] - y * a[i],
-            Some((r, y)),
+            |i| self.price[i] - price * a[i] - h * d.0[i],
+            [(r, price), (cut, h)],
         );
 
-        Self::integral(bound).min(target)
+        initial.max(Self::integral(corrected).min(target))
     }
 
     // If even one step of slack rules out all costs strictly better
@@ -839,6 +909,65 @@ mod tests {
             assert!(work[..basis.pitch].iter().all(|v| v.is_finite()));
             assert!(work[basis.pitch..].iter().all(|v| v.is_nan()));
         }
+    }
+
+    #[test]
+    fn sibling_bound_charges_both_ends_of_a_duration_without_pivoting() {
+        let mut model = parallel(2);
+        model.edges[0].width = 2;
+        model.edges[0].price = 1;
+        model.edges[1].price = 7;
+        let mut rows = model.bounds(0);
+        let mut basis = Basis::new(&model);
+        let mut branch = Row::new(5);
+        branch.push(0, 1).unwrap();
+        branch.push(1, 1).unwrap();
+        let branch = branch.finish().unwrap();
+
+        // The first price gives only 5. At most two units can come
+        // from the cheap link. The other three cost seven each.
+        assert_eq!(basis.alternative(&model, &rows, &branch, 30), 23);
+        assert_eq!(basis.alternative(&model, &rows, &branch, 19), 19);
+        assert_eq!(basis.z, 0.);
+        assert_eq!(basis.x[..2], [0., 0.]);
+
+        // With x + 2y >= 2 tight, requiring y >= 3 would take
+        // x below zero. Charging its lower bound raises 17 to 21.
+        let mut turn = Row::new(2);
+        turn.push(0, 1).unwrap();
+        turn.push(1, 2).unwrap();
+
+        let mut a = [0.; MAX];
+        basis.direction(&turn, &mut a);
+        basis.replace(&mut a, 2., rows.len(), 1, 0, None);
+        rows.push(turn);
+
+        let mut lower = Row::new(3);
+        lower.push(1, 1).unwrap();
+        assert_eq!(basis.alternative(&model, &rows, &lower, 99), 21);
+    }
+
+    #[test]
+    fn sibling_bound_can_pair_a_branch_with_a_nonbasic_cut() {
+        let mut model = parallel(2);
+        model.edges[0].price = 2;
+        model.edges[1].price = 8;
+        let mut rows = model.bounds(1);
+        let basis = Basis::new(&model);
+        let mut branch = Row::new(8);
+        branch.push(0, 1).unwrap();
+        branch.push(1, 1).unwrap();
+        let branch = branch.finish().unwrap();
+        assert_eq!(basis.alternative(&model, &rows, &branch, 80), 16);
+
+        // x + y >= 8 and y >= x require at least four expensive
+        // units. Pricing only the box cannot see this restriction.
+        let mut cut = Row::new(0);
+        cut.push(1, 1).unwrap();
+        cut.push(0, -1).unwrap();
+        rows.push(cut.finish().unwrap());
+        assert_eq!(basis.alternative(&model, &rows, &branch, 80), 40);
+        assert_eq!(basis.x[..2], [0., 0.]);
     }
 
     #[test]
