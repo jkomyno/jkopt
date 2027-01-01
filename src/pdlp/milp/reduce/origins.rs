@@ -174,15 +174,18 @@ fn constants(
         // If a translated price equation would round the constant
         // when eliminating its free column, recover direct costs
         // first. The structural retry can still change coordinates.
-        // A zero right hand side adds no constant, even when a
-        // shared row multiplier has yet to be removed.
+        // A shared multiplier can prevent price/pivot from fitting
+        // even though side/pivot and the resulting charge are exact.
+        // Try that order too, including a zero side.
         if a[i] == b[i]
-            && a[i] != 0.
             && a[i] != p.row_bounds().lower()[i]
             && let Some(j) = total
             && let Ok(k) = cols.binary_search(&(j as u32))
+            && super::singletons::direct_cost(p, j, values[k], a[i]).is_none()
         {
-            super::singletons::direct_cost(p, j, values[k], a[i])?;
+            let at_zero = super::super::units::quotient(a[i], values[k])?;
+            let charge = exact(product(at_zero, p.objective()[j]))?;
+            exact(super::sum(offset, charge))?;
         }
     }
 
@@ -338,17 +341,30 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_price_side_does_not_require_a_representable_multiplier() {
-        let p = Problem::minimize(
-            vec![0., 1.],
-            Csr::from_triplets(1, 2, [(0, 0, -40.), (0, 1, 20.)]).unwrap(),
-            Bounds::equal_to(vec![-120.]).unwrap(),
-            Bounds::new(vec![3., f64::NEG_INFINITY], vec![9., f64::INFINITY]).unwrap(),
-        )
-        .unwrap();
-        let moved = translate(&p, &[0], None, 1e-8, || false).unwrap();
-        assert_eq!(moved.row_bounds().upper(), &[0.]);
-        assert_eq!(moved.offset(), 0.);
+    fn normalize_the_constant_before_applying_a_non_dyadic_price_ratio() {
+        for multiplier in [3.5, -20., 1.25] {
+            for side in [0., 1., -231.] {
+                let b = multiplier * (side - 6.);
+                let p = Problem::minimize(
+                    vec![0., 1.],
+                    Csr::from_triplets(1, 2, [(0, 0, -2. * multiplier), (0, 1, multiplier)])
+                        .unwrap(),
+                    Bounds::equal_to(vec![b]).unwrap(),
+                    Bounds::new(vec![3., f64::NEG_INFINITY], vec![9., f64::INFINITY]).unwrap(),
+                )
+                .unwrap();
+                let moved = translate(&p, &[0], None, 1e-8, || false).unwrap();
+                assert_eq!(moved.row_bounds().upper(), &[side * multiplier]);
+                assert_eq!(moved.offset(), 0.);
+
+                // The exact normalized side must still add to the
+                // original objective constant without rounding.
+                if side != 0. {
+                    let p = p.with_offset(f64::EPSILON / 4.).unwrap();
+                    assert!(translate(&p, &[0], None, 1e-8, || false).is_none());
+                }
+            }
+        }
     }
 
     #[test]
