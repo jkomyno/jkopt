@@ -34,6 +34,7 @@ fn step(m: &Extent) -> f64 {
     }
 
     let spans = spans[..m.axes.len()].as_flattened();
+
     // Ordinary differences may also reveal fractional separations.
     // With general slopes, estimate the step from the box alone.
     if m.faces.iter().any(|f| f.difference.is_none()) {
