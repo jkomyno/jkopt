@@ -83,9 +83,17 @@ pub(super) fn reprice(p: &Problem, mut weight: impl FnMut(usize) -> f64) -> Prob
 // the offset. Shifting every nonzero input by the reciprocal is
 // exact provided the caller bounds the scaled result.
 pub(super) fn price_tick(p: &Problem) -> Option<f64> {
+    price_unit(p.objective().iter().copied().chain([p.offset()]).map(Some))
+}
+
+// An expanded charge can fail its exact arithmetic check. Let the
+// caller stream those charges without a temporary vector.
+pub(super) fn price_unit(prices: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
     let mut exponent = 0;
 
-    for v in p.objective().iter().copied().chain([p.offset()]) {
+    for v in prices {
+        let v = v?;
+
         if v == 0. {
             continue;
         }

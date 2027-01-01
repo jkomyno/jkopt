@@ -3,7 +3,7 @@
 //! Ignoring other constraints gives a relaxation. A matching original
 //! point is required before returning an optimum.
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, units};
 
 mod price;
 
@@ -151,9 +151,9 @@ fn identify(p: &Problem, ids: &[usize], stop: &impl Fn() -> bool) -> Option<Vec<
     Some(known)
 }
 
-// Costs, normalized coefficients and sides are integers of magnitude
-// at most 10^9. At most 2048 direct charges and one equation of that
-// length fit exactly in a binary64 subtotal.
+// Express each charge as at most 10^9 ticks in either direction.
+// At most 2048 direct charges and one equation of that length fit
+// exactly in a binary64 subtotal, including any flipped bits.
 fn small(v: f64) -> Option<i64> {
     (v.fract() == 0. && v.abs() <= 1e9).then_some(v as i64)
 }
@@ -175,9 +175,10 @@ impl Cost {
         }
     }
 
-    // The total may be either sign of a free column, with other
-    // charges billed directly. Expand one defining equation exactly.
-    fn expand(&mut self, p: &Problem, known: &[Option<Bit>], h: usize, rate: i64) -> Option<()> {
+    // Expand one priced column through an exact equality. Its
+    // normalized coefficients can require a finer unit than the
+    // direct charges. Settle that unit before adding either group.
+    fn expand(&mut self, p: &Problem, known: &[Option<Bit>], h: usize, tick: f64) -> Option<f64> {
         let bounds = p.row_bounds();
         let i = (0..p.num_rows()).find(|&i| {
             if bounds.lower()[i] != bounds.upper()[i] {
@@ -191,15 +192,28 @@ impl Cost {
         })?;
         let (cols, a) = p.constraints().row(i);
         let pivot = a[cols.binary_search(&(h as u32)).ok()?];
-        let normalize = |x| small(super::units::quotient(x, pivot)?);
-        self.fixed += rate * normalize(bounds.upper()[i])?;
+        let rate = p.sense().sign() * p.objective()[h];
+        let charge = |x| {
+            let weight = units::quotient(x, pivot)?;
+            super::reduce::exact(super::rounding::product(rate, weight))
+        };
+        let constant = charge(bounds.upper()[i])?;
+        let tick = units::price_unit(
+            a.iter()
+                .copied()
+                .map(charge)
+                .chain([Some(constant), Some(tick)]),
+        )?;
+        self.fixed = small(constant / tick)?;
+        self.terms.reserve(cols.len() - 1);
 
         for (&j, &v) in cols.iter().zip(a) {
             if j as usize != h {
-                self.add(known[j as usize]?, -rate * normalize(v)?);
+                self.add(known[j as usize]?, -small(charge(v)? / tick)?);
             }
         }
-        Some(())
+
+        Some(tick)
     }
 }
 
@@ -221,32 +235,39 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     }
     let known = identify(p, ids, &stop)?;
     let sign = p.sense().sign();
-    let mut total = None;
+    let mut unknown = p
+        .objective()
+        .iter()
+        .zip(&known)
+        .enumerate()
+        .filter_map(|(j, (&c, b))| (c != 0. && b.is_none()).then_some(j));
+    let total = unknown.next();
+
+    if unknown.next().is_some() {
+        return None;
+    }
+
+    let mut tick = units::price_unit(p.objective().iter().copied().map(Some))?;
     let mut cost = Cost::default();
 
-    for (j, &v) in p.objective().iter().enumerate() {
-        if v == 0. {
-            continue;
-        }
-        let c = small(sign * v)?;
-
-        if let Some(bit) = known[j] {
-            cost.add(bit, c);
-        } else if c.abs() != 1 || total.replace((j, c)).is_some() {
-            return None;
-        }
+    if let Some(j) = total {
+        tick = cost.expand(p, &known, j, tick)?;
     }
-    if let Some((j, rate)) = total {
-        cost.expand(p, &known, j, rate)?;
+    for (&v, &bit) in p.objective().iter().zip(&known) {
+        if v != 0.
+            && let Some(bit) = bit
+        {
+            cost.add(bit, small(sign * v / tick)?);
+        }
     }
     let (bits, variable) = price::minimize(cost.terms, stop)?;
-    let lower = (cost.fixed + variable) as f64;
+    let lower = (cost.fixed + variable) as f64 * tick;
     let mut x: Vec<_> = known
         .into_iter()
         .map(|v| v.map_or(0., |bit| bit.value(bits) as f64))
         .collect();
 
-    if let Some((j, rate)) = total {
+    if let Some(j) = total {
         // The unknown column still holds zero. Subtract the direct
         // charges to recover its signed value.
         let direct = p
@@ -255,7 +276,7 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
             .zip(&x)
             .map(|(&c, &x)| c * x)
             .sum::<f64>();
-        x[j] = rate as f64 * (lower - sign * direct);
+        x[j] = units::quotient(sign * lower - direct, p.objective()[j])?;
     }
 
     let target = super::reduce::exact(super::rounding::sum(sign * lower, p.offset()))?;
@@ -312,14 +333,14 @@ mod tests {
     fn signed_copies_and_gate_outputs_match_all_bit_assignments() {
         let mut draw = super::super::random_index(9189841);
 
-        for seed in 0..256 {
+        for seed in 0..512 {
             let maximize = seed & 1 != 0;
             let sign = if maximize { -1. } else { 1. };
             let phase = [seed >> 1 & 1, seed >> 2 & 1, seed >> 3 & 1];
             let mut prices = [0.; 7];
 
             for v in &mut prices[..6] {
-                *v = draw(25) as f64 - 12.;
+                *v = (draw(25) as f64 - 12.) * [1., 0.125, 0.5, 2.][seed as usize >> 6 & 3];
             }
 
             let mut rows = Vec::new();
@@ -358,11 +379,17 @@ mod tests {
             }
 
             let output = seed & 16 != 0;
+            let unit = if seed & 256 != 0 { 0.03125 } else { 1. };
 
             if output {
-                prices[6] = if seed & 32 != 0 { -1. } else { 1. };
+                prices[6] = if seed & 32 != 0 { -1. } else { 1. }
+                    * [1., 1.5, 0.125, 3.][seed as usize >> 6 & 3];
 
-                add(7., true, &[(6, 1.), (3, -2.), (4, 3.), (5, -5.)]);
+                add(
+                    7. * unit,
+                    true,
+                    &[(6, 1.), (3, -2. * unit), (4, 3. * unit), (5, -5. * unit)],
+                );
             }
 
             let build = if maximize {
@@ -390,7 +417,7 @@ mod tests {
                     let mut x = [a, b, c, u, v, w, 0].map(f64::from);
 
                     if output {
-                        x[6] = 7. + 2. * x[3] - 3. * x[4] + 5. * x[5];
+                        x[6] = unit * (7. + 2. * x[3] - 3. * x[4] + 5. * x[5]);
                     }
 
                     sign * (0.125 + prices.iter().zip(x).map(|(p, z)| p * z).sum::<f64>())
