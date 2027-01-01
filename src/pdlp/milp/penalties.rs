@@ -116,9 +116,14 @@ struct Search<'a> {
 impl Search<'_> {
     // Once two rows must hold, two rows on the other side can
     // conflict even when all four cross pairs were compatible.
-    fn pairs(&mut self, keep: u32, mut total: f64, stop: &impl Fn() -> bool) -> Option<f64> {
-        let mut price = [0.; MAX_ROWS];
-
+    // The callback can retire either endpoint once its price is
+    // exhausted. When collecting constraints, keep both endpoints.
+    fn pairs(
+        &mut self,
+        keep: u32,
+        stop: &impl Fn() -> bool,
+        mut found: impl FnMut(usize, usize) -> Option<(bool, bool)>,
+    ) -> Option<()> {
         let mut active = [0u64; MAX_ROWS / 64];
         let mut neg = [[0u64; 64]; MAX_ROWS / 64];
         let words = self.right.len().div_ceil(64);
@@ -128,7 +133,6 @@ impl Search<'_> {
                 continue;
             }
 
-            price[u] = a.price;
             let bit = 1u64 << (u % 64);
             active[u / 64] |= bit;
 
@@ -148,7 +152,7 @@ impl Search<'_> {
                 self.work = self.work.checked_sub(self.right.len())?;
 
                 for (u, a) in self.right.iter().enumerate() {
-                    if price[u] == 0. {
+                    if active[u / 64] & (1 << (u % 64)) == 0 {
                         continue;
                     }
 
@@ -157,7 +161,6 @@ impl Search<'_> {
                     };
 
                     self.work = self.work.checked_sub(words)?;
-                    let (p, rest) = price[u..].split_first_mut()?;
 
                     'partners: for word in u / 64..words {
                         let eligible = need.partners(&neg[word], active[word], word, u);
@@ -168,13 +171,12 @@ impl Search<'_> {
                             if self.right[v].terms.positive & !need.negative != 0 {
                                 continue;
                             }
-                            let q = &mut rest[v - u - 1];
-                            charge(&mut total, p, q);
+                            let (retire_u, retire_v) = found(u, v)?;
 
-                            if *q == 0. {
+                            if retire_v {
                                 active[word] &= !(1 << offset);
                             }
-                            if *p == 0. {
+                            if retire_u {
                                 active[u / 64] &= !(1 << (u % 64));
                                 break 'partners;
                             }
@@ -183,7 +185,42 @@ impl Search<'_> {
                 }
             }
         }
-        Some(total)
+        Some(())
+    }
+
+    // Only the chosen branch requires both left rows. Install its
+    // conditional two-switch inequalities in the restricted LP alone.
+    fn strengthen(&mut self, p: &Problem, stop: &impl Fn() -> bool) -> Option<Problem> {
+        if self.mask.count_ones() < 2 {
+            return None;
+        }
+
+        let mut edges = Vec::new();
+        let limit = self.right.len();
+        self.pairs(self.mask, stop, |u, v| {
+            if edges.is_empty() {
+                edges.reserve_exact(limit);
+            }
+            if edges.len() == limit {
+                return None;
+            }
+            edges.push((u as u16, v as u16));
+            Some((false, false))
+        })?;
+
+        edges.sort_unstable();
+        edges.dedup();
+        let cuts = edges.iter().map(|&(u, v)| {
+            // The right side is sorted by original column. A paid bit
+            // has value x or 1 - x. Their sum must be at least one.
+            let pair = [self.right[usize::from(u)], self.right[usize::from(v)]];
+            let cols = pair.map(|g| g.column as u32);
+            let weights = pair.map(|g| if g.reversed { 1. } else { -1. });
+            let rhs = f64::from(pair[0].reversed) + f64::from(pair[1].reversed) - 1.;
+            (cols, weights, rhs)
+        });
+        let (a, b) = super::extend_upper(p, cuts)?;
+        p.with_linear_rows(a, b)
     }
 
     // Pay compulsory rows first. Each remaining conflicting pair
@@ -238,7 +275,17 @@ impl Search<'_> {
             return self.visit(first ^ bit, free ^ bit, stop);
         }
 
-        price = self.pairs(keep, price, stop)?;
+        let mut spare = [0.; MAX_ROWS];
+
+        for (c, g) in spare.iter_mut().zip(self.right) {
+            *c = g.price;
+        }
+
+        self.pairs(keep, stop, |u, v| {
+            let (left, right) = spare.split_at_mut(v);
+            charge(&mut price, &mut left[u], &mut right[0]);
+            Some((left[u] == 0., right[0] == 0.))
+        })?;
 
         if price < self.best {
             self.other = self.best;
@@ -295,7 +342,12 @@ pub(super) fn split(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         return None;
     }
 
-    let mut problem = p.clone();
+    let mut problem = search.strengthen(p, &stop).unwrap_or_else(|| p.clone());
+
+    if stop() {
+        return None;
+    }
+
     problem.update_binary_bounds(
         left.iter()
             .enumerate()

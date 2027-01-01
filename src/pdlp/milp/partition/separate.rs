@@ -2,10 +2,9 @@
 
 mod five;
 
-use super::super::copy_prefix;
+use super::super::{extend_upper, revise_rows};
 use super::{Problem, Simplex};
 use crate::pdlp::{Backend, Solver};
-use crate::{Bounds, Csr};
 
 const BATCH: usize = 16;
 const MAX_CANDIDATES: usize = 1024;
@@ -207,47 +206,23 @@ pub(in crate::pdlp::milp) fn strengthen(
 }
 
 pub(in crate::pdlp::milp) fn append(solver: &mut Solver, cuts: Vec<Cut>, rhs: f64) -> Option<()> {
-    append_many(solver, cuts.into_iter().map(|c| (c, rhs)).collect())
+    let rows = cuts.iter().map(|(cols, values)| (cols, values, rhs));
+    let (a, b) = extend_upper(solver.problem(), rows)?;
+    revise_rows(solver, a, b, None)
 }
 
 pub(in crate::pdlp::milp) fn append_many(solver: &mut Solver, cuts: Vec<(Cut, f64)>) -> Option<()> {
-    if cuts.is_empty() {
-        return None;
-    }
-
-    let p = solver.problem();
-    let a = p.constraints();
-    let height = p.num_rows() + cuts.len();
-    let entries = cuts
+    let rows = cuts
         .iter()
-        .try_fold(a.nnz(), |n, ((cols, _), _)| n.checked_add(cols.len()))?;
-    u32::try_from(entries).ok()?;
-
-    let mut ptr = copy_prefix(a.row_ptr(), height + 1);
-    let mut indices = copy_prefix(a.col_idx(), entries);
-    let mut values = copy_prefix(a.values(), entries);
-    let mut upper = copy_prefix(p.row_bounds().upper(), height);
-
-    for ((cols, coefficients), rhs) in cuts {
-        upper.push(rhs);
-        indices.extend(cols);
-        values.extend(coefficients);
-        ptr.push(u32::try_from(indices.len()).ok()?);
-    }
-
-    let matrix = Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
-
-    let mut lower = copy_prefix(p.row_bounds().lower(), height);
-    lower.resize(height, f64::NEG_INFINITY);
-
-    let rows = Bounds::new(lower, upper).ok()?;
-    super::super::revise_rows(solver, matrix, rows, None)
+        .map(|((cols, values), rhs)| (cols, values, *rhs));
+    let (a, b) = extend_upper(solver.problem(), rows)?;
+    revise_rows(solver, a, b, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Settings, Status};
+    use crate::{Bounds, Csr, Settings, Status};
 
     #[test]
     fn cut_preserves_every_cover_including_a_column_touching_all_three_rows() {

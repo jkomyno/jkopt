@@ -629,6 +629,46 @@ fn copy_prefix<T: Copy>(values: &[T], length: usize) -> Vec<T> {
     buffer
 }
 
+// Accept borrowed sparse rows or fixed-size arrays. Size both buffers
+// from the row iterator without materializing another batch of cuts.
+fn extend_upper<C: AsRef<[u32]>, V: AsRef<[f64]>>(
+    p: &Problem,
+    cuts: impl ExactSizeIterator<Item = (C, V, f64)> + Clone,
+) -> Option<(crate::Csr<f64>, Bounds)> {
+    if cuts.len() == 0 {
+        return None;
+    }
+
+    let a = p.constraints();
+    let height = p.num_rows().checked_add(cuts.len())?;
+    let entries = cuts.clone().try_fold(a.nnz(), |n, (cols, _, _)| {
+        n.checked_add(cols.as_ref().len())
+    })?;
+    u32::try_from(entries).ok()?;
+
+    u32::try_from(height).ok()?;
+
+    let mut ptr = copy_prefix(a.row_ptr(), height + 1);
+    let mut indices = copy_prefix(a.col_idx(), entries);
+    let mut values = copy_prefix(a.values(), entries);
+    let mut upper = copy_prefix(p.row_bounds().upper(), height);
+
+    for (cols, weights, rhs) in cuts {
+        if cols.as_ref().len() != weights.as_ref().len() {
+            return None;
+        }
+
+        upper.push(rhs);
+        indices.extend_from_slice(cols.as_ref());
+        values.extend_from_slice(weights.as_ref());
+        ptr.push(u32::try_from(indices.len()).ok()?);
+    }
+    let matrix = crate::Csr::from_raw_parts(height, p.num_vars(), ptr, indices, values).ok()?;
+    let mut lower = copy_prefix(p.row_bounds().lower(), height);
+    lower.resize(height, f64::NEG_INFINITY);
+    Some((matrix, Bounds::new(lower, upper).ok()?))
+}
+
 // A root cut round either appends basic activities or drops basic
 // activities with zero prices. Validate all changes before committing
 // the new relaxation. No branch or sibling still needs the old factor.

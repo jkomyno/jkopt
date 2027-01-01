@@ -387,3 +387,65 @@ fn copies_and_extra_inequalities_are_checked_on_the_lifted_point() {
     assert_eq!(result.status, MilpStatus::Optimal);
     assert_eq!(result.incumbent.unwrap().objective, 19.);
 }
+
+#[test]
+fn the_restricted_lp_gets_conditional_edges_in_the_original_coordinates() {
+    // When the first two requirements hold, at least one of the
+    // next two must pay. The last row is forced by the first alone.
+    let ids = [5, 6, 7, 8, 9];
+
+    for flip in 0..32 {
+        let mut terms = Vec::new();
+        let mut rhs = Vec::new();
+        let mut c = vec![0., 0., 0., 0., 0., 20., 10., 1., 2., 3.];
+        let mut offset = 0.;
+
+        for (i, pair) in [[0, 1], [2, 3], [0, 2], [1, 3], [0, 1]]
+            .into_iter()
+            .enumerate()
+        {
+            let sign = if i < 2 { 1. } else { -1. };
+            terms.extend(pair.map(|j| (i, j, sign)));
+            terms.push((i, 4, -sign));
+            let reverse = flip & (1 << i) != 0;
+
+            if reverse {
+                offset += c[ids[i]];
+                c[ids[i]] *= -1.;
+            }
+            terms.push((i, ids[i], if reverse { -16. } else { 16. }));
+            rhs.push(if reverse { -15. } else { 1. });
+        }
+
+        let mut hi = vec![1.; 10];
+        hi[..5].fill(5.);
+        let p = Problem::minimize(
+            c,
+            Csr::from_triplets(5, 10, terms).unwrap(),
+            Bounds::at_least(rhs).unwrap(),
+            Bounds::new(vec![0.; 10], hi).unwrap(),
+        )
+        .unwrap()
+        .with_offset(offset)
+        .unwrap();
+        let split = split(&p, &ids, || false).unwrap();
+        assert_eq!(split.floor, 4.);
+        assert_eq!(split.outside, 13.);
+        let q = &split.problem;
+        assert_eq!(q.num_rows(), 6);
+        assert_eq!(p.num_rows(), 5);
+        let (cols, a) = q.constraints().row(5);
+        assert_eq!(cols, [7, 8]);
+        assert_eq!(q.row_bounds().lower()[5], f64::NEG_INFINITY);
+
+        for pay in 0..4 {
+            let raw = |i: usize| f64::from((pay & (1 << i) != 0) != (flip & (4 << i) != 0));
+            let hit = a[0] * raw(0) + a[1] * raw(1) <= q.row_bounds().upper()[5];
+            assert_eq!(hit, pay != 0);
+        }
+
+        let exact = solve_milp(q, &ids, Settings::default(), 100).unwrap();
+        assert_eq!(exact.status, MilpStatus::Optimal);
+        assert_eq!(exact.incumbent.unwrap().objective, 4.);
+    }
+}
