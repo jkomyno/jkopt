@@ -184,10 +184,22 @@ impl Trucks {
         let mut focus = [full; 2];
         let mut values = [0; MASKS];
 
-        for pass in 0..=self.days {
+        'passes: for pass in 0..=self.days {
             for (j, side) in self.classes.iter().enumerate() {
                 let allow = focus[j];
-                let mut p = side.price(self, allow, &mut work, budget)?;
+
+                // After a complete pass, any tariff only tightens
+                // the bound. A partial update to one side is safe.
+                if pass > 0 && budget.nodes == 0 {
+                    break 'passes;
+                }
+                let Some(mut p) = side.price(self, allow, &mut work, budget) else {
+                    if pass == 0 || (budget.stop)() {
+                        return None;
+                    }
+
+                    break 'passes;
+                };
 
                 if pass > 0 {
                     // Fill the omitted dates from the first prices.
@@ -200,7 +212,14 @@ impl Trucks {
                 }
 
                 prices[pass][j] = p;
-                side.reprice(self, p, &mut values[..n], budget)?;
+
+                if side.reprice(self, p, &mut values[..n], budget).is_none() {
+                    if pass == 0 || (budget.stop)() {
+                        return None;
+                    }
+
+                    break 'passes;
+                }
 
                 for row in &mut rows {
                     let mask = if j == 0 { row.mask } else { row.mask ^ full };
@@ -228,10 +247,10 @@ impl Trucks {
 }
 
 pub(super) fn ready(days: usize, budget: &Budget<'_>) -> bool {
-    // Reserve room for all master solves, even if every pricing pass
-    // adds a column. Each tariff also needs an exact repricing pass.
+    // Allow a complete initial pricing pass on both classes.
+    // Later refinements and the scan can return partial bounds.
     days <= PERIODS
-        && budget.nodes >= (2 * ROUNDS * (days + 1)) as u64
+        && budget.nodes >= (2 * ROUNDS) as u64
         && budget.iterations >= (4 * (days + 1)) as u64
 }
 
@@ -255,9 +274,7 @@ pub(super) fn price(
     }
 
     let mut w = search::Workspace::default();
-    let Some((cost, answer)) = data.search(&offers, &mut w, budget) else {
-        return Some((floor, None));
-    };
+    let (cost, answer) = data.search(&offers, &mut w, budget);
     let point = answer.and_then(|a| data.lift(fleet, &a, &mut w.flow, budget, width));
 
     Some((floor.max(lower(cost, data.scale)), point))

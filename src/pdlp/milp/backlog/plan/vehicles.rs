@@ -342,7 +342,7 @@ pub(in crate::pdlp::milp::backlog) fn trial(
     }
 
     if budget.proof_only {
-        return None;
+        return lower.map(|value| (first, None, Some(value)));
     }
 
     let extra = if fleet.exchange(best, scratch, &stop) {

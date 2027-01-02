@@ -2415,11 +2415,16 @@ fn search(
             );
 
             if let (Some(value), Some(point)) = (proof.price, proof.point)
-                && value == sign * point.objective
+                && value.max(bound).max(pooled) <= sign * point.objective
                 && !expired()
             {
                 result.first_incumbent_time = result.first_incumbent_time.or(proof.first);
-                return Ok(result.presolved(point, start.elapsed()));
+
+                if value == sign * point.objective {
+                    return Ok(result.presolved(point, start.elapsed()));
+                }
+                bound = bound.max(value);
+                result.incumbent = Some(point);
             }
         }
         // A retry has no budget for a generic tree. Its bound is

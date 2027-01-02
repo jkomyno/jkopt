@@ -285,7 +285,7 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
             best = best.min(bill);
         }
         let offers = data.offers(&mut budget()).unwrap();
-        let (value, _) = data.search(&offers, &mut w, &mut budget()).unwrap();
+        let (value, _) = data.search(&offers, &mut w, &mut budget());
         assert!(offers.floor() * data.scale <= best * UNIT);
         // With only one customer on each side and a single date,
         // there are no other inventory or packing relaxations.
@@ -299,6 +299,24 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
 
         let cutoff = offers.floor() * data.scale / UNIT + fee * data.scale;
         assert_eq!(value, best.min(cutoff), "seed {seed}");
+
+        if seed < 100 {
+            for nodes in 0..=5 {
+                let mut b = budget();
+                b.nodes = nodes;
+                let mut scratch = search::Workspace::default();
+                let (partial, witness) = data.search(&offers, &mut scratch, &mut b);
+                assert!(
+                    partial <= value,
+                    "{partial} > {value} at seed {seed}, limit {nodes}"
+                );
+                assert!(b.nodes <= nodes);
+
+                if let Some([a, c]) = witness {
+                    assert!(partial <= a.bill + c.bill);
+                }
+            }
+        }
     }
 }
 
@@ -513,10 +531,10 @@ fn proportional_rows_can_use_independent_space_units() {
 }
 
 #[test]
-fn the_pricing_reserve_grows_with_dates_instead_of_assignments() {
+fn the_pricing_reserve_covers_one_pass_for_both_classes() {
     for days in 2..=PERIODS {
         let mut b = budget();
-        b.nodes = (2 * ROUNDS * (days + 1)) as u64;
+        b.nodes = (2 * ROUNDS) as u64;
         assert!(ready(days, &b));
         b.nodes -= 1;
         assert!(!ready(days, &b));

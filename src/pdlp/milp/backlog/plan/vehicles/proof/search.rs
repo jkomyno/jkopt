@@ -29,6 +29,13 @@ pub(super) struct Workspace {
     pub(super) rows: Vec<(u16, Assignment)>,
 }
 
+struct Progress {
+    lower: i64,
+    best: i64,
+    answer: Option<[Assignment; 2]>,
+    reserved: u64,
+}
+
 impl Trucks {
     fn fees(&self) -> i64 {
         self.classes
@@ -57,14 +64,35 @@ impl Trucks {
         all: &Offers,
         w: &mut Workspace,
         budget: &mut Budget<'_>,
-    ) -> Option<(i64, Option<[Assignment; 2]>)> {
+    ) -> (i64, Option<[Assignment; 2]>) {
+        let lower = self.down(all.floor());
+        let mut progress = Progress {
+            lower,
+            best: lower + self.fees() * self.scale,
+            answer: None,
+            reserved: 0,
+        };
+
+        if self.scan(all, w, budget, &mut progress).is_some() {
+            progress.lower = progress.best;
+        }
+        budget.nodes += progress.reserved;
+
+        (progress.lower, progress.answer)
+    }
+
+    fn scan(
+        &self,
+        all: &Offers,
+        w: &mut Workspace,
+        budget: &mut Budget<'_>,
+        progress: &mut Progress,
+    ) -> Option<()> {
         let full = (1 << self.days) - 1;
-        let mut best = self.down(all.floor()) + self.fees() * self.scale;
-        let mut answer = None;
         let mut right = Unreserved::new(self);
 
         for row in &all.rows {
-            if row.total() >= self.up(best) {
+            if row.total() >= self.up(progress.best) {
                 break;
             }
 
@@ -72,6 +100,10 @@ impl Trucks {
                 return None;
             }
 
+            // Earlier masks cannot improve the cutoff. The first
+            // open mask supplies a lower bound for the entire tail,
+            // even if we only finish part of it.
+            progress.lower = self.down(row.total());
             let mask = row.mask;
             let [a, b] = all.pair(row);
             let left = &self.classes[0];
@@ -80,7 +112,7 @@ impl Trucks {
                 1,
                 full ^ mask,
                 b,
-                self.up(best) - a.bound,
+                self.up(progress.best) - a.bound,
                 &mut w.cheap,
                 budget,
             )?;
@@ -89,7 +121,7 @@ impl Trucks {
             w.rows.clear();
 
             for c in &w.cheap {
-                if c.price + a.bound >= self.up(best) {
+                if c.price + a.bound >= self.up(progress.best) {
                     break;
                 }
 
@@ -100,7 +132,7 @@ impl Trucks {
                     continue;
                 }
 
-                let limit = best - self.down(a.bound);
+                let limit = progress.best - self.down(a.bound);
 
                 if let Some(b) =
                     right.fit(c.assignment, &mut w.flow, &mut w.history[1], limit, budget)?
@@ -127,14 +159,14 @@ impl Trucks {
                 0,
                 mask,
                 a,
-                self.up(best - first.bill),
+                self.up(progress.best - first.bill),
                 &mut w.other,
                 budget,
             )?;
 
             for &(m, second) in &w.rows {
                 for c in &w.other {
-                    if c.price >= self.up(best - second.bill) {
+                    if c.price >= self.up(progress.best - second.bill) {
                         break;
                     }
                     let mut trip = Trip {
@@ -145,16 +177,26 @@ impl Trucks {
                         fixed: 0,
                     };
 
-                    if let Some(x) =
-                        trip.fit(&mut w.flow, &mut w.history[0], best - second.bill, budget)?
-                    {
-                        best = x.bill + second.bill;
-                        answer = Some([x, second]);
+                    if let Some(x) = trip.fit(
+                        &mut w.flow,
+                        &mut w.history[0],
+                        progress.best - second.bill,
+                        budget,
+                    )? {
+                        // Reconstructing the loads requires one flow
+                        // per class. Save those LPs once there is a plan.
+                        if progress.answer.is_none() {
+                            progress.reserved = budget.nodes.min(2);
+                            budget.nodes -= progress.reserved;
+                        }
+
+                        progress.best = x.bill + second.bill;
+                        progress.answer = Some([x, second]);
                     }
                 }
             }
         }
 
-        Some((best, answer))
+        Some(())
     }
 }
