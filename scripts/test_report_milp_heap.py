@@ -749,6 +749,51 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual(changed, {("heap-previous-mixed", "NodeLimit", "3916"),
                                    ("heap-previous-retry", "Optimal", "8398")})
 
+    def test_independent_budgets_and_private_slacks(self):
+        import csv
+        from check_milp_forms import inputs
+
+        # Replay every distinct LP count from the paired timeouts.
+        limits = set()
+        for table in ("compact", "timed-compact-units", "timed-compact-mixed-units"):
+            with (TABLES / "directions" / f"{table}.tsv").open() as stream:
+                rows = csv.DictReader(stream, delimiter="\t")
+                for pair in zip(rows, rows, strict=True):
+                    if all(r["status"] == "TimeLimit" for r in pair):
+                        limits.update((r["form"], r["name"], r["nodes"]) for r in pair)
+        self.assertEqual(len(limits), 66)
+        references = {case["name"]: exact for case, exact in inputs("compact")}
+        gained = failed = 0
+        for run, case, a, b in self.saved_pairs("directions", 112, (2881, 169, 169, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            self.assertLessEqual(int(b["nodes"]), int(a["nodes"]), tag)
+            if name.startswith("heap-late-"):
+                options = run["options"].split()
+                form = options[options.index("--form") + 1] if "--form" in options else "ordered"
+                limits.remove((form, b["name"], b["nodes"]))
+                self.assertEqual(a, b, tag)
+            elif case["manifest"] == "generated":
+                if case["status"] == "inf":
+                    self.assertEqual(b["status"], "Infeasible", tag)
+                else:
+                    self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            elif name.startswith(("heap-budget-mixed-", "heap-fresh-mixed-")):
+                self.check_optimum(references[b["name"]], b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                gained += a["status"] == "NodeLimit"
+            elif b["name"] == "glass4" and ("slacks" in name or name == "heap-compact-mixed-units"):
+                if b["status"] == "NumericalError":
+                    self.assertEqual(a["status"], b["status"], tag)
+                    failed += 1
+                else:
+                    self.check_optimum(case, b, tag)
+            else:
+                self.assertEqual(a, b, tag)
+        self.assertFalse(limits)
+        self.assertEqual((gained, failed), (28, 2))
+
     def test_proportional_copies(self):
         import csv
 

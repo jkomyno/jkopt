@@ -426,6 +426,10 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_independent_budgets_and_private_slacks(self):
+        self.check_saved_suite("directions", 111, (4960, 5322, 4513, 4846))
+        self.check_sample_layouts("directions", 50, 43)
+
     def test_proportional_copies(self):
         self.check_saved_suite("conversions", 55, (2896, 3001, 1155, 1209))
         self.check_sample_layouts("conversions", 50, 43, new_forms=("units", "mixed-units"))
