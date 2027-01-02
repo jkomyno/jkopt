@@ -145,6 +145,17 @@ struct State {
 }
 
 impl Search<'_> {
+    // Count each attempted subset, including a rejected prefix whose
+    // unprocessed suffix never needs to be enumerated.
+    fn attempt(&mut self) -> Option<()> {
+        self.budget = self.budget.checked_sub(1)?;
+
+        if self.budget.is_multiple_of(8192) && (self.stop)() {
+            return None;
+        }
+        Some(())
+    }
+
     // Without resource prices, the delay at the earliest start is
     // also the cheapest remaining choice. This path needs no table.
     fn cost<const PRICED: bool>(&self, job: Job, t: usize) -> (i32, i32) {
@@ -312,13 +323,8 @@ impl Search<'_> {
         let mut subset = choices;
 
         loop {
-            self.budget = self.budget.checked_sub(1)?;
+            self.attempt()?;
 
-            if self.budget.is_multiple_of(8192) && (self.stop)() {
-                return None;
-            }
-
-            let selected = forced | subset;
             let mut finish = first;
             let mut used = 0;
             let mut cost = fixed;
@@ -328,27 +334,34 @@ impl Search<'_> {
 
             while left != 0 {
                 let i = 63 - left.leading_zeros() as usize;
-                left ^= 1 << i;
+                let bit = 1u64 << i;
+                left ^= bit;
                 let job = self.model.jobs[i];
+                let price = self.cost::<PRICED>(job, t).0;
                 used += job.load;
-                estimate += self.cost::<PRICED>(job, t).0;
+                estimate += price;
 
                 if used > capacity || estimate > limit {
-                    // Every completion of this high-bit prefix has at
-                    // least as much load and nonnegative extra price.
-                    subset ^= left;
-                    break;
+                    // All completions with this bit set are too costly
+                    // or too large. Keep the higher choices and their
+                    // totals. With this bit cleared, every lower choice
+                    // must be reconsidered, including previously unset bits.
+                    self.attempt()?;
+                    used -= job.load;
+                    estimate -= price;
+                    let prefix = subset ^ left ^ bit;
+                    left = (bit - 1) & choices;
+                    subset = prefix | left;
+                    continue;
                 }
 
                 finish = finish.min(t + job.duration);
                 cost += job.cost(t);
             }
 
-            if used <= capacity
-                && estimate <= limit
-                && cost < self.ceiling
-                && !self.order.inverted(waiting, selected)
-            {
+            let selected = forced | subset;
+
+            if estimate <= limit && cost < self.ceiling && !self.order.inverted(waiting, selected) {
                 let room = capacity - used;
                 // Until the next completion, free capacity cannot
                 // increase. Skip releases that cannot start a job.

@@ -107,6 +107,35 @@ fn simultaneous_completions_across_word_boundaries_match_slot_enumeration() {
 }
 
 #[test]
+fn dropping_an_overloaded_prefix_reopens_all_lower_choices() {
+    // Place the flexible jobs in the highest four bits. Several pairs
+    // exceed capacity, but a full batch can use the two lower bits.
+    let mut jobs = vec![(0, 0, 1, 1, 0); N - 4];
+    jobs.extend([
+        (1, 4, 1, 34, 1),
+        (1, 4, 1, 26, 1),
+        (1, 4, 2, 35, 1),
+        (1, 4, 2, 32, 1),
+    ]);
+    let model = make(60, &jobs);
+
+    for peak in [false, true] {
+        let expected = enumerate(&model.jobs, &mut vec![model.capacity; model.horizon], peak);
+        let (starts, cost) = model.solve(peak, &|| false).unwrap();
+        assert_eq!(Some(cost), expected);
+        let mut room = vec![model.capacity; model.horizon];
+
+        for (job, t) in model.jobs.iter().zip(starts) {
+            assert!((job.release..=job.latest).contains(&t));
+
+            for slot in &mut room[t..t + job.duration] {
+                *slot = slot.checked_sub(job.load).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn event_search_matches_arbitrary_slot_enumeration() {
     let mut state = 81337u64;
     let mut sample = |size| {
