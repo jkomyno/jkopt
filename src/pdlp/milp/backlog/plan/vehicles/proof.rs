@@ -351,7 +351,7 @@ pub(super) fn price(
 
     let mut w = search::Workspace::default();
     let (cost, answer) = data.search(&offers, &mut w, budget);
-    let point = answer.and_then(|a| data.lift(fleet, &a, &mut w.flow, budget, width));
+    let point = answer.and_then(|a| data.lift(fleet, &a, &mut w, budget, width));
 
     Some((floor.max(lower(cost, data.scale)), point))
 }

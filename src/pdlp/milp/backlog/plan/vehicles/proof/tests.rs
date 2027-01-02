@@ -328,6 +328,77 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
 }
 
 #[test]
+fn interrupted_scans_keep_the_loads_of_the_last_complete_pair() {
+    let mut partial = 0;
+
+    // Tight vehicles and higher stop charges create competing
+    // schedules. Interrupt between finding a pair and proving it.
+    for seed in 0..64 {
+        let f = fleet(seed);
+        let mut data = Trucks::read(&f).unwrap();
+        data.regular = [2; PERIODS];
+
+        for g in &mut data.classes {
+            for c in &mut g.customers {
+                for t in 0..data.days {
+                    c.fee[0][t] += 13;
+                    c.fee[1][t] += 21;
+                }
+            }
+        }
+
+        for t in 0..data.days {
+            data.capacity[t] = [1 + (seed + t) as i64 % 2, 3, 3];
+            data.large[t] = 3;
+        }
+        let all = data.offers(&mut budget()).unwrap();
+        let (best, _) = data.search(&all, &mut search::Workspace::default(), &mut budget());
+
+        for cap in 1..=8 {
+            let mut w = search::Workspace::default();
+            let mut b = budget();
+            b.nodes = cap;
+            let (bound, answer) = data.search(&all, &mut w, &mut b);
+            let Some([a, c]) = answer else { continue };
+
+            if a.direct {
+                continue;
+            }
+
+            partial += usize::from(bound < best);
+            let class = &data.classes[0];
+            let trip = assign::Trip {
+                trucks: &data,
+                class,
+                reserved: c.regular(),
+                plan: a,
+                fixed: 0,
+            };
+            let mut cost = trip.base();
+
+            for (j, customer) in class.customers.iter().enumerate() {
+                for (k, item) in customer.products().iter().enumerate() {
+                    let mut due = 0;
+
+                    for t in 0..data.days {
+                        due += item.demand[t] * item.weight;
+
+                        if a.stops[j].visits(t) {
+                            let q = i64::from(w.loads[j * PRODUCTS + k][t]);
+                            due -= q;
+                            assert!(due >= 0);
+                            cost -= q * item.saved[t] * (data.scale / item.weight);
+                        }
+                    }
+                }
+            }
+            assert_eq!(cost, a.bill, "seed {seed}, cap {cap}");
+        }
+    }
+    assert!(partial > 0);
+}
+
+#[test]
 fn an_unreserved_schedule_reuses_only_completed_flows_and_rechecks_the_limit() {
     let mut flow = flow::Flow::default();
     let mut history = dual::History::default();
@@ -420,11 +491,11 @@ fn independent_shipments_replay_without_lp_credit_and_recheck_the_cost() {
         let mut b = budget();
         b.nodes = 0;
         let mut w = search::Workspace::default();
-        let x = data.lift(&f, &pair, &mut w.flow, &mut b, 256).unwrap();
+        let x = data.lift(&f, &pair, &mut w, &mut b, 256).unwrap();
         positive += usize::from(f.stops.iter().any(|s| x[s.columns[0] as usize] > 0.));
         assert_eq!(b.nodes, 0);
         pair[0].bill += 1;
-        assert!(data.lift(&f, &pair, &mut w.flow, &mut b, 256).is_none());
+        assert!(data.lift(&f, &pair, &mut w, &mut b, 256).is_none());
     }
     assert!(positive > 0);
 }
@@ -467,8 +538,23 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
     // Two trucks can take volumes 4 and 5. The aggregated bill
     // would fit 10 by splitting a stop across the two trucks.
     let mut h = dual::History::default();
-    let answer = trip.fit(&mut f, &mut h, i64::MAX, &mut b).unwrap().unwrap();
+    let mut loads = assign::Loads::default();
+    let answer = trip
+        .fit_into(&mut f, &mut h, i64::MAX, &mut b, Some(&mut loads))
+        .unwrap()
+        .unwrap();
     assert_eq!(answer.bill, (3 + 3 * 3) * 6);
+    assert!(!answer.direct);
+    let mut used = [0; 2];
+
+    for j in 0..3 {
+        let q = loads[j * PRODUCTS][0];
+        assert!(q <= 4);
+        used[usize::from(answer.second[0] & (1 << j) != 0)] += q;
+    }
+
+    used.sort_unstable();
+    assert_eq!(used, [4, 5]);
     assert_ne!(answer.second[0], 0);
     b.nodes = 1;
     assert!(trip.fit(&mut f, &mut h, i64::MAX, &mut b).is_none());

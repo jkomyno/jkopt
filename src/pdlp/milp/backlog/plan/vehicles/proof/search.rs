@@ -13,7 +13,7 @@
 
 use super::{
     Budget, Offers, Trucks, UNIT,
-    assign::{Assignment, Trip, Unreserved},
+    assign::{Assignment, Loads, Trip, Unreserved},
     dual::History,
     flow::Flow,
     screen::{Candidate, Screen},
@@ -22,6 +22,7 @@ use super::{
 #[derive(Default)]
 pub(super) struct Workspace {
     pub(super) flow: Flow,
+    pub(super) loads: Loads,
     history: [History; 2],
     screen: Screen,
     candidates: Vec<Candidate>,
@@ -184,6 +185,9 @@ impl Trucks {
     ) -> Option<()> {
         let full = (1 << self.days) - 1;
         let mut right = Unreserved::new(self);
+        // Keep an interrupted search from replacing a previous
+        // winner. Only successful fits publish the candidate loads.
+        let mut trial = Loads::default();
 
         for row in &all.rows {
             if row.total() >= self.up(progress.best) {
@@ -273,16 +277,16 @@ impl Trucks {
                         fixed: 0,
                     };
 
-                    if let Some(x) = trip.fit(
+                    if let Some(x) = trip.fit_into(
                         &mut w.flow,
                         &mut w.history[0],
                         progress.best - second.bill,
                         budget,
+                        Some(&mut trial),
                     )? {
-                        // Only assignments priced by a flow need an
-                        // LP for reconstruction. The new pair can
-                        // require a different number than the old.
-                        let needed = u64::from(!x.direct) + u64::from(!second.direct);
+                        // Keep the winning loads of the class fitted
+                        // last. Only the other class may need an LP.
+                        let needed = u64::from(!second.direct);
                         let available = budget.nodes + progress.reserved;
 
                         if available < needed && progress.answer.is_some() {
@@ -291,6 +295,11 @@ impl Trucks {
 
                         progress.reserved = needed.min(available);
                         budget.nodes = available - progress.reserved;
+
+                        if !x.direct {
+                            w.loads = trial;
+                        }
+
                         progress.best = x.bill + second.bill;
                         progress.answer = Some([x, second]);
                     }

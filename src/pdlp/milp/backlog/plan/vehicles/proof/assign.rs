@@ -95,6 +95,8 @@ pub(super) fn partitions(stops: u16) -> impl Iterator<Item = u16> {
     })
 }
 
+pub(super) type Loads = [[u32; PERIODS]; CLIENTS * PRODUCTS];
+
 type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
 
 impl Trip<'_> {
@@ -310,6 +312,17 @@ impl Trip<'_> {
         limit: i64,
         budget: &mut Budget<'_>,
     ) -> Option<Option<Assignment>> {
+        self.fit_into(flow, history, limit, budget, None)
+    }
+
+    pub(super) fn fit_into(
+        &mut self,
+        flow: &mut Flow,
+        history: &mut History,
+        limit: i64,
+        budget: &mut Budget<'_>,
+        mut loads: Option<&mut Loads>,
+    ) -> Option<Option<Assignment>> {
         if self.fixed == 0 && self.try_independent() {
             if !budget.step() {
                 return None;
@@ -401,7 +414,9 @@ impl Trip<'_> {
 
                 self.plan.second[t] = part as u8;
 
-                if let Some(hit) = self.fit(flow, history, cap, budget)? {
+                if let Some(hit) =
+                    self.fit_into(flow, history, cap, budget, loads.as_deref_mut())?
+                {
                     cap = hit.bill;
                     best = Some(hit);
                 }
@@ -413,6 +428,23 @@ impl Trip<'_> {
             return Some(best);
         }
 
+        // At each split a later accepted child must beat every
+        // earlier one. The last accepted leaf supplies the winning
+        // loads, even if a later rejected child overwrites the flow.
+        if let Some(q) = loads {
+            for (j, c) in self.class.customers.iter().enumerate() {
+                for k in 0..c.count {
+                    for (t, &id) in arcs[j][k][..self.trucks.days].iter().enumerate() {
+                        if id != NONE {
+                            // Even the combined capacity of two regular
+                            // vehicles is bounded by 2^21 volume units.
+                            q[j * PRODUCTS + k][t] = flow.amount(id) as u32;
+                        }
+                    }
+                }
+            }
+        }
+
         Some(Some(answer))
     }
 }
@@ -422,7 +454,7 @@ impl Trucks {
         &self,
         f: &Fleet,
         answer: &[Assignment; 2],
-        flow: &mut Flow,
+        w: &mut super::search::Workspace,
         budget: &mut Budget<'_>,
         width: usize,
     ) -> Option<Vec<f64>> {
@@ -466,7 +498,7 @@ impl Trucks {
                 if x.bill != plan.bill {
                     return None;
                 }
-            } else if trip.run(flow, &mut arcs, None, budget)? != plan.bill {
+            } else if i == 1 && trip.run(&mut w.flow, &mut arcs, None, budget)? != plan.bill {
                 return None;
             }
 
@@ -483,8 +515,10 @@ impl Trucks {
                         if plan.stops[j].visits(t) {
                             let volume = if plan.direct {
                                 quantity[j * PRODUCTS + k][t]
+                            } else if i == 0 {
+                                i64::from(w.loads[j * PRODUCTS + k][t])
                             } else {
-                                flow.amount(arcs[j][k][t])
+                                w.flow.amount(arcs[j][k][t])
                             };
 
                             // A shared date leaves each class just one
