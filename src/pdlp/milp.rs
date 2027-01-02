@@ -3631,6 +3631,7 @@ fn search(
                                 &mut lp.x,
                                 tolerance,
                                 simplex.price_work(),
+                                1,
                                 expired,
                             )
                         })
@@ -4182,8 +4183,8 @@ fn search(
                         result.set_incumbent(point, start);
                     }
 
-                    // A change in one coordinate can repair a rounded root
-                    // without an LP. Keep an unproven point in reserve, so it
+                    // Allow up to four sparse scans after a finished LP.
+                    // Keep the repaired point in reserve so it
                     // cannot displace another heuristic's better assignment.
                     if root_round
                         && split.is_some()
@@ -4195,6 +4196,7 @@ fn search(
                             &mut lp.x,
                             settings.tolerance.min(1e-8),
                             simplex.price_work(),
+                            4,
                             expired,
                         )
                         && result.improves(&point, sign, bound)

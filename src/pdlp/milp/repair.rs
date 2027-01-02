@@ -558,16 +558,17 @@ pub(super) fn neighbors(
     best
 }
 
-// The rounded root violates one or more rows. For each column intersect
-// the intervals for a change that leaves every other column fixed. A
-// feasible correction has to occur in every violated row. The three
-// vectors come from the completed LP and are overwritten at the next solve.
+// Intersect the permitted intervals for moving one coordinate at a time.
+// Prefer changes that repair the most violated rows, then break ties
+// by objective. Every move must preserve all its other incident rows.
+// Reuse the completed LP's scratch space across the short sequence.
 pub(super) fn coordinate(
     p: &Problem,
     ids: &[usize],
     x: &mut Vec<f64>,
     tolerance: f64,
     work: super::certificate::BoxPrices<'_>,
+    attempts: usize,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
     let n = p.num_vars();
@@ -576,78 +577,90 @@ pub(super) fn coordinate(
         return None;
     }
     let [lo, hi, hits] = work.0;
-    lo[..n].copy_from_slice(p.var_bounds().lower());
-    hi[..n].copy_from_slice(p.var_bounds().upper());
-    hits[..n].fill(0.);
+    let mut previous = f64::INFINITY;
 
-    let rows = p.row_bounds();
-    let a = p.constraints();
-    let mut violations = 0.;
-    let mut last = None;
+    for remaining in (1..=attempts).rev() {
+        lo[..n].copy_from_slice(p.var_bounds().lower());
+        hi[..n].copy_from_slice(p.var_bounds().upper());
+        hits[..n].fill(0.);
 
-    for i in 0..a.nrows() {
-        if i % 256 == 0 && stop() {
-            return None;
-        }
-        let y = a.row_dot(i, x);
-        let l = rows.lower()[i] - y;
-        let h = rows.upper()[i] - y;
-        let failed = l > tolerance || h < -tolerance;
-        let (cols, vs) = a.row(i);
-        let mut common = false;
+        let rows = p.row_bounds();
+        let a = p.constraints();
+        let mut violations = 0.;
 
-        for (&j, &v) in cols.iter().zip(vs) {
-            let j = j as usize;
+        for i in 0..a.nrows() {
+            if i % 256 == 0 && stop() {
+                return None;
+            }
+            let y = a.row_dot(i, x);
+            let l = rows.lower()[i] - y;
+            let h = rows.upper()[i] - y;
+            let failed = l > tolerance || h < -tolerance;
+            let (cols, vs) = a.row(i);
+            let mut possible = false;
 
-            if v == 0. || hits[j] != violations {
-                continue;
+            for (&j, &v) in cols.iter().zip(vs) {
+                let j = j as usize;
+
+                if v == 0. || (remaining == 1 && hits[j] != violations) {
+                    continue;
+                }
+                if failed {
+                    hits[j] += 1.;
+                }
+
+                let (left, right) = if v > 0. { (l, h) } else { (h, l) };
+                lo[j] = lo[j].max(x[j] + left / v);
+                hi[j] = hi[j].min(x[j] + right / v);
+                possible |= lo[j] <= hi[j];
             }
             if failed {
-                hits[j] += 1.;
-                common = true;
-            }
+                // Skip a walk that already needs a coordinated move.
+                if !possible {
+                    return None;
+                }
 
-            let (left, right) = if v > 0. { (l, h) } else { (h, l) };
-            lo[j] = lo[j].max(x[j] + left / v);
-            hi[j] = hi[j].min(x[j] + right / v);
+                violations += 1.;
+            }
         }
-        if failed {
-            if !common {
-                return None;
-            }
 
-            last = Some(cols);
-            violations += 1.;
+        if violations == 0. || violations >= previous {
+            return None;
+        }
+        previous = violations;
+
+        for &j in ids {
+            lo[j] = lo[j].ceil();
+            hi[j] = hi[j].floor();
+        }
+
+        let (j, value, _) = (0..n)
+            .filter_map(|j| {
+                if hits[j] == 0. || (remaining == 1 && hits[j] != violations) || lo[j] > hi[j] {
+                    return None;
+                }
+                let price = cost(p, j);
+                let value = if price > 0. && lo[j].is_finite() {
+                    lo[j]
+                } else if price < 0. && hi[j].is_finite() {
+                    hi[j]
+                } else {
+                    x[j].clamp(lo[j], hi[j])
+                };
+                Some((j, value, price * (value - x[j])))
+            })
+            .min_by(|a, b| {
+                hits[b.0]
+                    .total_cmp(&hits[a.0])
+                    .then_with(|| a.2.total_cmp(&b.2))
+            })?;
+        x[j] = value;
+
+        if hits[j] == violations {
+            return super::take_candidate(p, rows, x, ids, tolerance);
         }
     }
-    let cols = last?;
-
-    for &j in ids {
-        lo[j] = lo[j].ceil();
-        hi[j] = hi[j].floor();
-    }
-
-    let (j, value, _) = cols
-        .iter()
-        .filter_map(|&j| {
-            let j = j as usize;
-
-            if hits[j] != violations || lo[j] > hi[j] {
-                return None;
-            }
-            let price = cost(p, j);
-            let value = if price > 0. && lo[j].is_finite() {
-                lo[j]
-            } else if price < 0. && hi[j].is_finite() {
-                hi[j]
-            } else {
-                x[j].clamp(lo[j], hi[j])
-            };
-            Some((j, value, price * (value - x[j])))
-        })
-        .min_by(|a, b| a.2.total_cmp(&b.2))?;
-    x[j] = value;
-    super::take_candidate(p, rows, x, ids, tolerance)
+    None
 }
 
 fn cost(p: &Problem, j: usize) -> f64 {
@@ -694,8 +707,34 @@ mod tests {
                 &mut [f64::NAN; 3],
                 &mut [f64::NAN; 3],
             ]);
-            let point = coordinate(&p, ids, &mut x, 0., work, || false);
+            let point = coordinate(&p, ids, &mut x, 0., work, 1, || false);
             assert_eq!(point.map(|v| v.x[1]), answer);
+        }
+    }
+
+    #[test]
+    fn successive_coordinates_can_fix_disjoint_violations() {
+        // Increasing x or decreasing y alone leaves one row infeasible.
+        // Tightening the third row makes the two repairs incompatible.
+        for (limit, cap, expected) in [(1, 4., None), (2, 4., Some(vec![2., -1.5])), (4, 3., None)]
+        {
+            let p = Problem::maximize(
+                vec![-1., 1.],
+                Csr::from_triplets(3, 2, [(0, 0, 1.), (1, 1, -1.), (2, 0, 1.), (2, 1, -1.)])
+                    .unwrap(),
+                Bounds::new(vec![1.5, 1.5, f64::NEG_INFINITY], vec![4., 4., cap]).unwrap(),
+                Bounds::new(vec![0., -3.], vec![3., 0.]).unwrap(),
+            )
+            .unwrap();
+
+            let mut x = vec![0.; 2];
+            let work = super::super::certificate::BoxPrices([
+                &mut [f64::NAN; 2],
+                &mut [f64::NAN; 2],
+                &mut [f64::NAN; 2],
+            ]);
+            let point = coordinate(&p, &[0], &mut x, 0., work, limit, || false);
+            assert_eq!(point.map(|v| v.x), expected);
         }
     }
 
