@@ -10,7 +10,7 @@
 //! Enumerate only those that can still improve the best joint cost.
 
 use super::super::UNIT;
-use super::{Class, Fleet, Layout, Trucks, VEHICLES, WIDTH, WORK};
+use super::{Class, Fleet, Layout, PERIODS, PRODUCTS, Trucks, VEHICLES, WIDTH, WORK};
 use crate::pdlp::milp::backlog::plan::Axis;
 
 #[derive(Clone, Copy, Default)]
@@ -52,24 +52,38 @@ impl Model {
         work: &mut Work<'_>,
     ) -> Option<Self> {
         let n = layout.n;
-        let mut stock = layout.stock;
+        let pools = f.stocks.len() / f.days;
+        let mut stock = [[0; PERIODS]; PRODUCTS];
 
-        for t in (1..f.days).rev() {
-            stock[t - 1] = stock[t - 1].min(stock[t]);
+        // Earlier shipments must respect every later balance in
+        // their own pool, even when both share one visit fee.
+        for (j, (&weight, levels)) in g.weight.iter().zip(&mut stock).enumerate() {
+            if weight == 0 {
+                continue;
+            }
+
+            let mut limit = i64::MAX;
+
+            for t in (0..f.days).rev() {
+                let free = f.stocks[t * pools + j].available * weight / layout.volume;
+                limit = limit.min(free);
+                levels[t] = limit;
+            }
         }
 
         let mut axes = [Axis { step: 1, size: 1 }; 32];
         let mut field = [0; 32];
         let mut width = 1;
         let mut high = 0u64;
-        let mut total = 0;
+        let mut total = [0; PRODUCTS];
 
         for c in &g.customers {
             let group = &f.groups[c.group];
 
-            for &k in &group.streams[..c.count] {
+            for (&k, p) in group.streams.iter().zip(c.products()) {
                 let b = &f.balances[(f.days - 1) * f.n + k];
-                let maximum = layout.ticks(b.amount as i64).min(stock[f.days - 1]);
+                let maximum =
+                    (b.amount as i64 * p.weight / layout.volume).min(stock[p.stock][f.days - 1]);
 
                 if maximum >= (WIDTH / width) as i64 {
                     return None;
@@ -82,19 +96,49 @@ impl Model {
 
                 width *= maximum + 1;
                 field[k] = super::layout::field(&mut high, maximum)?;
-                total += maximum;
+                total[p.stock] += maximum;
             }
         }
-        let sum = super::layout::field(&mut high, total)?;
+
+        // Each delivery increments its order, its stock usage,
+        // and the total load. Share the latter two fields if they
+        // always measure the same quantity.
+        let mut pool_step = [0; PRODUCTS];
+        let mut room_by_date = [0; PERIODS];
+        let limit: usize = total.iter().sum();
+        let mut capacity = [limit as i64; PERIODS];
+
+        for (pool, &maximum) in total.iter().enumerate() {
+            if maximum == 0 || stock[pool][0] >= maximum as i64 {
+                continue;
+            }
+            if layout.pools.is_power_of_two() {
+                capacity = stock[pool];
+                continue;
+            }
+
+            let unit = super::layout::field(&mut high, maximum)?;
+            pool_step[pool] = unit;
+
+            for (row, &available) in room_by_date.iter_mut().zip(&stock[pool]) {
+                *row += unit * available.min(maximum as i64) as u64;
+            }
+        }
+
+        let sum = super::layout::field(&mut high, limit)?;
+
+        for (row, available) in room_by_date.iter_mut().zip(capacity) {
+            *row += high + sum * available.min(limit as i64) as u64;
+        }
 
         let mut packed = vec![0u64; width];
 
         for c in &g.customers {
-            for &k in &f.groups[c.group].streams[..c.count] {
+            for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
                 let axis = axes[k];
 
                 for j in axis.step..axis.step * axis.size {
-                    packed[j] = packed[j - axis.step] + field[k] + sum;
+                    packed[j] = packed[j - axis.step] + field[k] + sum + pool_step[p.stock];
                 }
             }
         }
@@ -110,11 +154,11 @@ impl Model {
             work.charge(width * f.n)?;
 
             let mut end = 1;
-            let mut room = high + sum * stock[t].min(total as i64) as u64;
+            let mut room = room_by_date[t];
 
             for c in &g.customers {
-                for &k in &f.groups[c.group].streams[..c.count] {
-                    let demand = layout.ticks(f.balances[t * f.n + k].amount as i64);
+                for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
+                    let demand = f.balances[t * f.n + k].amount as i64 * p.weight / layout.volume;
                     let due = demand.min(axes[k].size as i64 - 1) as usize;
                     room += field[k] * due as u64;
                     end += axes[k].step * due;
@@ -134,13 +178,14 @@ impl Model {
                     let mut saving = 0;
                     let mut sent = false;
 
-                    for &k in &f.groups[c.group].streams[..c.count] {
+                    for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
                         let amount = axes[k].amount(key) as i64;
                         sent |= amount != 0;
-                        saving += amount * layout.step * f.balances[t * f.n + k].penalty;
+                        let units = amount * layout.volume * (scale / p.weight);
+                        saving += units * f.balances[t * f.n + k].penalty;
                     }
                     if sent {
-                        saving -= f.stops[c.stops[t][s.id] as usize].fee * layout.units;
+                        saving -= f.stops[c.stops[t][s.id] as usize].fee * scale;
 
                         if saving <= 0 {
                             continue 'loads;
@@ -152,7 +197,7 @@ impl Model {
                 if offers.len() >= WIDTH {
                     return None;
                 }
-                offers.push((key, gain * (scale / layout.units)));
+                offers.push((key, gain));
             }
             trips[i] = Trip {
                 room,
@@ -264,7 +309,7 @@ fn pressure(data: &Trucks, layouts: [&Layout; 2]) -> i64 {
     let mut load = 0;
 
     for (g, l) in data.classes.iter().zip(layouts) {
-        let q = l.ticks(g.demand[l.pool].min(g.supply[l.pool]));
+        let q = g.volume() / l.volume;
         let space = l.slots[..l.n]
             .iter()
             .map(|s| s.capacity as i64)

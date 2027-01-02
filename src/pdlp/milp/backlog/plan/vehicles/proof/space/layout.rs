@@ -17,12 +17,14 @@ pub(super) struct Slot {
 pub(super) struct Layout {
     pub(super) slots: [Slot; VEHICLES],
     pub(super) n: usize,
-    // One tick represents step / units items. Prices use units
-    // currency subdivisions so both fees and savings stay integral.
+    // On the single-pool vehicle table one tick represents
+    // step / units items. The horizon uses volume directly,
+    // allowing different product weights at one stop.
     pub(super) units: i64,
     pub(super) step: i64,
     pub(super) width: usize,
-    pub(super) pool: usize,
+    pub(super) pools: u8,
+    pub(super) volume: i64,
     pub(super) stock: [i64; PERIODS],
     pub(super) room: u64,
     pub(super) high: u64,
@@ -48,16 +50,13 @@ impl Layout {
     }
 
     pub(super) fn read(f: &Fleet, data: &Trucks, g: &Class) -> Option<Self> {
-        let first = &g.customers[0];
-        let pool = first.items[0].stock;
-        let size = g.weight[pool];
+        let size = g.customers[0].items[0].weight;
+        let mut mask = 0;
 
-        if g.customers.iter().any(|c| {
-            c.products()
-                .iter()
-                .any(|p| p.stock != pool || p.weight != size)
-        }) {
-            return None;
+        for (pool, &weight) in g.weight.iter().enumerate() {
+            if weight > 0 {
+                mask |= 1 << pool;
+            }
         }
 
         let mut volume = 0;
@@ -79,21 +78,24 @@ impl Layout {
         // A tick can span several items or a fraction of one.
         let pools = f.stocks.len() / data.days;
 
-        if volume == 0 {
-            volume = size;
-        } else if volume > 1 {
+        if volume != 1 {
             for t in 0..data.days {
-                volume = gcd(volume, f.stocks[t * pools + pool].available * size);
+                for (s, &weight) in f.stocks[t * pools..][..pools].iter().zip(&g.weight) {
+                    volume = gcd(volume, s.available * weight);
+                }
 
                 for c in &g.customers {
                     for item in c.products() {
-                        volume = gcd(volume, item.demand[t] * size);
+                        volume = gcd(volume, item.demand[t] * item.weight);
                     }
                 }
                 if volume == 1 {
                     break;
                 }
             }
+        }
+        if volume == 0 {
+            volume = size;
         }
         let divisor = gcd(size, volume);
         let mut layout = Self {
@@ -103,7 +105,8 @@ impl Layout {
             room: 0,
             high: 0,
             stock: [0; PERIODS],
-            pool,
+            pools: mask,
+            volume,
             units: size / divisor,
             step: volume / divisor,
         };
@@ -112,12 +115,16 @@ impl Layout {
         let mut due = 0;
 
         for (t, &regular) in data.regular.iter().enumerate().take(data.days) {
-            let available = layout.ticks(f.stocks[t * pools + pool].available);
+            let available = f.stocks[t * pools..][..pools]
+                .iter()
+                .zip(&g.weight)
+                .map(|(s, w)| s.available * w / volume)
+                .sum::<i64>();
             layout.stock[t] = available;
 
             for c in &g.customers {
                 for item in c.products() {
-                    due += layout.ticks(item.demand[t]);
+                    due += item.demand[t] * item.weight / volume;
                 }
             }
             for (id, &capacity) in data.capacity[t][..=regular as usize].iter().enumerate() {
@@ -132,10 +139,17 @@ impl Layout {
                 index += 1;
             }
         }
+
         Some(layout)
     }
 
     pub(super) fn index(&mut self) -> Option<()> {
+        // Vehicle totals determine stock usage only for a single
+        // pool. Otherwise retain per-product counts in the horizon.
+        if !self.pools.is_power_of_two() {
+            return None;
+        }
+
         let mut total = 0;
 
         for i in 0..self.n {

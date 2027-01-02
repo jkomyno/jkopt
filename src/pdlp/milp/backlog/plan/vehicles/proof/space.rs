@@ -1,15 +1,15 @@
 //! Small vehicle capacities and divisible cargo.
 //!
-//! Require a single inventory pool per class and a constant volume
-//! per unit from that pool. With visits and modes fixed, supplies
-//! flow through dated stock and vehicle nodes into order chains.
-//! Unserved quantities carry to the next date. All capacities are
-//! integral in common volume units, so this relaxation has an
+//! For each class measure every order in common volume units.
+//! With visits and modes fixed, supplies flow through dated stock
+//! and vehicle nodes into order chains. Unserved quantities carry
+//! to the next date. Integral capacities give a flow with an
 //! optimum at integer volumes, including fractions of an item.
 //!
-//! Process customers independently in each class. The occupied space
-//! on each vehicle determines all remaining capacities and cumulative
-//! stock. Across classes only the set of occupied vehicles matters.
+//! With one stock pool per class the occupied space on each
+//! vehicle determines remaining capacity and stock. With several
+//! pools track cumulative deliveries of each product instead.
+//! Across classes only the set of occupied vehicles matters.
 //! Recheck the lifted assignment on all input rows before accepting it.
 
 mod daily;
@@ -168,13 +168,14 @@ impl Layout {
         scale: i64,
         quantity: impl Fn(usize, usize) -> usize,
     ) {
-        let factor = self.step * (scale / self.units);
-        let mut delivered = [0i64; PERIODS];
+        let mut delivered = [[0i64; PERIODS]; PRODUCTS];
 
         for c in &g.customers {
             let group = &f.groups[c.group];
 
             for (j, &k) in group.streams[..c.count].iter().enumerate() {
+                let p = c.items[j];
+                let factor = self.volume * (scale / p.weight);
                 let mut sent = 0;
 
                 for (v, slot) in self.slots[..self.n].iter().enumerate() {
@@ -183,22 +184,29 @@ impl Layout {
                     let stop = &f.stops[c.stops[t][slot.id] as usize];
                     x[stop.columns[j] as usize] = amount as f64;
                     sent += amount;
-                    delivered[t] += amount;
+                    delivered[p.stock][t] += amount;
                     let b = &f.balances[t * f.n + k];
                     x[b.column] = (b.amount as i64 * scale - sent) as f64;
                 }
             }
         }
 
-        let mut total = 0;
         let pools = f.stocks.len() / f.days;
 
-        for (t, &q) in delivered.iter().enumerate().take(f.days) {
-            total += q;
-            let s = &f.stocks[t * pools + self.pool];
+        for (pool, by_date) in delivered.iter().enumerate() {
+            if self.pools & (1 << pool) == 0 {
+                continue;
+            }
 
-            if s.column != NONE {
-                x[s.column] = (s.available * scale - total) as f64;
+            let mut total = 0;
+
+            for (t, &q) in by_date.iter().enumerate().take(f.days) {
+                total += q;
+                let s = &f.stocks[t * pools + pool];
+
+                if s.column != NONE {
+                    x[s.column] = (s.available * scale - total) as f64;
+                }
             }
         }
     }
@@ -235,7 +243,7 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     let mut left = Layout::read(f, data, a)?;
     let mut right = Layout::read(f, data, b)?;
 
-    if data.scale == 0 || left.pool == right.pool {
+    if data.scale == 0 || left.pools & right.pools != 0 {
         return None;
     }
     if left.n > SUBSET_BITS
@@ -460,6 +468,71 @@ mod tests {
         assert_eq!(x[delivered.unwrap()], 1.);
         assert_eq!(x[f.balances[k].column], 3.);
         assert_eq!(x[f.balances[f.n + k].column], 2.);
+    }
+
+    #[test]
+    fn sharing_a_truck_does_not_make_inventory_interchangeable() {
+        use super::super::super::Stock;
+
+        let (mut f, n) = input(3);
+        let init = Trucks::read(&f).unwrap();
+        let same = &init.classes[0].customers;
+        let (a, b) = (same[0].group, same[1].group);
+        let first = f.groups[a].streams[0];
+        let second = f.groups[b].streams[0];
+        let original = f.groups[a].sources[0];
+        assert_eq!(f.groups[b].sources[0], original);
+        f.groups[b].sources[0] = 2;
+
+        for t in 0..f.days {
+            for j in 0..f.n {
+                let row = &mut f.balances[t * f.n + j];
+                row.amount = usize::from(j == first || j == second);
+                row.penalty = if j == first { [36, 12][t] } else { [48, 21][t] };
+            }
+
+            f.stocks[t * 2 + original].available = 1;
+        }
+        f.stocks.insert(
+            2,
+            Stock {
+                column: n,
+                available: 0,
+            },
+        );
+        f.stocks.push(Stock {
+            column: n + 1,
+            available: 1,
+        });
+
+        for s in &mut f.stops {
+            s.fee = 1;
+            s.weight[0] = 2;
+            f.vehicles[s.vehicle].free = 0;
+        }
+
+        let group = &f.groups[b];
+
+        for s in &mut f.stops[group.first..group.end] {
+            s.weight[0] = 3;
+        }
+        for t in 0..f.days {
+            let s = &f.stops[same[0].stops[t][0] as usize];
+            f.vehicles[s.vehicle].free = 2;
+        }
+        let data = Trucks::read(&f).unwrap();
+
+        let mut x = vec![0.; n + 2];
+        // The first product fits on day one. The second arrives on
+        // day two and only two thirds fit. Charge one stop per day.
+        let bill = allocate(&f, &data, &mut x, &|| false).unwrap();
+        assert_eq!(data.scale, 6);
+        assert_eq!(bill, 6 * (36 + 48 - 36 - 14 + 2));
+        assert_eq!(x[f.balances[first].column], 0.);
+        assert_eq!(x[f.balances[second].column], 6.);
+        assert_eq!(x[f.balances[f.n + second].column], 2.);
+        assert_eq!(&x[n..], &[0., 2.]);
+        assert!(allocate(&f, &data, &mut x, &|| true).is_none());
     }
 
     #[test]
