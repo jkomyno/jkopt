@@ -782,6 +782,9 @@ fn later_shipments_can_replace_a_stop_after_prices_change() {
 fn every_free_truck_has_one_class_assignment() {
     let mut data = single_date(13);
     data.days = 3;
+    // Keep each capacity contested so neither kind of visit
+    // dominates another on these freely chosen calendars.
+    data.capacity = [[1; 3]; PERIODS];
     let group = &mut data.classes[1];
     let mut added = Customer {
         count: 1,

@@ -138,6 +138,18 @@ impl Screen {
                 return None;
             }
 
+            // A full-price visit is dominated wherever a cheaper
+            // assigned vehicle has room for every order already due.
+            // Switching frees a regular vehicle and can only help
+            // satisfy the required discounted dates.
+            let mut dominated = allow & !constrained;
+
+            for t in 0..data.days {
+                if c.fee[0][t] > c.fee[1][t] {
+                    dominated &= !(1 << t);
+                }
+            }
+
             let mut max = 0;
             line.customer = i;
             line.choices.clear();
@@ -150,7 +162,7 @@ impl Screen {
             // plan at every tariff, including unfavorable negative gains.
             let mut top = [i64::MIN; TESTS];
             c.profiles(data.days, allow, price, slack, |plan, gain| {
-                if max - gain >= slack || line.choices.len() > 1024 {
+                if plan.full & dominated != 0 || max - gain >= slack || line.choices.len() > 1024 {
                     return;
                 }
 
@@ -450,7 +462,10 @@ mod tests {
         let mut screen = Screen::default();
         let mut answers = Vec::new();
 
-        for (capacity, trials) in [(3, 1 + TRUCK), (4, 1), (5, 1)] {
+        for (capacity, trials) in [(3, 1 + TRUCK), (4, 1), (5, 1), (6, 1)] {
+            if capacity == 6 {
+                data.classes[0].customers[0].fee[0][0] = 42;
+            }
             data.capacity[0][0] = capacity;
             let mut prices = Prices::default();
             prices.truck[0] = 1;
@@ -475,7 +490,12 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             choices.sort_unstable();
-            assert_eq!(choices, [(0, 0), (0, 1), (1, 0)]);
+
+            if capacity == 3 || capacity == 6 {
+                assert_eq!(choices, [(0, 0), (0, 1), (1, 0)]);
+            } else {
+                assert_eq!(choices, [(0, 0), (1, 0)]);
+            }
         }
     }
 }
