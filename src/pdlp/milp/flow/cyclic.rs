@@ -35,8 +35,13 @@ struct Period {
     setup: i128,
 }
 
-// Defining row, output column and coefficient of an accounting total.
-type Bill = (usize, usize, f64);
+// The reader admits at most 8192 rows and 3088 columns.
+struct Bill {
+    row: u16,
+    output: u16,
+    pivot: f64,
+    divide_last: bool,
+}
 
 struct Inventory {
     cycles: Vec<Vec<Period>>,
@@ -477,20 +482,27 @@ pub(in crate::pdlp::milp) fn solve(
             }
         }
 
-        for &(i, j, pivot) in &model.bills {
-            let (cols, values) = p.constraints().row(i);
-            x[j] = rounded_dot(
-                cols.iter()
-                    .zip(values)
-                    .map(|(&k, &a)| [-a / pivot, x[k as usize]]),
-            );
+        for bill in &model.bills {
+            let (cols, values) = p.constraints().row(usize::from(bill.row));
+            let terms = cols.iter().zip(values);
+            // The output is private and still zero. If any input
+            // conversion would round, accumulate the numerator
+            // before dividing. Only the lift can use a rounded value.
+            x[usize::from(bill.output)] = if bill.divide_last {
+                rounded_dot(terms.map(|(&k, &a)| [-a, x[k as usize]])) / bill.pivot
+            } else {
+                rounded_dot(terms.map(|(&k, &a)| [-a / bill.pivot, x[k as usize]]))
+            };
         }
 
         // Only the rounded accounting outputs can need tolerance. Each occurs
         // in just its own equality. All shared limits must hold exactly.
         let rows = p.row_bounds();
         let violated = (0..p.num_rows()).find(|&i| {
-            model.bills.binary_search_by_key(&i, |b| b.0).is_err()
+            model
+                .bills
+                .binary_search_by_key(&i, |b| usize::from(b.row))
+                .is_err()
                 && row_distance(p, &x, i, rows.lower()[i], rows.upper()[i]) != 0.
         });
         let Some(i) = violated else {

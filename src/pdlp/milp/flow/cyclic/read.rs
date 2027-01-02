@@ -186,8 +186,8 @@ fn balances(
 }
 
 // Replace each private bill by its defining linear form. The other
-// variables can be priced directly as well. Insist on exact ratios
-// and products before adding the two prices in fixed point.
+// variables can be priced directly as well. The denominator
+// must cancel exactly against the term or the price of the bill.
 fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, Vec<Bill>)> {
     let mut rates = Vec::with_capacity(p.num_vars());
 
@@ -225,29 +225,41 @@ fn charges(p: &Problem, binary: &[bool], outputs: usize) -> Option<(Vec<i128>, V
             };
             let pivot = values[k];
             let cost = p.objective()[cols[k] as usize] * p.sense().sign();
+            let mut divide_last = false;
 
             for (&j, &v) in cols.iter().zip(values) {
                 if j == cols[k] {
                     continue;
                 }
 
-                let ratio = -units::quotient(v, pivot.abs())? * pivot.signum();
-
                 // A nonnegative bill should be implied by its inputs. Leave
                 // private capacity slacks to the inequality projector.
                 if vars.lower()[cols[k] as usize] == 0.
-                    && (ratio < 0. || vars.lower()[j as usize] < 0.)
+                    && (v.is_sign_negative() == pivot.is_sign_negative()
+                        || vars.lower()[j as usize] < 0.)
                 {
                     return None;
                 }
                 let r = &mut rates[j as usize];
-                *r += bill_rate(cost, ratio)?;
+                *r += if let Some(ratio) = units::quotient(-v, pivot) {
+                    bill_rate(cost, ratio)?
+                } else {
+                    // For a bill 3t = 2x at price 6, the weight 2/3
+                    // rounds but the price contribution is exactly 4.
+                    divide_last = true;
+                    bill_rate(units::quotient(-cost, pivot)?, v)?
+                };
 
                 if r.abs() > 1 << 80 {
                     return None;
                 }
             }
-            bills.push((i, cols[k] as usize, pivot));
+            bills.push(Bill {
+                row: i as u16,
+                output: cols[k] as u16,
+                pivot,
+                divide_last,
+            });
         }
     }
 

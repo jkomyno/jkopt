@@ -102,6 +102,43 @@ fn rescaled_bill_and_direct_prices_can_share_an_order() {
 }
 
 #[test]
+fn cancel_a_bill_denominator_before_pricing_either_sense() {
+    for maximize in [false, true] {
+        let p = example(true, maximize);
+
+        for unit in [-7., -3., 3., 5., 7.] {
+            let mut a = p.constraints().clone();
+            let (cols, terms) = a.row_mut(8);
+            assert_eq!(cols.last(), Some(&7));
+            *terms.last_mut().unwrap() = -unit;
+            let mut q = p.with_linear_rows(a, p.row_bounds().clone()).unwrap();
+            let mut c = p.objective().to_vec();
+            c[7] *= unit;
+            q.set_objective(c.clone()).unwrap();
+
+            if unit < 0. {
+                q.set_var_interval(7, f64::NEG_INFINITY, f64::INFINITY)
+                    .unwrap();
+            }
+
+            let point = solve(&q, &[4, 5, 6], 1e-8, || false).unwrap();
+            assert_eq!(point.x[7], 10. / unit);
+            assert_eq!(point.objective, if maximize { -9.875 } else { 10.125 });
+            assert_eq!(point.objective, q.objective_value(&point.x));
+
+            if unit.abs() == 3. {
+                // Rounded totals still have to pass the caller's row test.
+                assert!(solve(&q, &[4, 5, 6], 0., || false).is_none());
+            }
+
+            c[7] = c[7].next_up();
+            q.set_objective(c).unwrap();
+            assert!(Inventory::read(&q, &[4, 5, 6], &|| false).is_none());
+        }
+    }
+}
+
+#[test]
 fn keep_a_bill_product_with_more_than_53_bits_on_the_price_grid() {
     let ids = [4, 5, 6];
 
