@@ -553,14 +553,11 @@ impl<'a> Pump<'a> {
         &mut self,
         target: &[f64],
         x: &mut [f64],
-        rounding: Duration,
         stop: &impl Fn() -> bool,
     ) -> Option<Incumbent> {
         if self.jump_visits == 0 {
             return None;
         }
-
-        let deadline = self.limits.deadline.map(|_| Instant::now() + rounding / 5);
 
         for (&j, &v) in self.ids.iter().zip(target) {
             x[j] = v;
@@ -571,9 +568,7 @@ impl<'a> Pump<'a> {
             columns: self.columns.as_ref(),
             visits: &mut self.jump_visits,
         }
-        .repair(self.p, self.ids, (self.lo, self.hi), x, || {
-            stop() || deadline.is_some_and(|t| Instant::now() >= t)
-        })
+        .repair(self.p, self.ids, (self.lo, self.hi), x, stop)
     }
 
     // Writes every trajectory's ℓ1 distance into the projection: the
@@ -663,13 +658,13 @@ impl<'a> Pump<'a> {
             return None;
         }
 
-        // Timed walks get a fifth of rounding time. Also cap total
-        // repair work relative to the preceding projection, even for
-        // untimed solves. Count two sparse passes and one vector update
-        // per side, with a single pass for a zero-iteration projection.
+        // A timer based on the last rounding can expire in a few
+        // nanoseconds and change which point survives. Count work for
+        // every solve. Allow a fifth of the projection up to one PDHG
+        // step across all lanes. The pump deadline still applies.
         let k = TRAJECTORIES;
         let work = self.p.num_vars() + self.p.num_rows() + 2 * self.p.constraints().nnz();
-        let passes = usize::try_from(lp.iterations.max(1)).unwrap_or(usize::MAX);
+        let passes = lp.iterations.clamp(1, 5) as usize;
         self.jump_visits = work.saturating_mul(k).saturating_mul(passes) / 5;
 
         Some(
@@ -944,16 +939,14 @@ impl<'a> Pump<'a> {
                 let mut found = self.complete(&nearest, x);
 
                 if found.is_none() {
-                    let started = Instant::now();
                     let next = self.round(x, stop);
-                    let rounding = started.elapsed();
 
                     self.trajectories[lane].step(&self.domains, &integers, next);
                     let target = self.trajectories[lane].target.clone();
                     found = self.complete(&target, x);
 
                     if found.is_none() {
-                        found = self.jump(&target, x, rounding, stop);
+                        found = self.jump(&target, x, stop);
                     }
                 }
 
@@ -1127,21 +1120,17 @@ mod tests {
         // A move examines one row coefficient and one column coefficient.
         pump.jump_visits = 3;
         let mut lane = [0.5];
-        let good = pump
-            .jump(&[0.], &mut lane, Duration::ZERO, &|| false)
-            .unwrap();
+        assert!(pump.jump(&[0.], &mut lane, &|| true).is_none());
+        assert_eq!(pump.jump_visits, 3);
+
+        pump.limits.deadline = Some(Instant::now() + Duration::from_secs(60));
+        let good = pump.jump(&[0.], &mut lane, &|| false).unwrap();
         assert_eq!(good.x, [1.]);
         assert_eq!(pump.jump_visits, 1);
-        assert!(
-            pump.jump(&[0.], &mut lane, Duration::ZERO, &|| false)
-                .is_none()
-        );
+        assert!(pump.jump(&[0.], &mut lane, &|| false).is_none());
         assert_eq!(pump.jump_visits, 0);
         lane[0] = 0.5;
-        assert!(
-            pump.jump(&[0.], &mut lane, Duration::ZERO, &|| false)
-                .is_none()
-        );
+        assert!(pump.jump(&[0.], &mut lane, &|| false).is_none());
         assert_eq!(lane, [0.5]);
     }
 
@@ -1164,7 +1153,7 @@ mod tests {
 
             if budget > 0 {
                 assert_eq!(solver.settings.iteration_limit, budget.min(pass));
-                let steps = (budget - pump.limits.iterations).max(1);
+                let steps = (budget - pump.limits.iterations).clamp(1, 5);
                 assert_eq!(pump.jump_visits, 18 * TRAJECTORIES * steps as usize / 5);
                 assert!(x.unwrap().iter().flatten().all(|v| v.is_finite()));
             }
