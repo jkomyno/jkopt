@@ -28,7 +28,7 @@ class Date(NamedTuple):
 
 class Schedule(NamedTuple):
     customers: int
-    sizes: tuple[int, int]
+    sizes: tuple[int, ...]
     days: list[Date]
     copies: bool
 
@@ -60,6 +60,8 @@ def generate(seed, suite):
 def loads(truck, n, sizes, count):
     # Once the stops and the class per truck are fixed, shipments form
     # a network with integral capacities in units of that class.
+    if len(sizes) != 2:
+        raise ValueError("convert each product to volume before loading trucks")
     for family, size in enumerate(sizes):
         if truck.capacity % size:
             raise ValueError("the enumeration requires integral vehicle capacity")
@@ -160,18 +162,19 @@ def mps(data, order=None):
                 bounds["z" + visit] = None
             for j in range(len(demand)):
                 k = (j // n) % 2
+                size = sizes[(j // n) % len(sizes)]
                 qty = f"x{name}_{j}"
                 cols[qty] = {
-                    limit: sizes[k],
-                    f"mode{name}_{k}": sizes[k],
-                    f"visit{name}_{j % n}": sizes[k],
+                    limit: size,
+                    f"mode{name}_{k}": size,
+                    f"visit{name}_{j % n}": size,
                     f"order{t}_{j}": sign,
                     f"pool{t}_{(j // n) % len(supply)}": -sign,
                 }
                 if copies:
                     link = "link" + qty
                     rows[link] = ("L", 0)
-                    cols[qty][link] = sizes[k]
+                    cols[qty][link] = size
                     cols["flag" + qty] = {link: -capacity}
                     bounds["flag" + qty] = None
     if copies:

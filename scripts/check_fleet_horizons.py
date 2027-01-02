@@ -128,7 +128,7 @@ def long_calendar(rng, suite):
     return Schedule(n, sizes, days, suite == "mixed")
 
 
-POOLS = ("separate", "later", "thin", "fractions", "four")
+POOLS = ("separate", "later", "thin", "fractions", "four", "weights", "restock")
 
 
 def inventory(rng, suite):
@@ -136,7 +136,13 @@ def inventory(rng, suite):
     n = 2
     periods = 4 if suite == "later" else 3
     count = 4 if suite == "four" else 3
-    sizes = {"fractions": (2, 3), "thin": (1, 2), "four": (1, 2)}.get(suite, (1, 1))
+    sizes = {
+        "fractions": (2, 3),
+        "thin": (1, 2),
+        "four": (1, 2),
+        "weights": (1, 2, 3),
+        "restock": (2, 3, 1),
+    }.get(suite, (1, 1))
     calendar = [[0] * (count * n) for _ in range(periods)]
     stocks = [[0] * count for _ in range(periods)]
     for j in range(count * n):
@@ -144,7 +150,7 @@ def inventory(rng, suite):
         for _ in range(units):
             calendar[rng.randrange(periods)][j] += 1
         for _ in range(rng.randint(int(suite != "thin"), units)):
-            date = rng.randrange(periods) if suite == "later" else 0
+            date = rng.randrange(periods) if suite in ("later", "restock") else 0
             stocks[date][j // n] += 1
     days = []
     for orders, arrivals in zip(calendar, stocks, strict=True):
@@ -196,19 +202,19 @@ def generate(seed, suite):
 
 def optimum(data):
     n, sizes, days, copies = data
-    if all(t.capacity % s == 0 for d in days for t in d.trucks for s in sizes):
+    if len(sizes) == 2 and all(t.capacity % s == 0 for d in days for t in d.trucks for s in sizes):
         return exact(data)
-    # When one truck cannot hold a whole number of units, enumerate
-    # volume instead. A common currency makes every price integral.
+    # Enumerate volume if the same truck can carry different unit
+    # sizes or a fraction of an item. Keep all prices integral.
     common = lcm(*sizes)
     days_scaled = []
     for day in days:
-        weights = [sizes[(i // n) % 2] for i in range(len(day.demand))]
+        weights = [sizes[(i // n) % len(sizes)] for i in range(len(day.demand))]
         demand = tuple(q * w for q, w in zip(day.demand, weights, strict=True))
         penalty = tuple(
             b * (common // w) for b, w in zip(day.penalty, weights, strict=True)
         )
-        supply = tuple(q * sizes[i % 2] for i, q in enumerate(day.supply))
+        supply = tuple(q * sizes[i % len(sizes)] for i, q in enumerate(day.supply))
         trucks = tuple(
             Truck(t.capacity, tuple(c * common for c in t.fees)) for t in day.trucks
         )

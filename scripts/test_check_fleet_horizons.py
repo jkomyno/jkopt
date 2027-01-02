@@ -37,6 +37,12 @@ class FleetHorizons(KnownOptimum):
         self.assertAlmostEqual(float(optimum(data._replace(sizes=(3, 2)))), 18 + 14 / 3)
         pooled = data._replace(days=[d._replace(supply=(sum(d.supply), 0)) for d in data.days])
         self.assertEqual(optimum(pooled), 1)
+        sized = data._replace(sizes=(1, 2, 3))
+        # Two thirds of product three fit on the first truck.
+        # The second truck finishes that order and carries product one.
+        self.assertAlmostEqual(float(optimum(sized)), 14 + 7 / 3)
+        with self.assertRaises(ValueError):
+            whole.optimum(sized)
 
     def test_product_stocks_match_an_independent_solver(self):
         for suite in POOLS:
