@@ -153,7 +153,7 @@ fn shared_move_preserves_two_interior_slacks() {
     .unwrap();
 
     let x = vec![600., RHS / 3., RHS / 3.];
-    let lift = Lift::new(&p, &[], TOL).unwrap();
+    let lift = Lift::new(&p, &[], TOL);
     assert!(lift.free_slack(0, &x) && lift.free_slack(1, &x));
     assert!(!lift.free_slack(0, &[600., 0., 1.]));
     assert!(!lift.free_slack(1, &[600., 1., RHS]));
@@ -198,11 +198,127 @@ fn shared_slots_end_before_integral_and_private_columns() {
         Bounds::new(vec![0.; n], hi).unwrap(),
     )
     .unwrap();
-    let lift = Lift::new(&p, &[DIM, DIM + 1, DIM + 2], TOL).unwrap();
+    let lift = Lift::new(&p, &[DIM, DIM + 1, DIM + 2], TOL);
     assert_eq!(lift.shared.len(), DIM);
     assert_eq!(usize::from(lift.slot[DIM - 1]), DIM - 1);
     assert_eq!(&lift.slot[DIM..], &[SWITCH, NO_SLOT, NO_SLOT]);
-    assert!(Lift::new(&p, &[DIM + 1, DIM + 2], TOL).is_none());
+    let ids = [DIM + 1, DIM + 2];
+    let mut over = Lift::new(&p, &ids, TOL);
+    assert!(over.wide);
+    assert!(over.compact(&ids).is_none());
+}
+
+#[test]
+fn a_private_slack_after_the_shared_columns_can_still_be_completed() {
+    // All but the last column occur in two equations. The private
+    // column needs a correction after rounding 1/5 in a large term.
+    let m = DIM + 1;
+    let mut x = vec![0.; m + 1];
+    x[0] = 0.2;
+    x[m] = 1.;
+    let price = {
+        let mut c = vec![0.; m + 1];
+        c[0] = 5.;
+        c
+    };
+
+    let terms = (0..m)
+        .flat_map(|j| [(0, j, if j == 0 { 5. * N } else { 1. }), (1, j, 1.)])
+        .chain([(0, m, 1.)]);
+
+    let p = Problem::minimize(
+        price,
+        Csr::from_triplets(2, m + 1, terms).unwrap(),
+        Bounds::equal_to(vec![N + 1., 0.2]).unwrap(),
+        Bounds::nonnegative(m + 1),
+    )
+    .unwrap();
+
+    assert!(candidate(&p, x.clone(), &[], TOL).is_none());
+    let point = repair(&p, &[], x.clone(), TOL, || false).unwrap();
+    assert_eq!(&point.x[..m], &x[..m]);
+    assert_eq!(point.objective, 1.);
+    assert!(candidate(&p, point.x, &[], TOL).is_some());
+    assert!(repair(&p, &[m], x, TOL, || false).is_none());
+}
+
+#[test]
+fn an_integer_link_frees_a_direction_and_a_free_copy_shares_the_row_budget() {
+    // All but the first coordinate could require a search direction.
+    // The integer fixes the second one. The third is a free copy
+    // whose error is amplified eightfold in a row of three terms.
+    let n = DIM + 2;
+    let mut lo = vec![0.; n];
+
+    let mut hi = vec![1.; n];
+    lo[2] = f64::NEG_INFINITY;
+    hi[2] = f64::INFINITY;
+    let terms = [
+        (0, 0, -1.),
+        (0, 1, 2.),
+        (1, 1, 1.),
+        (1, 2, 8.),
+        (1, 3, 1.),
+        (2, 2, 1.),
+        (2, 3, -1.),
+    ]
+    .into_iter()
+    .chain((4..n).map(|j| (3, j, 1.)));
+
+    let p = Problem::minimize(
+        vec![0.; n],
+        Csr::from_triplets(4, n, terms).unwrap(),
+        Bounds::new(
+            vec![0., f64::NEG_INFINITY, 0., f64::NEG_INFINITY],
+            vec![0., 9., 0., 8.],
+        )
+        .unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+    )
+    .unwrap();
+    let mut lift = Lift::new(&p, &[0], TOL);
+    assert!(lift.wide);
+    lift.compact(&[0]).unwrap();
+    assert_eq!(lift.shared.len(), DIM);
+    assert_eq!(&lift.slot[..3], &[SWITCH, LINK, 0]);
+    assert_eq!(lift.tolerance(2), TOL / 24.);
+    assert_eq!(lift.tolerance(1), TOL);
+}
+
+#[test]
+fn a_linked_third_moves_one_step_to_complete_a_large_private_sum() {
+    // At the nearest float to one third, no binary64 slack leaves
+    // less than 2^-26 in the sum. Either neighboring third works.
+    let n = DIM + 3;
+    let size = 2f64.powi(28);
+
+    let mut lo = vec![0.; n];
+
+    let mut hi = vec![1.; n];
+    lo[1] = f64::NEG_INFINITY;
+    hi[1] = f64::INFINITY;
+    hi[2] = size;
+    let terms = [(0, 0, -1.), (0, 1, 3.), (1, 1, size), (1, 2, 1.)]
+        .into_iter()
+        .chain((3..n).map(|j| (2, j, 1.)));
+
+    let p = Problem::minimize(
+        vec![0.; n],
+        Csr::from_triplets(3, n, terms).unwrap(),
+        Bounds::new(vec![0., size, 0.], vec![0., size, 1.]).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+    )
+    .unwrap();
+
+    let mut x = vec![0.; n];
+    x[0] = 1.;
+    x[1] = 1. / 3.;
+    x[2] = size - x[1] * size;
+    assert!(candidate(&p, x.clone(), &[0], TOL).is_none());
+    let point = repair(&p, &[0], x.clone(), TOL, || false).unwrap();
+    assert_eq!(point.x[0], 1.);
+    assert_eq!((point.x[1] - x[1]).abs(), spacing(x[1]));
+    assert!(candidate(&p, point.x, &[0], TOL).is_some());
 }
 
 #[test]
@@ -280,7 +396,7 @@ fn an_equal_cost_exchange_can_free_a_tight_shared_coordinate() {
 
     let mut x = vec![5., 1., 0.];
     let ids = [1, 2];
-    let lift = Lift::new(&p, &ids, TOL).unwrap();
+    let lift = Lift::new(&p, &ids, TOL);
     lift.exchange(&mut x, &mut Vec::new(), &|| false);
     assert_eq!(x, [5., 0., 1.]);
     assert!(candidate(&p, x, &ids, 0.).is_some());
@@ -357,7 +473,7 @@ fn polishing_reserves_room_only_on_exposed_sides() {
         Bounds::nonnegative(3),
     )
     .unwrap();
-    let mut lift = Lift::new(&p, &[], TOL).unwrap();
+    let mut lift = Lift::new(&p, &[], TOL);
     lift.goal = Goal::Polish;
     assert!((0.5 * TOL..0.51 * TOL).contains(&lift.margin(0, TOL)));
     assert_eq!(lift.margin(1, TOL), TOL);

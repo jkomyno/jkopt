@@ -221,8 +221,16 @@ impl Search {
                 if u * a.abs() <= 2. * tol {
                     // Adjacent windows overlap. Only the extreme
                     // private contributions can restrict the row.
-                    lo -= (l * a).max(h * a);
-                    hi -= (l * a).min(h * a);
+                    // A move can push an interior slack to a bound.
+                    // On wide models reserve the same quarter of the
+                    // tolerance there as on other active sides.
+                    let reserve = if lift.wide && goal != Goal::Full {
+                        tol * 0.25
+                    } else {
+                        0.
+                    };
+                    lo += reserve - (l * a).max(h * a);
+                    hi -= reserve + (l * a).min(h * a);
 
                     if lo <= -spread && hi >= spread {
                         continue;
@@ -298,7 +306,7 @@ mod tests {
             Bounds::nonnegative(2),
         )
         .unwrap();
-        let lift = Lift::new(&p, &[], 1e-8).unwrap();
+        let lift = Lift::new(&p, &[], 1e-8);
         let mut s = Search::new(&lift);
         let grid = Grid {
             center: &[0.; 2],
@@ -342,7 +350,7 @@ mod tests {
                 Bounds::new(vec![0.; 3], vec![2., 3., 5.]).unwrap(),
             )
             .unwrap();
-            let lift = Lift::new(&p, &[], 1e-8).unwrap();
+            let lift = Lift::new(&p, &[], 1e-8);
             assert_eq!(lift.pivot, [Some((j, -3.))]);
             assert_eq!(lift.shared.len(), 2);
             assert!(usize::from(lift.slot[j]) >= DIM);
@@ -362,7 +370,7 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
-        let lift = Lift::new(&p, &[], 1e-8).unwrap();
+        let lift = Lift::new(&p, &[], 1e-8);
         let grid = Grid {
             center: &[0.],
             step: &[1.],

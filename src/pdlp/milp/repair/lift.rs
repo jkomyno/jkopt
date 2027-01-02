@@ -14,18 +14,21 @@ enum Goal {
     Polish,
 }
 
-// Only shared directions have a search slot. The two codes
-// above their range distinguish unpriced switches and columns
-// that stay fixed or are eliminated separately.
+// Values below DIM index joint search directions. Reserve the rest
+// for switches, fixed or private terms and columns awaiting compaction.
 const DIM: usize = 64;
 const SWITCH: u8 = DIM as u8;
 const NO_SLOT: u8 = SWITCH + 1;
+const DEFERRED: u8 = SWITCH + 2;
+const LINK: u8 = SWITCH + 3;
 
 struct Lift<'a> {
     p: &'a Problem,
     pivot: Vec<Option<(usize, f64)>>,
     slot: Vec<u8>,
     shared: Vec<usize>,
+    // The full set of continuous directions exceeded DIM.
+    wide: bool,
     columns: Csr<f64>,
     tol: f64,
     goal: Goal,
@@ -104,7 +107,7 @@ pub(in super::super) fn balance(
 }
 
 impl<'a> Lift<'a> {
-    fn new(p: &'a Problem, ids: &[usize], tol: f64) -> Option<Self> {
+    fn new(p: &'a Problem, ids: &[usize], tol: f64) -> Self {
         let mut slot = vec![NO_SLOT; p.num_vars()];
 
         for &j in ids {
@@ -118,6 +121,7 @@ impl<'a> Lift<'a> {
             pivot: vec![None; p.num_rows()],
             slot,
             shared: Vec::new(),
+            wide: false,
             tol,
             goal: Goal::Interior,
         };
@@ -168,25 +172,128 @@ impl<'a> Lift<'a> {
                 }
             }
 
+            // The dimension limit applies to the joint search only.
+            // Finish collecting independent pivots even on wider models.
             if lift.shared.len() == DIM {
-                return None;
+                lift.wide = true;
+                lift.slot[shared] = DEFERRED;
+                continue;
             }
             lift.slot[shared] = lift.shared.len() as u8;
             lift.shared.push(shared);
         }
 
-        Some(lift)
+        lift
+    }
+
+    // At fixed integers, each two-term equality with one continuous
+    // column determines that column. Reserve the joint search for
+    // independent directions. Reuse the same slots and storage.
+    fn compact(&mut self, ids: &[usize]) -> Option<()> {
+        for j in self.shared.drain(..) {
+            self.slot[j] = DEFERRED;
+        }
+        let bounds = self.p.row_bounds();
+
+        for &j in ids {
+            for &i in self.columns.row(j).0 {
+                let i = i as usize;
+
+                if bounds.lower()[i] == bounds.upper()[i]
+                    && let &[a, b] = self.p.constraints().row(i).0
+                {
+                    let k = (if a as usize == j { b } else { a }) as usize;
+
+                    if self.slot[k] == DEFERRED {
+                        self.slot[k] = LINK;
+                    }
+                }
+            }
+        }
+
+        for (j, slot) in self.slot.iter_mut().enumerate() {
+            if *slot == DEFERRED {
+                if self.shared.len() == DIM {
+                    return None;
+                }
+
+                *slot = self.shared.len() as u8;
+                self.shared.push(j);
+            }
+        }
+        Some(())
+    }
+
+    // A non-dyadic conversion can put a private slack between
+    // representable values. Try the two neighbors of the unpriced
+    // link with the greatest leverage in the first such row.
+    fn adjacent(&self, x: &mut Vec<f64>, ids: &[usize]) -> Option<Incumbent> {
+        let i = (0..self.p.num_rows())
+            .find(|&i| self.free_slack(i, x) && self.distance(i, x) > self.tol)?;
+        let (cols, terms) = self.p.constraints().row(i);
+        let (j, _) = cols
+            .iter()
+            .zip(terms)
+            .filter_map(|(&j, &a)| {
+                let j = j as usize;
+                (self.slot[j] == LINK && self.p.objective()[j] == 0.)
+                    .then(|| (j, a.abs() * spacing(x[j])))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+
+        let old = x[j];
+        let set = |x: &mut [f64], value| {
+            x[j] = value;
+
+            for &r in self.columns.row(j).0 {
+                self.set_slack(r as usize, x);
+            }
+        };
+
+        for v in [old.next_down(), old.next_up()] {
+            if v.is_finite() {
+                set(x, v);
+
+                if let Some(point) = take_candidate(self.p, self.p.row_bounds(), x, ids, self.tol) {
+                    return Some(point);
+                }
+            }
+        }
+        set(x, old);
+        None
     }
 
     fn tolerance(&self, i: usize) -> f64 {
-        let scale = self
-            .p
-            .constraints()
-            .row(i)
-            .1
-            .iter()
-            .fold(0f64, |v, x| v.max(x.abs()));
-        self.tol * scale.min(1.)
+        let (cols, terms) = self.p.constraints().row(i);
+        let scale = terms.iter().fold(0f64, |v, x| v.max(x.abs()));
+        let mut tol = self.tol * scale.min(1.);
+        let bounds = self.p.row_bounds();
+
+        // Moving a free copy independently of its source can amplify
+        // a small mismatch by the largest coefficient that uses it.
+        // Share the residual budget of each affected row among its
+        // terms. This only tightens the search for a repair.
+        if self.wide && cols.len() == 2 && bounds.lower()[i] == 0. && bounds.upper()[i] == 0. {
+            let vars = self.p.var_bounds();
+
+            for (&j, &a) in cols.iter().zip(terms) {
+                let j = j as usize;
+
+                if self.slot[j] >= SWITCH
+                    || vars.lower()[j].is_finite()
+                    || vars.upper()[j].is_finite()
+                {
+                    continue;
+                }
+                let (rows, weights) = self.columns.row(j);
+                let largest = rows.iter().zip(weights).fold(0f64, |m, (&r, &w)| {
+                    m.max(w.abs() * self.p.constraints().row(r as usize).0.len() as f64)
+                });
+                tol = tol.min(self.tol * a.abs() / largest);
+            }
+        }
+
+        tol
     }
 
     fn set_slack(&self, i: usize, x: &mut [f64]) {
@@ -416,13 +523,13 @@ pub(in super::super) fn repair(
         return None;
     }
 
-    let mut lift = Lift::new(p, ids, tol)?;
+    let mut lift = Lift::new(p, ids, tol);
 
     if !lift
         .pivot
         .iter()
         .enumerate()
-        .any(|(i, a)| a.is_some() && lift.distance(i, &x) > lift.tolerance(i))
+        .any(|(i, a)| (a.is_some() || lift.wide) && lift.distance(i, &x) > lift.tolerance(i))
     {
         return None;
     }
@@ -432,6 +539,14 @@ pub(in super::super) fn repair(
     }
     if let Some(point) = take_candidate(p, p.row_bounds(), &mut x, ids, tol) {
         return (point.objective == price).then_some(point);
+    }
+
+    if lift.wide {
+        lift.compact(ids)?;
+
+        if let Some(point) = lift.adjacent(&mut x, ids) {
+            return (point.objective == price).then_some(point);
+        }
     }
 
     let mut probes = moves::Probes::default();
