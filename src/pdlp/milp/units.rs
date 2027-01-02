@@ -157,7 +157,11 @@ pub(super) fn divisor(values: &[f64], lo: f64, hi: f64) -> f64 {
     };
     let exponent = if (-10..=10).contains(&common) || compact() {
         common
-    } else if atom.0 == odd && (-10..=10).contains(&atom.1) {
+    } else if (-10..=10).contains(&atom.1) {
+        // With fine decimal charges the common exponent may expose
+        // a huge integer. Use the exponent of the simplest coefficient
+        // even if its odd part does not divide the row. The gcd above
+        // still controls the entire odd factor.
         atom.1
     } else {
         return 1.;
@@ -1093,6 +1097,50 @@ mod tests {
 
         assert_eq!(divisor(&[0.1, 1.], 0., 0.), 1.);
         assert_eq!(divisor(&[f64::MIN_POSITIVE, 2.], 0., 0.), 1.);
+    }
+
+    #[test]
+    fn align_decimal_charges_without_dividing_by_the_odd_part_of_a_total() {
+        for odd in [3., 5., 7., 27.] {
+            for exponent in [-10, -5, 0, 3, 10] {
+                let f = 2f64.powi(exponent);
+                let price = 2.94_f64;
+                let p = Problem::minimize(
+                    vec![0.; 3],
+                    Csr::from_triplets(
+                        3,
+                        3,
+                        [
+                            (0, 0, odd * f),
+                            (0, 1, -price * f),
+                            (0, 2, -1.07 * f),
+                            (1, 0, -odd * 8.),
+                            (1, 1, price * 8.),
+                            (1, 2, 1.07 * 8.),
+                            (2, 0, odd),
+                            (2, 1, -price.next_up()),
+                            (2, 2, -1.07),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![f64::NEG_INFINITY; 3], vec![f, -8., 1.]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
+                )
+                .unwrap();
+                let q = restore(&p, || false).unwrap();
+                assert_eq!(
+                    q.constraints().values(),
+                    &[odd, -price, -1.07, odd, -price.next_up(), -1.07]
+                );
+                assert_eq!(q.row_bounds().lower(), &[1., f64::NEG_INFINITY]);
+                assert_eq!(q.row_bounds().upper(), &[1., 1.]);
+                assert!(restore(&q, || false).is_none());
+            }
+        }
+
+        // Scaling around an odd total cannot round a tiny bound or overflow a coefficient.
+        assert_eq!(divisor(&[12., 1.07], f64::MIN_POSITIVE, 0.5), 1.);
+        assert_eq!(divisor(&[0.75, f64::MAX], 0., 1.), 1.);
     }
 
     #[test]
