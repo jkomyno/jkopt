@@ -222,10 +222,10 @@ fn balance(
 
         // A bill can include bounded purchases alongside free
         // subtotals. Only the free terms can choose their units.
-        if rows.lower()[i] == rows.upper()[i]
-            && (cols.iter().copied().all(free)
-                || total.is_some_and(|j| cols.binary_search(&j).is_ok()))
-        {
+        let equation = rows.lower()[i] == rows.upper()[i];
+        let totals_only = equation && cols.iter().copied().all(free);
+
+        if totals_only || equation && total.is_some_and(|j| cols.binary_search(&j).is_ok()) {
             let mut prices = cols.iter().zip(a).filter_map(|(&j, &c)| {
                 let cost = p.objective()[j as usize];
                 (cost != 0.).then(|| (cost / c).abs())
@@ -238,10 +238,14 @@ fn balance(
                     let t = links[j as usize];
 
                     if links[t.source as usize].free && p.objective()[j as usize] == 0. {
-                        prefer(
-                            &mut work[t.source as usize],
-                            t.factor.restore(c).abs() * unit,
-                        );
+                        // On mixed bills a power of two already scales by
+                        // exponent alone. Let balance rows decide its sign
+                        // and unit. An odd factor can hide a unit charge.
+                        let price = t.factor.restore(c).abs() * unit;
+
+                        if totals_only || price.is_normal() && units::parts(price).0 != 1 {
+                            prefer(&mut work[t.source as usize], price);
+                        }
                     }
                 }
             }
@@ -784,6 +788,28 @@ mod tests {
         assert_eq!(r.integers, [1]);
         assert_eq!(r.problem.constraints().values(), &[1., 2., -1.]);
         assert_eq!(r.problem.var_bounds().upper()[1], 1.);
+    }
+
+    #[test]
+    fn mixed_bills_preserve_power_of_two_subtotals() {
+        // y = -4x. Using -y in the bill would reverse the free
+        // subtotal even though its current price is an exact scale.
+        let inf = f64::INFINITY;
+        let p = Problem::minimize(
+            vec![0., 0., 0., 1.],
+            Csr::from_triplets(
+                2,
+                4,
+                [(0, 0, 4.), (0, 1, 1.), (1, 0, 4.), (1, 2, -2.), (1, 3, -1.)],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![0.; 2]).unwrap(),
+            Bounds::new(vec![-inf, -inf, 0., -inf], vec![inf, inf, 1., inf]).unwrap(),
+        )
+        .unwrap();
+        let r = aliases(&p, &[2], || false).unwrap();
+        assert_eq!(r.columns, [0, 2, 3]);
+        assert_eq!(r.problem.constraints().values(), &[4., -2., -1.]);
     }
 
     #[test]
