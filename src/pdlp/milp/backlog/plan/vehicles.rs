@@ -293,9 +293,9 @@ pub(in crate::pdlp::milp::backlog) fn trial(
 ) -> Option<(Incumbent, Option<Incumbent>, Option<f64>)> {
     let stop = budget.stop;
     let mut fleet = Fleet::read(p, o)?;
-    let pricing = proof::ready(fleet.days, budget);
+    let pricing = proof::Trucks::prepare(&fleet, budget);
 
-    if budget.proof_only && !pricing {
+    if budget.proof_only && pricing.is_none() {
         return None;
     }
 
@@ -315,11 +315,11 @@ pub(in crate::pdlp::milp::backlog) fn trial(
 
     let mut lower = None;
 
-    if pricing {
+    if let Some(data) = pricing {
         for (g, plan) in best.iter().enumerate() {
             fleet.reserve(g, &plan.picks, -1);
         }
-        if let Some((value, witness)) = proof::price(&fleet, budget, p.num_vars()) {
+        if let Some((value, witness)) = proof::price(&data, &fleet, budget, p.num_vars()) {
             lower = Some(value);
 
             if let Some(mut x) = witness {

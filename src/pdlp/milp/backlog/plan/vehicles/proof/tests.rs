@@ -47,18 +47,23 @@ fn pricing_never_spends_a_short_tree_or_reports_a_partial_partition() {
     let f = fleet(3);
     let mut b = budget();
     b.nodes = 1;
-    assert!(!ready(f.days, &b));
+    assert!(Trucks::prepare(&f, &b).is_none());
     b.nodes = 10000;
     b.iterations = 0;
-    assert!(!ready(f.days, &b));
+    assert!(Trucks::prepare(&f, &b).is_none());
     b.iterations = 1;
-    assert!(price(&f, &mut b, 256).is_none());
+    assert!(price(&Trucks::read(&f).unwrap(), &f, &mut b, 256).is_none());
     assert_eq!(b.iterations, 0);
     let mut b = budget();
     b.stop = &|| true;
-    assert!(price(&f, &mut b, 256).is_none());
+    assert!(price(&Trucks::read(&f).unwrap(), &f, &mut b, 256).is_none());
     let mut b = budget();
-    assert!(price(&f, &mut b, 256).unwrap().0 > 0.);
+    assert!(
+        price(&Trucks::read(&f).unwrap(), &f, &mut b, 256)
+            .unwrap()
+            .0
+            > 0.
+    );
     assert!(b.nodes < u64::MAX && b.iterations < u64::MAX);
 }
 
@@ -534,13 +539,24 @@ fn proportional_rows_can_use_independent_space_units() {
 
 #[test]
 fn reserve_an_initial_price_and_reconstruction_for_both_classes() {
-    for days in 2..=PERIODS {
-        let mut b = budget();
-        b.nodes = 4;
-        assert!(ready(days, &b));
-        b.nodes -= 1;
-        assert!(!ready(days, &b));
+    let f = fleet(3);
+    let mut b = budget();
+    b.nodes = 4;
+    assert!(Trucks::prepare(&f, &b).is_some());
+    b.nodes -= 1;
+    assert!(Trucks::prepare(&f, &b).is_none());
+    let mut data = Trucks::read(&f).unwrap();
+    data.capacity = [[1 << 20; 3]; PERIODS];
+    data.regular = [2; PERIODS];
+
+    for c in &mut data.classes {
+        c.supply = [0; PRODUCTS];
+        c.demand = [0; PRODUCTS];
+        c.demand[0] = 1;
     }
+    assert!(data.independent(&f));
+    data.classes[0].demand[1] = 1;
+    assert!(!data.independent(&f));
 }
 
 #[test]

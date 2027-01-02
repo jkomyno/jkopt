@@ -450,13 +450,7 @@ impl Trucks {
             // Keep the original fixed-vehicle flow for tighter loads.
             let mut quantity = [[0; PERIODS]; CLIENTS * PRODUCTS];
             let room = class.volume();
-            let open = class
-                .supply
-                .iter()
-                .enumerate()
-                .all(|(k, &q)| q == 0 || f.stocks[k].available >= q);
-
-            let direct = open
+            let direct = class.opening(f)
                 && (0..self.days).all(|t| {
                     self.capacity[t][1..=self.regular[t] as usize]
                         .iter()

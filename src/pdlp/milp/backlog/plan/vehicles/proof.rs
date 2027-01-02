@@ -66,7 +66,7 @@ struct Class {
     weight: [i64; PRODUCTS],
 }
 
-struct Trucks {
+pub(super) struct Trucks {
     classes: [Class; 2],
     days: usize,
     capacity: [[i64; 3]; PERIODS],
@@ -110,6 +110,13 @@ impl Offers {
 const MASKS: usize = 1 << PERIODS;
 
 impl Class {
+    fn opening(&self, f: &Fleet) -> bool {
+        self.supply
+            .iter()
+            .enumerate()
+            .all(|(k, &q)| q == 0 || f.stocks[k].available >= q)
+    }
+
     fn volume(&self) -> i64 {
         self.shippable(self.demand)
     }
@@ -277,11 +284,35 @@ impl Trucks {
     }
 }
 
-pub(super) fn ready(days: usize, budget: &Budget<'_>) -> bool {
-    // The two initial price suggestions and two reconstruction
-    // flows are the minimum useful reserve. Every master iteration
-    // can finish with the prices already checked.
-    days <= PERIODS && budget.nodes >= 4 && budget.iterations >= (4 * (days + 1)) as u64
+impl Trucks {
+    // A single inventory tariff and nonbinding vehicle capacities
+    // need no LP. Require opening inventory and one regular vehicle
+    // per class so even reconstruction can use the priced claims.
+    fn independent(&self, f: &Fleet) -> bool {
+        self.scale > 0
+            && self.classes.iter().all(|c| {
+                let volume = c.volume();
+                c.opening(f)
+                    && c.demand
+                        .iter()
+                        .zip(c.supply)
+                        .filter(|(q, s)| **q > *s)
+                        .count()
+                        <= 1
+                    && (0..self.days).all(|t| {
+                        self.regular[t] == 2 && self.capacity[t].iter().all(|&v| v >= volume)
+                    })
+            })
+    }
+
+    pub(super) fn prepare(f: &Fleet, budget: &Budget<'_>) -> Option<Self> {
+        if budget.nodes == 0 || budget.iterations < (4 * (f.days + 1)) as u64 {
+            return None;
+        }
+        let data = Self::read(f)?;
+        // Otherwise allow two initial LPs and two reconstructions.
+        (budget.nodes >= 4 || data.independent(f)).then_some(data)
+    }
 }
 
 fn lower(raw: i64, scale: i64) -> f64 {
@@ -291,11 +322,11 @@ fn lower(raw: i64, scale: i64) -> f64 {
 }
 
 pub(super) fn price(
+    data: &Trucks,
     fleet: &Fleet,
     budget: &mut Budget<'_>,
     width: usize,
 ) -> Option<(f64, Option<Vec<f64>>)> {
-    let data = Trucks::read(fleet)?;
     let offers = data.offers(budget)?;
     let floor = lower(offers.floor(), UNIT);
 
