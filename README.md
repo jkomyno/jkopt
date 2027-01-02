@@ -195,6 +195,13 @@ On 2,000 new penalty models in three orders, both builds matched all
 6,000 HiGHS results. The new build used a single allocation in
 5,991 trials.
 
+Across [60 more sample passes](benchmarks/milp-cutoffs.md#public-milps),
+the solver kept 24/24 audited and 23/24 supplied. In the last 720 pairs,
+it saved 104,419 pivots and 3.44% of total solve time. Across
+[1,656 schedules](benchmarks/milp-cutoffs.md#long-jobs-and-large-loads),
+a wider range for exact substitution fixed one numerical failure and
+eliminated all 57,943 pivots. At 64 LPs, allocation requests fell 47.50%.
+
 On [2,064 shipment networks](benchmarks/milp-shipments.md#split-loads)
 in four forms, 1,050 passes rose to 8,256 with a limit of 128 LPs
 per solve. The new build used 910 LPs in total, down from 975,519.

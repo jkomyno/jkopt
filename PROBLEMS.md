@@ -415,6 +415,20 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   passed independent checks. All 91 Netlib LPs used less peak
   memory in explicit simplex. Grouping four loads recovered an
   initial timing loss. Median instructions still rose on 67 LPs.
+- [x] **Skip pivots with a checked timetable bound.** Across
+  [1,362 generated trials](benchmarks/milp-cutoffs.md#timetables),
+  passes rose from 1,049 to 1,053. The two gains at a pivot
+  limit came from one network and the two deadline gains from
+  another. All six matched LP replays agreed, including the
+  one weaker deadline bound. The 126 pivot-limited trials
+  used 0.62% more instructions.
+- [x] **Keep large individual loads in exact shift scheduling.**
+  All [1,656 checks](benchmarks/milp-cutoffs.md#long-jobs-and-large-loads)
+  passed without LPs after fixing a numerical failure under
+  price transfers. On 792 fresh cases the solver avoided 39,483
+  pivots. At 64 LPs the full set used 47.50% fewer requests and
+  24.65% fewer bytes. In two sample comparisons, the solver held
+  24/24 audited and 23/24 supplied in each of 60 passes.
 - [ ] **Close more of the compact panel.** The
   [11 original rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` also closed
