@@ -16,7 +16,11 @@ fn trial(seed: usize) -> Trial {
 }
 
 fn build(seed: usize, local: bool) -> Trial {
-    let periods = 2 + seed % 3;
+    with_permits(seed, local, false)
+}
+
+fn with_permits(seed: usize, local: bool, permits: bool) -> Trial {
+    let periods = if permits { 4 } else { 2 + seed % 3 };
     let n = 2 * periods + 2;
     let size = n + periods;
     let mut random = seed as u64;
@@ -84,6 +88,14 @@ fn build(seed: usize, local: bool) -> Trial {
 
     row(&[(0, 1.), (1, 1.), (n - 2, 1.)], neg, 1., -draw(20));
     row(&[(n - 1, 1.), (n - 3, 1.)], neg, 1., -draw(20));
+
+    if permits {
+        // A row can return after a gap, be used in the middle or
+        // overlap another row with a different end period.
+        row(&[(0, 1.), (7, 1.)], neg, 1., -draw(4));
+        row(&[(1, 1.), (2, 1.), (4, 1.)], neg, 1., -draw(4));
+        row(&[(3, 1.), (5, 1.), (6, 1.)], neg, 1., -draw(4));
+    }
 
     if !local {
         row(
@@ -488,5 +500,22 @@ fn profiles_compare_ramps_in_their_original_units() {
             assert_eq!(answer.objective, 60.);
             assert_eq!(answer.violation, 0.);
         }
+    }
+}
+
+#[test]
+fn profiles_preserve_used_equipment_through_gaps_and_overlaps() {
+    for seed in 131..259 {
+        let t = with_permits(seed, true, true);
+        let best = exhaustive(&t);
+        let point =
+            super::profiles(&t.p, &t.ids, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(point.objective, best, "seed {seed}");
+        assert_eq!(point.violation, 0.);
+        let (p, ids, _) = change(&t, seed);
+        let point =
+            super::profiles(&p, &ids, || false).unwrap_or_else(|| panic!("modified {seed}"));
+        assert_eq!(point.objective, best, "modified {seed}");
+        assert_eq!(point.violation, 0.);
     }
 }

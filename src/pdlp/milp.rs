@@ -289,6 +289,11 @@ fn random_index(mut seed: u64) -> impl FnMut(usize) -> usize {
     }
 }
 
+// Include the empty subset even when the mask is empty.
+fn subsets(mask: usize) -> impl Iterator<Item = usize> {
+    std::iter::successors(Some(mask), move |&m| m.checked_sub(1).map(|k| k & mask))
+}
+
 // Keep the native width of hot masks and visit only the selected bits.
 #[inline]
 fn bits(mut set: u64) -> impl Iterator<Item = usize> {

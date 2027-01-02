@@ -3,7 +3,7 @@
 //! shared packing rows. At a fixed pattern a cheaper prefix with higher
 //! output permits every continuation of a more expensive, smaller one.
 
-use super::super::{bits, candidate};
+use super::super::{bits, candidate, subsets};
 use super::{Incumbent, Model, Problem, rounding, units};
 use crate::scalar::products::product_sum_sign;
 
@@ -16,9 +16,7 @@ const MAX_RECORDS: usize = u16::MAX as usize + 1;
 struct Decision {
     home: Option<usize>,
     group: Option<usize>,
-    incoming: usize,
-    outgoing: usize,
-    local: usize,
+    flags: usize,
 }
 
 struct Action {
@@ -34,20 +32,11 @@ struct Period {
     actions: Vec<Action>,
     before: usize,
     after: usize,
-    local: usize,
+    occupied: usize,
     stride: usize,
     capacity: usize,
     rate: i64,
     unit: f64,
-}
-
-fn flag(next: &mut usize) -> Option<usize> {
-    if *next == MAX_FLAGS {
-        return None;
-    }
-    let bit = 1 << *next;
-    *next += 1;
-    Some(bit)
 }
 
 fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
@@ -98,7 +87,11 @@ fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
     }
 
     // A disjoint local packing is handled as one multiple-choice
-    // update. Other packings use a bit within or across two periods.
+    // update. Each remaining packing needs a bit on the interval
+    // from its first possible use through its last.
+    let mut spans = [(0, 0, 0); MAX_FLAGS * super::model::MAX_STAGES];
+    let mut count = 0;
+
     for (g, row) in m.packs.iter().enumerate() {
         let ids = live(row.row);
 
@@ -109,30 +102,39 @@ fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
         let first = ids.clone().filter_map(|j| at[j].home).min()?;
         let last = ids.clone().filter_map(|j| at[j].home).max()?;
 
-        if first == last {
-            if ids.clone().all(|j| at[j].group.is_none()) {
-                for j in ids {
-                    at[j].group = Some(g);
-                }
-            } else {
-                let b = flag(&mut periods[first].local)?;
-
-                for j in ids {
-                    at[j].local |= b;
-                }
-            }
-        } else if last == first + 1 {
-            let b = flag(&mut periods[first].after)?;
-
+        if first == last && ids.clone().all(|j| at[j].group.is_none()) {
             for j in ids {
-                if at[j].home == Some(first) {
-                    at[j].outgoing |= b;
-                } else {
-                    at[j].incoming |= b;
-                }
+                at[j].group = Some(g);
             }
         } else {
+            *spans.get_mut(count)? = (first, last, row.row);
+            count += 1;
+        }
+    }
+
+    // Greedy interval coloring in start order uses the maximum number
+    // of simultaneously live rows. Later rows can reuse expired bits.
+    spans[..count].sort_unstable();
+
+    for &(first, last, row) in &spans[..count] {
+        let bit = 1 << periods[first].occupied.trailing_ones();
+
+        if bit >= WIDTH {
             return None;
+        }
+        for (t, p) in periods.iter_mut().enumerate().take(last + 1).skip(first) {
+            p.occupied |= bit;
+
+            if t > first {
+                p.before |= bit;
+            }
+            if t < last {
+                p.after |= bit;
+            }
+        }
+
+        for j in live(row) {
+            at[j].flags |= bit;
         }
     }
 
@@ -167,16 +169,8 @@ fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
         period.actions.reserve_exact(count.min(64));
     }
 
-    let mut incoming = 0;
-
     for (stage, period) in m.stages.iter().zip(&mut periods) {
-        period.before = incoming;
-        let width = incoming + period.after + period.local;
-
-        if width > MAX_FLAGS {
-            return None;
-        }
-        period.stride = 1 << width;
+        period.stride = (period.occupied + 1).next_power_of_two();
         let q = (m.upper[stage.total] / period.unit).floor();
 
         if !(0. ..(MAX_CELLS / period.stride) as f64).contains(&q) {
@@ -198,7 +192,6 @@ fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
             return None;
         }
         period.rate = rate as i64;
-        incoming = period.after;
     }
 
     for (j, a) in at.into_iter().enumerate() {
@@ -222,15 +215,12 @@ fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
             return None;
         }
 
-        let flags = a.incoming
-            | (a.outgoing << period.before)
-            | (a.local << (period.before + period.after));
         period.actions.push(Action {
             id: j,
             group: a.group.unwrap_or(m.packs.len() + j),
             cost: cost as i64,
-            shift: q as usize * period.stride + flags,
-            flags,
+            shift: q as usize * period.stride + a.flags,
+            flags: a.flags,
         });
     }
 
@@ -323,8 +313,8 @@ fn extend(
     work: &mut super::Work<'_>,
 ) -> Option<usize> {
     let end = records.len();
-    let before = (1 << period.before) - 1;
-    let after = (1 << period.after) - 1;
+    let ending = period.before & !period.after;
+    let continuing = period.before & period.after;
     let mut allowed = [0; WIDTH];
     let mut retained = [0; WIDTH];
     let mut cursor = start;
@@ -354,52 +344,68 @@ fn extend(
                 }
             }
 
-            let free = before & !usize::from(last.mask);
-            let mut mask = free;
+            // On rows ending here only compatibility matters. For the
+            // others retain exactly which permits are already spent.
+            let prior = usize::from(last.mask);
+            let free = ending & !prior;
             work.spend(1 << free.count_ones())?;
 
-            loop {
-                if last.cost < records[allowed[mask]].cost {
-                    allowed[mask] = cursor;
+            for mask in subsets(free) {
+                let slot = &mut allowed[mask | (prior & continuing)];
+
+                if last.cost < records[*slot].cost {
+                    *slot = cursor;
                 }
-                if mask == 0 {
-                    break;
-                }
-                mask = (mask - 1) & free;
             }
 
             cursor += 1;
         }
 
         for (mask, cell) in row.iter().enumerate() {
-            let parent = allowed[mask & before];
-
-            if parent == 0 || cell.cost == i64::MAX {
-                continue;
-            }
-            let cost = records[parent].cost + cell.cost + period.rate * q as i64;
-            let index = (mask >> period.before) & after;
-            let best = &mut retained[index];
-
-            if cost >= records[*best].cost {
+            if cell.cost == i64::MAX {
                 continue;
             }
 
-            if *best == 0 || usize::from(records[*best].output) != q {
-                if records.len() >= MAX_RECORDS {
-                    return None;
+            // A continuing row can have been used earlier only if the
+            // current plan leaves it free. Pass either use to the next
+            // period, including periods without an incident column.
+            let free = continuing & !mask;
+
+            if free != 0 {
+                work.spend((1 << free.count_ones()) - 1)?;
+            }
+
+            for prior in subsets(free) {
+                let parent = allowed[(mask & ending) | prior];
+
+                if parent == 0 {
+                    continue;
                 }
 
-                *best = records.len();
-                records.push(Record::default());
+                let cost = records[parent].cost + cell.cost + period.rate * q as i64;
+                let index = (mask & period.after) | prior;
+                let best = &mut retained[index];
+
+                if cost >= records[*best].cost {
+                    continue;
+                }
+
+                if *best == 0 || usize::from(records[*best].output) != q {
+                    if records.len() >= MAX_RECORDS {
+                        return None;
+                    }
+
+                    *best = records.len();
+                    records.push(Record::default());
+                }
+                records[*best] = Record {
+                    cost,
+                    choices: cell.choices,
+                    parent: parent as u16,
+                    output: q as u16,
+                    mask: index as u8,
+                };
             }
-            records[*best] = Record {
-                cost,
-                choices: cell.choices,
-                parent: parent as u16,
-                output: q as u16,
-                mask: index as u8,
-            };
         }
     }
 

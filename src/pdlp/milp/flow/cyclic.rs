@@ -4,7 +4,9 @@
 
 mod read;
 
-use super::super::{Incumbent, Problem, binary_mask, candidate, rounded_dot, row_distance};
+use super::super::{
+    Incumbent, Problem, binary_mask, candidate, rounded_dot, row_distance, subsets,
+};
 
 // Input scaling is exact or recognition fails. Each quantity is at most
 // 2^30, each rate at most 2^80. At most 1024 periods pay for both stock
@@ -358,11 +360,6 @@ fn price_cycle(
     }
 
     Some(add_cost(best, fixed))
-}
-
-// Include the empty set even when no supplier is shared.
-fn subsets(mask: usize) -> impl Iterator<Item = usize> {
-    std::iter::successors(Some(mask), move |&m| m.checked_sub(1).map(|k| k & mask))
 }
 
 impl Inventory {
