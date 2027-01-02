@@ -12,6 +12,7 @@
 //! stock. Across classes only the set of occupied vehicles matters.
 //! Recheck the lifted assignment on all input rows before accepting it.
 
+mod daily;
 mod horizon;
 mod layout;
 mod profile;
@@ -323,7 +324,8 @@ pub(in crate::pdlp::milp::backlog::plan) fn solve(
     }
 
     let mut x = vec![0.; p.num_vars()];
-    let bill = allocate(&f, &data, &mut x, stop)?;
+    let bill =
+        daily::schedule(&f, &data, &mut x, stop).or_else(|| allocate(&f, &data, &mut x, stop))?;
     activate(p, &o.integer, &mut x);
     let sign = p.sense().sign();
     let mut cost = 0i128;
