@@ -429,14 +429,26 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   pivots. At 64 LPs the full set used 47.50% fewer requests and
   24.65% fewer bytes. In two sample comparisons, the solver held
   24/24 audited and 23/24 supplied in each of 60 passes.
+- [x] **Price production decisions across periods.** The
+  [two production models](benchmarks/milp-production.md#public-models)
+  finished in one LP in all 18 deadline trials. Median times were
+  9.70 and 23.44 ms. Recovering a rejected pivot on the same
+  basis brought 183/184 trials up to 184/184. All 336 fresh
+  trials also finished in one LP. On 1,344 generated trials,
+  the solver matched every optimum without an LP and used 80.02%
+  fewer allocation requests. Across 60 sample passes, it held
+  24/24 audited and 23/24 supplied.
 - [ ] **Close more of the compact panel.** The
-  [11 original rounds](benchmarks/milp-penalties.md#public-controls)
-  reached 59/72 supplied and 63/72 audited. `neos17` also closed
-  on all 84 transformed trials. Its median time to the first point
-  rose from 0.73 to 3.03 ms. Nine other models timed out per round.
-  Of the 99 unfinished searches, 39 bounds strengthened, 25 weakened
-  and 35 tied within `1e-8`. At 64 LPs only `neos17` changed its
-  cost, bound or pivot count in the final 216 pairs.
+  [six original rounds](benchmarks/milp-production.md#a-rejected-pivot)
+  reached 61/72 supplied and 65/72 audited. Seven models still
+  timed out each round. They were `gen-ip002`, `gen-ip021`,
+  `gen-ip054`, `mas74`, `mas76`, `pk1` and `sp98ir`. In the last
+  three rounds eight bounds improved, four worsened and nine tied.
+  Replays at all 39 distinct LP limits matched exactly.
+  The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
+  reached 59/72 supplied and 63/72 audited. `neos17` closed on
+  all 84 transformed trials. Its median time to the first point
+  rose from 0.73 to 3.03 ms.
   Earlier mixed copies reached 61 audited. Transferred costs reached
   56/72 audited or 53/72 with other changes.
   Two [new timetable networks](benchmarks/milp-dual-checks.md#fresh-networks-and-fares)

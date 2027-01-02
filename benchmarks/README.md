@@ -31,6 +31,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Fixed fees and recourse](milp-recourse.md) | Shared charges and secondary flows on 5,120 independently priced networks |
 | [Step and linear penalties](milp-penalties.md) | Tracing conflicts, closing `neos17` and checking 9,000 new trials against HiGHS |
 | [Timetable pivots and large loads](milp-cutoffs.md) | 60 sample passes, 1,362 timetable trials and 1,656 independent schedule checks |
+| [Production choices across periods](milp-production.md) | 65 of 72 audited, 520 changes of form or order, and 1,344 independent trials |
 | [MILP and simplex buffers](milp-buffers.md) | Allocation probes for public models, random penalties and 91 Netlib LPs |
 | [Overlapping switch requirements](milp-memberships.md) | Counting shared contributions, exchanging switches and replaying 16,427 cover trials with one LP |
 | [Rectangle schedules](milp-schedules.md) | Exact waiting costs, independent reversals and heap measurements on 2,184 development and 256 fresh instances |

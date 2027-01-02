@@ -166,18 +166,24 @@ at 18,014,136 bytes.
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
-| 72 models, [11 original rounds](benchmarks/milp-penalties.md#public-controls) | 59/72 | 63/72 |
+| 24 models, [60 more passes](benchmarks/milp-production.md#public-models) | 1,380/1,440 | 1,440/1,440 |
+| 72 models, [six original rounds](benchmarks/milp-production.md#public-models) | 61/72 | 65/72 |
+| 72 models, [11 earlier rounds](benchmarks/milp-penalties.md#public-controls) | 59/72 | 63/72 |
 | 72 with shifts and other changes | 58/72 | 62/72 |
 | 72 with signed copies and other changes | 57/72 | 61/72 |
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-The [compact panel](benchmarks/milp-penalties.md#public-controls)
-gained one solution per round. `neos17` also closed on all 84
-changes of formulation or order, with 78.33% fewer pivots. Its
-first point arrived later. Nine models still timed out in each
-original round. Of those 99 interrupted pairs, 39 had stronger
-bounds, 25 had weaker bounds and 35 tied within `1e-8`.
+On the [compact panel](benchmarks/milp-production.md#public-models),
+two production models that had timed out now finish in one LP.
+In three paired rounds total solve time fell 16.84% and instructions
+fell 19.19%. Seven models still timed out each round. After a
+[pivot repair](benchmarks/milp-production.md#a-rejected-pivot),
+both production models also finished in one LP on all 520 trials
+with changes to formulation or order. The solver matched independent
+optima in [1,344 generated trials](benchmarks/milp-production.md#independent-production-problems)
+without an LP. One earlier [penalty study](benchmarks/milp-penalties.md#public-controls)
+closed `neos17` on all 84 rewrites.
 
 On [3,000 new penalty models](benchmarks/milp-penalties.md#new-random-models)
 in three orders, both builds matched HiGHS in all 9,000 trials.
