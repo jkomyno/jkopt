@@ -2899,11 +2899,7 @@ fn search(
         // A primal hint can only improve the incumbent. Obtain a separate
         // box bound if the binary probe did not apply.
         if !bound.is_finite()
-            && let Some(b) = certificate::lower_bound(
-                original,
-                original.var_bounds(),
-                &vec![0.; original.num_rows()],
-            )
+            && let Some(b) = prices::unpriced(original, original.var_bounds())
         {
             bound = b;
         }
@@ -3594,7 +3590,7 @@ fn search(
                 Status::TimeLimit | Status::IterationLimit => {
                     // An unfinished simplex iterate can still certify a dual
                     // bound. Its primal point need not satisfy the rows.
-                    if let Some(b) = checked() {
+                    if let Some(b) = checked().or_else(|| prices::unpriced(node, domain)) {
                         bound = bound.max(b);
                     }
 

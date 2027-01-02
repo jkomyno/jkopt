@@ -496,6 +496,30 @@ ENDATA
 }
 
 #[test]
+fn unfinished_prices_can_fall_back_to_the_cost_of_the_box() {
+    // At the first pivot the reduced cost of the open slack can
+    // price infinity. The box still guarantees a finite lower bound.
+    let p = Problem::minimize(
+        vec![0., 1., 1.],
+        Csr::from_triplets(2, 3, [(0, 1, 4.), (0, 2, 5.), (1, 0, 1.), (1, 1, 1.)]).unwrap(),
+        Bounds::at_least(vec![4., 1.]).unwrap(),
+        Bounds::new(vec![0.; 3], vec![1., 1., f64::INFINITY]).unwrap(),
+    )
+    .unwrap();
+
+    let settings = Settings {
+        iteration_limit: 1,
+        tolerance: 1e-8,
+        ..Settings::default()
+    };
+    let stopped = solve_milp(&p, &[0, 1], settings, 64).unwrap();
+    assert_eq!(stopped.status, MilpStatus::IterationLimit);
+    assert_eq!(stopped.iterations, 1);
+    assert_eq!(stopped.best_bound, Some(0.));
+    assert!(stopped.incumbent.is_none());
+}
+
+#[test]
 fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     // A continuous slack keeps the LP fractional after integer row cuts.
     let mixed = |cap| {

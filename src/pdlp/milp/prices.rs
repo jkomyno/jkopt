@@ -36,6 +36,35 @@ pub(super) fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
     }
 }
 
+// With zero row prices the reduced costs are just signed costs.
+// Ignore free, unpriced columns and round the whole minimum once.
+pub(super) fn unpriced(p: &Problem, vars: &Bounds) -> Option<f64> {
+    let sign = p.sense().sign();
+    let terms = p
+        .objective()
+        .iter()
+        .enumerate()
+        .filter(|&(_, &c)| c != 0.)
+        .map(|(j, &c)| {
+            let cost = sign * c;
+            [
+                cost,
+                if cost > 0. {
+                    vars.lower()[j]
+                } else {
+                    vars.upper()[j]
+                },
+            ]
+        })
+        .chain([[sign * p.offset(), 1.]]);
+
+    if terms.clone().any(|[_, v]| !v.is_finite()) {
+        return None;
+    }
+    let lower = super::rounding::rounded_pairs(terms);
+    lower.is_finite().then_some(lower)
+}
+
 pub(super) fn bound(p: &Problem, vars: &Bounds, y: &[f64], step: Option<f64>) -> Option<f64> {
     bound_with(None, p, vars, y, step)
 }
@@ -351,7 +380,7 @@ pub(super) fn trial(
         return None;
     }
     let mut prices = vec![0.; p.num_rows()];
-    let initial = certificate::lower_bound(p, vars, &prices);
+    let initial = unpriced(p, vars);
     let mut reduced: Vec<_> = p.objective().iter().map(|c| p.sense().sign() * c).collect();
     let mut breaks = Vec::new();
     let rows = p.row_bounds();
@@ -416,6 +445,36 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn zero_prices_match_the_box_certificate_in_both_senses() {
+        let inf = f64::INFINITY;
+        let large = 2f64.powi(54);
+
+        for sign in [1., -1.] {
+            let make = if sign > 0. {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+
+            let p = make(
+                vec![sign * large, -0.25 * sign, 0., 0.125 * sign],
+                Csr::from_triplets(1, 4, [(0, 1, 1.), (0, 2, 1.)]).unwrap(),
+                Bounds::at_least(vec![0.]).unwrap(),
+                Bounds::new(vec![1., -inf, -inf, -1.], vec![inf, 2., inf, 3.]).unwrap(),
+            )
+            .unwrap()
+            .with_offset(-sign * large)
+            .unwrap();
+            let vars = p.var_bounds();
+            let lower = unpriced(&p, vars);
+            assert_eq!(lower, Some(-0.625));
+            assert_eq!(lower, certificate::lower_bound(&p, vars, &[0.]));
+            let open = Bounds::new(vec![1., -inf, -inf, -1.], vec![inf; 4]).unwrap();
+            assert_eq!(unpriced(&p, &open), None);
+        }
+    }
 
     #[test]
     fn a_rounded_product_can_hide_a_negative_reduced_cost() {
