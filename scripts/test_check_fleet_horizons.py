@@ -6,7 +6,7 @@ import unittest
 
 import check_shared_vehicles as whole
 import check_vehicle_volumes as volume
-from check_fleet_horizons import LONG, POOLS, SCALED, SUITES, generate, mps, optimum, scaled
+from check_fleet_horizons import BUSY, LONG, POOLS, SCALED, SUITES, generate, mps, optimum, scaled
 from saved_milp import check_saved
 from test_compare_known_milp import KnownOptimum
 
@@ -43,6 +43,12 @@ class FleetHorizons(KnownOptimum):
         self.assertAlmostEqual(float(optimum(sized)), 14 + 7 / 3)
         with self.assertRaises(ValueError):
             whole.optimum(sized)
+
+    def test_busy_calendars_match_an_independent_solver(self):
+        for suite in BUSY:
+            for seed in range(57181, 57183):
+                model = generate(seed, suite)
+                self.assert_highs_optimum(mps(model, 941337), optimum(model))
 
     def test_product_stocks_match_an_independent_solver(self):
         for suite in POOLS:

@@ -128,6 +128,7 @@ def long_calendar(rng, suite):
     return Schedule(n, sizes, days, suite == "mixed")
 
 
+BUSY = ("short", "both", "wide", "restocks", "market", "twins", "peak", "fees")
 POOLS = ("separate", "later", "thin", "fractions", "four", "weights", "restock")
 
 
@@ -164,8 +165,43 @@ def inventory(rng, suite):
     return Schedule(n, sizes, days, False)
 
 
+def busy(rng, suite):
+    """Four to six customers share scarce space on three or four dates."""
+    n = {"market": 5, "twins": 6}.get(suite, 4)
+    periods = 3 if suite in ("short", "both", "twins", "peak") else 4
+    active = {"both": n, "market": 3, "fees": 3}.get(suite, 2)
+    span = {4: (8, 10), 5: (5, 6), 6: (3, 4)}[n]
+    if suite == "peak":
+        span = (10, 12)
+    # One busy class keeps many orders open. The lighter one still
+    # competes to use each truck, but keeps full enumeration tractable.
+    demand = [[0] * (2 * n) for _ in range(periods)]
+    for j in range(2 * n):
+        units = rng.randint(*span) if j < n else int(j < n + active)
+        for _ in range(units):
+            demand[rng.randrange(periods)][j] += 1
+    stocks = (rng.randint(11, 26), rng.randint(2, 5))
+    supplies = [stocks] + [(0, 0)] * (periods - 1)
+    if suite == "restocks":
+        now = tuple(rng.randint(1, count) for count in stocks)
+        supplies[0] = now
+        supplies[-2] = tuple(a - b for a, b in zip(stocks, now, strict=True))
+    days = []
+    for orders, arrivals in zip(demand, supplies, strict=True):
+        penalty = tuple(rng.randint(1, 21) for _ in orders)
+        fee = tuple(rng.randint(5, 35) for _ in range(n))
+        discount = tuple(rng.randint(1, v - 1) for v in fee)
+        truck = Truck(rng.randint(2, 3), fee)
+        cheap = Truck(rng.randint(1, truck.capacity), discount)
+        last = Truck(truck.capacity, discount) if suite == "fees" else truck
+        days.append(Date(tuple(orders), penalty, arrivals, (cheap, truck, last)))
+    return Schedule(n, (1, 1), days, False)
+
+
 def generate(seed, suite):
     rng = Random(seed)
+    if suite in BUSY:
+        return busy(rng, suite)
     if suite in POOLS:
         return inventory(rng, suite)
     if suite in LONG:
