@@ -370,8 +370,6 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(measured, expected)
 
     def test_saved_cutoffs(self):
-        import csv
-        from collections import Counter
         from saved_milp import TABLES
 
         self.check_saved_suite("cutoffs", 31, (1895, 1949, 1895, 1949))
@@ -380,8 +378,44 @@ class SavedComparisons(unittest.TestCase):
             pivots={("19158f3f", "timtab1"): [5_107_101, 5_004_600, 0, 30]},
         )
 
+        self.check_compact_changes(TABLES / "cutoffs", {1: 6, 0: 12, -1: 9, "cost": 2})
+
+    def test_large_shift_units(self):
+        import csv
+        from saved_milp import TABLES
+
+        self.check_saved_suite("large-loads", 36, (2688, 2742, 2687, 2741))
+        self.check_sample_layouts(
+            "large-loads", 30, 23,
+            pivots={("aa26f004", "timtab1"): [5_400_359, 5_295_940, 0, 30]},
+        )
+        directory = TABLES / "large-loads"
+        self.check_compact_changes(directory, {1: 8, 0: 9, -1: 10})
+        count = nodes = pivots = 0
+        failures = []
+        with (directory / "runs.tsv").open() as manifest:
+            for run in csv.DictReader(manifest, delimiter="\t"):
+                if not run["table"].startswith("jobs-"):
+                    continue
+                with (directory / (run["table"] + ".tsv")).open() as stream:
+                    rows = csv.DictReader(stream, delimiter="\t")
+                    for pair in zip(rows, rows, strict=True):
+                        a, b = sorted(pair, key=lambda row: row["build"])
+                        if a["status"] != "Optimal":
+                            failures.append((a["name"], a["status"]))
+                        self.assertEqual((b["accepted"], b["nodes"], b["iterations"]),
+                                         ("1", "0", "0"), b["name"])
+                        count += 1
+                        nodes += int(a["nodes"])
+                        pivots += int(a["iterations"])
+        self.assertEqual((count, nodes, pivots), (1656, 273, 57943))
+        self.assertEqual(failures, [("shift_windows-spanning-6518802", "NumericalError")])
+
+    def check_compact_changes(self, directory, expected):
+        import csv
+        from collections import Counter
+
         changes = Counter()
-        directory = TABLES / "cutoffs"
         for name in ("compact", "short", "closed"):
             with (directory / (name + ".tsv")).open() as stream:
                 rows = csv.DictReader(stream, delimiter="\t")
@@ -400,7 +434,7 @@ class SavedComparisons(unittest.TestCase):
                         for k in ("objective", "residual", "bound", "nodes"):
                             self.assertEqual(a[k], b[k], (tag, k))
                         self.assertLessEqual(int(b["iterations"]), int(a["iterations"]), tag)
-        self.assertEqual(changes, {1: 6, 0: 12, -1: 9, "cost": 2})
+        self.assertEqual(changes, expected)
 
     def test_saved_buffers(self):
         import csv

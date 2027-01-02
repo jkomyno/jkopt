@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	105354	jkopt	gen-ip054	NodeLimit	6868.6299915750005	6785.252742244557	0	105354	414631	325191	37289159	17197576
+1	ordered	original	105354	baseline	gen-ip054	NodeLimit	6868.6299915750005	6785.252742244557	0	105354	414631	325191	37289159	17197576

@@ -727,31 +727,39 @@ class HeapRecord(unittest.TestCase):
         self.check_simplex_heap("relaxations", 15, (377, 0, 0, 0))
 
     def test_cutoffs_at_equal_lp_limits(self):
+        self.check_replays("cutoffs", 50, 60, 1277, (12, 10257))
+        self.check_replays("large-loads", 48, 63, 2067, (260277, 64205))
+
+    def check_replays(self, study, distinct, size, total, savings):
         import csv
 
-        directory = TABLES / "cutoffs"
+        directory = TABLES / study
         with (directory / "compact.tsv").open() as stream:
             limits = {
                 (r["name"], r["nodes"])
                 for r in csv.DictReader(stream, delimiter="\t") if r["status"] == "TimeLimit"
             }
-        self.assertEqual(len(limits), 50)
+        self.assertEqual(len(limits), distinct)
         saved = pivots = 0
-        for run, case, a, b in self.saved_pairs("cutoffs", 60, (1277, 0, 0, 0)):
+        for run, case, a, b in self.saved_pairs(study, size, (total, 0, 0, 0)):
             tag = (run["table"], case["name"])
-            for k in ("status", "objective", "bound", "violation", "nodes"):
-                self.assertEqual(a[k], b[k], (tag, k))
+            if run["table"].startswith("heap-jobs-"):
+                self.check_optimum(case, a, tag)
+                self.check_optimum(case, b, tag)
+                if study == "large-loads":
+                    self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            else:
+                for k in ("status", "objective", "bound", "violation", "nodes"):
+                    self.assertEqual(a[k], b[k], (tag, k))
             for k in ("iterations", "allocations", "total_bytes", "peak_live_bytes"):
                 self.assertLessEqual(int(b[k]), int(a[k]), (tag, k))
             if run["table"].startswith("heap-late-"):
                 limits.remove((b["name"], b["nodes"]))
                 self.assertEqual(a, b)
-            if run["table"].startswith("heap-jobs-"):
-                self.check_optimum(case, b, tag)
             saved += int(a["allocations"]) - int(b["allocations"])
             pivots += int(a["iterations"]) - int(b["iterations"])
         self.assertFalse(limits)
-        self.assertEqual((saved, pivots), (12, 10257))
+        self.assertEqual((saved, pivots), savings)
 
     def test_saved_buffers_heap(self):
         self.check_simplex_heap("buffers", 14, (373, 0, 0, 0))
