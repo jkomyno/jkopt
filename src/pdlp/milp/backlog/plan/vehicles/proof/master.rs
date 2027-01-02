@@ -140,10 +140,10 @@ impl Class {
         // At most the smaller of stock and demand for each good
         // can use the vehicle. Remove rows already implied by the
         // goods and customer constraints.
-        let volume = self.volume();
+        let volume = self.volumes(data.days);
 
         for (t, col) in truck.iter_mut().enumerate().take(data.days) {
-            if allow & (1 << t) != 0 && data.capacity[t][0] < volume {
+            if allow & (1 << t) != 0 && data.capacity[t][0] < volume[t] {
                 qty[k] = data.capacity[t][0] as f64;
                 *col = Some(k);
                 k += 1;

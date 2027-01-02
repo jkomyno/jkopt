@@ -111,12 +111,34 @@ const MASKS: usize = 1 << PERIODS;
 
 impl Class {
     fn volume(&self) -> i64 {
-        self.demand
+        self.shippable(self.demand)
+    }
+
+    fn shippable(&self, demand: [i64; PRODUCTS]) -> i64 {
+        demand
             .iter()
             .zip(self.supply)
             .zip(self.weight)
             .map(|((&q, s), w)| q.min(s) * w)
             .sum()
+    }
+
+    // A shipment can use only orders due by its date. Giving it
+    // the whole stock pool is safe even if some stock arrives later.
+    fn volumes(&self, days: usize) -> Times {
+        let mut due = [0; PRODUCTS];
+        let mut volumes = [0; PERIODS];
+
+        for (t, v) in volumes.iter_mut().enumerate().take(days) {
+            for c in &self.customers {
+                for p in c.products() {
+                    due[p.stock] += p.demand[t];
+                }
+            }
+
+            *v = self.shippable(due);
+        }
+        volumes
     }
 
     // At fixed prices every profile that uses the designated vehicle

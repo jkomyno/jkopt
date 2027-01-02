@@ -98,11 +98,11 @@ impl Screen {
 
         // Extra tariff tests only guide the search. Skip individually
         // redundant truck capacities, keeping the original price vector.
-        let volume = model.volume();
+        let volume = model.volumes(data.days);
         let mut constrained = allow;
 
         for (t, row) in data.capacity.iter().enumerate().take(data.days) {
-            if volume <= row[0] {
+            if volume[t] <= row[0] {
                 constrained &= !(1 << t);
             }
         }

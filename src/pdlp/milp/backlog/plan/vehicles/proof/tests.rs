@@ -872,3 +872,15 @@ fn the_first_overload_can_be_priced_without_a_flow() {
         bound
     );
 }
+
+#[test]
+fn dated_volume_tracks_demand_until_stock_runs_out() {
+    let mut data = single_date(14);
+    data.days = 4;
+    let group = &mut data.classes[0];
+    group.supply[0] = 4;
+    group.demand[0] = 7;
+    group.customers[0].items[0].demand = [1, 0, 2, 4, 0, 0, 0, 0];
+    assert_eq!(group.volumes(data.days), [2, 2, 6, 8, 0, 0, 0, 0]);
+    assert_eq!(group.volume(), 8);
+}

@@ -12,7 +12,7 @@
 //! Validate any resulting schedule on the original rows.
 
 use super::{
-    Budget, Offers, PRODUCTS, Trucks, UNIT,
+    Budget, Offers, Trucks, UNIT,
     assign::{Assignment, Trip, Unreserved},
     dual::History,
     flow::Flow,
@@ -46,25 +46,19 @@ impl Trucks {
         let mut end = (self.classes[0].base + self.classes[1].base) * self.scale + 1;
 
         for side in &self.classes {
-            let mut due = [0; PRODUCTS];
-
-            for t in 0..self.days {
-                let mut fee = i64::MAX;
-
-                for c in &side.customers {
-                    fee = fee.min(c.fee[0][t]).min(c.fee[1][t]);
-
-                    for p in c.products() {
-                        due[p.stock] += p.demand[t];
-                    }
-                }
-                least = least.min(fee);
-                let volume = due
+            for (t, volume) in side
+                .volumes(self.days)
+                .into_iter()
+                .enumerate()
+                .take(self.days)
+            {
+                let fee = side
+                    .customers
                     .iter()
-                    .zip(side.supply)
-                    .zip(side.weight)
-                    .map(|((&q, s), w)| q.min(s) * w)
-                    .sum::<i64>();
+                    .map(|c| c.fee[0][t].min(c.fee[1][t]))
+                    .min()
+                    .unwrap();
+                least = least.min(fee);
 
                 if volume > self.large[t] {
                     end = end.min(lower + fee * self.scale);
