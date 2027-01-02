@@ -403,6 +403,77 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
 }
 
 #[test]
+fn split_prices_keep_every_partition_that_can_beat_the_cutoff() {
+    let mut history = dual::History::default();
+    let mut flow = flow::Flow::default();
+    let mut budget = budget();
+    let mut rejected = 0;
+
+    for seed in 0..96 {
+        let f = fleet(seed);
+        let mut data = Trucks::read(&f).unwrap();
+        let day = seed % 2;
+        data.regular[day] = 2;
+
+        for g in &data.classes {
+            let mut plan = assign::Assignment::default();
+            let mask = (1u16 << g.customers.len()) - 1;
+
+            for (j, p) in plan.stops.iter_mut().take(g.customers.len()).enumerate() {
+                p.full = 1 << day;
+
+                match (seed + j) % 3 {
+                    0 => p.full |= 1 << (1 - day),
+                    1 => p.cheap |= 1 << (1 - day),
+                    _ => (),
+                }
+            }
+            let mut trip = assign::Trip {
+                trucks: &data,
+                class: g,
+                reserved: ((seed % 2) as u16) << (1 - day),
+                plan,
+                fixed: 1 << day,
+            };
+
+            let mut best = i64::MAX;
+            let mut costs = Vec::new();
+
+            for part in 0..=mask {
+                trip.plan.second[day] = part;
+                let x = trip
+                    .fit(&mut flow, &mut history, i64::MAX, &mut budget)
+                    .unwrap()
+                    .unwrap();
+                best = best.min(x.bill);
+                costs.push(x.bill);
+            }
+            trip.fixed = 0;
+            trip.plan.second[day] = 0;
+            let unrestricted = trip
+                .fit(&mut flow, &mut history, i64::MAX, &mut budget)
+                .unwrap()
+                .unwrap();
+            assert_eq!(unrestricted.bill, best);
+
+            for cutoff in [best, best + 1, trip.base()] {
+                let allowed = history
+                    .splits(&trip, cutoff, day, mask, &mut budget)
+                    .unwrap();
+
+                for part in assign::partitions(mask) {
+                    if !allowed[usize::from(part)] {
+                        assert!(costs[usize::from(part)] >= cutoff);
+                        rejected += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(rejected > 0);
+}
+
+#[test]
 fn proportional_rows_can_use_independent_space_units() {
     for seed in 0..32 {
         let mut f = fleet(seed);

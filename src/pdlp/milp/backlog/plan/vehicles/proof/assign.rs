@@ -86,6 +86,18 @@ impl<'a> Unreserved<'a> {
     }
 }
 
+// The two trucks are interchangeable. Keep the first stop on
+// the first truck. If at least two stops use just one truck, moving
+// any of them to the empty truck also fits. For a single stop the
+// empty part is the only choice.
+pub(super) fn partitions(stops: u16) -> impl Iterator<Item = u16> {
+    let free = stops & (stops - 1);
+    std::iter::successors(Some(free), move |part| {
+        let next = part.wrapping_sub(1) & free;
+        (next != 0).then_some(next)
+    })
+}
+
 type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
 
 impl Trip<'_> {
@@ -273,12 +285,9 @@ impl Trip<'_> {
                 continue;
             }
 
-            // Both regular vehicles are interchangeable. Keep a
-            // representative of each unordered bipartition of stops.
-            let mut part = used & (used - 1);
             let mut fits = false;
 
-            while part != 0 {
+            for part in partitions(used) {
                 let mut sum = 0;
                 let mut bits = part;
 
@@ -291,8 +300,6 @@ impl Trip<'_> {
                     answer.second[t] = part;
                     break;
                 }
-
-                part = (part - 1) & used & (used - 1);
             }
             if fits {
                 continue;
@@ -300,30 +307,33 @@ impl Trip<'_> {
 
             let mut best = None;
             let mut cap = limit;
-            let other = used & (used - 1);
-            // A single vehicle can serve all visits as well. A
-            // partition with an empty part still limits total volume.
-            let mut part = other;
+            let allowed = if self.fixed == 0 {
+                Some(history.splits(self, limit, t, used, budget)?)
+            } else {
+                None
+            };
+
             self.fixed |= bit;
 
-            loop {
+            for part in partitions(used) {
+                if allowed.as_ref().is_some_and(|ok| !ok[usize::from(part)]) {
+                    continue;
+                }
+
                 self.plan.second[t] = part;
 
                 if let Some(hit) = self.fit(flow, history, cap, budget)? {
                     cap = hit.bill;
                     best = Some(hit);
                 }
-
-                if part == 0 {
-                    break;
-                }
-                part = (part - 1) & other;
             }
+
             self.fixed &= !bit;
             self.plan.second[t] = 0;
 
             return Some(best);
         }
+
         Some(Some(answer))
     }
 }
