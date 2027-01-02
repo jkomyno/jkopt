@@ -558,6 +558,98 @@ pub(super) fn neighbors(
     best
 }
 
+// The rounded root violates one or more rows. For each column intersect
+// the intervals for a change that leaves every other column fixed. A
+// feasible correction has to occur in every violated row. The three
+// vectors come from the completed LP and are overwritten at the next solve.
+pub(super) fn coordinate(
+    p: &Problem,
+    ids: &[usize],
+    x: &mut Vec<f64>,
+    tolerance: f64,
+    work: super::certificate::BoxPrices<'_>,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let n = p.num_vars();
+
+    if x.len() != n || work.0.iter().any(|v| v.len() < n) || stop() {
+        return None;
+    }
+    let [lo, hi, hits] = work.0;
+    lo[..n].copy_from_slice(p.var_bounds().lower());
+    hi[..n].copy_from_slice(p.var_bounds().upper());
+    hits[..n].fill(0.);
+
+    let rows = p.row_bounds();
+    let a = p.constraints();
+    let mut violations = 0.;
+    let mut last = None;
+
+    for i in 0..a.nrows() {
+        if i % 256 == 0 && stop() {
+            return None;
+        }
+        let y = a.row_dot(i, x);
+        let l = rows.lower()[i] - y;
+        let h = rows.upper()[i] - y;
+        let failed = l > tolerance || h < -tolerance;
+        let (cols, vs) = a.row(i);
+        let mut common = false;
+
+        for (&j, &v) in cols.iter().zip(vs) {
+            let j = j as usize;
+
+            if v == 0. || hits[j] != violations {
+                continue;
+            }
+            if failed {
+                hits[j] += 1.;
+                common = true;
+            }
+
+            let (left, right) = if v > 0. { (l, h) } else { (h, l) };
+            lo[j] = lo[j].max(x[j] + left / v);
+            hi[j] = hi[j].min(x[j] + right / v);
+        }
+        if failed {
+            if !common {
+                return None;
+            }
+
+            last = Some(cols);
+            violations += 1.;
+        }
+    }
+    let cols = last?;
+
+    for &j in ids {
+        lo[j] = lo[j].ceil();
+        hi[j] = hi[j].floor();
+    }
+
+    let (j, value, _) = cols
+        .iter()
+        .filter_map(|&j| {
+            let j = j as usize;
+
+            if hits[j] != violations || lo[j] > hi[j] {
+                return None;
+            }
+            let price = cost(p, j);
+            let value = if price > 0. && lo[j].is_finite() {
+                lo[j]
+            } else if price < 0. && hi[j].is_finite() {
+                hi[j]
+            } else {
+                x[j].clamp(lo[j], hi[j])
+            };
+            Some((j, value, price * (value - x[j])))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))?;
+    x[j] = value;
+    super::take_candidate(p, rows, x, ids, tolerance)
+}
+
 fn cost(p: &Problem, j: usize) -> f64 {
     p.sense().sign() * p.objective()[j]
 }
@@ -566,6 +658,46 @@ fn cost(p: &Problem, j: usize) -> f64 {
 mod tests {
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn one_coordinate_must_repair_every_violation_and_preserve_slack() {
+        // Only y can fix both violations. The two sides require y >= 1
+        // and y >= 1.5. A third row caps the correction.
+        for (ids, cap, answer) in [
+            (&[0][..], 2., Some(1.5)),
+            (&[0, 1][..], 2., Some(2.)),
+            (&[0, 1][..], 1.75, None),
+        ] {
+            let p = Problem::minimize(
+                vec![0., 1., 0.],
+                Csr::from_triplets(
+                    3,
+                    3,
+                    [
+                        (0, 0, 1.),
+                        (0, 1, 2.),
+                        (1, 1, -2.),
+                        (1, 2, 1.),
+                        (2, 0, 1.),
+                        (2, 1, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(vec![2., f64::NEG_INFINITY, 0.], vec![8., -3., cap]).unwrap(),
+                Bounds::new(vec![0.; 3], vec![4.; 3]).unwrap(),
+            )
+            .unwrap();
+
+            let mut x = vec![0.; 3];
+            let work = super::super::certificate::BoxPrices([
+                &mut [f64::NAN; 3],
+                &mut [f64::NAN; 3],
+                &mut [f64::NAN; 3],
+            ]);
+            let point = coordinate(&p, ids, &mut x, 0., work, || false);
+            assert_eq!(point.map(|v| v.x[1]), answer);
+        }
+    }
 
     #[test]
     fn a_partial_flip_search_is_reserved_for_finding_a_first_point() {

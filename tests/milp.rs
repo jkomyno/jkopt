@@ -516,22 +516,27 @@ fn unfinished_prices_can_fall_back_to_the_cost_of_the_box() {
     assert_eq!(stopped.status, MilpStatus::IterationLimit);
     assert_eq!(stopped.iterations, 1);
     assert_eq!(stopped.best_bound, Some(0.));
-    assert!(stopped.incumbent.is_none());
+    assert_eq!(stopped.gap, Some(0.8));
+    assert!(stopped.first_incumbent_time.unwrap() <= stopped.solve_time);
+    let point = stopped.incumbent.unwrap();
+    assert_eq!(point.x, [1., 0., 0.8]);
+    assert_eq!(point.objective, 0.8);
+    assert_eq!(point.violation, 0.);
 }
 
 #[test]
 fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     // A continuous slack keeps the LP fractional after integer row cuts.
-    let mixed = |cap| {
+    let mixed = |floor, cap| {
         Problem::maximize(
             vec![1., -0.125],
             Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, 1.)]).unwrap(),
-            Bounds::at_most(vec![cap]).unwrap(),
+            Bounds::new(vec![floor], vec![cap]).unwrap(),
             Bounds::new(vec![0., 0.], vec![4., 1.]).unwrap(),
         )
         .unwrap()
     };
-    let p = mixed(4.5);
+    let p = mixed(f64::NEG_INFINITY, 4.5);
     let solve = |settings, nodes| solve_milp(&p, &[0], settings, nodes).unwrap();
     let root = solve(Settings::default(), 1);
     assert_eq!(root.status, MilpStatus::NodeLimit);
@@ -539,11 +544,30 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     assert_eq!(root.incumbent.unwrap().x, [2., 0.]);
     assert_eq!(root.best_bound, Some(2.25));
     assert_eq!(root.gap, Some(0.125));
-    let other = solve_milp(&mixed(5.5), &[0], Settings::default(), 1).unwrap();
-    assert!(other.incumbent.is_none());
-    assert_eq!(other.first_incumbent_time, None);
+    // Rounding 2.75 to 3 violates the row. Repairing x cannot tighten
+    // the upper bound supplied by the LP.
+    let other = solve_milp(&mixed(f64::NEG_INFINITY, 5.5), &[0], Settings::default(), 1).unwrap();
+    assert_eq!(other.status, MilpStatus::NodeLimit);
+    assert_eq!(other.incumbent.unwrap().x, [2., 0.]);
+    assert!(other.first_incumbent_time.unwrap() <= other.solve_time);
     assert_eq!(other.best_bound, Some(2.75));
-    assert_eq!(other.gap, None);
+    assert_eq!(other.gap, Some(0.375));
+
+    // At x=2 even the largest slack falls short of the lower side.
+    let impossible = mixed(5.25, 5.5);
+    let empty = solve_milp(&impossible, &[0], Settings::default(), 1).unwrap();
+    assert_eq!(empty.status, MilpStatus::NodeLimit);
+    assert!(empty.incumbent.is_none());
+    assert_eq!(empty.first_incumbent_time, None);
+    assert_eq!(empty.best_bound, Some(2.75));
+    assert_eq!(empty.gap, None);
+    assert_eq!(
+        solve_milp(&impossible, &[0], Settings::default(), 100)
+            .unwrap()
+            .status,
+        MilpStatus::Infeasible
+    );
+
     let time = solve(
         Settings {
             time_limit: Some(Duration::ZERO),
@@ -1319,13 +1343,30 @@ fn crossover_seeds_a_fractional_root_without_fixing_its_children() {
     )
     .unwrap();
 
-    let solve = |limit| solve_milp(&p, &[0, 1, 2, 3], Settings::default(), limit).unwrap();
-    let root = solve(1);
-    assert_eq!(root.status, MilpStatus::NodeLimit);
+    let solve = |model: &Problem, limit| {
+        solve_milp(model, &[0, 1, 2, 3], Settings::default(), limit).unwrap()
+    };
+    let root = solve(&p, 1);
+    assert_eq!(root.status, MilpStatus::Optimal);
     assert_eq!(root.iterations, 0);
-    let full = solve(100);
+    assert_eq!(root.best_bound, Some(1.));
+    assert_eq!(root.gap, Some(0.));
+    let point = root.incumbent.unwrap();
+    assert_eq!(point.x[3], 1.);
+    assert_eq!(point.objective, 1.);
+    assert_eq!(point.violation, 0.);
+
+    // Price the other coordinates, so flipping the switch alone no
+    // longer settles the integer objective.
+    let mut priced = p;
+    priced.set_objective(vec![1., 1., 1., 5.]).unwrap();
+    let first = solve(&priced, 1);
+    assert_eq!(first.status, MilpStatus::NodeLimit, "{first:?}");
+    assert_eq!(first.nodes, 1);
+    assert!(first.best_bound.unwrap() < 5., "{first:?}");
+    let full = solve(&priced, 100);
     assert_eq!(full.status, MilpStatus::Optimal);
-    assert_eq!(full.incumbent.unwrap().objective, 1.);
+    assert_eq!(full.incumbent.unwrap().x, [0., 0., 0., 1.]);
 }
 
 fn binary_totals(distinct: bool) -> Problem {
@@ -1353,6 +1394,45 @@ fn binary_totals(distinct: bool) -> Problem {
     .unwrap()
     .with_offset(-7.)
     .unwrap()
+}
+
+#[test]
+fn an_interrupted_root_can_give_a_point_without_settling_its_bound() {
+    // x - y <= 1.25, x integral. The first pivot rounds to (1,0).
+    // Optimizing the continuous purchase y later makes (2,0.75) cheaper.
+    let p = Problem::minimize(
+        vec![-3., 1.],
+        Csr::from_triplets(1, 2, [(0, 0, 2.), (0, 1, -2.)]).unwrap(),
+        Bounds::at_most(vec![2.5]).unwrap(),
+        Bounds::new(vec![0.; 2], vec![2., 3.]).unwrap(),
+    )
+    .unwrap();
+
+    let solve = |iteration_limit| {
+        solve_milp(
+            &p,
+            &[0],
+            Settings {
+                iteration_limit,
+                tolerance: 1e-8,
+                ..Settings::default()
+            },
+            100,
+        )
+        .unwrap()
+    };
+    let limited = solve(1);
+    assert_eq!(limited.status, MilpStatus::IterationLimit);
+    assert_eq!(limited.iterations, 1);
+    let point = limited.incumbent.unwrap();
+    assert_eq!(point.x, [1., 0.]);
+    assert_eq!(point.objective, -3.);
+    assert_eq!(point.violation, 0.);
+    let full = solve(100);
+    assert_eq!(full.status, MilpStatus::Optimal);
+    let best = full.incumbent.unwrap();
+    assert_eq!(best.objective, -5.25);
+    assert!(limited.best_bound.unwrap() <= best.objective);
 }
 
 #[test]

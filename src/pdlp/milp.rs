@@ -3605,6 +3605,40 @@ fn search(
                         bound = bound.max(b);
                     }
 
+                    // Try the unfinished primal independently. Only the
+                    // price check above contributes to the bound.
+                    let tolerance = settings.tolerance.min(1e-8);
+
+                    if at_root
+                        && lp.x.len() == original.num_vars()
+                        && result.incumbent.is_none()
+                        && !expired()
+                        && let Some(point) = take_candidate(
+                            original,
+                            original.row_bounds(),
+                            &mut lp.x,
+                            integer_columns,
+                            tolerance,
+                        )
+                        .or_else(|| {
+                            let super::Backend::Simplex(simplex) = &mut solver.backend else {
+                                return None;
+                            };
+                            repair::coordinate(
+                                original,
+                                integer_columns,
+                                &mut lp.x,
+                                tolerance,
+                                simplex.price_work(),
+                                expired,
+                            )
+                        })
+                        && result.improves(&point, sign, bound)
+                    {
+                        best = sign * point.objective;
+                        result.set_incumbent(point, start);
+                    }
+
                     break if lp.status == Status::TimeLimit {
                         TimeLimit
                     } else {
@@ -3974,12 +4008,12 @@ fn search(
                         continue;
                     }
                     separating = false;
-                    let node = solver.problem();
+                    let node = &solver.problem;
 
                     if at_root && let Some(control) = observer {
                         control.record_root(sign * bound);
                     }
-                    at_root = false;
+                    let root_round = std::mem::take(&mut at_root);
 
                     if root_hint.is_none()
                         && neighborhoods
@@ -4143,6 +4177,34 @@ fn search(
                     {
                         best = sign * point.objective;
                         result.set_incumbent(point, start);
+                    }
+
+                    // A change in one coordinate can repair a rounded root
+                    // without an LP. Keep an unproven point in reserve, so it
+                    // cannot displace another heuristic's better assignment.
+                    if root_round
+                        && split.is_some()
+                        && result.incumbent.is_none()
+                        && let super::Backend::Simplex(simplex) = &mut solver.backend
+                        && let Some(point) = repair::coordinate(
+                            original,
+                            integer_columns,
+                            &mut lp.x,
+                            settings.tolerance.min(1e-8),
+                            simplex.price_work(),
+                            expired,
+                        )
+                        && result.improves(&point, sign, bound)
+                    {
+                        if dominated(bound, sign * point.objective) {
+                            best = sign * point.objective;
+                            result.set_incumbent(point, start);
+                        } else if reserve
+                            .as_ref()
+                            .is_none_or(|(old, _)| sign * point.objective < sign * old.objective)
+                        {
+                            reserve = Some((point, start.elapsed()));
+                        }
                     }
 
                     if let Some(root) = root_hint.as_ref()
