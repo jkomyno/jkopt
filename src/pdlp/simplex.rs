@@ -2679,6 +2679,17 @@ impl Simplex {
                         previous = None;
                     }
                     if !self.pivot(state, &mut pivot, row, column, to) {
+                        // The forward and transpose solves can disagree on a
+                        // near-zero pivot after updates. No basis exchange
+                        // took place. Keep completed flips, rebuild once and
+                        // choose the entering column again on fresh prices.
+                        if self.factor.has_updates()
+                            && self.refactor(problem, state, &mut pivot, true)
+                        {
+                            refreshed = true;
+                            continue;
+                        }
+
                         break (Status::NumericalError, None);
                     }
 
@@ -3300,6 +3311,48 @@ mod tests {
     use super::super::{Backend, Solver};
     use super::*;
     use crate::Bounds;
+
+    #[test]
+    fn reprice_a_rejected_pivot_on_the_retained_basis() {
+        // The last row is 1.5 times the first plus twice the second
+        // except for a 1e-10 correction on x. The nominal solution is
+        // 10,000 for each variable. With the first two updates still in place the
+        // forward and transpose solves disagree on the last pivot.
+        let p = Problem::minimize(
+            vec![0.; 3],
+            Csr::from_triplets(
+                3,
+                3,
+                [
+                    (0, 0, 3.),
+                    (0, 1, 10.),
+                    (0, 2, 23.),
+                    (1, 0, 21.),
+                    (1, 1, 1.),
+                    (1, 2, 21.),
+                    (2, 0, 46.500_000_000_1),
+                    (2, 1, 17.),
+                    (2, 2, 76.5),
+                ],
+            )
+            .unwrap(),
+            Bounds::equal_to(vec![360_000., 430_000., 1_400_000.000_001]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1e8; 3]).unwrap(),
+        )
+        .unwrap();
+
+        let settings = Settings {
+            tolerance: 1e-8,
+            iteration_limit: 3,
+            ..Settings::default()
+        };
+
+        let mut simplex = Simplex::unscaled(&p).unwrap();
+        let solution = simplex.solve(&p, &settings);
+        assert_eq!(solution.status, Status::Optimal);
+        assert_eq!(solution.iterations, 3);
+        assert!(solution.residuals.primal <= settings.tolerance);
+    }
 
     #[test]
     fn triangular_purchase_start_prices_shared_capacity_and_obeys_the_pivot_limit() {
