@@ -22,7 +22,7 @@ class Truck(NamedTuple):
 class Date(NamedTuple):
     demand: tuple[int, ...]
     penalty: tuple[int, ...]
-    supply: tuple[int, int]
+    supply: tuple[int, ...]
     trucks: tuple[Truck, ...]
 
 
@@ -83,17 +83,24 @@ def loads(truck, n, sizes, count):
         yield from fill(0, truck.capacity // size, [0] * count, streams)
 
 
+def by_pool(q, n, pools):
+    # Products alternate between two vehicle classes. They can draw
+    # on either class-wide stocks or distinct stocks per product.
+    return [sum(v for j, v in enumerate(q) if (j // n) % pools == k) for k in range(pools)]
+
+
 def by_class(q, n):
-    return [sum(v for j, v in enumerate(q) if (j // n) % 2 == k) for k in range(2)]
+    return by_pool(q, n, 2)
 
 
 def optimum(data):
     n, sizes, days, _ = data
     count = len(days[0].demand)
     cost = {(0,) * count: 0}
-    left = [0, 0]
+    pools = len(days[0].supply)
+    left = [0] * pools
     for demand, penalty, supply, trucks in days:
-        for i, q in enumerate(by_class(demand, n)):
+        for i, q in enumerate(by_pool(demand, n, pools)):
             left[i] += supply[i] - q
         cost = {
             tuple(a + b for a, b in zip(u, demand, strict=True)): v
@@ -111,7 +118,7 @@ def optimum(data):
         cost = {
             u: v + sum(a * b for a, b in zip(u, penalty, strict=True))
             for u, v in cost.items()
-            if all(a + b >= 0 for a, b in zip(by_class(u, n), left, strict=True))
+            if all(a + b >= 0 for a, b in zip(by_pool(u, n, pools), left, strict=True))
         }
     return min(cost.values())
 
@@ -159,7 +166,7 @@ def mps(data, order=None):
                     f"mode{name}_{k}": sizes[k],
                     f"visit{name}_{j % n}": sizes[k],
                     f"order{t}_{j}": sign,
-                    f"pool{t}_{k}": -sign,
+                    f"pool{t}_{(j // n) % len(supply)}": -sign,
                 }
                 if copies:
                     link = "link" + qty

@@ -6,7 +6,7 @@ import unittest
 
 import check_shared_vehicles as whole
 import check_vehicle_volumes as volume
-from check_fleet_horizons import LONG, SCALED, SUITES, generate, mps, optimum, scaled
+from check_fleet_horizons import LONG, POOLS, SCALED, SUITES, generate, mps, optimum, scaled
 from saved_milp import check_saved
 from test_compare_known_milp import KnownOptimum
 
@@ -24,6 +24,25 @@ class FleetHorizons(KnownOptimum):
                 model = generate(seed, suite)
                 short = model._replace(days=model.days[:2])
                 self.assertEqual(optimum(short), volume.optimum(short))
+
+    def test_compatible_products_cannot_borrow_each_others_inventory(self):
+        # The first and third orders share a paid visit. Stock for
+        # the first product arrives too late to avoid its first penalty.
+        truck = whole.Truck(2, (1,))
+        day = whole.Date((1, 0, 1), (12, 0, 7), (0, 0, 2), (truck,))
+        later = day._replace(demand=(0, 0, 0), supply=(1, 0, 0))
+        data = whole.Schedule(1, (1, 1), [day, later], False)
+        self.assertEqual(optimum(data), 14)
+        self.assertEqual(whole.optimum(data), 14)
+        self.assertAlmostEqual(float(optimum(data._replace(sizes=(3, 2)))), 18 + 14 / 3)
+        pooled = data._replace(days=[d._replace(supply=(sum(d.supply), 0)) for d in data.days])
+        self.assertEqual(optimum(pooled), 1)
+
+    def test_product_stocks_match_an_independent_solver(self):
+        for suite in POOLS:
+            for seed in range(617105, 617108):
+                model = generate(seed, suite)
+                self.assert_highs_optimum(mps(model, 943817), optimum(model))
 
     def test_full_calendars_match_an_independent_solver(self):
         for suite in SUITES:

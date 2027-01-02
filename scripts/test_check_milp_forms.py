@@ -215,6 +215,17 @@ class FormsTest(unittest.TestCase):
             self.model.write_text(case["original"])
             form(self.model, self.changed, "combined", 978425)
 
+    def test_separate_inventory_pools_survive_combined_rewrites(self):
+        import check_fleet_horizons as h
+
+        cases = generated(804957, 1, "fleet-pools")
+        for suite, (case, _) in zip(h.POOLS, cases, strict=True):
+            model = h.generate(804957, suite)
+            self.assertEqual(case["original"], h.mps(model))
+            self.assertAlmostEqual(float(case["objective"]), float(h.optimum(model)))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "combined", 719432)
+
     def test_opening_inventory_prices_match_small_vehicle_enumeration(self):
         import check_fleet_stock as stock
         import check_shared_vehicles as fleet

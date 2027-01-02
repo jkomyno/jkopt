@@ -9,7 +9,7 @@ from math import lcm, prod
 from random import Random
 
 import numpy as np
-from check_shared_vehicles import Date, Schedule, Truck, by_class, loads, mps
+from check_shared_vehicles import Date, Schedule, Truck, by_pool, loads, mps
 from compare_known_milp import panel_options, run_panel, seeded_panel
 
 
@@ -25,9 +25,10 @@ def exact(data):
     n, sizes, days, _ = data
     count = len(days[0].demand)
     best = np.zeros([1] * count, dtype=np.int64)
-    left = [0, 0]
+    pools = len(days[0].supply)
+    left = [0] * pools
     for demand, penalty, supply, trucks in days:
-        for i, q in enumerate(by_class(demand, n)):
+        for i, q in enumerate(by_pool(demand, n, pools)):
             left[i] += supply[i] - q
         shape = tuple(q + d for q, d in zip(best.shape, demand))
         if prod(shape) > 4_000_000:
@@ -45,7 +46,7 @@ def exact(data):
                 np.minimum(dest, origin + pay, out=dest)
             table = after
         positions = np.ogrid[tuple(slice(m) for m in shape)]
-        for k, levels in enumerate(by_class(positions, n)):
+        for k, levels in enumerate(by_pool(positions, n, pools)):
             np.copyto(table, 1 << 50, where=levels + left[k] < 0)
         delay = sum(q * h for q, h in zip(positions, penalty))
         best = table + delay
@@ -127,8 +128,40 @@ def long_calendar(rng, suite):
     return Schedule(n, sizes, days, suite == "mixed")
 
 
+POOLS = ("separate", "later", "thin", "fractions", "four")
+
+
+def inventory(rng, suite):
+    """Give compatible products different stocks, sometimes arriving late."""
+    n = 2
+    periods = 4 if suite == "later" else 3
+    count = 4 if suite == "four" else 3
+    sizes = {"fractions": (2, 3), "thin": (1, 2), "four": (1, 2)}.get(suite, (1, 1))
+    calendar = [[0] * (count * n) for _ in range(periods)]
+    stocks = [[0] * count for _ in range(periods)]
+    for j in range(count * n):
+        units = rng.randint(1, 2 if max(sizes) > 1 else 4)
+        for _ in range(units):
+            calendar[rng.randrange(periods)][j] += 1
+        for _ in range(rng.randint(int(suite != "thin"), units)):
+            date = rng.randrange(periods) if suite == "later" else 0
+            stocks[date][j // n] += 1
+    days = []
+    for orders, arrivals in zip(calendar, stocks, strict=True):
+        penalty = tuple(rng.randint(2, 39) for _ in orders)
+        fee = tuple(rng.randint(6, 40) for _ in range(n))
+        discount = tuple(rng.randint(1, v - 1) for v in fee)
+        truck = Truck(rng.randint(2, 5), fee)
+        cheap = Truck(rng.randint(1, truck.capacity), discount)
+        trucks = (cheap, truck) if suite == "thin" else (cheap, truck, truck)
+        days.append(Date(tuple(orders), penalty, tuple(arrivals), trucks))
+    return Schedule(n, sizes, days, False)
+
+
 def generate(seed, suite):
     rng = Random(seed)
+    if suite in POOLS:
+        return inventory(rng, suite)
     if suite in LONG:
         return long_calendar(rng, suite)
     if suite in COMPETITION:
@@ -175,7 +208,7 @@ def optimum(data):
         penalty = tuple(
             b * (common // w) for b, w in zip(day.penalty, weights, strict=True)
         )
-        supply = tuple(a * b for a, b in zip(day.supply, sizes, strict=True))
+        supply = tuple(q * sizes[i % 2] for i, q in enumerate(day.supply))
         trucks = tuple(
             Truck(t.capacity, tuple(c * common for c in t.fees)) for t in day.trucks
         )

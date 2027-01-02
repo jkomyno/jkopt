@@ -43,6 +43,7 @@ GENERATED = (
     "volume",
     "horizon",
     "long-fleet",
+    "fleet-pools",
     "scaled-fleet",
     "renewal",
     "limits",
@@ -489,7 +490,7 @@ def generated(seed, count, panel="generated"):
             *((check_supply, suite) for suite in check_supply.SUITES),
             *((check_backlogs, suite) for suite in ("single", "shared", "exclusive")),
         ]
-    elif panel in ("volume", "fleet", "horizon", "long-fleet", "scaled-fleet"):
+    elif panel in ("volume", "fleet", "horizon", "long-fleet", "scaled-fleet", "fleet-pools"):
         if panel == "volume":
             import check_vehicle_volumes as source
         elif panel == "fleet":
@@ -497,7 +498,9 @@ def generated(seed, count, panel="generated"):
         else:
             import check_fleet_horizons as source
 
-        if panel == "long-fleet":
+        if panel == "fleet-pools":
+            suites = source.POOLS
+        elif panel == "long-fleet":
             suites = source.LONG
         elif panel == "scaled-fleet":
             suites = source.SCALED
