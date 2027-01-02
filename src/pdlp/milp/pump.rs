@@ -303,6 +303,7 @@ struct Pump<'a> {
     // The transpose for propagation, absent when a bound is infinite.
     columns: Option<Csr<f64>>,
     completion: Option<Solver>,
+    jump_visits: usize,
     checked: HashSet<u64>,
     best: Option<Incumbent>,
     first: Option<Instant>,
@@ -386,6 +387,7 @@ impl<'a> Pump<'a> {
                 .all(|v| v.is_finite())
                 .then(|| a.transpose()),
             completion,
+            jump_visits: 0,
             checked: HashSet::new(),
             best: None,
             first: None,
@@ -524,23 +526,31 @@ impl<'a> Pump<'a> {
         Some(solver)
     }
 
-    // cuOpt hands the rounded point to a local search for a fifth of the
-    // rounding time. Without a time limit the walk's own budget bounds it.
+    // The projected lane is dead after this attempt. Seed the walk
+    // directly in its buffer, retaining the continuous coordinates.
     fn jump(
-        &self,
+        &mut self,
         target: &[f64],
-        x: &[f64],
+        x: &mut [f64],
         rounding: Duration,
         stop: &impl Fn() -> bool,
     ) -> Option<Incumbent> {
-        let deadline = self.limits.deadline.map(|_| Instant::now() + rounding / 5);
-        let mut hint = x.to_vec();
-
-        for (&j, &v) in self.ids.iter().zip(target) {
-            hint[j] = v;
+        if self.jump_visits == 0 {
+            return None;
         }
 
-        jump::feasible(self.p, self.ids, self.lo, self.hi, Some(&hint), || {
+        let deadline = self.limits.deadline.map(|_| Instant::now() + rounding / 5);
+
+        for (&j, &v) in self.ids.iter().zip(target) {
+            x[j] = v;
+        }
+
+        jump::Projection {
+            integer: &self.integer,
+            columns: self.columns.as_ref(),
+            visits: &mut self.jump_visits,
+        }
+        .repair(self.p, self.ids, (self.lo, self.hi), x, || {
             stop() || deadline.is_some_and(|t| Instant::now() >= t)
         })
     }
@@ -632,7 +642,14 @@ impl<'a> Pump<'a> {
             return None;
         }
 
+        // Timed walks get a fifth of rounding time. Also cap total
+        // repair work relative to the preceding projection, even for
+        // untimed solves. Count two sparse passes and one vector update
+        // per side, with a single pass for a zero-iteration projection.
         let k = TRAJECTORIES;
+        let work = self.p.num_vars() + self.p.num_rows() + 2 * self.p.constraints().nnz();
+        let passes = usize::try_from(lp.iterations.max(1)).unwrap_or(usize::MAX);
+        self.jump_visits = work.saturating_mul(k).saturating_mul(passes) / 5;
 
         Some(
             (0..k)
@@ -892,11 +909,11 @@ impl<'a> Pump<'a> {
 
         while !stop() && rounds < MAX_ROUNDS {
             rounds += 1;
-            let Some(projected) = self.project(&mut solver) else {
+            let Some(mut projected) = self.project(&mut solver) else {
                 break;
             };
 
-            for (lane, x) in projected.iter().enumerate() {
+            for (lane, x) in projected.iter_mut().enumerate() {
                 let integers: Vec<_> = self.ids.iter().map(|&j| x[j]).collect();
                 // PDFP §7.3: the nearest rounding of the projection itself
                 // is often feasible before the targets converge.
@@ -1039,6 +1056,40 @@ mod tests {
     }
 
     #[test]
+    fn failed_and_successful_repairs_draw_from_one_projection() {
+        let p = Problem::minimize(
+            vec![1.],
+            Csr::from_triplets(1, 1, [(0, 0, 1.)]).unwrap(),
+            Bounds::at_least(vec![1.]).unwrap(),
+            Bounds::new(vec![0.], vec![1.]).unwrap(),
+        )
+        .unwrap();
+        let b = p.var_bounds();
+        let mut limits = limits();
+        let mut pump = Pump::new(&p, &[0], b.lower(), b.upper(), &[0.5], &mut limits).unwrap();
+
+        // A move examines one row coefficient and one column coefficient.
+        pump.jump_visits = 3;
+        let mut lane = [0.5];
+        let good = pump
+            .jump(&[0.], &mut lane, Duration::ZERO, &|| false)
+            .unwrap();
+        assert_eq!(good.x, [1.]);
+        assert_eq!(pump.jump_visits, 1);
+        assert!(
+            pump.jump(&[0.], &mut lane, Duration::ZERO, &|| false)
+                .is_none()
+        );
+        assert_eq!(pump.jump_visits, 0);
+        lane[0] = 0.5;
+        assert!(
+            pump.jump(&[0.], &mut lane, Duration::ZERO, &|| false)
+                .is_none()
+        );
+        assert_eq!(lane, [0.5]);
+    }
+
+    #[test]
     fn projections_reuse_short_passes_within_the_shared_budget() {
         let p = triangle();
         let b = p.var_bounds();
@@ -1057,6 +1108,8 @@ mod tests {
 
             if budget > 0 {
                 assert_eq!(solver.settings.iteration_limit, budget.min(pass));
+                let steps = (budget - pump.limits.iterations).max(1);
+                assert_eq!(pump.jump_visits, 18 * TRAJECTORIES * steps as usize / 5);
                 assert!(x.unwrap().iter().flatten().all(|v| v.is_finite()));
             }
         }

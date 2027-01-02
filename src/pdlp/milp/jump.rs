@@ -3,6 +3,7 @@
 
 use super::{Incumbent, Problem, candidate};
 use crate::Csr;
+use std::borrow::Cow;
 
 mod choices;
 mod propagate;
@@ -34,9 +35,9 @@ impl Row {
 
 struct Walk<'a> {
     p: &'a Problem,
-    columns: Csr<f64>,
+    columns: Cow<'a, Csr<f64>>,
     x: Vec<f64>,
-    integer: Vec<bool>,
+    integer: Cow<'a, [bool]>,
     lo: &'a [f64],
     hi: &'a [f64],
     tabu: Vec<u32>,
@@ -335,6 +336,18 @@ fn start<'a>(
     hint: Option<&[f64]>,
     stop: &impl Fn() -> bool,
 ) -> Option<Walk<'a>> {
+    prepare(p, ids, lo, hi, hint, None, stop)
+}
+
+fn prepare<'a>(
+    p: &'a Problem,
+    ids: &[usize],
+    lo: &'a [f64],
+    hi: &'a [f64],
+    hint: Option<&[f64]>,
+    projection: Option<&Projection<'a>>,
+    stop: &impl Fn() -> bool,
+) -> Option<Walk<'a>> {
     let n = p.num_vars();
     let m = p.num_rows();
     let a = p.constraints();
@@ -343,11 +356,17 @@ fn start<'a>(
         return None;
     }
 
-    let mut integer = vec![false; n];
+    let integer = if let Some(pass) = projection {
+        Cow::Borrowed(pass.integer)
+    } else {
+        let mut flags = vec![false; n];
 
-    for &j in ids {
-        integer[j] = true;
-    }
+        for &j in ids {
+            flags[j] = true;
+        }
+
+        Cow::Owned(flags)
+    };
 
     let mut x = Vec::with_capacity(n);
 
@@ -390,7 +409,9 @@ fn start<'a>(
             1_000_000.max(2 * a.nnz())
         },
         history: vec![],
-        columns: a.transpose(),
+        columns: projection
+            .and_then(|pass| pass.columns)
+            .map_or_else(|| Cow::Owned(a.transpose()), Cow::Borrowed),
         x,
         integer,
         rows,
@@ -417,6 +438,34 @@ pub(super) fn feasible(
     let mut walk = start(p, ids, lo, hi, root, &stop)?;
     walk.repair(&[], &stop)?;
     candidate(p, walk.x, ids, 0.)
+}
+
+// All lanes of one projection use the same domain and share a single
+// coefficient-visit budget. Reuse the rounding transpose when available.
+pub(super) struct Projection<'a> {
+    pub(super) integer: &'a [bool],
+    pub(super) columns: Option<&'a Csr<f64>>,
+    pub(super) visits: &'a mut usize,
+}
+
+impl Projection<'_> {
+    pub(super) fn repair(
+        self,
+        p: &Problem,
+        ids: &[usize],
+        (lo, hi): (&[f64], &[f64]),
+        hint: &[f64],
+        stop: impl Fn() -> bool,
+    ) -> Option<Incumbent> {
+        let mut walk = prepare(p, ids, lo, hi, Some(hint), Some(&self), &stop)?;
+        let cap = walk.budget.min(*self.visits);
+        walk.budget = cap;
+        let outcome = walk.repair(&[], &stop);
+        *self.visits -= cap - walk.budget;
+        outcome?;
+
+        candidate(p, walk.x, ids, 0.)
+    }
 }
 
 pub(super) fn trial(
