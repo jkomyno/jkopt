@@ -34,8 +34,11 @@ class RelaxationControls(unittest.TestCase):
             ("buffers", "final-auto", "auto", 4),
             ("buffers", "final-simplex", "simplex", 4),
             ("cutoffs", "final-auto", "auto", 4),
+            ("reprice", "final-auto", "auto", 4),
             ("cutoffs", "final-simplex", "simplex", 4),
+            ("reprice", "final-simplex", "simplex", 4),
             ("cutoffs", "maros", "maros", 2),
+            ("reprice", "maros", "maros", 2),
             ("buffers", "maros", "maros", 2),
         ):
             with self.subTest(study=study, series=series):
@@ -77,7 +80,13 @@ class RelaxationControls(unittest.TestCase):
         self.assertEqual(outside, {(k, n) for k in expected for n in misses} if qp else set())
 
     def test_netlib_heap_unchanged_across_grouping_thresholds(self):
-        path = RESULTS / "cutoffs" / "controls"
+        self.check_same_heap("cutoffs")
+
+    def test_netlib_heap_unchanged_with_pivot_recovery(self):
+        self.check_same_heap("reprice")
+
+    def check_same_heap(self, study):
+        path = RESULTS / study / "controls"
         first = rows(path / "heap-before.tsv")
         self.assertEqual(len(first), 91)
         self.assertEqual({row["name"] for row in first}, set(references("netlib")))

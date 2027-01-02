@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	mixed	3115630	2	jkopt	gmu-35-50	Optimal	-2607958.33	-2607958.33	0.0000000000006963318810448982	1	4495	2027	3723056	1963225
+1	mixed	3115630	2	baseline	gmu-35-50	Optimal	-2607958.33	-2607958.33	0.0000000000006963318810448982	2	8398	3955	5794317	2330833

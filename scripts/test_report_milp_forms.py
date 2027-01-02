@@ -380,6 +380,43 @@ class SavedComparisons(unittest.TestCase):
 
         self.check_compact_changes(TABLES / "cutoffs", {1: 6, 0: 12, -1: 9, "cost": 2})
 
+    def test_pivot_recovery(self):
+        import csv
+        from saved_milp import TABLES
+
+        self.check_saved_suite("reprice", 70, (1565, 1619, 1564, 1618))
+        self.check_sample_layouts("reprice", 30, 23)
+        directory = TABLES / "reprice"
+        seen = set()
+        recovered = set()
+        with (directory / "runs.tsv").open() as manifest:
+            for run in csv.DictReader(manifest, delimiter="\t"):
+                name = run["table"]
+                if run["tool"] != "jkopt" or name.startswith("sample"):
+                    continue
+                with (directory / (name + ".tsv")).open() as stream:
+                    rows = csv.DictReader(stream, delimiter="\t")
+                    for pair in zip(rows, rows, strict=True):
+                        a, b = sorted(pair, key=lambda x: x["build"])
+                        tag = (name, b["name"], b["order"])
+                        if name.startswith(("previous-", "fresh-")):
+                            self.assertEqual((b["accepted"], b["nodes"]), ("1", "1"), tag)
+                            self.assertNotIn(tag, seen)
+                            seen.add(tag)
+                            if a["iterations"] != b["iterations"]:
+                                self.assertEqual((b["name"], b["order"], b["iterations"]),
+                                                 ("gmu-35-50", "3115630", "4495"))
+                                recovered.add((name, a["status"], a["iterations"]))
+                                continue
+                        if name == "compact" and a["status"] == "TimeLimit":
+                            self.assertEqual(b["status"], a["status"], tag)
+                            continue
+                        for key in ("status", "objective", "bound", "residual", "nodes", "iterations"):
+                            self.assertEqual(a[key], b[key], (tag, key))
+        self.assertEqual(len(seen), 521)
+        self.assertEqual(recovered, {("previous-mixed", "NodeLimit", "3916"),
+                                     ("previous-retry", "Optimal", "8398")})
+
     def test_production_plans(self):
         import csv
         from collections import Counter

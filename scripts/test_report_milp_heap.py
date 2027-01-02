@@ -726,6 +726,29 @@ class HeapRecord(unittest.TestCase):
     def test_saved_relaxations_heap(self):
         self.check_simplex_heap("relaxations", 15, (377, 0, 0, 0))
 
+    def test_pivot_recovery_heap(self):
+        import csv
+        with (TABLES / "reprice" / "compact.tsv").open() as stream:
+            limits = {
+                (r["name"], r["nodes"])
+                for r in csv.DictReader(stream, delimiter="\t") if r["status"] == "TimeLimit"
+            }
+        self.assertEqual(len(limits), 39)
+        changed = set()
+        for run, case, a, b in self.saved_pairs("reprice", 48, (433, 1, 1, 1)):
+            name = run["table"]
+            tag = (name, b["name"], b["nodes"])
+            if name.startswith("heap-late-"):
+                limits.remove((b["name"], b["nodes"]))
+            if a != b:
+                self.assertEqual((b["name"], b["nodes"], b["iterations"]),
+                                 ("gmu-35-50", "1", "4495"), tag)
+                self.check_optimum(case, b, tag)
+                changed.add((name, a["status"], a["iterations"]))
+        self.assertFalse(limits)
+        self.assertEqual(changed, {("heap-previous-mixed", "NodeLimit", "3916"),
+                                   ("heap-previous-retry", "Optimal", "8398")})
+
     def test_production_memory(self):
         import csv
         from collections import Counter
