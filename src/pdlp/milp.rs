@@ -84,6 +84,7 @@ mod proportional;
 mod pump;
 mod purchases;
 mod quota;
+mod ramp;
 mod recourse;
 mod rectangles;
 mod reduce;
@@ -3597,6 +3598,28 @@ fn search(
 
                     if at_root && let Some(control) = observer {
                         control.record_root(sign * bound);
+                    }
+
+                    if at_root
+                        && result.nodes == 1
+                        && main_tree
+                        && indicators.is_none()
+                        && !dominated(bound, best)
+                        && let Some(point) = ramp::solve(
+                            original,
+                            integer_columns,
+                            &lp.y,
+                            settings.tolerance.min(1e-8),
+                            || fraction_expired(2),
+                        )
+                        && sign * point.objective >= bound
+                        && sign * point.objective <= best
+                        && !expired()
+                    {
+                        best = sign * point.objective;
+                        bound = best;
+                        result.set_incumbent(point, start);
+                        break Optimal;
                     }
 
                     let split = cuts

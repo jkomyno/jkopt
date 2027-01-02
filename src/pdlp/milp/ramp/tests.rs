@@ -1,0 +1,222 @@
+use super::solve;
+use crate::{Bounds, Csr, Problem};
+
+struct Trial {
+    p: Problem,
+    ids: Vec<usize>,
+    y: Vec<f64>,
+    output: Vec<f64>,
+}
+
+// Two choices per period plus two zero-output alternatives.
+// Conflicts may span periods, and a side may use the private alternative.
+// The multipliers deliberately need not be dual optimal.
+fn trial(seed: usize) -> Trial {
+    let periods = 2 + seed % 3;
+    let n = 2 * periods + 2;
+    let size = n + periods;
+    let mut random = seed as u64;
+    let mut draw = |m: u64| {
+        random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((random >> 32) % m) as f64
+    };
+
+    let mut entries = Vec::new();
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+    let mut y = Vec::new();
+    let mut row = |v: &[(usize, f64)], lo: f64, hi: f64, price: f64| {
+        let i = y.len();
+        let k = if (seed + i).is_multiple_of(3) {
+            -2.
+        } else {
+            1.
+        };
+        lower.push(if k > 0. { lo * k } else { hi * k });
+        upper.push(if k > 0. { hi * k } else { lo * k });
+        y.push(price / k);
+        entries.extend(v.iter().map(|&(j, a)| (i, j, a * k)));
+    };
+
+    let neg = f64::NEG_INFINITY;
+    let output: Vec<_> = (0..n - 2).map(|_| 1. + draw(10)).collect();
+
+    for t in 0..periods {
+        let j = 2 * t;
+        row(
+            &[(n + t, 1.), (j, -output[j]), (j + 1, -output[j + 1])],
+            0.,
+            0.,
+            draw(5) - 2.,
+        );
+
+        if t != 0 {
+            row(
+                &[(n + t, 2.), (n + t - 1, -1. - draw(3))],
+                neg,
+                draw(12),
+                -1. - draw(5),
+            );
+        }
+    }
+    for t in 0..periods {
+        row(
+            &[(2 * t, 1.), ((2 * t + 3) % (n - 2), 1.)],
+            neg,
+            1.,
+            -draw(5),
+        );
+    }
+
+    row(&[(0, 1.), (1, 1.), (n - 2, 1.)], neg, 1., -draw(20));
+    row(&[(n - 1, 1.), (n - 3, 1.)], neg, 1., -draw(20));
+    row(
+        &[(n - 2, 3.), (n - 1, -1.), (n, 2.), (size - 1, -3.)],
+        neg,
+        draw(14),
+        -draw(4),
+    );
+
+    let build = if seed.is_multiple_of(2) {
+        Problem::maximize
+    } else {
+        Problem::minimize
+    };
+
+    let mut objective = vec![0.; size];
+
+    for c in &mut objective[..n] {
+        *c = draw(55) - 12.;
+
+        if !seed.is_multiple_of(2) {
+            *c = -*c;
+        }
+    }
+
+    let mut cap = vec![1.; size];
+    cap[n..].fill(15.);
+    let p = build(
+        objective,
+        Csr::from_triplets(y.len(), size, entries).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+        Bounds::new(vec![0.; size], cap).unwrap(),
+    )
+    .unwrap()
+    .with_offset(seed as f64 * 2. - 500.)
+    .unwrap();
+
+    Trial {
+        p,
+        ids: (0..n).rev().collect(),
+        y,
+        output,
+    }
+}
+
+fn exhaustive(t: &Trial) -> f64 {
+    let p = &t.p;
+    let n = t.ids.len();
+    let mut best = f64::INFINITY;
+
+    let mut x = vec![0.; p.num_vars()];
+
+    for mask in 0..(1usize << n) {
+        for (j, a) in x[..n].iter_mut().enumerate() {
+            *a = ((mask >> j) & 1) as f64;
+        }
+        for (s, w) in t.output.chunks_exact(2).enumerate() {
+            x[n + s] = w[0] * x[s * 2] + w[1] * x[s * 2 + 1];
+        }
+
+        if x[n..].iter().any(|&v| v > 15.) {
+            continue;
+        }
+
+        if (0..p.num_rows()).all(|i| {
+            let (j, v) = p.constraints().row(i);
+            let a: f64 = j.iter().zip(v).map(|(&j, a)| x[j as usize] * a).sum();
+            (p.row_bounds().lower()[i]..=p.row_bounds().upper()[i]).contains(&a)
+        }) {
+            let val: f64 = p.objective().iter().zip(&x).map(|(c, a)| c * a).sum();
+            best = best.min(p.sense().sign() * (p.offset() + val));
+        }
+    }
+
+    p.sense().sign() * best
+}
+
+#[test]
+fn signed_prices_and_cross_period_conflicts_match_enumeration() {
+    for seed in 0..192 {
+        let t = trial(seed);
+        let point =
+            solve(&t.p, &t.ids, &t.y, 1e-8, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, exhaustive(&t), "seed {seed}");
+    }
+}
+
+#[test]
+fn never_claim_an_optimum_after_cancellation_or_with_an_unpriced_link() {
+    let mut t = trial(7);
+    let polls = std::cell::Cell::new(0);
+    assert!(
+        solve(&t.p, &t.ids, &t.y, 1e-8, || {
+            polls.set(polls.get() + 1);
+            polls.get() >= 3
+        })
+        .is_none()
+    );
+    assert_eq!(polls.get(), 3);
+    t.y.fill(0.);
+    assert!(solve(&t.p, &t.ids, &t.y, 1e-8, || false).is_none());
+    t.y.fill(f64::NAN);
+    assert!(solve(&t.p, &t.ids, &t.y, 1e-8, || false).is_none());
+}
+
+#[test]
+fn rounded_output_does_not_hide_an_exact_excess() {
+    let tiny = f64::EPSILON / 4.;
+
+    for by_box in [false, true] {
+        let cap = if by_box { 1. } else { 2. };
+        let p = Problem::maximize(
+            vec![20., 10., 1., 0., 0., 0.],
+            Csr::from_triplets(
+                5,
+                6,
+                [
+                    (0, 0, 1.),
+                    (0, 1, tiny),
+                    (0, 4, -1.),
+                    (1, 2, 1.),
+                    (1, 3, 1.),
+                    (1, 5, -1.),
+                    (2, 4, -1.),
+                    (2, 5, 1.),
+                    (3, 0, 1.),
+                    (3, 2, 1.),
+                    (4, 4, 1.),
+                    (4, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![
+                    0.,
+                    0.,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![0., 0., 2., 1., 3. - cap],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 6], vec![1., 1., 1., 1., cap, 2.]).unwrap(),
+        )
+        .unwrap();
+        let point = solve(&p, &[0, 1, 2, 3], &[0., 0., -1., 0., 0.], 1e-8, || false).unwrap();
+        assert_eq!(point.objective, 20.);
+        assert_eq!(&point.x[..3], &[1., 0., 0.]);
+    }
+}
