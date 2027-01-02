@@ -501,7 +501,7 @@ impl<'a> Pump<'a> {
             hint[j] = v;
         }
 
-        jump::from_root(self.p, self.ids, self.lo, self.hi, &hint, || {
+        jump::feasible(self.p, self.ids, self.lo, self.hi, Some(&hint), || {
             stop() || deadline.is_some_and(|t| Instant::now() >= t)
         })
     }

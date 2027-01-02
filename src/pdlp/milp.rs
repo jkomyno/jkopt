@@ -2837,11 +2837,12 @@ fn search(
     });
 
     let problem = projected.as_ref().unwrap_or(problem);
-    let mut solver = if main_tree
+    let linked_totals = main_tree
         && indicators.is_none()
         && hint.is_none()
-        && ramp::linked_totals(problem, integer_columns)
-    {
+        && ramp::linked_totals(problem, integer_columns);
+
+    let mut solver = if linked_totals {
         use super::simplex::{DualPricing, Scaling, Simplex};
         super::auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
         let simplex = Simplex::priced(
@@ -2933,6 +2934,7 @@ fn search(
     }
 
     // Let structure-specific dives run first on bounded models.
+    let mut postponed = false;
     let mixed = !partition && neighborhood::mixed_binary(original, integer_columns);
     let sparse_dive =
         !partition && (integer_columns.len() >= 16 || (integer_columns.len() >= 8 && mixed));
@@ -2953,6 +2955,13 @@ fn search(
         })
         .or_else(|| repair::trial(original, integer_columns, &lo, &hi, dive_stop))
         .or_else(|| {
+            // Repair a first incumbent now. When prices can settle
+            // the entire problem we can skip the exchange passes.
+            if linked_totals {
+                postponed = true;
+                return jump::feasible(original, integer_columns, &lo, &hi, None, dive_stop);
+            }
+
             jump::trial(
                 original,
                 integer_columns,
@@ -3647,6 +3656,28 @@ fn search(
                         break Optimal;
                     }
 
+                    // Resume the deferred dive only if the first
+                    // usable prices did not settle the root.
+                    if at_root
+                        && std::mem::take(&mut postponed)
+                        && !dominated(bound, best)
+                        && !dive_stop()
+                        && let Some(point) = jump::trial(
+                            original,
+                            integer_columns,
+                            &lo,
+                            &hi,
+                            settings.tolerance,
+                            dive_stop,
+                            || {},
+                        )
+                        && sign * point.objective >= bound
+                        && sign * point.objective < best
+                    {
+                        best = sign * point.objective;
+                        result.set_incumbent(point, start);
+                    }
+
                     let split = cuts
                         .split(integer_columns, &lp.x, &lo, &hi)
                         .map(|(j, l, r)| (j, l, r, lp.x[j]));
@@ -3731,7 +3762,7 @@ fn search(
                         };
 
                         if let Some(point) =
-                            jump::from_root(original, integer_columns, &lo, &hi, &lp.x, stop)
+                            jump::feasible(original, integer_columns, &lo, &hi, Some(&lp.x), stop)
                             && sign * point.objective >= bound
                         {
                             result.first_incumbent_time = Some(start.elapsed());

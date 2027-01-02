@@ -352,17 +352,17 @@ fn start<'a>(
     Some(walk)
 }
 
-// Retry a failed construction once, using the fractional root as a
-// guide. Continuous variables keep their LP values during rounding.
-pub(super) fn from_root(
+// Stop at the first repaired assignment. When retrying from the
+// fractional root, continuous variables keep their LP values.
+pub(super) fn feasible(
     p: &Problem,
     ids: &[usize],
     lo: &[f64],
     hi: &[f64],
-    root: &[f64],
+    root: Option<&[f64]>,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let mut walk = start(p, ids, lo, hi, Some(root), &stop)?;
+    let mut walk = start(p, ids, lo, hi, root, &stop)?;
     walk.repair(&[], &stop)?;
     candidate(p, walk.x, ids, 0.)
 }
@@ -489,6 +489,23 @@ mod tests {
     use crate::Bounds;
 
     #[test]
+    fn first_repair_preserves_a_feasible_start_without_polishing() {
+        let p = Problem::maximize(
+            vec![1., 2.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::new(vec![f64::NEG_INFINITY], vec![1.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+        let b = p.var_bounds();
+        let seed = feasible(&p, &[0, 1], b.lower(), b.upper(), None, || false).unwrap();
+        assert_eq!(seed.objective, 0.);
+        let better = trial(&p, &[0, 1], b.lower(), b.upper(), 0., || false, || {}).unwrap();
+        assert_eq!(better.objective, 2.);
+        assert!(feasible(&p, &[0, 1], b.lower(), b.upper(), None, || true).is_none());
+    }
+
+    #[test]
     fn root_retry_repairs_rounding_and_preserves_continuous_values() {
         // Rounding x up violates the row. Reduce y, leaving z untouched.
         let p = Problem::minimize(
@@ -499,7 +516,8 @@ mod tests {
         )
         .unwrap();
 
-        let retry = |x, stop| from_root(&p, &[0], &[0.; 3], &[1.; 3], &[x, 0.5, 0.75], || stop);
+        let retry =
+            |x, stop| feasible(&p, &[0], &[0.; 3], &[1.; 3], Some(&[x, 0.5, 0.75]), || stop);
         assert!(retry(0.75, true).is_none());
         assert!(retry(f64::NAN, false).is_none());
         let point = retry(0.75, false).unwrap();
