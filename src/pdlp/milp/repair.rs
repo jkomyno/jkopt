@@ -130,6 +130,17 @@ pub(super) fn continuous(
         x[j] = x[j].round();
     }
 
+    continuous_rounded(p, ids, x, tolerance, &integer)
+}
+
+// Reuse the walk's integer mask when its assignment is already rounded.
+pub(super) fn continuous_rounded(
+    p: &Problem,
+    ids: &[usize],
+    mut x: Vec<f64>,
+    tolerance: f64,
+    integer: &[bool],
+) -> Option<Incumbent> {
     let vars = p.var_bounds();
     let rows = p.row_bounds();
 

@@ -307,7 +307,15 @@ pub(super) fn trial(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
     }
     let lower = price(p, ids, None, &stop)?;
     let vars = p.var_bounds();
-    let point = jump::trial(p, ids, vars.lower(), vars.upper(), 0., &stop, || {})?;
+    let point = jump::trial(
+        p,
+        ids,
+        (vars.lower(), vars.upper()),
+        0.,
+        &stop,
+        || {},
+        |_| {},
+    )?;
 
     (point.violation == 0. && p.sense().sign() * point.objective == lower && !stop())
         .then_some(point)

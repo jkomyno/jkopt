@@ -422,11 +422,11 @@ pub(super) fn feasible(
 pub(super) fn trial(
     p: &Problem,
     ids: &[usize],
-    lo: &[f64],
-    hi: &[f64],
+    (lo, hi): (&[f64], &[f64]),
     tolerance: f64,
     stop: impl Fn() -> bool,
     found: impl FnOnce(),
+    reserve: impl FnOnce(Incumbent),
 ) -> Option<Incumbent> {
     if !fits(p) {
         // A clipped origin may already satisfy the rows. Check it
@@ -451,11 +451,42 @@ pub(super) fn trial(
         return Some(point);
     }
 
-    let repaired = walk
-        .repair(&[], &stop)
-        .and_then(|()| candidate(p, walk.x.clone(), ids, 0.));
+    let repaired = walk.repair(&[], &stop).and_then(|()| {
+        let (objective, violation) = super::assess_point(p, p.row_bounds(), &mut walk.x, ids, 0.)?;
+        Some(Incumbent {
+            x: walk.x.clone(),
+            objective,
+            violation,
+        })
+    });
     let restart = repaired.is_none();
-    let mut seed = repaired.or_else(|| propagate::trial(&walk, ids, tolerance, &stop))?;
+    let Some(mut seed) = repaired.or_else(|| propagate::trial(&walk, ids, tolerance, &stop)) else {
+        // Try one continuation if the cold walk ran out of work and
+        // propagation failed. A mixed point can need a small continuous
+        // adjustment even when its cached row activities appear feasible.
+        if stop() || ids.len() == walk.x.len() {
+            return None;
+        }
+        if !walk.bad.is_empty() {
+            if walk.budget != 0 {
+                return None;
+            }
+            walk.budget = 2 * p.constraints().nnz();
+            walk.repair(&[], &stop)?;
+        }
+        if !stop()
+            && let Some(point) = super::repair::continuous_rounded(
+                p,
+                ids,
+                walk.x,
+                tolerance.min(1e-10),
+                &walk.integer,
+            )
+        {
+            reserve(point);
+        }
+        return None;
+    };
     found();
 
     if stop() {
@@ -551,6 +582,20 @@ mod tests {
     use super::*;
     use crate::Bounds;
 
+    fn polished(p: &Problem, ids: &[usize]) -> Incumbent {
+        let b = p.var_bounds();
+        trial(
+            p,
+            ids,
+            (b.lower(), b.upper()),
+            0.,
+            || false,
+            || {},
+            |_| panic!(),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn first_repair_preserves_a_feasible_start_without_polishing() {
         let p = Problem::maximize(
@@ -563,7 +608,7 @@ mod tests {
         let b = p.var_bounds();
         let seed = feasible(&p, &[0, 1], b.lower(), b.upper(), None, || false).unwrap();
         assert_eq!(seed.objective, 0.);
-        let better = trial(&p, &[0, 1], b.lower(), b.upper(), 0., || false, || {}).unwrap();
+        let better = polished(&p, &[0, 1]);
         assert_eq!(better.objective, 2.);
         assert!(feasible(&p, &[0, 1], b.lower(), b.upper(), None, || true).is_none());
     }
@@ -648,16 +693,7 @@ mod tests {
         )
         .unwrap();
 
-        let point = trial(
-            &p,
-            &[0, 1],
-            &[0.; 3],
-            &[1., 1., f64::INFINITY],
-            0.,
-            || false,
-            || {},
-        )
-        .unwrap();
+        let point = polished(&p, &[0, 1]);
         assert_eq!(point.x, [1., 1., 0.]);
         assert_eq!(point.objective, 5.);
     }
@@ -711,7 +747,8 @@ mod tests {
             Bounds::new(vec![0.; 3], vec![1.; 3]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2], &[0.; 3], &[1.; 3], 0., || false, || {}).unwrap();
+
+        let point = polished(&p, &[0, 1, 2]);
         assert_eq!(point.x, [1.; 3]);
         assert_eq!(point.objective, 2.);
     }
@@ -728,8 +765,7 @@ mod tests {
         )
         .unwrap();
 
-        let hi = [1., 1., 1., f64::INFINITY];
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &hi, 0., || false, || {}).unwrap();
+        let point = polished(&p, &[0, 1, 2, 3]);
         assert_eq!(point.x[..3], [1.; 3]);
         assert_eq!(point.objective, 2.);
     }
@@ -755,7 +791,17 @@ mod tests {
         )
         .unwrap();
         let b = p.var_bounds();
-        let run = |stop: fn() -> bool| trial(&p, &[0], b.lower(), b.upper(), 0., stop, || {});
+        let run = |stop: fn() -> bool| {
+            trial(
+                &p,
+                &[0],
+                (b.lower(), b.upper()),
+                0.,
+                stop,
+                || {},
+                |_| panic!(),
+            )
+        };
         assert!(run(|| true).is_none());
         let point = run(|| false).unwrap();
         assert_eq!(point.x, [-4., 4.5, 0.5]);
@@ -773,7 +819,8 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], 0., || false, || {}).unwrap();
+
+        let point = polished(&p, &[0, 1, 2, 3]);
         assert_eq!(point.x, [1., 0., 1., 0.]);
         assert_eq!(point.objective, 3.);
     }
@@ -801,7 +848,8 @@ mod tests {
             Bounds::new(vec![0.; 4], vec![1.; 4]).unwrap(),
         )
         .unwrap();
-        let point = trial(&p, &[0, 1, 2, 3], &[0.; 4], &[1.; 4], 0., || false, || {}).unwrap();
+
+        let point = polished(&p, &[0, 1, 2, 3]);
         assert_eq!(point.x, [1.; 4]);
         assert_eq!(point.objective, 6.);
     }
@@ -823,11 +871,11 @@ mod tests {
             let point = trial(
                 &p,
                 &[0, 1],
-                &[0.; 3],
-                &[1.; 3],
+                (&[0.; 3], &[1.; 3]),
                 1e-9,
                 || cancel && found.get(),
                 || found.set(true),
+                |_| panic!(),
             )
             .unwrap();
             assert!(found.get());
@@ -840,6 +888,39 @@ mod tests {
     }
 
     #[test]
+    fn recheck_small_residuals_without_starting_a_dive_from_them() {
+        // The unbounded column prevents propagation. Only the continuous
+        // variable can absorb the small residual after exact repair fails.
+        for (row, tolerance, valid) in [(1, 1e-8, true), (1, 1e-14, false), (0, 1e-8, false)] {
+            let p = Problem::minimize(
+                vec![1., 1.],
+                Csr::from_triplets(1, 2, [(0, row, 1.)]).unwrap(),
+                Bounds::equal_to(vec![1e-12]).unwrap(),
+                Bounds::new(vec![0.; 2], vec![1., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+            let b = p.var_bounds();
+            let mut spare = None;
+            let immediate = trial(
+                &p,
+                &[0],
+                (b.lower(), b.upper()),
+                tolerance,
+                || false,
+                || panic!(),
+                |point| spare = Some(point),
+            );
+            assert!(immediate.is_none());
+            assert_eq!(spare.is_some(), valid);
+
+            if let Some(point) = spare {
+                assert_eq!(point.x, [0., 1e-12]);
+                assert_eq!(point.violation, 0.);
+            }
+        }
+    }
+
+    #[test]
     fn tiny_residual_in_cached_activity_is_not_a_feasible_point() {
         let p = Problem::minimize(
             vec![1.],
@@ -848,6 +929,6 @@ mod tests {
             Bounds::nonnegative(1),
         )
         .unwrap();
-        assert!(trial(&p, &[0], &[0.], &[1.], 0., || false, || {}).is_none());
+        assert!(trial(&p, &[0], (&[0.], &[1.]), 0., || false, || {}, |_| panic!()).is_none());
     }
 }

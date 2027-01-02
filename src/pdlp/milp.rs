@@ -2945,6 +2945,7 @@ fn search(
     }
 
     // Let structure-specific dives run first on bounded models.
+    let mut reserve = None;
     let mut postponed = false;
     let mixed = !partition && neighborhood::mixed_binary(original, integer_columns);
     let sparse_dive =
@@ -2976,11 +2977,11 @@ fn search(
             jump::trial(
                 original,
                 integer_columns,
-                &lo,
-                &hi,
+                (&lo, &hi),
                 settings.tolerance,
                 dive_stop,
                 || first = Some(start.elapsed()),
+                |point| reserve = Some((point, start.elapsed())),
             )
         })
         && sign * point.objective >= bound
@@ -3676,11 +3677,11 @@ fn search(
                         && let Some(point) = jump::trial(
                             original,
                             integer_columns,
-                            &lo,
-                            &hi,
+                            (&lo, &hi),
                             settings.tolerance,
                             dive_stop,
                             || {},
+                            |point| reserve = Some((point, start.elapsed())),
                         )
                         && sign * point.objective >= bound
                         && sign * point.objective < best
@@ -4413,7 +4414,27 @@ fn search(
         l.export(brancher);
     }
 
-    if let Some(global) = lowest(bound, closed, best, &path, &queue, &pool) {
+    let global = lowest(bound, closed, best, &path, &queue, &pool);
+
+    // Keep this fallback out of branching and pruning. It may improve
+    // an interrupted result only after checking the entire frontier.
+    if let Some((point, when)) = reserve
+        && sign * point.objective >= global.unwrap_or(f64::NEG_INFINITY)
+    {
+        if matches!(result.status, TimeLimit | NodeLimit | IterationLimit)
+            && sign * point.objective < best
+        {
+            best = sign * point.objective;
+            result.incumbent = Some(point);
+        }
+
+        if result.incumbent.is_some() {
+            result.first_incumbent_time =
+                Some(result.first_incumbent_time.map_or(when, |t| t.min(when)));
+        }
+    }
+
+    if let Some(global) = global {
         // A stronger start can change the plunge order and lose a
         // proof under a fixed node budget. Keep the repacked schedule
         // for the final comparison against the entire frontier.
