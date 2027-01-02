@@ -171,7 +171,7 @@ impl Class {
         // Slack columns start in the basis. Each customer chooses
         // at most one plan, with each scarce resource priced once.
         // Reuse the same allocation across both classes and all
-        // masks. Allow for slacks and two rounds of plan pairs.
+        // masks. Allow for slacks and four choices per customer.
         work.columns.clear();
         work.columns.reserve(k + 4 * n);
         let mut lp = Master::new(k, qty, &mut work.columns);
@@ -211,20 +211,42 @@ impl Class {
             let start = work.columns.len();
 
             for (i, c) in self.customers.iter().enumerate() {
-                // Give the master an alternate plan when a scarce
-                // resource prices the first choice out. Only the
-                // strongest profit contributes to the exact bound.
-                let mut plans = [(0, Plan::default()); 2];
+                // A restricted calendar inherits prices from all dates.
+                // Offer a wider first choice when a cheap date disappears.
+                // A plan using only regular vehicles remains available even
+                // if the price of every discounted truck rises.
+                let first = round == 0;
+                let count = if first && allow != (1 << data.days) - 1 {
+                    4
+                } else {
+                    2
+                };
+
+                let mut top = [(0, Plan::default()); 4];
+                let plans = &mut top[..count];
+                let mut regular = (0, Plan::default());
                 c.profiles(data.days, allow, prices, 1, |p, v| {
-                    if v > plans[0].0 {
-                        plans = [(v, p), plans[0]];
-                    } else if v > plans[1].0 {
-                        plans[1] = (v, p);
+                    if first && p.cheap == 0 && v > regular.0 {
+                        regular = (v, p);
+                    }
+
+                    if v > plans[count - 1].0 {
+                        let j = plans.partition_point(|(gain, _)| *gain >= v);
+                        plans.copy_within(j..count - 1, j + 1);
+                        plans[j] = (v, p);
                     }
                 });
+                // Only the maximum contributes to the exact bound.
                 value -= plans[0].0;
 
-                for (gain, plan) in plans {
+                if round + 1 == ROUNDS {
+                    continue;
+                }
+
+                if plans.contains(&regular) {
+                    regular.0 = 0;
+                }
+                for (gain, plan) in plans.iter().copied().chain([regular]) {
                     if gain == 0 {
                         break;
                     }
