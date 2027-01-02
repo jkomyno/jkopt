@@ -37,6 +37,13 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn stock(&mut self, stock: [u32; PRODUCTS]) {
+        self.keep(Rates {
+            stock,
+            ..Default::default()
+        });
+    }
+
     pub(super) fn record(&mut self, flow: &Flow, slots: &[[usize; 3]]) {
         let mut rates = Rates::default();
 

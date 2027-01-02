@@ -29,17 +29,14 @@ pub(super) struct Trip<'a> {
 // that permits them. Cache only completed minima for this class.
 pub(super) struct Unreserved<'a> {
     trucks: &'a Trucks,
-    abundant: bool,
     recent: [Assignment; 24],
     saved: usize,
 }
 
 impl<'a> Unreserved<'a> {
     pub(super) fn new(trucks: &'a Trucks) -> Self {
-        let g = &trucks.classes[1];
         Self {
             trucks,
-            abundant: g.supply.iter().zip(g.demand).all(|(&x, y)| x >= y),
             recent: [Assignment::default(); 24],
             saved: 0,
         }
@@ -66,17 +63,7 @@ impl<'a> Unreserved<'a> {
             fixed: 0,
         };
 
-        let answer = if self.abundant
-            && let Some(fit) = trip.independent()
-        {
-            if !budget.step() {
-                return None;
-            }
-
-            (fit.bill < limit).then_some(fit)
-        } else {
-            trip.fit(flow, history, limit, budget)?
-        };
+        let answer = trip.fit(flow, history, limit, budget)?;
         if let Some(v) = answer {
             self.recent[self.saved % self.recent.len()] = v;
             self.saved += 1;
@@ -114,44 +101,104 @@ impl Trip<'_> {
         price * self.trucks.scale
     }
 
-    // When the class has abundant stock, every order can take its
-    // best available date independently. If those quantities also
-    // fit one vehicle at each stop the relaxation is tight.
-    fn independent(&self) -> Option<Assignment> {
+    // When both stock and trucks are scarce this shortcut usually
+    // fails. Reuse an existing tariff or solve the flow directly.
+    fn try_independent(&self) -> bool {
+        let c = self.class;
+
+        if c.demand.iter().zip(c.supply).all(|(&q, s)| q <= s) {
+            return true;
+        }
+        let volume = c.volume();
+        (0..self.trucks.days).all(|t| self.trucks.large[t] >= volume)
+    }
+
+    // Ignoring capacities, the earliest available visit is best
+    // for every order. Assign each stock pool to these claims from
+    // highest to lowest saving. If the loads fit one vehicle at each
+    // stop, they realize the resulting bound without a flow solve.
+    fn independent(&self, history: &mut History) -> Option<Assignment> {
         let data = self.trucks;
-        let mut room = data.large;
+        let mut regular = data.large;
         let mut small = data.capacity.map(|r| r[0]);
-        let mut plan = self.plan;
-        plan.bill = self.base();
 
-        for (c, &stops) in self.class.customers.iter().zip(&plan.stops) {
-            for item in c.products() {
-                let mut best = 0;
-                let mut at = 0;
+        for (t, v) in regular.iter_mut().enumerate().take(data.days) {
+            if data.regular[t] == 1 && self.reserved & (1 << t) != 0 {
+                *v = 0;
+            }
+        }
 
-                for t in (0..data.days).rev() {
-                    if stops.visits(t) && item.saved[t] > best {
-                        best = item.saved[t];
-                        at = t;
-                    }
+        // At most eight periods with per-period demands and
+        // penalties at most 2^20, so their sums fit in u32.
+        #[derive(Default, Copy, Clone)]
+        struct Claim {
+            value: u32,
+            due: u32,
+            stock: u8,
+            day: u8,
+            cheap: bool,
+        }
 
-                    if best > 0 {
-                        let free = if stops.small(at) {
-                            &mut small[at]
-                        } else {
-                            &mut room[at]
+        let mut claims = [Claim::default(); CLIENTS * PRODUCTS * PERIODS];
+        let mut n = 0;
+
+        for (c, &stops) in self.class.customers.iter().zip(&self.plan.stops) {
+            for p in c.products() {
+                let mut due = 0;
+
+                for t in 0..data.days {
+                    due += p.demand[t];
+
+                    if due > 0 && stops.visits(t) && p.saved[t] > 0 {
+                        claims[n] = Claim {
+                            value: p.saved[t] as u32,
+                            due: due as u32,
+                            stock: p.stock as u8,
+                            day: t as u8,
+                            cheap: stops.small(t),
                         };
-                        *free -= item.demand[t] * item.weight;
 
-                        if *free < 0 {
-                            return None;
-                        }
-
-                        plan.bill -= best * item.demand[t] * data.scale;
+                        n += 1;
+                        due = 0;
                     }
                 }
             }
         }
+
+        let mut rates = [0; PRODUCTS];
+        let mut stock = self.class.supply;
+        let mut plan = self.plan;
+        plan.bill = self.base();
+        claims[..n].sort_unstable_by_key(|r| std::cmp::Reverse(r.value));
+
+        for r in &claims[..n] {
+            let k = usize::from(r.stock);
+            let t = usize::from(r.day);
+            let q = i64::from(r.due).min(stock[k]);
+            stock[k] -= q;
+
+            // Keep the marginal value of the first unit displaced
+            // from each pool, in volume units as in the flow dual.
+            if q < i64::from(r.due) && rates[k] == 0 {
+                let v = i64::from(r.value) * (data.scale / self.class.weight[k]);
+                rates[k] = u32::try_from(v).unwrap_or(u32::MAX);
+            }
+
+            let left = if r.cheap {
+                &mut small[t]
+            } else {
+                &mut regular[t]
+            };
+            *left -= q * self.class.weight[k];
+
+            if *left < 0 {
+                return None;
+            }
+
+            plan.bill -= q * i64::from(r.value) * data.scale;
+        }
+
+        history.stock(rates);
 
         Some(plan)
     }
@@ -242,6 +289,15 @@ impl Trip<'_> {
         limit: i64,
         budget: &mut Budget<'_>,
     ) -> Option<Option<Assignment>> {
+        if self.fixed == 0 && self.try_independent() {
+            if !budget.step() {
+                return None;
+            }
+
+            if let Some(plan) = self.independent(history) {
+                return Some((plan.bill < limit).then_some(plan));
+            }
+        }
         if self.fixed == 0 && history.excludes(self, limit, budget)? {
             return Some(None);
         }
@@ -430,5 +486,93 @@ impl Trucks {
             }
         }
         Some(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Customer, tests::single_date};
+    use super::*;
+
+    #[test]
+    fn stock_priority_matches_volume_flow_for_every_returned_plan() {
+        let mut flow = Flow::default();
+        let mut plenty = 0;
+        let mut scarce = 0;
+
+        for seed in 0..256 {
+            let mut data = single_date(seed);
+            data.days = 4;
+            let g = &mut data.classes[0];
+            g.customers.clear();
+            g.base = 0;
+            g.demand = [0; PRODUCTS];
+            g.weight = [2, 3, 0, 0];
+            g.supply = [seed % 27 + 1, 21 + seed % 9, 0, 0];
+            let mut plan = Assignment::default();
+
+            for j in 0..4 {
+                let mut c = Customer {
+                    count: 2,
+                    ..Default::default()
+                };
+
+                for t in (0..data.days).rev() {
+                    let r = seed * 17 + 13 * j as i64 + 19 * t as i64;
+                    c.fee[0][t] = r % 9;
+                    c.fee[1][t] = 1 + r % 13;
+
+                    if r % 4 == 0 {
+                        plan.stops[j].cheap |= 1 << t;
+                    } else if r % 4 != 3 {
+                        plan.stops[j].full |= 1 << t;
+                    }
+
+                    for (k, p) in c.items[..2].iter_mut().enumerate() {
+                        p.stock = k;
+                        p.weight = g.weight[k];
+                        p.demand[t] = (3 * r + k as i64) % 4;
+                        p.saved[t] = p.saved[t + 1] + (r + 3 * k as i64) % 11;
+                        g.demand[k] += p.demand[t];
+                        g.base += p.demand[t] * p.saved[t];
+                    }
+                }
+                g.customers.push(c);
+            }
+            if seed % 3 == 0 {
+                g.supply = g.demand;
+            }
+
+            for room in [5, 105] {
+                data.large = [room; PERIODS];
+                data.capacity = [[room, 0, 0]; PERIODS];
+                let trip = Trip {
+                    trucks: &data,
+                    class: &data.classes[0],
+                    plan,
+                    reserved: seed as u16 & 15,
+                    fixed: 0,
+                };
+
+                let mut history = History::default();
+                let Some(answer) = trip.independent(&mut history) else {
+                    continue;
+                };
+
+                let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
+                let mut budget = super::super::tests::budget();
+                let cost = trip.run(&mut flow, &mut arcs, None, &mut budget).unwrap();
+                assert_eq!(history.excludes(&trip, cost, &mut budget), Some(true));
+                assert_eq!(history.excludes(&trip, cost + 1, &mut budget), Some(false));
+                assert_eq!(answer.bill, cost, "{seed} {room}");
+
+                if seed % 3 == 0 {
+                    plenty += 1;
+                } else {
+                    scarce += 1;
+                }
+            }
+        }
+        assert!(plenty > 25 && scarce > 50, "{plenty} {scarce}");
     }
 }

@@ -110,6 +110,15 @@ impl Offers {
 const MASKS: usize = 1 << PERIODS;
 
 impl Class {
+    fn volume(&self) -> i64 {
+        self.demand
+            .iter()
+            .zip(self.supply)
+            .zip(self.weight)
+            .map(|((&q, s), w)| q.min(s) * w)
+            .sum()
+    }
+
     // At fixed prices every profile that uses the designated vehicle
     // on dates D is available to every assignment containing D. Keep
     // the best profit by D, then take subset maxima. Each customer

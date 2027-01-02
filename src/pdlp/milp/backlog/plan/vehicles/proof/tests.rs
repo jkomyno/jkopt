@@ -10,7 +10,7 @@ fn fleet(seed: usize) -> Fleet {
     Fleet::read(&p, &o).unwrap()
 }
 
-fn budget() -> Budget<'static> {
+pub(super) fn budget() -> Budget<'static> {
     Budget {
         nodes: u64::MAX,
         tolerance: 1e-8,
