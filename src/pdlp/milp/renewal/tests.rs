@@ -18,6 +18,10 @@ fn fixture(seed: usize, inverted: bool) -> Problem {
 }
 
 fn with_outputs(seed: usize, inverted: bool, output: [[usize; 2]; 2]) -> Problem {
+    with_first_charge(seed, inverted, output, 1.)
+}
+
+fn with_first_charge(seed: usize, inverted: bool, output: [[usize; 2]; 2], first: f64) -> Problem {
     let n = 14 * DAYS + 4;
     let mut cost = vec![0.; n];
 
@@ -78,10 +82,10 @@ fn with_outputs(seed: usize, inverted: bool, output: [[usize; 2]; 2]) -> Problem
             } else {
                 row(f64::NEG_INFINITY, b as f64, group);
             }
-            let purchase = if g == 0 { 7. } else { 4. };
+            let purchase = if g == 0 { 8. } else { 5. };
             bill.extend([
-                (buy, purchase),
-                (young, 1.),
+                (buy, purchase - first),
+                (young, first),
                 (old, 2.),
                 (sale, g as f64 - 4.),
                 (flag, 2. - g as f64),
@@ -173,6 +177,28 @@ fn replacing_a_unit_respects_setup_resale_and_both_demands() {
         }
     }
     assert!(positive > 0);
+}
+
+#[test]
+fn the_purchase_can_pay_any_part_of_first_use() {
+    // All three bills charge 8 and 5 for new stock. A first-use
+    // charge may exceed maintenance or include a rebate.
+    let output = [[4, 4], [3, 3]];
+
+    for seed in 0..17 {
+        let expected = enumerate(seed, 0, [1, 0, 1, 0], output) as f64;
+
+        for first in [4.75, 3., -0.5] {
+            let p = with_first_charge(seed, false, output, first);
+            let ids = (0..p.num_vars()).collect::<Vec<_>>();
+            let Some(Outcome::Schedule(point, bound)) = trial(&p, &ids, 1e-9, |_| false, || {})
+            else {
+                panic!("expected a schedule for seed {seed} and charge {first}");
+            };
+            assert_eq!(point.violation, 0.);
+            assert_eq!((point.objective, bound), (expected, expected));
+        }
+    }
 }
 
 #[test]

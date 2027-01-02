@@ -360,7 +360,10 @@ impl Ledger<'_> {
         } else {
             0
         };
-        let purchase = self.price(buy)?;
+        // Purchase and first use are equal. Their combined price is
+        // paid once. Only older stock competes for retention, so a
+        // charge moved between these columns cannot affect dominance.
+        let purchase = self.price(buy)? + self.price(fresh)?;
         let mut credit = [0; LIFE];
         let mut keep = [0; LIFE];
         let mut capacity = [0; LIFE];
@@ -378,13 +381,18 @@ impl Ledger<'_> {
         for (i, &j) in active[..life].iter().enumerate() {
             let j = usize::from(j);
             capacity[i] = integer(coefficient(self.p, g.row, j)?)?;
-            keep[i] = self.price(j)?;
 
-            if capacity[i] == 0 || keep[i] < 0 || (i > 0 && keep[i - 1] > keep[i]) {
+            if capacity[i] == 0 {
                 return None;
             }
+            if i > 0 {
+                keep[i] = self.price(j)?;
+
+                if keep[i - 1] > keep[i] {
+                    return None;
+                }
+            }
         }
-        let purchase = purchase + keep[0];
 
         if purchase <= 0 || fixed < 0 {
             return None;
