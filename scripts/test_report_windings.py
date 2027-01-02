@@ -464,10 +464,7 @@ class TimetableTrials(unittest.TestCase):
                 )
         self.assertFalse(expected)
 
-    def check_schedules(
-        self, table, opts, counts, *, better_points=0, same_work=False,
-        screening=False, walk_bounds=False, replays=None, priced=None,
-    ):
+    def schedule_pairs(self, table, opts):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED
         rounds = int(opts[opts.index("--rounds") + 1])
@@ -484,9 +481,6 @@ class TimetableTrials(unittest.TestCase):
             cases = list(
                 public(None, exact=True) if suite == "public" else models(suite, seed)
             )
-        self.assertEqual(len(cases) * rounds, counts[0])
-        wins = {"baseline": 0, "jkopt": 0}
-        bound_changes = improved = 0
         with table.open() as stream:
             rows = csv.DictReader(stream, delimiter="\t")
             for repeat in range(rounds):
@@ -527,77 +521,86 @@ class TimetableTrials(unittest.TestCase):
                             row["status"] == "Optimal" and float(row["solve_s"]) <= 1
                         )
                         self.assertEqual(row["accepted"], str(int(passed)))
-                        wins[label] += passed
                         pair[label] = row
-                    a, b = pair["baseline"], pair["jkopt"]
-                    if priced is not None:
-                        for k in ("objective", "residual", "status", "accepted"):
-                            self.assertEqual(a[k], b[k])
-                        if a["status"] == "TimeLimit":
-                            for row in (a, b):
-                                key = (table.stem, row["name"], row["round"], row["solver"])
-                                self.assertNotIn(key, priced)
-                                priced[key] = row
-                        else:
-                            self.assertGreaterEqual(float(b["bound"]) + TOL, float(a["bound"]))
-                            for k in ("nodes", "iterations"):
-                                self.assertLessEqual(int(b[k]), int(a[k]))
-                        bound_changes += float(b["bound"]) > float(a["bound"]) + TOL
-                        continue
-                    if replays is not None:
-                        # Under a deadline, the two solvers can stop at different
-                        # pivots. Count those bounds separately and replay the
-                        # differing runs at both pivot limits.
-                        for key in ("objective", "status", "residual"):
-                            self.assertEqual(a[key], b[key])
-                        if a["status"] == "TimeLimit":
-                            if a["bound"] != b["bound"]:
-                                bound_changes += 1
-                                for row in (a, b):
-                                    key = (table.stem, row["name"], row["solver"], row["iterations"])
-                                    self.assertNotIn(key, replays)
-                                    replays[key] = row
-                        else:
-                            for key in ("bound", "nodes", "iterations"):
-                                self.assertEqual(a[key], b[key])
-                        continue
-                    self.assertGreaterEqual(b["accepted"], a["accepted"])
-                    if walk_bounds:
-                        self.assertEqual(a["status"], b["status"])
-                        self.assertGreaterEqual(
-                            float(b["bound"]) + TOL, float(a["bound"])
-                        )
-                        self.assertAlmostEqual(
-                            float(a["objective"]), float(b["objective"]), delta=TOL
-                        )
-                    elif a["objective"] != b["objective"]:
-                        limit = "NodeLimit" if screening else "TimeLimit"
-                        self.assertEqual((a["status"], b["status"]), (limit, limit))
-                        self.assertLess(float(b["objective"]), float(a["objective"]))
-                        improved += 1
-                    self.assertGreaterEqual(float(b["bound"]), float(a["bound"]) - 1e-8)
-                    if same_work:
-                        self.assertEqual(a["status"], b["status"])
-                        self.assertEqual(a["bound"], b["bound"])
-                        if a["status"] != "TimeLimit":
-                            for key in ("nodes", "iterations"):
-                                self.assertEqual(a[key], b[key])
-                    if walk_bounds and cap <= 8:
-                        self.assertEqual((int(a["nodes"]), int(b["nodes"])), (cap, cap))
-                        if pivots is not None:
-                            self.assertLessEqual(int(b["iterations"]), pivots)
-                    elif pivots is not None:
-                        self.assertLess(int(b["nodes"]), int(a["nodes"]))
-                        self.assertLess(int(b["instructions"]), int(a["instructions"]))
-                    if not walk_bounds and (
-                        pivots is not None or (not screening and cap < 1_000_000_000)
-                    ):
-                        self.assertLessEqual(int(b["iterations"]), int(a["iterations"]))
-                    if screening or cap < 1_000_000_000:
-                        bound_changes += float(b["bound"]) > float(a["bound"]) + 1e-8
+                    yield pair["baseline"], pair["jkopt"], cap, pivots
             self.assertIsNone(next(rows, None))
+
+    def check_schedules(
+        self, table, opts, counts, *, better_points=0, same_work=False,
+        screening=False, walk_bounds=False, replays=None, priced=None,
+    ):
+        trials = before = after = bound_changes = improved = 0
+        for a, b, cap, pivots in self.schedule_pairs(table, opts):
+            trials += 1
+            before += int(a["accepted"])
+            after += int(b["accepted"])
+            if priced is not None:
+                for k in ("objective", "residual", "status", "accepted"):
+                    self.assertEqual(a[k], b[k])
+                if a["status"] == "TimeLimit":
+                    for row in (a, b):
+                        key = (table.stem, row["name"], row["round"], row["solver"])
+                        self.assertNotIn(key, priced)
+                        priced[key] = row
+                else:
+                    self.assertGreaterEqual(float(b["bound"]) + TOL, float(a["bound"]))
+                    for k in ("nodes", "iterations"):
+                        self.assertLessEqual(int(b[k]), int(a[k]))
+                bound_changes += float(b["bound"]) > float(a["bound"]) + TOL
+                continue
+            if replays is not None:
+                # Under a deadline, the two solvers can stop at different
+                # pivots. Count those bounds separately and replay the
+                # differing runs at both pivot limits.
+                for key in ("objective", "status", "residual"):
+                    self.assertEqual(a[key], b[key])
+                if a["status"] == "TimeLimit":
+                    if a["bound"] != b["bound"]:
+                        bound_changes += 1
+                        for row in (a, b):
+                            key = (table.stem, row["name"], row["solver"], row["iterations"])
+                            self.assertNotIn(key, replays)
+                            replays[key] = row
+                else:
+                    for key in ("bound", "nodes", "iterations"):
+                        self.assertEqual(a[key], b[key])
+                continue
+            self.assertGreaterEqual(b["accepted"], a["accepted"])
+            if walk_bounds:
+                self.assertEqual(a["status"], b["status"])
+                self.assertGreaterEqual(
+                    float(b["bound"]) + TOL, float(a["bound"])
+                )
+                self.assertAlmostEqual(
+                    float(a["objective"]), float(b["objective"]), delta=TOL
+                )
+            elif a["objective"] != b["objective"]:
+                limit = "NodeLimit" if screening else "TimeLimit"
+                self.assertEqual((a["status"], b["status"]), (limit, limit))
+                self.assertLess(float(b["objective"]), float(a["objective"]))
+                improved += 1
+            self.assertGreaterEqual(float(b["bound"]), float(a["bound"]) - 1e-8)
+            if same_work:
+                self.assertEqual(a["status"], b["status"])
+                self.assertEqual(a["bound"], b["bound"])
+                if a["status"] != "TimeLimit":
+                    for key in ("nodes", "iterations"):
+                        self.assertEqual(a[key], b[key])
+            if walk_bounds and cap <= 8:
+                self.assertEqual((int(a["nodes"]), int(b["nodes"])), (cap, cap))
+                if pivots is not None:
+                    self.assertLessEqual(int(b["iterations"]), pivots)
+            elif pivots is not None:
+                self.assertLess(int(b["nodes"]), int(a["nodes"]))
+                self.assertLess(int(b["instructions"]), int(a["instructions"]))
+            if not walk_bounds and (
+                pivots is not None or (not screening and cap < 1_000_000_000)
+            ):
+                self.assertLessEqual(int(b["iterations"]), int(a["iterations"]))
+            if screening or cap < 1_000_000_000:
+                bound_changes += float(b["bound"]) > float(a["bound"]) + 1e-8
         self.assertEqual(improved, better_points)
-        self.assertEqual((wins["baseline"], wins["jkopt"], bound_changes), counts[1:])
+        self.assertEqual((trials, before, after, bound_changes), counts)
 
 
 if __name__ == "__main__":
