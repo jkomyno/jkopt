@@ -548,6 +548,42 @@ impl Factor {
                 && self.update_nnz > self.factor_nnz.max(n).saturating_mul(2))
     }
 
+    // The row permutation is dead after both transposes are built.
+    // Save the reordered parent columns and weights in its buffer.
+    pub(super) fn save_probe(&mut self, basic: &[usize], weights: &[f64]) {
+        let Some(scratch) = &mut self.rebuild else {
+            return;
+        };
+        debug_assert!(self.updates.pivots.is_empty());
+        debug_assert!(scratch.pivots.capacity() >= basic.len());
+        debug_assert!(scratch.pivots.is_empty());
+        scratch
+            .pivots
+            .extend(basic.iter().copied().zip(weights.iter().copied()));
+    }
+
+    // Undo the child's eta updates. A rebuild, including a failed
+    // one, clears the saved permutation and requires a fresh factorization.
+    pub(super) fn rewind_probe(&mut self, basic: &mut [usize], weights: &mut [f64]) -> bool {
+        let Some(scratch) = &self.rebuild else {
+            return false;
+        };
+
+        if scratch.pivots.is_empty() {
+            return false;
+        }
+        debug_assert_eq!(scratch.pivots.len(), basic.len());
+        for (i, &(j, w)) in scratch.pivots.iter().enumerate() {
+            basic[i] = j;
+            weights[i] = w;
+        }
+
+        self.updates.clear();
+        self.update_nnz = 0;
+        self.readers.clear();
+        true
+    }
+
     // Factor the current basis with threshold Markowitz pivoting. Store
     // the basic columns and their edge weights in pivot row order, so
     // forward and transpose solves need no explicit permutations.
@@ -626,6 +662,7 @@ impl Factor {
 
         for left in (1..=matrix.columns.len()).rev() {
             let Some((k, p)) = matrix.choose() else {
+                pivots.clear();
                 return false;
             };
 
@@ -732,6 +769,9 @@ impl Factor {
             &mut self.transpose,
             &mut matrix.positions,
         );
+        // A nonempty pivot buffer between rebuilds is reserved
+        // for the original basis of a batch of probe LPs.
+        pivots.clear();
         // Keep small reusable buffers. Discard excess capacity from
         // dense columns as soon as the new factors are complete.
         workspace.retain(|v| v.capacity() <= 32);
@@ -1295,6 +1335,42 @@ mod tests {
         }
         assert!(indexed.columns[0].entries.is_empty());
         assert_eq!(slots[..4], [u32::MAX; 4]);
+    }
+
+    #[test]
+    fn probe_updates_rewind_until_a_successful_or_failed_refactor() {
+        let columns =
+            Csr::from_triplets(3, 2, [(0, 0, 1.), (1, 0, 2.), (2, 0, 1.), (2, 1, 2.)]).unwrap();
+
+        let mut factor = Factor::default();
+
+        for next in [[0, 2], [0, 1]] {
+            let mut basic = [2, 0];
+            let mut weights = [4., 7.];
+            assert!(factor.rebuild(&columns, &mut basic, &mut weights));
+            let original = (basic, weights);
+            factor.save_probe(&basic, &weights);
+
+            for _ in 0..2 {
+                factor.update(0, &[2., 3.], &[0, 1]);
+                assert!(factor.has_updates());
+                basic.fill(3);
+                weights.fill(1.);
+                assert!(factor.rewind_probe(&mut basic, &mut weights));
+                assert_eq!((basic, weights), original);
+                assert!(!factor.has_updates());
+                let mut rhs = [5., 6.];
+                factor.solve(&mut rhs);
+                assert_eq!(rhs, basic.map(|j| if j == 0 { 2. } else { 3. }));
+            }
+
+            basic = next;
+            assert_eq!(
+                factor.rebuild(&columns, &mut basic, &mut weights),
+                next == [0, 2]
+            );
+            assert!(!factor.rewind_probe(&mut basic, &mut weights));
+        }
     }
 
     #[test]

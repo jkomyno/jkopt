@@ -509,7 +509,7 @@ fn evaluate(
     };
     child.set_var_interval(v.j, lo, hi)?;
     *column = v.j;
-    simplex.extend_basis(child, parent);
+    simplex.start_probe(child, parent);
 
     let mut settings = settings.clone();
     settings.time_limit = settings

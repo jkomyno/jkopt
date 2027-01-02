@@ -1282,6 +1282,21 @@ impl Simplex {
         );
     }
 
+    // Private to a single batch of probes with the same parent.
+    pub(super) fn start_probe(&mut self, problem: &Problem, parent: &Self) {
+        debug_assert_eq!(self.status.len(), parent.status.len());
+        if self.factor.rewind_probe(&mut self.basic, &mut self.weights) {
+            self.status.copy_from_slice(&parent.status);
+            self.cold = false;
+        } else {
+            self.extend_basis(problem, parent);
+
+            if !self.cold {
+                self.factor.save_probe(&self.basic, &self.weights);
+            }
+        }
+    }
+
     pub(super) fn extend_basis(&mut self, problem: &Problem, parent: &Self) {
         let (variables, rows) = parent.basis();
         self.restore(
