@@ -396,14 +396,15 @@ pub(super) fn trial(
             bounds.lower()[j] != 0. && reduce::consecutive(bounds.lower()[j], bounds.upper()[j])
         });
 
-    let shifted_wide = || {
+    let shifted_wide = |model: &Problem| {
+        let bounds = model.var_bounds();
         bounds
             .lower()
             .iter()
             .zip(bounds.upper())
             .any(|(&l, &h)| reduce::movable(l, h) && !reduce::consecutive(l, h))
     };
-    let moved = if permitted == Tree::Disabled || shifted_switch && !shifted_wide() {
+    let moved = if permitted == Tree::Disabled || shifted_switch && !shifted_wide(parent) {
         None
     } else {
         reduce::translate(parent, ids, None, settings.tolerance.min(1e-8), expired)
@@ -512,7 +513,13 @@ pub(super) fn trial(
                 if let Some(c) = change {
                     c.expand(&mut x);
                 }
+
                 if let Some(q) = sparse {
+                    // Price cancellation may also have exposed an
+                    // exact shift. Undo it before comparing costs.
+                    if reduce::move_point(q, problem, &mut x) {
+                        *cost = super::point_objective(problem, &x);
+                    }
                     charges::reconcile(problem, q, &mut x, cost, settings.tolerance);
                 }
 
@@ -569,6 +576,16 @@ pub(super) fn trial(
         return Ok(false);
     };
 
+    // A dense bill can round the price of changing origins even
+    // when the same shift fits the equivalent sparse objective.
+    // Recheck the surviving quantities after any partial translation.
+    let sparse = if permitted != Tree::Disabled && shifted_wide(&sparse) {
+        reduce::translate(&sparse, ids, None, settings.tolerance.min(1e-8), expired)
+            .unwrap_or(sparse)
+    } else {
+        sparse
+    };
+
     if inspect(Some(&sparse))? {
         return Ok(true);
     }
@@ -593,7 +610,7 @@ pub(super) fn trial(
         // When only wider domains changed origin, keep the parent
         // tree if its prices rule out an exact reversal. Repricing
         // the switches alone would leave the quantity shift unresolved.
-        if (moved.is_some() || shifted_switch || !shifted_wide())
+        if (moved.is_some() || shifted_switch || !shifted_wide(&sparse))
             && let Some(change) = polarity::restore(&sparse, ids, &expired)
         {
             return visit(Some(&sparse), None, Some(&change), true);
@@ -801,6 +818,41 @@ mod tests {
             let (solved, answer, _) = retry(&p, &ids, mode, 64);
             assert!(!solved);
             assert_eq!(answer.nodes, 0);
+        }
+    }
+
+    #[test]
+    fn cancelling_a_balance_can_make_a_quantity_shift_exact() {
+        // x+y+w+z = 3. Removing a charge of -1/2 leaves just z.
+        // Moving z to [0,5] first would round the constant at 1.25.
+        let tail = f64::EPSILON / 2.;
+        let p = Problem::minimize(
+            vec![-0.5, -0.5, -0.5, 0.5],
+            Csr::from_triplets(1, 4, (0..4).map(|j| (0, j, 1.))).unwrap(),
+            Bounds::equal_to(vec![3.]).unwrap(),
+            Bounds::new(vec![0., 0., 0., 1.], vec![1., 1., 1., 6.]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(0.75 + tail)
+        .unwrap();
+
+        let ids = [0, 1, 2];
+        assert!(reduce::translate(&p, &ids, None, 1e-8, || false).is_none());
+        let sparse = charges::restore(&p, &ids, || false).unwrap();
+        assert_eq!(sparse.objective(), [0., 0., 0., 1.]);
+        let centered = reduce::translate(&sparse, &ids, None, 1e-8, || false).unwrap();
+        assert_eq!(centered.offset(), 0.25 + tail);
+
+        for mode in [Tree::Any, Tree::Coupled] {
+            let (solved, answer, _) = retry(&p, &ids, mode, 1);
+            assert!(solved, "{answer:?}");
+            assert_eq!(answer.status, MilpStatus::Optimal);
+            assert_eq!(answer.nodes, 0);
+            let point = answer.incumbent.unwrap();
+            assert_eq!(point.x[3], 1.);
+            assert_eq!(point.x[..3].iter().sum::<f64>(), 2.);
+            assert_eq!(point.objective, 0.25 + tail);
+            assert_eq!(point.violation, 0.);
         }
     }
 
