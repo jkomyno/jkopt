@@ -472,10 +472,11 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   on 63 orders of `dell` including `65534886`. A separate probe at
   `977450117` went from 271 to zero. No pair among 1,607 probes
   increased requests, bytes or peak live memory.
-- [ ] **Recover a split balance with fine decimal prices.** Across
-  [62 sample passes](benchmarks/milp-lot-network.md#public-panels)
-  both builds held 1,487/1,488 audited. `neos-3627168-kasai` at
-  `472176381` timed out. Both fixed-budget replays failed at 31 LPs.
+- [x] **Recover a split balance with fine decimal prices.** Across
+  [140 sample passes](benchmarks/milp-decimal-balances.md) all
+  3,360 audited checks and 3,220 supplied checks passed.
+  `neos-3627168-kasai` at `472176381` went from a timeout to
+  4.57 ms at zero LPs. Both fixed-budget replays also closed.
 - [ ] **Reduce extra work on the combined layouts.** Of
   [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
   at 128 LPs, 77 requested more bytes and 22 had higher peaks.

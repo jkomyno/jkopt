@@ -37,6 +37,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Changing costs, units and origins together](milp-combined.md) | 27 sample passes, 472 independent trials and 70 replays at matched LP limits |
 | [Recovering prices after changes of units and origins](milp-price-shifts.md) | 113 sample passes, 12 compact layouts at 64 LPs, 1,935 pairs of heap measurements |
 | [Integer bounds on production networks](milp-lot-network.md) | 140 networks in five layouts, 62 sample passes and 1,607 pairs of heap measurements |
+| [Split balances with decimal charges](milp-decimal-balances.md) | 140 sample passes, five compact passes and 1,351 pairs of heap measurements |
 | [MILP and simplex buffers](milp-buffers.md) | Allocation probes for public models, random penalties and 91 Netlib LPs |
 | [Overlapping switch requirements](milp-memberships.md) | Counting shared contributions, exchanging switches and replaying 16,427 cover trials with one LP |
 | [Rectangle schedules](milp-schedules.md) | Exact waiting costs, independent reversals and heap measurements on 2,184 development and 256 fresh instances |

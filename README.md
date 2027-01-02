@@ -168,6 +168,7 @@ at 18,014,136 bytes.
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
 | 24 models, [90 more passes](benchmarks/milp-production.md#grouping-sparse-prices) | 2,070/2,160 | 2,160/2,160 |
 | 24 models, [113 passes across 106 layouts](benchmarks/milp-price-shifts.md#sample) | 2,599/2,712 | 2,712/2,712 |
+| 24 models, [140 passes across 133 layouts](benchmarks/milp-decimal-balances.md#sample) | 3,220/3,360 | 3,360/3,360 |
 | 72 models, [three original rounds](benchmarks/milp-price-shifts.md#compact-panel) | 61/72 | 65/72 |
 | 72 with [three combined rewrites](benchmarks/milp-price-shifts.md#compact-panel) | 181/216 | 193/216 |
 | 72 models, [six earlier rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
@@ -185,7 +186,10 @@ from 12 to 700 on [700 production trials](benchmarks/milp-lot-network.md)
 at a one-LP limit. It removed all 16,486 pivots on 63 rewrites of
 `dell`. None of the 1,607 paired probes used more heap memory.
 On 62 sample passes that change held 1,487/1,488 audited. Both builds
-timed out on one new layout of `neos-3627168-kasai`.
+timed out on one new layout of `neos-3627168-kasai`. A follow-up
+[change to balance scaling](benchmarks/milp-decimal-balances.md)
+solved it in 4.57 ms before the first LP. The other 3,359 sample
+pairs matched on status, value, bound, residual and iterations.
 
 On [63 combined rewrites](benchmarks/milp-price-shifts.md) of the sample,
 recovering exact prices closed the remaining timeout. CPU instructions
