@@ -25,15 +25,18 @@ struct Term {
     coeff: i16,
 }
 
+// Keep the cached pivot slot, pricing data and the first few terms
+// together. A tight row needs only the slot and most walks are short.
 #[derive(Clone, Copy)]
+#[repr(C)]
 struct Row {
-    terms: [Term; TERMS],
+    norm: f64,
+    rhs: i32,
     len: u8,
     // Last pivot position. May be stale after a rollback.
     slot: u8,
     stride: u8,
-    rhs: i32,
-    norm: f64,
+    terms: [Term; TERMS],
 }
 
 impl Row {

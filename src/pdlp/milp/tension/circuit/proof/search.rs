@@ -6,11 +6,14 @@
 use super::basis::{Pending, Step};
 use super::{Basis, Budget, Model, Phases, Row, Violation, project, split};
 
+const RECENT: usize = 3 * super::LIMIT / 2;
+
 struct Pool {
     rows: Vec<Row>,
     start: usize,
     end: usize,
-    front: Vec<usize>,
+    front: [u16; RECENT],
+    used: usize,
     window: usize,
     // Closed children may stop partway through an update batch.
     // Reuse the storage, discarding the batch before each child LP.
@@ -22,12 +25,14 @@ impl Pool {
         // The set of useful cycles changes as windings become fixed.
         // Keep a small window proportional to the number of events.
         let window = 3 * model.n / 2;
+        debug_assert!((1..=RECENT).contains(&window));
 
         Self {
             start: 2 * model.edges.len(),
             end: rows.len(),
             rows,
-            front: Vec::with_capacity(window),
+            front: [0; RECENT],
+            used: 0,
             window,
             pending: Pending::new(),
         }
@@ -38,20 +43,25 @@ impl Pool {
             return;
         }
 
-        if let Some(i) = self.front.iter().position(|&k| k == j) {
-            self.front[..=i].rotate_right(1);
-        } else {
-            if self.front.len() == self.window {
-                self.front.pop();
-            }
-            self.front.insert(0, j);
-        }
+        let j = u16::try_from(j).expect("bounded cut pool");
+        let pos = self.front[..self.used]
+            .iter()
+            .position(|&k| k == j)
+            .unwrap_or_else(|| {
+                self.used = (self.used + 1).min(self.window);
+                self.used - 1
+            });
+
+        // On a miss the last slot is either unused or the oldest cut.
+        self.front[..=pos].rotate_right(1);
+        self.front[0] = j;
     }
 
     // Let recent cuts compete with the bounds and branch path on every
     // pivot. Allow one pass over the entire pool per child.
     fn violated(&self, mut worst: Violation, basis: &Basis, scan: &mut bool) -> Option<usize> {
-        for &j in &self.front {
+        for &key in &self.front[..self.used] {
+            let j = usize::from(key);
             basis.price_cut(&mut worst, j, &self.rows[j]);
         }
         for (i, row) in self.rows[self.end..].iter().enumerate() {
@@ -345,6 +355,30 @@ pub(super) fn prove(
 mod tests {
     use super::super::Edge;
     use super::*;
+
+    #[test]
+    fn recent_cuts_move_to_the_front_and_evict_only_the_oldest() {
+        let model = Model {
+            n: 2,
+            period: 10,
+            edges: Vec::new(),
+        };
+        let mut pool = Pool::new(&model, vec![Row::new(1); 6]);
+
+        for (row, want) in [
+            (3, &[3][..]),
+            (1, &[1, 3]),
+            (3, &[3, 1]),
+            (4, &[4, 3, 1]),
+            (3, &[3, 4, 1]),
+            (5, &[5, 3, 4]),
+            (6, &[5, 3, 4]),
+            (4, &[4, 5, 3]),
+        ] {
+            pool.touch(row);
+            assert_eq!(&pool.front[..pool.used], want);
+        }
+    }
 
     #[test]
     fn restoring_a_parent_reprices_pivoted_cuts_and_branch_rows() {
