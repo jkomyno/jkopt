@@ -351,8 +351,11 @@ def reindex(
     return changes
 
 
-def add_copies(source, target, seed, original):
-    """Split occurrences between x and a free column z with z = x or -x."""
+def add_copies(source, target, seed, original, *, units=False):
+    """Move terms from x to a free z with x = factor * z."""
+    # Odd factors are safe on integer data that still fit in 53 bits.
+    # Otherwise use only powers of two to keep every parsed coefficient.
+    dyadic = set()
     lines = source.read_text().splitlines()
     section = ""
     pool = {}
@@ -371,6 +374,11 @@ def add_copies(source, target, seed, original):
             and words[1].upper() != "'MARKER'"
         ):
             pool[words[0]] = pool.get(words[0], 0) + len(words[1::2])
+            if units:
+                for word in words[2::2]:
+                    value = Fraction(word.lower().replace("d", "e"))
+                    if value.denominator != 1 or abs(value) >= 1 << 46:
+                        dyadic.add(words[0])
         elif section == "BOUNDS":
             bound = words[1]
 
@@ -389,15 +397,21 @@ def add_copies(source, target, seed, original):
             raise ValueError(f"duplicate column {key}")
         sign = rng.choice((-1, 1))
         weight = rng.choice((-7, -3, -1, 0.5, 1, 4))
-        copies[key] = (name, sign)
+        unit = 1
+        if units:
+            factors = (0.25, 0.5, 2, 4, 8)
+            if name not in dyadic:
+                factors += (3, 5, 6, 7, 10, 12, 25, 60, 100)
+            unit = rng.choice(factors)
+        copies[key] = (name, Fraction(sign) / Fraction(unit) if units else sign)
         count = pool[name]
         chosen = [False] * count
         for k in rng.sample(range(count), rng.randrange(1, count)):
             chosen[k] = True
-        moved[name] = (key, sign, iter(chosen))
+        moved[name] = (key, sign * unit, iter(chosen))
         definitions[name] = f"    {name} {row} {-sign * weight}"
         rows.append(f" E {row}")
-        columns[key] = [f"    {key} {row} {weight}"]
+        columns[key] = [f"    {key} {row} {weight * unit}"]
         bounds.append(f" FR {bound} {key}")
 
     collisions = {row.split()[1] for row in rows}
@@ -424,10 +438,10 @@ def add_copies(source, target, seed, original):
                 if name in moved:
                     if name in definitions:
                         body.append(definitions.pop(name))
-                    key, sign, choices = moved[name]
+                    key, factor, choices = moved[name]
                     for r, value in zip(words[1::2], words[2::2], strict=True):
                         if next(choices):
-                            columns[key].append(f"    {key} {r} {scaled(value, sign)}")
+                            columns[key].append(f"    {key} {r} {scaled(value, factor)}")
                         else:
                             body.append(f"    {name} {r} {value}")
                     continue
@@ -449,14 +463,16 @@ def original_terms(terms, lo, hi, copies, links):
                 name in copies
                 and copies[name][0] == other
                 and a
-                and b == -copies[name][1] * a
+                and b == -copies[name][1] * Fraction(a)
             ):
                 links.add(name)
                 return None
     restored = []
     for key, value in terms:
-        base, sign = copies.get(key, (key, 1))
-        restored.append((base, sign * value))
+        if key in copies:
+            key, factor = copies[key]
+            value = factor * Fraction(value)
+        restored.append((key, value))
     return sorted(restored)
 
 
@@ -487,12 +503,13 @@ def signature(path, *, project=None, changes=None, copies=None):
     if len(columns) != p.num_col_:
         raise ValueError("ambiguous MPS columns")
     links = set()
-    for name, (base, sign) in (copies or {}).items():
+    for name, (base, factor) in (copies or {}).items():
         if (
             name not in columns
             or base not in columns
             or base in copies
-            or sign not in (-1, 1)
+            or not isinstance(factor, (int, Fraction))
+            or not factor
         ):
             raise ValueError(f"invalid copy {name}")
         kind, lo, hi, cost = columns.pop(name)
@@ -502,7 +519,7 @@ def signature(path, *, project=None, changes=None, copies=None):
         ):
             raise ValueError(f"invalid copy domain {name}")
         kind, lo, hi, price = columns[base]
-        columns[base] = kind, lo, hi, Fraction(price) + sign * Fraction(cost)
+        columns[base] = kind, lo, hi, Fraction(price) + factor * Fraction(cost)
     extra = set(columns).difference(project) if project is not None else set()
     seen = set()
     prices = {}

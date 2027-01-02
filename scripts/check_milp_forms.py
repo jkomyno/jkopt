@@ -28,12 +28,12 @@ SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 REPRICED = ("prices", "mixed-prices")
-COPIED = ("copies", "mixed-copies", "mixed-prices")
+COPIED = ("copies", "units", "mixed-copies", "mixed-prices", "mixed-units")
 RECOURSE = ("recourse-sample", "recourse-holdout", "recourse-stress", "recourse-validation")
 GENERAL_ONLY = ("origins", "positive-origins")
 ORIGINS = (*GENERAL_ONLY, "mixed-origins")
-SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", *ORIGINS)
-PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "prices")
+SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", "mixed-units", *ORIGINS)
+PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "units", "prices")
 GENERATED = (
     "generated",
     "delivery",
@@ -668,10 +668,10 @@ def form(original, target, style, order, *, fields=None):
     if style in ("ordered", "complement", "shifted", "prices", *GENERAL_ONLY):
         reorder_rows(source, target, order)
         reorder_columns(target, target, order)
-    elif style == "copies":
-        copies = add_copies(original, target, int(order), expected[2])
     elif style == "objective":
         add_objective(original, target, int(order))
+    elif style in ("copies", "units"):
+        copies = add_copies(original, target, int(order), expected[2], units=style == "units")
     elif style in PROJECTED:
         if style != "slack":
             vary(source, target, int(order), duplicate=True, split=True, odd=True)
@@ -680,7 +680,7 @@ def form(original, target, style, order, *, fields=None):
         if style.startswith("mixed-"):
             add_objective(target, target, int(order))
         if style in COPIED:
-            copies = add_copies(target, target, int(order), expected[2])
+            copies = add_copies(target, target, int(order), expected[2], units=style == "mixed-units")
     elif style in ("split", "odd"):
         vary(
             original, target, int(order), duplicate=True, split=True, odd=style == "odd"

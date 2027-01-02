@@ -482,6 +482,47 @@ class FormsTest(unittest.TestCase):
                 form(self.model, self.changed, style, seed, fields=fields)
                 self.assertEqual(fields, {"copies": 1})
 
+    def test_copy_units_preserve_every_occurrence_and_price(self):
+        before = signature(self.model)
+        factors = set()
+        for seed in range(32):
+            copies = add_copies(self.model, self.changed, seed, before[2], units=True)
+            self.assertEqual(signature(self.changed, copies=copies), before)
+            for name, (base, factor) in copies.items():
+                factors.add(factor)
+                with self.assertRaises(ValueError):
+                    signature(self.changed, copies={name: (base, factor * 2)})
+            for style in ("units", "mixed-units"):
+                form(self.model, self.changed, style, seed)
+        self.assertTrue(any(f.denominator % 2 and f.denominator > 1 for f in factors))
+        self.assertTrue(any(abs(f) > 1 for f in factors))
+        self.assertTrue(any(f < 0 for f in factors))
+
+    def test_fractional_copy_checks_the_relation_row_and_price_independently(self):
+        # 7z = 3x. The objective uses z, the capacity uses x and z
+        # carries a term in the floor row. Neither unit divides the other.
+        original = MODEL.replace("x cost -1 cap 2", "x cost -3 cap 2").replace(
+            "x floor 1", "x floor 3"
+        )
+        self.model.write_text(original)
+        expected = signature(self.model)
+        rewritten = (
+            original.replace(" E fix", " E fix\n E scale")
+            .replace("x cost -3 cap 2", "x scale -3 cap 2")
+            .replace(" x floor 3\n", "")
+            .replace("RHS", " z scale 7 cost -7\n z floor 7\nRHS")
+            .replace("ENDATA", " FR BND z\nENDATA")
+        )
+        copies = {"z": ("x", Fraction(3, 7))}
+        self.changed.write_text(rewritten)
+        self.assertEqual(signature(self.changed, copies=copies), expected)
+        for term in ("cost -7", "floor 7"):
+            self.changed.write_text(rewritten.replace(term, term + ".000000000000001"))
+            self.assertNotEqual(signature(self.changed, copies=copies), expected)
+        self.changed.write_text(rewritten.replace("scale 7", "scale 7.000000000000001"))
+        with self.assertRaises(ValueError):
+            signature(self.changed, copies=copies)
+
     def test_copy_requires_a_free_domain_and_exact_signed_equality(self):
         before = signature(self.model)
         copies = add_copies(self.model, self.changed, 1, before[2])
