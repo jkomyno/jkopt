@@ -2718,35 +2718,27 @@ fn search(
     bound = bound.max(pooled);
     let original = problem;
     let problem = scaled.as_ref().unwrap_or(original);
-    let mut vars = problem.var_bounds();
-    let tightened;
+    let vars = problem.var_bounds();
+    let mut lo = vars.lower().to_vec();
+    let mut hi = vars.upper().to_vec();
+    let open = lo.iter().chain(&hi).any(|v| !v.is_finite());
 
-    if vars
-        .lower()
-        .iter()
-        .chain(vars.upper())
-        .any(|v| !v.is_finite())
-    {
-        tightened = presolve::propagate(problem, None, expired);
+    if open {
+        let possible = presolve::integer_box(problem, integer_columns, &mut lo, &mut hi, expired);
 
         if expired() {
             return Ok(result.finish_presolve(TimeLimit, sign, bound, start.elapsed()));
         }
 
-        if let presolve::Reduction::Conflict(y) = tightened {
-            if !(super::Certificate::Infeasible { y }).verify(problem) {
+        if !possible {
+            if result.incumbent.is_some() {
                 result.status = NumericalError;
             }
 
             result.solve_time = start.elapsed();
             return Ok(result);
         }
-        if let presolve::Reduction::Tightened(ref bounds) = tightened {
-            vars = bounds;
-        }
     }
-    let mut lo = vars.lower().to_vec();
-    let mut hi = vars.upper().to_vec();
 
     if let (Some(cut), Some(point)) = (&gate_cut, &result.incumbent) {
         cut.fix(&mut lo, &mut hi, sign * point.objective, &point.x);
@@ -2784,11 +2776,9 @@ fn search(
         {
             return Err(MilpError::InvalidDomain(j));
         }
-        lo[j] = lo[j].ceil();
-        hi[j] = hi[j].floor();
     }
 
-    if integer_columns.iter().any(|&j| lo[j] > hi[j]) {
+    if presolve::integer_hull(integer_columns, &mut lo, &mut hi).is_none() {
         result.solve_time = start.elapsed();
         return Ok(result);
     }

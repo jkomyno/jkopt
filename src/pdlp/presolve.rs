@@ -245,6 +245,67 @@ fn tighten_row(
     None
 }
 
+// Running the integer hull after each round lets a fixed choice
+// change the interval of a quantity in the next round. No LP
+// multiplier can certify that rounding, so keep this search local.
+pub(super) fn integer_box(
+    p: &Problem,
+    ids: &[usize],
+    lower: &mut [f64],
+    upper: &mut [f64],
+    expired: impl Fn() -> bool,
+) -> bool {
+    // Allow one more pass per integer decision, up to 64.
+    // Extend the usual eight passes only while rounding helps.
+    let mut limit = ROUNDS;
+
+    for pass in 0..(ROUNDS + ids.len()).min(8 * ROUNDS) {
+        let mut changed = false;
+
+        for i in 0..p.num_rows() {
+            if i % 256 == 0 && expired() {
+                return true;
+            }
+
+            if tighten_row(p, i, lower, upper, |_| changed = true).is_some() {
+                return false;
+            }
+        }
+
+        let Some(rounded) = integer_hull(ids, lower, upper) else {
+            return false;
+        };
+
+        if rounded {
+            limit = pass + 1 + ROUNDS;
+        }
+        if (!changed && !rounded) || pass + 1 >= limit {
+            break;
+        }
+    }
+
+    lower.iter().zip(upper.iter()).all(|(&l, &h)| l <= h)
+}
+
+// The integer hull can be empty even when both LP endpoints are
+// finite. Return whether any rounding can tighten a later row.
+pub(super) fn integer_hull(ids: &[usize], lower: &mut [f64], upper: &mut [f64]) -> Option<bool> {
+    let mut rounded = false;
+
+    for &j in ids {
+        let l = lower[j].ceil();
+        let h = upper[j].floor();
+
+        if l > h {
+            return None;
+        }
+        rounded |= l != lower[j] || h != upper[j];
+        lower[j] = l;
+        upper[j] = h;
+    }
+    Some(rounded)
+}
+
 fn propagate_from(
     problem: &Problem,
     vars: &Bounds,
@@ -416,6 +477,56 @@ pub(super) fn paired_box(p: &Problem, expired: impl Fn() -> bool) -> Option<Boun
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn integer_propagation_can_reject_a_feasible_relaxation_in_either_order() {
+        // x >= 1/2, z >= (2x - 1)/4, y >= z and x + y <= 1.
+        // The LP has (1/2,0,0), but integer x and y both need to be one.
+        for reverse in [false, true] {
+            let row = |i: usize| if reverse { 3 - i } else { i };
+            let mut l = [1., -1., 0., f64::NEG_INFINITY];
+            let mut h = [f64::INFINITY, f64::INFINITY, f64::INFINITY, 1.];
+
+            if reverse {
+                l.reverse();
+                h.reverse();
+            }
+
+            let p = Problem::minimize(
+                vec![1., 1., 0.],
+                Csr::from_triplets(
+                    4,
+                    3,
+                    [
+                        (row(0), 0, 2.),
+                        (row(1), 0, -2.),
+                        (row(1), 2, 4.),
+                        (row(2), 1, 1.),
+                        (row(2), 2, -1.),
+                        (row(3), 0, 1.),
+                        (row(3), 1, 1.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::new(l.into(), h.into()).unwrap(),
+                Bounds::new(vec![0.; 3], vec![4., 4., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+
+            let mut lo = [0.; 3];
+            let mut hi = [4., 4., f64::INFINITY];
+            assert!(!integer_box(&p, &[1, 0], &mut lo, &mut hi, || false));
+
+            // The LP trace must still include the fractional point.
+            let Reduction::Tightened(b) = propagate(&p, None, || false) else {
+                panic!("missing LP bounds");
+            };
+
+            for (j, v) in [0.5, 0., 0.].into_iter().enumerate() {
+                assert!(b.lower()[j] <= v && v <= b.upper()[j]);
+            }
+        }
+    }
 
     #[test]
     fn only_a_center_uses_isolated_columns_and_inactive_rows() {

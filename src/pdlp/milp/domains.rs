@@ -10,15 +10,7 @@ pub(super) fn apply_implied(vars: &Bounds, ids: &[usize], lo: &mut [f64], hi: &m
     lo.copy_from_slice(vars.lower());
     hi.copy_from_slice(vars.upper());
 
-    for &j in ids {
-        lo[j] = lo[j].ceil();
-        hi[j] = hi[j].floor();
-
-        if lo[j] > hi[j] {
-            return false;
-        }
-    }
-    true
+    super::presolve::integer_hull(ids, lo, hi).is_some()
 }
 
 // Orient each missing side as t -> +infinity. A smaller t must never
