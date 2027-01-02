@@ -1,0 +1,7 @@
+table	pairs	more_requests	more_bytes	higher_peak
+heap-purchases-known-units	64	0	0	0
+heap-purchases-known-mixed-units	64	0	0	0
+heap-purchases-extra-units	336	0	0	0
+heap-purchases-extra-mixed-units	336	0	0	0
+heap-purchases-reserved-units	384	0	0	0
+heap-purchases-reserved-mixed-units	384	0	0	0

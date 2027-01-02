@@ -1,0 +1,13 @@
+table	tool	baseline	candidate	options
+purchases-known-units	jkopt	8b2607ee	fded1b06	--panel purchases --form units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+purchases-known-mixed-units	jkopt	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+purchases-extra-units	jkopt	8b2607ee	fded1b06	--panel purchases --form units --orders 301127093 37791793 --seed 1384998 --count 21 --nodes 1
+purchases-extra-mixed-units	jkopt	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 301127093 37791793 --seed 1384998 --count 21 --nodes 1
+purchases-reserved-units	jkopt	8b2607ee	fded1b06	--panel purchases --form units --orders 8302943 9966793 --seed 71890710 --count 24 --nodes 1
+purchases-reserved-mixed-units	jkopt	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 8302943 9966793 --seed 71890710 --count 24 --nodes 1
+heap-purchases-known-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+heap-purchases-known-mixed-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+heap-purchases-extra-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form units --orders 301127093 37791793 --seed 1384998 --count 21 --nodes 1
+heap-purchases-extra-mixed-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 301127093 37791793 --seed 1384998 --count 21 --nodes 1
+heap-purchases-reserved-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form units --orders 8302943 9966793 --seed 71890710 --count 24 --nodes 1
+heap-purchases-reserved-mixed-units	jkopt-heap	8b2607ee	fded1b06	--panel purchases --form mixed-units --orders 8302943 9966793 --seed 71890710 --count 24 --nodes 1

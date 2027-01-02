@@ -426,6 +426,11 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_proportional_copies(self):
+        self.check_saved_suite("conversions", 55, (2896, 3001, 1155, 1209))
+        self.check_sample_layouts("conversions", 50, 43, new_forms=("units", "mixed-units"))
+        self.check_saved_suite("bills", 6, (1568, 1568, 1514, 1514))
+
     def test_production_plans(self):
         import csv
         from collections import Counter

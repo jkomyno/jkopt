@@ -1,0 +1,126 @@
+table	tool	baseline	candidate	options
+sample	jkopt	7cabb92c	8b2607ee	--panel sample --orders original reverse 848409469 --rounds 3
+sample-mixed-prices	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-prices --orders 848409469
+sample-prices	jkopt	7cabb92c	8b2607ee	--panel sample --form prices --orders 848409469
+sample-ordered	jkopt	7cabb92c	8b2607ee	--panel sample --form ordered --orders 848409469
+sample-mixed	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed --orders 848409469
+sample-mixed-objective	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-objective --orders 848409469
+sample-mixed-shifted	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-shifted --orders 848409469
+sample-mixed-copies	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-copies --orders 848409469
+sample-objective	jkopt	7cabb92c	8b2607ee	--panel sample --form objective --orders 848409469
+sample-signed	jkopt	7cabb92c	8b2607ee	--panel sample --form signed --orders 848409469
+sample-redundant	jkopt	7cabb92c	8b2607ee	--panel sample --form redundant --orders 848409469
+sample-split	jkopt	7cabb92c	8b2607ee	--panel sample --form split --orders 848409469
+sample-odd	jkopt	7cabb92c	8b2607ee	--panel sample --form odd --orders 848409469
+sample-slack	jkopt	7cabb92c	8b2607ee	--panel sample --form slack --orders 848409469
+sample-expanded	jkopt	7cabb92c	8b2607ee	--panel sample --form expanded --orders 848409469
+sample-complement	jkopt	7cabb92c	8b2607ee	--panel sample --form complement --orders 848409469
+sample-mixed-complement	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-complement --orders 848409469
+sample-shifted	jkopt	7cabb92c	8b2607ee	--panel sample --form shifted --orders 848409469
+sample-copies	jkopt	7cabb92c	8b2607ee	--panel sample --form copies --orders 848409469
+sample-origins	jkopt	7cabb92c	8b2607ee	--panel sample --form origins --orders 848409469
+sample-positive-origins	jkopt	7cabb92c	8b2607ee	--panel sample --form positive-origins --orders 848409469
+sample-mixed-origins	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-origins --orders 848409469
+compact	jkopt	7cabb92c	8b2607ee	--panel compact --orders original --rounds 3
+short	jkopt	7cabb92c	8b2607ee	--panel compact --orders original reverse 848409469 --nodes 64
+closed	jkopt	7cabb92c	8b2607ee	--panel compact --only neos17 --orders original reverse 848409469 --nodes 4096
+sample-units	jkopt	7cabb92c	8b2607ee	--panel sample --form units --orders 19937491 4058393 894667 588571 67128723 9191559 333277603 87041311 37639099 40684087
+sample-mixed-units	jkopt	7cabb92c	8b2607ee	--panel sample --form mixed-units --orders 19937491 4058393 894667 588571 67128723 9191559 333277603 87041311 37639099 40684087
+compact-units	jkopt	7cabb92c	8b2607ee	--panel compact --form units --orders 333277603 87041311 37639099 --nodes 64
+compact-mixed-units	jkopt	7cabb92c	8b2607ee	--panel compact --form mixed-units --orders 333277603 87041311 37639099 --nodes 64
+timed-compact-units	jkopt	7cabb92c	8b2607ee	--panel compact --form units --orders 40684087
+timed-compact-mixed-units	jkopt	7cabb92c	8b2607ee	--panel compact --form mixed-units --orders 40684087
+renewal-units	jkopt	7cabb92c	8b2607ee	--panel renewal --form units --orders 35443919 7227043 --seed 133468783 --count 4 --nodes 1
+renewal-mixed-units	jkopt	7cabb92c	8b2607ee	--panel renewal --form mixed-units --orders 35443919 7227043 --seed 133468783 --count 4 --nodes 1
+ramp-units-units	jkopt	7cabb92c	8b2607ee	--panel ramp-units --form units --orders 35443919 7227043 --seed 133468983 --count 4 --nodes 1
+ramp-units-mixed-units	jkopt	7cabb92c	8b2607ee	--panel ramp-units --form mixed-units --orders 35443919 7227043 --seed 133468983 --count 4 --nodes 1
+ramp-permits-units	jkopt	7cabb92c	8b2607ee	--panel ramp-permits --form units --orders 35443919 7227043 --seed 133469183 --count 4 --nodes 1
+ramp-permits-mixed-units	jkopt	7cabb92c	8b2607ee	--panel ramp-permits --form mixed-units --orders 35443919 7227043 --seed 133469183 --count 4 --nodes 1
+ramp-choices-units	jkopt	7cabb92c	8b2607ee	--panel ramp-choices --form units --orders 35443919 7227043 --seed 133469383 --count 4 --nodes 1
+ramp-choices-mixed-units	jkopt	7cabb92c	8b2607ee	--panel ramp-choices --form mixed-units --orders 35443919 7227043 --seed 133469383 --count 4 --nodes 1
+purchases-units	jkopt	7cabb92c	8b2607ee	--panel purchases --form units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+purchases-mixed-units	jkopt	7cabb92c	8b2607ee	--panel purchases --form mixed-units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+long-fleet-units	jkopt	7cabb92c	8b2607ee	--panel long-fleet --form units --orders 35443919 7227043 --seed 133469783 --count 4 --nodes 1
+long-fleet-mixed-units	jkopt	7cabb92c	8b2607ee	--panel long-fleet --form mixed-units --orders 35443919 7227043 --seed 133469783 --count 4 --nodes 1
+stock-prices-units	jkopt	7cabb92c	8b2607ee	--panel stock-prices --form units --orders 35443919 7227043 --seed 133469983 --count 4 --nodes 1
+stock-prices-mixed-units	jkopt	7cabb92c	8b2607ee	--panel stock-prices --form mixed-units --orders 35443919 7227043 --seed 133469983 --count 4 --nodes 1
+schedule-small-units	jkopt	7cabb92c	8b2607ee	--panel schedule-small --form units --orders 35443919 7227043 --seed 133470183 --count 4 --nodes 1
+schedule-small-mixed-units	jkopt	7cabb92c	8b2607ee	--panel schedule-small --form mixed-units --orders 35443919 7227043 --seed 133470183 --count 4 --nodes 1
+penalty-small-units	jkopt	7cabb92c	8b2607ee	--panel penalty-small --form units --orders 35443919 7227043 --seed 133470383 --count 4 --nodes 1
+penalty-small-mixed-units	jkopt	7cabb92c	8b2607ee	--panel penalty-small --form mixed-units --orders 35443919 7227043 --seed 133470383 --count 4 --nodes 1
+reserves-units	jkopt	7cabb92c	8b2607ee	--panel reserves --form units --orders 35443919 7227043 --seed 133470583 --count 4 --nodes 1
+reserves-mixed-units	jkopt	7cabb92c	8b2607ee	--panel reserves --form mixed-units --orders 35443919 7227043 --seed 133470583 --count 4 --nodes 1
+selection-limits-units	jkopt	7cabb92c	8b2607ee	--panel selection-limits --form units --orders 35443919 7227043 --seed 133470783 --count 4 --nodes 1
+selection-limits-mixed-units	jkopt	7cabb92c	8b2607ee	--panel selection-limits --form mixed-units --orders 35443919 7227043 --seed 133470783 --count 4 --nodes 1
+stock-cycles-units	jkopt	7cabb92c	8b2607ee	--panel stock-cycles --form units --orders 35443919 7227043 --seed 133470983 --count 4 --nodes 1
+stock-cycles-mixed-units	jkopt	7cabb92c	8b2607ee	--panel stock-cycles --form mixed-units --orders 35443919 7227043 --seed 133470983 --count 4 --nodes 1
+heap-sample	jkopt-heap	7cabb92c	8b2607ee	--panel sample --orders original reverse 848409469 --nodes 10000
+heap-budget	jkopt-heap	7cabb92c	8b2607ee	--panel sample --orders original reverse 848409469 --nodes 64
+heap-short	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original reverse 848409469 --nodes 64
+heap-closed	jkopt-heap	7cabb92c	8b2607ee	--panel compact --only neos17 --orders original reverse 848409469 --nodes 4096
+heap-late-gen-ip002-73581	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 73581
+heap-late-gen-ip002-73865	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 73865
+heap-late-gen-ip002-74093	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 74093
+heap-late-gen-ip002-74205	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 74205
+heap-late-gen-ip002-74270	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 74270
+heap-late-gen-ip002-74305	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip002 --nodes 74305
+heap-late-gen-ip021-59975	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 59975
+heap-late-gen-ip021-60156	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 60156
+heap-late-gen-ip021-60413	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 60413
+heap-late-gen-ip021-60417	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 60417
+heap-late-gen-ip021-60543	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 60543
+heap-late-gen-ip021-60573	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip021 --nodes 60573
+heap-late-gen-ip054-104894	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 104894
+heap-late-gen-ip054-104913	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 104913
+heap-late-gen-ip054-106458	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 106458
+heap-late-gen-ip054-106483	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 106483
+heap-late-gen-ip054-106594	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 106594
+heap-late-gen-ip054-106819	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only gen-ip054 --nodes 106819
+heap-late-mas74-43330	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 43330
+heap-late-mas74-43762	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 43762
+heap-late-mas74-43791	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 43791
+heap-late-mas74-43852	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 43852
+heap-late-mas74-43915	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 43915
+heap-late-mas74-44024	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas74 --nodes 44024
+heap-late-mas76-48088	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48088
+heap-late-mas76-48285	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48285
+heap-late-mas76-48291	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48291
+heap-late-mas76-48341	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48341
+heap-late-mas76-48418	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48418
+heap-late-mas76-48447	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only mas76 --nodes 48447
+heap-late-pk1-33291	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33291
+heap-late-pk1-33541	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33541
+heap-late-pk1-33570	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33570
+heap-late-pk1-33608	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33608
+heap-late-pk1-33635	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33635
+heap-late-pk1-33706	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only pk1 --nodes 33706
+heap-late-sp98ir-326	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only sp98ir --nodes 326
+heap-late-sp98ir-328	jkopt-heap	7cabb92c	8b2607ee	--panel compact --orders original --only sp98ir --nodes 328
+heap-sample-units	jkopt-heap	7cabb92c	8b2607ee	--panel sample --form units --orders 333277603 87041311 37639099 --nodes 64
+heap-sample-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel sample --form mixed-units --orders 333277603 87041311 37639099 --nodes 64
+heap-compact-units	jkopt-heap	7cabb92c	8b2607ee	--panel compact --form units --orders 333277603 --nodes 64 --only 22433 aligninq assign1-5-8 berlin_5_8_0 bienst2 bppc4-08 bppc8-02 csched007 csched008 csched010 dell enlight8 enlight_hard exp-1-500-5-5 f2gap401600 f2gap801600 fhnw-binpack4-4 flugplinf gen-ip002 gen-ip021 gen-ip054 glass4 gmu-35-40 gmu-35-50 graphdraw-domain ic97_potential mad markshare2 markshare_4_0 mas74 mas76 mik-250-20-75-4 mik-250-20-75-5 misc07 neos-1396125 neos-1430701 neos-2626858-aoos neos-2652786-brda neos-2656603-coxs neos-2657525-crna neos-3046615-murg neos-3135526-osun neos-3610040-iskar neos-3627168-kasai neos-3754480-nidda neos-4338804-snowy neos-480878 neos-4954672-berkel neos-5140963-mincio neos-860300 neos-911970 neos17 neos5 neos859080 noswot nsa opt1217 pb-market-split8-70-4 pigeon-08 pk1 prod1 qnet1 ran14x18-disj-8 sp150x300d sp98ir stein9inf supportcase20 supportcase26 timtab1 timtab1CUTS tr12-30
+heap-compact-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel compact --form mixed-units --orders 333277603 --nodes 64 --only 22433 aligninq assign1-5-8 berlin_5_8_0 bienst2 bppc4-08 bppc8-02 csched007 csched008 csched010 dell enlight8 enlight_hard exp-1-500-5-5 f2gap401600 f2gap801600 fhnw-binpack4-4 flugplinf gen-ip002 gen-ip021 gen-ip054 glass4 gmu-35-40 gmu-35-50 graphdraw-domain ic97_potential mad markshare2 markshare_4_0 mas74 mas76 mik-250-20-75-4 mik-250-20-75-5 misc07 neos-1396125 neos-1430701 neos-2626858-aoos neos-2652786-brda neos-2656603-coxs neos-2657525-crna neos-3046615-murg neos-3135526-osun neos-3610040-iskar neos-3627168-kasai neos-3754480-nidda neos-4338804-snowy neos-480878 neos-4954672-berkel neos-5140963-mincio neos-860300 neos-911970 neos17 neos5 neos859080 noswot nsa opt1217 pb-market-split8-70-4 pigeon-08 pk1 prod1 qnet1 ran14x18-disj-8 sp150x300d sp98ir stein9inf supportcase20 supportcase26 timtab1 timtab1CUTS tr12-30
+heap-renewal-units	jkopt-heap	7cabb92c	8b2607ee	--panel renewal --form units --orders 35443919 7227043 --seed 133468783 --count 4 --nodes 1
+heap-renewal-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel renewal --form mixed-units --orders 35443919 7227043 --seed 133468783 --count 4 --nodes 1
+heap-ramp-units-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-units --form units --orders 35443919 7227043 --seed 133468983 --count 4 --nodes 1
+heap-ramp-units-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-units --form mixed-units --orders 35443919 7227043 --seed 133468983 --count 4 --nodes 1
+heap-ramp-permits-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-permits --form units --orders 35443919 7227043 --seed 133469183 --count 4 --nodes 1
+heap-ramp-permits-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-permits --form mixed-units --orders 35443919 7227043 --seed 133469183 --count 4 --nodes 1
+heap-ramp-choices-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-choices --form units --orders 35443919 7227043 --seed 133469383 --count 4 --nodes 1
+heap-ramp-choices-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel ramp-choices --form mixed-units --orders 35443919 7227043 --seed 133469383 --count 4 --nodes 1
+heap-purchases-units	jkopt-heap	7cabb92c	8b2607ee	--panel purchases --form units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+heap-purchases-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel purchases --form mixed-units --orders 35443919 7227043 --seed 133469583 --count 4 --nodes 1
+heap-long-fleet-units	jkopt-heap	7cabb92c	8b2607ee	--panel long-fleet --form units --orders 35443919 7227043 --seed 133469783 --count 4 --nodes 1
+heap-long-fleet-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel long-fleet --form mixed-units --orders 35443919 7227043 --seed 133469783 --count 4 --nodes 1
+heap-stock-prices-units	jkopt-heap	7cabb92c	8b2607ee	--panel stock-prices --form units --orders 35443919 7227043 --seed 133469983 --count 4 --nodes 1
+heap-stock-prices-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel stock-prices --form mixed-units --orders 35443919 7227043 --seed 133469983 --count 4 --nodes 1
+heap-schedule-small-units	jkopt-heap	7cabb92c	8b2607ee	--panel schedule-small --form units --orders 35443919 7227043 --seed 133470183 --count 4 --nodes 1
+heap-schedule-small-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel schedule-small --form mixed-units --orders 35443919 7227043 --seed 133470183 --count 4 --nodes 1
+heap-penalty-small-units	jkopt-heap	7cabb92c	8b2607ee	--panel penalty-small --form units --orders 35443919 7227043 --seed 133470383 --count 4 --nodes 1
+heap-penalty-small-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel penalty-small --form mixed-units --orders 35443919 7227043 --seed 133470383 --count 4 --nodes 1
+heap-reserves-units	jkopt-heap	7cabb92c	8b2607ee	--panel reserves --form units --orders 35443919 7227043 --seed 133470583 --count 4 --nodes 1
+heap-reserves-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel reserves --form mixed-units --orders 35443919 7227043 --seed 133470583 --count 4 --nodes 1
+heap-selection-limits-units	jkopt-heap	7cabb92c	8b2607ee	--panel selection-limits --form units --orders 35443919 7227043 --seed 133470783 --count 4 --nodes 1
+heap-selection-limits-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel selection-limits --form mixed-units --orders 35443919 7227043 --seed 133470783 --count 4 --nodes 1
+heap-stock-cycles-units	jkopt-heap	7cabb92c	8b2607ee	--panel stock-cycles --form units --orders 35443919 7227043 --seed 133470983 --count 4 --nodes 1
+heap-stock-cycles-mixed-units	jkopt-heap	7cabb92c	8b2607ee	--panel stock-cycles --form mixed-units --orders 35443919 7227043 --seed 133470983 --count 4 --nodes 1

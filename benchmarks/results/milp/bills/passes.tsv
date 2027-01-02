@@ -1,0 +1,7 @@
+table	candidate_supplied	candidate_audited	baseline_supplied	baseline_audited
+purchases-known-units	64	64	61	61
+purchases-known-mixed-units	64	64	64	64
+purchases-extra-units	336	336	309	309
+purchases-extra-mixed-units	336	336	336	336
+purchases-reserved-units	384	384	360	360
+purchases-reserved-mixed-units	384	384	384	384

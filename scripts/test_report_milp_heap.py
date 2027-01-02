@@ -749,6 +749,57 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual(changed, {("heap-previous-mixed", "NodeLimit", "3916"),
                                    ("heap-previous-retry", "Optimal", "8398")})
 
+    def test_proportional_copies(self):
+        import csv
+
+        with (TABLES / "conversions" / "compact.tsv").open() as stream:
+            limits = {
+                (r["name"], r["nodes"])
+                for r in csv.DictReader(stream, delimiter="\t")
+                if r["status"] == "TimeLimit"
+            }
+        self.assertEqual(len(limits), 38)
+        missed = set()
+        counts = [0, 0]
+        for run, case, a, b in self.saved_pairs("conversions", 70, (1631, 4, 2, 44)):
+            name = run["table"]
+            tag = (name, b["name"])
+            self.assertLessEqual(int(b["nodes"]), int(a["nodes"]), tag)
+            if name.startswith("heap-late-"):
+                limits.remove((b["name"], b["nodes"]))
+                self.assertEqual(a, b, tag)
+            elif case["manifest"] == "generated":
+                if b["status"] == "NodeLimit":
+                    missed.add(tag)
+                elif case["status"] == "inf":
+                    self.assertEqual(b["status"], "Infeasible", tag)
+                else:
+                    self.check_optimum(case, b, tag)
+            elif name.endswith("-units"):
+                counts[0] += 1
+                self.assertLessEqual(int(b["allocations"]), int(a["allocations"]), tag)
+            else:
+                counts[1] += 1
+                self.assertEqual(a, b, tag)
+        self.assertFalse(limits)
+        self.assertEqual(counts, [286, 363])
+        self.assertEqual(missed, {
+            ("heap-purchases-units", f"purchases-uniform-{seed}")
+            for seed in (133469583, 133469584, 133469586)
+        })
+
+    def test_private_bills(self):
+        recovered = 0
+        for run, case, a, b in self.saved_pairs("bills", 6, (1568, 0, 0, 0)):
+            tag = (run["table"], case["name"])
+            self.check_optimum(case, b, tag)
+            self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            if a["status"] == "NodeLimit":
+                recovered += 1
+            else:
+                self.assertEqual(a, b, tag)
+        self.assertEqual(recovered, 54)
+
     def test_production_memory(self):
         import csv
         from collections import Counter
