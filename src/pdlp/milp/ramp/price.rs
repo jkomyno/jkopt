@@ -211,17 +211,18 @@ impl Prices {
         p: &Problem,
         m: &Model,
         domain: &[u8],
+        step: usize,
         budget: f64,
         work: &mut Work<'_>,
     ) -> Option<Option<f64>> {
         let state = &mut self.states;
+        work.spend(domain.len())?;
         state.copy_from_slice(domain);
 
-        for s in &m.stages {
+        // Earlier stages never share a choice with the remaining
+        // stages. Only the latter can still move away from an endpoint.
+        for s in &m.stages[step..] {
             for &j in &s.choices {
-                if state[j] != FREE {
-                    continue;
-                }
                 let c = self.cost[j];
 
                 if c > budget {
@@ -232,13 +233,17 @@ impl Prices {
             }
         }
 
-        loop {
-            work.spend(p.constraints().nnz())?;
+        let mut left = budget;
 
+        loop {
             let mut changed = false;
 
             for (g, &fee) in m.packs.iter().zip(&self.fees) {
+                // Charge the supports actually scanned. Extra copies
+                // of a row and unrelated sides do not take part here.
                 let row = p.constraints().row(g.row).0;
+                work.spend(row.len() + 1)?;
+
                 let mut last = 0;
                 let mut free = 0;
                 let mut filled = false;
@@ -256,6 +261,7 @@ impl Prices {
                 }
 
                 if filled && free > 0 {
+                    work.spend(row.len())?;
                     changed = true;
 
                     for &j in row {
@@ -263,15 +269,33 @@ impl Prices {
 
                         if *r == FREE {
                             *r = 0;
+                            let cost = self.cost[j as usize];
+
+                            if cost < 0. {
+                                left = sum(left, cost).1;
+
+                                if left < 0. {
+                                    return Some(None);
+                                }
+                            }
                         }
                     }
-                } else if !filled && fee > budget {
+                } else if !filled && fee > left {
                     if free == 0 {
                         return Some(None);
                     }
                     if free == 1 {
                         changed = true;
                         state[last] = 1;
+                        let cost = self.cost[last];
+
+                        if cost > 0. {
+                            left = sum(left, -cost).1;
+
+                            if left < 0. {
+                                return Some(None);
+                            }
+                        }
                     }
                 }
             }
@@ -281,14 +305,7 @@ impl Prices {
             }
         }
 
-        let mut left = budget;
-
-        for (j, &v) in self.states.iter().enumerate() {
-            if domain[j] == FREE && v != FREE {
-                left = sum(left, -self.loss(j, v)).1;
-            }
-        }
-        Some((left >= 0.).then_some(left))
+        Some(Some(left))
     }
 }
 

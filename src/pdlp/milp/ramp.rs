@@ -179,9 +179,9 @@ impl Search<'_> {
             return self.finish();
         };
         let gap = sum(self.best, -lower).1;
-        let Some(left) = self
-            .prices
-            .filter(self.p, &self.m, &self.domain, gap, &mut self.work)?
+        let Some(left) =
+            self.prices
+                .filter(self.p, &self.m, &self.domain, step, gap, &mut self.work)?
         else {
             return Some(());
         };
