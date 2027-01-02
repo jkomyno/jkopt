@@ -88,6 +88,7 @@ RESULT_FIELDS = (
 
 
 def run_panel(opts, cases, mps, dimensions, *, reference_field="exact", counters=False):
+    """Use None for a proven empty feasible set, never for a missing reference."""
     from compare_miplib import solve_checked
 
     builds = [p.resolve() for p in opts.binaries]
@@ -110,8 +111,11 @@ def run_panel(opts, cases, mps, dimensions, *, reference_field="exact", counters
             )
             out.writeheader()
         reference = {
-            "status": "opt",
-            "objective": format(float(value), ".17g"),
+            "status": "inf" if value is None else "opt",
+            # A printed reference gets half a unit of its last digit in
+            # audit(). Keep all 17 significant digits even for values
+            # such as 1.5, where trimming zeros would allow 0.05 of error.
+            "objective": "" if value is None else format(float(value), ".16e"),
             "original": mps(case),
         }
         for label in opts.orders:
@@ -144,7 +148,7 @@ def run_panel(opts, cases, mps, dimensions, *, reference_field="exact", counters
                                 build=index,
                                 check=result["check"] or "-",
                             )
-                            result[reference_field] = str(value)
+                            result[reference_field] = "inf" if value is None else str(value)
                             out.writerow(result)
                             sys.stdout.flush()
     if errors:

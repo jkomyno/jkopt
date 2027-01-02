@@ -81,9 +81,14 @@ def generate(seed, suite):
         low = rng.randint(-3, 1)
         boxes.append((low, low + rng.randint(1, 2)))
     boxes.extend([(-3, 3), (-3, 3)])
-    # A witness guarantees a bounded nonempty polytope, with unknown optimum.
+    # Every relaxation is nonempty and bounded. Its optimum is unknown.
     witness = [4 * rng.randint(lo, hi) for lo, hi in boxes[:n]]
     witness.extend(rng.randint(-12, 12) for _ in range(2))
+    if suite == "fractional":
+        # Plant a feasible LP point without guaranteeing any feasible
+        # integer slice. The oracle below decides which slices survive.
+        for j, (lo, hi) in enumerate(boxes[:n]):
+            witness[j] = rng.randrange(lo * 4 + 1, hi * 4)
     density = rng.uniform(0.2, 1)
     # Share a random subset of signed columns. The independent boxes can
     # differ even when the objective and all their row coefficients match.
@@ -117,7 +122,7 @@ def generate(seed, suite):
     return Model(boxes, costs, rows, n)
 
 
-def optimum(model):
+def optimum(model, *, allow_empty=False):
     """Enumerate all integer assignments, intersect pairs of supporting lines exactly."""
     boxes, costs, rows, integers = model
     if len(boxes) - integers != 2:
@@ -156,7 +161,7 @@ def optimum(model):
                     continue
                 if all(u * x + v * y <= t * det for u, v, t in lines):
                     best = Fraction(numerator, denominator)
-    if best is None:
+    if best is None and not allow_empty:
         raise ValueError("lost planted point")
     return best
 
@@ -196,9 +201,14 @@ def mps(model, order="original"):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, ["independent", "mixed", "diverse"], 72091)
+    opts = panel_options(__doc__, ["independent", "mixed", "fractional", "diverse"], 72091)
     numerical = opts.suite == "diverse"
-    reference = (lambda model: highs_objective(mps(model))) if numerical else optimum
+
+    def reference(model):
+        if numerical:
+            return highs_objective(mps(model))
+        return optimum(model, allow_empty=opts.suite == "fractional")
+
     run_panel(
         opts,
         seeded_panel(generate, reference),

@@ -27,6 +27,19 @@ class MixedModels(KnownOptimum):
         fixed = model._replace(rows=[([0, -1, 1], -28)])
         self.assertEqual(optimum(fixed), 17)
 
+    def test_a_feasible_relaxation_can_have_no_integer_slice(self):
+        seen = set()
+        for seed in range(32):
+            model = generate(seed, "fractional")
+            price = optimum(model, allow_empty=True)
+            seen.add(price is None)
+            if price is None:
+                with self.assertRaisesRegex(ValueError, "lost planted point"):
+                    optimum(model)
+            for order in ["original", 68291]:
+                self.assert_highs_optimum(mps(model, order), None if price is None else float(price))
+        self.assertEqual(seen, {False, True})
+
     def test_diverse_references_keep_domains_and_objectives(self):
         for seed in range(10):
             model = generate(seed, "diverse")

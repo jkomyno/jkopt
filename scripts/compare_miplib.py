@@ -349,7 +349,8 @@ def solve_checked(binary, path, reference, nodes, point, *, counters=False, iter
         except (OSError, ValueError) as exc:
             error = f"{error} {exc}".strip()
     capped = iterations is not None and result["status"] == "IterationLimit"
-    if not capped and result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
+    empty = reference["status"] == "inf" and result["status"] == "Infeasible"
+    if not (capped or empty) and result["status"] not in ("Optimal", "NodeLimit", "TimeLimit"):
         error = error or result.get("detail") or result["status"]
     result["verified"] = int(not error and "residual" in result)
     result.pop("gap", None)
@@ -358,8 +359,8 @@ def solve_checked(binary, path, reference, nodes, point, *, counters=False, iter
         if math.isfinite(bound):
             result["gap"] = (cost - bound) / max(1.0, abs(cost))
     result["accepted"] = int(
-        result["verified"]
-        and result["status"] == "Optimal"
+        not error
+        and (empty or (result["verified"] and result["status"] == "Optimal"))
         and float(result["solve_s"]) <= 1
     )
     result["check"] = error

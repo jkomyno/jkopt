@@ -54,9 +54,35 @@ class KnownPanel(unittest.TestCase):
         self.assertEqual(list(cases), [(7, 8, Fraction(8, 3))])
         self.assertEqual(log, [(6, "small"), (7, "small")])
 
-    def run_models(self, check, capture=False):
+    def test_empty_reference_requires_a_timely_proof_and_no_point(self):
+        from compare_miplib import solve_checked
+
+        for status, elapsed, accepted, error in [
+            ("Infeasible", 1, 1, False),
+            ("Infeasible", 1.01, 0, False),
+            ("NodeLimit", 0.1, 0, False),
+            ("Optimal", 0.1, 0, True),
+            ("NumericalError", 0.1, 0, True),
+        ]:
+            run = {"status": status, "solve_s": elapsed}
+            with patch("compare_miplib.run_local", return_value=run):
+                result = solve_checked("solver", None, {"status": "inf"}, 1, None)
+                self.assertEqual(result["accepted"], accepted)
+                self.assertEqual(bool(result["check"]), error)
+                self.assertEqual(result["verified"], 0)
+
+        invalid = {"status": "Infeasible", "objective": "2", "solve_s": 0.1}
+        with (
+            patch("compare_miplib.run_local", return_value=invalid),
+            patch("compare_miplib.verify", side_effect=lambda *a, **k: print("0")),
+        ):
+            result = solve_checked("solver", None, {"status": "inf"}, 1, None)
+            self.assertEqual(result["accepted"], 0)
+            self.assertIn("infeasible status with a solution", result["check"])
+
+    def run_models(self, check, capture=False, price=Fraction(2, 3)):
         def cases(suite, seed, count):
-            yield seed, 7, Fraction(2, 3)
+            yield seed, 7, price
 
         def mps(case, order=None):
             return f"{case}:{order}"
@@ -64,6 +90,12 @@ class KnownPanel(unittest.TestCase):
         def worker(binary, path, reference, nodes, point, *, counters=False):
             self.assertEqual(counters, capture)
             self.assertEqual(reference["original"], "7:None")
+            self.assertEqual(reference["status"], "inf" if price is None else "opt")
+            if price is not None:
+                from report_miplib import slack
+
+                self.assertEqual(float(reference["objective"]), float(price))
+                self.assertLessEqual(slack(reference["objective"]), max(1.0, abs(price)) * 1e-8)
             self.assertEqual(path.read_text(), "7:13")
             self.assertFalse(point.exists())
             point.write_text(binary.name)
@@ -84,6 +116,10 @@ class KnownPanel(unittest.TestCase):
             redirect_stdout(self.output),
         ):
             run_panel(options, cases, mps, lambda case: {"jobs": case}, counters=capture)
+
+    def test_printed_references_retain_precision_and_empty_slices(self):
+        for price in [Fraction(3, 2), 0, None]:
+            self.run_models("", price=price)
 
     def test_orders_positions_and_fresh_paths(self):
         self.run_models("")
