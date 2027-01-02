@@ -383,13 +383,11 @@ pub(super) fn trial(
     } = retry;
 
     let expired = || settings.expired(start);
-    // At this point the direct structural attempts have failed.
-    // Retry positive origins together with row normalization,
-    // retaining the native coordinates for the ordinary LP tree.
+    // Projecting a price equation can remove the only obstacle to
+    // an exact translation. Check the surviving sides and prices
+    // before normalizing, keeping the native model for the LP tree.
     let parent = problem;
-    let moved = if permitted == Tree::Disabled
-        || reduce::translation(parent, ids) != reduce::Translation::Retry
-    {
+    let moved = if permitted == Tree::Disabled {
         None
     } else {
         reduce::translate(parent, ids, None, settings.tolerance.min(1e-8), expired)
@@ -561,9 +559,10 @@ pub(super) fn trial(
 
     // If balance prices account for every integer cost, they can
     // obscure the natural direction of the choices in a flow model.
-    // Branch in the recovered directions with the original objective.
-    // Use this as the first tree only, preserving hints, work limits
-    // and the usual original-row and objective checks on return.
+    // Prefer the original objective. Reversing a switch can round
+    // its offset even when the equivalent sparse prices admit the
+    // exact reversal. In that case reconcile the prices on return.
+    // Only the first tree may use either change of coordinates.
     if permitted == Tree::Any
         && normal.is_some()
         && ids.len() < problem.num_vars()
@@ -571,9 +570,13 @@ pub(super) fn trial(
         && ids.iter().all(|&j| sparse.objective()[j] == 0.)
         && sparse.objective().iter().any(|&price| price != 0.)
         && !expired()
-        && let Some(change) = polarity::restore(target, ids, &expired)
     {
-        return visit(None, None, Some(&change), true);
+        if let Some(change) = polarity::restore(target, ids, &expired) {
+            return visit(None, None, Some(&change), true);
+        }
+        if let Some(change) = polarity::restore(&sparse, ids, &expired) {
+            return visit(Some(&sparse), None, Some(&change), true);
+        }
     }
     Ok(false)
 }
@@ -641,6 +644,28 @@ mod tests {
     use super::*;
     use crate::Csr;
 
+    fn retry(p: &Problem, ids: &[usize], tree: Tree, limit: u64) -> (bool, MilpSolution, f64) {
+        let mut answer = MilpSolution::presolve(MilpStatus::NodeLimit, std::time::Duration::ZERO);
+        let mut floor = f64::NEG_INFINITY;
+        let solved = trial(
+            p,
+            ids,
+            Retry {
+                settings: &Settings::default(),
+                node_limit: limit,
+                start: Instant::now(),
+                tree,
+            },
+            &mut answer,
+            &mut floor,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(answer.nodes <= limit);
+
+        (solved, answer, floor)
+    }
+
     #[test]
     fn compact_orders_use_the_merged_rows_and_keep_the_original_budget() {
         // Exact duplicates obscure a private lot. One order needs
@@ -676,14 +701,35 @@ mod tests {
         assert_eq!(point.x, [0., 1., 1.]);
         assert_eq!(point.objective, 6.);
         assert_eq!(point.violation, 0.);
+
+        // A projected bill can expose a shift that was not exact
+        // before projection. Only a fresh tree may retry it.
+        let mut q = p.with_offset(-12.).unwrap();
+        q.set_var_bounds(Bounds::new(vec![0., 0., 3.], vec![1., 1., 5.]).unwrap())
+            .unwrap();
+        q.set_row_bounds(
+            Bounds::new(
+                vec![1., f64::NEG_INFINITY, 27.],
+                vec![1., -9., f64::INFINITY],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reduce::translation(&q, &ids), reduce::Translation::Early);
+        let (solved, answer, _) = retry(&q, &ids, Tree::Any, 1);
+        assert!(solved, "{answer:?}");
+        assert_eq!(answer.nodes, 0);
+        let point = answer.incumbent.unwrap();
+        assert_eq!(point.x, [0., 1., 4.]);
+        assert_eq!(point.objective, 6.);
+        assert_eq!(point.violation, 0.);
     }
 
-    #[test]
-    fn repriced_choices_can_start_one_tree_in_normalized_coordinates() {
+    fn repriced_choices() -> Problem {
         // x+y=z, so at least one of the first two bits is zero.
         // Either lower envelope then forces 2w+v >= 2. Setting
         // y=z=1, w=0, v=2 attains this bound.
-        let p = Problem::minimize(
+        Problem::minimize(
             vec![0.5, 0.5, -0.5, 2., 1.],
             Csr::from_triplets(
                 4,
@@ -710,34 +756,45 @@ mod tests {
             .unwrap(),
             Bounds::new(vec![0.; 5], vec![1., 1., 1., 2., 2.]).unwrap(),
         )
-        .unwrap();
+        .unwrap()
+    }
 
-        let settings = Settings::default();
+    #[test]
+    fn reverse_after_cancelling_a_balance_price_that_would_round_the_offset() {
+        let p = repriced_choices().with_offset(f64::EPSILON / 16.).unwrap();
+        let ids = [0, 1, 2];
+        let normal = restore(&p, || false).unwrap();
+        // Reversing z would subtract one half from the offset.
+        assert!(polarity::restore(&normal, &ids, &|| false).is_none());
+        let sparse = charges::restore(&normal, &ids, || false).unwrap();
+        assert!(polarity::restore(&sparse, &ids, &|| false).is_some());
+        let (solved, answer, _) = retry(&p, &ids, Tree::Any, 64);
+        assert!(solved, "{answer:?}");
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        let point = answer.incumbent.unwrap();
+        assert_eq!(p.objective_value(&point.x), 2.);
+        assert_eq!(point.objective, 2.);
+        assert!(point.violation <= f64::EPSILON);
+
+        for mode in [Tree::Coupled, Tree::Disabled] {
+            let (solved, answer, _) = retry(&p, &ids, mode, 64);
+            assert!(!solved);
+            assert_eq!(answer.nodes, 0);
+        }
+    }
+
+    #[test]
+    fn repriced_choices_can_start_one_tree_in_normalized_coordinates() {
+        let p = repriced_choices();
 
         for (allow_tree, limit) in [(false, 64), (true, 1), (true, 64)] {
-            let mut answer =
-                MilpSolution::presolve(MilpStatus::NodeLimit, std::time::Duration::ZERO);
+            let mode = if allow_tree {
+                Tree::Any
+            } else {
+                Tree::Disabled
+            };
 
-            let mut floor = f64::NEG_INFINITY;
-            let solved = trial(
-                &p,
-                &[0, 1, 2],
-                Retry {
-                    settings: &settings,
-                    node_limit: limit,
-                    start: Instant::now(),
-                    tree: if allow_tree {
-                        Tree::Any
-                    } else {
-                        Tree::Disabled
-                    },
-                },
-                &mut answer,
-                &mut floor,
-                &|_| {},
-            )
-            .unwrap();
-            assert!(answer.nodes <= limit);
+            let (solved, answer, floor) = retry(&p, &[0, 1, 2], mode, limit);
             assert!(floor <= 2.);
 
             if !allow_tree {
