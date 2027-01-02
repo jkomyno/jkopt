@@ -6,6 +6,19 @@ from saved_milp import TABLES, paired_results, saved_runs
 
 
 class HeapRecord(unittest.TestCase):
+    def test_pivot_limit_applies_to_every_status(self):
+        heading = "\t".join(FIELDS) + "\n"
+        row = "test\tIterationLimit\t\t12\t\t8\t15\t24\t343048\t337920\n"
+        self.assertEqual(record(heading + row, "test", 9, 15)["iterations"], "15")
+        for cap in (None, 0, 14, 16):
+            with self.subTest(cap=cap), self.assertRaises(ValueError):
+                record(heading + row, "test", 9, cap)
+        for status in ("Optimal", "Infeasible", "NodeLimit", "NumericalError"):
+            trial = heading + row.replace("IterationLimit", status)
+            record(trial, "test", 8, 15)
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                record(trial, "test", 8, 14)
+
     def test_node_cap_and_complete_record(self):
         heading = "\t".join(FIELDS) + "\n"
         row = "test\tNodeLimit\t\t12\t\t8\t15\t24\t343048\t337920\n"

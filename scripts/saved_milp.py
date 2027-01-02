@@ -7,8 +7,8 @@ from contextlib import redirect_stdout
 from itertools import zip_longest
 from pathlib import Path
 
-from check_milp_forms import selection, trials
-from compare_milp_heap import DEFAULT_NODES, FIELDS, validate
+from check_milp_forms import trials
+from compare_milp_heap import FIELDS, heap_selection, validate
 from report_milp_forms import main
 
 TABLES = Path(__file__).resolve().parents[1] / "benchmarks/results/milp"
@@ -68,26 +68,27 @@ def check_saved(test, name, options, counts):
 
 
 def paired_results(test, table, options, count):
-    args, cases, orders = selection(
-        argparse.ArgumentParser(), options.split(), default_nodes=DEFAULT_NODES, replay=True
+    args, cases, orders, keys = heap_selection(
+        argparse.ArgumentParser(), options.split(), replay=True
     )
     with table.open() as stream:
         reader = csv.DictReader(stream, delimiter="\t")
         test.assertEqual(
             reader.fieldnames,
-            ["round", "form", "order", "node_limit", "build", *FIELDS],
+            [*keys, "build", *FIELDS],
         )
         test.assertEqual(count, len(cases) * args.rounds * len(orders))
         for case, _, fields, pair in trials(args, cases, orders, paired=True):
             values = {}
+            fields["iteration_limit"] = args.iterations
             for label in pair:
                 row = next(reader)
                 test.assertEqual(row["build"], label)
                 test.assertNotIn(None, row)
-                for key in ["name", "round", "form", "order", "node_limit"]:
+                for key in ("name", *keys):
                     test.assertEqual(row[key], str(fields[key]))
                 data = {k: row[k] for k in FIELDS}
-                values[label] = validate(data, case["name"], args.nodes)
+                values[label] = validate(data, case["name"], args.nodes, args.iterations)
             a, b = values["baseline"], values["jkopt"]
             yield args, case, a, b
         test.assertIsNone(next(reader, None))

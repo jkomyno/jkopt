@@ -11,16 +11,21 @@ use std::{env, fs, hint::black_box};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1);
-    let mode = args
+    let first = args
         .next()
-        .ok_or("expected a node cap or --simplex, then MPS paths")?;
-    let limit = match mode.as_str() {
-        "--simplex" => None,
-        _ => Some(mode.parse::<u64>()?),
+        .ok_or("expected [--iterations N] NODES or --simplex, then MPS paths")?;
+    let (limit, iterations) = match first.as_str() {
+        "--simplex" => (None, None),
+        "--iterations" => {
+            let cap = args.next().ok_or("missing iteration cap")?.parse::<u64>()?;
+            let nodes = args.next().ok_or("missing node cap")?.parse::<u64>()?;
+            (Some(nodes), Some(cap))
+        }
+        _ => (Some(first.parse::<u64>()?), None),
     };
     let paths = args.collect::<Vec<_>>();
-    if limit == Some(0) || paths.is_empty() {
-        return Err("expected a positive node cap or --simplex and at least one path".into());
+    if limit == Some(0) || iterations == Some(0) || paths.is_empty() {
+        return Err("expected positive caps or --simplex and at least one path".into());
     }
 
     // Large allocations need to be counted even when an OS profiler
@@ -48,11 +53,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
 
         let model = parse_mps(&fs::read_to_string(&path)?)?;
-        let settings = Settings {
+        let mut settings = Settings {
             tolerance: 1e-8,
             threads: 1,
             ..Settings::default()
         };
+        if let Some(cap) = iterations {
+            settings.iteration_limit = cap;
+        }
         let Some(limit) = limit else {
             if !model.integer_columns.is_empty() {
                 return Err(format!("expected a continuous LP on {name}").into());
@@ -84,12 +92,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut answer = None;
         let stats = measure(|| answer = Some(model.solve_milp(settings, limit)));
         let solution = answer.ok_or("missing solve")??;
+        if iterations.is_some_and(|cap| solution.iterations > cap) {
+            return Err(format!("iteration overrun on {name}").into());
+        }
         match solution.status {
             // A numerical stop still consumed resources. Record it explicitly
             // so that a failed baseline cannot remove its pair from the study.
             MilpStatus::Optimal | MilpStatus::Infeasible | MilpStatus::NumericalError
                 if solution.nodes <= limit => {}
             MilpStatus::NodeLimit if solution.nodes == limit => {}
+            MilpStatus::IterationLimit
+                if iterations == Some(solution.iterations) && solution.nodes <= limit => {}
             status => {
                 return Err(format!(
                     "unexpected stop on {name} at {} nodes ({status:?})",
