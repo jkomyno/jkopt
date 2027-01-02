@@ -2,6 +2,8 @@
 //! Look for a sparse representative of the objective modulo equalities.
 //! The choice of multiplier is heuristic. The substitution itself is exact.
 
+mod shared;
+
 use super::super::{
     reduce::exact,
     rounding::{product, sum, two_sum},
@@ -257,6 +259,11 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     }
 
     let mut prices = Prices::new(p);
+
+    if shared::cancel(p, &rows, &col, &mut prices, &stop) {
+        return if stop() { None } else { prices.finish(p) };
+    }
+
     let external = col.iter().any(|v| v.role == Role::External && v.degree > 1);
     let mut left = 1_048_576usize;
 
