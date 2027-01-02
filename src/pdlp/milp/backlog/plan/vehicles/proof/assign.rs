@@ -12,9 +12,13 @@ const INF: i64 = i64::MAX / 4;
 #[derive(Default, Clone, Copy, Debug)]
 pub(super) struct Assignment {
     pub(super) stops: [Plan; CLIENTS],
-    pub(super) second: [u16; PERIODS],
+    // A bit for each customer using the second regular truck.
+    pub(super) second: [u8; PERIODS],
+    pub(super) direct: bool,
     pub(super) bill: i64,
 }
+
+const _: () = assert!(CLIENTS <= u8::BITS as usize);
 
 impl Assignment {
     pub(super) fn regular(&self) -> u16 {
@@ -186,6 +190,7 @@ impl Trip<'_> {
         let mut stock = self.class.supply;
         let mut plan = self.plan;
         plan.bill = self.base();
+        plan.direct = true;
         claims[..n].sort_unstable_by_key(|r| std::cmp::Reverse(r.value));
 
         for r in &claims[..n] {
@@ -329,6 +334,7 @@ impl Trip<'_> {
 
         let mut answer = self.plan;
         answer.bill = bill;
+        answer.direct = false;
 
         for t in 0..self.trucks.days {
             let bit = 1 << t;
@@ -370,7 +376,7 @@ impl Trip<'_> {
                 }
                 if sum <= cap && total - sum <= cap {
                     fits = true;
-                    answer.second[t] = part;
+                    answer.second[t] = part as u8;
                     break;
                 }
             }
@@ -393,7 +399,7 @@ impl Trip<'_> {
                     continue;
                 }
 
-                self.plan.second[t] = part;
+                self.plan.second[t] = part as u8;
 
                 if let Some(hit) = self.fit(flow, history, cap, budget)? {
                     cap = hit.bill;
@@ -445,32 +451,25 @@ impl Trucks {
 
             let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
 
-            // Replay independent claims directly when opening stock
-            // suffices and each regular carrier can serve this class.
-            // Keep the original fixed-vehicle flow for tighter loads.
+            // An independent assignment already fitted the truck
+            // and stock relaxation. Repeat the same priority order,
+            // then check actual dates and vehicles on the lifted point.
             let mut quantity = [[0; PERIODS]; CLIENTS * PRODUCTS];
-            let room = class.volume();
-            let direct = class.opening(f)
-                && (0..self.days).all(|t| {
-                    self.capacity[t][1..=self.regular[t] as usize]
-                        .iter()
-                        .all(|&v| v >= room)
-                });
 
-            let independent = if direct {
+            if plan.direct {
                 if !budget.step() {
                     return None;
                 }
 
-                trip.independent(|j, t, v| quantity[j][t] = v)
-                    .is_some_and(|(x, _)| x.bill == plan.bill)
-            } else {
-                false
-            };
+                let (x, _) = trip.independent(|j, t, v| quantity[j][t] = v)?;
 
-            if !independent && trip.run(flow, &mut arcs, None, budget)? != plan.bill {
+                if x.bill != plan.bill {
+                    return None;
+                }
+            } else if trip.run(flow, &mut arcs, None, budget)? != plan.bill {
                 return None;
             }
+
             for (j, c) in class.customers.iter().enumerate() {
                 let group = &f.groups[c.group];
 
@@ -482,7 +481,7 @@ impl Trucks {
                         let b = &f.balances[t * f.n + group.streams[k]];
 
                         if plan.stops[j].visits(t) {
-                            let volume = if independent {
+                            let volume = if plan.direct {
                                 quantity[j * PRODUCTS + k][t]
                             } else {
                                 flow.amount(arcs[j][k][t])

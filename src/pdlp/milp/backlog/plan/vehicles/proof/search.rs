@@ -279,13 +279,18 @@ impl Trucks {
                         progress.best - second.bill,
                         budget,
                     )? {
-                        // Reconstructing the loads requires one flow
-                        // per class. Save those LPs once there is a plan.
-                        if progress.answer.is_none() {
-                            progress.reserved = budget.nodes.min(2);
-                            budget.nodes -= progress.reserved;
+                        // Only assignments priced by a flow need an
+                        // LP for reconstruction. The new pair can
+                        // require a different number than the old.
+                        let needed = u64::from(!x.direct) + u64::from(!second.direct);
+                        let available = budget.nodes + progress.reserved;
+
+                        if available < needed && progress.answer.is_some() {
+                            return None;
                         }
 
+                        progress.reserved = needed.min(available);
+                        budget.nodes = available - progress.reserved;
                         progress.best = x.bill + second.bill;
                         progress.answer = Some([x, second]);
                     }

@@ -363,6 +363,7 @@ fn an_unreserved_schedule_reuses_only_completed_flows_and_rechecks_the_limit() {
                 .unwrap()
                 .unwrap();
             assert_eq!(hit.bill, reference.bill);
+            assert_eq!(hit.direct, b.nodes == u64::MAX);
             fast += usize::from(b.nodes == u64::MAX);
             b.nodes = 0;
             b.iterations = 0;
@@ -377,9 +378,55 @@ fn an_unreserved_schedule_reuses_only_completed_flows_and_rechecks_the_limit() {
                 .unwrap()
                 .unwrap();
             assert_eq!(again.bill, hit.bill);
+            assert_eq!(again.direct, hit.direct);
         }
     }
     assert!(fast > 0 && fast < 384);
+}
+
+#[test]
+fn independent_shipments_replay_without_lp_credit_and_recheck_the_cost() {
+    let mut positive = 0;
+
+    for seed in 0..32 {
+        let mut f = fleet(seed);
+
+        for vehicle in &mut f.vehicles {
+            vehicle.free = 1024;
+        }
+        let data = Trucks::read(&f).unwrap();
+        let mut pair = [assign::Assignment::default(); 2];
+
+        for (i, plan) in pair.iter_mut().enumerate() {
+            for p in &mut plan.stops[..data.classes[i].customers.len()] {
+                // Both classes visit on the last day, on different trucks.
+                if i == 0 {
+                    p.cheap = 2;
+                } else {
+                    p.full = 2;
+                }
+            }
+            let trip = assign::Trip {
+                trucks: &data,
+                class: &data.classes[i],
+                reserved: 0,
+                plan: *plan,
+                fixed: 0,
+            };
+            *plan = trip.independent(|_, _, _| {}).unwrap().0;
+            assert!(plan.direct);
+        }
+
+        let mut b = budget();
+        b.nodes = 0;
+        let mut w = search::Workspace::default();
+        let x = data.lift(&f, &pair, &mut w.flow, &mut b, 256).unwrap();
+        positive += usize::from(f.stops.iter().any(|s| x[s.columns[0] as usize] > 0.));
+        assert_eq!(b.nodes, 0);
+        pair[0].bill += 1;
+        assert!(data.lift(&f, &pair, &mut w.flow, &mut b, 256).is_none());
+    }
+    assert!(positive > 0);
 }
 
 #[test]
@@ -465,7 +512,7 @@ fn split_prices_keep_every_partition_that_can_beat_the_cutoff() {
             let mut costs = Vec::new();
 
             for part in 0..=mask {
-                trip.plan.second[day] = part;
+                trip.plan.second[day] = part as u8;
                 let x = trip
                     .fit(&mut flow, &mut history, i64::MAX, &mut budget)
                     .unwrap()
