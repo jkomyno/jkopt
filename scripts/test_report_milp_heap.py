@@ -771,6 +771,59 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual(row["nodes"], limit)
         limits.remove((form, order, row["name"], limit))
 
+    def test_fleet_inventory(self):
+        from collections import Counter
+
+        suite = "fleet-inventory"
+        limits = self.timeout_limits(suite, ("compact", "timed-new"))
+        self.assertEqual(len(limits), 73)
+        budgets = Counter()
+        repaired = Counter()
+        generated = Counter()
+        more_iterations = Counter()
+        for run, case, a, b in self.saved_pairs(suite, 120, (2856, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            family = b["name"].split("-")[0]
+            if int(b["iterations"]) > int(a["iterations"]):
+                more_iterations[family] += 1
+            if family in ("fleet_stock", "same_day"):
+                self.check_optimum(case, b, tag)
+                self.assertEqual(b["nodes"], "0", tag)
+                if family == "same_day":
+                    self.assertEqual(b["iterations"], "0", tag)
+                generated[family] += 1
+                continue
+            if b["name"] != "neos-4954672-berkel":
+                self.assertEqual(a, b, tag)
+                continue
+            args = run["options"].split()
+            cap = int(args[args.index("--nodes") + 1])
+            budgets[cap] += 1
+            if a["status"] == "NumericalError":
+                self.assertEqual(a["nodes"], "25", tag)
+                repaired[cap] += 1
+            elif cap < 59:
+                self.assertEqual(a["status"], "NodeLimit", tag)
+            else:
+                self.check_optimum(case, a, tag)
+                self.assertEqual((a["nodes"], a["iterations"]), ("59", "13184"), tag)
+            if cap >= 43:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("43", "9036"), tag)
+            else:
+                self.assertEqual((b["status"], b["nodes"], b["iterations"]),
+                                 ("NodeLimit", "42", "7978"), tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                self.assertAlmostEqual(float(b["bound"]), 2593328.1, delta=1e-8, msg=tag)
+                self.assertAlmostEqual(float(b["objective"]), 2612710, delta=1e-8, msg=tag)
+        self.assertFalse(limits)
+        self.assertEqual(generated, {"fleet_stock": 1300, "same_day": 330})
+        self.assertEqual(more_iterations, {"neos": 49, "fleet_stock": 61})
+        self.assertEqual(budgets, {42: 19, 43: 19, 44: 16, 48: 16, 55: 16, 64: 25, 128: 3, 512: 19})
+        self.assertEqual(repaired, {42: 1, 43: 1, 44: 1})
     def test_fleet_tariffs(self):
         from collections import Counter
 

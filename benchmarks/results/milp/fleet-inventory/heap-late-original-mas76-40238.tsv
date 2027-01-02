@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	40238	jkopt	mas76	NodeLimit	40005.05414199989	39358.88465683216	0.00000000010368239600211382	40238	215320	128853	19722156	6538954
+1	ordered	original	40238	baseline	mas76	NodeLimit	40005.05414199989	39358.88465683216	0.00000000010368239600211382	40238	215320	128853	19722156	6538954
