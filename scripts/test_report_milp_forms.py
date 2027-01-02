@@ -1,6 +1,7 @@
 """Controls for the separately scored MILP trials."""
 
 import argparse
+import hashlib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,27 @@ from unittest.mock import patch
 from check_milp_forms import FIELDS, selection, trials
 from report_milp_forms import summary, validate
 from saved_milp import check_saved, saved_runs
+
+
+class TransferTest(unittest.TestCase):
+    def test_transfer_split_keeps_name_groups_together(self):
+        from check_milp_forms import inputs, transfer_group
+
+        used = {transfer_group(row["name"]) for row, _ in inputs("compact")}
+        for panel, size, digest in (
+            ("transfer-dev", 134, "defd0e8c012ce241424f837ead15208f5bd380926860e4dc6ceb7a53da0392c4"),
+            ("transfer-holdout", 59, "b8bacf236b183d00ae08f0988525a9464251c90ec8de5d665c8cedc186345f38"),
+        ):
+            _, cases, _ = selection(argparse.ArgumentParser(), ["--panel", panel])
+            names = sorted(row["name"] for row, _ in cases)
+            self.assertEqual(len(names), size)
+            self.assertEqual(hashlib.sha256("\n".join(names).encode()).hexdigest(), digest)
+            for row, exact in cases:
+                self.assertEqual(row["sha256"], exact["sha256"])
+            groups = {transfer_group(name) for name in names}
+            if panel == "transfer-holdout":
+                self.assertTrue(groups.isdisjoint(used))
+            used.update(groups)
 
 
 class RecountTest(unittest.TestCase):

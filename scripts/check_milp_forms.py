@@ -6,9 +6,11 @@
 
 import argparse
 import csv
+import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -25,6 +27,7 @@ from report_miplib import TOL, audit, reference_rows
 from report_miplib_progress import BENCH, ROOT, manifest
 
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
+TRANSFER = ("transfer-dev", "transfer-holdout")
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
 REPRICED = ("prices", "mixed-prices", "combined")
@@ -575,6 +578,33 @@ def generated_references(seed, count, panel):
             yield ref, ref
 
 
+def transfer_group(name):
+    """Keep obvious relatives together. A prefix cannot identify all related models."""
+    prefix = re.match("[a-z]+", name.lower())
+    return prefix.group() if prefix else "#"
+
+
+def transfer_cases(compact, panel):
+    # Frozen exclusions let replay work without the input cache. These are all
+    # nine pinned MPS files exceeding prepare()'s 128 MiB extraction limit.
+    oversized = {
+        "neos-5114902-kasavu", "roi5alpha10n8", "s250r10", "s100", "supportcase19",
+        "neos-2075418-temuka", "neos-3402454-bohle", "square41", "square47",
+    }
+    seen = {transfer_group(name) for name in compact}
+    cases = {}
+    for row in reference_rows(BENCH / "miplib.tsv"):
+        name = row["name"]
+        if name in compact or name in oversized:
+            continue
+        group = transfer_group(name)
+        key = hashlib.sha256(f"jkopt-milp-transfer-1/{group}".encode()).digest()
+        held = group not in seen and key[0] >= 128
+        if held == (panel == "transfer-holdout"):
+            cases[name] = dict(row, manifest="miplib")
+    return cases
+
+
 def inputs(panel):
     if panel in check_schedule_sample.PANELS:
         return [(record, record) for record in check_schedule_sample.references(panel)]
@@ -587,6 +617,8 @@ def inputs(panel):
 
         return [(record, record) for record in references()]
     cases = manifest("compact")
+    if panel in TRANSFER:
+        cases = transfer_cases(cases, panel)
     if panel == "sample":
         with SAMPLE.open() as f:
             names = [
@@ -737,7 +769,7 @@ def selection(parser, argv=None, *, default_nodes=1_000_000_000, replay=False):
     parser.add_argument(
         "--panel",
         choices=(
-            "sample", "compact", "shipment-sample",
+            "sample", "compact", "shipment-sample", *TRANSFER,
             *RECOURSE, *check_schedule_sample.PANELS, *GENERATED,
         ),
         default="sample",
