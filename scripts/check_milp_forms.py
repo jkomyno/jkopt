@@ -128,6 +128,7 @@ GENERATED = (
     "ramp-units",
     "ramp-permits",
     "reserves",
+    "lot-network",
 )
 FIELDS = (
     "round",
@@ -202,6 +203,10 @@ def generated(seed, count, panel="generated"):
             "scaled-transport": check_transport.SUITES + check_transport.EXTENDED,
         }[panel]
         families = [(check_transport, suite) for suite in suites]
+    elif panel == "lot-network":
+        import check_lot_network
+
+        families = [(check_lot_network, suite) for suite in check_lot_network.SUITES]
     elif panel == "reserves":
         families = [
             (check_depots, suite) for suite in ("dense-reserves", "sparse-reserves")
@@ -508,7 +513,9 @@ def generated(seed, count, panel="generated"):
             name = suite
             if panel != "generated":
                 name = f"{module.__name__.removeprefix('check_')}-{suite}"
-            empty = panel in ("selection-limits", "stock-bands", "local-costs") and value is None
+            empty = value is None and panel in (
+                "selection-limits", "stock-bands", "local-costs", "lot-network"
+            )
             reference = {
                 "manifest": "generated",
                 "name": f"{name}-{k}",

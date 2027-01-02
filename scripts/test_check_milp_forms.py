@@ -148,6 +148,49 @@ class FormsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(bad.splitlines())
 
+    def test_signed_lot_networks_match_exhaustive_rendered_models(self):
+        from itertools import product
+
+        import check_lot_network as lots
+
+        # Given the two lot counts, both throughput endpoints are multiples
+        # of a quarter. Enumerating this grid suffices even for continuous q.
+        for flags in product((False, True), repeat=4):
+            stages = (
+                lots.Stage(1, 2, (), 2, 1, 1, *flags[:2]),
+                lots.Stage(2, 3, ((0, 2),), 3, 2, 1, *flags[2:]),
+            )
+            for limit in (2, 3):
+                network = lots.Network(stages, limit, bounded=True)
+                self.model.write_text(lots.mps(network))
+                _, offset, columns, rows = signature(self.model)
+                domains = []
+                for name, (_, lo, hi, _) in columns.items():
+                    grid = 4 if name.startswith("q") else 1
+                    domains.append([
+                        Fraction(k, grid) for k in range(int(lo * grid), int(hi * grid) + 1)
+                    ])
+                best = None
+                for choice in product(*domains):
+                    x = dict(zip(columns, choice, strict=True))
+                    for terms, side, bound in rows:
+                        value = sum(a * x[j] for j, a in terms)
+                        if (value < bound if side == "lower" else value > bound):
+                            break
+                    else:
+                        cost = offset + sum(Fraction(c[3]) * x[j] for j, c in columns.items())
+                        best = cost if best is None else min(cost, best)
+                self.assertEqual(lots.optimum(network), best, (flags, limit))
+
+    def test_lot_network_suites_include_resource_infeasibility(self):
+        import check_lot_network as lots
+
+        cases = list(generated(198715, 1, "lot-network"))
+        for suite, (case, _) in zip(lots.SUITES, cases, strict=True):
+            self.assertEqual(case["status"], "inf" if suite == "capped" else "opt")
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "combined", 9461)
+
     def test_local_and_cyclic_three_position_costs_match_enumeration(self):
         import check_parity_costs as costs
 
