@@ -1,42 +1,123 @@
-//! Substitute equal and opposite columns before choosing a solver.
-//! A zero right hand side and identical coefficient magnitudes make
-//! the sign exact. Only free continuous coordinates may disappear.
+//! Substitute proportional columns before choosing a solver. Only
+//! free continuous columns may disappear. A row or price must remain
+//! exactly representable after the substitution.
 
-use super::{Bounds, CopyColumn, Csr, Problem, Reduced, Sense, exact, sum};
+use super::super::{integral::gcd, units};
+use super::{Bounds, CopyColumn, Csr, Problem, Reduced, Sense, exact, product, sum};
 
 mod anchors;
+
+// A small ratio fits in the same space as a sign and two padding
+// bytes. Keep it reduced, so cancellation precedes a range check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Factor {
+    numerator: u8,
+    denominator: u8,
+    negative: bool,
+}
+
+impl Factor {
+    pub(super) const ONE: Self = Self {
+        numerator: 1,
+        denominator: 1,
+        negative: false,
+    };
+
+    fn inverse(self) -> Self {
+        Self {
+            numerator: self.denominator,
+            denominator: self.numerator,
+            ..self
+        }
+    }
+
+    fn compose(self, other: Self) -> Option<Self> {
+        let negative = self.negative ^ other.negative;
+
+        if self.numerator == self.denominator {
+            return Some(Self { negative, ..other });
+        }
+        if other.numerator == other.denominator {
+            return Some(Self { negative, ..self });
+        }
+        let a = i64::from(self.numerator) * i64::from(other.numerator);
+        let b = i64::from(self.denominator) * i64::from(other.denominator);
+        let g = gcd(a, b);
+        Some(Self {
+            numerator: (a / g).try_into().ok()?,
+            denominator: (b / g).try_into().ok()?,
+            negative,
+        })
+    }
+
+    // Division first allows a non-dyadic ratio if the source
+    // coefficient contains the necessary odd factor.
+    pub(super) fn apply(self, value: f64) -> Option<f64> {
+        let value = if self.negative { -value } else { value };
+
+        if self.numerator == self.denominator {
+            return Some(value);
+        }
+        let x = units::quotient(value, f64::from(self.denominator))?;
+
+        if self.numerator == 1 {
+            return Some(x);
+        }
+
+        exact(product(x, f64::from(self.numerator)))
+    }
+
+    // A recovered continuous coordinate can need rounding. Postsolve
+    // checks the point against the original rows and objective.
+    pub(super) fn restore(self, value: f64) -> f64 {
+        let value = if self.negative { -value } else { value };
+
+        if self.numerator == self.denominator {
+            return value;
+        }
+        let (a, b) = (f64::from(self.numerator), f64::from(self.denominator));
+        let product = value * a;
+
+        if !product.is_finite() {
+            return (value / b) * a;
+        }
+        let q = product / b;
+
+        if self.numerator == 1 || self.denominator == 1 {
+            return q;
+        }
+
+        // Correct for the first rounding before dividing.
+        let error = value.mul_add(a, -product) + (-q).mul_add(b, product);
+        q + error / b
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Link {
     source: u32,
-    negative: bool,
+    factor: Factor,
     free: bool,
 }
 
-impl Link {
-    fn apply(self, value: f64) -> f64 {
-        if self.negative { -value } else { value }
-    }
-}
-
-// Compress two links at a time. Every step composes signs, including
-// the last step from a free copy into a bounded or integer coordinate.
-fn root(links: &mut [Link], mut j: usize) -> (usize, bool) {
-    let mut negative = false;
+// Compress two links at a time, retaining the conversion from the
+// original column to its current representative.
+fn root(links: &mut [Link], mut j: usize) -> Option<(usize, Factor)> {
+    let mut factor = Factor::ONE;
 
     while links[j].source as usize != j {
         let parent = links[links[j].source as usize];
         links[j].source = parent.source;
-        links[j].negative ^= parent.negative;
-        negative ^= links[j].negative;
+        links[j].factor = links[j].factor.compose(parent.factor)?;
+        factor = factor.compose(links[j].factor)?;
         j = parent.source as usize;
     }
-    (j, negative)
+    Some((j, factor))
 }
 
-// An identity x = ±y is invariant under any common nonzero scale.
-// Bounded and integer columns can be endpoints but never disappear.
-fn identity(p: &Problem, i: usize) -> Option<(usize, usize, bool)> {
+// A*x + B*y = 0 gives x = (-B/A)*y. Read the exact powers of
+// two and odd factors to avoid accepting a rounded quotient.
+fn identity(p: &Problem, i: usize) -> Option<(usize, usize, Factor)> {
     let rows = p.row_bounds();
 
     if rows.lower()[i] != 0. || rows.upper()[i] != 0. {
@@ -44,31 +125,54 @@ fn identity(p: &Problem, i: usize) -> Option<(usize, usize, bool)> {
     }
     let (cols, coeff) = p.constraints().row(i);
     let [a, b] = *cols else { return None };
-    (coeff[0] != 0. && coeff[0].abs() == coeff[1].abs()).then_some((
-        a as usize,
-        b as usize,
-        coeff[0] == coeff[1],
-    ))
+    let (x, y) = (coeff[0], coeff[1]);
+    let negative = x.is_sign_negative() == y.is_sign_negative();
+    let mut factor = Factor {
+        negative,
+        ..Factor::ONE
+    };
+
+    if x.abs() != y.abs() {
+        if !x.is_normal() || !y.is_normal() {
+            return None;
+        }
+        let (m, u) = units::parts(x);
+        let (n, v) = units::parts(y);
+
+        if u.abs_diff(v) >= u8::BITS {
+            return None;
+        }
+
+        let g = gcd(m, n);
+        factor.numerator = ((n / g) << (v - u).max(0)).try_into().ok()?;
+        factor.denominator = ((m / g) << (u - v).max(0)).try_into().ok()?;
+    }
+    (x != 0.).then_some((a as usize, b as usize, factor))
 }
 
 // Return false when both components already have an anchor.
 // The remaining equality stays in the reduced matrix.
-fn join(links: &mut [Link], a: usize, b: usize, negative: bool) -> bool {
-    let (mut u, na) = root(links, a);
-    let (mut v, nb) = root(links, b);
+fn join(links: &mut [Link], a: usize, b: usize, factor: Factor) -> Option<bool> {
+    let (mut u, na) = root(links, a)?;
+    let (mut v, nb) = root(links, b)?;
 
     if u == v {
-        return true;
+        return Some(true);
     }
     if !links[u].free && !links[v].free {
-        return false;
+        return Some(false);
     }
+
+    // na*u = factor*nb*v. Attach v to u unless v must survive.
+    let mut weight = na.compose(factor.inverse())?.compose(nb.inverse())?;
+
     if !links[v].free {
         std::mem::swap(&mut u, &mut v);
+        weight = weight.inverse();
     }
     links[v].source = u as u32;
-    links[v].negative = na ^ nb ^ negative;
-    true
+    links[v].factor = weight;
+    Some(true)
 }
 
 fn matrix(
@@ -103,7 +207,7 @@ fn matrix(
             let b = links[k as usize];
 
             if a.source == b.source
-                && a.apply(coeff[0]) == -b.apply(coeff[1])
+                && a.factor.apply(coeff[0])? == -b.factor.apply(coeff[1])?
                 && rows.lower()[i] <= 0.
                 && rows.upper()[i] >= 0.
             {
@@ -119,7 +223,7 @@ fn matrix(
         for (&j, &value) in cols.iter().zip(coeff) {
             let t = links[j as usize];
             let slot = &mut work[t.source as usize];
-            let v = t.apply(value);
+            let v = t.factor.apply(value)?;
             *slot = if *slot == 0. {
                 v
             } else {
@@ -181,7 +285,7 @@ pub(in crate::pdlp::milp) fn aliases(
         if i % 512 == 0 && stop() {
             return None;
         }
-        let Some((a, b, negative)) = identity(p, i) else {
+        let Some((a, b, factor)) = identity(p, i) else {
             continue;
         };
 
@@ -193,7 +297,7 @@ pub(in crate::pdlp::milp) fn aliases(
             links = (0..n)
                 .map(|j| Link {
                     source: j as u32,
-                    negative: false,
+                    factor: Factor::ONE,
                     free: free(j),
                 })
                 .collect();
@@ -203,7 +307,7 @@ pub(in crate::pdlp::milp) fn aliases(
             }
         }
 
-        if (links[a].free || links[b].free) && !join(&mut links, a, b, negative) {
+        if (links[a].free || links[b].free) && !join(&mut links, a, b, factor)? {
             ambiguous = true;
         }
     }
@@ -225,7 +329,7 @@ pub(in crate::pdlp::milp) fn aliases(
     let mut copies = Vec::with_capacity(removed);
 
     for j in 0..n {
-        let (source, negative) = root(&mut links, j);
+        let (source, factor) = root(&mut links, j)?;
 
         if source == j {
             columns.push(j);
@@ -233,7 +337,7 @@ pub(in crate::pdlp::milp) fn aliases(
             copies.push(CopyColumn {
                 column: j as u32,
                 source: source as u32,
-                negative,
+                factor,
             });
         }
     }
@@ -245,7 +349,7 @@ pub(in crate::pdlp::milp) fn aliases(
         let source = links[copy.source as usize].source;
         let t = &mut links[copy.column as usize];
         t.source = source;
-        t.negative = copy.negative;
+        t.factor = copy.factor;
     }
 
     let mut cost = vec![0.; columns.len()];
@@ -254,7 +358,7 @@ pub(in crate::pdlp::milp) fn aliases(
     for (&v, t) in p.objective().iter().zip(&links) {
         if v != 0. {
             let target = &mut cost[t.source as usize];
-            *target = exact(sum(*target, t.apply(v)))?;
+            *target = exact(sum(*target, t.factor.apply(v)?))?;
         }
     }
 
@@ -322,6 +426,123 @@ mod tests {
         .unwrap()
         .with_offset(0.125)
         .unwrap()
+    }
+
+    #[test]
+    fn proportional_links_compose_in_both_directions() {
+        // y = 3x/4, z = -5y/2. The third equation closes the cycle.
+        // The remaining row is 38x <= 76. The objective is 19x.
+        for first in 0..3 {
+            let links = [(0, 3., 1, -4.), (1, 5., 2, 2.), (2, 8., 0, 15.)];
+            let matrix = Csr::from_triplets(
+                4,
+                3,
+                (0..3)
+                    .flat_map(|i| {
+                        let (j, a, k, b) = links[(i + first) % 3];
+                        [(i, j, a), (i, k, b)]
+                    })
+                    .chain([(3, 0, 2.), (3, 1, 8.), (3, 2, -16.)]),
+            )
+            .unwrap();
+
+            let p = Problem::maximize(
+                vec![1., 4., -8.],
+                matrix,
+                Bounds::new(vec![0., 0., 0., f64::NEG_INFINITY], vec![0., 0., 0., 76.]).unwrap(),
+                Bounds::new(
+                    vec![0., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                    vec![5., f64::INFINITY, f64::INFINITY],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let r = aliases(&p, &[0], || false).unwrap();
+            assert_eq!(r.columns, [0]);
+            assert_eq!(r.problem.num_rows(), 1);
+            assert_eq!(r.problem.constraints().row(0).1, [38.]);
+            assert_eq!(r.problem.objective(), [19.]);
+            assert_eq!(r.expand(&p, vec![2.]), [2., 1.5, -3.75]);
+            let sol = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+            assert_eq!(sol.status, MilpStatus::Optimal);
+            assert_eq!(sol.incumbent.as_ref().unwrap().objective, 38.);
+            assert_eq!(sol.incumbent.unwrap().x, [2., 1.5, -3.75]);
+        }
+    }
+
+    #[test]
+    fn exact_reduction_allows_a_fractional_copy_but_never_rounds_a_price() {
+        for (price, coeff, expected) in [
+            (7., 14., true),
+            (7., 14_f64.next_up(), false),
+            (7_f64.next_down(), 14., false),
+        ] {
+            let p = Problem::maximize(
+                vec![0., price],
+                Csr::from_triplets(2, 2, [(0, 0, -3.), (0, 1, 7.), (1, 1, coeff)]).unwrap(),
+                Bounds::new(vec![0., 0.], vec![0., 12.]).unwrap(),
+                Bounds::new(vec![0., f64::NEG_INFINITY], vec![4., f64::INFINITY]).unwrap(),
+            )
+            .unwrap();
+            let reduced = aliases(&p, &[0], || false);
+            assert_eq!(reduced.is_some(), expected);
+
+            if let Some(r) = reduced {
+                assert_eq!(r.problem.objective(), [3.]);
+                assert_eq!(r.problem.constraints().row(0).1, [6.]);
+                assert_eq!(r.expand(&p, vec![2.]), [2., 6. / 7.]);
+                let sol = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+                assert_eq!(sol.status, MilpStatus::Optimal);
+                assert_eq!(sol.incumbent.unwrap().objective, 6.);
+            }
+        }
+    }
+
+    #[test]
+    fn large_intermediate_ratios_cancel_before_narrowing() {
+        let factor = Factor {
+            numerator: 179,
+            denominator: 197,
+            negative: true,
+        };
+        assert_eq!(factor.compose(factor.inverse()), Some(Factor::ONE));
+        assert_eq!(factor.compose(factor), None);
+        assert!(factor.apply(f64::from_bits(1)).is_none());
+        assert!(factor.inverse().apply(f64::MAX).is_none());
+    }
+
+    #[test]
+    fn rounded_charge_retains_the_original_bound_and_a_feasible_point() {
+        for sign in [1., -1.] {
+            for make in [Problem::minimize, Problem::maximize] {
+                // Both adjacent representations of +/-3/47 miss
+                // the target price of 3 by one ulp in opposite directions.
+                let price = 47. * sign;
+                let p = make(
+                    vec![0., price],
+                    Csr::from_triplets(1, 2, [(0, 0, -1.), (0, 1, price)]).unwrap(),
+                    Bounds::new(vec![0.], vec![0.]).unwrap(),
+                    Bounds::new(vec![3., f64::NEG_INFINITY], vec![3., f64::INFINITY]).unwrap(),
+                )
+                .unwrap();
+                let result = solve_milp(&p, &[0], Settings::default(), 10).unwrap();
+                assert_eq!(result.status, MilpStatus::Optimal);
+                assert_eq!(result.best_bound, Some(3.));
+                let point = result.incumbent.unwrap();
+                assert_eq!(point.x[0], 3.);
+                assert_eq!(point.objective, price * point.x[1]);
+                assert_eq!(
+                    point.objective,
+                    if p.sense() == Sense::Minimize {
+                        3_f64.next_up()
+                    } else {
+                        3_f64.next_down()
+                    }
+                );
+                assert!(point.violation <= 1e-14);
+                assert!(result.gap.is_some_and(|g| g > 0. && g < 1e-14));
+            }
+        }
     }
 
     #[test]

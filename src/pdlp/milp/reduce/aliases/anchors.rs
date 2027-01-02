@@ -4,21 +4,21 @@
 //! the same row or break a repeated pattern in the rest of the matrix.
 //! The scores here never drop a row or relax an equality.
 
-use super::{Link, Problem, identity, join};
+use super::{Factor, Link, Problem, identity, join};
 use std::cmp::Reverse;
 
 #[derive(Clone, Copy)]
 struct Edge {
     copy: u32,
     owner: u32,
-    negative: bool,
+    factor: Factor,
 }
 
 impl Edge {
     fn apply(self, links: &mut [Link]) {
         let link = &mut links[self.copy as usize];
         link.source = self.owner;
-        link.negative = self.negative;
+        link.factor = self.factor;
     }
 }
 
@@ -252,7 +252,7 @@ pub(super) fn resolve(
 ) -> Option<()> {
     for (j, t) in links.iter_mut().enumerate() {
         t.source = j as u32;
-        t.negative = false;
+        t.factor = Factor::ONE;
     }
 
     let mut edges = Vec::new();
@@ -268,12 +268,13 @@ pub(super) fn resolve(
         if i % 512 == 0 && stop() {
             return None;
         }
-        let Some((mut a, mut b, negative)) = identity(p, i) else {
+        let Some((mut a, mut b, mut factor)) = identity(p, i) else {
             continue;
         };
 
         if !links[a].free {
             std::mem::swap(&mut a, &mut b);
+            factor = factor.inverse();
         }
         if !links[a].free {
             anchors[a].neighbors += 1;
@@ -284,7 +285,7 @@ pub(super) fn resolve(
             edges.push(Edge {
                 copy: a as u32,
                 owner: b as u32,
-                negative,
+                factor,
             });
         }
     }
@@ -317,8 +318,8 @@ pub(super) fn resolve(
     }
 
     for i in internal {
-        let (a, b, negative) = identity(p, i as usize)?;
-        join(links, a, b, negative);
+        let (a, b, factor) = identity(p, i as usize)?;
+        join(links, a, b, factor)?;
     }
     Some(())
 }
@@ -576,7 +577,7 @@ mod tests {
 
         let links = [0, 0, 2, 3, 4, 5].map(|source| Link {
             source,
-            negative: false,
+            factor: Factor::ONE,
             free: false,
         });
 

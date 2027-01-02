@@ -25,7 +25,7 @@ const MAX: f64 = (1_u64 << 53) as f64;
 struct CopyColumn {
     column: u32,
     source: u32,
-    negative: bool,
+    factor: aliases::Factor,
 }
 
 pub(super) struct Reduced {
@@ -73,9 +73,40 @@ impl Reduced {
         for (&j, x) in self.columns.iter().zip(free) {
             self.values[j] = x;
         }
+
+        let mut charge = None;
+        let mut largest = 0.;
+
         for copy in self.copies {
-            let value = self.values[copy.source as usize];
-            self.values[copy.column as usize] = if copy.negative { -value } else { value };
+            let j = copy.column as usize;
+            let source = self.values[copy.source as usize];
+            self.values[j] = copy.factor.restore(source);
+
+            // If a nonintegral unit conversion rounds a charged
+            // coordinate, try the adjacent value with most leverage.
+            let price = parent.objective()[j];
+
+            if price != 0. && copy.factor.apply(source).is_none() {
+                let amount = (price * self.values[j]).abs();
+
+                if amount > largest {
+                    largest = amount;
+                    charge = Some(j);
+                }
+            }
+        }
+
+        if let (Some(j), Some(target)) = (charge, cost.as_deref_mut()) {
+            self.values[j] = priced_value(
+                self.values[j],
+                parent.objective()[j],
+                parent.sense(),
+                target,
+                |x| {
+                    self.values[j] = x;
+                    super::point_objective(parent, &self.values)
+                },
+            );
         }
 
         let mut rounded = false;
@@ -263,7 +294,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
                     copies.push(CopyColumn {
                         column: j as u32,
                         source: source as u32,
-                        negative: false,
+                        factor: aliases::Factor::ONE,
                     });
                 }
             }

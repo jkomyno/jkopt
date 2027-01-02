@@ -1076,7 +1076,7 @@ fn solve(
     let tolerance = settings.tolerance.min(1e-8);
     let reformulated;
     let prepare = indicators.is_empty() && node_limit > 0 && settings.iteration_limit > 0;
-    // A translated integer origin would turn a signed identity into
+    // A translated integer origin would turn a proportional identity into
     // an affine row. Recover the shared column first.
     let copies = if prepare {
         reduce::aliases(problem, integer_columns, || settings.expired(start))
@@ -1228,7 +1228,7 @@ fn solve(
                     *cost = point_objective(base, &x);
                 }
                 match copies {
-                    Some(q) => q.expand(problem, x),
+                    Some(q) => q.expand_at(problem, x, Some(cost)),
                     None => x,
                 }
             },
