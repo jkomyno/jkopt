@@ -96,7 +96,17 @@ impl Screen {
             return Some(());
         }
 
-        self.scenarios(model, data, allow, price);
+        // Extra tariff tests only guide the search. Skip individually
+        // redundant truck capacities, keeping the original price vector.
+        let volume = model.volume();
+        let mut constrained = allow;
+
+        for t in 0..data.days {
+            if volume <= data.capacity[t][0] {
+                constrained &= !(1 << t);
+            }
+        }
+        self.scenarios(model, data, constrained, price);
         let k = self.prices.len();
         let mut start = [0; TESTS];
 
@@ -200,13 +210,14 @@ impl Screen {
             cutoff,
             k,
             visits: 0,
-            truck: k - TRUCK * allow.count_ones() as usize,
+            truck: k - TRUCK * constrained.count_ones() as usize,
             allocation: Assignment::default(),
             budget,
             model,
             data,
             allow,
             prices: &self.prices,
+            constrained,
         };
         walk.visit(lines, &start, 0, required)?;
         answers.sort_unstable_by_key(|s| s.price);
@@ -225,6 +236,7 @@ struct Walk<'a, 'b> {
     data: &'a Trucks,
     allow: u16,
     prices: &'a [Prices],
+    constrained: u16,
     allocation: Assignment,
 }
 
@@ -256,7 +268,7 @@ impl Walk<'_, '_> {
         }
 
         for (t, v) in trial.truck.iter_mut().enumerate().take(self.data.days) {
-            if self.allow & (1 << t) != 0 {
+            if self.constrained & (1 << t) != 0 {
                 *v = choose(TRUCK).truck[t];
             }
         }
@@ -415,5 +427,47 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
             }
             assert!(bound <= bill(up).max(bill(down)).max(bill(stock)));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{budget, single_date};
+    use super::*;
+
+    #[test]
+    fn only_usable_stock_needs_space_on_the_discount_vehicle() {
+        let mut data = single_date(14);
+        assert_eq!(data.classes[0].volume(), 4);
+        let mut screen = Screen::default();
+        let mut answers = Vec::new();
+
+        for (capacity, trials) in [(3, 1 + TRUCK), (4, 1), (5, 1)] {
+            data.capacity[0][0] = capacity;
+            let mut prices = Prices::default();
+            prices.truck[0] = 1;
+            screen
+                .list(
+                    &data,
+                    0,
+                    1,
+                    prices,
+                    i64::MAX / 4,
+                    &mut answers,
+                    &mut budget(),
+                )
+                .unwrap();
+            assert_eq!(screen.prices.len(), trials);
+            assert_eq!(screen.prices[0].truck[0], 1);
+            let mut choices = answers
+                .iter()
+                .map(|a| {
+                    let p = a.assignment.stops[0];
+                    (p.cheap, p.full)
+                })
+                .collect::<Vec<_>>();
+            choices.sort_unstable();
+            assert_eq!(choices, [(0, 0), (0, 1), (1, 0)]);
+        }
     }
 }
