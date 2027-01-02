@@ -9,11 +9,11 @@ import random
 from fractions import Fraction
 from typing import NamedTuple
 
-from compare_known_milp import highs_objective, panel_options, run_panel, seeded_panel
+from compare_known_milp import highs_objective, panel_options, run_panel
 
 
 class Model(NamedTuple):
-    boxes: list[tuple[int, int]]
+    boxes: list[tuple[int, int] | None]
     costs: list[int]
     # Integer columns come first. RHS values are stored in quarters.
     rows: list[tuple[list[int], int]]
@@ -125,8 +125,8 @@ def generate(seed, suite):
 def optimum(model, *, allow_empty=False):
     """Enumerate all integer assignments, intersect pairs of supporting lines exactly."""
     boxes, costs, rows, integers = model
-    if len(boxes) - integers != 2:
-        raise ValueError("the planar reference needs exactly two continuous columns")
+    if len(boxes) - integers != 2 or None in boxes:
+        raise ValueError("the planar reference needs a bounded box and two continuous columns")
     (lx, ux), (ly, uy) = boxes[-2:]
     sides = [(1, 0, 4 * ux), (-1, 0, -4 * lx), (0, 1, 4 * uy), (0, -1, -4 * ly)]
     best = None
@@ -194,24 +194,76 @@ def mps(model, order="original"):
         lines.append(f" b r{i} {rows[i][1] * scales[i] / 4}")
     lines.append("BOUNDS")
     for j in columns:
+        if boxes[j] is None:
+            lines.append(f" FR b x{j}")
+            continue
         low, high = boxes[j]
         lo, hi = ("LI", "UI") if j < integers else ("LO", "UP")
         lines.extend([f" {lo} b x{j} {low}", f" {hi} b x{j} {high}"])
     return "\n".join([*lines, "ENDATA", ""])
 
 
-if __name__ == "__main__":
-    opts = panel_options(__doc__, ["independent", "mixed", "fractional", "diverse"], 72091)
-    numerical = opts.suite == "diverse"
+def rebase(model, seed):
+    """Apply invertible integer shears, moving the original bounds into rows."""
+    rng = random.Random(seed ^ 0x7C22A)
+    boxes, costs, rows, integers = model
+    n = len(boxes)
+    costs = costs.copy()
+    rows = [(a.copy(), rhs) for a, rhs in rows]
+    for i, (low, high) in enumerate(boxes):
+        row = [0] * n
+        row[i] = 1
+        rows.append((row, 4 * high))
+        rows.append(([-v for v in row], -4 * low))
 
-    def reference(model):
-        if numerical:
-            return highs_objective(mps(model))
-        return optimum(model, allow_empty=opts.suite == "fractional")
+    # Substitute x_j = z_j + a z_k. The inverse z_j = x_j - a x_k
+    # maps every original integer assignment back to integers. A real
+    # coordinate can also pick up an integer or another real coordinate.
+    domain = boxes.copy()
+    for j in [*range(n), *(rng.randrange(n) for _ in range(n // 2))]:
+        size = integers if j < integers else n
+        k = rng.randrange(size - 1)
+        k += k >= j
+        a = rng.choice([-2, -1, 1, 2])
+        costs[k] += a * costs[j]
+        for row, _ in rows:
+            row[k] += a * row[j]
+        low, high = domain[j]
+        left, right = sorted(a * x for x in domain[k])
+        domain[j] = (low - right, high - left)
+
+    # Real bounds are already enforced by the transformed rows.
+    domain[integers:] = [None] * (n - integers)
+    for _ in range(rng.randrange(4)):
+        (a, r), (b, s) = rng.sample(rows, 2)
+        c = [u + v for u, v in zip(a, b, strict=True)]
+        if any(c):
+            rows.append((c, r + s))
+    return Model(domain, costs, rows, integers)
+
+
+def cases(suite, seed, count):
+    original = "fractional" if suite == "rebased" else suite
+    for key in range(seed, seed + count):
+        model = generate(key, original)
+        reference = (
+            highs_objective(mps(model))
+            if suite == "diverse"
+            else optimum(model, allow_empty=original == "fractional")
+        )
+        if suite == "rebased":
+            model = rebase(model, key)
+        yield key, model, reference
+
+
+if __name__ == "__main__":
+    suites = ["independent", "mixed", "fractional", "diverse", "rebased"]
+    opts = panel_options(__doc__, suites, 72091)
+    numerical = opts.suite == "diverse"
 
     run_panel(
         opts,
-        seeded_panel(generate, reference),
+        cases,
         mps,
         lambda p: {
             "rows": len(p.rows),

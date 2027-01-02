@@ -5,7 +5,7 @@
 from fractions import Fraction
 from unittest import main
 
-from check_mixed_models import Model, generate, mps, optimum
+from check_mixed_models import Model, cases, generate, mps, optimum
 from compare_known_milp import highs_objective
 from test_compare_known_milp import KnownOptimum
 
@@ -38,6 +38,20 @@ class MixedModels(KnownOptimum):
                     optimum(model)
             for order in ["original", 68291]:
                 self.assert_highs_optimum(mps(model, order), None if price is None else float(price))
+        self.assertEqual(seen, {False, True})
+
+    def test_changed_coordinates_preserve_the_integer_lattice_and_objective(self):
+        seen = set()
+        for seed, model, price in cases("rebased", 62815, 32):
+            expected = optimum(generate(seed, "fractional"), allow_empty=True)
+            self.assertEqual(expected, price)
+            seen.add(price is None)
+            with self.assertRaises(ValueError):
+                optimum(model)
+            for order in ["original", 11238]:
+                text = mps(model, order)
+                self.assertEqual(text.count(" FR b "), 2)
+                self.assert_highs_optimum(text, price)
         self.assertEqual(seen, {False, True})
 
     def test_diverse_references_keep_domains_and_objectives(self):
