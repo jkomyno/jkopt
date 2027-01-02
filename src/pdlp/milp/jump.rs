@@ -23,6 +23,10 @@ struct Row {
 }
 
 impl Row {
+    fn violated(&self) -> bool {
+        self.error(self.activity).abs() > 1e-10
+    }
+
     fn error(&self, value: f64) -> f64 {
         value.clamp(self.lo, self.hi) - value
     }
@@ -35,32 +39,32 @@ struct Walk<'a> {
     integer: Vec<bool>,
     lo: &'a [f64],
     hi: &'a [f64],
-    tabu: Vec<usize>,
-    step: usize,
+    tabu: Vec<u32>,
+    step: u32,
     budget: usize,
     history: Vec<(usize, f64, f64)>,
     rows: Vec<Row>,
     // Dense set of violated rows with O(1) insertion and swap removal.
-    bad: Vec<usize>,
-    position: Vec<usize>,
+    bad: Vec<u32>,
+    position: Vec<u32>,
 }
 
 impl Walk<'_> {
     fn refresh(&mut self, i: usize) {
-        let pos = self.position[i];
+        let pos = self.position[i] as usize;
 
-        if self.rows[i].error(self.rows[i].activity).abs() > 1e-10 {
-            if pos == usize::MAX {
-                self.position[i] = self.bad.len();
-                self.bad.push(i);
+        if self.rows[i].violated() {
+            if pos == u32::MAX as usize {
+                self.position[i] = self.bad.len() as u32;
+                self.bad.push(i as u32);
             }
-        } else if pos != usize::MAX {
+        } else if pos != u32::MAX as usize {
             self.bad.swap_remove(pos);
 
             if pos < self.bad.len() {
-                self.position[self.bad[pos]] = pos;
+                self.position[self.bad[pos] as usize] = pos as u32;
             }
-            self.position[i] = usize::MAX;
+            self.position[i] = u32::MAX;
         }
     }
 
@@ -92,7 +96,7 @@ impl Walk<'_> {
         };
 
         for _ in 0..limit {
-            self.step += 1;
+            self.step = self.step.saturating_add(1);
 
             if self.bad.is_empty() {
                 return Some(());
@@ -103,7 +107,7 @@ impl Walk<'_> {
             }
 
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-            let i = self.bad[state as usize % self.bad.len()];
+            let i = self.bad[state as usize % self.bad.len()] as usize;
             let gap = self.rows[i].error(self.rows[i].activity);
             let (cols, values) = self.p.constraints().row(i);
             self.rows[i].weight = (self.rows[i].weight * 1.25).min(1e12);
@@ -175,7 +179,7 @@ impl Walk<'_> {
                     self.history.push((j, self.x[j], value - self.x[j]));
                 }
                 self.change(j, value);
-                self.tabu[j] = self.step + 5;
+                self.tabu[j] = self.step.saturating_add(5);
             }
         }
         None
@@ -208,16 +212,41 @@ impl Walk<'_> {
         }
     }
 
+    // Recheck on the original rows. Keep both buffers throughout
+    // polishing, copying values only when the new point wins.
+    fn keep(&mut self, seed: &mut Incumbent, ids: &[usize], tolerance: f64) {
+        if let Some((objective, violation)) =
+            super::assess_point(self.p, self.p.row_bounds(), &mut self.x, ids, tolerance)
+            && self.p.sense().sign() * (objective - seed.objective) < 0.
+        {
+            seed.x.copy_from_slice(&self.x);
+            seed.objective = objective;
+            seed.violation = violation;
+        }
+    }
+
     // Spend the available slack on profitable columns. In covering
     // problems this also removes redundant choices after repair.
-    fn improve(&mut self, stop: &impl Fn() -> bool) -> Vec<usize> {
+    fn improve(&mut self, order: &mut Vec<u32>, stop: &impl Fn() -> bool) {
         let (lo, hi) = (self.lo, self.hi);
         let cost = self.p.objective();
         let b = self.p.row_bounds();
-        let mut order: Vec<_> = (0..cost.len()).filter(|&j| cost[j] != 0.).collect();
-        order.sort_unstable_by(|&j, &k| cost[k].abs().total_cmp(&cost[j].abs()).then(j.cmp(&k)));
 
-        for &j in &order {
+        order.clear();
+        // Keep a single buffer across passes, including the last polish.
+        let nonzero = cost.iter().filter(|&&c| c != 0.).count();
+        order.reserve(nonzero);
+        order.extend((0..cost.len() as u32).filter(|&j| cost[j as usize] != 0.));
+        order.sort_unstable_by(|&j, &k| {
+            cost[k as usize]
+                .abs()
+                .total_cmp(&cost[j as usize].abs())
+                .then(j.cmp(&k))
+        });
+
+        for &j in order.iter() {
+            let j = j as usize;
+
             if stop() {
                 break;
             }
@@ -244,8 +273,6 @@ impl Walk<'_> {
                 self.change(j, self.x[j] + sign * step);
             }
         }
-
-        order
     }
 
     fn target(&self, j: usize) -> f64 {
@@ -256,12 +283,14 @@ impl Walk<'_> {
         }
     }
 
-    fn polish(&mut self, order: &[usize], kind: Exchange, stop: &impl Fn() -> bool) -> bool {
+    fn polish(&mut self, order: &[u32], kind: Exchange, stop: &impl Fn() -> bool) -> bool {
         let mut changed = false;
         self.budget = 500_000;
         let mut pending = None;
 
         for &j in order {
+            let j = j as usize;
+
             if self.budget == 0 || stop() {
                 break;
             }
@@ -287,6 +316,17 @@ impl Walk<'_> {
     }
 }
 
+// Estimate the main walk arrays instead of limiting each dimension.
+// A column uses x, a move stamp, the integer flag and a CSR pointer.
+// A row uses four doubles and two indices. The transpose stores
+// one index and one double per entry. Excludes later polishing and
+// propagation scratch. All row and column indices already fit u32.
+fn fits(p: &Problem) -> bool {
+    let bytes =
+        17 * p.num_vars() as u64 + 40 * p.num_rows() as u64 + 12 * p.constraints().nnz() as u64;
+    bytes <= 32 << 20
+}
+
 fn start<'a>(
     p: &'a Problem,
     ids: &[usize],
@@ -299,9 +339,10 @@ fn start<'a>(
     let m = p.num_rows();
     let a = p.constraints();
 
-    if n > 100_000 || m > 100_000 || a.nnz() > 500_000 || stop() {
+    if !fits(p) || stop() {
         return None;
     }
+
     let mut integer = vec![false; n];
 
     for &j in ids {
@@ -321,12 +362,17 @@ fn start<'a>(
     }
 
     let bounds = p.row_bounds();
+    let mut violations = 0;
     let rows = (0..m)
-        .map(|i| Row {
-            activity: a.row_dot(i, &x),
-            weight: 1. / a.row(i).1.iter().fold(1f64, |s, a| s.max(a.abs())),
-            lo: bounds.lower()[i],
-            hi: bounds.upper()[i],
+        .map(|i| {
+            let row = Row {
+                activity: a.row_dot(i, &x),
+                weight: 1. / a.row(i).1.iter().fold(1f64, |s, a| s.max(a.abs())),
+                lo: bounds.lower()[i],
+                hi: bounds.upper()[i],
+            };
+            violations += usize::from(row.violated());
+            row
         })
         .collect();
 
@@ -336,14 +382,20 @@ fn start<'a>(
         hi,
         tabu: vec![0; n],
         step: 0,
-        budget: if hint.is_some() { 250_000 } else { 1_000_000 },
+        // A wide row can take more than a million coefficient
+        // visits. Allow two passes over the matrix for a cold start.
+        budget: if hint.is_some() {
+            250_000
+        } else {
+            1_000_000.max(2 * a.nnz())
+        },
         history: vec![],
         columns: a.transpose(),
         x,
         integer,
         rows,
-        bad: vec![],
-        position: vec![usize::MAX; m],
+        bad: Vec::with_capacity(violations),
+        position: vec![u32::MAX; m],
     };
 
     for i in 0..m {
@@ -376,6 +428,20 @@ pub(super) fn trial(
     stop: impl Fn() -> bool,
     found: impl FnOnce(),
 ) -> Option<Incumbent> {
+    if !fits(p) {
+        // A clipped origin may already satisfy the rows. Check it
+        // without building a transpose or allocating the walk.
+        if stop() {
+            return None;
+        }
+
+        let x = lo.iter().zip(hi).map(|(&l, &h)| 0f64.clamp(l, h)).collect();
+        let point = candidate(p, x, ids, 0.)?;
+
+        found();
+
+        return Some(point);
+    }
     let mut walk = start(p, ids, lo, hi, None, &stop)?;
 
     if p.objective().iter().all(|&c| c == 0.)
@@ -404,20 +470,18 @@ pub(super) fn trial(
         walk.x.copy_from_slice(&seed.x);
         walk.tabu.fill(0);
         walk.bad.clear();
-        walk.position.fill(usize::MAX);
+        walk.position.fill(u32::MAX);
 
         for i in 0..walk.rows.len() {
             walk.rows[i].activity = p.constraints().row_dot(i, &walk.x);
             walk.refresh(i);
         }
     }
-    let mut order = walk.improve(&stop);
 
-    if let Some(improved) = candidate(p, walk.x.clone(), ids, tolerance)
-        && p.sense().sign() * (improved.objective - seed.objective) < 0.
-    {
-        seed = improved;
-    }
+    let mut order = Vec::new();
+    walk.improve(&mut order, &stop);
+
+    walk.keep(&mut seed, ids, tolerance);
 
     // Early exchanges can consume slack that is much more valuable
     // elsewhere. Revisit the columns in deterministic shuffled orders.
@@ -433,7 +497,9 @@ pub(super) fn trial(
         // After the integer exchanges, try replacing a continuous
         // shortfall or excess with the assignments in its only row.
         if pass == 2 * PASSES {
-            order.retain(|&j| !walk.integer[j] && walk.columns.row(j).0.len() == 1);
+            order.retain(|&j| {
+                !walk.integer[j as usize] && walk.columns.row(j as usize).0.len() == 1
+            });
 
             if order.is_empty() {
                 break;
@@ -461,16 +527,13 @@ pub(super) fn trial(
             }
         }
 
-        if changed
-            && let Some(point) = candidate(p, walk.x.clone(), ids, tolerance)
-            && p.sense().sign() * (point.objective - seed.objective) < 0.
-        {
-            seed = point;
+        if changed {
+            walk.keep(&mut seed, ids, tolerance);
         }
     }
 
     if repaired && !stop() {
-        let order = walk.improve(&stop);
+        walk.improve(&mut order, &stop);
         walk.polish(&order, Exchange::Single, &stop);
 
         if let Some(point) = candidate(p, walk.x, ids, tolerance)
@@ -503,6 +566,56 @@ mod tests {
         let better = trial(&p, &[0, 1], b.lower(), b.upper(), 0., || false, || {}).unwrap();
         assert_eq!(better.objective, 2.);
         assert!(feasible(&p, &[0, 1], b.lower(), b.upper(), None, || true).is_none());
+    }
+
+    #[test]
+    fn repair_sparse_rows_and_columns_above_the_old_cutoffs() {
+        for (m, n) in [(1, 100_001), (100_001, 1)] {
+            let mut rhs = vec![0.; m];
+            rhs[m - 1] = 1.;
+            let p = Problem::minimize(
+                vec![1.; n],
+                Csr::from_triplets(m, n, [(m - 1, n - 1, 2.)]).unwrap(),
+                Bounds::at_least(rhs).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+            let b = p.var_bounds();
+            let seed = feasible(&p, &[n - 1], b.lower(), b.upper(), None, || false).unwrap();
+            assert_eq!(seed.x[n - 1], 1.);
+            assert_eq!(seed.objective, 1.);
+            assert_eq!(seed.violation, 0.);
+        }
+    }
+
+    #[test]
+    fn polish_reuses_storage_and_rechecks_after_moves() {
+        let p = Problem::maximize(
+            vec![1., 2.],
+            Csr::from_triplets(1, 2, [(0, 0, 1.), (0, 1, 1.)]).unwrap(),
+            Bounds::at_most(vec![1.]).unwrap(),
+            Bounds::new(vec![0.; 2], vec![1.; 2]).unwrap(),
+        )
+        .unwrap();
+
+        let ids = [0, 1];
+        let mut walk = start(&p, &ids, &[0.; 2], &[1.; 2], None, &|| false).unwrap();
+        let mut seed = candidate(&p, vec![0.; 2], &ids, 0.).unwrap();
+        let ptr = seed.x.as_ptr();
+
+        walk.change(0, 1.);
+        walk.keep(&mut seed, &ids, 0.);
+        assert_eq!(seed.objective, 1.);
+        walk.change(1, 1.);
+        // Even a corrupted activity cache cannot admit the higher cost.
+        walk.rows[0].activity = 1.;
+        walk.keep(&mut seed, &ids, 0.);
+        assert_eq!(seed.x, [1., 0.]);
+        walk.change(0, 0.);
+        walk.keep(&mut seed, &ids, 0.);
+        assert_eq!(seed.objective, 2.);
+        assert_eq!(seed.x, [0., 1.]);
+        assert_eq!(ptr, seed.x.as_ptr());
     }
 
     #[test]
