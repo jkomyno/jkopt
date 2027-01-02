@@ -17,6 +17,7 @@ struct Pattern {
     selected: u128,
     produced: Range,
     paid: f64,
+    next: u16,
 }
 
 #[derive(Default)]
@@ -49,7 +50,6 @@ pub(super) struct Join {
     parts: Vec<(usize, usize)>,
     patterns: Vec<Pattern>,
     arms: [Vec<Pattern>; 2],
-    scratch: Vec<Pattern>,
 }
 
 const MAX_LIST: usize = 32_768;
@@ -89,6 +89,7 @@ impl Join {
                 selected: combo.selected | (1 << j),
                 produced: combo.produced.plus(item.amt),
                 paid: sum(combo.paid, item.cost).0,
+                next: u16::MAX,
             };
             self.expand(w, bits & !item.hit, component, next, work)?;
         }
@@ -134,9 +135,12 @@ impl Join {
         for &(begin, count) in &self.parts {
             let k = usize::from(self.arms[0].len() > self.arms[1].len());
             let arm = &mut self.arms[k];
-            self.scratch.clear();
 
-            for x in arm.iter() {
+            // Consume the old entries from the back. A swap can
+            // only move a finished product, leaving the unexpanded
+            // prefix intact. Both halves reuse their own storage.
+            for k in (0..arm.len()).rev() {
+                let x = arm.swap_remove(k);
                 work.spend(count + 1)?;
 
                 for y in &self.patterns[begin..begin + count] {
@@ -152,57 +156,86 @@ impl Join {
                         continue;
                     }
 
-                    if self.scratch.len() >= MAX_LIST {
+                    if arm.len() >= MAX_LIST {
                         return None;
                     }
-                    self.scratch.push(Pattern {
+                    arm.push(Pattern {
                         selected: x.selected | y.selected,
                         produced,
                         paid,
+                        next: u16::MAX,
                     });
                 }
             }
-            std::mem::swap(arm, &mut self.scratch);
         }
         Some(())
     }
 
     fn lookup(&mut self, w: &Window, out: &mut Plans, work: &mut Work<'_>) -> Option<()> {
         let [a, b] = &mut self.arms;
-        b.sort_unstable_by(|x, y| x.produced.lo.total_cmp(&y.produced.lo));
-        // Search by the lower endpoint. Widen the lookup by the largest
-        // rounding interval so a tie at the minimum cannot be missed.
-        let pad = b
-            .iter()
-            .map(|x| sum(x.produced.hi, -x.produced.lo).1)
-            .fold(0., f64::max);
 
+        if a.is_empty() || b.is_empty() || w.min > w.max {
+            return Some(());
+        }
+        const BINS: usize = 2048;
+        let mut heads = [u16::MAX; BINS];
+        let size = b.len().min(BINS);
+        let mut start = f64::INFINITY;
+        let mut stop = 0_f64;
+        let mut pad = 0_f64;
+
+        for y in b.iter() {
+            let r = y.produced;
+            start = start.min(r.lo);
+            stop = stop.max(r.lo);
+            pad = pad.max(sum(r.hi, -r.lo).1);
+        }
+
+        // A monotone map puts every possible partner between the
+        // buckets of the widened endpoints, even for equal outputs.
+        // Bucket collisions only add checks. The final comparison
+        // still uses the directed sum of both output ranges.
+        let rate = size as f64 / (stop - start);
+        let rate = if rate.is_finite() { rate } else { 0. };
+        let bucket = |v: f64| (((v - start) * rate) as usize).min(size - 1);
+
+        for (i, y) in b.iter_mut().enumerate() {
+            let bin = &mut heads[bucket(y.produced.lo)];
+            y.next = *bin;
+            *bin = i as u16;
+        }
         for x in a {
-            work.spend(1)?;
-
             let first = sum(sum(w.min, -x.produced.hi).0, -pad).0;
-            let pos = b.partition_point(|t| t.produced.lo < first);
+            let last = sum(w.max, -x.produced.lo).1;
 
-            for y in &b[pos..] {
-                work.spend(1)?;
+            if last < start || first > stop {
+                continue;
+            }
+            let (lo, hi) = (bucket(first), bucket(last));
+            work.spend(hi - lo + 1)?;
 
-                let z = x.produced.add(y.produced);
+            for &head in &heads[lo..=hi] {
+                let mut next = head;
 
-                if z.lo > w.max {
-                    break;
-                }
+                while next != u16::MAX {
+                    work.spend(1)?;
 
-                if z.hi < w.min {
-                    continue;
-                }
-                let short = sum(w.goal, -z.hi).0.max(0.);
-                let paid = sum(sum(x.paid, y.paid).0, product(w.rate, short).0).0;
+                    let y = &b[usize::from(next)];
+                    next = y.next;
+                    let z = x.produced.add(y.produced);
 
-                if paid <= w.left {
-                    if out.list.len() >= MAX_LIST {
-                        return None;
+                    if z.lo > w.max || z.hi < w.min {
+                        continue;
                     }
-                    out.list.push((x.selected | y.selected, z, paid));
+                    let short = sum(w.goal, -z.hi).0.max(0.);
+                    let paid = sum(sum(x.paid, y.paid).0, product(w.rate, short).0).0;
+
+                    if paid <= w.left {
+                        if out.list.len() >= MAX_LIST {
+                            return None;
+                        }
+                        out.list.push((x.selected | y.selected, z, paid));
+                    }
                 }
             }
         }
@@ -330,5 +363,63 @@ impl Join {
         };
         self.combine(&w, avail, base, work)?;
         self.lookup(&w, out, work)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bucket_collisions_and_one_bit_intervals_retain_all_possible_partners() {
+        let mut join = Join::default();
+        let mut plans = Plans::default();
+        let mut work = Work {
+            left: 1 << 24,
+            stop: &|| false,
+        };
+
+        for amount in [0., f64::from_bits(1), 1e-309, 0.5, 127.5, 1e50] {
+            join.arms[0].clear();
+            join.arms[1].clear();
+            join.arms[0].push(Pattern::default());
+
+            for i in 0..4096 {
+                let target = match i % 5 {
+                    0 => amount,
+                    1 => amount.next_up(),
+                    2 => amount.next_down().max(0.),
+                    3 => amount * 1.5,
+                    _ => amount * 0.25,
+                };
+                join.arms[1].push(Pattern {
+                    selected: i,
+                    produced: Range {
+                        lo: target,
+                        hi: target.next_up(),
+                    },
+                    ..Pattern::default()
+                });
+            }
+
+            plans.list.clear();
+
+            let window = Window {
+                min: amount,
+                max: amount,
+                goal: amount,
+                rate: 0.,
+                left: 0.,
+            };
+            join.lookup(&window, &mut plans, &mut work).unwrap();
+            let mut found: Vec<_> = plans.list.iter().map(|plan| plan.0).collect();
+            found.sort_unstable();
+            let expected: Vec<_> = join.arms[1]
+                .iter()
+                .filter(|t| t.produced.lo <= amount && t.produced.hi >= amount)
+                .map(|t| t.selected)
+                .collect();
+            assert_eq!(found, expected);
+        }
     }
 }
