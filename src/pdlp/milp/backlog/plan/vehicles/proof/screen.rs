@@ -101,8 +101,8 @@ impl Screen {
         let volume = model.volume();
         let mut constrained = allow;
 
-        for t in 0..data.days {
-            if volume <= data.capacity[t][0] {
+        for (t, row) in data.capacity.iter().enumerate().take(data.days) {
+            if volume <= row[0] {
                 constrained &= !(1 << t);
             }
         }

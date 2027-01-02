@@ -137,12 +137,23 @@ impl Class {
             }
         }
 
+        // At most the smaller of stock and demand for each good
+        // can use the vehicle. Remove rows already implied by the
+        // goods and customer constraints.
+        let volume = self.volume();
+
         for (t, col) in truck.iter_mut().enumerate().take(data.days) {
-            if allow & (1 << t) != 0 {
+            if allow & (1 << t) != 0 && data.capacity[t][0] < volume {
                 qty[k] = data.capacity[t][0] as f64;
                 *col = Some(k);
                 k += 1;
             }
+        }
+
+        // With no shared resource left, zero tariffs maximize
+        // the bound. The caller still exhausts the profiles.
+        if k == n {
+            return Some(Prices::default());
         }
 
         // The variables are amounts of candidate service plans.

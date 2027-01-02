@@ -804,3 +804,34 @@ fn every_free_truck_has_one_class_assignment() {
     // or the designated truck on each day, even for zero demand.
     assert_eq!(seen.len(), 3usize.pow(6));
 }
+
+#[test]
+fn a_class_that_fits_everywhere_skips_the_master_lp() {
+    let mut data = single_date(14);
+
+    for side in &mut data.classes {
+        side.supply = side.demand;
+    }
+    let cap = data.classes.iter().map(Class::volume).max().unwrap();
+    data.capacity[0][0] = cap;
+    let mut b = budget();
+    let offers = data.offers(&mut b).unwrap();
+    assert_eq!(b.nodes, u64::MAX);
+    assert_eq!(offers.rows.len(), 2);
+
+    for row in &offers.rows {
+        for (j, side) in data.classes.iter().enumerate() {
+            let c = &side.customers[0];
+            let bill = if j == usize::from(row.mask == 0) {
+                c.fee[0][0].min(c.fee[1][0])
+            } else {
+                c.fee[1][0]
+            };
+            assert_eq!(row.bound[j], side.base.min(bill) * UNIT);
+        }
+    }
+
+    data.capacity[0][0] -= 1;
+    data.offers(&mut b).unwrap();
+    assert!(b.nodes < u64::MAX);
+}

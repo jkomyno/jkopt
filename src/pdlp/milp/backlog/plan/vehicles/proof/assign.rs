@@ -511,7 +511,7 @@ mod tests {
             g.supply = [seed % 27 + 1, 21 + seed % 9, 0, 0];
             let mut plan = Assignment::default();
 
-            for j in 0..4 {
+            for (j, stops) in plan.stops.iter_mut().enumerate().take(4) {
                 let mut c = Customer {
                     count: 2,
                     ..Default::default()
@@ -523,9 +523,9 @@ mod tests {
                     c.fee[1][t] = 1 + r % 13;
 
                     if r % 4 == 0 {
-                        plan.stops[j].cheap |= 1 << t;
+                        stops.cheap |= 1 << t;
                     } else if r % 4 != 3 {
-                        plan.stops[j].full |= 1 << t;
+                        stops.full |= 1 << t;
                     }
 
                     for (k, p) in c.items[..2].iter_mut().enumerate() {
