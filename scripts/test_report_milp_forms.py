@@ -426,6 +426,13 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_lot_network(self):
+        self.check_saved_suite("lot-network", 44, (3234, 3336, 2546, 2648))
+        self.check_sample_layouts(
+            "lot-network", 62, 55, faster=("dell",),
+            timeouts={("neos-3627168-kasai", "combined", "472176381")},
+        )
+
     def test_price_shifts(self):
         self.check_saved_suite("price-shifts", 52, (4260, 4457, 4161, 4346))
         self.check_sample_layouts("price-shifts", 113, 106, new_forms=("combined",))
@@ -579,7 +586,7 @@ class SavedComparisons(unittest.TestCase):
 
     def check_sample_layouts(
         self, suite, repeats, distinct, faster=(), improved=None, recovered=(), new_forms=(),
-        pivots=None, nonincreasing=(), recovery_work=("0", "0"),
+        pivots=None, nonincreasing=(), recovery_work=("0", "0"), timeouts=(),
     ):
         import csv
         from collections import Counter
@@ -589,6 +596,7 @@ class SavedComparisons(unittest.TestCase):
         reductions = Counter()
         changes = {}
         missing = set(recovered)
+        late = set(timeouts)
         forms = set()
         with (TABLES / suite / "runs.tsv").open() as manifest:
             for run in csv.DictReader(manifest, delimiter="\t"):
@@ -601,6 +609,14 @@ class SavedComparisons(unittest.TestCase):
                         a, b = sorted((left, right), key=lambda r: r["build"])
                         tag = (run["table"], b["name"], b["order"])
                         layout = (b["name"], b["form"], b["order"])
+                        if layout in late:
+                            late.remove(layout)
+                            for result in (a, b):
+                                self.assertEqual(result["status"], "TimeLimit", tag)
+                                self.assertEqual((result["accepted"], result["audited"]), ("0", "0"), tag)
+                            forms.add((b["form"], b["order"]))
+                            trials += 1
+                            continue
                         if b["form"] in new_forms:
                             # Independent solution checks cover both coordinate systems.
                             # Moving a clock can change the entire relaxation sequence.
@@ -642,7 +658,9 @@ class SavedComparisons(unittest.TestCase):
                         forms.add((b["form"], b["order"]))
                         trials += 1
                         supplied += int(b["accepted"])
-        self.assertEqual((trials, supplied), (repeats * 24, repeats * 23))
+        self.assertFalse(late)
+        missed = sum(name != "ic97_potential" for name, _, _ in timeouts)
+        self.assertEqual((trials, supplied), (repeats * 24, repeats * 23 - missed))
         self.assertEqual(len(forms), distinct)
         self.assertEqual(reductions, improved or {})
         self.assertEqual(changes, pivots or {})

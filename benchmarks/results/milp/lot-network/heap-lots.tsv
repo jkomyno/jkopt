@@ -1,0 +1,421 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	1	jkopt	lot_network-serial-133410665	Optimal	649	649	0	0	0	50	10565	2628
+1	ordered	original	1	baseline	lot_network-serial-133410665	NodeLimit		628		1	16	118	39122	12696
+1	ordered	original	1	baseline	lot_network-assembly-133410665	NodeLimit		629.6590909090909		1	12	117	24606	8033
+1	ordered	original	1	jkopt	lot_network-assembly-133410665	Optimal	651	651	0	0	0	49	7093	1884
+1	ordered	original	1	jkopt	lot_network-shared-133410665	Optimal	1384.25	1384.25	0	0	0	50	11675	3120
+1	ordered	original	1	baseline	lot_network-shared-133410665	NodeLimit		1276.563539081105		1	23	125	44210	13331
+1	ordered	original	1	baseline	lot_network-capped-133410665	NodeLimit		2170.3835548172756		1	21	126	60522	25018
+1	ordered	original	1	jkopt	lot_network-capped-133410665	Infeasible				0	0	50	11651	3096
+1	ordered	original	1	jkopt	lot_network-long-133410665	Optimal	4859.5	4859.5	0	0	0	46	27329	7116
+1	ordered	original	1	baseline	lot_network-long-133410665	NodeLimit	4859.5	4688.308166248955	0.000000000000003552713678800501	1	46	179	152877	50308
+1	ordered	original	1	baseline	lot_network-signed-133410665	NodeLimit		-189.8357142857149		1	22	127	33272	12447
+1	ordered	original	1	jkopt	lot_network-signed-133410665	Optimal	-163.25	-163.25	0	0	0	52	9841	3220
+1	ordered	original	1	jkopt	lot_network-bounded-133410665	Optimal	-5576.25	-5576.25	0	0	0	52	11693	3852
+1	ordered	original	1	baseline	lot_network-bounded-133410665	NodeLimit		-5842.166742775635		1	28	219	47991	27774
+1	ordered	original	1	baseline	lot_network-serial-133410666	NodeLimit		771		1	19	121	59172	25052
+1	ordered	original	1	jkopt	lot_network-serial-133410666	Optimal	832	832	0	0	0	50	12209	3036
+1	ordered	original	1	jkopt	lot_network-assembly-133410666	Optimal	1056.5	1056.5	0	0	0	49	7093	1884
+1	ordered	original	1	baseline	lot_network-assembly-133410666	NodeLimit		1041.0027173913043		1	13	117	24606	8033
+1	ordered	original	1	baseline	lot_network-shared-133410666	NodeLimit		825.6557051501338		1	20	126	41900	12662
+1	ordered	original	1	jkopt	lot_network-shared-133410666	Optimal	919	919	0	0	0	50	9995	2676
+1	ordered	original	1	jkopt	lot_network-capped-133410666	Infeasible				0	0	50	9125	2424
+1	ordered	original	1	baseline	lot_network-capped-133410666	NodeLimit		652.0511904761904		1	16	123	37884	12628
+1	ordered	original	1	baseline	lot_network-long-133410666	NodeLimit	7180.5	6782.14719169719	0.000000000000007105427357601002	1	65	186	244573	99834
+1	ordered	original	1	jkopt	lot_network-long-133410666	Optimal	7180.5	7180.5	0	0	0	46	35447	9360
+1	ordered	original	1	jkopt	lot_network-signed-133410666	Optimal	-9592.5	-9592.5	0	0	0	52	11633	3792
+1	ordered	original	1	baseline	lot_network-signed-133410666	NodeLimit		-9598.800000000003		1	35	204	51971	25118
+1	ordered	original	1	baseline	lot_network-bounded-133410666	NodeLimit		-4644.766237769056		1	33	188	39193	22584
+1	ordered	original	1	jkopt	lot_network-bounded-133410666	Optimal	-4485	-4485	0	0	0	52	10695	3464
+1	ordered	original	1	jkopt	lot_network-serial-133410667	Optimal	701	701	0	0	0	50	11387	2832
+1	ordered	original	1	baseline	lot_network-serial-133410667	NodeLimit		654		1	21	123	58682	25018
+1	ordered	original	1	baseline	lot_network-assembly-133410667	NodeLimit		1480.3660960938		1	21	125	42066	12696
+1	ordered	original	1	jkopt	lot_network-assembly-133410667	Optimal	1563.75	1563.75	0	0	0	50	10685	2748
+1	ordered	original	1	jkopt	lot_network-shared-133410667	Optimal	937.25	937.25	0	0	0	50	9995	2676
+1	ordered	original	1	baseline	lot_network-shared-133410667	NodeLimit		853.6354839959698		1	16	123	39668	12662
+1	ordered	original	1	baseline	lot_network-capped-133410667	NodeLimit		1006.0290064102564		1	20	125	42462	12696
+1	ordered	original	1	jkopt	lot_network-capped-133410667	Infeasible				0	0	50	10817	2880
+1	ordered	original	1	jkopt	lot_network-long-133410667	Optimal	5610	5610	0	0	0	46	39875	10584
+1	ordered	original	1	baseline	lot_network-long-133410667	NodeLimit	5609.999999999998	5252.77085075871	0.000000000004405364961712621	1	71	187	195607	50886
+1	ordered	original	1	baseline	lot_network-signed-133410667	NodeLimit		-2233.8246376811603		1	23	129	36092	14047
+1	ordered	original	1	jkopt	lot_network-signed-133410667	Optimal	-2190.5	-2190.5	0	0	0	52	9757	3136
+1	ordered	original	1	jkopt	lot_network-bounded-133410667	Optimal	-9533.75	-9533.75	0	0	0	52	10779	3548
+1	ordered	original	1	baseline	lot_network-bounded-133410667	NodeLimit		-9717.603789593237		1	34	188	39869	22872
+1	ordered	original	1	baseline	lot_network-serial-133410668	NodeLimit		641		1	13	118	34198	12594
+1	ordered	original	1	jkopt	lot_network-serial-133410668	Optimal	678	678	0	0	0	50	8099	2016
+1	ordered	original	1	jkopt	lot_network-assembly-133410668	Optimal	1931.25	1931.25	0	0	0	50	12353	3180
+1	ordered	original	1	baseline	lot_network-assembly-133410668	NodeLimit		1906.0699300699298		1	18	121	43500	12827
+1	ordered	original	1	baseline	lot_network-shared-133410668	NodeLimit		1389.6487454371436		1	16	122	34182	12560
+1	ordered	original	1	jkopt	lot_network-shared-133410668	Optimal	1473.5	1473.5	0	0	0	49	7213	2004
+1	ordered	original	1	jkopt	lot_network-capped-133410668	Infeasible				0	0	50	11795	3240
+1	ordered	original	1	baseline	lot_network-capped-133410668	NodeLimit		1229.3207066559617		1	24	127	45850	14211
+1	ordered	original	1	baseline	lot_network-long-133410668	NodeLimit	6288.75	5951.813031088036	0.000000000000014210854715202004	1	80	188	267345	100140
+1	ordered	original	1	jkopt	lot_network-long-133410668	Optimal	6288.75	6288.75	0	0	0	46	42089	11196
+1	ordered	original	1	jkopt	lot_network-signed-133410668	Optimal	-17801.75	-17801.75	0	0	0	52	13605	4544
+1	ordered	original	1	baseline	lot_network-signed-133410668	NodeLimit		-17848.55948781331		1	33	201	54893	26608
+1	ordered	original	1	baseline	lot_network-bounded-133410668	NodeLimit		-3592.0577140648074		1	19	118	22606	11449
+1	ordered	original	1	jkopt	lot_network-bounded-133410668	Optimal	-3486.5	-3486.5	0	0	0	51	7733	2588
+1	ordered	original	1	jkopt	lot_network-serial-133410669	Optimal	605	605	0	0	0	50	10565	2628
+1	ordered	original	1	baseline	lot_network-serial-133410669	NodeLimit		581		1	17	120	39506	12696
+1	ordered	original	1	baseline	lot_network-assembly-133410669	NodeLimit		1233.348625319693		1	20	125	63132	25086
+1	ordered	original	1	jkopt	lot_network-assembly-133410669	Optimal	1350.5	1350.5	0	0	0	50	13151	3360
+1	ordered	original	1	jkopt	lot_network-shared-133410669	Optimal	1106.75	1106.75	0	0	0	50	10079	2760
+1	ordered	original	1	baseline	lot_network-shared-133410669	NodeLimit		1043.8746653961819		1	19	124	40048	12662
+1	ordered	original	1	baseline	lot_network-capped-133410669	NodeLimit		997.32652957345		1	12	120	33506	12560
+1	ordered	original	1	jkopt	lot_network-capped-133410669	Infeasible				0	0	49	7201	1992
+1	ordered	original	1	jkopt	lot_network-long-133410669	Optimal	5174.25	5174.25	0	0	0	46	28805	7524
+1	ordered	original	1	baseline	lot_network-long-133410669	NodeLimit	5174.25	4939.710652949986	0.000000000000014210854715202004	1	52	183	158259	50376
+1	ordered	original	1	baseline	lot_network-signed-133410669	NodeLimit		-17386.484878788968		1	39	201	54397	26388
+1	ordered	original	1	jkopt	lot_network-signed-133410669	Optimal	-17263.25	-17263.25	0	0	0	52	13497	4436
+1	ordered	original	1	jkopt	lot_network-bounded-133410669	Optimal	-2659	-2659	0	0	0	51	7805	2660
+1	ordered	original	1	baseline	lot_network-bounded-133410669	NodeLimit		-2687.8545820366467		1	22	119	23334	11849
+1	ordered	original	1	baseline	lot_network-serial-133410670	NodeLimit		749		1	18	120	39506	12696
+1	ordered	original	1	jkopt	lot_network-serial-133410670	Optimal	772	772	0	0	0	50	10565	2628
+1	ordered	original	1	jkopt	lot_network-assembly-133410670	Optimal	1477.75	1477.75	0	0	0	50	12389	3216
+1	ordered	original	1	baseline	lot_network-assembly-133410670	NodeLimit		1466.8462566844914		1	16	120	59608	25052
+1	ordered	original	1	baseline	lot_network-shared-133410670	NodeLimit		802.3920454545453		1	11	117	32394	12560
+1	ordered	original	1	jkopt	lot_network-shared-133410670	Optimal	812.25	812.25	0	0	0	49	7129	1920
+1	ordered	original	1	jkopt	lot_network-capped-133410670	Infeasible				0	0	50	12701	3528
+1	ordered	original	1	baseline	lot_network-capped-133410670	Infeasible				1	16	120	60968	25052
+1	ordered	original	1	baseline	lot_network-long-133410670	NodeLimit	7410.25	7129.779933791694	0.000000000000014210854715202004	1	72	186	266985	100140
+1	ordered	original	1	jkopt	lot_network-long-133410670	Optimal	7410.25	7410.25	0	0	0	46	42089	11196
+1	ordered	original	1	jkopt	lot_network-signed-133410670	Optimal	-7533.25	-7533.25	0	0	0	52	9853	3232
+1	ordered	original	1	baseline	lot_network-signed-133410670	NodeLimit		-7581.025641025641		1	27	194	45369	21684
+1	ordered	original	1	baseline	lot_network-bounded-133410670	NodeLimit		-6444.053564376174		1	23	118	23054	11849
+1	ordered	original	1	jkopt	lot_network-bounded-133410670	Optimal	-6296.25	-6296.25	0	0	0	51	7805	2660
+1	ordered	original	1	jkopt	lot_network-serial-133410671	Optimal	796	796	0	0	0	50	13031	3240
+1	ordered	original	1	baseline	lot_network-serial-133410671	NodeLimit		779		1	20	122	61836	25086
+1	ordered	original	1	baseline	lot_network-assembly-133410671	NodeLimit		1111.125		1	11	116	32258	12560
+1	ordered	original	1	jkopt	lot_network-assembly-133410671	Optimal	1114.25	1114.25	0	0	0	49	7105	1896
+1	ordered	original	1	jkopt	lot_network-shared-133410671	Optimal	1774.25	1774.25	0	0	0	50	9149	2448
+1	ordered	original	1	baseline	lot_network-shared-133410671	NodeLimit		1718.0195697548638		1	18	124	38084	12628
+1	ordered	original	1	baseline	lot_network-capped-133410671	NodeLimit		1548.0660290331807		1	18	124	39688	12662
+1	ordered	original	1	jkopt	lot_network-capped-133410671	Infeasible				0	0	50	9959	2640
+1	ordered	original	1	jkopt	lot_network-long-133410671	Optimal	4282.5	4282.5	0	0	0	46	26591	6912
+1	ordered	original	1	baseline	lot_network-long-133410671	NodeLimit	4282.5	4046.3141082773427	0.000000000000003552713678800501	1	47	182	150809	50274
+1	ordered	original	1	baseline	lot_network-signed-133410671	NodeLimit		-5707.4597573558785		1	29	200	46605	22292
+1	ordered	original	1	jkopt	lot_network-signed-133410671	Optimal	-5661	-5661	0	0	0	52	9925	3304
+1	ordered	original	1	jkopt	lot_network-bounded-133410671	Optimal	-14988.5	-14988.5	0	0	0	52	12619	4168
+1	ordered	original	1	baseline	lot_network-bounded-133410671	NodeLimit		-15090.906419749555		1	36	193	44355	25258
+1	ordered	original	1	baseline	lot_network-serial-133410672	NodeLimit		306		1	13	116	24110	7889
+1	ordered	original	1	jkopt	lot_network-serial-133410672	Optimal	336	336	0	0	0	49	7021	1812
+1	ordered	original	1	jkopt	lot_network-assembly-133410672	Optimal	886.75	886.75	0	0	0	50	8981	2280
+1	ordered	original	1	baseline	lot_network-assembly-133410672	NodeLimit		845.8176923076923		1	15	121	36684	12628
+1	ordered	original	1	baseline	lot_network-shared-133410672	NodeLimit		994.0110746626298		1	17	123	30072	10591
+1	ordered	original	1	jkopt	lot_network-shared-133410672	Optimal	1088	1088	0	0	0	50	9209	2508
+1	ordered	original	1	jkopt	lot_network-capped-133410672	Infeasible				0	0	50	8351	2268
+1	ordered	original	1	baseline	lot_network-capped-133410672	NodeLimit		918.1488271673838		1	15	120	27426	9327
+1	ordered	original	1	baseline	lot_network-long-133410672	NodeLimit	4468.5	4337.428494361029	0.000000000000003552713678800501	1	48	182	154477	50308
+1	ordered	original	1	jkopt	lot_network-long-133410672	Optimal	4468.5	4468.5	0	0	0	46	27329	7116
+1	ordered	original	1	jkopt	lot_network-signed-133410672	Optimal	-4829.25	-4829.25	0	0	0	51	7757	2612
+1	ordered	original	1	baseline	lot_network-signed-133410672	NodeLimit		-4840.300000000013		1	20	124	25190	10625
+1	ordered	original	1	baseline	lot_network-bounded-133410672	NodeLimit		-21623.66041696559		1	40	185	45461	25796
+1	ordered	original	1	jkopt	lot_network-bounded-133410672	Optimal	-21358.25	-21358.25	0	0	0	52	13605	4544
+1	ordered	original	1	jkopt	lot_network-serial-133410673	Optimal	730	730	0	0	0	50	9743	2424
+1	ordered	original	1	baseline	lot_network-serial-133410673	NodeLimit		708		1	17	120	37864	12662
+1	ordered	original	1	baseline	lot_network-assembly-133410673	NodeLimit		1661.9447807017543		1	22	128	64064	25086
+1	ordered	original	1	jkopt	lot_network-assembly-133410673	Optimal	1732.25	1732.25	0	0	0	50	13163	3372
+1	ordered	original	1	jkopt	lot_network-shared-133410673	Optimal	870.5	870.5	0	0	0	50	9161	2460
+1	ordered	original	1	baseline	lot_network-shared-133410673	NodeLimit		855.3255234297108		1	13	118	28648	9855
+1	ordered	original	1	baseline	lot_network-capped-133410673	NodeLimit		477.54536055342504		1	16	121	37116	12628
+1	ordered	original	1	jkopt	lot_network-capped-133410673	Infeasible				0	0	50	9125	2424
+1	ordered	original	1	jkopt	lot_network-long-133410673	Optimal	6482.25	6482.25	0	0	0	46	34709	9156
+1	ordered	original	1	baseline	lot_network-long-133410673	NodeLimit	6482.25	6159.493078000428	0.000000000000014210854715202004	1	62	186	242059	99800
+1	ordered	original	1	baseline	lot_network-signed-133410673	NodeLimit		-28413.609185520367		1	44	200	55755	27384
+1	ordered	original	1	jkopt	lot_network-signed-133410673	Optimal	-28396.75	-28396.75	0	0	0	52	14387	4716
+1	ordered	original	1	jkopt	lot_network-bounded-133410673	Optimal	-8692.5	-8692.5	0	0	0	52	10827	3596
+1	ordered	original	1	baseline	lot_network-bounded-133410673	NodeLimit		-8911.944734362984		1	30	208	42349	25064
+1	ordered	original	1	baseline	lot_network-serial-133410674	NodeLimit		426		1	15	118	35840	12628
+1	ordered	original	1	jkopt	lot_network-serial-133410674	Optimal	437	437	0	0	0	50	8921	2220
+1	ordered	original	1	jkopt	lot_network-assembly-133410674	Optimal	1493.25	1493.25	0	0	0	50	11543	2988
+1	ordered	original	1	baseline	lot_network-assembly-133410674	NodeLimit		1447.5806547619047		1	21	124	59430	25018
+1	ordered	original	1	baseline	lot_network-shared-133410674	NodeLimit		1744.9972675997408		1	16	121	25990	8785
+1	ordered	original	1	jkopt	lot_network-shared-133410674	Optimal	1806.5	1806.5	0	0	0	49	7213	2004
+1	ordered	original	1	jkopt	lot_network-capped-133410674	Infeasible				0	0	50	9221	2520
+1	ordered	original	1	baseline	lot_network-capped-133410674	NodeLimit		1520.715845959596		1	15	122	37916	12628
+1	ordered	original	1	baseline	lot_network-long-133410674	NodeLimit	7924	7609.121711621705	0.000000000000014210854715202004	1	62	184	186801	50818
+1	ordered	original	1	jkopt	lot_network-long-133410674	Optimal	7924	7924	0	0	0	46	38399	10176
+1	ordered	original	1	jkopt	lot_network-signed-133410674	Optimal	-17978.75	-17978.75	0	0	0	52	9853	3232
+1	ordered	original	1	baseline	lot_network-signed-133410674	NodeLimit		-18028.387547816914		1	30	200	54717	22212
+1	ordered	original	1	baseline	lot_network-bounded-133410674	NodeLimit		-2327.9949740472202		1	24	212	38115	23042
+1	ordered	original	1	jkopt	lot_network-bounded-133410674	Optimal	-2201	-2201	0	0	0	52	9011	3000
+1	ordered	reverse	1	baseline	lot_network-serial-133410665	NodeLimit		604		1	21	125	57810	24984
+1	ordered	reverse	1	jkopt	lot_network-serial-133410665	Optimal	649	649	0	0	0	50	10565	2628
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410665	Optimal	651	651	0	0	0	49	7093	1884
+1	ordered	reverse	1	baseline	lot_network-assembly-133410665	NodeLimit		625.4034090909091		1	12	118	32798	12560
+1	ordered	reverse	1	baseline	lot_network-shared-133410665	NodeLimit		1276.563539081105		1	22	126	60594	25018
+1	ordered	reverse	1	jkopt	lot_network-shared-133410665	Optimal	1384.25	1384.25	0	0	0	50	11675	3120
+1	ordered	reverse	1	jkopt	lot_network-capped-133410665	Infeasible				0	0	50	11651	3096
+1	ordered	reverse	1	baseline	lot_network-capped-133410665	NodeLimit		2159.6626245847174		1	21	126	60522	25018
+1	ordered	reverse	1	baseline	lot_network-long-133410665	NodeLimit	4859.499999999998	4596.495335819752	0.0000000000027320368189975852	1	56	186	154205	50308
+1	ordered	reverse	1	jkopt	lot_network-long-133410665	Optimal	4859.5	4859.5	0	0	0	46	27329	7116
+1	ordered	reverse	1	jkopt	lot_network-signed-133410665	Optimal	-163.25	-163.25	0	0	0	52	9841	3220
+1	ordered	reverse	1	baseline	lot_network-signed-133410665	NodeLimit		-201.55244300911906		1	23	131	44664	14215
+1	ordered	reverse	1	baseline	lot_network-bounded-133410665	NodeLimit		-5842.166742775637		1	28	218	47967	27782
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410665	Optimal	-5576.25	-5576.25	0	0	0	52	11693	3852
+1	ordered	reverse	1	jkopt	lot_network-serial-133410666	Optimal	832	832	0	0	0	50	12209	3036
+1	ordered	reverse	1	baseline	lot_network-serial-133410666	NodeLimit		756		1	24	126	61348	25052
+1	ordered	reverse	1	baseline	lot_network-assembly-133410666	NodeLimit		1036.4084138486305		1	13	120	33182	12560
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410666	Optimal	1056.5	1056.5	0	0	0	49	7093	1884
+1	ordered	reverse	1	jkopt	lot_network-shared-133410666	Optimal	919	919	0	0	0	50	9995	2676
+1	ordered	reverse	1	baseline	lot_network-shared-133410666	NodeLimit		825.6557051501336		1	19	127	58228	24950
+1	ordered	reverse	1	baseline	lot_network-capped-133410666	NodeLimit		646.4614468864469		1	16	125	54396	24916
+1	ordered	reverse	1	jkopt	lot_network-capped-133410666	Infeasible				0	0	50	9125	2424
+1	ordered	reverse	1	jkopt	lot_network-long-133410666	Optimal	7180.5	7180.5	0	0	0	46	35447	9360
+1	ordered	reverse	1	baseline	lot_network-long-133410666	NodeLimit	7180.5	6558.651204400934	0.0000000000027355895326763857	1	86	472	301340	99834
+1	ordered	reverse	1	baseline	lot_network-signed-133410666	NodeLimit		-9620.894294294294		1	32	205	60099	25118
+1	ordered	reverse	1	jkopt	lot_network-signed-133410666	Optimal	-9592.5	-9592.5	0	0	0	52	11633	3792
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410666	Optimal	-4485	-4485	0	0	0	52	10695	3464
+1	ordered	reverse	1	baseline	lot_network-bounded-133410666	NodeLimit		-4644.766237769056		1	33	188	39193	22584
+1	ordered	reverse	1	baseline	lot_network-serial-133410667	NodeLimit		617		1	24	126	59706	25018
+1	ordered	reverse	1	jkopt	lot_network-serial-133410667	Optimal	701	701	0	0	0	50	11387	2832
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410667	Optimal	1563.75	1563.75	0	0	0	50	10685	2748
+1	ordered	reverse	1	baseline	lot_network-assembly-133410667	NodeLimit		1467.812934909971		1	22	127	58706	24984
+1	ordered	reverse	1	baseline	lot_network-shared-133410667	NodeLimit		852.2934372958667		1	16	125	56180	24950
+1	ordered	reverse	1	jkopt	lot_network-shared-133410667	Optimal	937.25	937.25	0	0	0	50	9995	2676
+1	ordered	reverse	1	jkopt	lot_network-capped-133410667	Infeasible				0	0	50	10817	2880
+1	ordered	reverse	1	baseline	lot_network-capped-133410667	NodeLimit		998.3475729425602		1	21	126	58846	24984
+1	ordered	reverse	1	baseline	lot_network-long-133410667	NodeLimit	5609.999999999991	5102.48066505061	0.00000000001821831574488897	1	87	477	315382	100038
+1	ordered	reverse	1	jkopt	lot_network-long-133410667	Optimal	5610	5610	0	0	0	46	39875	10584
+1	ordered	reverse	1	jkopt	lot_network-signed-133410667	Optimal	-2190.5	-2190.5	0	0	0	52	9757	3136
+1	ordered	reverse	1	baseline	lot_network-signed-133410667	NodeLimit		-2233.8246376811594		1	24	194	53097	21348
+1	ordered	reverse	1	baseline	lot_network-bounded-133410667	NodeLimit		-9717.603789593219		1	34	188	39869	22872
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410667	Optimal	-9533.75	-9533.75	0	0	0	52	10779	3548
+1	ordered	reverse	1	jkopt	lot_network-serial-133410668	Optimal	678	678	0	0	0	50	8099	2016
+1	ordered	reverse	1	baseline	lot_network-serial-133410668	NodeLimit		632		1	14	120	34582	12594
+1	ordered	reverse	1	baseline	lot_network-assembly-133410668	NodeLimit		1871.7681063827604		1	22	126	61804	25052
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410668	Optimal	1931.25	1931.25	0	0	0	50	12353	3180
+1	ordered	reverse	1	jkopt	lot_network-shared-133410668	Optimal	1473.5	1473.5	0	0	0	49	7213	2004
+1	ordered	reverse	1	baseline	lot_network-shared-133410668	NodeLimit		1385.321991819503		1	16	122	34206	12560
+1	ordered	reverse	1	baseline	lot_network-capped-133410668	NodeLimit		1210.0095904038099		1	24	129	64282	25018
+1	ordered	reverse	1	jkopt	lot_network-capped-133410668	Infeasible				0	0	50	11795	3240
+1	ordered	reverse	1	jkopt	lot_network-long-133410668	Optimal	6288.75	6288.75	0	0	0	46	42089	11196
+1	ordered	reverse	1	baseline	lot_network-long-133410668	NodeLimit	6288.749999999998	5722.190846379328	0.0000000000027426949600339867	1	102	491	323718	100140
+1	ordered	reverse	1	baseline	lot_network-signed-133410668	NodeLimit		-17848.55948781331		1	33	203	79469	26608
+1	ordered	reverse	1	jkopt	lot_network-signed-133410668	Optimal	-17801.75	-17801.75	0	0	0	52	13605	4544
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410668	Optimal	-3486.5	-3486.5	0	0	0	51	7733	2588
+1	ordered	reverse	1	baseline	lot_network-bounded-133410668	NodeLimit		-3592.0577140648134		1	19	118	22606	11449
+1	ordered	reverse	1	baseline	lot_network-serial-133410669	NodeLimit		559		1	18	122	56018	24984
+1	ordered	reverse	1	jkopt	lot_network-serial-133410669	Optimal	605	605	0	0	0	50	10565	2628
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410669	Optimal	1350.5	1350.5	0	0	0	50	13151	3360
+1	ordered	reverse	1	baseline	lot_network-assembly-133410669	NodeLimit		1228.9041808752486		1	20	125	63132	25086
+1	ordered	reverse	1	baseline	lot_network-shared-133410669	NodeLimit		1043.8746653961819		1	18	124	40048	12662
+1	ordered	reverse	1	jkopt	lot_network-shared-133410669	Optimal	1106.75	1106.75	0	0	0	50	10079	2760
+1	ordered	reverse	1	jkopt	lot_network-capped-133410669	Infeasible				0	0	49	7201	1992
+1	ordered	reverse	1	baseline	lot_network-capped-133410669	NodeLimit		994.1248021804114		1	12	120	33506	12560
+1	ordered	reverse	1	baseline	lot_network-long-133410669	NodeLimit	5174.25	4770.567576458179	0.0000000000054711790653527714	1	63	401	199796	66046
+1	ordered	reverse	1	jkopt	lot_network-long-133410669	Optimal	5174.25	5174.25	0	0	0	46	28805	7524
+1	ordered	reverse	1	jkopt	lot_network-signed-133410669	Optimal	-17263.25	-17263.25	0	0	0	52	13497	4436
+1	ordered	reverse	1	baseline	lot_network-signed-133410669	NodeLimit		-17389.338172627406		1	36	205	79333	26620
+1	ordered	reverse	1	baseline	lot_network-bounded-133410669	NodeLimit		-2687.8545820366467		1	22	119	23334	11849
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410669	Optimal	-2659	-2659	0	0	0	51	7805	2660
+1	ordered	reverse	1	jkopt	lot_network-serial-133410670	Optimal	772	772	0	0	0	50	10565	2628
+1	ordered	reverse	1	baseline	lot_network-serial-133410670	NodeLimit		739		1	19	123	57042	24984
+1	ordered	reverse	1	baseline	lot_network-assembly-133410670	NodeLimit		1458.595333126662		1	17	122	59992	25052
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410670	Optimal	1477.75	1477.75	0	0	0	50	12389	3216
+1	ordered	reverse	1	jkopt	lot_network-shared-133410670	Optimal	812.25	812.25	0	0	0	49	7129	1920
+1	ordered	reverse	1	baseline	lot_network-shared-133410670	NodeLimit		802.3920454545447		1	10	117	32394	12560
+1	ordered	reverse	1	baseline	lot_network-capped-133410670	NodeLimit		1661.0953990662929		1	23	128	63504	25052
+1	ordered	reverse	1	jkopt	lot_network-capped-133410670	Infeasible				0	0	50	12701	3528
+1	ordered	reverse	1	jkopt	lot_network-long-133410670	Optimal	7410.25	7410.25	0	0	0	46	42089	11196
+1	ordered	reverse	1	baseline	lot_network-long-133410670	NodeLimit	7410.249999999998	6898.367355051235	0.0000000000027426949600339867	1	98	503	325254	100140
+1	ordered	reverse	1	baseline	lot_network-signed-133410670	NodeLimit		-7587.545515544364		1	24	199	53813	22152
+1	ordered	reverse	1	jkopt	lot_network-signed-133410670	Optimal	-7533.25	-7533.25	0	0	0	52	9853	3232
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410670	Optimal	-6296.25	-6296.25	0	0	0	51	7805	2660
+1	ordered	reverse	1	baseline	lot_network-bounded-133410670	NodeLimit		-6444.05356437618		1	23	119	23334	11849
+1	ordered	reverse	1	baseline	lot_network-serial-133410671	NodeLimit		749		1	25	126	62988	25086
+1	ordered	reverse	1	jkopt	lot_network-serial-133410671	Optimal	796	796	0	0	0	50	13031	3240
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410671	Optimal	1114.25	1114.25	0	0	0	49	7105	1896
+1	ordered	reverse	1	baseline	lot_network-assembly-133410671	NodeLimit		1106.6497252747251		1	11	118	32834	12560
+1	ordered	reverse	1	baseline	lot_network-shared-133410671	NodeLimit		1718.0195697548638		1	17	125	54468	24916
+1	ordered	reverse	1	jkopt	lot_network-shared-133410671	Optimal	1774.25	1774.25	0	0	0	50	9149	2448
+1	ordered	reverse	1	jkopt	lot_network-capped-133410671	Infeasible				0	0	50	9959	2640
+1	ordered	reverse	1	baseline	lot_network-capped-133410671	NodeLimit		1540.3381199131538		1	19	127	58120	24950
+1	ordered	reverse	1	baseline	lot_network-long-133410671	NodeLimit	4282.499999999999	3904.246413860365	0.0000000000013677947663381929	1	59	378	185928	59054
+1	ordered	reverse	1	jkopt	lot_network-long-133410671	Optimal	4282.5	4282.5	0	0	0	46	26591	6912
+1	ordered	reverse	1	jkopt	lot_network-signed-133410671	Optimal	-5661	-5661	0	0	0	52	9925	3304
+1	ordered	reverse	1	baseline	lot_network-signed-133410671	NodeLimit		-5719.715470453964		1	27	212	57389	23836
+1	ordered	reverse	1	baseline	lot_network-bounded-133410671	NodeLimit		-15090.906419749568		1	35	196	44931	25698
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410671	Optimal	-14988.5	-14988.5	0	0	0	52	12619	4168
+1	ordered	reverse	1	jkopt	lot_network-serial-133410672	Optimal	336	336	0	0	0	49	7021	1812
+1	ordered	reverse	1	baseline	lot_network-serial-133410672	NodeLimit		306		1	12	117	32302	12560
+1	ordered	reverse	1	baseline	lot_network-assembly-133410672	NodeLimit		839.7057875457874		1	16	122	36812	12628
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410672	Optimal	886.75	886.75	0	0	0	50	8981	2280
+1	ordered	reverse	1	jkopt	lot_network-shared-133410672	Optimal	1088	1088	0	0	0	50	9209	2508
+1	ordered	reverse	1	baseline	lot_network-shared-133410672	NodeLimit		990.7848312850932		1	17	124	38264	12628
+1	ordered	reverse	1	baseline	lot_network-capped-133410672	NodeLimit		918.1488271673838		1	14	121	35618	12594
+1	ordered	reverse	1	jkopt	lot_network-capped-133410672	Infeasible				0	0	50	8351	2268
+1	ordered	reverse	1	jkopt	lot_network-long-133410672	Optimal	4468.5	4468.5	0	0	0	46	27329	7116
+1	ordered	reverse	1	baseline	lot_network-long-133410672	NodeLimit	4468.499999999998	4173.008358328545	0.0000000000027320368189975852	1	63	364	187054	58656
+1	ordered	reverse	1	baseline	lot_network-signed-133410672	NodeLimit		-4840.30000000001		1	21	126	31334	12009
+1	ordered	reverse	1	jkopt	lot_network-signed-133410672	Optimal	-4829.25	-4829.25	0	0	0	51	7757	2612
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410672	Optimal	-21358.25	-21358.25	0	0	0	52	13605	4544
+1	ordered	reverse	1	baseline	lot_network-bounded-133410672	NodeLimit		-21623.660416965588		1	40	185	45461	25796
+1	ordered	reverse	1	baseline	lot_network-serial-133410673	NodeLimit		678		1	21	125	40040	12662
+1	ordered	reverse	1	jkopt	lot_network-serial-133410673	Optimal	730	730	0	0	0	50	9743	2424
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410673	Optimal	1732.25	1732.25	0	0	0	50	13163	3372
+1	ordered	reverse	1	baseline	lot_network-assembly-133410673	NodeLimit		1650.344120561894		1	24	128	64064	25086
+1	ordered	reverse	1	baseline	lot_network-shared-133410673	NodeLimit		855.3255234297103		1	12	119	36840	12628
+1	ordered	reverse	1	jkopt	lot_network-shared-133410673	Optimal	870.5	870.5	0	0	0	50	9161	2460
+1	ordered	reverse	1	jkopt	lot_network-capped-133410673	Infeasible				0	0	50	9125	2424
+1	ordered	reverse	1	baseline	lot_network-capped-133410673	NodeLimit		477.545360553425		1	15	122	53500	24916
+1	ordered	reverse	1	baseline	lot_network-long-133410673	NodeLimit	6482.25	5938.828983567217	0.0000000000013784529073745944	1	83	455	297372	99800
+1	ordered	reverse	1	jkopt	lot_network-long-133410673	Optimal	6482.25	6482.25	0	0	0	46	34709	9156
+1	ordered	reverse	1	jkopt	lot_network-signed-133410673	Optimal	-28396.75	-28396.75	0	0	0	52	14387	4716
+1	ordered	reverse	1	baseline	lot_network-signed-133410673	NodeLimit		-28430.269925327295		1	42	203	80459	27448
+1	ordered	reverse	1	baseline	lot_network-bounded-133410673	NodeLimit		-8911.944734362984		1	30	208	42349	25064
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410673	Optimal	-8692.5	-8692.5	0	0	0	52	10827	3596
+1	ordered	reverse	1	jkopt	lot_network-serial-133410674	Optimal	437	437	0	0	0	52	9113	2220
+1	ordered	reverse	1	baseline	lot_network-serial-133410674	NodeLimit		417		1	16	126	53696	24916
+1	ordered	reverse	1	baseline	lot_network-assembly-133410674	NodeLimit		1447.5806547619047		1	20	124	59430	25018
+1	ordered	reverse	1	jkopt	lot_network-assembly-133410674	Optimal	1493.25	1493.25	0	0	0	50	11543	2988
+1	ordered	reverse	1	jkopt	lot_network-shared-133410674	Optimal	1806.5	1806.5	0	0	0	49	7213	2004
+1	ordered	reverse	1	baseline	lot_network-shared-133410674	NodeLimit		1744.9972675997406		1	15	122	34182	12560
+1	ordered	reverse	1	baseline	lot_network-capped-133410674	NodeLimit		1512.8701026896506		1	17	124	54428	24916
+1	ordered	reverse	1	jkopt	lot_network-capped-133410674	Infeasible				0	0	50	9221	2520
+1	ordered	reverse	1	jkopt	lot_network-long-133410674	Optimal	7924	7924	0	0	0	46	38399	10176
+1	ordered	reverse	1	baseline	lot_network-long-133410674	NodeLimit	7923.999999999998	7456.813922410542	0.0000000000027426949600339867	1	85	441	306444	99970
+1	ordered	reverse	1	baseline	lot_network-signed-133410674	NodeLimit		-18028.63328011499		1	29	204	55381	22716
+1	ordered	reverse	1	jkopt	lot_network-signed-133410674	Optimal	-17978.75	-17978.75	0	0	0	52	9853	3232
+1	ordered	reverse	1	jkopt	lot_network-bounded-133410674	Optimal	-2201	-2201	0	0	0	52	9011	3000
+1	ordered	reverse	1	baseline	lot_network-bounded-133410674	NodeLimit		-2327.9949740472202		1	24	212	38115	23042
+1	ordered	326883141	1	jkopt	lot_network-serial-133410665	Optimal	649	649	0	0	0	50	10565	2628
+1	ordered	326883141	1	baseline	lot_network-serial-133410665	NodeLimit		623		1	17	121	55890	24984
+1	ordered	326883141	1	baseline	lot_network-assembly-133410665	NodeLimit		629.6590909090909		1	11	118	32798	12560
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410665	Optimal	651	651	0	0	0	49	7093	1884
+1	ordered	326883141	1	jkopt	lot_network-shared-133410665	Optimal	1384.25	1384.25	0	0	0	50	11675	3120
+1	ordered	326883141	1	baseline	lot_network-shared-133410665	NodeLimit		1276.563539081105		1	22	126	60594	25018
+1	ordered	326883141	1	baseline	lot_network-capped-133410665	NodeLimit		2170.3835548172756		1	20	126	60522	25018
+1	ordered	326883141	1	jkopt	lot_network-capped-133410665	Infeasible				0	0	50	11651	3096
+1	ordered	326883141	1	jkopt	lot_network-long-133410665	Optimal	4859.5	4859.5	0	0	0	46	27329	7116
+1	ordered	326883141	1	baseline	lot_network-long-133410665	NodeLimit	4859.5	4621.811357132143	0.000000000000003552713678800501	1	52	185	219485	99460
+1	ordered	326883141	1	baseline	lot_network-signed-133410665	NodeLimit		-189.8357142857146		1	22	128	41464	13412
+1	ordered	326883141	1	jkopt	lot_network-signed-133410665	Optimal	-163.25	-163.25	0	0	0	52	9841	3220
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410665	Optimal	-5576.25	-5576.25	0	0	0	52	11693	3852
+1	ordered	326883141	1	baseline	lot_network-bounded-133410665	NodeLimit		-5842.166742775637		1	28	218	47967	27782
+1	ordered	326883141	1	baseline	lot_network-serial-133410666	NodeLimit		770		1	19	122	60196	25052
+1	ordered	326883141	1	jkopt	lot_network-serial-133410666	Optimal	832	832	0	0	0	50	12209	3036
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410666	Optimal	1056.5	1056.5	0	0	0	49	7093	1884
+1	ordered	326883141	1	baseline	lot_network-assembly-133410666	NodeLimit		1041.0027173913043		1	12	118	32798	12560
+1	ordered	326883141	1	baseline	lot_network-shared-133410666	NodeLimit		825.6557051501337		1	19	127	58228	24950
+1	ordered	326883141	1	jkopt	lot_network-shared-133410666	Optimal	919	919	0	0	0	50	9995	2676
+1	ordered	326883141	1	jkopt	lot_network-capped-133410666	Infeasible				0	0	50	9125	2424
+1	ordered	326883141	1	baseline	lot_network-capped-133410666	NodeLimit		652.0511904761904		1	15	124	54268	24916
+1	ordered	326883141	1	baseline	lot_network-long-133410666	NodeLimit	7180.5	6736.6136041039435	0.0000000000013713474800169934	1	69	189	248989	99834
+1	ordered	326883141	1	jkopt	lot_network-long-133410666	Optimal	7180.5	7180.5	0	0	0	46	35447	9360
+1	ordered	326883141	1	jkopt	lot_network-signed-133410666	Optimal	-9592.5	-9592.5	0	0	0	52	11633	3792
+1	ordered	326883141	1	baseline	lot_network-signed-133410666	NodeLimit		-9598.800000000001		1	35	204	76355	25896
+1	ordered	326883141	1	baseline	lot_network-bounded-133410666	NodeLimit		-4644.766237769056		1	33	188	39193	22584
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410666	Optimal	-4485	-4485	0	0	0	52	10695	3464
+1	ordered	326883141	1	jkopt	lot_network-serial-133410667	Optimal	701	701	0	0	0	50	11387	2832
+1	ordered	326883141	1	baseline	lot_network-serial-133410667	NodeLimit		646		1	20	123	58682	25018
+1	ordered	326883141	1	baseline	lot_network-assembly-133410667	NodeLimit		1480.3660960937998		1	20	126	58450	24984
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410667	Optimal	1563.75	1563.75	0	0	0	50	10685	2748
+1	ordered	326883141	1	jkopt	lot_network-shared-133410667	Optimal	937.25	937.25	0	0	0	50	9995	2676
+1	ordered	326883141	1	baseline	lot_network-shared-133410667	NodeLimit		853.6354839959697		1	15	124	56052	24950
+1	ordered	326883141	1	baseline	lot_network-capped-133410667	NodeLimit		1006.0290064102563		1	19	126	58846	24984
+1	ordered	326883141	1	jkopt	lot_network-capped-133410667	Infeasible				0	0	50	10817	2880
+1	ordered	326883141	1	jkopt	lot_network-long-133410667	Optimal	5610	5610	0	0	0	46	39875	10584
+1	ordered	326883141	1	baseline	lot_network-long-133410667	NodeLimit	5609.9999999999945	5215.769901003799	0.000000000010942358130705543	1	75	194	263455	100038
+1	ordered	326883141	1	baseline	lot_network-signed-133410667	NodeLimit		-2233.8246376811603		1	23	129	44004	14047
+1	ordered	326883141	1	jkopt	lot_network-signed-133410667	Optimal	-2190.5	-2190.5	0	0	0	52	9757	3136
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410667	Optimal	-9533.75	-9533.75	0	0	0	52	10779	3548
+1	ordered	326883141	1	baseline	lot_network-bounded-133410667	NodeLimit		-9717.60378959323		1	34	188	39869	22872
+1	ordered	326883141	1	baseline	lot_network-serial-133410668	NodeLimit		641		1	12	119	50582	24882
+1	ordered	326883141	1	jkopt	lot_network-serial-133410668	Optimal	678	678	0	0	0	50	8099	2016
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410668	Optimal	1931.25	1931.25	0	0	0	50	12353	3180
+1	ordered	326883141	1	baseline	lot_network-assembly-133410668	NodeLimit		1906.0699300699298		1	17	122	59884	25052
+1	ordered	326883141	1	baseline	lot_network-shared-133410668	NodeLimit		1389.6487454371436		1	15	122	34182	12560
+1	ordered	326883141	1	jkopt	lot_network-shared-133410668	Optimal	1473.5	1473.5	0	0	0	49	7213	2004
+1	ordered	326883141	1	jkopt	lot_network-capped-133410668	Infeasible				0	0	50	11795	3240
+1	ordered	326883141	1	baseline	lot_network-capped-133410668	NodeLimit		1229.3207066559617		1	23	128	62234	25018
+1	ordered	326883141	1	baseline	lot_network-long-133410668	NodeLimit	6288.749999999998	5864.948631898042	0.0000000000027426949600339867	1	84	191	270673	100140
+1	ordered	326883141	1	jkopt	lot_network-long-133410668	Optimal	6288.75	6288.75	0	0	0	46	42089	11196
+1	ordered	326883141	1	jkopt	lot_network-signed-133410668	Optimal	-17801.75	-17801.75	0	0	0	52	13605	4544
+1	ordered	326883141	1	baseline	lot_network-signed-133410668	NodeLimit		-17848.55948781331		1	33	203	79469	26608
+1	ordered	326883141	1	baseline	lot_network-bounded-133410668	NodeLimit		-3592.0577140648097		1	19	118	22606	11449
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410668	Optimal	-3486.5	-3486.5	0	0	0	51	7733	2588
+1	ordered	326883141	1	jkopt	lot_network-serial-133410669	Optimal	605	605	0	0	0	50	10565	2628
+1	ordered	326883141	1	baseline	lot_network-serial-133410669	NodeLimit		581		1	16	121	55890	24984
+1	ordered	326883141	1	baseline	lot_network-assembly-133410669	NodeLimit		1233.348625319693		1	19	125	63132	25086
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410669	Optimal	1350.5	1350.5	0	0	0	50	13151	3360
+1	ordered	326883141	1	jkopt	lot_network-shared-133410669	Optimal	1106.75	1106.75	0	0	0	50	10079	2760
+1	ordered	326883141	1	baseline	lot_network-shared-133410669	NodeLimit		1043.8746653961816		1	18	125	56432	24950
+1	ordered	326883141	1	baseline	lot_network-capped-133410669	NodeLimit		997.32652957345		1	11	120	33506	12560
+1	ordered	326883141	1	jkopt	lot_network-capped-133410669	Infeasible				0	0	49	7201	1992
+1	ordered	326883141	1	jkopt	lot_network-long-133410669	Optimal	5174.25	5174.25	0	0	0	46	28805	7524
+1	ordered	326883141	1	baseline	lot_network-long-133410669	NodeLimit	5174.25	4875.973676364479	0.000000000000014210854715202004	1	56	187	224691	99528
+1	ordered	326883141	1	baseline	lot_network-signed-133410669	NodeLimit		-17386.484878788975		1	40	205	80221	27028
+1	ordered	326883141	1	jkopt	lot_network-signed-133410669	Optimal	-17263.25	-17263.25	0	0	0	52	13497	4436
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410669	Optimal	-2659	-2659	0	0	0	51	7805	2660
+1	ordered	326883141	1	baseline	lot_network-bounded-133410669	NodeLimit		-2687.854582036648		1	22	118	23054	11849
+1	ordered	326883141	1	baseline	lot_network-serial-133410670	NodeLimit		748		1	17	121	55890	24984
+1	ordered	326883141	1	jkopt	lot_network-serial-133410670	Optimal	772	772	0	0	0	50	10565	2628
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410670	Optimal	1477.75	1477.75	0	0	0	50	12389	3216
+1	ordered	326883141	1	baseline	lot_network-assembly-133410670	NodeLimit		1466.8462566844914		1	15	120	59608	25052
+1	ordered	326883141	1	baseline	lot_network-shared-133410670	NodeLimit		802.3920454545453		1	10	117	32394	12560
+1	ordered	326883141	1	jkopt	lot_network-shared-133410670	Optimal	812.25	812.25	0	0	0	49	7129	1920
+1	ordered	326883141	1	jkopt	lot_network-capped-133410670	Infeasible				0	0	50	12701	3528
+1	ordered	326883141	1	baseline	lot_network-capped-133410670	Infeasible				1	15	120	60968	25052
+1	ordered	326883141	1	baseline	lot_network-long-133410670	NodeLimit	7410.249999999999	7026.395434118635	0.0000000000013784529073745944	1	88	194	270073	100140
+1	ordered	326883141	1	jkopt	lot_network-long-133410670	Optimal	7410.25	7410.25	0	0	0	46	42089	11196
+1	ordered	326883141	1	jkopt	lot_network-signed-133410670	Optimal	-7533.25	-7533.25	0	0	0	52	9853	3232
+1	ordered	326883141	1	baseline	lot_network-signed-133410670	NodeLimit		-7581.025641025641		1	27	195	53561	21684
+1	ordered	326883141	1	baseline	lot_network-bounded-133410670	NodeLimit		-6444.05356437618		1	23	119	23334	11849
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410670	Optimal	-6296.25	-6296.25	0	0	0	51	7805	2660
+1	ordered	326883141	1	jkopt	lot_network-serial-133410671	Optimal	796	796	0	0	0	50	13031	3240
+1	ordered	326883141	1	baseline	lot_network-serial-133410671	NodeLimit		779		1	19	122	61836	25086
+1	ordered	326883141	1	baseline	lot_network-assembly-133410671	NodeLimit		1111.125		1	10	116	32258	12560
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410671	Optimal	1114.25	1114.25	0	0	0	49	7105	1896
+1	ordered	326883141	1	jkopt	lot_network-shared-133410671	Optimal	1774.25	1774.25	0	0	0	50	9149	2448
+1	ordered	326883141	1	baseline	lot_network-shared-133410671	NodeLimit		1718.0195697548638		1	17	125	54468	24916
+1	ordered	326883141	1	baseline	lot_network-capped-133410671	NodeLimit		1548.0660290331807		1	17	125	56072	24950
+1	ordered	326883141	1	jkopt	lot_network-capped-133410671	Infeasible				0	0	50	9959	2640
+1	ordered	326883141	1	jkopt	lot_network-long-133410671	Optimal	4282.5	4282.5	0	0	0	47	26751	6912
+1	ordered	326883141	1	baseline	lot_network-long-133410671	NodeLimit	4282.5	3998.1807869898844	0.000000000000003552713678800501	1	52	188	217873	99426
+1	ordered	326883141	1	baseline	lot_network-signed-133410671	NodeLimit		-5707.4597573558785		1	29	200	54557	22332
+1	ordered	326883141	1	jkopt	lot_network-signed-133410671	Optimal	-5661	-5661	0	0	0	52	9925	3304
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410671	Optimal	-14988.5	-14988.5	0	0	0	52	12619	4168
+1	ordered	326883141	1	baseline	lot_network-bounded-133410671	NodeLimit		-15090.906419749552		1	35	196	44931	25698
+1	ordered	326883141	1	baseline	lot_network-serial-133410672	NodeLimit		306		1	12	117	32302	12560
+1	ordered	326883141	1	jkopt	lot_network-serial-133410672	Optimal	336	336	0	0	0	49	7021	1812
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410672	Optimal	886.75	886.75	0	0	0	50	8981	2280
+1	ordered	326883141	1	baseline	lot_network-assembly-133410672	NodeLimit		845.8176923076923		1	14	122	53068	24916
+1	ordered	326883141	1	baseline	lot_network-shared-133410672	NodeLimit		994.0110746626298		1	16	125	54648	24916
+1	ordered	326883141	1	jkopt	lot_network-shared-133410672	Optimal	1088	1088	0	0	0	50	9209	2508
+1	ordered	326883141	1	jkopt	lot_network-capped-133410672	Infeasible				0	0	50	8351	2268
+1	ordered	326883141	1	baseline	lot_network-capped-133410672	NodeLimit		918.1488271673838		1	14	121	35618	12594
+1	ordered	326883141	1	baseline	lot_network-long-133410672	NodeLimit	4468.5	4246.640554523089	0.000000000000003552713678800501	1	55	187	219869	99460
+1	ordered	326883141	1	jkopt	lot_network-long-133410672	Optimal	4468.5	4468.5	0	0	0	46	27329	7116
+1	ordered	326883141	1	jkopt	lot_network-signed-133410672	Optimal	-4829.25	-4829.25	0	0	0	51	7757	2612
+1	ordered	326883141	1	baseline	lot_network-signed-133410672	NodeLimit		-4840.300000000006		1	21	126	37478	13216
+1	ordered	326883141	1	baseline	lot_network-bounded-133410672	NodeLimit		-21623.66041696559		1	40	185	45461	25796
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410672	Optimal	-21358.25	-21358.25	0	0	0	52	13605	4544
+1	ordered	326883141	1	jkopt	lot_network-serial-133410673	Optimal	730	730	0	0	0	50	9743	2424
+1	ordered	326883141	1	baseline	lot_network-serial-133410673	NodeLimit		703		1	18	122	54376	24950
+1	ordered	326883141	1	baseline	lot_network-assembly-133410673	NodeLimit		1661.9447807017543		1	21	128	64064	25086
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410673	Optimal	1732.25	1732.25	0	0	0	50	13163	3372
+1	ordered	326883141	1	jkopt	lot_network-shared-133410673	Optimal	870.5	870.5	0	0	0	50	9161	2460
+1	ordered	326883141	1	baseline	lot_network-shared-133410673	NodeLimit		855.3255234297106		1	12	119	36840	12628
+1	ordered	326883141	1	baseline	lot_network-capped-133410673	NodeLimit		477.54536055342504		1	15	122	53500	24916
+1	ordered	326883141	1	jkopt	lot_network-capped-133410673	Infeasible				0	0	50	9125	2424
+1	ordered	326883141	1	jkopt	lot_network-long-133410673	Optimal	6482.25	6482.25	0	0	0	46	34709	9156
+1	ordered	326883141	1	baseline	lot_network-long-133410673	NodeLimit	6482.25	6068.068277746216	0.0000000000006963318810448982	1	65	187	241067	99800
+1	ordered	326883141	1	baseline	lot_network-signed-133410673	NodeLimit		-28413.609185520367		1	44	202	80331	27384
+1	ordered	326883141	1	jkopt	lot_network-signed-133410673	Optimal	-28396.75	-28396.75	0	0	0	52	14387	4716
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410673	Optimal	-8692.5	-8692.5	0	0	0	52	10827	3596
+1	ordered	326883141	1	baseline	lot_network-bounded-133410673	NodeLimit		-8911.944734362984		1	30	208	42349	25064
+1	ordered	326883141	1	baseline	lot_network-serial-133410674	NodeLimit		426		1	14	119	52224	24916
+1	ordered	326883141	1	jkopt	lot_network-serial-133410674	Optimal	437	437	0	0	0	50	8921	2220
+1	ordered	326883141	1	jkopt	lot_network-assembly-133410674	Optimal	1493.25	1493.25	0	0	0	50	11543	2988
+1	ordered	326883141	1	baseline	lot_network-assembly-133410674	NodeLimit		1447.5806547619047		1	20	124	59430	25018
+1	ordered	326883141	1	baseline	lot_network-shared-133410674	NodeLimit		1744.9972675997408		1	15	122	34182	12560
+1	ordered	326883141	1	jkopt	lot_network-shared-133410674	Optimal	1806.5	1806.5	0	0	0	49	7213	2004
+1	ordered	326883141	1	jkopt	lot_network-capped-133410674	Infeasible				0	0	50	9221	2520
+1	ordered	326883141	1	baseline	lot_network-capped-133410674	NodeLimit		1520.715845959596		1	14	123	54300	24916
+1	ordered	326883141	1	baseline	lot_network-long-133410674	NodeLimit	7923.999999999999	7565.417239704731	0.0000000000013784529073745944	1	68	188	255177	99970
+1	ordered	326883141	1	jkopt	lot_network-long-133410674	Optimal	7924	7924	0	0	0	46	38399	10176
+1	ordered	326883141	1	jkopt	lot_network-signed-133410674	Optimal	-17978.75	-17978.75	0	0	0	52	9853	3232
+1	ordered	326883141	1	baseline	lot_network-signed-133410674	NodeLimit		-18028.38754781691		1	27	201	54289	22268
+1	ordered	326883141	1	baseline	lot_network-bounded-133410674	NodeLimit		-2327.9949740472202		1	24	212	38115	23042
+1	ordered	326883141	1	jkopt	lot_network-bounded-133410674	Optimal	-2201	-2201	0	0	0	52	9011	3000

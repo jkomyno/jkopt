@@ -765,7 +765,54 @@ class HeapRecord(unittest.TestCase):
         options = run["options"].split()
         form = options[options.index("--form") + 1] if "--form" in options else "ordered"
         order = options[options.index("--orders") + 1]
-        limits.remove((form, order, row["name"], row["nodes"]))
+        # A failed solve can stop before it spends the recorded budget.
+        limit = options[options.index("--nodes") + 1]
+        if row["status"] != "NumericalError":
+            self.assertEqual(row["nodes"], limit)
+        limits.remove((form, order, row["name"], limit))
+
+    def test_lot_network(self):
+        from collections import Counter
+        from check_milp_forms import inputs
+
+        suite = "lot-network"
+        limits = self.timeout_limits(suite, ("new", "compact", "timed-new"))
+        self.assertEqual(len(limits), 55)
+        exact = {r["name"]: ref for r, ref in inputs("compact")}
+        errors = Counter()
+        changes = Counter()
+        for run, case, a, b in self.saved_pairs(suite, 77, (1607, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            if name in ("heap-lots", "heap-lots-combined"):
+                self.assertEqual((a["nodes"], b["nodes"], b["iterations"]), ("1", "0", "0"), tag)
+                if a["status"] != b["status"]:
+                    self.assertEqual(a["status"], "NodeLimit", tag)
+                    changes[name] += 1
+            else:
+                for key in ("status", "objective", "bound", "violation"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+                if b["name"] == "dell":
+                    self.assertEqual((a["nodes"], b["nodes"], b["iterations"]), ("1", "0", "0"), tag)
+                else:
+                    for key in ("nodes", "iterations"):
+                        self.assertEqual(a[key], b[key], (tag, key))
+            if b["status"] == "Optimal":
+                self.check_optimum(exact.get(b["name"], case), b, tag)
+            elif b["status"] == "Infeasible":
+                self.assertEqual(case["status"], "inf", tag)
+            elif b["status"] == "NumericalError":
+                errors[b["name"], b["nodes"], b["iterations"]] += 1
+            else:
+                self.assertEqual(b["status"], "NodeLimit", tag)
+        self.assertFalse(limits)
+        self.assertEqual(changes, {"heap-lots": 208, "heap-lots-combined": 138})
+        self.assertEqual(errors, {
+            ("neos-3627168-kasai", "31", "23507"): 4,
+            ("neos-4954672-berkel", "25", "34075"): 1,
+        })
 
     def test_price_shifts(self):
         from collections import Counter
