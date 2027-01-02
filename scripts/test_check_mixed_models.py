@@ -6,6 +6,7 @@ from fractions import Fraction
 from unittest import main
 
 from check_mixed_models import Model, generate, mps, optimum
+from compare_known_milp import highs_objective
 from test_compare_known_milp import KnownOptimum
 
 
@@ -16,14 +17,26 @@ class MixedModels(KnownOptimum):
             [(0, 1), (-1, 3), (-1, 2)],
             [-12, -1, -1],
             [([1, 0, 0], 2), ([0, 1, 2], 4), ([0, 2, 1], 4)],
+            1,
         )
         self.assertEqual(optimum(model), Fraction(-2, 3))
 
     def test_boxes_alone_and_a_singleton_intersection(self):
-        model = Model([(-2, 0), (1, 4), (-3, -1)], [3, 5, -1], [])
+        model = Model([(-2, 0), (1, 4), (-3, -1)], [3, 5, -1], [], 1)
         self.assertEqual(optimum(model), 0)
         fixed = model._replace(rows=[([0, -1, 1], -28)])
         self.assertEqual(optimum(fixed), 17)
+
+    def test_diverse_references_keep_domains_and_objectives(self):
+        for seed in range(10):
+            model = generate(seed, "diverse")
+            self.assertTrue(8 <= model.integers <= 24)
+            text = mps(model)
+            self.assertEqual(text.count(" LI b "), model.integers)
+            self.assertEqual(text.count(" LO b "), len(model.boxes) - model.integers)
+            self.assert_highs_optimum(mps(model, 971), highs_objective(text))
+        with self.assertRaises(ValueError):
+            optimum(model._replace(integers=len(model.boxes)))
 
     def test_reference_survives_reordering_and_signed_row_scaling(self):
         for suite in ("independent", "mixed"):
