@@ -23,10 +23,9 @@ use super::{
 pub(super) struct Workspace {
     pub(super) flow: Flow,
     history: [History; 2],
-    pub(super) screen: Screen,
-    pub(super) cheap: Vec<Candidate>,
-    pub(super) other: Vec<Candidate>,
-    pub(super) rows: Vec<(u16, Assignment)>,
+    screen: Screen,
+    candidates: Vec<Candidate>,
+    rows: Vec<(u16, Assignment)>,
 }
 
 struct Progress {
@@ -147,14 +146,14 @@ impl Trucks {
                 full ^ mask,
                 b,
                 self.up(progress.best) - a.bound,
-                &mut w.cheap,
+                &mut w.candidates,
                 budget,
             )?;
             // The other side sees only the set of occupied dates.
             // A cheaper plan using a subset dominates on every pairing.
             w.rows.clear();
 
-            for c in &w.cheap {
+            for c in &w.candidates {
                 if c.price + a.bound >= self.up(progress.best) {
                     break;
                 }
@@ -188,18 +187,20 @@ impl Trucks {
             let Some((_, first)) = w.rows.first() else {
                 continue;
             };
+            // The compact list in rows is all we need from the
+            // first class. Reuse its candidate buffer for the other.
             w.screen.list(
                 self,
                 0,
                 mask,
                 a,
                 self.up(progress.best - first.bill),
-                &mut w.other,
+                &mut w.candidates,
                 budget,
             )?;
 
             for &(m, second) in &w.rows {
-                for c in &w.other {
+                for c in &w.candidates {
                     if c.price >= self.up(progress.best - second.bill) {
                         break;
                     }
