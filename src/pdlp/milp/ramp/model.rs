@@ -111,10 +111,7 @@ fn chain(p: &Problem, binary: &[bool], dual: &[f64], count: usize) -> Option<Vec
     let mut limit = None;
 
     for t in 0..count {
-        if p.var_bounds().lower()[current] < 0.
-            || p.objective()[current] != 0.
-            || stages.iter().any(|s: &Stage| s.total == current)
-        {
+        if p.objective()[current] != 0. || stages.iter().any(|s: &Stage| s.total == current) {
             return None;
         }
         stages.push(Stage {
@@ -140,6 +137,7 @@ fn chain(p: &Problem, binary: &[bool], dual: &[f64], count: usize) -> Option<Vec
 struct Definition {
     row: usize,
     scale: f64,
+    base: f64,
     upper: bool,
     lower: bool,
 }
@@ -166,14 +164,26 @@ impl Definition {
         });
 
         let sides = p.row_bounds();
-        let lower = shifted(sides.lower()[row], terms.clone())? == 0.;
-        let upper = shifted(sides.upper()[row], terms)? == 0.;
+        let (l, u) = (sides.lower()[row], sides.upper()[row]);
+        let (lower, upper) = (l.is_finite(), u.is_finite());
+
+        if lower && upper && l != u {
+            return None;
+        }
+        let rhs = shifted(if lower { l } else { u }, terms)?;
+        let base = units::quotient(rhs, scale)?;
+
+        if base.abs() > super::LIMIT {
+            return None;
+        }
+
         let (lower, upper) = if scale > 0. {
             (lower, upper)
         } else {
             (upper, lower)
         };
-        (lower || upper).then_some(Self {
+        Some(Self {
+            base,
             row,
             scale,
             lower,
@@ -184,7 +194,8 @@ impl Definition {
     fn matches(self, p: &Problem, next: Self) -> bool {
         let (js, a) = p.constraints().row(self.row);
         let (ks, b) = p.constraints().row(next.row);
-        js == ks
+        self.base == next.base
+            && js == ks
             && a.iter().zip(b).all(|(&x, &y)| {
                 units::quotient(x, self.scale)
                     .is_some_and(|v| Some(v) == units::quotient(y, next.scale))
@@ -230,6 +241,16 @@ fn packing(p: &Problem, i: usize, sign: &mut [f64]) -> Option<f64> {
 }
 
 impl Model {
+    pub fn lower(&self, p: &Problem, j: usize) -> f64 {
+        let l = p.var_bounds().lower()[j];
+
+        if self.sign[j] == 0. && l > self.origin[j] {
+            rounding::sum(l, -self.origin[j]).0
+        } else {
+            0.
+        }
+    }
+
     pub fn slope(&self, j: usize) -> f64 {
         if self.sign[j] < 0. { -1. } else { 1. }
     }
@@ -295,6 +316,9 @@ impl Model {
 
         let mut sign = vec![0.; n];
 
+        let mut origin = vec![0.; n];
+        let mut previous = 0.;
+
         for (stage, def) in stages.iter_mut().zip(defs) {
             let def = def?;
 
@@ -322,7 +346,31 @@ impl Model {
                 total = rounding::sum(total, w.abs()).1;
                 stage.choices.push(j);
             }
-            upper[stage.total] = upper[stage.total].min(total);
+
+            // The output coordinate may be shifted independently of
+            // the switches. Keep its nonnegative increment in the
+            // search and translate both ends of each ramp together.
+            let j = stage.total;
+            origin[j] = def.base;
+            upper[j] = if upper[j].is_finite() {
+                rounding::sum(upper[j], -def.base).1.min(total)
+            } else {
+                total
+            };
+
+            if !upper[j].is_finite() || upper[j] < 0. {
+                return None;
+            }
+
+            if let Some(q) = &mut stage.limit {
+                q.rhs = shifted(q.rhs, [[q.before, previous], [q.now, def.base]].into_iter())?;
+
+                if q.rhs.abs() > super::LIMIT {
+                    return None;
+                }
+            }
+
+            previous = def.base;
         }
 
         let mut packs = Vec::new();
@@ -355,8 +403,6 @@ impl Model {
             raw[g.row] = 0.;
             true
         });
-
-        let mut origin = vec![0.; n];
 
         let mut domain = vec![super::FREE; n];
 

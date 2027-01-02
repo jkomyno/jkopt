@@ -85,6 +85,7 @@ impl Search<'_> {
 
         for (stage, &r) in self.m.stages.iter().zip(&self.totals) {
             let j = stage.total;
+            let r = r.plus(self.m.origin[j]);
 
             if !r.inside(p.var_bounds().lower()[j], p.var_bounds().upper()[j], || {
                 stage
@@ -92,6 +93,7 @@ impl Search<'_> {
                     .iter()
                     .filter(|&&k| self.domain[k] == 1)
                     .map(|&k| [self.m.targets[k], 1.])
+                    .chain([[self.m.origin[j], 1.]])
             }) {
                 return Some(());
             }
@@ -123,7 +125,14 @@ impl Search<'_> {
                         .flat_map(|s| s.choices.iter())
                         .filter(move |&&k| states[k] == 1)
                         .map(move |&k| [a, values[k]])
-                        .chain(stage.is_none().then_some([a, self.x[j]]))
+                        .chain([[
+                            a,
+                            if stage.is_none() {
+                                self.x[j]
+                            } else {
+                                self.m.origin[j]
+                            },
+                        ]])
                 })
             }) {
                 return Some(());
@@ -134,7 +143,8 @@ impl Search<'_> {
             self.x[s.total] = rounding::rounded_pairs(
                 s.choices
                     .iter()
-                    .map(|&j| [f64::from(self.domain[j]), self.m.targets[j]]),
+                    .map(|&j| [f64::from(self.domain[j]), self.m.targets[j]])
+                    .chain([[self.m.origin[s.total], 1.]]),
             );
         }
         let (objective, violation) =

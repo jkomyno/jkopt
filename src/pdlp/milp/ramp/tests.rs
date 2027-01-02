@@ -248,6 +248,11 @@ fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
         delta[j] = if rev { hi[j] } else { lo[j] };
         offset -= objective[j] * delta[j];
     }
+    for j in t.ids.len()..n {
+        delta[j] = ((j * 3 + seed) % 13) as f64 - 6.;
+        lo[j] += delta[j];
+        hi[j] += delta[j];
+    }
     lo.push(4.);
     hi.push(5.);
     objective.push(0.);
@@ -309,7 +314,7 @@ fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
 }
 
 #[test]
-fn scaled_split_rows_and_shifted_switches_preserve_optima() {
+fn scaled_split_rows_and_shifted_switches_and_outputs_preserve_optima() {
     for seed in 36..132 {
         let t = trial(seed);
         let (p, ids, y) = change(&t, seed);

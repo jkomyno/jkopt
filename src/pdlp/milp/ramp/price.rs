@@ -164,13 +164,7 @@ impl Prices {
             if !v.is_finite() {
                 return None;
             }
-            let x = if v < 0. {
-                m.upper[j]
-            } else if m.sign[j] == 0. {
-                p.var_bounds().lower()[j]
-            } else {
-                0.
-            };
+            let x = if v < 0. { m.upper[j] } else { m.lower(p, j) };
 
             if x != 0. {
                 lower = sum(lower, product(v, x).0).0;
@@ -292,7 +286,7 @@ impl Window {
     pub fn new(s: usize, p: &Problem, m: &Model, prior: Range, left: f64) -> Option<Self> {
         let stage = &m.stages[s];
         let mut res = Self {
-            min: p.var_bounds().lower()[stage.total],
+            min: m.lower(p, stage.total),
             max: m.upper[stage.total],
             goal: 0.,
             rate: 0.,
