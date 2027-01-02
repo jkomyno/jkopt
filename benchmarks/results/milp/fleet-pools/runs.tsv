@@ -1,0 +1,216 @@
+table	tool	baseline	candidate	options
+sample	jkopt	ef5c9da2	47ff3f6e	--panel sample --orders original reverse 848409469 --rounds 3
+sample-mixed-prices	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-prices --orders 848409469
+sample-prices	jkopt	ef5c9da2	47ff3f6e	--panel sample --form prices --orders 848409469
+sample-ordered	jkopt	ef5c9da2	47ff3f6e	--panel sample --form ordered --orders 848409469
+sample-mixed	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed --orders 848409469
+sample-mixed-objective	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-objective --orders 848409469
+sample-mixed-shifted	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-shifted --orders 848409469
+sample-mixed-copies	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-copies --orders 848409469
+sample-objective	jkopt	ef5c9da2	47ff3f6e	--panel sample --form objective --orders 848409469
+sample-signed	jkopt	ef5c9da2	47ff3f6e	--panel sample --form signed --orders 848409469
+sample-redundant	jkopt	ef5c9da2	47ff3f6e	--panel sample --form redundant --orders 848409469
+sample-split	jkopt	ef5c9da2	47ff3f6e	--panel sample --form split --orders 848409469
+sample-odd	jkopt	ef5c9da2	47ff3f6e	--panel sample --form odd --orders 848409469
+sample-slack	jkopt	ef5c9da2	47ff3f6e	--panel sample --form slack --orders 848409469
+sample-expanded	jkopt	ef5c9da2	47ff3f6e	--panel sample --form expanded --orders 848409469
+sample-complement	jkopt	ef5c9da2	47ff3f6e	--panel sample --form complement --orders 848409469
+sample-mixed-complement	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-complement --orders 848409469
+sample-shifted	jkopt	ef5c9da2	47ff3f6e	--panel sample --form shifted --orders 848409469
+sample-copies	jkopt	ef5c9da2	47ff3f6e	--panel sample --form copies --orders 848409469
+sample-origins	jkopt	ef5c9da2	47ff3f6e	--panel sample --form origins --orders 848409469
+sample-positive-origins	jkopt	ef5c9da2	47ff3f6e	--panel sample --form positive-origins --orders 848409469
+sample-mixed-origins	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-origins --orders 848409469
+sample-units	jkopt	ef5c9da2	47ff3f6e	--panel sample --form units --orders 19937491 4058393 894667 588571 67128723 9191559 333277603 87041311 37639099 40684087
+sample-mixed-units	jkopt	ef5c9da2	47ff3f6e	--panel sample --form mixed-units --orders 19937491 4058393 894667 588571 67128723 9191559 333277603 87041311 37639099 40684087
+latest	jkopt	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 472176381 337918289 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+fresh	jkopt	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 24169509 890503616 394026422 170298505 438869959 777305110 42451638 214641057 400366932 117366350 325585869 204423821
+unseen	jkopt	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 42734977 970672134 680149792 42071391 91894471 602632802
+holdout	jkopt	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 103650781 720311619 82444771 318412777 571858291 433195803
+compact	jkopt	ef5c9da2	47ff3f6e	--panel compact --orders original --rounds 3
+short	jkopt	ef5c9da2	47ff3f6e	--panel compact --orders original reverse 848409469 --nodes 64
+short-combined	jkopt	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 902633660 640321859 472176381 --nodes 64
+timed-new	jkopt	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 337918289
+regular	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 512 --orders original reverse 174387 --rounds 3
+deliveries64	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 64 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+deliveries512	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 512 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+deliveries48	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 48 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+deliveries55	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 55 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+day	jkopt	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --orders original reverse 231539 --nodes 1
+day-combined	jkopt	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --form combined --orders 729915341 98050239 --nodes 1
+day64	jkopt	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --orders original --nodes 64
+day-fresh	jkopt	ef5c9da2	47ff3f6e	--panel same-day --count 12 --seed 15369376 --form combined --orders 66173529 --nodes 64
+stock	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 32 --seed 923411 --orders original --nodes 64
+stock-combined	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 923411 --form combined --orders 24169509 --nodes 64
+stock-extra	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 30 --seed 32690431 --form combined --orders 890503616 --nodes 64
+stock-new	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 41079004 --form combined --orders 95186429 --nodes 64
+stock-fresh	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 32 --seed 117514891 --form combined --orders 508313577 --nodes 64
+stock-reversed	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 12 --seed 117514891 --orders reverse --nodes 512
+fleet-combined	jkopt	ef5c9da2	47ff3f6e	--panel fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771400
+volume-combined	jkopt	ef5c9da2	47ff3f6e	--panel volume --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771500
+horizon-combined	jkopt	ef5c9da2	47ff3f6e	--panel horizon --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771600
+long-fleet-combined	jkopt	ef5c9da2	47ff3f6e	--panel long-fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771700
+scaled-fleet-combined	jkopt	ef5c9da2	47ff3f6e	--panel scaled-fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771800
+deliveries44	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 44 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+day16	jkopt	ef5c9da2	47ff3f6e	--panel same-day --count 6 --seed 15369376 --orders original --nodes 16
+stock16	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 32690431 --orders original --nodes 16
+deliveries43	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 43 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+deliveries42	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 42 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+stock-missing	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 18034518 --orders original --nodes 16
+stock1	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 18034518 --orders original --nodes 1
+stock1-reverse	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 12 --seed 418092513 --orders reverse --nodes 1
+stock1-combined	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 20 --seed 7854949 --form combined --orders 82391076 --nodes 1
+stock1-unseen	jkopt	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 71938942 --form combined --orders 58315913 --nodes 1
+extended	jkopt	ef5c9da2	47ff3f6e	--panel extended-stock --count 15 --seed 9036842 --orders original --nodes 1
+extended-reverse	jkopt	ef5c9da2	47ff3f6e	--panel extended-stock --count 10 --seed 906953 --orders reverse --nodes 1
+extended-combined	jkopt	ef5c9da2	47ff3f6e	--panel extended-stock --count 15 --seed 2778293 --form combined --orders 688203069 --nodes 1
+deliveries41	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 41 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+deliveries40	jkopt	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 40 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+pools-first	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 4 --seed 367719 --nodes 64 --orders original
+pools-combined	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 4 --seed 367719 --nodes 64 --form combined --orders 1033653
+pools-full	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 12 --seed 973911 --nodes 512 --orders original
+pools-rewritten	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 14 --seed 72026721 --nodes 32 --form combined --orders 174097168
+pools-one	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 16 --seed 973560313 --nodes 1 --orders original
+pools-reverse	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 16 --seed 973560313 --nodes 1 --orders reverse
+pools-fresh	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 32 --seed 6712097 --nodes 32 --form combined --orders 1357935
+pools-units	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 40 --seed 8366901 --nodes 64 --form mixed-units --orders 9580793
+pools-weights	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 20 --seed 724140231 --nodes 64 --orders original
+pools-weights-combined	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 20 --seed 724140231 --nodes 64 --form combined --orders 9712749
+pools-limited	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 21 --seed 4965713 --nodes 1 --orders reverse
+pools-unseen	jkopt	ef5c9da2	47ff3f6e	--panel fleet-pools --count 30 --form combined --orders 97177341 --seed 81147811 --nodes 1
+heap-sample	jkopt-heap	ef5c9da2	47ff3f6e	--panel sample --orders original reverse 848409469 --nodes 10000
+heap-budget	jkopt-heap	ef5c9da2	47ff3f6e	--panel sample --orders original reverse 848409469 --nodes 64
+heap-short	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original reverse 848409469 --nodes 64
+heap-closed	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos17 --orders original reverse 848409469 --nodes 4096
+heap-tied-budgets	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos17 --nodes 4096 --form combined --orders 472176381 640321859 337918289
+heap-late-combined-337918289-gen-ip002-58084	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip002 --nodes 58084
+heap-late-combined-337918289-gen-ip002-58269	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip002 --nodes 58269
+heap-late-combined-337918289-gen-ip021-64018	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip021 --nodes 64018
+heap-late-combined-337918289-gen-ip021-65187	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip021 --nodes 65187
+heap-late-combined-337918289-gen-ip054-83063	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip054 --nodes 83063
+heap-late-combined-337918289-gen-ip054-84547	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only gen-ip054 --nodes 84547
+heap-late-combined-337918289-mas74-33569	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only mas74 --nodes 33569
+heap-late-combined-337918289-mas74-34288	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only mas74 --nodes 34288
+heap-late-combined-337918289-mas76-39805	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only mas76 --nodes 39805
+heap-late-combined-337918289-mas76-40500	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only mas76 --nodes 40500
+heap-late-combined-337918289-pk1-20614	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only pk1 --nodes 20614
+heap-late-combined-337918289-pk1-20792	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only pk1 --nodes 20792
+heap-late-combined-337918289-ran14x18-disj-8-1179	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only ran14x18-disj-8 --nodes 1179
+heap-late-combined-337918289-ran14x18-disj-8-1321	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only ran14x18-disj-8 --nodes 1321
+heap-late-combined-337918289-sp98ir-190	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only sp98ir --nodes 190
+heap-late-combined-337918289-sp98ir-200	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 337918289 --only sp98ir --nodes 200
+heap-late-combined-472176381-gen-ip002-55713	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip002 --nodes 55713
+heap-late-combined-472176381-gen-ip002-56026	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip002 --nodes 56026
+heap-late-combined-472176381-gen-ip021-51780	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip021 --nodes 51780
+heap-late-combined-472176381-gen-ip021-53613	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip021 --nodes 53613
+heap-late-combined-472176381-gen-ip054-79839	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip054 --nodes 79839
+heap-late-combined-472176381-gen-ip054-79945	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only gen-ip054 --nodes 79945
+heap-late-combined-472176381-mas74-30246	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only mas74 --nodes 30246
+heap-late-combined-472176381-mas74-32754	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only mas74 --nodes 32754
+heap-late-combined-472176381-mas76-34497	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only mas76 --nodes 34497
+heap-late-combined-472176381-mas76-35652	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only mas76 --nodes 35652
+heap-late-combined-472176381-pk1-17890	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only pk1 --nodes 17890
+heap-late-combined-472176381-pk1-17984	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only pk1 --nodes 17984
+heap-late-combined-472176381-ran14x18-disj-8-981	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only ran14x18-disj-8 --nodes 981
+heap-late-combined-472176381-ran14x18-disj-8-1185	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only ran14x18-disj-8 --nodes 1185
+heap-late-combined-472176381-sp98ir-181	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only sp98ir --nodes 181
+heap-late-combined-472176381-sp98ir-191	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 472176381 --only sp98ir --nodes 191
+heap-late-original-gen-ip002-62232	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 62232
+heap-late-original-gen-ip002-62246	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 62246
+heap-late-original-gen-ip002-62787	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 62787
+heap-late-original-gen-ip002-62901	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 62901
+heap-late-original-gen-ip002-63508	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 63508
+heap-late-original-gen-ip002-63665	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip002 --nodes 63665
+heap-late-original-gen-ip021-52373	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 52373
+heap-late-original-gen-ip021-52376	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 52376
+heap-late-original-gen-ip021-54216	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 54216
+heap-late-original-gen-ip021-54275	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 54275
+heap-late-original-gen-ip021-54517	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 54517
+heap-late-original-gen-ip021-54909	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip021 --nodes 54909
+heap-late-original-gen-ip054-89117	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 89117
+heap-late-original-gen-ip054-89133	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 89133
+heap-late-original-gen-ip054-90190	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 90190
+heap-late-original-gen-ip054-90507	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 90507
+heap-late-original-gen-ip054-90624	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 90624
+heap-late-original-gen-ip054-90793	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only gen-ip054 --nodes 90793
+heap-late-original-mas74-36942	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 36942
+heap-late-original-mas74-37464	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 37464
+heap-late-original-mas74-37865	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 37865
+heap-late-original-mas74-38043	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 38043
+heap-late-original-mas74-38219	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 38219
+heap-late-original-mas74-38366	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas74 --nodes 38366
+heap-late-original-mas76-41005	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 41005
+heap-late-original-mas76-41277	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 41277
+heap-late-original-mas76-41341	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 41341
+heap-late-original-mas76-41647	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 41647
+heap-late-original-mas76-41695	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 41695
+heap-late-original-mas76-42630	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only mas76 --nodes 42630
+heap-late-original-pk1-28003	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 28003
+heap-late-original-pk1-28485	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 28485
+heap-late-original-pk1-28554	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 28554
+heap-late-original-pk1-28784	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 28784
+heap-late-original-pk1-29205	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 29205
+heap-late-original-pk1-29530	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only pk1 --nodes 29530
+heap-late-original-sp98ir-268	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only sp98ir --nodes 268
+heap-late-original-sp98ir-269	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only sp98ir --nodes 269
+heap-late-original-sp98ir-270	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only sp98ir --nodes 270
+heap-late-original-sp98ir-276	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only sp98ir --nodes 276
+heap-late-original-sp98ir-279	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --orders original --only sp98ir --nodes 279
+heap-fleet64	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 64 --orders original reverse 174387
+heap-fleet128	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 128 --orders original reverse 174387
+heap-fleet512	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 512 --orders original reverse 174387
+heap-deliveries64	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 64 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-deliveries512	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 512 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-deliveries48	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 48 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-deliveries55	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 55 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 902633660 640321859 472176381 --nodes 256
+heap-short-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --form combined --orders 902633660 640321859 472176381 --nodes 64
+heap-new-prices	jkopt-heap	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 24169509 890503616 394026422 --nodes 128
+heap-deliveries44	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 44 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-day16	jkopt-heap	ef5c9da2	47ff3f6e	--panel same-day --count 6 --seed 15369376 --orders original --nodes 16
+heap-stock16	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 32690431 --orders original --nodes 16
+heap-deliveries43	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 43 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-deliveries42	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 42 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-unseen	jkopt-heap	ef5c9da2	47ff3f6e	--panel sample --form combined --orders 42734977 970672134 680149792 --nodes 128
+heap-deliveries41	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 41 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-deliveries40	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --nodes 40 --form combined --orders 337918289 472176381 640321859 977450117 262239639 699360862 440808443 119889734 253459948 517984864 652707630 839817153 526226025 281636375 544721655 171550568
+heap-tied-rewrites	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only 22433 aligninq --form combined --orders 472176381 337918289 --nodes 4096
+heap-cutoff42	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --orders original reverse 174387 --nodes 42
+heap-cutoff43	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --orders original reverse 174387 --nodes 43
+heap-cutoff41	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --orders original reverse 174387 --nodes 41
+heap-cutoff40	jkopt-heap	ef5c9da2	47ff3f6e	--panel compact --only neos-4954672-berkel --orders original reverse 174387 --nodes 40
+heap-day	jkopt-heap	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --orders original reverse 231539 --nodes 1
+heap-day-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --form combined --orders 729915341 98050239 --nodes 1
+heap-day64	jkopt-heap	ef5c9da2	47ff3f6e	--panel same-day --count 8 --seed 605183 --orders original --nodes 64
+heap-day-fresh	jkopt-heap	ef5c9da2	47ff3f6e	--panel same-day --count 12 --seed 15369376 --form combined --orders 66173529 --nodes 64
+heap-stock	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 32 --seed 923411 --orders original --nodes 64
+heap-stock-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 923411 --form combined --orders 24169509 --nodes 64
+heap-stock-extra	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 30 --seed 32690431 --form combined --orders 890503616 --nodes 64
+heap-stock-new	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 41079004 --form combined --orders 95186429 --nodes 64
+heap-stock-fresh	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 32 --seed 117514891 --form combined --orders 508313577 --nodes 64
+heap-stock-reversed	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 12 --seed 117514891 --orders reverse --nodes 512
+heap-fleet-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771400
+heap-volume-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel volume --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771500
+heap-horizon-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel horizon --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771600
+heap-long-fleet-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel long-fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771700
+heap-scaled-fleet-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel scaled-fleet --form combined --orders 909807133 730928781 --nodes 64 --count 4 --seed 771800
+heap-stock-missing	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 18034518 --orders original --nodes 16
+heap-stock1	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 6 --seed 18034518 --orders original --nodes 1
+heap-stock1-reverse	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 12 --seed 418092513 --orders reverse --nodes 1
+heap-stock1-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 20 --seed 7854949 --form combined --orders 82391076 --nodes 1
+heap-stock1-unseen	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-stock --count 24 --seed 71938942 --form combined --orders 58315913 --nodes 1
+heap-extended	jkopt-heap	ef5c9da2	47ff3f6e	--panel extended-stock --count 15 --seed 9036842 --orders original --nodes 1
+heap-extended-reverse	jkopt-heap	ef5c9da2	47ff3f6e	--panel extended-stock --count 10 --seed 906953 --orders reverse --nodes 1
+heap-extended-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel extended-stock --count 15 --seed 2778293 --form combined --orders 688203069 --nodes 1
+heap-pools-first	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 4 --seed 367719 --nodes 64 --orders original
+heap-pools-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 4 --seed 367719 --nodes 64 --form combined --orders 1033653
+heap-pools-full	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 12 --seed 973911 --nodes 512 --orders original
+heap-pools-rewritten	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 14 --seed 72026721 --nodes 32 --form combined --orders 174097168
+heap-pools-one	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 16 --seed 973560313 --nodes 1 --orders original
+heap-pools-reverse	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 16 --seed 973560313 --nodes 1 --orders reverse
+heap-pools-fresh	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 32 --seed 6712097 --nodes 32 --form combined --orders 1357935
+heap-pools-units	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 40 --seed 8366901 --nodes 64 --form mixed-units --orders 9580793
+heap-pools-weights	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 20 --seed 724140231 --nodes 64 --orders original
+heap-pools-weights-combined	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 20 --seed 724140231 --nodes 64 --form combined --orders 9712749
+heap-pools-limited	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 21 --seed 4965713 --nodes 1 --orders reverse
+heap-pools-unseen	jkopt-heap	ef5c9da2	47ff3f6e	--panel fleet-pools --count 30 --form combined --orders 97177341 --seed 81147811 --nodes 1

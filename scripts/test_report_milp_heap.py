@@ -771,6 +771,66 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual(row["nodes"], limit)
         limits.remove((form, order, row["name"], limit))
 
+    def test_fleet_pools(self):
+        from collections import Counter
+
+        suite = "fleet-pools"
+        limits = self.timeout_limits(suite, ("compact", "timed-new"))
+        self.assertEqual(len(limits), 73)
+        budgets = Counter()
+        pools = Counter()
+        smaller = Counter()
+        memory = ("allocations", "total_bytes", "peak_live_bytes")
+        for run, case, a, b in self.saved_pairs(suite, 136, (4497, 19, 19, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            if "--panel fleet-pools" in run["options"]:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                pools[a["status"]] += 1
+                for field in memory:
+                    self.assertLess(int(b[field]), int(a[field]), (tag, field))
+                continue
+            if b["name"].startswith("fleet_horizons-"):
+                for key in a:
+                    if key in memory:
+                        self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+                        if int(b[key]) < int(a[key]):
+                            smaller[key] += 1
+                    else:
+                        self.assertEqual(a[key], b[key], (tag, key))
+                continue
+            if b["name"] != "neos-4954672-berkel":
+                self.assertEqual(a, b, tag)
+                continue
+            args = run["options"].split()
+            cap = int(args[args.index("--nodes") + 1])
+            budgets[cap] += 1
+            if cap >= 43:
+                self.check_optimum(case, a, tag)
+                self.assertEqual((a["nodes"], a["iterations"]), ("43", "9036"), tag)
+            else:
+                self.assertEqual((a["status"], int(a["nodes"])), ("NodeLimit", cap), tag)
+            if cap >= 41:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("41", "9000"), tag)
+                for field in memory:
+                    self.assertLessEqual(int(b[field]), int(a[field]), (tag, field))
+            else:
+                self.assertEqual((b["status"], b["nodes"], b["iterations"]),
+                                 ("NodeLimit", "40", "7942"), tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                self.assertAlmostEqual(float(b["bound"]), 2593328.1, delta=1e-8, msg=tag)
+                self.assertAlmostEqual(float(b["objective"]), 2612710, delta=1e-8, msg=tag)
+                self.assertEqual(int(b["allocations"]) - int(a["allocations"]), 2, tag)
+        self.assertFalse(limits)
+        self.assertEqual(pools, {"Optimal": 331, "NodeLimit": 1272})
+        self.assertEqual(smaller, {"total_bytes": 60, "peak_live_bytes": 56})
+        self.assertEqual(budgets, {40: 19, 41: 19, 42: 19, 43: 19, 44: 16,
+                                   48: 16, 55: 16, 64: 25, 128: 3, 512: 19})
+
     def test_fleet_inventory(self):
         from collections import Counter
 
