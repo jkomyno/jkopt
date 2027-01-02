@@ -463,12 +463,11 @@ pub(crate) fn bound_norm(lower: &[f64], upper: &[f64]) -> f64 {
 /// (Ax)_i² ≤ Σ_j |a_ij| x_j² / c_j for the scaled product. Summing over
 /// rows bounds the norm by one, even if power iteration converges slowly.
 pub(super) fn scaled_norm(matrix: &Csr<f64>) -> f64 {
-    scaled_norm_until(matrix, || false)
+    power_iteration(matrix, norm_passes(matrix)).unwrap_or(1.0)
 }
 
-pub(super) fn scaled_norm_until(matrix: &Csr<f64>, expired: impl Fn() -> bool) -> f64 {
-    let passes = if matrix.nnz() >= 500_000 { 64 } else { 5000 };
-    power_iteration_until(matrix, passes, expired).unwrap_or(1.0)
+pub(super) fn norm_passes(matrix: &Csr<f64>) -> usize {
+    if matrix.nnz() >= 500_000 { 64 } else { 5000 }
 }
 
 /// Estimates the largest singular value, returning None on exhaustion.

@@ -107,7 +107,10 @@ impl Layout {
             }
         }
         Ok(Box::new(CpuEngine::with_matrices(
-            matrix, forward, transpose, 1,
+            (matrix.nrows(), matrix.ncols()),
+            forward,
+            transpose,
+            1,
         )?))
     }
 }

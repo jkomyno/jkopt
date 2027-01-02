@@ -1501,23 +1501,27 @@ impl Pdhg {
                 .unwrap_or_else(|| scaling::spectral_bound(&matrix))
         } else if quadratic.is_some() {
             scaling::spectral_bound(&matrix)
-        } else if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
-            // Cone rebalancing can repeat setup. Bound the work on clustered
-            // singular values and use the scaling pass's unit bound instead.
+        } else {
+            // The f64 CPU engine can keep both matrices after norm estimation.
             if expired() {
                 return Ok(None);
             }
 
             let at = matrix.transpose();
-            let norm = scaling::power_iteration_on(&matrix, &at, 32, expired).unwrap_or(1.0);
+            // Limit repeated work during cone rebalancing.
+            let passes = if !problem.cones().is_empty() && matrix.nnz() >= 4096 {
+                32
+            } else {
+                scaling::norm_passes(&matrix)
+            };
+
+            let norm = scaling::power_iteration_on(&matrix, &at, passes, expired).unwrap_or(1.0);
 
             if settings.device == Device::Cpu && settings.precision == Precision::F64 {
                 transpose = Some(at);
             }
 
             norm
-        } else {
-            scaling::scaled_norm_until(&matrix, expired)
         };
 
         if expired() {
@@ -1583,7 +1587,8 @@ impl Pdhg {
                 })
             }
             (false, Device::Cpu, Precision::F64) => {
-                let engine = CpuEngine::<f64>::new(&matrix, settings.threads)?;
+                let at = transpose.unwrap_or_else(|| matrix.transpose());
+                let engine = CpuEngine::from_scaled(matrix, at, settings.threads)?;
                 Box::new(match &diagonal {
                     Some(q) => engine.with_curvature(q),
                     None => engine,

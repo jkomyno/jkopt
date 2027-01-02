@@ -567,8 +567,18 @@ impl<T: Real> CpuEngine<T> {
     pub(crate) fn new(scaled_matrix: &Csr<f64>, threads: usize) -> Result<Self, SettingsError> {
         let matrix: Csr<T> = scaled_matrix.cast();
         let transpose = matrix.transpose();
+        Self::from_scaled(matrix, transpose, threads)
+    }
+
+    // Transfer both sparse buffers from scaling, retaining lane detection.
+    pub(super) fn from_scaled(
+        matrix: Csr<T>,
+        transpose: Csr<T>,
+        threads: usize,
+    ) -> Result<Self, SettingsError> {
         let lanes = threads == 1 && interleaved(&matrix) && interleaved(&transpose);
-        let mut engine = Self::with_matrices(scaled_matrix, matrix, transpose, threads)?;
+        let mut engine =
+            Self::with_matrices((matrix.nrows(), matrix.ncols()), matrix, transpose, threads)?;
         engine.interleaved = lanes;
         Ok(engine)
     }
@@ -587,7 +597,7 @@ impl<T: Real> CpuEngine<T> {
 
 impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
     pub(super) fn with_matrices(
-        scaled_matrix: &Csr<f64>,
+        (rows, cols): (usize, usize),
         matrix: M,
         transpose: M,
         threads: usize,
@@ -609,7 +619,6 @@ impl<T: Real, M: RowProduct<T>> CpuEngine<T, M> {
             _ => return Err(SettingsError::ThreadsUnavailable),
         };
 
-        let (rows, cols) = (scaled_matrix.nrows(), scaled_matrix.ncols());
         Ok(Self {
             transpose,
             matrix,
@@ -946,6 +955,22 @@ mod tests {
     use super::testing::{Random, Vectors};
     use super::*;
     use crate::pdlp::scaling::power_iteration;
+
+    #[test]
+    fn retain_both_scaled_buffers_of_a_rectangular_lp() {
+        let a = Csr::from_triplets(2, 4, [(0, 3, 0.25), (1, 0, -0.5)]).unwrap();
+        let at = a.transpose();
+        let buffers = (a.values().as_ptr(), at.values().as_ptr());
+        let engine = CpuEngine::<f64>::from_scaled(a, at, 1).unwrap();
+        assert_eq!(
+            (
+                engine.matrix.values().as_ptr(),
+                engine.transpose.values().as_ptr()
+            ),
+            buffers
+        );
+        assert_eq!((engine.x.len(), engine.y.len()), (4, 2));
+    }
 
     #[test]
     fn center_vectors_reuse_storage_and_replace_every_entry() {
