@@ -73,10 +73,6 @@ impl History {
         self.rates[0] = rates;
     }
 
-    // Keep all tariffs except that of the regular trucks on the
-    // date that failed to pack. For each truck, choosing its most
-    // valuable volume first maximizes fractional savings. One sort
-    // bounds all bipartitions of the stops.
     pub(super) fn splits(
         &self,
         trip: &Trip<'_>,
@@ -85,35 +81,7 @@ impl History {
         stops: u16,
         budget: &mut Budget<'_>,
     ) -> Option<[bool; 1 << CLIENTS]> {
-        let p = &self.rates[0];
-        let cap = trip.trucks.large[day];
-        let mut pieces = [Choice::default(); CLIENTS * PRODUCTS * PERIODS];
-        let (outside, choices) = p.choices::<true>(trip, day, 1, &mut pieces);
-        let margin = i128::from(trip.base()) - i128::from(limit) - p.rebate(trip)
-            + i128::from(2 * cap) * i128::from(p.truck[1][day])
-            - outside;
-
-        let mut allowed = [false; 1 << CLIENTS];
-
-        for part in partitions(stops) {
-            if !budget.step() {
-                return None;
-            }
-
-            let mut room = [cap; 2];
-            let mut gap = margin;
-
-            for c in choices {
-                let free = &mut room[usize::from(c.customer & part != 0)];
-                let amount = c.volume.min(*free);
-                gap -= i128::from(amount) * i128::from(c.gain);
-                *free -= amount;
-            }
-
-            allowed[usize::from(part)] = gap < 0;
-        }
-
-        Some(allowed)
+        self.rates[0].splits(trip, limit, day, stops, budget)
     }
 
     pub(super) fn excludes(
@@ -182,12 +150,82 @@ impl History {
                 self.keep(probe);
                 return Some(true);
             }
+
+            // A pooled price can leave room to improve even when
+            // no assignment of whole stops fits cheaply enough.
+            // Check both capacities before solving the pooled flow.
+            let data = trip.trucks;
+
+            for (day, row) in loads.iter().enumerate().take(data.days) {
+                if data.regular[day] != 2
+                    || trip.reserved & (1 << day) != 0
+                    || row[1] <= data.large[day]
+                {
+                    continue;
+                }
+
+                let mut stops = 0;
+
+                for (i, p) in trip.plan.stops.iter().enumerate() {
+                    if p.full & (1 << day) != 0 {
+                        stops |= 1 << i;
+                    }
+                }
+
+                let allowed = probe.splits(trip, limit, day, stops, budget)?;
+
+                if !allowed.contains(&true) {
+                    return Some(true);
+                }
+            }
         }
         Some(false)
     }
 }
 
 impl Rates {
+    // Remove the pooled regular tariff on this date while keeping
+    // all other prices. For each truck, choosing its most
+    // valuable volume first maximizes fractional savings. One sort
+    // bounds all bipartitions of the stops.
+    fn splits(
+        &self,
+        trip: &Trip<'_>,
+        limit: i64,
+        day: usize,
+        stops: u16,
+        budget: &mut Budget<'_>,
+    ) -> Option<[bool; 1 << CLIENTS]> {
+        let cap = trip.trucks.large[day];
+        let mut pieces = [Choice::default(); CLIENTS * PRODUCTS * PERIODS];
+        let (outside, choices) = self.choices::<true>(trip, day, 1, &mut pieces);
+        let margin = i128::from(trip.base()) - i128::from(limit) - self.rebate(trip)
+            + i128::from(2 * cap) * i128::from(self.truck[1][day])
+            - outside;
+
+        let mut allowed = [false; 1 << CLIENTS];
+
+        for part in partitions(stops) {
+            if !budget.step() {
+                return None;
+            }
+
+            let mut room = [cap; 2];
+            let mut gap = margin;
+
+            for c in choices {
+                let free = &mut room[usize::from(c.customer & part != 0)];
+                let amount = c.volume.min(*free);
+                gap -= i128::from(amount) * i128::from(c.gain);
+                *free -= amount;
+            }
+
+            allowed[usize::from(part)] = gap < 0;
+        }
+
+        Some(allowed)
+    }
+
     fn rebate(&self, trip: &Trip<'_>) -> i128 {
         let data = trip.trucks;
         let g = trip.class;

@@ -556,6 +556,21 @@ fn a_regular_vehicle_cannot_split_a_single_stop() {
     used.sort_unstable();
     assert_eq!(used, [4, 5]);
     assert_ne!(answer.second[0], 0);
+
+    // All partitions cost at least this much, even though the
+    // pooled truck capacity would permit a lower bill. This check
+    // must work with a cold price history and no flow LP left.
+    b.nodes = 0;
+    let mut cold = dual::History::default();
+    assert!(matches!(
+        trip.fit(&mut f, &mut cold, answer.bill, &mut b),
+        Some(None)
+    ));
+    assert!(
+        trip.fit(&mut f, &mut cold, answer.bill + 1, &mut b)
+            .is_none()
+    );
+    assert_eq!(b.nodes, 0);
     b.nodes = 1;
     assert!(trip.fit(&mut f, &mut h, i64::MAX, &mut b).is_none());
 }
@@ -613,8 +628,12 @@ fn split_prices_keep_every_partition_that_can_beat_the_cutoff() {
                 .unwrap()
                 .unwrap();
             assert_eq!(unrestricted.bill, best);
+            assert_eq!(history.excludes(&trip, best + 1, &mut budget), Some(false));
 
             for cutoff in [best, best + 1, trip.base()] {
+                if history.excludes(&trip, cutoff, &mut budget).unwrap() {
+                    assert!(best >= cutoff);
+                }
                 let allowed = history
                     .splits(&trip, cutoff, day, mask, &mut budget)
                     .unwrap();
