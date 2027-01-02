@@ -4,6 +4,7 @@
 # ///
 """Choose production rates under changing ramp limits and equipment conflicts."""
 
+from math import lcm
 from random import Random
 from typing import NamedTuple
 
@@ -26,6 +27,7 @@ class Period(NamedTuple):
     now: int
     previous: int
     offset: int
+    unit: int = 1
 
 
 def generate(seed, suite):
@@ -107,17 +109,25 @@ def optimum(periods):
     return -max(states.values())
 
 
+def scaled(periods, seed):
+    """Report consecutive periods in different units, keeping the oracle in batches."""
+    units = Random(seed).sample((12, 125, 360, 512, 1000, 3600, 5280, 10000), len(periods))
+    return tuple(p._replace(unit=u) for p, u in zip(periods, units, strict=True))
+
+
 def mps(periods, order=None):
     rows, cols, bounds = {}, {}, {}
     for t, period in enumerate(periods):
         load, total, ramp = f"q{t}", f"total{t}", f"ramp{t}"
         rows[total] = ("E", 0)
         cols[load] = {total: 1}
-        bounds[load] = period.cap
+        bounds[load] = period.cap * period.unit
         if t:
-            rows[ramp] = ("L", period.offset)
-            cols[load][ramp] = period.now
-            cols[f"q{t - 1}"][ramp] = -period.previous
+            previous = periods[t - 1].unit
+            multiple = lcm(period.unit, previous)
+            rows[ramp] = ("L", period.offset * multiple)
+            cols[load][ramp] = period.now * (multiple // period.unit)
+            cols[f"q{t - 1}"][ramp] = -period.previous * (multiple // previous)
         for k, group in enumerate(period.groups):
             pick = f"pick{t}_{k}"
             rows[pick] = ("L", 1)
@@ -126,7 +136,7 @@ def mps(periods, order=None):
                 bounds[key] = None
                 entries = {"obj": -option.reward, pick: 1}
                 if option.amount:
-                    entries[total] = -option.amount
+                    entries[total] = -option.amount * period.unit
                 for when, mask in ((t, option.incoming), (t + 1, option.outgoing)):
                     if mask:
                         busy = f"busy{when}_{mask}"

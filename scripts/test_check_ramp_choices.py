@@ -8,7 +8,7 @@ import unittest
 from itertools import product
 
 from check_milp_forms import generated
-from check_ramp_choices import Option, SUITES, generate, mps, optimum
+from check_ramp_choices import Option, SUITES, generate, mps, optimum, scaled
 from test_compare_known_milp import KnownOptimum
 
 
@@ -47,6 +47,20 @@ class Ramps(KnownOptimum):
         for suite in SUITES:
             case = generate(388529, suite)[:3]
             self.assert_highs_optimum(mps(case), optimum(case))
+
+    def test_output_units_change_at_every_ramp(self):
+        for suite in SUITES:
+            case = generate(388536, suite)[:3]
+            changed = scaled(case, 51703)
+            self.assertEqual(len({p.unit for p in changed}), len(case))
+            self.assertNotEqual(mps(case), mps(changed))
+            self.assert_highs_optimum(mps(changed), optimum(case))
+        first = list(generated(479043, 1, "ramp-choices"))
+        second = list(generated(479043, 1, "ramp-units"))
+        self.assertEqual(len(second), len(SUITES))
+        for (a, _), (b, _) in zip(first, second, strict=True):
+            self.assertEqual(a["objective"], b["objective"])
+            self.assertNotEqual(a["original"], b["original"])
 
     def test_generated_inputs_pair_each_seed_with_its_own_reference(self):
         cases = list(generated(479043, 1, "ramp-choices"))

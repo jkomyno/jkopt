@@ -125,6 +125,7 @@ GENERATED = (
     "irregular-shifts",
     "spanning-shifts",
     "ramp-choices",
+    "ramp-units",
     "reserves",
 )
 FIELDS = (
@@ -214,7 +215,7 @@ def generated(seed, count, panel="generated"):
             "distribution": routes.DISTRIBUTION,
         }[panel]
         families = [(routes, suite) for suite in suites]
-    elif panel == "ramp-choices":
+    elif panel in ("ramp-choices", "ramp-units"):
         import check_ramp_choices as ramps
 
         families = [(ramps, suite) for suite in ramps.SUITES]
@@ -494,7 +495,7 @@ def generated(seed, count, panel="generated"):
                 value = module.minimum(model)
             else:
                 model = module.generate(k, suite)
-                if panel == "scaled-transport":
+                if panel in ("scaled-transport", "ramp-units"):
                     model = module.scaled(model, k)
                     suite = f"scaled-{suite}"
                 value = module.optimum(model)
