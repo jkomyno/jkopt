@@ -95,6 +95,23 @@ impl Link {
     fn upper(&self) -> bool {
         self.side * self.ax > 0.
     }
+
+    fn rank(&self, v: f64, x: &[f64]) -> (f64, bool) {
+        (
+            self.slack(v, x[self.y]).max(0.) / self.ax.abs(),
+            self.upper(),
+        )
+    }
+
+    // The LP point stays fixed throughout separation. Preserve the old
+    // order by favoring lower bounds and then the last link on that side.
+    fn keep(self, slot: &mut Option<Box<Link>>, v: f64, x: &[f64]) {
+        match slot {
+            Some(old) if self.rank(v, x) <= old.rank(v, x) => **old = self,
+            Some(_) => {}
+            None => *slot = Some(Box::new(self)),
+        }
+    }
 }
 
 /// How a continuous column becomes a nonnegative variable.
@@ -206,13 +223,12 @@ impl Base {
         Some(())
     }
 
-    // Estimated efficacy of the cut for a divisor, in transformed space.
-    fn estimate(&self, shifts: &[Shift], delta: f64) -> Option<f64> {
-        let mut beta = self.rhs.mid();
+    fn translated(&self, shifts: &[Shift]) -> f64 {
+        shifts.iter().fold(self.rhs.mid(), |b, t| b - t.rhs)
+    }
 
-        for t in shifts {
-            beta -= t.rhs;
-        }
+    // Estimated efficacy of the cut for a divisor, in transformed space.
+    fn estimate(&self, shifts: &[Shift], beta: f64, delta: f64) -> Option<f64> {
         let b = beta / delta;
         let f0 = b - b.floor();
 
@@ -252,7 +268,6 @@ struct Scratch {
     terms: Vec<(usize, Real)>,
     shifts: Vec<Shift>,
     inner: Vec<(f64, usize)>,
-    deltas: Vec<f64>,
 }
 
 struct Separator<'a> {
@@ -261,7 +276,7 @@ struct Separator<'a> {
     x: &'a [f64],
     columns: Option<Csr<f64>>,
     activity: Vec<f64>,
-    links: Vec<Vec<Link>>,
+    links: Vec<Option<Box<Link>>>,
     // The aggregated row sum coef[j] x[j] <= rhs.
     coef: Vec<Real>,
     member: Vec<bool>,
@@ -279,14 +294,34 @@ impl Separator<'_> {
         self.p.var_bounds().upper()[j]
     }
 
-    fn clear(&mut self) {
+    // A starting row is already ordered and has distinct columns.
+    // Its only multiplier is a sign, so no interval operations are
+    // needed until the first aggregation.
+    fn start(&mut self, i: usize, weight: f64) {
+        debug_assert_eq!(weight.abs(), 1.);
         for &j in &self.support {
-            self.coef[j] = Real::ZERO;
             self.member[j] = false;
         }
         self.support.clear();
         self.used.clear();
-        self.rhs = Real::ZERO;
+        self.used.push(i);
+
+        let b = self.p.row_bounds();
+        let side = if weight > 0. {
+            b.upper()[i]
+        } else {
+            b.lower()[i]
+        };
+        self.rhs = Real::exact(side * weight);
+        let (cols, values) = self.p.constraints().row(i);
+        self.support.reserve(cols.len());
+
+        for (&j, &v) in cols.iter().zip(values) {
+            let j = j as usize;
+            self.coef[j] = Real::exact(v * weight);
+            self.member[j] = true;
+            self.support.push(j);
+        }
     }
 
     // Add weight times row i, on its upper side for a positive weight.
@@ -303,11 +338,15 @@ impl Separator<'_> {
         for (&j, &v) in js.iter().zip(vs) {
             let j = j as usize;
 
-            if !self.member[j] {
+            let amount = Real::exact(v).times(weight);
+
+            if self.member[j] {
+                self.coef[j] = self.coef[j].plus(amount);
+            } else {
                 self.member[j] = true;
                 self.support.push(j);
+                self.coef[j] = amount;
             }
-            self.coef[j] = self.coef[j].plus(Real::exact(v).times(weight));
         }
         self.used.push(i);
     }
@@ -315,29 +354,23 @@ impl Separator<'_> {
     // The nearest simple or variable bound, and its distance from x.
     fn substitute(&self, j: usize) -> Option<(Substitute, f64)> {
         let (l, u, v) = (self.lower(j), self.upper(j), self.x[j]);
-        let mut low = l.is_finite().then(|| (Substitute::Lower, (v - l).max(0.)));
-        let mut high = u.is_finite().then(|| (Substitute::Upper, (u - v).max(0.)));
+        let low = l.is_finite().then(|| (Substitute::Lower, (v - l).max(0.)));
+        let high = u.is_finite().then(|| (Substitute::Upper, (u - v).max(0.)));
+        let simple = match (low, high) {
+            (Some(a), Some(b)) => Some(if a.1 <= b.1 { a } else { b }),
+            (a, b) => a.or(b),
+        };
 
-        for link in &self.links[j] {
-            let distance = link.slack(v, self.x[link.y]).max(0.) / link.ax.abs();
-            let slot = if link.upper() { &mut high } else { &mut low };
+        // At equal distances a variable bound brings its integer into the cut.
+        if let Some(&link) = self.links[j].as_deref() {
+            let distance = link.rank(v, self.x).0;
 
-            if slot.is_none_or(|(_, d)| distance <= d) {
-                *slot = Some((Substitute::Link(*link), distance));
+            if simple.is_none_or(|(_, d)| distance <= d) {
+                return Some((Substitute::Link(link), distance));
             }
         }
 
-        // At equal distances a variable bound brings its integer into the cut.
-        let simple = |s: &(Substitute, f64)| !matches!(s.0, Substitute::Link(_));
-
-        match (low, high) {
-            (Some(a), Some(b)) => Some(if (a.1, simple(&a)) <= (b.1, simple(&b)) {
-                a
-            } else {
-                b
-            }),
-            (a, b) => a.or(b),
-        }
+        simple
     }
 
     fn base(&self, base: &mut Base, ints: &mut Vec<(usize, Real)>) -> Option<()> {
@@ -404,49 +437,62 @@ impl Separator<'_> {
             terms,
             shifts,
             inner,
-            deltas,
         } = scratch;
 
         shifts.clear();
-        shifts.extend(base.ints.iter().map(|t| {
+        inner.clear();
+        shifts.reserve(base.ints.len());
+
+        // Collect the possible divisors while translating the row.
+        for (k, t) in base.ints.iter().enumerate() {
             let x = self.x[t.col];
-            t.shift(
+            let shift = t.shift(
                 x,
                 !t.lower.is_finite() || (t.upper.is_finite() && t.upper - x < x - t.lower),
-            )
-        }));
+            );
 
-        // Integers strictly inside their domains propose divisors.
-        inner.clear();
-        inner.extend(base.ints.iter().zip(shifts.iter()).enumerate().filter_map(
-            |(k, (t, shift))| {
-                let v = shift.distance;
-                let a = shift.weight.abs();
+            let v = shift.distance;
+            let a = shift.weight.abs();
 
-                (v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite())
-                    .then_some((v, k))
-            },
-        ));
+            if v > 1e-6 && v < t.upper - t.lower - 1e-6 && a > 1e-6 && a.is_finite() {
+                inner.push((v, k));
+            }
+
+            shifts.push(shift);
+        }
+        if inner.is_empty() {
+            return None;
+        }
+
         inner.sort_by(|a, b| b.0.total_cmp(&a.0));
-        deltas.clear();
+        let mut deltas = [0.; DIVISORS];
+        let mut count = 0;
 
         for &(_, k) in inner.iter() {
             let d = shifts[k].weight.abs();
 
-            if deltas.len() < DIVISORS && !deltas.iter().any(|&e| (e - d).abs() <= 1e-9 * e) {
-                deltas.push(d);
+            if !deltas[..count].iter().any(|&e| (e - d).abs() <= 1e-9 * e) {
+                deltas[count] = d;
+                count += 1;
+
+                if count == DIVISORS {
+                    break;
+                }
             }
         }
 
+        let deltas = &deltas[..count];
+        let beta = base.translated(shifts);
+
         let (mut score, first) = deltas
             .iter()
-            .filter_map(|&d| Some((base.estimate(shifts, d)?, d)))
+            .filter_map(|&d| Some((base.estimate(shifts, beta, d)?, d)))
             .max_by(|a, b| a.0.total_cmp(&b.0))?;
 
         let mut delta = first;
 
         for k in [2., 4., 8.] {
-            if let Some(e) = base.estimate(shifts, first / k)
+            if let Some(e) = base.estimate(shifts, beta, first / k)
                 && e > score
             {
                 (score, delta) = (e, first / k);
@@ -463,7 +509,7 @@ impl Separator<'_> {
             let old = shifts[k];
             shifts[k] = t.shift(self.x[t.col], !old.upper);
 
-            match base.estimate(shifts, delta) {
+            match base.estimate(shifts, base.translated(shifts), delta) {
                 Some(e) if e > score => score = e,
                 _ => shifts[k] = old,
             }
@@ -722,7 +768,7 @@ pub(super) fn candidates(
 
     let pure = integer.iter().all(|&b| b);
     let mixed_width = if pure { 0 } else { n };
-    let mut links = vec![Vec::new(); mixed_width];
+    let mut links = vec![None; mixed_width];
 
     if !pure {
         for i in 0..rows {
@@ -743,13 +789,14 @@ pub(super) fn candidates(
 
             for (side, rhs) in [(1., bounds.upper()[i]), (-1., bounds.lower()[i])] {
                 if rhs.is_finite() {
-                    links[c].push(Link {
+                    Link {
                         side,
                         rhs,
                         ax,
                         y,
                         ay,
-                    });
+                    }
+                    .keep(&mut links[c], x[c], x);
                 }
             }
         }
@@ -775,7 +822,7 @@ pub(super) fn candidates(
         if scale == 0.
             || !js
                 .iter()
-                .any(|&j| integer[j as usize] || !links[j as usize].is_empty())
+                .any(|&j| integer[j as usize] || links[j as usize].is_some())
         {
             continue;
         }
@@ -824,8 +871,7 @@ pub(super) fn candidates(
 
             continue;
         }
-        separator.clear();
-        separator.add(i, weight);
+        separator.start(i, weight);
 
         for k in 0..=AGGREGATIONS {
             if separator
@@ -882,6 +928,51 @@ mod tests {
     }
 
     #[test]
+    fn links_compare_variable_distances_and_preserve_ties() {
+        let x = [1., 2., 3.];
+        let mut chosen = None;
+        let upper = Link {
+            side: 1.,
+            rhs: 4.,
+            ax: 2.,
+            y: 0,
+            ay: 1.,
+        };
+        // At v = 1, the first three links are half a unit away.
+        upper.keep(&mut chosen, 1., &x);
+
+        let lower = Link {
+            side: -1.,
+            rhs: 3.,
+            ax: 2.,
+            y: 1,
+            ay: 1.,
+        };
+        lower.keep(&mut chosen, 1., &x);
+        upper.keep(&mut chosen, 1., &x);
+        assert_eq!(chosen.as_ref().unwrap().y, 1);
+        let other = Link {
+            rhs: 5.,
+            ax: 4.,
+            y: 2,
+            ..lower
+        };
+        other.keep(&mut chosen, 1., &x);
+        assert_eq!(chosen.as_ref().unwrap().y, 2);
+        // A larger slack can still imply a closer variable bound.
+        let closer = Link {
+            side: -1.,
+            rhs: -9.,
+            ax: -8.,
+            y: 0,
+            ay: 1.,
+        };
+        closer.keep(&mut chosen, 1., &x);
+        other.keep(&mut chosen, 1., &x);
+        assert_eq!(chosen.unwrap().rank(1., &x), (0.25, true));
+    }
+
+    #[test]
     fn estimated_violation_tracks_the_complemented_endpoint() {
         // With divisor 3, 3x <= 4.5 rounds to x <= 1 from either end.
         let base = Base {
@@ -897,9 +988,10 @@ mod tests {
 
         for upper in [false, true] {
             let shift = base.ints[0].shift(1.25, upper);
-            assert_eq!(base.estimate(&[shift], 3.), Some(0.25));
+            let beta = base.translated(&[shift]);
+            assert_eq!(base.estimate(&[shift], beta, 3.), Some(0.25));
             // An integral translated right side offers no rounding.
-            assert_eq!(base.estimate(&[shift], 1.5), None);
+            assert_eq!(base.estimate(&[shift], beta, 1.5), None);
         }
     }
 
