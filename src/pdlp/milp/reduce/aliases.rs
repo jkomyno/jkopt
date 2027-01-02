@@ -212,6 +212,7 @@ fn balance(
     let vars = p.var_bounds();
     let rows = p.row_bounds();
     let free = |j: u32| links[links[j as usize].source as usize].free;
+    let total = super::total_column(p).map(|j| j as u32);
 
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
@@ -219,8 +220,12 @@ fn balance(
         }
         let (cols, a) = p.constraints().row(i);
 
-        // A sum can carry a price through a single charged term.
-        if rows.lower()[i] == rows.upper()[i] && cols.iter().copied().all(free) {
+        // A bill can include bounded purchases alongside free
+        // subtotals. Only the free terms can choose their units.
+        if rows.lower()[i] == rows.upper()[i]
+            && (cols.iter().copied().all(free)
+                || total.is_some_and(|j| cols.binary_search(&j).is_ok()))
+        {
             let mut prices = cols.iter().zip(a).filter_map(|(&j, &c)| {
                 let cost = p.objective()[j as usize];
                 (cost != 0.).then(|| (cost / c).abs())
@@ -232,7 +237,7 @@ fn balance(
                 for (&j, &c) in cols.iter().zip(a) {
                     let t = links[j as usize];
 
-                    if p.objective()[j as usize] == 0. {
+                    if links[t.source as usize].free && p.objective()[j as usize] == 0. {
                         prefer(
                             &mut work[t.source as usize],
                             t.factor.restore(c).abs() * unit,
@@ -677,8 +682,9 @@ mod tests {
     fn free_units_follow_a_balance_a_direct_price_or_a_billed_sum() {
         for (x, z) in [(0, 1), (1, 0)] {
             // x = -6z. Either order must keep x, even if a separate
-            // invoice carries the unit charge on x.
-            for form in 0..3 {
+            // invoice carries the unit charge on x. The last form
+            // also buys a bounded quantity on the same invoice.
+            for form in 0..4 {
                 let mut price = vec![0.; 5];
 
                 let mut terms = vec![(0, x, 1.), (0, z, 6.)];
@@ -694,6 +700,10 @@ mod tests {
                         price[3] = -1.;
                         upper[1] = 0.;
                         terms.extend([(1, z, 24.), (1, 3, -4.), (1, 4, 2.)]);
+
+                        if form == 3 {
+                            terms.push((1, 2, 9.));
+                        }
                     }
                 }
 
@@ -701,7 +711,7 @@ mod tests {
                     price,
                     Csr::from_triplets(2, 5, terms).unwrap(),
                     Bounds::new(
-                        vec![0., if form == 2 { 0. } else { f64::NEG_INFINITY }],
+                        vec![0., if form >= 2 { 0. } else { f64::NEG_INFINITY }],
                         upper,
                     )
                     .unwrap(),
@@ -730,9 +740,50 @@ mod tests {
                 if form == 1 {
                     assert_eq!(r.problem.objective(), [1., 0., 0., 0.]);
                 }
-                assert_eq!(r.problem.constraints().row(0).1[0], [2., 1., -4.][form]);
+                assert_eq!(
+                    r.problem.constraints().row(0).1[0],
+                    [2., 1., -4., -4.][form]
+                );
             }
         }
+    }
+
+    #[test]
+    fn a_billed_sum_never_replaces_a_bounded_term_with_its_free_copy() {
+        // a = 3b and 2x = y. The price is a + 2x. Recover a as
+        // subtotal, but the integer x must stay even though y would
+        // also carry a unit charge.
+        let inf = f64::INFINITY;
+        let p = Problem::minimize(
+            vec![0., 0., 0., 0., 1.],
+            Csr::from_triplets(
+                3,
+                5,
+                [
+                    (0, 0, -3.),
+                    (0, 1, 1.),
+                    (1, 2, -2.),
+                    (1, 3, 1.),
+                    (2, 0, 3.),
+                    (2, 2, 2.),
+                    (2, 4, -1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 3], vec![0.; 3]).unwrap(),
+            Bounds::new(
+                vec![-inf, -inf, 0., -inf, -inf],
+                vec![inf, inf, 1., inf, inf],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+
+        let r = aliases(&p, &[2], || false).unwrap();
+        assert_eq!(r.columns, [1, 2, 4]);
+        assert_eq!(r.integers, [1]);
+        assert_eq!(r.problem.constraints().values(), &[1., 2., -1.]);
+        assert_eq!(r.problem.var_bounds().upper()[1], 1.);
     }
 
     #[test]
