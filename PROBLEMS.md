@@ -492,11 +492,16 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   closed in 41 LPs and 9,000 iterations. All 1,603 new inventory
   trials closed without an LP, up from 331 completed solves.
   The sample held 24/24 audited and 23/24 supplied over 90 passes.
-- [ ] **Check the two regular trucks before solving a flow.**
-  At 40 LPs all 19 layouts returned 2,612,710 with a bound of
-  2,593,328.10 and requested two extra allocations. Check each
-  possible assignment of stops to trucks when their combined
-  capacity would allow a cheaper plan.
+- [x] **Check the two regular trucks before solving a flow.**
+  [All 19 layouts](benchmarks/milp-fleet-busy.md#pricing-the-regular-trucks)
+  closed in 28 LPs and 8,767 iterations. All 1,910 new schedules
+  closed without an LP, up from 819 completed solves. The sample
+  held 24/24 audited and 23/24 supplied over 96 passes.
+- [ ] **Reduce the cost of early delivery bounds.** At 16 LPs,
+  the bound improved by 7,334.34 and each layout kept its cost,
+  but each solve needed 2,619 more iterations and 225,184 more
+  requested bytes. Keep the 28-LP proof on new layouts while
+  reducing the size of the first restricted pricing problems.
 - [ ] **Reduce extra work on the combined layouts.** Of
   [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
   at 128 LPs, 77 requested more bytes and 22 had higher peaks.

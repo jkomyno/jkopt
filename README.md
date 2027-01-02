@@ -181,14 +181,14 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-On [1,603 trials with separate inventories](benchmarks/milp-fleet-pools.md),
-jkopt proved every optimum before the first LP, up from 331.
-CPU instructions fell 59.01% and the solver requested 92.60% fewer
-bytes. All [1,854 earlier delivery trials](benchmarks/milp-fleet-inventory.md)
-also passed. On 19 layouts of a public case, keeping the winning
-loads cut the proof from 43 LPs to 41 and from 9,036 iterations to
-9,000. The 24-model sample held 24/24 audited and 23/24 supplied
-across 90 passes, with identical LP and iteration counts.
+On [1,910 trials with busy dates and discounted visits](benchmarks/milp-fleet-busy.md),
+jkopt proved every optimum before the first LP, up from 819.
+CPU instructions fell 70.20% and requested heap bytes fell 90.38%.
+All [3,457 earlier delivery trials](benchmarks/milp-fleet-pools.md)
+still passed. On 19 layouts of a public case the proof fell from
+41 LPs to 28 and from 9,000 iterations to 8,767. At 16 LPs a
+stronger bound cost 2,619 more iterations. The 24-model sample
+held 24/24 audited and 23/24 supplied across 96 passes.
 
 Tightening integer bounds before the first LP raised accepted results
 from 12 to 700 on [700 production trials](benchmarks/milp-lot-network.md)
