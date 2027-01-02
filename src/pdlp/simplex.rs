@@ -1751,20 +1751,24 @@ impl Simplex {
         // costs again after each refactorization and before optimality.
         let mut entering = None;
 
-        if leaving.is_none() || !pivot.dual_feasible {
-            for (j, &r) in reduced.iter().enumerate() {
-                if r.abs() > dual_eps
-                    && bounds[j].allows(self.status[j], -r)
-                    && entering
-                        .is_none_or(|k: usize| r * r * edge[k] > reduced[k] * reduced[k] * edge[j])
+        // Primal Devex needs the best admissible reduced cost.
+        // Reuse the direction masks from the dual ratio test and
+        // keep the original column order for ties.
+        if leaving.is_none() && !bland {
+            pivot.moves.visit(reduced, &[], 1., dual_eps, |j, r| {
+                if entering
+                    .is_none_or(|k: usize| r * r * edge[k] > reduced[k] * reduced[k] * edge[j])
                 {
                     entering = Some(j);
-
-                    if bland || leaving.is_some() {
-                        break;
-                    }
                 }
-            }
+            });
+        } else if leaving.is_none() || !pivot.dual_feasible {
+            // Bland's rule and the dual feasibility check stop at
+            // the first eligible column.
+            entering = reduced
+                .iter()
+                .enumerate()
+                .position(|(j, &r)| r.abs() > dual_eps && bounds[j].allows(self.status[j], -r));
         }
         pivot.primal = leaving.is_none();
         pivot.dual_feasible = leaving.is_some() && entering.is_none();
@@ -3834,6 +3838,50 @@ mod tests {
             assert_eq!(sol.x[0], 3.);
             assert_eq!(sol.y, [-0.5]);
             assert_eq!(simplex.weights, [weight]);
+        }
+    }
+
+    #[test]
+    fn primal_pricing_respects_edge_weights_across_mask_and_tail() {
+        // Column 0 is fixed. The last full block ends on an upper
+        // endpoint and the tail starts on a lower one. Equal scores
+        // choose the first eligible column in the original order.
+        let mut cost = vec![0.; 17];
+        cost[0] = -100.;
+        cost[1] = -1.;
+        cost[15] = 4.;
+        cost[16] = -4.;
+        let mut hi = vec![1.; 17];
+        hi[0] = 0.;
+        let p = Problem::minimize(
+            cost,
+            Csr::from_triplets(1, 17, [(0, 1, 1.), (0, 15, 1.), (0, 16, 1.)]).unwrap(),
+            Bounds::at_most(vec![3.]).unwrap(),
+            Bounds::new(vec![0.; 17], hi).unwrap(),
+        )
+        .unwrap();
+        let settings = Settings {
+            iteration_limit: 1,
+            ..Settings::default()
+        };
+        for (weight, expected) in [(1., [0., 0.]), (2., [1., 1.])] {
+            let mut simplex = Simplex::unscaled(&p).unwrap();
+            simplex.status[..17].fill(Lower);
+            simplex.status[15] = Upper;
+            let mut state = simplex.start(&p, Phase::Optimize);
+            state.edge[15] = weight;
+            let mut iterations = 0;
+            let (outcome, _) = simplex.run(
+                &p,
+                &settings,
+                Instant::now(),
+                &mut state,
+                &mut iterations,
+                1e-8,
+            );
+            assert_eq!(outcome, Status::IterationLimit);
+            assert_eq!(iterations, 1);
+            assert_eq!(&state.z[15..17], &expected);
         }
     }
 
