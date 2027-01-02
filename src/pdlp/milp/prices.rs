@@ -2,19 +2,24 @@
 //! Check price bounds by independent box minimization. A separate
 //! activation proof propagates zeros before pricing disjoint demands.
 
+use super::super::simplex::PriceDirection;
 use super::{Bounds, Problem, certificate};
 
 // Normalize to minimization. A wrong-sign price on a one-sided row
 // would give an infinite endpoint in the independent box minimum.
 pub(super) fn project(p: &Problem, prices: &mut [f64]) {
-    let rows = p.row_bounds();
+    let sign = p.sense().sign();
 
     for (i, y) in prices.iter_mut().enumerate() {
-        *y *= p.sense().sign();
+        *y = finite_side(p.row_bounds(), i, sign * *y);
+    }
+}
 
-        if (*y > 0. && !rows.lower()[i].is_finite()) || (*y < 0. && !rows.upper()[i].is_finite()) {
-            *y = 0.;
-        }
+fn finite_side(rows: &Bounds, i: usize, y: f64) -> f64 {
+    if (y > 0. && !rows.lower()[i].is_finite()) || (y < 0. && !rows.upper()[i].is_finite()) {
+        0.
+    } else {
+        y
     }
 }
 
@@ -34,6 +39,92 @@ pub(super) fn objective_cut(bound: f64, offset: f64, step: f64) -> f64 {
     } else {
         bound
     }
+}
+
+pub(super) struct Split {
+    pub gap: f64,
+    pub last_node: bool,
+    pub step: Option<f64>,
+}
+
+impl Split {
+    // Check both sides using the same independent box minimum as a
+    // completed LP. The child intervals cover every integer solution
+    // at this node. Restore the parent before returning to the tree.
+    pub(super) fn price(
+        self,
+        p: &mut Problem,
+        y: &[f64],
+        (j, left, right, value): (usize, f64, f64, f64),
+        mut state: PriceDirection<'_>,
+        iterations: &mut u64,
+        stop: impl Fn() -> bool,
+    ) -> [f64; 2] {
+        let (lo, hi) = (p.var_bounds().lower()[j], p.var_bounds().upper()[j]);
+        let mut bounds = [f64::NEG_INFINITY; 2];
+
+        for (i, limit) in state.limits.into_iter().enumerate() {
+            if stop() {
+                break;
+            }
+
+            let (l, h, dir, dist) = if i == 0 {
+                (lo, hi.min(left), 1., value - left)
+            } else {
+                (lo.max(right), hi, -1., right - value)
+            };
+
+            if l > h || dist <= 0. || limit <= 0. {
+                continue;
+            }
+
+            // With no finite breakpoint, try a step large enough to
+            // cover the gap. A bad estimate can only lose an opportunity.
+            let gap = self.gap;
+            let alpha = if limit.is_finite() {
+                limit
+            } else if gap.is_finite() {
+                (gap / dist).max(1.) * 2.
+            } else {
+                1.
+            };
+
+            // Otherwise a child LP can do its own pricing. Only pay
+            // for a separate box minimum if this side could close.
+            if !alpha.is_finite()
+                || (!self.last_node && alpha * dist + self.step.unwrap_or(0.) < gap)
+            {
+                continue;
+            }
+
+            *iterations += 1;
+
+            for (k, v) in state.shifted.iter_mut().enumerate() {
+                *v = finite_side(
+                    p.row_bounds(),
+                    k,
+                    (dir * alpha).mul_add(state.direction[k], y[k]),
+                );
+            }
+
+            if p.set_var_interval(j, l, h).is_none() {
+                continue;
+            }
+            let bound = state.work.lower_bound(p, p.var_bounds(), state.shifted);
+            p.set_var_interval(j, lo, hi)
+                .expect("restore original bounds");
+
+            if let Some(b) = bound {
+                bounds[i] = rounded(p, b, self.step);
+            }
+        }
+
+        bounds
+    }
+}
+
+fn rounded(p: &Problem, b: f64, step: Option<f64>) -> f64 {
+    step.map_or(b, |s| objective_cut(b, p.sense().sign() * p.offset(), s))
 }
 
 // With zero row prices the reduced costs are just signed costs.
@@ -80,7 +171,7 @@ pub(super) fn bound_with(
         Some(mut prices) => prices.lower_bound(p, vars, y),
         None => certificate::lower_bound(p, vars, y),
     }?;
-    Some(step.map_or(b, |s| objective_cut(b, p.sense().sign() * p.offset(), s)))
+    Some(rounded(p, b, step))
 }
 
 // For a row v*x >= rhs the box minimum switches endpoints at
@@ -445,6 +536,68 @@ pub(super) fn trial(
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn opposite_price_steps_bound_both_children_and_restore_the_parent() {
+        use crate::{Settings, Solver, pdlp::Backend};
+
+        // min 3s + 2t subject to 2x + s - t = 5, x integral.
+        // The relaxation costs zero at x=2.5. Moving to x=2 or
+        // x=3 requires one unit of the corresponding slack.
+        for scale in [1., -16., 0.125] {
+            for sign in [1., -1.] {
+                let make = if sign > 0. {
+                    Problem::minimize
+                } else {
+                    Problem::maximize
+                };
+
+                let p = make(
+                    vec![0., 3. * sign, 2. * sign],
+                    Csr::from_triplets(1, 3, [(0, 0, 2. * scale), (0, 1, scale), (0, 2, -scale)])
+                        .unwrap(),
+                    Bounds::equal_to(vec![5. * scale]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![5., f64::INFINITY, f64::INFINITY]).unwrap(),
+                )
+                .unwrap()
+                .with_offset(-sign)
+                .unwrap();
+                let mut solver = Solver::new_simplex(&p, Settings::default()).unwrap();
+
+                for cancel in [false, true] {
+                    let mut lp = solver.solve();
+                    assert_eq!(lp.x, [2.5, 0., 0.]);
+                    project(&p, &mut lp.y);
+                    let Backend::Simplex(simplex) = &mut solver.backend else {
+                        unreachable!()
+                    };
+                    let direction = simplex.price_direction(&p, &lp.y, 0).unwrap();
+                    let calls = std::cell::Cell::new(0);
+                    let mut iterations = 0;
+                    let values = Split {
+                        gap: f64::INFINITY,
+                        last_node: true,
+                        step: None,
+                    }
+                    .price(
+                        &mut solver.problem,
+                        &lp.y,
+                        (0, 2., 3., 2.5),
+                        direction,
+                        &mut iterations,
+                        || {
+                            calls.set(calls.get() + 1);
+                            cancel && calls.get() == 2
+                        },
+                    );
+                    assert_eq!(values, [2., if cancel { f64::NEG_INFINITY } else { 1. }]);
+                    assert_eq!(iterations, if cancel { 1 } else { 2 });
+                    assert_eq!(solver.problem.var_bounds().lower(), p.var_bounds().lower());
+                    assert_eq!(solver.problem.var_bounds().upper(), p.var_bounds().upper());
+                }
+            }
+        }
+    }
 
     #[test]
     fn zero_prices_match_the_box_certificate_in_both_senses() {

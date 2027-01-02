@@ -528,7 +528,7 @@ mod tests {
         assert!(kept > 0);
     }
 
-    fn cycles(scale: f64) -> Problem {
+    fn cycles(scale: f64, pentagons: usize) -> Problem {
         // Choosing one endpoint of every edge costs two on a triangle,
         // three on a pentagon. The clique cuts close the triangle alone.
         let groups = 128;
@@ -538,7 +538,7 @@ mod tests {
         let mut lower = vec![1.; groups];
         let mut upper = lower.clone();
 
-        for (start, size) in [(0, 3), (3, 5), (8, 5)] {
+        for (start, size) in std::iter::once((0, 3)).chain((0..pentagons).map(|k| (3 + 5 * k, 5))) {
             for i in 0..size {
                 let row = lower.len();
                 let weight = if size == 3 { 1. } else { scale };
@@ -550,7 +550,9 @@ mod tests {
         }
         // Link enough of the remaining pairs to exceed the exact
         // enumerator's local table limit without changing the optimum.
-        for first in 13..20 {
+        let rest = 3 + 5 * pentagons;
+
+        for first in rest..rest + 7 {
             let row = lower.len();
             entries.extend([(row, 2 * first, 1.), (row, 2 * first + 2, -1.)]);
             lower.push(0.);
@@ -569,7 +571,7 @@ mod tests {
     #[test]
     fn probing_closes_both_pentagons_after_the_triangle() {
         use crate::{MilpStatus, Settings, solve_milp};
-        let p = cycles(1.);
+        let p = cycles(1., 2);
         let indices = (0..p.num_vars()).collect::<Vec<_>>();
         let result = solve_milp(&p, &indices, Settings::default(), 3).unwrap();
         assert_eq!(result.status, MilpStatus::Optimal);
@@ -580,7 +582,7 @@ mod tests {
     fn odd_cycles_keep_valid_bounds_through_cuts_and_sibling_restores() {
         use crate::{MilpStatus, Settings, solve_milp};
         // Scaling the pentagons keeps their edges outside unit probing.
-        let p = cycles(0.5);
+        let p = cycles(0.5, 2);
         let indices = (0..p.num_vars()).collect::<Vec<_>>();
         let run = |limit| solve_milp(&p, &indices, Settings::default(), limit).unwrap();
         let root = run(1);
@@ -589,16 +591,25 @@ mod tests {
         assert_eq!(root.best_bound, Some(7.));
         let solved = run(100);
         assert_eq!(solved.status, MilpStatus::Optimal);
-        assert_eq!(solved.incumbent.unwrap().objective, 8.);
-        assert!(solved.nodes > 3);
+        assert_eq!(solved.incumbent.as_ref().unwrap().objective, 8.);
+        assert!(solved.nodes <= 3, "{solved:?}");
+
+        // Pricing both directions can now close the two pentagons
+        // before restoring a sibling. Use four to exercise backtracking.
+        let p = cycles(0.5, 4);
+        let run = |limit| solve_milp(&p, &indices, Settings::default(), limit).unwrap();
+        let solved = run(100);
+        assert_eq!(solved.status, MilpStatus::Optimal);
+        assert_eq!(solved.incumbent.as_ref().unwrap().objective, 14.);
+        assert!(solved.nodes > 3, "{solved:?}");
 
         for limit in 2..solved.nodes {
             let partial = run(limit);
             assert_eq!(partial.status, MilpStatus::NodeLimit);
-            assert!((7. - 1e-7..=8. + 1e-7).contains(&partial.best_bound.unwrap()));
+            assert!((12. - 1e-7..=14. + 1e-7).contains(&partial.best_bound.unwrap()));
 
             if let Some(point) = partial.incumbent {
-                assert!(point.objective >= 8.);
+                assert!(point.objective >= 14.);
             }
         }
     }

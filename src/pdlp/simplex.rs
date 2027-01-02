@@ -297,6 +297,15 @@ pub(super) struct Simplex {
     work: Workspace,
 }
 
+// Postsolve sensitivity of a basic column. The step sizes guide
+// proposals, while the independent box minimum checks each one.
+pub(super) struct PriceDirection<'a> {
+    pub limits: [f64; 2],
+    pub direction: &'a [f64],
+    pub shifted: &'a mut [f64],
+    pub work: certificate::BoxPrices<'a>,
+}
+
 // Reuse allocations between node LPs. Only the basis and pricing
 // weights in Simplex carry mathematical state across solves.
 #[derive(Default)]
@@ -1103,6 +1112,100 @@ impl Simplex {
     pub(super) fn price_work(&mut self) -> certificate::BoxPrices<'_> {
         let work = &mut self.work;
         certificate::BoxPrices([&mut work.reduced, &mut work.edge, &mut work.products.aty])
+    }
+
+    // B^-1 M gives the change in each reduced cost as we perturb
+    // one basic cost. Only nonbasic columns in this row can limit
+    // the step. Compute their original reduced costs on demand.
+    pub(super) fn price_direction(
+        &mut self,
+        p: &Problem,
+        y: &[f64],
+        j: usize,
+    ) -> Option<PriceDirection<'_>> {
+        let n = p.num_vars();
+        let m = p.num_rows();
+
+        if y.len() != m
+            || self.basic.len() != m
+            || self.work.edge.len() != n + m
+            || self.work.bounds.len() != n + m
+            || self.work.products.activity.len() != m
+        {
+            return None;
+        }
+
+        let row = self.basic.iter().position(|&b| b == j)?;
+        let mut pivot = self.work.pivot.take()?;
+        pivot.prices = std::mem::take(&mut self.work.edge);
+        pivot.support.clear();
+        self.pivot_row(row, &mut pivot);
+        let limits = self.price_steps(p, y, j, &pivot);
+        let scale = &self.matrix.scale;
+
+        // The last m entries price the activity columns in [-A I].
+        // Restore the original row units. Mark the next pivot column
+        // dense so that the entire borrowed buffer will be cleared.
+        pivot.affected.clear();
+
+        for (i, d) in pivot.direction.iter_mut().enumerate() {
+            *d = -scale[j] * pivot.prices[n + i] / scale[n + i];
+        }
+
+        let work = &mut self.work;
+        work.edge = std::mem::take(&mut pivot.prices);
+        let pivot = work.pivot.insert(pivot);
+        Some(PriceDirection {
+            limits,
+            direction: &pivot.direction,
+            shifted: &mut work.products.activity,
+            work: certificate::BoxPrices([
+                &mut work.reduced,
+                &mut work.edge,
+                &mut work.products.aty,
+            ]),
+        })
+    }
+
+    fn price_steps(&self, p: &Problem, y: &[f64], j: usize, pivot: &Pivot) -> [f64; 2] {
+        let n = p.num_vars();
+        // Both the rate and its slope use the scaled column units.
+        let mut limits = [f64::INFINITY; 2];
+        let scale = &self.matrix.scale;
+
+        for k in positions(self.status.len(), &pivot.support) {
+            let slope = pivot.prices[k] * scale[j];
+
+            if slope == 0. || !slope.is_finite() || self.work.bounds[k].lo == self.work.bounds[k].hi
+            {
+                continue;
+            }
+
+            let lower = match self.status[k] {
+                Lower => true,
+                Upper => false,
+                Basic => continue,
+                Free => return [0.; 2],
+            };
+
+            let price = if k < n {
+                let (rows, values) = self.matrix.columns.row(k);
+                let mut rate = p.sense().sign() * p.objective()[k] * scale[k];
+
+                for (&i, &a) in rows.iter().zip(values) {
+                    let i = i as usize;
+                    rate += a * (y[i] * scale[n + i]);
+                }
+                rate
+            } else {
+                y[k - n] * scale[k]
+            };
+
+            let side = usize::from(lower != (slope > 0.));
+            let distance = (if lower { price } else { -price }) / slope.abs();
+            limits[side] = limits[side].min(distance.max(0.));
+        }
+        limits
     }
 
     // Scaling preserves the row indices. A primal heuristic can borrow

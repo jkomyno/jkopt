@@ -963,9 +963,12 @@ mod tests {
             if !allow_tree {
                 assert!(!solved, "{answer:?}");
                 assert_eq!(answer.nodes, 0);
-            } else if limit == 64 {
+            } else {
+                // Even at the one-node limit the normalized basis
+                // now gives a checked bound for both children.
                 assert!(solved, "{answer:?}");
-                assert!(answer.nodes > 0);
+                assert!((1..=limit).contains(&answer.nodes));
+                assert!(floor.is_finite(), "{answer:?}");
                 assert_eq!(answer.status, MilpStatus::Optimal);
                 assert_eq!(answer.best_bound, Some(2.));
                 let point = answer.incumbent.unwrap();
@@ -974,10 +977,6 @@ mod tests {
                 assert!(point.violation <= f64::EPSILON);
                 assert_eq!(point.x[0] + point.x[1], point.x[2]);
                 assert_eq!(p.objective_value(&point.x), 2.);
-            } else {
-                assert!(!solved);
-                assert_eq!(answer.nodes, 1);
-                assert!(floor.is_finite(), "{answer:?}");
             }
         }
     }

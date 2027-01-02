@@ -4288,6 +4288,66 @@ fn search(
                         bound = bound.max(repaired);
                     }
 
+                    // Reuse a single tableau row for both branches. A root
+                    // repair can supply a target without changing the order
+                    // of a search that still has an open gap.
+                    let target = if root_round {
+                        reserve
+                            .as_ref()
+                            .map_or(best, |(p, _)| best.min(sign * p.objective))
+                    } else {
+                        best
+                    };
+
+                    let last_node = result.nodes >= node_limit;
+
+                    if pair.is_none()
+                        && (last_node || target.is_finite())
+                        && children.contains(&f64::NEG_INFINITY)
+                        && !dominated(bound, best)
+                        && !expired()
+                        && let Some(branch) = split
+                        && settings.iteration_limit.saturating_sub(result.iterations) >= 2
+                        && let super::Backend::Simplex(simplex) = &mut solver.backend
+                        && let Some(direction) =
+                            simplex.price_direction(&solver.problem, &lp.y, branch.0)
+                    {
+                        let pricing = prices::Split {
+                            gap: target - bound,
+                            last_node,
+                            step: node_step,
+                        };
+                        let side = pricing.price(
+                            &mut solver.problem,
+                            &lp.y,
+                            branch,
+                            direction,
+                            &mut result.iterations,
+                            expired,
+                        );
+
+                        for (child, b) in children.iter_mut().zip(side) {
+                            *child = child.max(b);
+                        }
+                        // A feasible point and a price can round in opposite
+                        // directions. Weakening a lower bound is always safe.
+                        bound = bound.max(children[0].min(children[1]).min(target));
+
+                        if root_round
+                            && let Some((point, _)) = &reserve
+                            && dominated(bound, sign * point.objective)
+                            && result.improves(point, sign, bound)
+                        {
+                            let (point, when) = reserve.take().expect("checked reserved point");
+                            best = sign * point.objective;
+                            result.first_incumbent_time =
+                                Some(result.first_incumbent_time.map_or(when, |t| t.min(when)));
+                            result.set_incumbent(point, start);
+                        }
+                    }
+
+                    let node = &solver.problem;
+
                     if !dominated(bound, best)
                         && let Some((j, floor, ceil, value)) = split
                     {

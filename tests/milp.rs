@@ -161,11 +161,27 @@ fn hints_keep_the_independent_root_bound_and_can_be_improved() {
         let solve = |limit| {
             solve_milp_with_hint(&p, &[0], Settings::default(), limit, Some(&[2., 0.5])).unwrap()
         };
+
+        let parent = solve_milp_with_hint(
+            &p,
+            &[0],
+            Settings {
+                iteration_limit: 2,
+                ..Settings::default()
+            },
+            1,
+            Some(&[2., 0.5]),
+        )
+        .unwrap();
+        assert_eq!(parent.best_bound, Some(-2.75 * sign));
+        assert_eq!(parent.incumbent.unwrap().x, [2., 0.5]);
+        assert_eq!(parent.gap, Some((2.75 - 1.9375) / 1.9375));
+
         let root = solve(1);
-        assert_eq!(root.best_bound, Some(-2.75 * sign));
+        assert_eq!(root.best_bound, Some(-2. * sign));
         let cost = sign * root.incumbent.unwrap().objective;
         assert!((-2.0..=-1.9375).contains(&cost));
-        assert_eq!(root.gap, Some((cost + 2.75) / cost.abs()));
+        assert_eq!(root.gap, Some((cost + 2.) / cost.abs()));
         let full = solve(100);
         assert_eq!(full.status, MilpStatus::Optimal);
         assert_eq!(full.incumbent.unwrap().x, [2., 0.]);
@@ -538,7 +554,11 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     };
     let p = mixed(f64::NEG_INFINITY, 4.5);
     let solve = |settings, nodes| solve_milp(&p, &[0], settings, nodes).unwrap();
-    let root = solve(Settings::default(), 1);
+    let limited = || Settings {
+        iteration_limit: 2,
+        ..Settings::default()
+    };
+    let root = solve(limited(), 1);
     assert_eq!(root.status, MilpStatus::NodeLimit);
     assert!(root.first_incumbent_time.unwrap() <= root.solve_time);
     assert_eq!(root.incumbent.unwrap().x, [2., 0.]);
@@ -546,7 +566,7 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
     assert_eq!(root.gap, Some(0.125));
     // Rounding 2.75 to 3 violates the row. Repairing x cannot tighten
     // the upper bound supplied by the LP.
-    let other = solve_milp(&mixed(f64::NEG_INFINITY, 5.5), &[0], Settings::default(), 1).unwrap();
+    let other = solve_milp(&mixed(f64::NEG_INFINITY, 5.5), &[0], limited(), 1).unwrap();
     assert_eq!(other.status, MilpStatus::NodeLimit);
     assert_eq!(other.incumbent.unwrap().x, [2., 0.]);
     assert!(other.first_incumbent_time.unwrap() <= other.solve_time);
@@ -555,12 +575,39 @@ fn limits_keep_the_parent_bound_and_only_feasible_incumbents() {
 
     // At x=2 even the largest slack falls short of the lower side.
     let impossible = mixed(5.25, 5.5);
-    let empty = solve_milp(&impossible, &[0], Settings::default(), 1).unwrap();
+    let empty = solve_milp(&impossible, &[0], limited(), 1).unwrap();
     assert_eq!(empty.status, MilpStatus::NodeLimit);
     assert!(empty.incumbent.is_none());
     assert_eq!(empty.first_incumbent_time, None);
     assert_eq!(empty.best_bound, Some(2.75));
     assert_eq!(empty.gap, None);
+
+    // One pivot and two independent price checks close both versions
+    // of the feasible problem. The integer-infeasible version still
+    // needs a search even though the same check improves its bound.
+    for cap in [4.5, 5.5] {
+        let response = solve_milp(
+            &mixed(f64::NEG_INFINITY, cap),
+            &[0],
+            Settings {
+                iteration_limit: 3,
+                ..Settings::default()
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(response.status, MilpStatus::Optimal);
+        assert_eq!((response.nodes, response.iterations), (1, 3));
+        assert_eq!(response.best_bound, Some(2.));
+        assert_eq!(response.gap, Some(0.));
+        assert_eq!(response.incumbent.unwrap().x, [2., 0.]);
+    }
+
+    let tighter = solve_milp(&impossible, &[0], Settings::default(), 1).unwrap();
+    assert_eq!(tighter.status, MilpStatus::NodeLimit);
+    assert!(tighter.incumbent.is_none());
+    assert_eq!(tighter.best_bound, Some(2.5));
+    assert_eq!(tighter.gap, None);
     assert_eq!(
         solve_milp(&impossible, &[0], Settings::default(), 100)
             .unwrap()
