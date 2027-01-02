@@ -123,7 +123,7 @@ impl Trip<'_> {
     // for every order. Assign each stock pool to these claims from
     // highest to lowest saving. If the loads fit one vehicle at each
     // stop, they realize the resulting bound without a flow solve.
-    fn independent(
+    pub(super) fn independent(
         &self,
         mut ship: impl FnMut(usize, usize, i64),
     ) -> Option<(Assignment, [u32; PRODUCTS])> {

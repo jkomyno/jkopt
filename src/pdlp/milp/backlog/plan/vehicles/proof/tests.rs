@@ -1075,3 +1075,50 @@ fn stock_intervals_reproduce_best_calendar_and_quantity() {
         );
     }
 }
+
+#[test]
+fn priced_visits_can_close_the_gap_before_listing_alternatives() {
+    let mut data = single_date(14);
+
+    for side in &mut data.classes {
+        side.supply = side.demand;
+    }
+
+    data.capacity = [[128; 3]; PERIODS];
+    data.large = [128; PERIODS];
+    data.regular = [2; PERIODS];
+
+    for fee in [1, 0] {
+        data.classes[0].customers[0].fee[0][0] = fee;
+        let offers = data.offers(&mut budget()).unwrap();
+        let mut b = budget();
+        b.nodes = 0;
+        b.iterations = 2;
+        let (bill, answer) = data.search(&offers, &mut search::Workspace::default(), &mut b);
+        assert_eq!(bill * UNIT, offers.floor() * data.scale);
+        assert_eq!(bill, answer.unwrap().iter().map(|p| p.bill).sum::<i64>());
+        assert_eq!(b.iterations, 0);
+        let mut short = budget();
+        short.iterations = 1;
+        let (_, incomplete) = data.search(&offers, &mut search::Workspace::default(), &mut short);
+        assert!(incomplete.is_none());
+    }
+}
+
+#[test]
+fn free_stops_still_leave_room_for_a_proof_when_loads_fit() {
+    let mut data = single_date(14);
+    data.classes[0].customers[0].fee[0][0] = 0;
+    data.capacity = [[128; 3]; PERIODS];
+    data.large = [128; PERIODS];
+    data.regular = [1; PERIODS];
+
+    for side in &mut data.classes {
+        side.supply = side.demand;
+    }
+    assert!(!data.roomy());
+    let offers = data.offers(&mut budget()).unwrap();
+    let (bill, answer) = data.search(&offers, &mut search::Workspace::default(), &mut budget());
+    assert_eq!(bill * UNIT, offers.floor() * data.scale);
+    assert_eq!(bill, answer.unwrap().iter().map(|p| p.bill).sum::<i64>());
+}

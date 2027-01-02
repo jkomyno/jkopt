@@ -64,7 +64,53 @@ impl Trucks {
                 }
             }
         }
-        (4 * least * self.scale, end)
+        // A free stop must not leave the first window empty.
+        // On crowded dates the split cutoff in end still applies.
+        (4 * least.max(1) * self.scale, end)
+    }
+
+    // If every truck can carry either class,
+    // start with the visits preferred by the cheapest priced
+    // calendar. Stock is divided anew before using its bill.
+    fn start(&self, all: &Offers, budget: &mut Budget<'_>) -> Option<[Assignment; 2]> {
+        let full = (1 << self.days) - 1;
+
+        if !self.roomy() {
+            return None;
+        }
+
+        let mut both = [Assignment::default(); 2];
+        let row = &all.rows[0];
+
+        for (i, p) in all.pair(row).into_iter().enumerate() {
+            if !budget.step() || (budget.stop)() {
+                return None;
+            }
+
+            let allow = if i == 0 { row.mask } else { full ^ row.mask };
+            let class = &self.classes[i];
+            let mut plan = Assignment::default();
+
+            for (c, stop) in class.customers.iter().zip(&mut plan.stops) {
+                let mut best = 0;
+                c.profiles(self.days, allow, p, 1, |s, v| {
+                    if v > best {
+                        best = v;
+                        *stop = s;
+                    }
+                });
+            }
+            let trip = Trip {
+                trucks: self,
+                class,
+                reserved: 0,
+                plan,
+                fixed: 0,
+            };
+            both[i] = trip.independent(|_, _, _| {})?.0;
+        }
+
+        Some(both)
     }
 
     // Round cutoffs up and lower bounds down. A tick of the
@@ -93,19 +139,34 @@ impl Trucks {
             reserved: 0,
         };
 
+        let first = self.start(all, budget);
+
         // Listing plans for the full no-delivery cost can exhaust
         // the search before the first pairing. Widen only after
         // proving the previous window empty. Keep that lower bound
         // on interruption, even when a wider pass starts over.
         for _ in 0..3 {
+            if let Some(pair) = first {
+                let cost = pair[0].bill + pair[1].bill;
+
+                if (lower..=progress.best).contains(&cost) {
+                    progress.answer = Some(pair);
+                    progress.best = cost;
+
+                    if cost == lower {
+                        return (lower, Some(pair));
+                    }
+                }
+            }
             if self.scan(all, w, budget, &mut progress).is_none() {
                 break;
             }
             progress.lower = progress.best;
 
-            if progress.answer.is_some() || progress.best >= end || room == 0 {
+            if progress.answer.is_some() || progress.best >= end {
                 break;
             }
+
             room *= 4;
             progress.best = (lower + room).min(end);
         }

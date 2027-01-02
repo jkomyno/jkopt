@@ -295,13 +295,21 @@ impl Trucks {
 }
 
 impl Trucks {
+    // One truck can carry all the shipments of either class.
+    // The two regular trucks can therefore serve both at once.
+    fn roomy(&self) -> bool {
+        let volume = self.classes[0].volume().max(self.classes[1].volume());
+        (0..self.days)
+            .all(|t| self.regular[t] == 2 && self.capacity[t].iter().all(|&v| v >= volume))
+    }
+
     // A single inventory tariff and nonbinding vehicle capacities
     // need no LP. Require opening inventory and one regular vehicle
     // per class so even reconstruction can use the priced claims.
     fn independent(&self, f: &Fleet) -> bool {
         self.scale > 0
+            && self.roomy()
             && self.classes.iter().all(|c| {
-                let volume = c.volume();
                 c.opening(f)
                     && c.demand
                         .iter()
@@ -309,9 +317,6 @@ impl Trucks {
                         .filter(|(q, s)| **q > *s)
                         .count()
                         <= 1
-                    && (0..self.days).all(|t| {
-                        self.regular[t] == 2 && self.capacity[t].iter().all(|&v| v >= volume)
-                    })
             })
     }
 
