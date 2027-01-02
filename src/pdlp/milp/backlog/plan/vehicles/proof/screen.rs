@@ -42,7 +42,6 @@ impl Candidate {
 
 #[derive(Default)]
 pub(super) struct Screen {
-    prices: Vec<Prices>,
     lines: [Line; CLIENTS],
     // All the choices in a pass use the same set of tariffs. A
     // stock-only pass can need just one or five of them.
@@ -51,16 +50,22 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    fn scenarios(&mut self, model: &Class, data: &Trucks, allow: u16, base: Prices) {
-        self.prices.clear();
-        self.prices.push(base);
+    fn scenarios<'a>(
+        model: &Class,
+        data: &Trucks,
+        allow: u16,
+        prices: &'a mut [Prices; TESTS],
+    ) -> &'a [Prices] {
+        let base = prices[0];
+        let mut len = 1;
 
         for (j, &stock) in base.stock.iter().enumerate() {
             if stock > 0 {
                 for factor in STOCK {
                     let mut p = base;
                     p.stock[j] = stock * factor / 8;
-                    self.prices.push(p);
+                    prices[len] = p;
+                    len += 1;
                 }
             }
         }
@@ -85,9 +90,12 @@ impl Screen {
             for v in changes {
                 let mut p = base;
                 p.truck[t] = v;
-                self.prices.push(p);
+                prices[len] = p;
+                len += 1;
             }
         }
+
+        &prices[..len]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -121,8 +129,10 @@ impl Screen {
                 constrained &= !(1 << t);
             }
         }
-        self.scenarios(model, data, constrained, price);
-        let k = self.prices.len();
+
+        let mut storage = [price; TESTS];
+        let prices = Self::scenarios(model, data, constrained, &mut storage);
+        let k = prices.len();
         let mut start = [0; TESTS];
 
         // Count each pass over the retained plans at a new tariff.
@@ -132,7 +142,7 @@ impl Screen {
             }
         }
 
-        for (b, &p) in start.iter_mut().zip(&self.prices) {
+        for (b, &p) in start.iter_mut().zip(prices) {
             *b = model.base * UNIT - p.rebate(model, data, allow);
         }
 
@@ -167,15 +177,30 @@ impl Screen {
             let mut max = 0;
             line.customer = i;
             let begin = options.len();
-            c.profiles(data.days, allow, price, 1, |_, gain| {
+            // Most customers need very few plans. While finding the
+            // maximum, save contenders that can still fit the margin.
+            // If the buffer fills, enumerate again with the final
+            // maximum. A larger slate must never be truncated.
+            let mut short = [(Plan::default(), 0); 32];
+            let mut len = 0usize;
+            c.profiles(data.days, allow, price, slack, |plan, gain| {
                 max = max.max(gain);
+
+                if max - gain >= slack || plan.full & dominated != 0 {
+                    return;
+                }
+
+                if let Some(slot) = short.get_mut(len) {
+                    *slot = (plan, gain);
+                }
+                len += 1;
             });
             // A plan losing the entire remaining margin even with the
             // other groups chosen independently can be removed before
             // testing alternate tariffs. Recompute the best remaining
             // plan at every tariff, including unfavorable negative gains.
             let mut top = [i64::MIN; TESTS];
-            c.profiles(data.days, allow, price, slack, |plan, gain| {
+            let mut push = |plan: Plan, gain| {
                 if plan.full & dominated != 0 || max - gain >= slack || options.len() - begin > 1024
                 {
                     return;
@@ -183,7 +208,7 @@ impl Screen {
 
                 let first = losses.len() as u32;
 
-                for (j, &p) in self.prices.iter().enumerate() {
+                for (j, &p) in prices.iter().enumerate() {
                     let v = if j == 0 {
                         gain
                     } else {
@@ -194,7 +219,15 @@ impl Screen {
                 }
 
                 options.push(OptionCost { plan, first });
-            });
+            };
+
+            if let Some(plans) = short.get(..len) {
+                for &(plan, gain) in plans {
+                    push(plan, gain);
+                }
+            } else {
+                c.profiles(data.days, allow, price, slack, push);
+            }
 
             if options.len() - begin > 1024 {
                 return None;
@@ -271,7 +304,7 @@ impl Screen {
             model,
             data,
             allow,
-            prices: &self.prices,
+            prices,
             losses,
             options,
             constrained,
@@ -429,8 +462,6 @@ fn combine(cost: &[i64], truck: usize) -> i64 {
 fn same_direction_prices_bound_every_fixed_stop_plan() {
     // All four demands can wait for any of the later visits.
     // Test inactive dates, tied best dates and several stock pools.
-    let mut screen = Screen::default();
-
     for seed in 0..96 {
         let mut data = super::tests::single_date(seed);
         data.days = 4;
@@ -455,8 +486,8 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
 
         let model = &data.classes[0];
         let allow = 15;
-        screen.scenarios(model, &data, allow, base);
-        let tests = &screen.prices;
+        let mut storage = [base; TESTS];
+        let tests = Screen::scenarios(model, &data, allow, &mut storage);
         let truck = tests.len() - 4 * TRUCK;
         customer.profiles(4, allow, base, i64::MAX, |plan, _| {
             let bill = |p: Prices| -p.rebate(model, &data, allow) - customer.evaluate(4, plan, p);
@@ -496,6 +527,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn small_and_large_plan_lists_include_every_profitable_calendar() {
+        let mut data = single_date(14);
+        let mut screen = Screen::default();
+        let mut answers = Vec::new();
+
+        for days in 3..=7 {
+            data.days = days;
+
+            for capacity in &mut data.capacity[..days] {
+                capacity[0] = 1;
+            }
+            // With a loose cutoff all three choices per day survive.
+            // This crosses both the local buffer and the search limit.
+            let result = screen.list(
+                &data,
+                0,
+                (1 << days) - 1,
+                Prices::default(),
+                i64::MAX / 4,
+                &mut answers,
+                &mut budget(),
+            );
+
+            if days == 7 {
+                assert!(result.is_none());
+                continue;
+            }
+
+            result.unwrap();
+            let plans = answers
+                .iter()
+                .map(|a| {
+                    let p = a.stops[0];
+                    assert_eq!(p.full & p.cheap, 0);
+                    (p.full, p.cheap)
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(plans.len(), 3_usize.pow(days as u32));
+            assert_eq!(answers.len(), plans.len());
+        }
+    }
+
+    #[test]
     fn only_usable_stock_needs_space_on_the_discount_vehicle() {
         let mut data = single_date(14);
         assert_eq!(data.classes[0].volume(), 4);
@@ -520,8 +594,7 @@ mod tests {
                     &mut budget(),
                 )
                 .unwrap();
-            assert_eq!(screen.prices.len(), trials);
-            assert_eq!(screen.prices[0].truck[0], 1);
+            assert_eq!(screen.losses.len(), screen.options.len() * trials);
             let mut choices = answers
                 .iter()
                 .map(|a| {
