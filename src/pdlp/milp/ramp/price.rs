@@ -198,12 +198,6 @@ impl Prices {
         })
     }
 
-    pub fn loss(&self, j: usize, value: u8) -> f64 {
-        let v = self.cost[j];
-
-        if value == 0 { (-v).max(0.) } else { v.max(0.) }
-    }
-
     // A row whose price exceeds the available gap must be filled.
     // Close its last alternative and exclude every conflicting one.
     pub fn filter(

@@ -50,7 +50,6 @@ struct Search<'a> {
     prices: Prices,
     domain: Vec<u8>,
     totals: Vec<Range>,
-    intervals: Vec<Range>,
     x: Vec<f64>,
     tolerance: f64,
     join: Join,
@@ -59,7 +58,28 @@ struct Search<'a> {
     work: Work<'a>,
 }
 
+// Keep two different lower bounds. The prices bound the remaining
+// search. The actual costs of selected choices test a complete plan
+// before constructing all its original coordinates.
+#[derive(Clone, Copy)]
+struct Prefix {
+    lower: f64,
+    cost: f64,
+}
+
 impl Search<'_> {
+    fn select(&mut self, prefix: &mut Prefix, j: usize) {
+        self.domain[j] = 1;
+        prefix.lower = sum(prefix.lower, self.prices.cost[j]).0;
+        let price = self.p.sense().sign() * self.p.objective()[j] * self.m.sign[j];
+        prefix.cost = sum(prefix.cost, price).0;
+    }
+
+    fn value(&self, j: usize) -> f64 {
+        // For a total this returns its origin. Its slope here is zero.
+        self.m.origin[j] + self.m.sign[j] * f64::from(self.domain[j])
+    }
+
     // Substitute the exact production sums at an ambiguous boundary.
     // A rounded output is only a witness. If the witness fails, return
     // to ordinary search instead of discarding a feasible plan.
@@ -67,23 +87,6 @@ impl Search<'_> {
         let p = self.p;
         self.work.spend(p.num_vars() + p.constraints().nnz())?;
         let sign = p.sense().sign();
-        let mut lower = sign * p.offset();
-
-        for &j in self.ids {
-            let value = self.m.origin[j] + self.m.sign[j] * f64::from(self.domain[j]);
-            self.intervals[j] = Range {
-                lo: value,
-                hi: value,
-            };
-            self.x[j] = value;
-
-            if value != 0. {
-                lower = sum(lower, product(sign * p.objective()[j], value).0).0;
-            }
-        }
-        if lower >= self.best {
-            return Some(());
-        }
 
         for (stage, &r) in self.m.stages.iter().zip(&self.totals) {
             let j = stage.total;
@@ -99,7 +102,6 @@ impl Search<'_> {
             }) {
                 return Some(());
             }
-            self.intervals[j] = r;
         }
 
         for &i in &self.m.sides {
@@ -107,7 +109,14 @@ impl Search<'_> {
             let (cols, vs) = p.constraints().row(i);
 
             for (&j, &a) in cols.iter().zip(vs) {
-                let r = self.intervals[j as usize];
+                let j = j as usize;
+                let v = self.value(j);
+                let r = if self.m.sign[j] == 0. {
+                    let k = self.m.stages.iter().position(|s| s.total == j)?;
+                    self.totals[k].plus(v)
+                } else {
+                    Range { lo: v, hi: v }
+                };
                 let (lo, hi) = if a > 0. { (r.lo, r.hi) } else { (r.hi, r.lo) };
                 row = row.add(Range {
                     lo: product(a, lo).0,
@@ -127,18 +136,15 @@ impl Search<'_> {
                         .flat_map(|s| s.choices.iter())
                         .filter(move |&&k| states[k] == 1)
                         .map(move |&k| [a, values[k]])
-                        .chain([[
-                            a,
-                            if stage.is_none() {
-                                self.x[j]
-                            } else {
-                                self.m.origin[j]
-                            },
-                        ]])
+                        .chain([[a, self.value(j)]])
                 })
             }) {
                 return Some(());
             }
+        }
+
+        for &j in self.ids {
+            self.x[j] = self.value(j);
         }
 
         for s in &self.m.stages {
@@ -173,12 +179,18 @@ impl Search<'_> {
         Some(())
     }
 
-    fn visit(&mut self, step: usize, lower: f64, plans: &mut [Plans]) -> Option<()> {
+    fn visit(&mut self, step: usize, mut prefix: Prefix, plans: &mut [Plans]) -> Option<()> {
+        let lower = prefix.lower;
+
         if lower >= self.best {
             return Some(());
         }
         let Some((here, rest)) = plans.split_first_mut() else {
-            return self.finish();
+            return if prefix.cost < self.best {
+                self.finish()
+            } else {
+                Some(())
+            };
         };
         let gap = sum(self.best, -lower).1;
         let Some(left) =
@@ -206,35 +218,46 @@ impl Search<'_> {
             &mut self.work,
         )?;
 
+        // Assume all choices are clear once per stage. The loss is
+        // max(0, -c) + c*z. Only selected columns change between plans.
         for &j in &self.m.stages[step].choices {
             self.domain[j] = 0;
+            let c = self.prices.cost[j];
+
+            if c < 0. {
+                prefix.lower = sum(prefix.lower, -c).0;
+            }
         }
         for &j in &here.forced {
-            self.domain[j] = 1;
+            self.select(&mut prefix, j);
         }
         for &(selected, total, paid) in &here.list {
             // The offers are sorted by a lower bound for this stage.
             if sum(lower, paid).0 >= self.best {
                 break;
             }
+
+            let mut next = prefix;
+
             for &(j, mask) in &here.defaults {
-                self.domain[j] = u8::from(mask & selected == 0);
+                if mask & selected == 0 {
+                    self.select(&mut next, j);
+                } else {
+                    self.domain[j] = 0;
+                }
             }
             for k in wide_bits(selected) {
-                self.domain[here.choices[k]] = 1;
+                self.select(&mut next, here.choices[k]);
             }
             self.totals[step] = total;
-            // Carry only losses from fixed columns and completed ramps.
-            // Recompute empty packing rows after the next propagation.
-            let stage = &self.m.stages[step];
-            let mut next = lower;
 
-            for &j in &stage.choices {
-                next = sum(next, self.prices.loss(j, self.domain[j])).0;
+            // Do not carry provisional fees for unfilled packings.
+            if let Some(q) = self.m.stages[step].limit {
+                next.lower = sum(next.lower, q.charge(previous, total)).0;
             }
-            if let Some(q) = stage.limit {
-                next = sum(next, q.charge(previous, total)).0;
-            }
+            // Downward rounding of a cancelled credit can only weaken
+            // the bound. The previous prefix remains valid as well.
+            next.lower = next.lower.max(lower);
             self.visit(step + 1, next, rest)?;
 
             for k in wide_bits(selected) {
@@ -291,13 +314,17 @@ pub(super) fn solve(
 
     let prices = Prices::new(p, &m, dual)?;
     let lower = prices.lower;
+    let root = Prefix {
+        lower,
+        cost: prices.base,
+    };
+
     let n = p.num_vars();
     let mut plans: Vec<_> = (0..m.stages.len()).map(|_| Plans::default()).collect();
     let mut search = Search {
         p,
         ids,
         totals: vec![Range::default(); m.stages.len()],
-        intervals: vec![Range::default(); n],
         m,
         prices,
         domain,
@@ -324,7 +351,7 @@ pub(super) fn solve(
         if !search.best.is_finite() || stop() {
             return None;
         }
-        search.visit(0, lower, &mut plans)?;
+        search.visit(0, root, &mut plans)?;
 
         if let Some(point) = search.winner.take() {
             return (!stop()).then_some(point);
