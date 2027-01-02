@@ -370,7 +370,7 @@ mod tests {
     use super::*;
     use crate::pdlp::milp::backlog::{read::orders, tests::vehicles};
 
-    fn input(seed: usize) -> (Fleet, usize) {
+    pub(super) fn input(seed: usize) -> (Fleet, usize) {
         let (p, ids, _) = vehicles(5, seed, false, false);
         let o = orders(&p, &ids, false, &|| false).unwrap();
         (Fleet::read(&p, &o).unwrap(), p.num_vars())

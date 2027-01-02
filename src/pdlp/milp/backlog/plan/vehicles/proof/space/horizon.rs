@@ -16,8 +16,17 @@ use crate::pdlp::milp::backlog::plan::Axis;
 #[derive(Clone, Copy, Default)]
 struct Trip {
     room: u64,
-    end: usize,
+    start: u16,
+    end: u16,
     offset: usize,
+}
+
+const _: () = assert!(WIDTH <= u16::MAX as usize);
+
+impl Trip {
+    fn range(self) -> std::ops::Range<usize> {
+        usize::from(self.start)..usize::from(self.end)
+    }
 }
 
 struct Model {
@@ -73,6 +82,7 @@ impl Model {
 
         let mut axes = [Axis { step: 1, size: 1 }; 32];
         let mut field = [0; 32];
+        let mut units = [0; 32];
         let mut width = 1;
         let mut high = 0u64;
         let mut total = [0; PRODUCTS];
@@ -97,6 +107,7 @@ impl Model {
                 width *= maximum + 1;
                 field[k] = super::layout::field(&mut high, maximum)?;
                 total[p.stock] += maximum;
+                units[k] = layout.volume * (scale / p.weight);
             }
         }
 
@@ -151,6 +162,30 @@ impl Model {
         for (i, s) in layout.slots[..n].iter().enumerate() {
             let t = s.day;
 
+            // Identical vehicles can use the same list of loads.
+            // Keep their positions separate in the value table.
+            if i > 0 {
+                let prior = &layout.slots[i - 1];
+
+                if prior.day == t
+                    && prior.capacity == s.capacity
+                    && g.customers.iter().all(|c| {
+                        let fee = |id: usize| f.stops[c.stops[t][id] as usize].fee;
+                        fee(prior.id) == fee(s.id)
+                    })
+                {
+                    trips[i] = Trip {
+                        offset: cells,
+                        ..trips[i - 1]
+                    };
+
+                    cells += states;
+                    continue;
+                }
+            }
+
+            let start = offers.len();
+
             work.charge(width * f.n)?;
 
             let mut end = 1;
@@ -159,7 +194,7 @@ impl Model {
             for c in &g.customers {
                 for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
                     let demand = f.balances[t * f.n + k].amount as i64 * p.weight / layout.volume;
-                    let due = demand.min(axes[k].size as i64 - 1) as usize;
+                    let due = demand.min(stock[p.stock][t]).min(axes[k].size as i64 - 1) as usize;
                     room += field[k] * due as u64;
                     end += axes[k].step * due;
                 }
@@ -167,7 +202,7 @@ impl Model {
             // One truck can make several stops. Charge its fee once
             // for all products of each customer. Dropping a stop whose
             // entire saving cannot cover the fee only frees resources.
-            'loads: for (key, &load) in packed.iter().enumerate().skip(1) {
+            'loads: for (key, &load) in packed[..end].iter().enumerate().skip(1) {
                 if (room - load) & high != high || load / sum > s.capacity as u64 {
                     continue;
                 }
@@ -178,11 +213,10 @@ impl Model {
                     let mut saving = 0;
                     let mut sent = false;
 
-                    for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
+                    for &k in &f.groups[c.group].streams[..c.count] {
                         let amount = axes[k].amount(key) as i64;
                         sent |= amount != 0;
-                        let units = amount * layout.volume * (scale / p.weight);
-                        saving += units * f.balances[t * f.n + k].penalty;
+                        saving += amount * units[k] * f.balances[t * f.n + k].penalty;
                     }
                     if sent {
                         saving -= f.stops[c.stops[t][s.id] as usize].fee * scale;
@@ -200,8 +234,9 @@ impl Model {
                 offers.push((key, gain));
             }
             trips[i] = Trip {
+                start: start as u16,
                 room,
-                end: offers.len(),
+                end: offers.len() as u16,
                 offset: cells,
             };
 
@@ -223,13 +258,9 @@ impl Model {
         })
     }
 
-    fn start(&self, i: usize) -> usize {
-        if i == 0 { 0 } else { self.trips[i - 1].end }
-    }
-
     fn price(&mut self, i: usize, work: &mut Work<'_>) -> Option<i64> {
         let trip = self.trips[i];
-        let bids = &self.offers[self.start(i)..trip.end];
+        let bids = &self.offers[trip.range()];
         let prev = if i == 0 {
             self.high
         } else {
@@ -355,7 +386,7 @@ impl Search<'_> {
                 let trip = m.trips[i];
                 let free = trip.room - m.packed[k];
                 let skip = m.bound(i + 1, k);
-                let bids = &m.offers[m.start(i)..trip.end];
+                let bids = &m.offers[trip.range()];
                 self.work.charge(bids.len())?;
 
                 for &(q, v) in bids {
@@ -414,10 +445,10 @@ impl Search<'_> {
             let trip = m.trips[i];
             let free = trip.room - m.packed[k];
             let rest = idle - m.bound(i + 1, k);
-            let start = m.start(i);
-            self.work.charge(trip.end - start)?;
+            let bids = trip.range();
+            self.work.charge(bids.len())?;
 
-            for bid in (start..trip.end).rev() {
+            for bid in bids.rev() {
                 let m = &self.sides[j];
                 let (q, v) = m.offers[bid];
 
@@ -474,4 +505,56 @@ pub(super) fn allocate(
     }
 
     Some((data.classes[0].base + data.classes[1].base) * data.scale - search.best)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::input;
+    use super::*;
+
+    #[test]
+    fn only_equal_fees_and_effective_capacities_can_share_offers() {
+        let (mut f, _) = input(7);
+
+        for vehicle in &mut f.vehicles {
+            vehicle.free = 2;
+        }
+
+        for stop in &mut f.stops {
+            stop.fee = 1;
+        }
+
+        for stock in &mut f.stocks {
+            stock.available = 10;
+        }
+
+        let build = |f: &Fleet| {
+            let data = Trucks::read(f).unwrap();
+            let class = &data.classes[0];
+            let layout = Layout::read(f, &data, class).unwrap();
+            let mut work = Work {
+                left: WORK,
+                stop: &|| false,
+            };
+
+            Model::read(f, class, &layout, data.scale, &mut work).unwrap()
+        };
+        let m = build(&f);
+        assert!(!m.trips[0].range().is_empty());
+        assert_eq!(m.trips[0].range(), m.trips[1].range());
+        assert_ne!(m.trips[0].offset, m.trips[1].offset);
+        assert_eq!(m.trips[2].range(), m.trips[3].range());
+        assert_ne!(m.trips[1].range(), m.trips[2].range());
+
+        let data = Trucks::read(&f).unwrap();
+        let other = data.classes[0].customers[0].stops[0][1] as usize;
+        let truck = f.stops[other].vehicle;
+        f.stops[other].fee += 1;
+        let m = build(&f);
+        assert_ne!(m.trips[0].range(), m.trips[1].range());
+        f.stops[other].fee -= 1;
+        f.vehicles[truck].free = 0;
+        let m = build(&f);
+        assert_ne!(m.trips[0].range(), m.trips[1].range());
+    }
 }
