@@ -759,3 +759,46 @@ fn later_shipments_can_replace_a_stop_after_prices_change() {
         }
     }
 }
+
+#[test]
+fn every_free_truck_has_one_class_assignment() {
+    let mut data = single_date(13);
+    data.days = 3;
+    let group = &mut data.classes[1];
+    let mut added = Customer {
+        count: 1,
+        ..Default::default()
+    };
+    added.items[0].weight = 1;
+    added.items[0].demand[1] = 3;
+    added.items[0].saved = [19, 13, 5, 0, 0, 0, 0, 0];
+    group.base += 39;
+    group.customers.push(added);
+
+    let mut screen = screen::Screen::default();
+    let mut choices = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+
+    for mask in 0..8 {
+        screen
+            .list(
+                &data,
+                1,
+                mask,
+                Prices::default(),
+                i64::MAX / 4,
+                &mut choices,
+                &mut budget(),
+            )
+            .unwrap();
+
+        for candidate in &choices {
+            let [a, b, ..] = candidate.assignment.stops;
+            assert_eq!(a.cheap | b.cheap, mask);
+            assert!(seen.insert((a.cheap, a.full, b.cheap, b.full)));
+        }
+    }
+    // Both clients independently choose no service, a regular truck
+    // or the designated truck on each day, even for zero demand.
+    assert_eq!(seen.len(), 3usize.pow(6));
+}

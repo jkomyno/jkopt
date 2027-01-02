@@ -18,6 +18,7 @@ struct OptionCost {
 #[derive(Default)]
 struct Line {
     customer: usize,
+    later: u16,
     choices: Vec<OptionCost>,
 }
 
@@ -173,6 +174,27 @@ impl Screen {
         }
 
         lines.sort_unstable_by_key(|l| l.choices.len());
+        // Assign every unused designated truck to class zero. A
+        // joint schedule now belongs to exactly one mask, determined
+        // by the dates on which class one actually uses the truck.
+        // Price class one first so an impossible mask also skips the
+        // larger class. Record dates still available after each line.
+        let required = if side == 1 { allow } else { 0 };
+        let mut possible = 0;
+
+        for line in lines.iter_mut().rev() {
+            line.later = possible;
+
+            if required != 0 {
+                for cost in &line.choices {
+                    possible |= cost.plan.cheap;
+                }
+            }
+        }
+        if required & !possible != 0 {
+            return Some(());
+        }
+
         let mut walk = Walk {
             answers,
             cutoff,
@@ -186,7 +208,7 @@ impl Screen {
             allow,
             prices: &self.prices,
         };
-        walk.visit(lines, &start, 0)?;
+        walk.visit(lines, &start, 0, required)?;
         answers.sort_unstable_by_key(|s| s.price);
         Some(())
     }
@@ -254,7 +276,7 @@ impl Walk<'_, '_> {
         Some(price)
     }
 
-    fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16) -> Option<()> {
+    fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16, required: u16) -> Option<()> {
         let Some((line, other)) = lines.split_first() else {
             let price = combine(&cost[..self.k], self.truck);
 
@@ -287,6 +309,12 @@ impl Walk<'_, '_> {
                 break;
             }
 
+            let missing = required & !p.plan.cheap;
+
+            if missing & !line.later != 0 {
+                continue;
+            }
+
             for ((out, c), delta) in next.iter_mut().zip(cost).zip(&p.loss).take(self.k) {
                 let v = c + delta;
 
@@ -297,7 +325,7 @@ impl Walk<'_, '_> {
                 *out = v;
             }
             self.allocation.stops[line.customer] = p.plan;
-            self.visit(other, &next, used | p.plan.full)?;
+            self.visit(other, &next, used | p.plan.full, missing)?;
         }
         Some(())
     }
