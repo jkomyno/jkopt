@@ -380,6 +380,47 @@ class SavedComparisons(unittest.TestCase):
 
         self.check_compact_changes(TABLES / "cutoffs", {1: 6, 0: 12, -1: 9, "cost": 2})
 
+    def test_production_plans(self):
+        import csv
+        from collections import Counter
+        from saved_milp import TABLES
+
+        self.check_saved_suite("production", 83, (2931, 2985, 1367, 1421))
+        self.check_sample_layouts("production", 30, 23)
+        directory = TABLES / "production"
+        counts = Counter()
+        new = set()
+        with (directory / "runs.tsv").open() as manifest:
+            for run in csv.DictReader(manifest, delimiter="\t"):
+                name = run["table"]
+                if run["tool"] != "jkopt" or name.startswith("sample"):
+                    continue
+                with (directory / (name + ".tsv")).open() as stream:
+                    rows = csv.DictReader(stream, delimiter="\t")
+                    for pair in zip(rows, rows, strict=True):
+                        a, b = sorted(pair, key=lambda x: x["build"])
+                        tag = (name, b["name"], b["order"])
+                        self.assertGreaterEqual(b["audited"], a["audited"], tag)
+                        if name.startswith("profiles-"):
+                            self.assertEqual((b["accepted"], b["nodes"], b["iterations"]),
+                                             ("1", "0", "0"), tag)
+                            counts["profiles"] += 1
+                        elif name.startswith(("totals-", "early-")):
+                            counts["priced"] += 1
+                            if b["audited"] == "0":
+                                self.assertEqual(tag, ("totals-mixed", "gmu-35-50", "3115630"))
+                                self.assertEqual(b["status"], "NodeLimit")
+                                counts["missed"] += 1
+                            else:
+                                self.assertEqual((b["accepted"], b["nodes"]), ("1", "1"), tag)
+                        elif name == "compact" and a["audited"] != b["audited"]:
+                            self.assertEqual((a["status"], b["status"], b["nodes"]),
+                                             ("TimeLimit", "Optimal", "1"), tag)
+                            new.add((b["round"], b["name"]))
+        self.assertEqual(counts, {"profiles": 1344, "priced": 544, "missed": 1})
+        self.assertEqual(new, {(str(i), name) for i in range(1, 4)
+                               for name in ("gmu-35-40", "gmu-35-50")})
+
     def test_large_shift_units(self):
         import csv
         from saved_milp import TABLES

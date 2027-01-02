@@ -726,6 +726,39 @@ class HeapRecord(unittest.TestCase):
     def test_saved_relaxations_heap(self):
         self.check_simplex_heap("relaxations", 15, (377, 0, 0, 0))
 
+    def test_production_memory(self):
+        import csv
+        from collections import Counter
+
+        with (TABLES / "production" / "compact.tsv").open() as stream:
+            limits = {
+                (r["name"], r["nodes"])
+                for r in csv.DictReader(stream, delimiter="\t")
+                if r["status"] == "TimeLimit" and r["name"] not in ("gmu-35-40", "gmu-35-50")
+            }
+        self.assertEqual(len(limits), 38)
+        counts = Counter()
+        for run, case, a, b in self.saved_pairs("production", 62, (1837, 71, 124, 461)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-profiles-"):
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                counts["profiles"] += 1
+            elif b["name"] in ("gmu-35-40", "gmu-35-50"):
+                self.check_optimum(case, b, tag)
+                self.assertEqual(b["nodes"], "1", tag)
+                counts["priced"] += 1
+            elif name.startswith("heap-late-"):
+                limits.remove((b["name"], b["nodes"]))
+                self.assertEqual(a, b, tag)
+            else:
+                for k in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[k], b[k], (tag, k))
+                counts["controls"] += 1
+        self.assertFalse(limits)
+        self.assertEqual(counts, {"profiles": 1344, "priced": 98, "controls": 357})
+
     def test_cutoffs_at_equal_lp_limits(self):
         self.check_replays("cutoffs", 50, 60, 1277, (12, 10257))
         self.check_replays("large-loads", 48, 63, 2067, (260277, 64205))

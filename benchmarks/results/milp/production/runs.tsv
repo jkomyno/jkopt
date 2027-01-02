@@ -1,0 +1,146 @@
+table	tool	baseline	candidate	options
+totals-deadline	jkopt	aa26f004	fcd032ca	--panel compact --orders original reverse 32165174 --only gmu-35-40 gmu-35-50 --rounds 3
+totals-fixed	jkopt	aa26f004	fcd032ca	--panel compact --orders original reverse 32165174 --only gmu-35-40 gmu-35-50 --nodes 1024
+totals-first	jkopt	aa26f004	fcd032ca	--panel compact --orders original reverse 32165174 --only gmu-35-40 gmu-35-50 --nodes 1
+totals-reorder	jkopt	aa26f004	fcd032ca	--panel compact --orders 147101 183564 367410 98233056 247281 --only gmu-35-40 gmu-35-50 --nodes 1
+totals-mixed-prices	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-prices --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-prices	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form prices --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-ordered	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form ordered --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed-objective	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-objective --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed-shifted	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-shifted --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed-copies	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-copies --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-objective	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form objective --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-signed	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form signed --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-redundant	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form redundant --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-split	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form split --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-odd	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form odd --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-slack	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form slack --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-expanded	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form expanded --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-complement	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form complement --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed-complement	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-complement --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-shifted	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form shifted --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-copies	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form copies --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-origins	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form origins --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-positive-origins	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form positive-origins --orders 619333 5741778 3115630 17983344 --nodes 1
+totals-mixed-origins	jkopt	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-origins --orders 619333 5741778 3115630 17983344 --nodes 1
+early-mixed-prices	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-prices --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-prices	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form prices --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-ordered	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form ordered --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed-objective	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-objective --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed-shifted	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-shifted --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed-copies	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-copies --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-objective	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form objective --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-signed	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form signed --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-redundant	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form redundant --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-split	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form split --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-odd	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form odd --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-slack	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form slack --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-expanded	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form expanded --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-complement	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form complement --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed-complement	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-complement --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-shifted	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form shifted --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-copies	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form copies --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-origins	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form origins --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-positive-origins	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form positive-origins --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+early-mixed-origins	jkopt	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-origins --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+profiles-choices-ordered	jkopt	aa26f004	fcd032ca	--panel ramp-choices --orders original reverse 36210834 --seed 784102 --count 16 --form ordered --nodes 1
+profiles-choices-expanded	jkopt	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784357 --count 12 --form expanded --nodes 1
+profiles-choices-mixed-origins	jkopt	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784612 --count 12 --form mixed-origins --nodes 1
+profiles-choices-mixed-prices	jkopt	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784867 --count 12 --form mixed-prices --nodes 1
+profiles-units-ordered	jkopt	aa26f004	fcd032ca	--panel ramp-units --orders original reverse 36210834 --seed 787334 --count 16 --form ordered --nodes 1
+profiles-units-expanded	jkopt	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 787589 --count 12 --form expanded --nodes 1
+profiles-units-mixed-origins	jkopt	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 787844 --count 12 --form mixed-origins --nodes 1
+profiles-units-mixed-prices	jkopt	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 788099 --count 12 --form mixed-prices --nodes 1
+profiles-permits-ordered	jkopt	aa26f004	fcd032ca	--panel ramp-permits --orders original reverse 36210834 --seed 790566 --count 16 --form ordered --nodes 1
+profiles-permits-expanded	jkopt	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 790821 --count 12 --form expanded --nodes 1
+profiles-permits-mixed-origins	jkopt	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 791076 --count 12 --form mixed-origins --nodes 1
+profiles-permits-mixed-prices	jkopt	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 791331 --count 12 --form mixed-prices --nodes 1
+sample	jkopt	aa26f004	fcd032ca	--panel sample --orders original reverse 63117223 --rounds 3
+sample-mixed-prices	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-prices --orders 63117223
+sample-prices	jkopt	aa26f004	fcd032ca	--panel sample --form prices --orders 63117223
+sample-ordered	jkopt	aa26f004	fcd032ca	--panel sample --form ordered --orders 63117223
+sample-mixed	jkopt	aa26f004	fcd032ca	--panel sample --form mixed --orders 63117223
+sample-mixed-objective	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-objective --orders 63117223
+sample-mixed-shifted	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-shifted --orders 63117223
+sample-mixed-copies	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-copies --orders 63117223
+sample-objective	jkopt	aa26f004	fcd032ca	--panel sample --form objective --orders 63117223
+sample-signed	jkopt	aa26f004	fcd032ca	--panel sample --form signed --orders 63117223
+sample-redundant	jkopt	aa26f004	fcd032ca	--panel sample --form redundant --orders 63117223
+sample-split	jkopt	aa26f004	fcd032ca	--panel sample --form split --orders 63117223
+sample-odd	jkopt	aa26f004	fcd032ca	--panel sample --form odd --orders 63117223
+sample-slack	jkopt	aa26f004	fcd032ca	--panel sample --form slack --orders 63117223
+sample-expanded	jkopt	aa26f004	fcd032ca	--panel sample --form expanded --orders 63117223
+sample-complement	jkopt	aa26f004	fcd032ca	--panel sample --form complement --orders 63117223
+sample-mixed-complement	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-complement --orders 63117223
+sample-shifted	jkopt	aa26f004	fcd032ca	--panel sample --form shifted --orders 63117223
+sample-copies	jkopt	aa26f004	fcd032ca	--panel sample --form copies --orders 63117223
+sample-origins	jkopt	aa26f004	fcd032ca	--panel sample --form origins --orders 63117223
+sample-positive-origins	jkopt	aa26f004	fcd032ca	--panel sample --form positive-origins --orders 63117223
+sample-mixed-origins	jkopt	aa26f004	fcd032ca	--panel sample --form mixed-origins --orders 63117223
+compact	jkopt	aa26f004	fcd032ca	--panel compact --orders original --rounds 3
+short	jkopt	aa26f004	fcd032ca	--panel compact --orders original reverse 63117223 --nodes 64
+closed	jkopt	aa26f004	fcd032ca	--panel compact --only neos17 --orders original reverse 63117223 --nodes 4096
+heap-totals-fixed	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original reverse 32165174 --only gmu-35-40 gmu-35-50 --nodes 1024
+heap-totals-first	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original reverse 32165174 --only gmu-35-40 gmu-35-50 --nodes 1
+heap-totals-mixed-origins	jkopt-heap	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-origins --orders 619333 5741778 3115630 17983344 --nodes 1
+heap-totals-expanded	jkopt-heap	aa26f004	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form expanded --orders 619333 5741778 3115630 17983344 --nodes 1
+heap-profiles-choices-ordered	jkopt-heap	aa26f004	fcd032ca	--panel ramp-choices --orders original reverse 36210834 --seed 784102 --count 16 --form ordered --nodes 1
+heap-profiles-choices-expanded	jkopt-heap	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784357 --count 12 --form expanded --nodes 1
+heap-profiles-choices-mixed-origins	jkopt-heap	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784612 --count 12 --form mixed-origins --nodes 1
+heap-profiles-choices-mixed-prices	jkopt-heap	aa26f004	fcd032ca	--panel ramp-choices --orders 72180360 --seed 784867 --count 12 --form mixed-prices --nodes 1
+heap-profiles-units-ordered	jkopt-heap	aa26f004	fcd032ca	--panel ramp-units --orders original reverse 36210834 --seed 787334 --count 16 --form ordered --nodes 1
+heap-profiles-units-expanded	jkopt-heap	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 787589 --count 12 --form expanded --nodes 1
+heap-profiles-units-mixed-origins	jkopt-heap	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 787844 --count 12 --form mixed-origins --nodes 1
+heap-profiles-units-mixed-prices	jkopt-heap	aa26f004	fcd032ca	--panel ramp-units --orders 72180360 --seed 788099 --count 12 --form mixed-prices --nodes 1
+heap-profiles-permits-ordered	jkopt-heap	aa26f004	fcd032ca	--panel ramp-permits --orders original reverse 36210834 --seed 790566 --count 16 --form ordered --nodes 1
+heap-profiles-permits-expanded	jkopt-heap	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 790821 --count 12 --form expanded --nodes 1
+heap-profiles-permits-mixed-origins	jkopt-heap	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 791076 --count 12 --form mixed-origins --nodes 1
+heap-profiles-permits-mixed-prices	jkopt-heap	aa26f004	fcd032ca	--panel ramp-permits --orders 72180360 --seed 791331 --count 12 --form mixed-prices --nodes 1
+heap-sample	jkopt-heap	aa26f004	fcd032ca	--panel sample --orders original reverse 63117223 --nodes 10000
+heap-budget	jkopt-heap	aa26f004	fcd032ca	--panel sample --orders original reverse 63117223 --nodes 64
+heap-short	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original reverse 63117223 --nodes 64
+heap-closed	jkopt-heap	aa26f004	fcd032ca	--panel compact --only neos17 --orders original reverse 63117223 --nodes 4096
+heap-late-gen-ip002-72671	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 72671
+heap-late-gen-ip002-73325	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 73325
+heap-late-gen-ip002-73406	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 73406
+heap-late-gen-ip002-73442	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 73442
+heap-late-gen-ip002-73508	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 73508
+heap-late-gen-ip002-73516	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip002 --nodes 73516
+heap-late-gen-ip021-59904	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 59904
+heap-late-gen-ip021-60006	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 60006
+heap-late-gen-ip021-60123	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 60123
+heap-late-gen-ip021-60238	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 60238
+heap-late-gen-ip021-60270	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 60270
+heap-late-gen-ip021-60335	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip021 --nodes 60335
+heap-late-gen-ip054-104162	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 104162
+heap-late-gen-ip054-104246	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 104246
+heap-late-gen-ip054-105374	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 105374
+heap-late-gen-ip054-105648	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 105648
+heap-late-gen-ip054-105850	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 105850
+heap-late-gen-ip054-105903	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only gen-ip054 --nodes 105903
+heap-late-mas74-43378	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43378
+heap-late-mas74-43475	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43475
+heap-late-mas74-43524	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43524
+heap-late-mas74-43676	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43676
+heap-late-mas74-43692	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43692
+heap-late-mas74-43733	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas74 --nodes 43733
+heap-late-mas76-47768	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47768
+heap-late-mas76-47838	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47838
+heap-late-mas76-47891	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47891
+heap-late-mas76-47937	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47937
+heap-late-mas76-47943	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47943
+heap-late-mas76-47977	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only mas76 --nodes 47977
+heap-late-pk1-33230	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33230
+heap-late-pk1-33317	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33317
+heap-late-pk1-33464	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33464
+heap-late-pk1-33471	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33471
+heap-late-pk1-33534	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33534
+heap-late-pk1-33541	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only pk1 --nodes 33541
+heap-late-sp98ir-321	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only sp98ir --nodes 321
+heap-late-sp98ir-322	jkopt-heap	aa26f004	fcd032ca	--panel compact --orders original --only sp98ir --nodes 322
+heap-early-ordered	jkopt-heap	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form ordered --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+heap-early-expanded	jkopt-heap	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form expanded --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+heap-early-mixed-origins	jkopt-heap	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-origins --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
+heap-early-mixed-prices	jkopt-heap	63c6d9ec	fcd032ca	--panel compact --only gmu-35-40 gmu-35-50 --form mixed-prices --orders 644721 7703381 2298437 9469623 1268443 5863149 8832157 4135713 --nodes 1
