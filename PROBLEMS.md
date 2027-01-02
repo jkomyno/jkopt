@@ -443,13 +443,25 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   kept every LP and QP answer and reduced explicit simplex time in
   all eight paired rounds. The next 30 sample passes kept every
   pivot count, 24/24 audited results and 23/24 supplied results.
+- [x] **Combine prices and balances expressed in different units.**
+  [Proportional copies](benchmarks/milp-conversions.md) raised the
+  audited score from 58/480 to 480/480 on two new layouts. All
+  50 sample passes held 24/24 audited and 23/24 supplied. On 144
+  allocation pairs, requested bytes fell 98.65%. Three missed
+  proofs in 944 generated trials led to a change in the order of
+  operations for private charges. A rerun including fresh models
+  matched 1,568/1,568 purchase optima without an LP.
 - [ ] **Close more of the compact panel.** The
-  [nine original rounds](benchmarks/milp-production.md#grouping-sparse-prices)
-  reached 61/72 supplied and 65/72 audited. Seven models still
-  timed out each round. They were `gen-ip002`, `gen-ip021`,
-  `gen-ip054`, `mas74`, `mas76`, `pk1` and `sp98ir`. In the last
-  three rounds seven bounds improved, four worsened and ten tied.
-  Replays at all 38 distinct LP limits matched exactly.
+  [latest three rounds](benchmarks/milp-conversions.md#wider-controls)
+  matched the [previous nine](benchmarks/milp-production.md#grouping-sparse-prices)
+  at 61/72 supplied and 65/72 audited. Seven models still timed
+  out each round. They were `gen-ip002`, `gen-ip021`, `gen-ip054`,
+  `mas74`, `mas76`, `pk1` and `sp98ir`. In the latest three rounds,
+  one bound improved, 11 weakened and nine tied. Replays matched
+  at all 38 distinct LP limits. Changing units alone held that
+  score. With other changes the score fell to 60/72 supplied and
+  63/72 audited. `neos-3754480-nidda` also timed out and `glass4`
+  reported a numerical error.
   The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` closed on
   all 84 transformed trials. Its median time to the first point
