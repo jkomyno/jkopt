@@ -12,14 +12,16 @@ type Bills = [i64; TESTS];
 
 struct OptionCost {
     plan: Plan,
-    loss: Bills,
+    // Index into Screen::losses. At most CLIENTS * 1025 * TESTS
+    // entries are appended between resets.
+    first: u32,
 }
 
 #[derive(Default)]
 struct Line {
     customer: usize,
     later: u16,
-    choices: Vec<OptionCost>,
+    choices: std::ops::Range<usize>,
 }
 
 // The screen enumerates visits. Delay billing and splitting
@@ -42,6 +44,10 @@ impl Candidate {
 pub(super) struct Screen {
     prices: Vec<Prices>,
     lines: [Line; CLIENTS],
+    // All the choices in a pass use the same set of tariffs. A
+    // stock-only pass can need just one or five of them.
+    losses: Vec<i64>,
+    options: Vec<OptionCost>,
 }
 
 impl Screen {
@@ -132,6 +138,14 @@ impl Screen {
 
         let n = model.customers.len();
         let lines = &mut self.lines[..n];
+        let losses = &mut self.losses;
+        losses.clear();
+        // Reserve four choices per customer, as for individual
+        // small vectors. Most customers never need more room.
+        losses.reserve(4 * n * k);
+        let options = &mut self.options;
+        options.clear();
+        options.reserve(4 * n);
 
         for (i, (c, line)) in model.customers.iter().zip(lines.iter_mut()).enumerate() {
             if (budget.stop)() {
@@ -152,7 +166,7 @@ impl Screen {
 
             let mut max = 0;
             line.customer = i;
-            line.choices.clear();
+            let begin = options.len();
             c.profiles(data.days, allow, price, 1, |_, gain| {
                 max = max.max(gain);
             });
@@ -162,42 +176,62 @@ impl Screen {
             // plan at every tariff, including unfavorable negative gains.
             let mut top = [i64::MIN; TESTS];
             c.profiles(data.days, allow, price, slack, |plan, gain| {
-                if plan.full & dominated != 0 || max - gain >= slack || line.choices.len() > 1024 {
+                if plan.full & dominated != 0 || max - gain >= slack || options.len() - begin > 1024
+                {
                     return;
                 }
 
-                let mut loss = [0; TESTS];
+                let first = losses.len() as u32;
 
                 for (j, &p) in self.prices.iter().enumerate() {
-                    loss[j] = if j == 0 {
+                    let v = if j == 0 {
                         gain
                     } else {
                         c.evaluate(data.days, plan, p)
                     };
-                    top[j] = top[j].max(loss[j]);
+                    top[j] = top[j].max(v);
+                    losses.push(v);
                 }
-                line.choices.push(OptionCost { plan, loss });
+
+                options.push(OptionCost { plan, first });
             });
 
-            if line.choices.len() > 1024 {
+            if options.len() - begin > 1024 {
                 return None;
+            }
+
+            line.choices = begin..options.len();
+
+            if line.choices.is_empty() {
+                return Some(());
             }
 
             for (bound, v) in start.iter_mut().zip(top).take(k) {
                 *bound -= v;
             }
 
-            for cost in &mut line.choices {
-                for (v, max) in cost.loss.iter_mut().zip(top).take(k) {
+            for cost in &options[line.choices.clone()] {
+                for (v, &max) in losses[cost.first as usize..].iter_mut().zip(&top).take(k) {
                     *v = max - *v;
                 }
             }
         }
 
         for line in &mut *lines {
-            line.choices
-                .retain(|c| (0..k).all(|j| c.loss[j] + start[j] < cutoff));
-            line.choices.sort_unstable_by_key(|c| c.loss[0]);
+            let slice = &mut options[line.choices.clone()];
+            let mut size = 0;
+
+            for i in 0..slice.len() {
+                let first = slice[i].first as usize;
+
+                if (0..k).all(|j| losses[first + j] + start[j] < cutoff) {
+                    slice.swap(size, i);
+                    size += 1;
+                }
+            }
+
+            line.choices.end = line.choices.start + size;
+            slice[..size].sort_unstable_by_key(|c| losses[c.first as usize]);
 
             if line.choices.is_empty() {
                 return Some(());
@@ -217,7 +251,7 @@ impl Screen {
             line.later = possible;
 
             if required != 0 {
-                for cost in &line.choices {
+                for cost in &options[line.choices.clone()] {
                     possible |= cost.plan.cheap;
                 }
             }
@@ -238,6 +272,8 @@ impl Screen {
             data,
             allow,
             prices: &self.prices,
+            losses,
+            options,
             constrained,
         };
         walk.visit(lines, &start, required)?;
@@ -257,6 +293,8 @@ struct Walk<'a, 'b> {
     data: &'a Trucks,
     allow: u16,
     prices: &'a [Prices],
+    losses: &'a [i64],
+    options: &'a [OptionCost],
     constrained: u16,
     allocation: [Plan; CLIENTS],
 }
@@ -330,14 +368,16 @@ impl Walk<'_, '_> {
 
         let mut next = [0; TESTS];
 
-        'p: for p in &line.choices {
+        'p: for p in &self.options[line.choices.clone()] {
             self.visits += 1;
 
             if self.visits > 4_000_000 || (self.visits.is_multiple_of(1024) && (self.budget.stop)())
             {
                 return None;
             }
-            if p.loss[0] + cost[0] >= self.cutoff {
+            let loss = &self.losses[p.first as usize..];
+
+            if loss[0] + cost[0] >= self.cutoff {
                 break;
             }
 
@@ -347,7 +387,7 @@ impl Walk<'_, '_> {
                 continue;
             }
 
-            for ((out, c), delta) in next.iter_mut().zip(cost).zip(&p.loss).take(self.k) {
+            for ((out, c), delta) in next.iter_mut().zip(cost).zip(loss).take(self.k) {
                 let v = c + delta;
 
                 if v >= self.cutoff {
