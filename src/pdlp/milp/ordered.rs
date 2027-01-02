@@ -145,20 +145,23 @@ pub(super) fn solve(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Opti
         return transitions::solve(p, ids, stop);
     }
 
-    // At most 16 * 2^16 entries (8 MiB) and 17 selected costs plus
-    // the offset. All partial sums of these integers are exact in f64.
+    // At most 16 * 2^16 entries (8 MiB).
     if !(3..=16).contains(&n)
         || ids.len() < n + 1
         || ids.len() > 1024
         || p.num_rows() > 4096
         || p.constraints().nnz() > 50_000
         || stop()
-        || p.objective()
-            .iter()
-            .copied()
-            .chain([p.offset()])
-            .any(|c| c.fract() != 0. || c.abs() > (1_u64 << 48) as f64)
     {
+        return None;
+    }
+
+    // A unit charge on an assignment equation can be fractional.
+    // Each path adds at most 17 prices and the offset. Bounding them
+    // in common binary ticks keeps every partial sum exact in f64.
+    let limit = super::units::price_tick(p)? * (1_u64 << 48) as f64;
+
+    if p.offset().abs() > limit || p.objective().iter().any(|c| c.abs() > limit) {
         return None;
     }
 
@@ -336,6 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn exact_prices_on_assignment_rows_preserve_every_tour() {
+        for n in 3..=7 {
+            for maximize in [false, true] {
+                let (mut p, ids, expected) = example(n, n, maximize);
+                let mut cost: Vec<_> = p.objective().iter().map(|&v| v / 4.).collect();
+                let mut offset = p.offset() / 4.;
+
+                for i in 0..2 * (n + 1) {
+                    let charge = (i as f64 - n as f64) / 8.;
+
+                    for &j in p.constraints().row(i).0 {
+                        cost[j as usize] += charge;
+                    }
+
+                    offset -= charge;
+                }
+                p.set_objective(cost).unwrap();
+                p.set_offset(offset).unwrap();
+                let point = solve(&p, &ids, || false).unwrap();
+                assert_eq!(point.objective, expected / 4.);
+                assert_eq!(point.violation, 0.);
+            }
+        }
+    }
+
+    #[test]
     fn missing_order_or_degree_and_invalid_lifts_do_not_prove_a_cost() {
         let (p, ids, _) = example(5, 1, false);
         assert!(solve(&p, &ids, || false).is_some());
@@ -361,7 +390,7 @@ mod tests {
         let mut cost = p.objective().to_vec();
         bad = p.clone();
 
-        for change in [0.25, (1_u64 << 48) as f64 + 1.] {
+        for change in [f64::from_bits(1), f64::EPSILON, (1_u64 << 48) as f64 + 1.] {
             cost[0] = change;
             bad.set_objective(cost.clone()).unwrap();
             assert!(solve(&bad, &ids, || false).is_none());
