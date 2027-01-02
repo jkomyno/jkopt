@@ -426,6 +426,10 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_combined_forms(self):
+        self.check_saved_suite("combined", 44, (2797, 2910, 2784, 2897))
+        self.check_sample_layouts("combined", 77, 70, new_forms=("combined",))
+
     def test_independent_budgets_and_private_slacks(self):
         self.check_saved_suite("directions", 111, (4960, 5322, 4513, 4846))
         self.check_sample_layouts("directions", 50, 43)

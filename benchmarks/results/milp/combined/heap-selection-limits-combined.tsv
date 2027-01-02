@@ -1,0 +1,49 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	combined	11953027	1	jkopt	selections-cover-167470783	Infeasible				0	0	128	34167	18760
+1	combined	11953027	1	baseline	selections-cover-167470783	Infeasible				0	0	128	34167	18760
+1	combined	11953027	1	baseline	selections-conflicts-167470783	Optimal	12	12	0.000000000000006217248937900877	0	0	132	36023	19328
+1	combined	11953027	1	jkopt	selections-conflicts-167470783	Optimal	12	12	0.000000000000006217248937900877	0	0	132	36023	19328
+1	combined	11953027	1	jkopt	selections-targets-167470783	Optimal	14	14	0.0000000000000163202784619898	0	0	112	16998	8532
+1	combined	11953027	1	baseline	selections-targets-167470783	Optimal	14	14	0.0000000000000163202784619898	0	0	112	16998	8532
+1	combined	11953027	1	baseline	selections-cover-167470784	Optimal	3	3	0.000000000000009325873406851315	0	0	131	39291	22224
+1	combined	11953027	1	jkopt	selections-cover-167470784	Optimal	3	3	0.000000000000009325873406851315	0	0	131	39291	22224
+1	combined	11953027	1	jkopt	selections-conflicts-167470784	Optimal	40	40	0	0	0	137	45295	25348
+1	combined	11953027	1	baseline	selections-conflicts-167470784	Optimal	40	40	0	0	0	137	45295	25348
+1	combined	11953027	1	baseline	selections-targets-167470784	Infeasible				0	0	106	17256	9060
+1	combined	11953027	1	jkopt	selections-targets-167470784	Infeasible				0	0	106	17256	9060
+1	combined	11953027	1	jkopt	selections-cover-167470785	Optimal	22	22	0.000000000000003885780586188048	0	0	134	49193	29124
+1	combined	11953027	1	baseline	selections-cover-167470785	Optimal	22	22	0.000000000000003885780586188048	0	0	134	49193	29124
+1	combined	11953027	1	baseline	selections-conflicts-167470785	Optimal	60	60	0.0000000000000046629367034256575	0	0	140	61439	37176
+1	combined	11953027	1	jkopt	selections-conflicts-167470785	Optimal	60	60	0.0000000000000046629367034256575	0	0	140	61439	37176
+1	combined	11953027	1	jkopt	selections-targets-167470785	Optimal	76	76	0	0	0	114	21418	10968
+1	combined	11953027	1	baseline	selections-targets-167470785	Optimal	76	76	0	0	0	114	21418	10968
+1	combined	11953027	1	baseline	selections-cover-167470786	Optimal	22	22	0	0	0	130	39195	22224
+1	combined	11953027	1	jkopt	selections-cover-167470786	Optimal	22	22	0	0	0	130	39195	22224
+1	combined	11953027	1	jkopt	selections-conflicts-167470786	Optimal	12	12	0	0	0	126	31940	16776
+1	combined	11953027	1	baseline	selections-conflicts-167470786	Optimal	12	12	0	0	0	126	31940	16776
+1	combined	11953027	1	baseline	selections-targets-167470786	Infeasible				0	0	106	16824	8628
+1	combined	11953027	1	jkopt	selections-targets-167470786	Infeasible				0	0	106	16824	8628
+1	combined	4157029	1	baseline	selections-cover-167470783	Infeasible				0	0	127	35394	19300
+1	combined	4157029	1	jkopt	selections-cover-167470783	Infeasible				0	0	127	35394	19300
+1	combined	4157029	1	jkopt	selections-conflicts-167470783	Optimal	12	12	0	0	0	129	36882	19868
+1	combined	4157029	1	baseline	selections-conflicts-167470783	Optimal	12	12	0	0	0	129	36882	19868
+1	combined	4157029	1	baseline	selections-targets-167470783	Optimal	14	14	0	0	0	114	17280	9196
+1	combined	4157029	1	jkopt	selections-targets-167470783	Optimal	14	14	0	0	0	114	17280	9196
+1	combined	4157029	1	jkopt	selections-cover-167470784	Optimal	3	3	0	0	0	130	41402	23072
+1	combined	4157029	1	baseline	selections-cover-167470784	Optimal	3	3	0	0	0	130	41402	23072
+1	combined	4157029	1	baseline	selections-conflicts-167470784	Optimal	40	40	0	0	0	137	47944	26312
+1	combined	4157029	1	jkopt	selections-conflicts-167470784	Optimal	40	40	0	0	0	137	47944	26312
+1	combined	4157029	1	jkopt	selections-targets-167470784	Infeasible				0	0	105	17290	9808
+1	combined	4157029	1	baseline	selections-targets-167470784	Infeasible				0	0	105	17290	9808
+1	combined	4157029	1	baseline	selections-cover-167470785	Optimal	22	22	0	0	0	135	52006	30196
+1	combined	4157029	1	jkopt	selections-cover-167470785	Optimal	22	22	0	0	0	135	52006	30196
+1	combined	4157029	1	jkopt	selections-conflicts-167470785	Optimal	60	60	0.000000000000004440892098500626	0	0	140	68042	40040
+1	combined	4157029	1	baseline	selections-conflicts-167470785	Optimal	60	60	0.000000000000004440892098500626	0	0	140	68042	40040
+1	combined	4157029	1	baseline	selections-targets-167470785	Optimal	76	76	0	0	0	116	23067	11860
+1	combined	4157029	1	jkopt	selections-targets-167470785	Optimal	76	76	0	0	0	116	23067	11860
+1	combined	4157029	1	jkopt	selections-cover-167470786	Optimal	22	22	0.000000000000001942890293094024	0	0	130	41402	23072
+1	combined	4157029	1	baseline	selections-cover-167470786	Optimal	22	22	0.000000000000001942890293094024	0	0	130	41402	23072
+1	combined	4157029	1	baseline	selections-conflicts-167470786	Optimal	12	12	0.000000000000024868995751603507	0	0	129	35759	18084
+1	combined	4157029	1	jkopt	selections-conflicts-167470786	Optimal	12	12	0.000000000000024868995751603507	0	0	129	35759	18084
+1	combined	4157029	1	jkopt	selections-targets-167470786	Infeasible				0	0	105	16858	9376
+1	combined	4157029	1	baseline	selections-targets-167470786	Infeasible				0	0	105	16858	9376

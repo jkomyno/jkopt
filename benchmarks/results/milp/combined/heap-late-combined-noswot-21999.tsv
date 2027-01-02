@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	combined	15365891	21999	jkopt	noswot	NodeLimit	-41	-43	0.00000000000006750155989720952	21999	163669	178236	103772436	4388424
+1	combined	15365891	21999	baseline	noswot	NodeLimit	-41	-43	0.00000000000006750155989720952	21999	163669	178236	103772436	4388424

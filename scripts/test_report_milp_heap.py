@@ -749,18 +749,69 @@ class HeapRecord(unittest.TestCase):
         self.assertEqual(changed, {("heap-previous-mixed", "NodeLimit", "3916"),
                                    ("heap-previous-retry", "Optimal", "8398")})
 
-    def test_independent_budgets_and_private_slacks(self):
+    def timeout_limits(self, suite, tables):
         import csv
-        from check_milp_forms import inputs
 
-        # Replay every distinct LP count from the paired timeouts.
         limits = set()
-        for table in ("compact", "timed-compact-units", "timed-compact-mixed-units"):
-            with (TABLES / "directions" / f"{table}.tsv").open() as stream:
+        for table in tables:
+            with (TABLES / suite / f"{table}.tsv").open() as stream:
                 rows = csv.DictReader(stream, delimiter="\t")
                 for pair in zip(rows, rows, strict=True):
                     if all(r["status"] == "TimeLimit" for r in pair):
-                        limits.update((r["form"], r["name"], r["nodes"]) for r in pair)
+                        limits.update((r["form"], r["order"], r["name"], r["nodes"]) for r in pair)
+        return limits
+
+    def replay_limit(self, limits, run, row):
+        options = run["options"].split()
+        form = options[options.index("--form") + 1] if "--form" in options else "ordered"
+        order = options[options.index("--orders") + 1]
+        limits.remove((form, order, row["name"], row["nodes"]))
+
+    def test_combined_forms(self):
+        from collections import Counter
+
+        limits = self.timeout_limits("combined", ("compact", "timed-compact-combined"))
+        self.assertEqual(len(limits), 70)
+        recovered = Counter()
+        increases = Counter()
+        for run, case, a, b in self.saved_pairs("combined", 90, (1256, 73, 72, 9)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+                self.assertEqual(a["peak_live_bytes"], b["peak_live_bytes"], tag)
+            if name == "heap-extra-leaves":
+                if int(b["iterations"]) > int(a["iterations"]):
+                    increases[b["name"]] += 1
+                if b["name"] == "dell":
+                    self.assertEqual(b["status"], "Infeasible", tag)
+                else:
+                    self.check_optimum(case, b, tag)
+            elif name in ("heap-combined", "heap-compact-combined") and a["status"] != b["status"]:
+                self.assertEqual(a["status"], "NodeLimit", tag)
+                self.check_optimum(case, b, tag)
+                self.assertLessEqual(int(b["nodes"]), int(a["nodes"]), tag)
+                recovered[b["name"]] += 1
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], tag)
+                if case["manifest"] == "generated":
+                    self.assertEqual(a, b, tag)
+                    self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                    if case["status"] == "inf":
+                        self.assertEqual(b["status"], "Infeasible", tag)
+                    else:
+                        self.check_optimum(case, b, tag)
+        self.assertFalse(limits)
+        self.assertEqual(increases, {"qnet1": 2, "dell": 1})
+        self.assertEqual(recovered, {"qnet1": 7, "neos-480878": 3, "neos-3627168-kasai": 1})
+
+    def test_independent_budgets_and_private_slacks(self):
+        from check_milp_forms import inputs
+
+        limits = self.timeout_limits(
+            "directions", ("compact", "timed-compact-units", "timed-compact-mixed-units")
+        )
         self.assertEqual(len(limits), 66)
         references = {case["name"]: exact for case, exact in inputs("compact")}
         gained = failed = 0
@@ -769,9 +820,7 @@ class HeapRecord(unittest.TestCase):
             tag = (name, b["name"])
             self.assertLessEqual(int(b["nodes"]), int(a["nodes"]), tag)
             if name.startswith("heap-late-"):
-                options = run["options"].split()
-                form = options[options.index("--form") + 1] if "--form" in options else "ordered"
-                limits.remove((form, b["name"], b["nodes"]))
+                self.replay_limit(limits, run, b)
                 self.assertEqual(a, b, tag)
             elif case["manifest"] == "generated":
                 if case["status"] == "inf":

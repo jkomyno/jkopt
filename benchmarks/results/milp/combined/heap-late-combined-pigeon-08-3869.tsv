@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	combined	15365891	3869	jkopt	pigeon-08	NodeLimit	-7000	-8000.000000000001	0.0000000000007958078640513122	3869	58483	121814	260755774	3656477
+1	combined	15365891	3869	baseline	pigeon-08	NodeLimit	-7000	-8000.000000000001	0.0000000000007958078640513122	3869	58483	121814	260755774	3656477
