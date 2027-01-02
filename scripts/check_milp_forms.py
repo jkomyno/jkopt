@@ -129,6 +129,7 @@ GENERATED = (
     "ramp-permits",
     "reserves",
     "lot-network",
+    "same-day",
 )
 FIELDS = (
     "round",
@@ -203,6 +204,10 @@ def generated(seed, count, panel="generated"):
             "scaled-transport": check_transport.SUITES + check_transport.EXTENDED,
         }[panel]
         families = [(check_transport, suite) for suite in suites]
+    elif panel == "same-day":
+        import check_same_day
+
+        families = [(check_same_day, suite) for suite in check_same_day.SUITES]
     elif panel == "lot-network":
         import check_lot_network
 

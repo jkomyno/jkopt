@@ -182,6 +182,39 @@ class FormsTest(unittest.TestCase):
                         best = cost if best is None else min(cost, best)
                 self.assertEqual(lots.optimum(network), best, (flags, limit))
 
+    def test_same_day_costs_match_small_vehicle_enumeration(self):
+        import check_same_day as same_day
+        import check_shared_vehicles as fleet
+
+        for n, goods, sizes in [(1, 2, (1, 2)), (2, 2, (1, 1)), (1, 4, (1, 1))]:
+            demand = (1,) * (n * goods)
+            regular = fleet.Truck(2, (13, 17)[:n])
+            capacities = (2, 4) if sizes == (1, 2) else (1, 2)
+            for capacity in capacities:
+                discount = fleet.Truck(capacity, (7, 9)[:n])
+                day = fleet.Date(
+                    demand, (300,) * len(demand),
+                    tuple(fleet.by_class(demand, n)), (discount, regular, regular),
+                )
+                data = fleet.Schedule(n, sizes, [day, day], False)
+                self.assertEqual(same_day.optimum(data), fleet.optimum(data))
+                free = day._replace(penalty=(0,) * len(demand))
+                delayed = data._replace(days=[free, free])
+                self.assertEqual(fleet.optimum(delayed), 0)
+                with self.assertRaises(ValueError):
+                    same_day.optimum(delayed)
+
+    def test_same_day_cases_survive_combined_rewrites(self):
+        import check_same_day as same_day
+
+        cases = list(generated(729149, 1, "same-day"))
+        for suite, (case, _) in zip(same_day.SUITES, cases, strict=True):
+            model = same_day.generate(729149, suite)
+            self.assertEqual(case["original"], same_day.mps(model))
+            self.assertEqual(int(case["objective"]), same_day.optimum(model))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "combined", 978425)
+
     def test_lot_network_suites_include_resource_infeasibility(self):
         import check_lot_network as lots
 
