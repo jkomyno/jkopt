@@ -771,6 +771,90 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual(row["nodes"], limit)
         limits.remove((form, order, row["name"], limit))
 
+    def test_fleet_busy(self):
+        from collections import Counter
+
+        suite = "fleet-busy"
+        limits = self.timeout_limits(suite, ("compact", "timed-new"))
+        self.assertEqual(len(limits), 72)
+        budgets = Counter()
+        new = Counter()
+        previous = Counter()
+        memory = ("allocations", "total_bytes", "peak_live_bytes")
+        costs = Counter()
+        early = {
+            8: (304, None, 2567433.3515625),
+            16: (2855, None, 2584165.01171875),
+            24: (6769, 2612710, 2586222.366666666),
+            27: (7709, 2612710, 2593328.1),
+        }
+        for run, case, a, b in self.saved_pairs(suite, 160, (6539, 21, 38, 6)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            panel = run["options"].split("--panel ")[-1].split()[0]
+            if panel in ("fleet-busy", "fleet-discounts"):
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                new[panel, a["status"]] += 1
+                self.assertLess(int(b["total_bytes"]), int(a["total_bytes"]), tag)
+                for key in ("allocations", "peak_live_bytes"):
+                    if int(b[key]) > int(a[key]):
+                        new[panel, key] += 1
+                continue
+            if b["name"].startswith("fleet_stock-"):
+                for key in a:
+                    if key in memory:
+                        self.assertLessEqual(int(b[key]), int(a[key]), (tag, key))
+                        if int(b[key]) < int(a[key]):
+                            previous[key] += 1
+                    else:
+                        self.assertEqual(a[key], b[key], (tag, key))
+                continue
+            if b["name"] != "neos-4954672-berkel":
+                self.assertEqual(a, b, tag)
+                continue
+            args = run["options"].split()
+            cap = int(args[args.index("--nodes") + 1])
+            budgets[cap] += 1
+            if cap >= 41:
+                self.check_optimum(case, a, tag)
+                self.assertEqual((a["nodes"], a["iterations"]), ("41", "9000"), tag)
+            else:
+                self.assertEqual((a["status"], int(a["nodes"])), ("NodeLimit", cap), tag)
+            if cap >= 28:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("28", "8767"), tag)
+                for key in memory:
+                    self.assertLess(int(b[key]), int(a[key]), (tag, key))
+            else:
+                work, cost, bound = early[cap]
+                self.assertEqual((b["status"], int(b["nodes"])), ("NodeLimit", cap), tag)
+                self.assertEqual(int(b["iterations"]), work, tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                if cost is None:
+                    self.assertEqual(a["objective"], b["objective"], tag)
+                    costs[cap, float(b["objective"])] += 1
+                else:
+                    self.assertAlmostEqual(float(b["objective"]), cost, delta=1e-8, msg=tag)
+                self.assertAlmostEqual(float(b["bound"]), bound, delta=1e-8, msg=tag)
+                self.assertGreater(float(b["bound"]), float(a["bound"]), tag)
+                self.assertLessEqual(float(b["objective"]), float(a["objective"]), tag)
+        self.assertFalse(limits)
+        expected = {2657414: 2, 2665774: 1, 2670361: 4, 2674920: 4, 2753077: 6, 2757636: 2}
+        self.assertEqual(costs, {(cap, k): v for cap in (8, 16) for k, v in expected.items()})
+        self.assertEqual(previous, {"allocations": 969, "total_bytes": 969, "peak_live_bytes": 521})
+        self.assertEqual(new, {
+            ("fleet-busy", "Optimal"): 635, ("fleet-busy", "NodeLimit"): 645,
+            ("fleet-discounts", "Optimal"): 184, ("fleet-discounts", "NodeLimit"): 446,
+            ("fleet-busy", "allocations"): 2, ("fleet-busy", "peak_live_bytes"): 1,
+        })
+        self.assertEqual(budgets, {
+            **dict.fromkeys((8, 16, 24, 27, 28, 32, 34, 40, 41, 42, 43, 512), 19),
+            44: 16, 48: 16, 55: 16, 64: 25, 128: 3,
+        })
+
     def test_fleet_pools(self):
         from collections import Counter
 

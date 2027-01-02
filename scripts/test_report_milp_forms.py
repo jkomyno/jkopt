@@ -426,6 +426,10 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_fleet_busy(self):
+        self.check_saved_suite("fleet-busy", 98, (8416, 8556, 7261, 7401))
+        self.check_sample_layouts("fleet-busy", 96, 89)
+
     def test_fleet_pools(self):
         self.check_saved_suite("fleet-pools", 79, (6304, 6438, 5000, 5134))
         self.check_sample_layouts("fleet-pools", 90, 83)

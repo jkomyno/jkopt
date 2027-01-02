@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	combined	337918289	1431	jkopt	ran14x18-disj-8	NodeLimit	5534	3484.5129992235516	0.0000000001999996954625694	1431	35782	165500	345808441	5372162
+1	combined	337918289	1431	baseline	ran14x18-disj-8	NodeLimit	5534	3484.5129992235516	0.0000000001999996954625694	1431	35782	165500	345808441	5372162
