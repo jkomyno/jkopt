@@ -3338,7 +3338,8 @@ fn search(
     let mut cover_queue = false;
     let (mut lower, mut upper) = (Vec::new(), Vec::new());
     let mut spare = Default::default();
-    let mut rins = (!nested).then(|| rins::Rins::new(&lo, &hi, start, node_limit));
+    let mut rins = (!nested && rins::Rins::available(node_limit))
+        .then(|| rins::Rins::new(&lo, &hi, start, node_limit));
 
     // Give the tree time to close easy schedules. On short deadlines
     // use the last eighth for pair moves on any remaining incumbents.

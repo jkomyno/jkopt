@@ -66,6 +66,11 @@ pub(super) struct Rins {
 }
 
 impl Rins {
+    // The first possible restriction follows at least one tree LP.
+    pub(super) fn available(limit: u64) -> bool {
+        limit.saturating_sub(1) / u64::from(SHARE) >= MIN_NODES
+    }
+
     pub(super) fn new(lo: &[f64], hi: &[f64], start: Instant, node_limit: u64) -> Self {
         Self {
             lo: lo.to_vec(),
@@ -296,22 +301,33 @@ impl Neighborhood {
             return None;
         }
 
-        let columns = (0..n).filter(|&j| !fixed[j]).collect::<Vec<_>>();
+        let mut columns = Vec::with_capacity(n - count);
+        columns.extend((0..n).filter(|&j| !fixed[j]));
 
-        let mut index = vec![usize::MAX; n];
+        let mut index = vec![u32::MAX; n];
 
         for (k, &j) in columns.iter().enumerate() {
-            index[j] = k;
+            index[j] = k as u32;
         }
 
         // Move the fixed activity of each row into its bounds and drop rows
         // left without a free column. The incumbent satisfies those.
         let rows = p.row_bounds();
-        let (mut lower, mut upper, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+        // Removing columns preserves their relative order and uniqueness.
+        // Count surviving entries once, then fill the sparse arrays in order.
+        let a = p.constraints();
+        let kept = a.col_idx().iter().filter(|&&j| !fixed[j as usize]).count();
+        let mut indices = Vec::with_capacity(kept);
+        let mut weights = Vec::with_capacity(kept);
+        let mut ptr = Vec::with_capacity(a.nrows() + 1);
+        let mut lower = Vec::with_capacity(a.nrows());
+        let mut upper = Vec::with_capacity(a.nrows());
 
-        for i in 0..p.num_rows() {
-            let (cols, values) = p.constraints().row(i);
-            let before = entries.len();
+        ptr.push(0);
+
+        for i in 0..a.nrows() {
+            let (cols, values) = a.row(i);
+            let mut retain = false;
             let mut shift = 0.;
 
             for (&j, &v) in cols.iter().zip(values) {
@@ -320,11 +336,17 @@ impl Neighborhood {
                 if fixed[j] {
                     shift += v * x[j];
                 } else {
-                    entries.push((lower.len(), index[j], v));
+                    retain = true;
+
+                    if v != 0. {
+                        indices.push(index[j]);
+                        weights.push(v);
+                    }
                 }
             }
 
-            if entries.len() > before {
+            if retain {
+                ptr.push(indices.len() as u32);
                 lower.push(rows.lower()[i] - shift);
                 upper.push(rows.upper()[i] - shift);
             }
@@ -345,7 +367,7 @@ impl Neighborhood {
 
         let problem = build(
             pick(c),
-            Csr::from_triplets(lower.len(), columns.len(), entries).ok()?,
+            Csr::from_raw_parts(lower.len(), columns.len(), ptr, indices, weights).ok()?,
             Bounds::new(lower, upper).ok()?,
             Bounds::new(pick(lo), pick(hi)).ok()?,
         )
@@ -362,7 +384,7 @@ impl Neighborhood {
         let integers = integers
             .iter()
             .filter(|&&j| !fixed[j])
-            .map(|&j| index[j])
+            .map(|&j| index[j] as usize)
             .collect();
 
         Some((
@@ -389,6 +411,57 @@ impl Neighborhood {
 mod tests {
     use super::super::{Duration, MilpMethod, MilpStatus};
     use super::*;
+
+    #[test]
+    fn a_restriction_needs_the_root_and_a_share_of_the_remaining_nodes() {
+        let minimum = u64::from(SHARE) * MIN_NODES;
+        assert!(!Rins::available(0));
+        assert!(!Rins::available(minimum));
+        assert!(Rins::available(minimum + 1));
+    }
+
+    #[test]
+    fn restricting_sorted_rows_keeps_the_incumbent_and_empty_free_rows() {
+        // Fix x = 1. Its equality disappears. A stored zero in y
+        // leaves an empty row after removing the fixed activity.
+        let p = Problem::maximize(
+            vec![1., 2., -4.],
+            Csr::from_raw_parts(
+                3,
+                3,
+                vec![0, 1, 3, 6],
+                vec![0, 0, 1, 0, 1, 2],
+                vec![1., -2., 0., 4., -1., 2.],
+            )
+            .unwrap(),
+            Bounds::new(vec![1., -3., 1.], vec![1., -2., 7.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![2.; 3]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-3.)
+        .unwrap();
+        let b = p.var_bounds();
+        let incumbent = candidate(&p, vec![1., 1., 0.5], &[1, 0], 0.).unwrap();
+        let (sub, seed) = Neighborhood::fix(
+            &p,
+            &[1, 0],
+            b.lower(),
+            b.upper(),
+            &[true, false, false],
+            &incumbent,
+        )
+        .unwrap();
+
+        let model = &sub.problem;
+        assert_eq!(sub.integers, [0]);
+        assert_eq!(model.constraints().row_ptr(), [0, 0, 2]);
+        assert_eq!(model.constraints().col_idx(), [0, 1]);
+        assert_eq!(model.constraints().values(), [-1., 2.]);
+        assert_eq!(model.row_bounds().lower(), [-1., -3.]);
+        assert_eq!(model.row_bounds().upper(), [0., 3.]);
+        assert_eq!(model.objective_value(&seed.x), incumbent.objective);
+        assert_eq!(sub.expand(&incumbent.x, seed.x), incumbent.x);
+    }
 
     #[test]
     fn allowance_shrinks_only_after_repeated_expensive_misses() {
