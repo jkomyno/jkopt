@@ -27,11 +27,11 @@ from report_miplib_progress import BENCH, ROOT, manifest
 SAMPLE = BENCH / "results/sampling/2026-12-25/rows.jsonl"
 SLACK_FORMS = ("slack", "expanded", "mixed", "mixed-objective")
 COMPLEMENTED = ("complement", "mixed-complement")
-REPRICED = ("prices", "mixed-prices")
-COPIED = ("copies", "units", "mixed-copies", "mixed-prices", "mixed-units")
+REPRICED = ("prices", "mixed-prices", "combined")
+COPIED = ("copies", "units", "mixed-copies", "mixed-prices", "mixed-units", "combined")
 RECOURSE = ("recourse-sample", "recourse-holdout", "recourse-stress", "recourse-validation")
 GENERAL_ONLY = ("origins", "positive-origins")
-ORIGINS = (*GENERAL_ONLY, "mixed-origins")
+ORIGINS = (*GENERAL_ONLY, "mixed-origins", "combined")
 SHIFTED = ("shifted", "mixed-shifted", "mixed-copies", "mixed-prices", "mixed-units", *ORIGINS)
 PROJECTED = (*SLACK_FORMS, "objective", *COMPLEMENTED, *SHIFTED, "copies", "units", "prices")
 GENERATED = (
@@ -169,7 +169,7 @@ FIELDS = (
 def fields_for(style):
     fields = (*FIELDS, "translated") if style in SHIFTED else FIELDS
     if style in ORIGINS:
-        return (*fields, "general_shifts")
+        fields = (*fields, "general_shifts")
     fields = (*fields, "copies") if style in COPIED else fields
     return (*fields, "repriced") if style in REPRICED else fields
 
@@ -677,10 +677,12 @@ def form(original, target, style, order, *, fields=None):
             vary(source, target, int(order), duplicate=True, split=True, odd=True)
             source = target
         add_slacks(source, target, int(order), partial=style.startswith("mixed"))
-        if style.startswith("mixed-"):
+        if style.startswith("mixed-") or style == "combined":
             add_objective(target, target, int(order))
         if style in COPIED:
-            copies = add_copies(target, target, int(order), expected[2], units=style == "mixed-units")
+            copies = add_copies(
+                target, target, int(order), expected[2], units=style in ("mixed-units", "combined")
+            )
     elif style in ("split", "odd"):
         vary(
             original, target, int(order), duplicate=True, split=True, odd=style == "odd"

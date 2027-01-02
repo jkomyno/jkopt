@@ -89,6 +89,38 @@ class FormsTest(unittest.TestCase):
         bad = [(terms, value, -multiplier)]
         self.assertNotEqual(restore_prices(parsed, bad), expected)
 
+    def test_combined_changes_reverse_in_order_and_recheck_the_price(self):
+        from check_milp_forms import fields_for
+
+        self.model.write_text(
+            MODEL.replace("3D-1", "3D-0")
+            .replace("x floor 1", "x floor 1 fix -2")
+            .replace("rhs fix 0", "rhs fix 3 cost 0.125")
+        )
+        self.assertEqual(
+            fields_for("combined")[-4:],
+            ("translated", "general_shifts", "copies", "repriced"),
+        )
+        counts = {}
+        _, changes = form(self.model, self.changed, "combined", 0, fields=counts)
+        self.assertEqual(counts, {"copies": 1, "repriced": 1})
+        self.assertFalse(changes["x"].binary)
+        self.assertNotEqual(changes["x"].lower, 0)
+        self.assertNotIn(" L ", self.changed.read_text())
+        self.assertNotIn(" G ", self.changed.read_text())
+
+        def change_price(*args, **kwargs):
+            self.assertTrue(kwargs["units"])
+            copies = add_copies(*args, **kwargs)
+            data = self.changed.read_text()
+            self.assertIn("aux_value cost -1", data)
+            self.changed.write_text(data.replace("aux_value cost -1", "aux_value cost -2"))
+            return copies
+
+        with patch("check_milp_forms.add_copies", change_price):
+            with self.assertRaisesRegex(ValueError, "changed the model"):
+                form(self.model, self.changed, "combined", 0)
+
     def test_a_rounded_price_or_offset_cannot_license_a_change(self):
         from decimal import Decimal
         from mps_prices import exact, transfer_prices
