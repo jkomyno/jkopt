@@ -40,6 +40,7 @@ Each study below links to its paired measurements and reproduction commands.
 | [Split balances with decimal charges](milp-decimal-balances.md) | 140 sample passes, five compact passes and 1,351 pairs of heap measurements |
 | [Sharing trucks under a fixed LP budget](milp-fleet-tariffs.md) | 19 delivery layouts, 66 sample passes, 560 generated cases and 1,359 pairs of heap measurements |
 | [Delivery schedules with scarce stock](milp-fleet-inventory.md) | 1,854 generated trials, 19 public delivery layouts, 84 sample passes and 2,856 pairs of heap measurements |
+| [Sharing trucks across separate inventories](milp-fleet-pools.md) | 1,603 new inventory trials, 1,854 earlier controls, 90 sample passes and 4,497 pairs of heap measurements |
 | [MILP and simplex buffers](milp-buffers.md) | Allocation probes for public models, random penalties and 91 Netlib LPs |
 | [Overlapping switch requirements](milp-memberships.md) | Counting shared contributions, exchanging switches and replaying 16,427 cover trials with one LP |
 | [Rectangle schedules](milp-schedules.md) | Exact waiting costs, independent reversals and heap measurements on 2,184 development and 256 fresh instances |
