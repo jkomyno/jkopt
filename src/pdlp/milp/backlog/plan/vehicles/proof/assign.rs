@@ -123,7 +123,10 @@ impl Trip<'_> {
     // for every order. Assign each stock pool to these claims from
     // highest to lowest saving. If the loads fit one vehicle at each
     // stop, they realize the resulting bound without a flow solve.
-    fn independent(&self, history: &mut History) -> Option<Assignment> {
+    fn independent(
+        &self,
+        mut ship: impl FnMut(usize, usize, i64),
+    ) -> Option<(Assignment, [u32; PRODUCTS])> {
         let data = self.trucks;
         let mut regular = data.large;
         let mut small = data.capacity.map(|r| r[0]);
@@ -143,13 +146,20 @@ impl Trip<'_> {
             stock: u8,
             day: u8,
             cheap: bool,
+            stream: u8,
         }
 
         let mut claims = [Claim::default(); CLIENTS * PRODUCTS * PERIODS];
         let mut n = 0;
 
-        for (c, &stops) in self.class.customers.iter().zip(&self.plan.stops) {
-            for p in c.products() {
+        for (j, (c, &stops)) in self
+            .class
+            .customers
+            .iter()
+            .zip(&self.plan.stops)
+            .enumerate()
+        {
+            for (i, p) in c.products().iter().enumerate() {
                 let mut due = 0;
 
                 for t in 0..data.days {
@@ -162,6 +172,7 @@ impl Trip<'_> {
                             stock: p.stock as u8,
                             day: t as u8,
                             cheap: stops.small(t),
+                            stream: (j * PRODUCTS + i) as u8,
                         };
 
                         n += 1;
@@ -201,12 +212,11 @@ impl Trip<'_> {
                 return None;
             }
 
+            ship(usize::from(r.stream), t, q * self.class.weight[k]);
             plan.bill -= q * i64::from(r.value) * data.scale;
         }
 
-        history.stock(rates);
-
-        Some(plan)
+        Some((plan, rates))
     }
 
     fn run(
@@ -300,7 +310,8 @@ impl Trip<'_> {
                 return None;
             }
 
-            if let Some(plan) = self.independent(history) {
+            if let Some((plan, rates)) = self.independent(|_, _, _| {}) {
+                history.stock(rates);
                 return Some((plan.bill < limit).then_some(plan));
             }
         }
@@ -434,7 +445,36 @@ impl Trucks {
 
             let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
 
-            if trip.run(flow, &mut arcs, None, budget)? != plan.bill {
+            // Replay independent claims directly when opening stock
+            // suffices and each regular carrier can serve this class.
+            // Keep the original fixed-vehicle flow for tighter loads.
+            let mut quantity = [[0; PERIODS]; CLIENTS * PRODUCTS];
+            let room = class.volume();
+            let open = class
+                .supply
+                .iter()
+                .enumerate()
+                .all(|(k, &q)| q == 0 || f.stocks[k].available >= q);
+
+            let direct = open
+                && (0..self.days).all(|t| {
+                    self.capacity[t][1..=self.regular[t] as usize]
+                        .iter()
+                        .all(|&v| v >= room)
+                });
+
+            let independent = if direct {
+                if !budget.step() {
+                    return None;
+                }
+
+                trip.independent(|j, t, v| quantity[j][t] = v)
+                    .is_some_and(|(x, _)| x.bill == plan.bill)
+            } else {
+                false
+            };
+
+            if !independent && trip.run(flow, &mut arcs, None, budget)? != plan.bill {
                 return None;
             }
             for (j, c) in class.customers.iter().enumerate() {
@@ -448,7 +488,12 @@ impl Trucks {
                         let b = &f.balances[t * f.n + group.streams[k]];
 
                         if plan.stops[j].visits(t) {
-                            let volume = flow.amount(arcs[j][k][t]);
+                            let volume = if independent {
+                                quantity[j * PRODUCTS + k][t]
+                            } else {
+                                flow.amount(arcs[j][k][t])
+                            };
+
                             // A shared date leaves each class just one
                             // regular vehicle. The bound allowed the
                             // smaller class to use both. Any failure to
@@ -561,9 +606,29 @@ mod tests {
                 };
 
                 let mut history = History::default();
-                let Some(answer) = trip.independent(&mut history) else {
+                let mut sent = [[0; PERIODS]; CLIENTS * PRODUCTS];
+                let Some((answer, rates)) = trip.independent(|i, t, v| sent[i][t] = v) else {
                     continue;
                 };
+
+                let mut reconstructed = trip.base();
+
+                for (j, c) in trip.class.customers.iter().enumerate() {
+                    for (k, p) in c.products().iter().enumerate() {
+                        let mut due = 0;
+
+                        for (t, &volume) in
+                            sent[j * PRODUCTS + k].iter().enumerate().take(data.days)
+                        {
+                            due += p.demand[t] * p.weight - volume;
+                            assert!(due >= 0);
+                            assert!(volume == 0 || plan.stops[j].visits(t));
+                            reconstructed -= volume * p.saved[t] * (data.scale / p.weight);
+                        }
+                    }
+                }
+                assert_eq!(reconstructed, answer.bill);
+                history.stock(rates);
 
                 let mut arcs = [[[NONE; PERIODS]; PRODUCTS]; CLIENTS];
                 let mut budget = super::super::tests::budget();
