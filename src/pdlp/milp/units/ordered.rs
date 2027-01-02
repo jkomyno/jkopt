@@ -3,6 +3,7 @@
 //! every bit at its cheaper endpoint first. This makes LP ties less
 //! sensitive to arbitrary names, signed units and reversed decisions.
 
+use super::super::rounding::product;
 use super::{Bounds, Problem, reduce};
 use crate::{Csr, Sense};
 
@@ -12,6 +13,7 @@ pub(in crate::pdlp::milp) struct Ordered {
     columns: Vec<usize>,
     reverse: Vec<bool>,
     projection: Option<(Problem, reduce::Reduced)>,
+    repriced: bool,
 }
 
 struct Row {
@@ -30,7 +32,16 @@ impl Ordered {
         crate::pdlp::milp::candidate(&self.problem, x, &self.ids, 0.)
     }
 
-    pub fn expand(self, point: Vec<f64>, cost: &mut f64) -> Vec<f64> {
+    pub fn expand(self, mut point: Vec<f64>, cost: &mut f64) -> Vec<f64> {
+        // The last column equals an integer sum on every binary
+        // assignment. The original prices can amplify a tiny error
+        // in that sum. Postsolve checks the
+        // original equation, objective and distance to the bound.
+        if self.repriced {
+            let j = self.ids.len();
+            point[j] = point[j].round();
+            *cost = super::super::point_objective(&self.problem, &point);
+        }
         let mut x = vec![0.; point.len()];
 
         for (j, v) in self.columns.into_iter().zip(point) {
@@ -63,7 +74,7 @@ impl Ordered {
                 .take(2)
                 .count()
                 < 2
-            || !matches!(p.objective().iter().filter(|&&c| c != 0.).count(), k if k == 1 || k == n)
+            || !matches!(p.objective().iter().filter(|&&c| c != 0.).count(), k if k == 1 || k == n || k == n + 1 && k == p.num_vars())
             || ids
                 .iter()
                 .any(|&j| p.var_bounds().lower()[j] != 0. || p.var_bounds().upper()[j] != 1.)
@@ -119,15 +130,25 @@ impl Ordered {
         let (matrix, sides) = rows.matrix(p, &columns, &prices)?;
         let reverse = prices.reverse;
         let c = p.objective();
-        let offset = reduce::shifted(
-            p.offset(),
-            ids.iter().filter(|&&j| reverse[j]).map(|&j| [1., -c[j]]),
-        )?;
+        let (cost, offset) = if prices.weight != 0. {
+            let rhs = p.row_bounds().lower()[prices.price_row];
+            let offset = reduce::shifted(p.offset(), std::iter::once([-prices.weight, rhs]))?;
 
-        let cost = columns
-            .iter()
-            .map(|&j| if reverse[j] { -c[j] } else { c[j] })
-            .collect();
+            let mut cost = vec![0.; columns.len()];
+            cost[ids.len()] = p.sense().sign();
+            (cost, offset)
+        } else {
+            let offset = reduce::shifted(
+                p.offset(),
+                ids.iter().filter(|&&j| reverse[j]).map(|&j| [1., -c[j]]),
+            )?;
+
+            let cost = columns
+                .iter()
+                .map(|&j| if reverse[j] { -c[j] } else { c[j] })
+                .collect();
+            (cost, offset)
+        };
 
         let reorder = |v: &[f64]| columns.iter().map(|&j| v[j]).collect();
         let build = match p.sense() {
@@ -154,6 +175,7 @@ impl Ordered {
             columns,
             reverse,
             projection: None,
+            repriced: prices.weight != 0.,
         })
     }
 }
@@ -161,6 +183,7 @@ impl Ordered {
 struct Prices {
     account: Option<usize>,
     price_row: usize,
+    weight: f64,
     costs: Vec<i32>,
     reverse: Vec<bool>,
 }
@@ -178,15 +201,19 @@ impl Prices {
             return None;
         }
 
+        let mut prices = vec![0i32; size];
         let account = if size == n {
             None
         } else {
-            let j = c.iter().position(|&v| v != 0.)?;
+            // The account can itself have zero cost after a
+            // transfer. Mark the switches in the price workspace.
+            for &j in ids {
+                prices[j] = 1;
+            }
 
-            if c[j] * sign != 1.
-                || ids.iter().any(|&k| c[k] != 0.)
-                || !p.var_bounds().upper()[j].is_finite()
-            {
+            let j = prices.iter().position(|&v| v == 0)?;
+
+            if !p.var_bounds().upper()[j].is_finite() {
                 return None;
             }
             Some(j)
@@ -206,11 +233,19 @@ impl Prices {
                 }
         })?;
 
-        let mut prices = vec![0i32; size];
         let source = a.row(price_row).1;
+        // The signed unit coefficient of the account determines
+        // the only equality multiplier that can restore unit cost.
+        let weight = match account {
+            Some(k) => reduce::shift(c[k], sign)? * source[k],
+            None => 0.,
+        };
 
         for &j in ids {
             let price = if let Some(k) = account {
+                if reduce::exact(product(weight, source[j]))? != c[j] {
+                    return None;
+                }
                 -source[j] * source[k]
             } else {
                 sign * c[j]
@@ -227,6 +262,7 @@ impl Prices {
         Some(Self {
             account,
             price_row,
+            weight,
             costs: prices,
             reverse,
         })
@@ -660,6 +696,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_a_common_exact_charge_can_move_back_to_the_account() {
+        for maximize in [false, true] {
+            for mask in [0, 1, 7, 93, 169, 255] {
+                let (p, ids) = example(mask, true, maximize);
+
+                for weight in [-2., -0.5, 0.125, 1., 2.] {
+                    let mut q = super::super::reprice(&p, |_| weight);
+                    check_views(&q, &ids, mask, true);
+                    let mut c = q.objective().to_vec();
+                    c[ids[0]] = c[ids[0]].next_up();
+                    q.set_objective(c).unwrap();
+                    assert!(Ordered::build(&q, &ids, || false).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_approximate_account_is_integral_on_reconstruction() {
+        let (p, ids) = example(93, true, false);
+        let q = super::super::reprice(&p, |_| 2.);
+        // Bypass the optional projection so this test always
+        // exercises the retained account as well.
+        let normal = super::super::restore(&q, || false).unwrap();
+        let order = Ordered::read(&normal, &ids, &|| false).unwrap();
+        assert!(order.repriced);
+        let point = order.minimum(|| false).unwrap();
+        let mut x = point.x;
+        x[ids.len()] = x[ids.len()].next_down();
+        let mut cost = order.problem.objective_value(&x);
+        let x = order.expand(x, &mut cost);
+        let lifted = candidate(&q, x, &ids, 0.).unwrap();
+        assert_eq!(lifted.objective, point.objective);
+        assert_eq!(cost, point.objective);
     }
 
     #[test]
