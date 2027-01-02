@@ -5,7 +5,7 @@
 pub(super) mod batches;
 mod exchange;
 
-use super::{Incumbent, Problem, candidate};
+use super::{Incumbent, Problem, candidate, units::quotient};
 use crate::Sense;
 
 const MAX: usize = 24;
@@ -16,6 +16,16 @@ const LIMIT: f64 = 1_000_000.;
 
 fn small(v: f64) -> Option<i64> {
     (v.abs() <= LIMIT && v.fract() == 0.).then_some(v as i64)
+}
+
+// A total for two jobs also has three terms. Only a
+// separation has both clock signs alongside a large switch.
+fn switch_term(coeff: &[f64]) -> Option<usize> {
+    if coeff.len() != 3 || !coeff.contains(&1.) || !coeff.contains(&-1.) {
+        return None;
+    }
+
+    coeff.iter().position(|v| v.abs() > 1.)
 }
 
 struct Job {
@@ -206,17 +216,26 @@ impl Model {
                         duration: 0,
                     });
                 }
-                ([_, _, _], _) if vs.iter().any(|v| v.abs() > 1.) => {
+                _ if switch_term(vs).is_some() => {
                     edges += usize::from(lo.is_finite()) + usize::from(hi.is_finite());
                 }
                 _ if totals.len() < 2 => {
-                    let k = vs.iter().position(|&v| v == -sign)?;
+                    // Normalize sum(x) - price * total <= rhs. The price
+                    // and total can both change sign with the choice of
+                    // units. The row multiplier must stay positive.
+                    let k = js.iter().position(|&j| p.objective()[j as usize] != 0.)?;
+                    let j = js[k] as usize;
+                    let unit = quotient(-sign * vs[k], p.objective()[j])?;
 
-                    if vs.iter().enumerate().any(|(l, &v)| l != k && v != sign) {
+                    if unit <= 0.
+                        || vs
+                            .iter()
+                            .enumerate()
+                            .any(|(l, &v)| l != k && v != sign * unit)
+                    {
                         return None;
                     }
-
-                    totals.push((i, js[k] as usize, small(rhs)?));
+                    totals.push((i, j, small(quotient(rhs, unit)?)?));
                 }
                 _ => return None,
             }
@@ -234,10 +253,10 @@ impl Model {
         let mut cost = p.objective().to_vec();
         let mut offset = small(p.offset())?;
 
-        // sum(x) - total <= rhs and unit cost on total imply the same
-        // lower bound as pricing every member and subtracting rhs.
+        // Each total contributes at least the sum of its unpriced
+        // members less the normalized right hand side.
         for &(i, j, rhs) in &totals {
-            if std::mem::replace(&mut used[j], true) || p.objective()[j] != 1. {
+            if std::mem::replace(&mut used[j], true) {
                 return None;
             }
             for &k in p.constraints().row(i).0 {
@@ -271,11 +290,7 @@ impl Model {
         for r in 0..p.num_rows() {
             let (js, vs) = p.constraints().row(r);
 
-            if js.len() != 3 {
-                continue;
-            }
-
-            let Some(k) = vs.iter().position(|v| v.abs() > 1.) else {
+            let Some(k) = switch_term(vs) else {
                 continue;
             };
             let z = js[k] as usize;
@@ -396,7 +411,7 @@ impl Model {
         }
 
         for &(i, j, rhs) in &self.totals {
-            x[j] = p
+            let due = p
                 .constraints()
                 .row(i)
                 .0
@@ -404,6 +419,7 @@ impl Model {
                 .map(|&k| x[k as usize])
                 .sum::<f64>()
                 - rhs as f64;
+            x[j] = quotient(due, p.objective()[j])?;
         }
 
         candidate(p, x, ids, 0.)
@@ -690,6 +706,98 @@ mod tests {
         .with_offset(-7.)
         .unwrap();
         (p, (2 * n..cols).rev().collect())
+    }
+
+    // Bill the starts in an independent signed unit and leave
+    // lateness directly priced. The total is free on both sides.
+    fn bill(p: &Problem, n: usize, unit: f64, scale: f64) -> Problem {
+        let mut a = Vec::new();
+        let m = p.num_rows();
+        let total = p.num_vars();
+
+        for i in 0..m {
+            let (cols, vs) = p.constraints().row(i);
+            a.extend(cols.iter().zip(vs).map(|(&j, &v)| (i, j as usize, v)));
+        }
+
+        let mut cost = p.objective().to_vec();
+        cost[..n].fill(0.);
+        cost.push(unit);
+        a.extend((0..n).map(|j| (m, j, scale)));
+        a.push((m, total, -scale * unit));
+
+        let extra = 11.;
+        let extend = |v: &[f64], x: f64| [v, &[x]].concat();
+        let vars = p.var_bounds();
+        let rows = p.row_bounds();
+        let lo = if scale < 0. {
+            extra * scale
+        } else {
+            f64::NEG_INFINITY
+        };
+        let hi = if scale > 0. {
+            extra * scale
+        } else {
+            f64::INFINITY
+        };
+        Problem::minimize(
+            cost,
+            Csr::from_triplets(m + 1, total + 1, a).unwrap(),
+            Bounds::new(extend(rows.lower(), lo), extend(rows.upper(), hi)).unwrap(),
+            Bounds::new(
+                extend(vars.lower(), f64::NEG_INFINITY),
+                extend(vars.upper(), f64::INFINITY),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .with_offset(p.offset() + extra)
+        .unwrap()
+    }
+
+    #[test]
+    fn signed_total_prices_preserve_the_permutation_bound() {
+        let data = [
+            (0, 1, 2),
+            (3, 5, 4),
+            (1, 4, 2),
+            (2, 0, 6),
+            (5, 4, 3),
+            (7, 2, 4),
+        ];
+
+        for n in 2..=data.len() {
+            let (p, ids) = instance(&data[..n], 500., false);
+            let mut order: Vec<_> = (0..n).collect();
+            let best = enumerate(&data[..n], &mut order, 0) as f64;
+
+            for unit in [-4., -1., 0.25, 1., 2.] {
+                for scale in [-3., 1., 7.] {
+                    let q = bill(&p, n, unit, scale);
+                    let (point, bound) = trial(&q, &ids, || false, || {}).unwrap();
+                    assert_eq!(
+                        (point.objective, bound, point.violation),
+                        (best, Some(best), 0.)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rounded_bill_cannot_certify_a_schedule() {
+        let (p, ids) = instance(&[(0, 1, 2), (3, 5, 4), (1, 4, 2)], 500., false);
+        // The rounded product divided by the unit appears to
+        // restore the row scale, but the ratio is not exact.
+        let unit = 1.0_f64.next_up();
+        assert_eq!((3. * unit) / unit, 3.);
+        let q = bill(&p, 3, unit, 3.);
+        assert!(Model::read(&q, &ids).is_none());
+        // The start sum on the proposed order is six. The
+        // private total needs a nonrepresentable price division.
+        let q = bill(&p, 3, 3., 1.);
+        let model = Model::read(&q, &ids).unwrap();
+        assert!(model.point(&q, &ids, &[0, 2, 1]).is_none());
     }
 
     #[test]
