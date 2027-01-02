@@ -3838,7 +3838,9 @@ fn search(
                             .map(|t| t.saturating_sub(start.elapsed()));
                         let deadline = remaining.map(|t| Instant::now() + t / 10);
                         let spendable = settings.iteration_limit.saturating_sub(result.iterations);
+                        let room = node_limit.saturating_sub(result.nodes);
                         let mut limits = pump::Limits {
+                            tree_steps: (room / 2).min(spendable),
                             deadline,
                             iterations: spendable / 10,
                             control: settings.control.clone(),
@@ -3852,7 +3854,7 @@ fn search(
                         // Prefer the projected assignment when it can be checked
                         // after separation. It never supplies a bound.
                         if neighborhoods && mixed && original.constraints().nnz() <= 1_000_000 {
-                            let room = node_limit.saturating_sub(result.nodes).min(spendable);
+                            let room = room.min(spendable);
                             prepared = neighborhood::prepare(original, integer_columns, room, stop);
 
                             if node_step.is_none()

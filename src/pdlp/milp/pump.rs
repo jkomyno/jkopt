@@ -13,9 +13,10 @@
 //! arXiv 2612.07691. Their projections are lanes of one problem in the
 //! `relaxation_batch` layout, so one PDHG solve advances all of them over a
 //! shared matrix. That solve has one stopping test for every lane, where
-//! MT-FP stops each column on its own. After the first feasible point the
-//! pump keeps going with an objective cutoff row, as cuOpt's improvement
-//! mode does, and returns the best point found.
+//! MT-FP stops each column on its own. After finding a point, hand the
+//! search back to the tree if the remaining budget can cover a dive.
+//! Otherwise continue with an objective cutoff row, as in cuOpt's
+//! improvement mode, and return the best point found.
 //!
 //! Only points that pass the original-row check leave the pump. A failure
 //! says nothing about feasibility, so it never prunes or bounds the search.
@@ -68,6 +69,8 @@ const PROPAGATION_BUDGET: usize = 4_000_000;
 pub(super) struct Limits {
     /// End of the pump's share of the time limit.
     pub(super) deadline: Option<Instant>,
+    /// Remaining capacity for branch decisions and their siblings.
+    pub(super) tree_steps: u64,
     /// Iterations left to spend. Every projection and completion LP draws on it.
     pub(super) iterations: u64,
     pub(super) control: Option<Control>,
@@ -143,6 +146,24 @@ impl Domains {
         let general = (0..lo.len()).filter(|&i| hi[i] - lo[i] >= 2.).collect();
 
         Some(Self { lo, hi, general })
+    }
+
+    // Each down or up branch removes at least one integer from this
+    // path. The sum of domain widths therefore bounds the depth of a
+    // dive. Use it to schedule heuristics only. LP work can vary widely.
+    fn dive_fits(&self, steps: u64) -> bool {
+        self.lo
+            .iter()
+            .zip(&self.hi)
+            .try_fold(steps, |left, (&l, &h)| {
+                let width = h - l;
+
+                if !width.is_finite() {
+                    return None;
+                }
+                left.checked_sub(width as u64)
+            })
+            .is_some()
     }
 
     fn nearest(&self, x: &[f64]) -> Vec<f64> {
@@ -876,11 +897,13 @@ impl<'a> Pump<'a> {
     }
 
     fn run(&mut self, root: &[f64], stop: &impl Fn() -> bool) -> Option<(Incumbent, Instant)> {
-        let constant = self.p.objective().iter().all(|&c| c == 0.);
+        let first_only = self.domains.dive_fits(self.limits.tree_steps)
+            || self.p.objective().iter().all(|&c| c == 0.);
+
         let first = self.round(root, stop);
         let found = self.complete(&first, root);
 
-        if self.offer(found) && constant {
+        if self.offer(found) && first_only {
             return self.best();
         }
 
@@ -937,7 +960,7 @@ impl<'a> Pump<'a> {
                 if self.offer(found) {
                     improved = rounds;
 
-                    if constant {
+                    if first_only {
                         return self.best();
                     }
 
@@ -975,6 +998,7 @@ mod tests {
     fn limits() -> Limits {
         Limits {
             deadline: None,
+            tree_steps: 0,
             iterations: u64::MAX,
             control: None,
             tolerance: 1e-8,
@@ -1028,6 +1052,38 @@ mod tests {
                 .iter()
                 .all(|&(i, j)| point.x[i] + point.x[j] <= 1.)
         );
+    }
+
+    #[test]
+    fn use_domain_widths_to_decide_when_the_tree_can_take_over() {
+        let d = Domains::new(&[2, 0, 1], &[-2., 1., 9.], &[1., 1., 10.]).unwrap();
+        assert!(!d.dive_fits(3));
+        assert!(d.dive_fits(4));
+        let open = Domains::new(&[0], &[0.], &[f64::INFINITY]).unwrap();
+        assert!(!open.dive_fits(u64::MAX));
+
+        let p = triangle();
+        let b = p.var_bounds();
+        let mut budget = limits();
+        budget.iterations = 128;
+
+        // The all-zero root is already feasible but has a nonconstant
+        // objective. With three steps available, spend no projection LP.
+        for steps in [3, 2] {
+            budget.tree_steps = steps;
+            let (point, _) = trial(
+                &p,
+                &[0, 1, 2],
+                b.lower(),
+                b.upper(),
+                &[0.; 3],
+                &mut budget,
+                || false,
+            )
+            .unwrap();
+            assert_eq!(point.violation, 0.);
+            assert_eq!(budget.iterations == 128, steps == 3);
+        }
     }
 
     #[test]
