@@ -253,6 +253,18 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     {
         return horizon::allocate(f, data, [&left, &right], x, stop);
     }
+    // A customer can pair every previous load with every available
+    // choice. When even one such product exceeds the work limit,
+    // try the dated history first. Sparse choices may still let the
+    // vehicle table finish if the history proves too wide.
+    let width = left.width.max(right.width);
+
+    if width * width > WORK
+        && let Some(bill) = horizon::allocate(f, data, [&left, &right], x, stop)
+    {
+        return Some(bill);
+    }
+
     by_vehicle(f, data, &left, &right, x, stop)
 }
 
