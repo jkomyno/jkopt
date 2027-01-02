@@ -30,6 +30,8 @@ struct Column {
     // At most one occurrence per row and at most 32768 rows.
     degree: u16,
     role: Role,
+    // Widest unit balance using this shared flow.
+    width: u8,
 }
 
 // A column in just one remaining equation nominates the multiplier
@@ -200,6 +202,48 @@ pub(in crate::pdlp::milp) fn shared_costs(p: &Problem) -> bool {
         })
 }
 
+// A shared flow can appear in both a supply balance and an
+// individual order. Prefer the side collecting more distinct flows
+// when both sides have a private terminal quantity. Once the wider
+// chains are priced, each external flow can vote on its other row.
+fn wider_balances(p: &Problem, rows: &[u16], col: &mut [Column]) -> bool {
+    let mut differs = false;
+
+    for &i in rows {
+        let (js, a) = p.constraints().row(i as usize);
+
+        if !(3..=usize::from(u8::MAX)).contains(&js.len()) || a.iter().any(|x| x.abs() != 1.) {
+            return false;
+        }
+
+        let mut terms = 0;
+
+        for &j in js {
+            let c = &col[j as usize];
+
+            match c.role {
+                Role::External if c.degree == 2 => terms += 1,
+                Role::PrivateContinuous | Role::Shared if c.degree <= 2 => (),
+                _ => return false,
+            }
+        }
+        if terms < 2 || !(1..=2).contains(&(js.len() - terms)) {
+            return false;
+        }
+
+        for &j in js {
+            let c = &mut col[j as usize];
+
+            if c.role == Role::External {
+                differs |= c.width != 0 && usize::from(c.width) != terms;
+                c.width = c.width.max(terms as u8);
+            }
+        }
+    }
+
+    differs
+}
+
 pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Problem> {
     if stop() || !shared_costs(p) {
         return None;
@@ -265,6 +309,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     }
 
     let external = col.iter().any(|v| v.role == Role::External && v.degree > 1);
+    let wider = external && wider_balances(p, &rows, &mut col);
     let mut left = 1_048_576usize;
 
     // Price private switches before wider integer quantities.
@@ -282,6 +327,8 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         if layer != Role::Shared && !col.iter().any(|v| v.degree != 0 && v.role == layer) {
             continue;
         }
+
+        let supply = wider && layer == Role::PrivateContinuous;
 
         while !rows.is_empty() {
             if stop() {
@@ -301,11 +348,31 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     return None;
                 }
 
+                if supply {
+                    let n = js
+                        .iter()
+                        .filter(|&&j| col[j as usize].role == Role::External)
+                        .count();
+
+                    if js.iter().any(|&j| usize::from(col[j as usize].width) > n) {
+                        first += 1;
+                        continue;
+                    }
+                }
+
                 let votes = js.iter().zip(coeff).filter_map(|(&j, &value)| {
                     let j = j as usize;
 
+                    let eligible = if supply {
+                        // A shared inventory becomes a leaf when its
+                        // later balance has already been processed.
+                        col[j].role != Role::External
+                    } else {
+                        col[j].role <= layer
+                    };
+
                     if col[j].degree != 1
-                        || col[j].role > layer
+                        || !eligible
                         || (vars.lower()[j].is_infinite() && vars.upper()[j].is_infinite())
                     {
                         return None;
@@ -316,6 +383,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     let q = quotient(prices.cost[j], value)
                         .filter(|&v| compact(v))
                         .unwrap_or(0.);
+
                     Some((q, vars.lower()[j] == 0. && vars.upper()[j] == 0.))
                 });
 
@@ -566,6 +634,89 @@ mod tests {
         assert_eq!(answer.best_bound, Some(1.));
         assert_eq!(answer.incumbent.unwrap().objective, 1.);
         assert_eq!(answer.nodes, 0);
+    }
+
+    #[test]
+    fn inventory_chains_recover_prices_from_wider_signed_balances() {
+        // Each stream has several shipment columns per date, all of
+        // which also appear in one wide inventory balance and an
+        // inequality. Move independent charges onto every balance.
+        for n in 2usize..=5 {
+            for days in 2..=4 {
+                for seed in 0..8 {
+                    let trucks = 2 + seed % 3;
+                    let m = (n + 1) * days;
+                    let width = m + n * days * trucks;
+
+                    let mut lo = vec![f64::NEG_INFINITY; m + 1];
+
+                    let mut hi = vec![90.; m + 1];
+                    let mut matrix = Vec::new();
+
+                    let mut original = vec![0.; width];
+
+                    let mut cost = vec![0.; width];
+                    let mut offset = 7.;
+
+                    for t in 0..days {
+                        for i in 0..=n {
+                            let j = t * (n + 1) + i;
+                            let row = if seed % 2 == 0 { j } else { m - 1 - j };
+                            let sign = if (j + seed).is_multiple_of(3) {
+                                -1.
+                            } else {
+                                1.
+                            };
+
+                            let fee = (2 * j + seed + 1) as f64 * sign;
+                            lo[row] = sign * (i + 1) as f64;
+                            hi[row] = lo[row];
+                            offset -= fee * lo[row];
+
+                            if i < n {
+                                original[j] = (j + 5) as f64;
+                                cost[j] += original[j];
+                            }
+
+                            let mut add = |col: usize, v: f64| {
+                                matrix.push((row, col, sign * v));
+                                cost[col] += fee * sign * v;
+                            };
+                            add(j, 1.);
+
+                            if t > 0 {
+                                add(j - n - 1, -1.);
+                            }
+
+                            for u in 0..n * trucks {
+                                let col = m + t * n * trucks + u;
+
+                                if i == n || i == u % n {
+                                    add(col, 1.);
+                                }
+                            }
+                        }
+                    }
+
+                    for col in m..width {
+                        matrix.push((m, col, 1.));
+                    }
+
+                    let p = Problem::minimize(
+                        cost,
+                        Csr::from_triplets(m + 1, width, matrix).unwrap(),
+                        Bounds::new(lo, hi).unwrap(),
+                        Bounds::new(vec![0.; width], vec![100.; width]).unwrap(),
+                    )
+                    .unwrap()
+                    .with_offset(offset)
+                    .unwrap();
+                    let q = restore(&p, &[], || false).unwrap();
+                    assert_eq!(q.objective(), original, "{n} {days} {seed}");
+                    assert_eq!(q.offset(), 7.);
+                }
+            }
+        }
     }
 
     fn chain(offset: f64) -> Problem {
