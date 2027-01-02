@@ -93,7 +93,9 @@ fn all_profiles_match_independent_delivery_dates() {
         }
 
         let mut seen = std::collections::BTreeSet::new();
-        c.profiles(days, allow, p, |plan, gain| {
+        let mut all = Vec::new();
+        c.profiles(days, allow, p, i64::MAX, |plan, gain| {
+            all.push((plan, gain));
             assert_eq!(plan.cheap & !allow, 0);
             assert_eq!(plan.cheap & plan.full, 0);
             assert!(seen.insert((plan.cheap, plan.full)));
@@ -136,6 +138,21 @@ fn all_profiles_match_independent_delivery_dates() {
             seen.len(),
             3usize.pow(allow.count_ones()) << (days - allow.count_ones() as usize)
         );
+        let top = all.iter().map(|(_, v)| *v).max().unwrap();
+
+        for room in [1, UNIT - 1, UNIT, UNIT + 1, 21 * UNIT] {
+            let mut kept = Vec::new();
+            c.profiles(days, allow, p, room, |plan, gain| {
+                if top - gain < room {
+                    kept.push((plan, gain));
+                }
+            });
+            assert!(
+                kept.iter()
+                    .copied()
+                    .eq(all.iter().copied().filter(|(_, v)| top - v < room))
+            );
+        }
     }
 }
 
@@ -424,7 +441,7 @@ fn shared_tariffs_recover_every_restricted_profit() {
 
                 for c in &side.customers {
                     let mut top = 0;
-                    c.profiles(data.days, allow, p, |_, cost| top = top.max(cost));
+                    c.profiles(data.days, allow, p, i64::MAX, |_, cost| top = top.max(cost));
                     exact -= top;
                 }
                 assert_eq!(v, exact, "seed {seed}, mask {mask}");

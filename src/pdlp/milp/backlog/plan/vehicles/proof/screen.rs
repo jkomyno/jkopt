@@ -121,7 +121,7 @@ impl Screen {
             let mut max = 0;
             line.customer = i;
             line.choices.clear();
-            c.profiles(data.days, allow, price, |_, gain| {
+            c.profiles(data.days, allow, price, 1, |_, gain| {
                 max = max.max(gain);
             });
             // A plan losing the entire remaining margin even with the
@@ -129,7 +129,7 @@ impl Screen {
             // testing alternate tariffs. Recompute the best remaining
             // plan at every tariff, including unfavorable negative gains.
             let mut top = [i64::MIN; TESTS];
-            c.profiles(data.days, allow, price, |plan, gain| {
+            c.profiles(data.days, allow, price, slack, |plan, gain| {
                 if max - gain >= slack || line.choices.len() > 1024 {
                     return;
                 }
@@ -358,7 +358,7 @@ fn same_direction_prices_bound_every_fixed_stop_plan() {
         screen.scenarios(model, &data, allow, base);
         let tests = &screen.prices;
         let truck = tests.len() - 4 * TRUCK;
-        customer.profiles(4, allow, base, |plan, _| {
+        customer.profiles(4, allow, base, i64::MAX, |plan, _| {
             let bill = |p: Prices| -p.rebate(model, &data, allow) - customer.evaluate(4, plan, p);
             let costs = tests.iter().copied().map(bill).collect::<Vec<_>>();
             let bound = combine(&costs, truck);

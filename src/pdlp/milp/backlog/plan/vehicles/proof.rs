@@ -137,7 +137,7 @@ impl Class {
             }
 
             let mut gain = [0; MASKS];
-            c.profiles(data.days, full, p, |plan, value| {
+            c.profiles(data.days, full, p, 1, |plan, value| {
                 let v = &mut gain[plan.cheap as usize];
                 *v = (*v).max(value);
             });

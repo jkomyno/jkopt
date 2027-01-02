@@ -180,7 +180,7 @@ impl Class {
             for (i, c) in self.customers.iter().enumerate() {
                 let mut top = 0;
                 let mut plan = Plan::default();
-                c.profiles(data.days, allow, prices, |p, v| {
+                c.profiles(data.days, allow, prices, 1, |p, v| {
                     if v > top {
                         top = v;
                         plan = p;
