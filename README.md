@@ -167,10 +167,10 @@ at 18,014,136 bytes.
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
 | 24 models, [90 more passes](benchmarks/milp-production.md#grouping-sparse-prices) | 2,070/2,160 | 2,160/2,160 |
-| 24 models, [50 further passes](benchmarks/milp-conversions.md#public-sample) | 1,150/1,200 | 1,200/1,200 |
-| 72 models, [three original rounds](benchmarks/milp-conversions.md#wider-controls) | 61/72 | 65/72 |
-| 72 with [different units](benchmarks/milp-conversions.md#wider-controls) | 61/72 | 65/72 |
-| 72 with different units and other changes | 60/72 | 63/72 |
+| 24 models, [50 repeated passes](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 1,150/1,200 | 1,200/1,200 |
+| 72 models, [six original rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
+| 72 with [different units](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
+| 72 with different units and other changes | 61/72 | 65/72 |
 | 72 models, [nine earlier rounds](benchmarks/milp-production.md#public-models) | 61/72 | 65/72 |
 | 72 models, [11 earlier rounds](benchmarks/milp-penalties.md#public-controls) | 59/72 | 63/72 |
 | 72 with shifts and other changes | 58/72 | 62/72 |
@@ -186,6 +186,14 @@ two layouts, requested bytes fell 98.65%. The earlier 720 sample
 trials kept the same answers, residuals, LPs and pivots. A follow-up
 matched [1,568 independent purchase optima](benchmarks/milp-conversions.md#independent-models)
 without solving an LP.
+
+On the wider panel, combining unit changes with other rewrites
+first cost two audited results. [Keeping independent limits and
+recovering private slacks](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks)
+recovered both. Across 256 rewrites of one budget model, LPs fell
+from 28 to zero. A second model passed 510 of 512 conversions, up
+from 67, at a cost of 6.97% more CPU instructions. Two numerical
+errors remain.
 
 On the [compact panel](benchmarks/milp-production.md#public-models),
 two production models that had timed out now finish in one LP.

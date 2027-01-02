@@ -451,17 +451,26 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   proofs in 944 generated trials led to a change in the order of
   operations for private charges. A rerun including fresh models
   matched 1,568/1,568 purchase optima without an LP.
+- [x] **Restore coverage on the two converted compact layouts.**
+  [Independent budgets and private slacks](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks)
+  recovered `neos-3754480-nidda` and `glass4` in the mixed layout.
+  All 50 repeated sample passes held 24/24 audited and 23/24
+  supplied with identical LP and pivot counts.
+- [ ] **Check harder combinations of equivalent formulations.**
+  With changed units, redistributed charges and wider variable
+  shifts, the first six sample passes had four timeouts in 144
+  trials. In separate checks on `glass4`, two of 512 changes of
+  units and 34 of 1,133 earlier stress trials still reported
+  numerical errors.
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-conversions.md#wider-controls)
-  matched the [previous nine](benchmarks/milp-production.md#grouping-sparse-prices)
-  at 61/72 supplied and 65/72 audited. Seven models still timed
-  out each round. They were `gen-ip002`, `gen-ip021`, `gen-ip054`,
-  `mas74`, `mas76`, `pk1` and `sp98ir`. In the latest three rounds,
-  one bound improved, 11 weakened and nine tied. Replays matched
-  at all 38 distinct LP limits. Changing units alone held that
-  score. With other changes the score fell to 60/72 supplied and
-  63/72 audited. `neos-3754480-nidda` also timed out and `glass4`
-  reported a numerical error.
+  [latest three rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels)
+  matched the [previous three](benchmarks/milp-conversions.md#wider-controls)
+  at 61/72 supplied and 65/72 audited. Both changes of layout now
+  have the same coverage. Seven models still timed out each round.
+  They were `gen-ip002`, `gen-ip021`, `gen-ip054`, `mas74`, `mas76`,
+  `pk1` and `sp98ir`. In the latest three original rounds, six
+  bounds improved, eight weakened and seven tied. Replays matched
+  at all 66 distinct LP limits from original and converted panels.
   The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` closed on
   all 84 transformed trials. Its median time to the first point

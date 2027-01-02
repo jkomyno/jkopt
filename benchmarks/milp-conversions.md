@@ -151,6 +151,95 @@ working on the first relaxation after six minutes without a time
 limit. It remains in the timed tables and in the 64-LP tables
 with a one-second deadline.
 
+## Two budgets and large private slacks
+
+A repeated spending limit can use different units and look like a
+second independent limit. The [product relaxation](../src/pdlp/milp/products/model.rs)
+now compares cross products exactly. For proportional rows it keeps
+the tighter original side, leaving space for a different restriction.
+[On four layouts](results/milp/directions/passes.tsv) with 32 initial
+and 32 further orders per layout, audited checks on
+[`neos-3754480-nidda`](hillclimb.md#the-integral-optimum-of-neos-3754480-nidda)
+rose from 228 to 256 of 256. LP solves fell from 28 to zero and
+pivots from 9,000 to zero. Instructions fell 13.48%. The supplied
+reference rejected all 256 results in each build. Both builds matched
+all 448 [generated](results/milp/directions/extra-products.tsv)
+and [weighted](results/milp/directions/extra-weighted-products.tsv)
+product optima before the first LP.
+
+Even if the optimum is known, the nearest binary64 value for a copy
+can leave no representable slack within `1e-8`. The [reconstruction](../src/pdlp/milp/repair/lift.rs)
+now completes private terms before enforcing the 64-direction limit
+on the joint search. A two-term equality to an integer can free a
+direction. When rounding the linked value leaves a gap, the solver
+can try either neighboring float and recompute the affected slacks.
+Every accepted point must pass the original rows and bounds and
+preserve the objective.
+
+| Mixed conversions of `glass4` | Paired trials | Checked before | Checked after |
+| --- | ---: | ---: | ---: |
+| [First orders](results/milp/directions/slacks.tsv) | 128 | 20 | 128 |
+| [Additional orders](results/milp/directions/more-slacks.tsv) | 128 | 22 | 127 |
+| [Fresh orders](results/milp/directions/fresh-slacks.tsv) | 256 | 25 | 255 |
+
+The extra work raised instructions by 6.97% and total solve time
+from 15.22 to 15.89 seconds. Neither build needed an LP. Orders
+`190732816` and `297727766` still reported numerical errors.
+On 1,133 [earlier stress tests](results/milp/directions/runs.tsv),
+both builds returned the same 1,099 optima and 34 numerical errors.
+No test needed an LP.
+
+### Paired checks on the full panels
+
+The same 50 passes in 43 distinct sample layouts and orders
+returned [1,200/1,200 audited results](results/milp/directions/passes.tsv)
+and 1,150/1,200 supplied matches in both builds. Every pass included
+17 optima and seven infeasibility decisions. The residuals, objectives,
+bounds, 421,149 LPs and 8,914,326 pivots matched. Solve time was
+48.41 seconds before and 48.40 after and instructions rose 0.01%.
+All 944 generated trials agreed with their independent references
+before the first LP.
+
+On the [original compact panel](results/milp/directions/compact.tsv),
+all three rounds held at 61/72 supplied and 65/72 audited. The
+same seven timed out in each. Six bounds strengthened, eight
+weakened and seven tied. Incumbent objectives held. The [216
+short](results/milp/directions/short.tsv) and [three longer](results/milp/directions/closed.tsv)
+controls agreed on results and work counts.
+
+At [64 LPs](results/milp/directions/compact-mixed-units.tsv),
+mixed layouts improved from 174 to 177 audited passes across
+216 trials. The other [216 conversions](results/milp/directions/compact-units.tsv)
+held at 180. All three gains came from `glass4`. At the same LP
+limit two `neos-4954672-berkel` pivot counts changed and one
+`ran14x18-disj-8` bound weakened. Replaying those cases at
+[64 LPs without a deadline](results/milp/directions/heap-timing-checks.tsv)
+matched results, work and allocation counts.
+
+At one second, [changing units](results/milp/directions/timed-compact-units.tsv)
+held at 65/72 audited. [Mixing the changes](results/milp/directions/timed-compact-mixed-units.tsv)
+improved from 63 to 65, recovering a numerical error on `glass4`
+and a timeout on `neos-3754480-nidda`. The supplied checks now
+accept 61/72 in both layouts. The remaining seven hit the deadline
+in each. Their objectives held. Two bounds improved, seven weakened
+and five tied.
+
+At [all 66 distinct LP limits](results/milp/directions/allocations.tsv)
+from timeouts in the three timed panels, both builds returned the
+same result, objective, bound, residual, LP and pivot counts and
+allocation measurements. Each allocation probe ran twice. The
+repeats matched byte for byte.
+
+| Allocation probes | Pairs | Requests before → after | Bytes before → after | Peak bytes before → after |
+| --- | ---: | ---: | ---: | ---: |
+| `neos-3754480-nidda` | 256 | 120,209 → 72,404 | 199,429,015 → 127,102,936 | 796,732 → 203,095 |
+| `glass4` | 512 | 65,321 → 66,166 | 339,981,405 → 345,369,549 | 359,520 → 359,520 |
+| Extra generated products | 448 | 75,991 → 75,991 | 38,084,526 → 38,084,526 | 217,681 → 217,681 |
+
+The remaining 1,665 pairs matched on all allocation measures.
+Of the 512 `glass4` trials, 169 used more requests and bytes.
+No peak went up across the full 2,881 pairs.
+
 ## Reproduce
 
 On January 2 the runs used one Apple M5 Pro CPU thread, binary64,
@@ -166,7 +255,9 @@ The [conversion list](results/milp/conversions/runs.tsv) compares
 compares `8b2607ee` with `fded1b06`. Both record options, including
 the orders, seeds and caps. The [first](results/milp/conversions/binaries.sha256)
 and [second](results/milp/bills/binaries.sha256) sets of digests
-identify the binaries. To rerun a converted sample pass and the
+identify the binaries. The [last list](results/milp/directions/runs.tsv)
+and [digests](results/milp/directions/binaries.sha256) compare
+`fded1b06` with `0d5b29d3`. To rerun a converted sample pass and the
 saved-table checks, use
 
 ```sh
