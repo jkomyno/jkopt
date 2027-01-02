@@ -24,6 +24,68 @@ pub(super) struct Trip<'a> {
     pub(super) fixed: u16,
 }
 
+// The smaller class is solved before any regular vehicles are
+// reserved. The same stops define the same flow under every mask
+// that permits them. Cache only completed minima for this class.
+pub(super) struct Unreserved<'a> {
+    trucks: &'a Trucks,
+    abundant: bool,
+    recent: [Assignment; 24],
+    saved: usize,
+}
+
+impl<'a> Unreserved<'a> {
+    pub(super) fn new(trucks: &'a Trucks) -> Self {
+        let g = &trucks.classes[1];
+        Self {
+            trucks,
+            abundant: g.supply.iter().zip(g.demand).all(|(&x, y)| x >= y),
+            recent: [Assignment::default(); 24],
+            saved: 0,
+        }
+    }
+
+    pub(super) fn fit(
+        &mut self,
+        plan: Assignment,
+        flow: &mut Flow,
+        history: &mut History,
+        limit: i64,
+        budget: &mut Budget<'_>,
+    ) -> Option<Option<Assignment>> {
+        let n = self.saved.min(self.recent.len());
+
+        if let Some(&v) = self.recent[..n].iter().find(|p| p.stops == plan.stops) {
+            return Some((v.bill < limit).then_some(v));
+        }
+        let mut trip = Trip {
+            trucks: self.trucks,
+            class: &self.trucks.classes[1],
+            reserved: 0,
+            plan,
+            fixed: 0,
+        };
+
+        let answer = if self.abundant
+            && let Some(fit) = trip.independent()
+        {
+            if !budget.step() {
+                return None;
+            }
+
+            (fit.bill < limit).then_some(fit)
+        } else {
+            trip.fit(flow, history, limit, budget)?
+        };
+        if let Some(v) = answer {
+            self.recent[self.saved % self.recent.len()] = v;
+            self.saved += 1;
+        }
+
+        Some(answer)
+    }
+}
+
 type Owners = [[[u16; PERIODS]; PRODUCTS]; CLIENTS];
 
 impl Trip<'_> {
@@ -38,6 +100,48 @@ impl Trip<'_> {
             }
         }
         price * self.trucks.scale
+    }
+
+    // When the class has abundant stock, every order can take its
+    // best available date independently. If those quantities also
+    // fit one vehicle at each stop the relaxation is tight.
+    fn independent(&self) -> Option<Assignment> {
+        let data = self.trucks;
+        let mut room = data.large;
+        let mut small = data.capacity.map(|r| r[0]);
+        let mut plan = self.plan;
+        plan.bill = self.base();
+
+        for (c, &stops) in self.class.customers.iter().zip(&plan.stops) {
+            for item in c.products() {
+                let mut best = 0;
+                let mut at = 0;
+
+                for t in (0..data.days).rev() {
+                    if stops.visits(t) && item.saved[t] > best {
+                        best = item.saved[t];
+                        at = t;
+                    }
+
+                    if best > 0 {
+                        let free = if stops.small(at) {
+                            &mut small[at]
+                        } else {
+                            &mut room[at]
+                        };
+                        *free -= item.demand[t] * item.weight;
+
+                        if *free < 0 {
+                            return None;
+                        }
+
+                        plan.bill -= best * item.demand[t] * data.scale;
+                    }
+                }
+            }
+        }
+
+        Some(plan)
     }
 
     fn run(

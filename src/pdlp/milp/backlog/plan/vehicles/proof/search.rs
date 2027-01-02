@@ -13,7 +13,7 @@
 
 use super::{
     Budget, Offers, Trucks, UNIT,
-    assign::{Assignment, Trip},
+    assign::{Assignment, Trip, Unreserved},
     dual::History,
     flow::Flow,
     screen::{Candidate, Screen},
@@ -61,6 +61,7 @@ impl Trucks {
         let full = (1 << self.days) - 1;
         let mut best = self.down(all.floor()) + self.fees() * self.scale;
         let mut answer = None;
+        let mut right = Unreserved::new(self);
 
         for row in &all.rows {
             if row.total() >= self.up(best) {
@@ -73,7 +74,6 @@ impl Trucks {
 
             let mask = row.mask;
             let [a, b] = all.pair(row);
-            let right = &self.classes[1];
             let left = &self.classes[0];
             w.screen.list(
                 self,
@@ -100,17 +100,11 @@ impl Trucks {
                     continue;
                 }
 
-                let mut trip = Trip {
-                    trucks: self,
-                    class: right,
-                    reserved: 0,
-                    plan: c.assignment,
-                    fixed: 0,
-                };
-
                 let limit = best - self.down(a.bound);
 
-                if let Some(b) = trip.fit(&mut w.flow, &mut w.history[1], limit, budget)? {
+                if let Some(b) =
+                    right.fit(c.assignment, &mut w.flow, &mut w.history[1], limit, budget)?
+                {
                     w.rows
                         .retain(|&(u, v)| u & c.used != c.used || v.bill < b.bill);
 

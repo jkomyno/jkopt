@@ -303,6 +303,61 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
 }
 
 #[test]
+fn an_unreserved_schedule_reuses_only_completed_flows_and_rechecks_the_limit() {
+    let mut flow = flow::Flow::default();
+    let mut history = dual::History::default();
+    let mut fast = 0;
+
+    for seed in 0..192 {
+        let data = single_date(seed);
+        let mut first = assign::Unreserved::new(&data);
+
+        for cheap in [true, false] {
+            let mut plan = assign::Assignment::default();
+
+            if cheap {
+                plan.stops[0].cheap = 1;
+            } else {
+                plan.stops[0].full = 1;
+            }
+            let mut full = assign::Trip {
+                trucks: &data,
+                class: &data.classes[1],
+                reserved: 0,
+                plan,
+                fixed: 0,
+            };
+            let reference = full
+                .fit(&mut flow, &mut history, i64::MAX, &mut budget())
+                .unwrap()
+                .unwrap();
+
+            let mut b = budget();
+            let hit = first
+                .fit(plan, &mut flow, &mut history, reference.bill + 1, &mut b)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.bill, reference.bill);
+            fast += usize::from(b.nodes == u64::MAX);
+            b.nodes = 0;
+            b.iterations = 0;
+            assert!(
+                first
+                    .fit(plan, &mut flow, &mut history, hit.bill, &mut b)
+                    .unwrap()
+                    .is_none()
+            );
+            let again = first
+                .fit(plan, &mut flow, &mut history, hit.bill + 1, &mut b)
+                .unwrap()
+                .unwrap();
+            assert_eq!(again.bill, hit.bill);
+        }
+    }
+    assert!(fast > 0 && fast < 384);
+}
+
+#[test]
 fn a_regular_vehicle_cannot_split_a_single_stop() {
     let mut data = single_date(1);
     data.large[0] = 5;
