@@ -64,6 +64,13 @@ impl std::error::Error for BatchError {}
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchError> {
+    lanes(p, nodes.iter())
+}
+
+pub(super) fn lanes<'a>(
+    p: &Problem,
+    nodes: impl ExactSizeIterator<Item = &'a Bounds> + Clone,
+) -> Result<Problem, BatchError> {
     if p.quadratic().is_some() || !p.cones().is_empty() {
         return Err(BatchError::Nonlinear);
     }
@@ -83,7 +90,7 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
     let (m, n, nnz) = (size(a.nrows())?, size(a.ncols())?, size(a.nnz())?);
     let parent = p.var_bounds();
 
-    for (lane, b) in nodes.iter().enumerate() {
+    for (lane, b) in nodes.clone().enumerate() {
         if b.len() != parent.len()
             || (0..b.len())
                 .any(|j| b.lower()[j] < parent.lower()[j] || b.upper()[j] > parent.upper()[j])
@@ -124,7 +131,7 @@ pub fn relaxation_batch(p: &Problem, nodes: &[Bounds]) -> Result<Problem, BatchE
     let mut hi = Vec::with_capacity(n);
 
     for j in 0..a.ncols() {
-        for b in nodes {
+        for b in nodes.clone() {
             lo.push(b.lower()[j]);
             hi.push(b.upper()[j]);
         }

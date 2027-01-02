@@ -23,7 +23,7 @@
 use super::propagator::{Domain, Propagator};
 use super::{
     Bounds, Control, Duration, Incumbent, Instant, Problem, Settings, Solver, Status, candidate,
-    certificate, jump, relaxation_batch, repair,
+    certificate, jump, repair,
 };
 use crate::Csr;
 use std::collections::{HashSet, VecDeque};
@@ -295,7 +295,6 @@ struct Pump<'a> {
     aux: Vec<Option<usize>>,
     // Columns and rows of one trajectory's projection.
     width: usize,
-    solver: Solver,
     trajectories: Vec<Trajectory>,
     tolerance: f64,
     // Rows with integer columns only, checked before a completion LP.
@@ -340,62 +339,6 @@ impl<'a> Pump<'a> {
         let g = domains.general.len();
         let width = n + g;
 
-        // Row m + 2k bounds x - d from above and row m + 2k + 1 bounds x + d
-        // from below, both at the target.
-        let mut ptr = Vec::with_capacity(m + 2 * g + 1);
-        let mut idx = Vec::with_capacity(a.nnz() + 4 * g);
-        let mut val = Vec::with_capacity(a.nnz() + 4 * g);
-
-        ptr.push(0);
-
-        for i in 0..m {
-            let (cols, values) = a.row(i);
-            idx.extend_from_slice(cols);
-            val.extend_from_slice(values);
-            ptr.push(u32::try_from(val.len()).ok()?);
-        }
-
-        for (k, &i) in domains.general.iter().enumerate() {
-            for sign in [-1., 1.] {
-                idx.extend([ids[i] as u32, (n + k) as u32]);
-                val.extend([1., sign]);
-                ptr.push(u32::try_from(val.len()).ok()?);
-            }
-        }
-
-        // The last row bounds the objective in minimization form once a
-        // point is known.
-        let sign = p.sense().sign();
-
-        for (j, &c) in p.objective().iter().enumerate() {
-            if c != 0. {
-                idx.push(j as u32);
-                val.push(sign * c);
-            }
-        }
-        ptr.push(u32::try_from(val.len()).ok()?);
-        let matrix = Csr::from_raw_parts(m + 2 * g + 1, width, ptr, idx, val).ok()?;
-
-        let free = vec![f64::INFINITY; 2 * g + 1];
-        let rows = Bounds::new(
-            [
-                p.row_bounds().lower(),
-                &free.iter().map(|v| -v).collect::<Vec<_>>(),
-            ]
-            .concat(),
-            [p.row_bounds().upper(), &free].concat(),
-        )
-        .ok()?;
-
-        let vars = Bounds::new(
-            [lo, &vec![0.; g]].concat(),
-            [hi, &vec![f64::INFINITY; g]].concat(),
-        )
-        .ok()?;
-        let single = Problem::minimize(vec![0.; width], matrix, rows, vars).ok()?;
-        let projection =
-            relaxation_batch(&single, &vec![single.var_bounds().clone(); TRAJECTORIES]).ok()?;
-
         let mut integer = vec![false; n];
 
         for &j in ids {
@@ -424,12 +367,6 @@ impl<'a> Pump<'a> {
             .map(|k| Trajectory::new(k, first.clone()))
             .collect();
 
-        let settings = Settings {
-            tolerance: START_TOLERANCE,
-            control: limits.control.clone(),
-            ..Settings::default()
-        };
-
         Some(Self {
             p,
             ids,
@@ -439,7 +376,6 @@ impl<'a> Pump<'a> {
             domains,
             aux,
             width,
-            solver: Solver::new(&projection, settings).ok()?,
             trajectories,
             tolerance: START_TOLERANCE,
             pure,
@@ -457,16 +393,117 @@ impl<'a> Pump<'a> {
         })
     }
 
-    // Loads the targets and starts every lane at the root, with the
-    // auxiliary columns at their distances and zero prices.
-    fn start(&mut self, root: &[f64]) -> Option<()> {
+    // Round and check the root before we allocate the batched relaxation.
+    // Charge construction and scaling to the same budget as the passes.
+    fn start(&self, root: &[f64]) -> Option<Solver> {
+        let p = self.p;
+        let (lo, hi, ids, domains) = (self.lo, self.hi, self.ids, &self.domains);
+        let (n, m, g, width) = (
+            p.num_vars(),
+            p.num_rows(),
+            domains.general.len(),
+            self.width,
+        );
+
+        let a = p.constraints();
+        let over = || {
+            self.limits.deadline.is_some_and(|t| Instant::now() >= t)
+                || self
+                    .limits
+                    .control
+                    .as_ref()
+                    .is_some_and(Control::is_cancelled)
+        };
+
+        if self.limits.iterations == 0 || over() {
+            return None;
+        }
+
+        // Row m + 2k bounds x - d from above and row m + 2k + 1 bounds x + d
+        // from below, both at the target.
+        let mut ptr = Vec::with_capacity(m + 2 * g + 2);
+        let nonzero = p.objective().iter().filter(|&&c| c != 0.).count();
+        let mut idx = Vec::with_capacity(a.nnz() + 4 * g + nonzero);
+        let mut val = Vec::with_capacity(idx.capacity());
+
+        ptr.extend_from_slice(a.row_ptr());
+        idx.extend_from_slice(a.col_idx());
+        val.extend_from_slice(a.values());
+
+        for (k, &i) in domains.general.iter().enumerate() {
+            for sign in [-1., 1.] {
+                idx.extend([ids[i] as u32, (n + k) as u32]);
+                val.extend([1., sign]);
+                ptr.push(u32::try_from(val.len()).ok()?);
+            }
+        }
+
+        // The last row bounds the objective in minimization form once a
+        // point is known.
+        let sign = p.sense().sign();
+
+        for (j, &c) in p.objective().iter().enumerate() {
+            if c != 0. {
+                idx.push(j as u32);
+                val.push(sign * c);
+            }
+        }
+        ptr.push(u32::try_from(val.len()).ok()?);
+        let matrix = Csr::from_raw_parts(m + 2 * g + 1, width, ptr, idx, val).ok()?;
+
+        let extend = |source: &[f64], extra, value| {
+            source
+                .iter()
+                .copied()
+                .chain(std::iter::repeat_n(value, extra))
+                .collect()
+        };
+        let rows = Bounds::new(
+            extend(p.row_bounds().lower(), 2 * g + 1, f64::NEG_INFINITY),
+            extend(p.row_bounds().upper(), 2 * g + 1, f64::INFINITY),
+        )
+        .ok()?;
+
+        let vars = Bounds::new(extend(lo, g, 0.), extend(hi, g, f64::INFINITY)).ok()?;
+
+        if over() {
+            return None;
+        }
+
+        let single = Problem::minimize(vec![0.; width], matrix, rows, vars).ok()?;
+        let projection = super::batch::lanes(
+            &single,
+            std::iter::repeat_n(single.var_bounds(), TRAJECTORIES),
+        )
+        .ok()?;
+
+        drop(single);
+
+        let now = Instant::now();
+        let settings = Settings {
+            tolerance: START_TOLERANCE,
+            control: self.limits.control.clone(),
+            time_limit: self
+                .limits
+                .deadline
+                .map(|d| d.saturating_duration_since(now)),
+            ..Settings::default()
+        };
+
+        if settings.expired(now) {
+            return None;
+        }
+        let mut solver = Solver::projection(projection, settings, now)?;
+
         #[cfg(feature = "direct")]
-        if let super::super::Backend::Pdhg(pdhg) = &mut self.solver.backend {
+        if let super::super::Backend::Pdhg(pdhg) = &mut solver.backend {
             pdhg.polish_restarts = false;
         }
-        self.load();
+        self.load(&mut solver);
 
         let k = TRAJECTORIES;
+        // Initialize all lanes at the root with the auxiliary columns
+        // at their target distances and zero prices.
         let mut start = vec![0.; self.width * k];
 
         for (lane, t) in self.trajectories.iter().enumerate() {
@@ -480,9 +517,11 @@ impl<'a> Pump<'a> {
                 }
             }
         }
-        let duals = vec![0.; self.solver.problem().num_rows()];
 
-        self.solver.warm_start(&start, &duals).ok()
+        let duals = vec![0.; solver.problem().num_rows()];
+
+        solver.warm_start(&start, &duals).ok()?;
+        Some(solver)
     }
 
     // cuOpt hands the rounded point to a local search for a fifth of the
@@ -509,12 +548,12 @@ impl<'a> Pump<'a> {
     // Writes every trajectory's ℓ1 distance into the projection: the
     // objective, the constant that makes it the distance itself, and the
     // auxiliary rows of interior targets.
-    fn load(&mut self) {
+    fn load(&self, solver: &mut Solver) {
         let k = TRAJECTORIES;
         let m = self.p.num_rows();
 
         let mut cost = vec![0.; self.width * k];
-        let rows = self.solver.problem().row_bounds();
+        let rows = solver.problem().row_bounds();
         let (mut lower, mut upper) = (rows.lower().to_vec(), rows.upper().to_vec());
         let mut offset = 0.;
 
@@ -553,11 +592,9 @@ impl<'a> Pump<'a> {
         let objective = (m + 2 * self.domains.general.len()) * k;
         upper[objective..objective + k].fill(self.cutoff);
         let rows = Bounds::new(lower, upper).expect("auxiliary rows keep valid bounds");
-        self.solver
-            .set_row_bounds(rows)
-            .expect("same number of rows");
-        self.solver.set_objective(cost).expect("finite unit costs");
-        self.solver
+        solver.set_row_bounds(rows).expect("same number of rows");
+        solver.set_objective(cost).expect("finite unit costs");
+        solver
             .problem
             .set_offset(offset)
             .expect("finite integer targets");
@@ -566,7 +603,7 @@ impl<'a> Pump<'a> {
     // Solves the projections of all trajectories together. Returns each
     // lane's original columns, or `None` once the relaxation is infeasible,
     // the iterate breaks down or nothing is left to spend.
-    fn project(&mut self) -> Option<Vec<Vec<f64>>> {
+    fn project(&mut self, solver: &mut Solver) -> Option<Vec<Vec<f64>>> {
         let time = self.limits.deadline.map(|t| {
             t.saturating_duration_since(Instant::now())
                 .min(PROJECTION_TIME)
@@ -575,7 +612,8 @@ impl<'a> Pump<'a> {
         if self.limits.iterations == 0 || time == Some(Duration::ZERO) {
             return None;
         }
-        let settings = &mut self.solver.settings;
+
+        let settings = &mut solver.settings;
         settings.tolerance = self.tolerance;
         settings.time_limit = time;
         // The next target changes the objective. Reuse this pass as its
@@ -584,7 +622,7 @@ impl<'a> Pump<'a> {
         settings.iteration_limit = self.limits.iterations.min(u64::from(settings.check_every));
         self.tolerance = (self.tolerance * DECAY).max(FLOOR);
 
-        let lp = self.solver.solve();
+        let lp = solver.solve();
         self.limits.iterations = self.limits.iterations.saturating_sub(lp.iterations);
 
         if matches!(
@@ -841,9 +879,12 @@ impl<'a> Pump<'a> {
             }
         }
 
-        if self.start(root).is_none() {
+        if stop() {
             return self.best();
         }
+        let Some(mut solver) = self.start(root) else {
+            return self.best();
+        };
 
         let mut rounds = 0;
 
@@ -851,7 +892,7 @@ impl<'a> Pump<'a> {
 
         while !stop() && rounds < MAX_ROUNDS {
             rounds += 1;
-            let Some(projected) = self.project() else {
+            let Some(projected) = self.project(&mut solver) else {
                 break;
             };
 
@@ -899,7 +940,7 @@ impl<'a> Pump<'a> {
                 }
             }
 
-            self.load();
+            self.load(&mut solver);
         }
 
         self.best()
@@ -973,24 +1014,49 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_projection_keeps_the_first_checked_rounding() {
+        let p = triangle();
+        let b = p.var_bounds();
+        let root = [0.; 3];
+        let mut limits = limits();
+        let mut pump = Pump::new(&p, &[0, 1, 2], b.lower(), b.upper(), &root, &mut limits).unwrap();
+        pump.limits.iterations = 0;
+        assert!(pump.start(&root).is_none());
+        let (point, _) = pump.run(&root, &|| false).unwrap();
+        assert_eq!(point.x, root);
+        assert_eq!(pump.limits.iterations, 0);
+        pump.limits.iterations = 64;
+        pump.limits.deadline = Some(Instant::now());
+        assert!(pump.start(&root).is_none());
+        pump.limits.deadline = None;
+        let control = Control::new();
+        pump.limits.control = Some(control.clone());
+        control.cancel();
+        assert!(pump.start(&root).is_none());
+        control.reset();
+        assert!(pump.start(&root).is_some());
+        assert_eq!(pump.limits.iterations, 64);
+    }
+
+    #[test]
     fn projections_reuse_short_passes_within_the_shared_budget() {
         let p = triangle();
         let b = p.var_bounds();
         let mut limits = limits();
         let root = [0.5; 3];
         let mut pump = Pump::new(&p, &[0, 1, 2], b.lower(), b.upper(), &root, &mut limits).unwrap();
-        pump.start(&root).unwrap();
+        let mut solver = pump.start(&root).unwrap();
 
-        let pass = u64::from(pump.solver.settings.check_every);
+        let pass = u64::from(solver.settings.check_every);
 
         for budget in [2 * pass, 1, 0] {
             pump.limits.iterations = budget;
-            let x = pump.project();
+            let x = pump.project(&mut solver);
             assert_eq!(x.is_some(), budget != 0);
             assert!(budget - pump.limits.iterations <= budget.min(pass));
 
             if budget > 0 {
-                assert_eq!(pump.solver.settings.iteration_limit, budget.min(pass));
+                assert_eq!(solver.settings.iteration_limit, budget.min(pass));
                 assert!(x.unwrap().iter().flatten().all(|v| v.is_finite()));
             }
         }
@@ -1017,9 +1083,9 @@ mod tests {
         for (lane, t) in pump.trajectories.iter_mut().enumerate() {
             t.target = vec![3. + lane as f64];
         }
-        pump.start(&[2.5, 0.]).unwrap();
+        let mut solver = pump.start(&[2.5, 0.]).unwrap();
 
-        for (lane, x) in pump.project().unwrap().iter().enumerate() {
+        for (lane, x) in pump.project(&mut solver).unwrap().iter().enumerate() {
             assert!((x[0] - 3. - lane as f64).abs() < 0.05, "{lane}: {x:?}");
         }
     }

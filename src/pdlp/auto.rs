@@ -820,7 +820,11 @@ impl Solver {
         let setup = if self.settings.expired(start) {
             Ok(None)
         } else {
-            let clock = (!self.problem.cones().is_empty()).then_some(start);
+            let clock = if self.problem.cones().is_empty() {
+                super::Setup::Standard
+            } else {
+                super::Setup::Fallback(start)
+            };
             super::Pdhg::new_until(&self.problem, &self.settings, Vec::new(), clock).await
         };
 

@@ -610,14 +610,31 @@ impl Solver {
             return Err(SettingsError::ConicDeviceUnsupported);
         }
 
-        let backend = Backend::Pdhg(Pdhg::new(problem, &settings, Vec::new()).await?);
+        let pdhg = Pdhg::new(problem, &settings, Vec::new()).await?;
+        Ok(Self::with_pdhg(problem.clone(), settings, pdhg))
+    }
 
-        Ok(Self {
-            center: Point::zero(problem),
-            problem: problem.clone(),
+    // Consume the temporary LP instead of copying its entire batch.
+    fn projection(problem: Problem, settings: Settings, start: Instant) -> Option<Self> {
+        debug_assert!(problem.quadratic().is_none() && problem.cones().is_empty());
+        validate_settings(&settings).ok()?;
+        let pdhg = block_on(Pdhg::new_until(
+            &problem,
+            &settings,
+            Vec::new(),
+            Setup::Projection(start),
+        ))
+        .ok()??;
+        Some(Self::with_pdhg(problem, settings, pdhg))
+    }
+
+    fn with_pdhg(problem: Problem, settings: Settings, pdhg: Pdhg) -> Self {
+        Self {
+            center: Point::zero(&problem),
+            problem,
             settings,
-            backend,
-        })
+            backend: Backend::Pdhg(pdhg),
+        }
     }
 
     /// Prepares sparse revised primal and dual simplex for an LP.
@@ -1401,6 +1418,15 @@ fn unit_sum_accuracy(
     error.is_finite() && error <= allowed
 }
 
+// A short heuristic projection has a safe norm bound from scaling.
+// Other sessions also estimate the norm for a potentially larger step.
+#[derive(Clone, Copy)]
+enum Setup {
+    Standard,
+    Fallback(Instant),
+    Projection(Instant),
+}
+
 impl Pdhg {
     /// Scales `problem` after applying `boosts`, and loads the engine.
     async fn new(
@@ -1408,21 +1434,25 @@ impl Pdhg {
         settings: &Settings,
         boosts: Vec<LorentzBoost>,
     ) -> Result<Self, SettingsError> {
-        Ok(Self::new_until(problem, settings, boosts, None)
+        Ok(Self::new_until(problem, settings, boosts, Setup::Standard)
             .await?
             .expect("initial setup has no running deadline"))
     }
 
-    // Only the automatic cone fallback supplies a running solve clock.
+    // Internal solves include setup in their running clock.
     // A stopped setup has no usable engine and leaves the center intact.
     async fn new_until(
         problem: &Problem,
         settings: &Settings,
         mut boosts: Vec<LorentzBoost>,
-        solve_start: Option<Instant>,
+        setup: Setup,
     ) -> Result<Option<Self>, SettingsError> {
         let start = Instant::now();
-        let expired = || solve_start.is_some_and(|s| settings.expired(s));
+        let expired = || match setup {
+            Setup::Standard => false,
+            Setup::Fallback(t) | Setup::Projection(t) => settings.expired(t),
+        };
+
         let general = problem.quadratic().is_some() || !problem.cones().is_empty();
         let Some((scaling, matrix)) = LorentzBoost::scaled(&boosts, problem).or_else(|| {
             boosts.clear();
@@ -1457,7 +1487,12 @@ impl Pdhg {
             .map(|q| Box::new(split::QuadraticWeight::new(&matrix, q)));
 
         let mut transpose = None;
-        let norm = if split.is_some() {
+        let norm = if matches!(setup, Setup::Projection(_)) {
+            // The final absolute-sum scaling bounds the norm by one.
+            // Estimating a tighter step can cost more than a short
+            // projection, which only proposes a point for verification.
+            1.0
+        } else if split.is_some() {
             0.0
         } else if diagonal.is_some() {
             // Bound the setup a diagonal QP adds to the solve time. The
@@ -2656,7 +2691,7 @@ mod tests {
                 &p,
                 &settings,
                 Vec::new(),
-                Some(Instant::now()),
+                Setup::Fallback(Instant::now()),
             ))
             .unwrap()
         };
