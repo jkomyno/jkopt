@@ -387,7 +387,23 @@ pub(super) fn trial(
     // an exact translation. Check the surviving sides and prices
     // before normalizing, keeping the native model for the LP tree.
     let parent = problem;
-    let moved = if permitted == Tree::Disabled {
+    let bounds = parent.var_bounds();
+    // Polarity already translates two-point integer domains and
+    // can reverse them in the same pass. Retry a separate translation
+    // alongside those switches only for wider domains.
+    let shifted_switch = permitted != Tree::Disabled
+        && ids.iter().any(|&j| {
+            bounds.lower()[j] != 0. && reduce::consecutive(bounds.lower()[j], bounds.upper()[j])
+        });
+
+    let shifted_wide = || {
+        bounds
+            .lower()
+            .iter()
+            .zip(bounds.upper())
+            .any(|(&l, &h)| reduce::movable(l, h) && !reduce::consecutive(l, h))
+    };
+    let moved = if permitted == Tree::Disabled || shifted_switch && !shifted_wide() {
         None
     } else {
         reduce::translate(parent, ids, None, settings.tolerance.min(1e-8), expired)
@@ -574,7 +590,12 @@ pub(super) fn trial(
         if let Some(change) = polarity::restore(target, ids, &expired) {
             return visit(None, None, Some(&change), true);
         }
-        if let Some(change) = polarity::restore(&sparse, ids, &expired) {
+        // When only wider domains changed origin, keep the parent
+        // tree if its prices rule out an exact reversal. Repricing
+        // the switches alone would leave the quantity shift unresolved.
+        if (moved.is_some() || shifted_switch || !shifted_wide())
+            && let Some(change) = polarity::restore(&sparse, ids, &expired)
+        {
             return visit(Some(&sparse), None, Some(&change), true);
         }
     }
@@ -781,6 +802,26 @@ mod tests {
             assert!(!solved);
             assert_eq!(answer.nodes, 0);
         }
+    }
+
+    #[test]
+    fn an_inexact_quantity_shift_keeps_the_parent_tree() {
+        let mut p = repriced_choices().with_offset(f64::EPSILON / 16.).unwrap();
+        p.set_var_bounds(Bounds::new(vec![0., 0., 0., 0., 1.], vec![1., 1., 1., 2., 3.]).unwrap())
+            .unwrap();
+        let ids = [0, 1, 2];
+        // Neither the shift v = 1 + v' nor the dense reversal of z
+        // preserves the low bit of the offset.
+        assert!(reduce::translate(&p, &ids, None, 1e-8, || false).is_none());
+        let (solved, answer, _) = retry(&p, &ids, Tree::Any, 64);
+        assert!(!solved);
+        assert_eq!(answer.nodes, 0);
+        let answer = crate::solve_milp(&p, &ids, Settings::default(), 64).unwrap();
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        let point = answer.incumbent.unwrap();
+        // The two active bounds can intersect between binary64 values.
+        assert!((p.objective_value(&point.x) - 2.).abs() <= f64::EPSILON);
+        assert!(point.violation <= f64::EPSILON);
     }
 
     #[test]
