@@ -81,7 +81,7 @@ impl History {
         let p = &self.rates[0];
         let cap = trip.trucks.large[day];
         let mut pieces = [Choice::default(); CLIENTS * PRODUCTS * PERIODS];
-        let (outside, choices) = p.choices(trip, day, 1, &mut pieces);
+        let (outside, choices) = p.choices::<true>(trip, day, 1, &mut pieces);
         let margin = i128::from(trip.base()) - i128::from(limit) - p.rebate(trip)
             + i128::from(2 * cap) * i128::from(p.truck[1][day])
             - outside;
@@ -121,14 +121,39 @@ impl History {
             return Some(false);
         }
 
+        let mut top = [(i128::MIN, 0); 2];
+
         // Try the most recent useful prices first.
         for j in 0..self.len {
             if !budget.step() {
                 return None;
             }
 
-            if self.rates[j].excludes(trip, margin) {
+            let gap = self.rates[j].gap(trip, margin, top[1].0);
+
+            if gap >= 0 {
                 self.rates[..=j].rotate_right(1);
+                return Some(true);
+            }
+            if gap > top[0].0 {
+                top = [(gap, j), top[0]];
+            } else if gap > top[1].0 {
+                top[1] = (gap, j);
+            }
+        }
+        // A small change of stops can make prices from either
+        // neighbor almost sufficient. Try one pass over the vehicle
+        // capacities. Only the complete repriced bill can prune.
+        for &(gap, key) in &top {
+            if gap == i128::MIN {
+                break;
+            }
+
+            let mut probe = self.rates[key];
+            probe.fit(trip, budget)?;
+
+            if probe.gap(trip, margin, 0) >= 0 {
+                self.keep(probe);
                 return Some(true);
             }
         }
@@ -156,7 +181,7 @@ impl Rates {
     // Remove one vehicle price. For each order, compute the best
     // alternative independently, including leaving it undelivered.
     // Only the incremental saving can justify using scarce volume.
-    fn choices<'a>(
+    fn choices<'a, const OUTSIDE: bool>(
         &self,
         trip: &Trip<'_>,
         day: usize,
@@ -176,6 +201,10 @@ impl Rates {
         {
             let offered = plan.visits(day) && kind == usize::from(!plan.small(day));
 
+            if !OUTSIDE && !offered {
+                continue;
+            }
+
             for item in c.products() {
                 let unit = data.scale / item.weight;
                 let stock = i64::from(self.stock[item.stock]);
@@ -188,7 +217,12 @@ impl Rates {
                         best = best.max(item.saved[t] * unit - stock - rate);
                     }
                     let volume = item.demand[t] * item.weight;
-                    outside += i128::from(best) * i128::from(volume);
+
+                    if OUTSIDE {
+                        outside += i128::from(best) * i128::from(volume);
+                    } else if best >= value {
+                        break;
+                    }
 
                     if t <= day && offered && volume > 0 && value > best {
                         pieces[n] = Choice {
@@ -208,14 +242,48 @@ impl Rates {
         (outside, &pieces[..n])
     }
 
-    fn excludes(&self, trip: &Trip<'_>, mut margin: i128) -> bool {
+    // At a fixed stock price, an order pays at most its advantage
+    // over the best other date. The first unit beyond capacity gives
+    // a clearing price. Clipping is safe because the bound permits
+    // arbitrary nonnegative rates.
+    fn fit(&mut self, trip: &Trip<'_>, budget: &mut Budget<'_>) -> Option<()> {
+        let data = trip.trucks;
+        let mut pieces = [Choice::default(); CLIENTS * PRODUCTS * PERIODS];
+
+        for day in 0..data.days {
+            let count = data.regular[day] - i64::from(trip.reserved & (1 << day) != 0);
+            let room = [data.capacity[day][0], data.large[day] * count];
+
+            for (kind, mut free) in room.into_iter().enumerate() {
+                let (_, choices) = self.choices::<false>(trip, day, kind, &mut pieces);
+                self.truck[kind][day] = 0;
+
+                if !choices.is_empty() && !budget.step() {
+                    return None;
+                }
+                for c in choices {
+                    free -= c.volume;
+
+                    if free < 0 {
+                        self.truck[kind][day] = u32::try_from(c.gain).unwrap_or(u32::MAX);
+                        break;
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
+    // Subtracting each customer's best saving only decreases the
+    // margin. Stop once this tariff cannot enter the shortlist.
+    fn gap(&self, trip: &Trip<'_>, mut margin: i128, floor: i128) -> i128 {
         let data = trip.trucks;
         let g = trip.class;
         margin -= self.rebate(trip);
 
         for (c, &plan) in g.customers.iter().zip(&trip.plan.stops) {
-            if margin < 0 {
-                return false;
+            if margin < floor {
+                return margin;
             }
             for p in c.products() {
                 let mut best = 0;
@@ -231,6 +299,6 @@ impl Rates {
                 }
             }
         }
-        margin >= 0
+        margin
     }
 }

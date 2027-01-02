@@ -581,6 +581,62 @@ fn shared_tariffs_recover_every_restricted_profit() {
 }
 
 #[test]
+fn one_vehicle_clears_at_the_first_displaced_unit() {
+    let mut flow = flow::Flow::default();
+    let mut b = budget();
+    let mut scarce = 0;
+
+    for seed in 0..192 {
+        let mut data = single_date(seed);
+        data.regular[0] = 1;
+
+        for g in &mut data.classes {
+            g.supply = g.demand;
+        }
+
+        for g in &data.classes {
+            for cheap in [false, true] {
+                let mut history = dual::History::default();
+                let mut trip = assign::Trip {
+                    trucks: &data,
+                    class: g,
+                    plan: assign::Assignment::default(),
+                    reserved: 0,
+                    fixed: 0,
+                };
+                // Learn zero prices from a schedule without visits.
+                trip.fit(&mut flow, &mut history, i64::MAX, &mut b)
+                    .unwrap()
+                    .unwrap();
+                let cap = if cheap {
+                    trip.plan.stops[0].cheap = 1;
+                    data.capacity[0][0]
+                } else {
+                    trip.plan.stops[0].full = 1;
+                    data.large[0]
+                };
+
+                let p = g.customers[0].items[0];
+                let demand = p.demand[0] * p.weight;
+                let best = trip.base() - demand.min(cap) * p.saved[0] * (data.scale / p.weight);
+
+                if demand > cap {
+                    // One iteration can test the existing prices.
+                    // Deriving an alternate tariff needs another step.
+                    let mut short = budget();
+                    short.iterations = 1;
+                    assert_eq!(history.excludes(&trip, best, &mut short), None);
+                    scarce += 1;
+                }
+                assert_eq!(history.excludes(&trip, best, &mut b), Some(true));
+                assert_eq!(history.excludes(&trip, best + 1, &mut b), Some(false));
+            }
+        }
+    }
+    assert!(scarce > 0);
+}
+
+#[test]
 fn transferred_prices_never_exclude_a_better_fractional_load() {
     let mut history = dual::History::default();
     let mut flow = flow::Flow::default();
