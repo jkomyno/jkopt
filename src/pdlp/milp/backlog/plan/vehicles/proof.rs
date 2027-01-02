@@ -256,11 +256,10 @@ impl Trucks {
 }
 
 pub(super) fn ready(days: usize, budget: &Budget<'_>) -> bool {
-    // Allow a complete initial pricing pass on both classes.
-    // Later refinements and the scan can return partial bounds.
-    days <= PERIODS
-        && budget.nodes >= (2 * ROUNDS) as u64
-        && budget.iterations >= (4 * (days + 1)) as u64
+    // The two initial price suggestions and two reconstruction
+    // flows are the minimum useful reserve. Every master iteration
+    // can finish with the prices already checked.
+    days <= PERIODS && budget.nodes >= 4 && budget.iterations >= (4 * (days + 1)) as u64
 }
 
 fn lower(raw: i64, scale: i64) -> f64 {

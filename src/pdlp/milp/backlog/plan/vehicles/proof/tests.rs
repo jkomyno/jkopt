@@ -533,10 +533,10 @@ fn proportional_rows_can_use_independent_space_units() {
 }
 
 #[test]
-fn the_pricing_reserve_covers_one_pass_for_both_classes() {
+fn reserve_an_initial_price_and_reconstruction_for_both_classes() {
     for days in 2..=PERIODS {
         let mut b = budget();
-        b.nodes = (2 * ROUNDS) as u64;
+        b.nodes = 4;
         assert!(ready(days, &b));
         b.nodes -= 1;
         assert!(!ready(days, &b));
