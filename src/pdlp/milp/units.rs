@@ -464,6 +464,21 @@ pub(super) fn trial(
             .as_ref()
             .map_or((model, columns), |q| (&q.problem, q.integers.as_slice()));
 
+        // Reversing a shifted switch can cancel the low bits that
+        // blocked an exact quantity shift. Retry that shift only
+        // on the unprojected recognition pass.
+        let centered = if !tree
+            && reduced.is_none()
+            && change.is_some()
+            && shifted_switch
+            && shifted_wide(target)
+        {
+            reduce::translate(target, ids, None, settings.tolerance.min(1e-8), expired)
+        } else {
+            None
+        };
+
+        let model = centered.as_ref().unwrap_or(model);
         let setup = start.elapsed();
         let mut trial = settings.clone();
         trial.iteration_limit -= prior.iterations;
@@ -499,7 +514,13 @@ pub(super) fn trial(
 
         // Feasibility tolerances are absolute in the original row units.
         let checked =
-            answer.postsolve_projection(start, setup, parent, ids, settings, |x, cost| {
+            answer.postsolve_projection(start, setup, parent, ids, settings, |mut x, cost| {
+                if let Some(source) = &centered
+                    && reduce::move_point(source, target, &mut x)
+                {
+                    *cost = super::point_objective(target, &x);
+                }
+
                 let x = match sorted {
                     Some(q) => q.expand(reduced.as_ref().map_or(target, |r| &r.problem), x),
                     None => x,
@@ -854,6 +875,51 @@ mod tests {
             assert_eq!(point.objective, 0.25 + tail);
             assert_eq!(point.violation, 0.);
         }
+    }
+
+    #[test]
+    fn reversing_a_shifted_switch_exposes_the_exact_peak_origin() {
+        // Choose one of 4-x, y or z. The corresponding peak h-1
+        // is at least 2, 4 or 6. The last two rows are redundant,
+        // but require exact cancellation at x=4 before h can move.
+        let inf = f64::INFINITY;
+        let p = Problem::minimize(
+            vec![0., 0., 0., 1.],
+            Csr::from_triplets(
+                4,
+                4,
+                [
+                    (0, 0, -1.),
+                    (0, 1, 1.),
+                    (0, 2, 1.),
+                    (1, 0, -2.),
+                    (1, 1, 4.),
+                    (1, 2, 6.),
+                    (1, 3, -1.),
+                    (2, 0, 0.1),
+                    (2, 1, 1.),
+                    (3, 0, 0.1),
+                    (3, 3, -0.5),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(vec![-3., -inf, 0., -inf], vec![-3., -9., inf, 0.4 - 0.5]).unwrap(),
+            Bounds::new(vec![3., 0., 0., 1.], vec![4., 1., 1., inf]).unwrap(),
+        )
+        .unwrap()
+        .with_offset(-1.)
+        .unwrap();
+
+        let ids = [0, 1, 2];
+        assert!(reduce::translate(&p, &ids, None, 1e-8, || false).is_none());
+        let (solved, answer, _) = retry(&p, &ids, Tree::Any, 1);
+        assert!(solved, "{answer:?}");
+        assert_eq!(answer.status, MilpStatus::Optimal);
+        assert_eq!(answer.nodes, 0);
+        let point = answer.incumbent.unwrap();
+        assert_eq!(point.x, [3., 0., 0., 3.]);
+        assert_eq!(point.objective, 2.);
+        assert_eq!(point.violation, 0.);
     }
 
     #[test]
