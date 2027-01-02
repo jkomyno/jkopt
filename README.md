@@ -167,10 +167,9 @@ at 18,014,136 bytes.
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
 | 24 models, [90 more passes](benchmarks/milp-production.md#grouping-sparse-prices) | 2,070/2,160 | 2,160/2,160 |
-| 24 models, [50 repeated passes](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 1,150/1,200 | 1,200/1,200 |
-| 24 models, [27 combined rewrites](benchmarks/milp-combined.md) | 621/648 | 648/648 |
-| 72 models, [three original rounds](benchmarks/milp-combined.md#compact-panel) | 61/72 | 65/72 |
-| 72 with [combined rewrites](benchmarks/milp-combined.md#compact-panel) | 54/72 | 57/72 |
+| 24 models, [113 passes across 106 layouts](benchmarks/milp-price-shifts.md#sample) | 2,599/2,712 | 2,712/2,712 |
+| 72 models, [three original rounds](benchmarks/milp-price-shifts.md#compact-panel) | 61/72 | 65/72 |
+| 72 with [three combined rewrites](benchmarks/milp-price-shifts.md#compact-panel) | 181/216 | 193/216 |
 | 72 models, [six earlier rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
 | 72 with [different units](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
 | 72 with different units and other changes | 61/72 | 65/72 |
@@ -181,12 +180,14 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-Changing [costs, units and origins together](benchmarks/milp-combined.md)
-exposed ten timeouts on the sample. Recovering exact coordinates
-closed all ten. Across 648 trials, LP solves fell 3.29%, pivots
-7.27% and CPU instructions 22.91%. Three trials used more pivots.
-In 192 allocation probes with a 128-LP cap, requested bytes fell
-59.91%. This combination still left 15 timeouts on the wider panel.
+On [63 combined rewrites](benchmarks/milp-price-shifts.md) of the sample,
+recovering exact prices closed the remaining timeout. CPU instructions
+fell 4.03% and pivots 1.70%. One run used 13 extra pivots. In 528 probes
+at 128 LPs, allocation requests fell 32.38% and bytes requested fell
+20.02%. The maximum peak stayed at 18,285,912 bytes. On 12 rewrites
+of the wider panel at 64 LPs, audited results rose from 617 to 702 of
+864. The [earlier comparison](benchmarks/milp-combined.md) describes
+how the runner changes costs, units and variable origins together.
 
 Splitting a variable between [different units](benchmarks/milp-conversions.md)
 can hide a balance or a price. Recovering exact ratios raised audited

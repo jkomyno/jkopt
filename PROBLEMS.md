@@ -460,23 +460,31 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [All 27 passes](benchmarks/milp-combined.md) reached 24/24 audited
   and 23/24 supplied. They include 12 new orders. LPs fell 3.29%,
   pivots 7.27% and instructions 22.91% across the 648 trials.
-- [ ] **Reduce extra work on the combined layouts.** Three
-  [individual trials](benchmarks/milp-combined.md#sample-with-a-one-second-limit)
-  used more pivots. The 336 combined allocation probes had 62
-  increases in bytes and eight in peak memory. Separately, `glass4`
-  still reported numerical errors on two of 512 conversions and
-  34 of 1,133 [earlier stress trials](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks).
+- [x] **Recover the prices of shared flows and signed totals.**
+  [All 113 passes](benchmarks/milp-price-shifts.md) across 106
+  layouts held 24/24 audited and 23/24 supplied. All three
+  [previous pivot increases](benchmarks/milp-combined.md#sample-with-a-one-second-limit)
+  fell. The 63 combined orders needed 4.03% fewer instructions
+  and 1.70% fewer pivots. The last 12 held all 288 audited checks.
+- [ ] **Reduce extra work on the combined layouts.** Two `dell`
+  orders (`65534886` and `977450117`) used 13 and three extra
+  pivots. Of [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
+  at 128 LPs, 77 requested more bytes and 22 had higher peaks.
+  At 64 LPs without a deadline `neos-4954672-berkel` gave a
+  numerical error at `337918289` in both builds. Separately,
+  `glass4` still reported numerical errors on two of 512 conversions
+  and 34 of 1,133 [earlier stress trials](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks).
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-combined.md#compact-panel)
-  matched the [previous six](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels)
+  [latest three rounds](benchmarks/milp-price-shifts.md#compact-panel)
+  matched the [previous three](benchmarks/milp-combined.md#compact-panel)
   at 61/72 supplied and 65/72 audited. Seven models still timed
   out each round. They were `gen-ip002`, `gen-ip021`, `gen-ip054`,
-  `mas74`, `mas76`, `pk1` and `sp98ir`. The combined layout reached
-  54/72 supplied and 57/72 audited. `enlight8`, `enlight_hard`,
-  `markshare_4_0`, `neos-4954672-berkel`, `neos-5140963-mincio`,
-  `neos-911970`, `noswot` and `pigeon-08` also timed out. Both builds
-  matched on results and work at all 70 LP limits from paired
-  timeouts in the original and combined panels.
+  `mas74`, `mas76`, `pk1` and `sp98ir`. Across three combined rewrites,
+  audited results rose from 168 to 193 out of 216. Two layouts
+  also timed out on [`ran14x18-disj-8`](benchmarks/milp-transport.md).
+  At 64 LPs, 12 rewrites improved from 617 to 702 out of 864.
+  Both builds agreed on results and work at all 86 LP limits from
+  paired timeouts.
   The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` closed on
   all 84 transformed trials. Its median time to the first point
