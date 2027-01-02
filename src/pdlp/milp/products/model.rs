@@ -308,7 +308,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         upper: [0.; 2],
     };
 
-    let mut count = 0;
+    let mut first = None;
 
     for r in 0..p.num_rows() {
         let (cols, vs) = a.row(r);
@@ -321,15 +321,43 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             continue;
         }
 
-        let sign = if bounds.upper()[r].is_finite() {
-            budget.upper[count] = bounds.upper()[r];
-            1.
+        let (sign, side) = if bounds.upper()[r].is_finite() {
+            (1., bounds.upper()[r])
         } else if bounds.lower()[r].is_finite() {
-            budget.upper[count] = -bounds.lower()[r];
-            -1.
+            (-1., -bounds.lower()[r])
         } else {
             continue;
         };
+
+        // Two parallel inequalities can consume both resource slots.
+        // Price the stronger original row and leave the other slot
+        // open. Exact cross products also cover non-dyadic ratios.
+        if let Some((i, direction)) = first {
+            let (other, values) = a.row(i);
+            let compare = |x: f64, y: f64| {
+                crate::scalar::products::product_sum_sign(
+                    [[x, vs[0].abs()], [-y, values[0].abs()]].into_iter(),
+                )
+            };
+
+            if cols == other
+                && values[0] != 0.
+                && vs[0] != 0.
+                && values
+                    .iter()
+                    .zip(vs)
+                    .all(|(&x, &y)| compare(direction * x, sign * y).is_eq())
+            {
+                if !compare(budget.upper[0], side).is_gt() {
+                    continue;
+                }
+
+                first = None;
+            }
+        }
+
+        let count = usize::from(first.is_some());
+        budget.upper[count] = side;
 
         for (&j, &v) in cols.iter().zip(vs) {
             if let Role::Bit(i) = role[j as usize] {
@@ -337,9 +365,7 @@ pub(super) fn read(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
             }
         }
 
-        count += 1;
-
-        if count == 2 {
+        if first.replace((r, sign)).is_some() {
             break;
         }
     }

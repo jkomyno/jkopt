@@ -3,6 +3,10 @@ use crate::{Bounds, Csr, Problem};
 use std::cell::Cell;
 
 fn example(weight: f64, upper: f64) -> Problem {
+    with_limit(weight, upper, None)
+}
+
+fn with_limit(weight: f64, upper: f64, extra: Option<([f64; 2], f64, f64)>) -> Problem {
     // At b0 = 1, b1 = 0 the two losses are 5 - d and 1 + d
     // with d = u - v. Otherwise the first loss can be 10.
     let mut bounds = Vec::new();
@@ -33,6 +37,11 @@ fn example(weight: f64, upper: f64) -> Problem {
         inf,
     );
     add(&[(9, weight), (10, 1.)], 1., inf);
+
+    if let Some(([a, b], lo, hi)) = extra {
+        add(&[(9, a), (10, b)], lo, hi);
+    }
+
     add(&[(9, 1.), (10, 1.)], -inf, 1.);
     let mut caps = vec![inf; 11];
     caps[9..].fill(1.);
@@ -48,6 +57,33 @@ fn example(weight: f64, upper: f64) -> Problem {
         Bounds::new(vec![0.; 11], caps).unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn parallel_budgets_leave_room_for_the_opposite_limit() {
+    let inf = f64::INFINITY;
+
+    // The first limit is 1.5 x + y >= 1. The repeated limit can
+    // be stronger or weaker and may have the opposite orientation.
+    for (extra, row, side) in [
+        (([4.5, 3.], 2., inf), [-1.5, -1.], -1.),
+        (([-4.5, -3.], -inf, -4.), [-4.5, -3.], -4.),
+        (([0.75, 0.5], 0.5, inf), [-1.5, -1.], -1.),
+    ] {
+        let p = with_limit(1.5, 5., Some(extra));
+        let m = model::read(&p, &[9, 10], || false).unwrap();
+        assert_eq!(m.budget.columns, [[row[0], 1.], [row[1], 1.]]);
+        assert_eq!(m.budget.upper, [side, 1.]);
+        let (pt, bound) = trial(&p, &[9, 10], 1e-8, || false, || {}).unwrap();
+        assert!(bound.unwrap() <= 3.);
+        assert!((3.0..=3.000001).contains(&pt.objective));
+        assert_eq!(pt.violation, 0.);
+    }
+
+    let next = 3_f64.next_up();
+    let p = with_limit(1.5, 5., Some(([4.5, next], 3., inf)));
+    let m = model::read(&p, &[9, 10], || false).unwrap();
+    assert_eq!(m.budget.columns, [[-1.5, -4.5], [-1., -next]]);
 }
 
 #[test]
