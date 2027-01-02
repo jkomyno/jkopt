@@ -181,13 +181,14 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
-On [19 layouts of a delivery problem](benchmarks/milp-fleet-tariffs.md),
-pricing shared capacity cut the work per solve from 206 LPs to 59
-and from 18,697 iterations to 13,184. CPU instructions fell 24.98%
-over 25 complete runs. With a 64-LP cap all 16 combined rewrites
-closed, up from zero. These short runs used more iterations than
-the previous incomplete solves. Across 66 sample passes, all 1,584
-audited checks passed and LP counts stayed the same.
+On [1,854 delivery trials](benchmarks/milp-fleet-inventory.md)
+across 1,272 generated models, jkopt proved all 1,854 optima
+before the first LP, up from 390 completed solves. CPU
+instructions fell 78.59%. On 19 layouts of a public delivery
+case, work fell from [59 LPs](benchmarks/milp-fleet-tariffs.md)
+to 43 and from 13,184 iterations to 9,036. All 84 sample passes
+held 24/24 audited and 23/24 supplied. Sample LP counts and
+iterations matched and CPU instructions rose 0.09%.
 
 Tightening integer bounds before the first LP raised accepted results
 from 12 to 700 on [700 production trials](benchmarks/milp-lot-network.md)

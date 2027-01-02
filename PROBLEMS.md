@@ -482,10 +482,15 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   `neos-4954672-berkel` closed at 59 LPs, including `337918289`.
   Over 25 complete solves, CPU instructions fell 24.98%.
   No pair among 1,359 probes needed more heap memory.
-- [ ] **Remove repeated delivery work.** At 55 LPs the 16 rewrites
-  all found the optimum of 2,612,710 with a lower bound of
-  2,586,222.36… At 48 LPs every incumbent was 119 above optimum.
-  Check large new calendars against an independent reference.
+- [x] **Prove the delivery optimum within 48 LPs.**
+  [All 19 layouts](benchmarks/milp-fleet-inventory.md) closed in
+  43 LPs and 9,036 iterations. All 1,854 generated trials on
+  1,272 models closed without an LP, up from 390 completed solves.
+  None of 2,856 paired probes used more heap memory.
+- [ ] **Reuse the winning shipment quantities.** With 42 LPs,
+  all 19 layouts returned 2,612,710 with a bound of 2,593,328.10.
+  Reconstructing the two classes still consumes two LPs.
+  Check the loads on the original vehicles and stock dates.
 - [ ] **Reduce extra work on the combined layouts.** Of
   [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
   at 128 LPs, 77 requested more bytes and 22 had higher peaks.
