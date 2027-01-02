@@ -1098,36 +1098,35 @@ fn solve(
     };
 
     let cold = copies.is_none() && seed.is_none() && learning.is_none();
-    let translated =
-        if prepare && (!cold || reduce::translation(base, ids) == reduce::Translation::Early) {
-            // A private step can start at any integer. An exact vertex in
-            // the original coordinates saves a copy of every bound and row.
-            // Leave device and thread normalization to search.
-            if cold
-                && base.num_vars() <= penalties::vertices::MAX_COLUMNS
-                && validate_search(base, &settings).is_ok()
-                && let Some(point) =
-                    penalties::vertices::solve(base, ids, || fraction_spent(&settings, start, 5))
-                && !settings.expired(start)
-            {
-                let elapsed = start.elapsed();
-                let mut result =
-                    MilpSolution::presolve(MilpStatus::Optimal, elapsed).presolved(point, elapsed);
-                report(result.progress());
-                result.solve_time = start.elapsed();
-                return Ok(result);
-            }
+    let translated = if prepare && (!cold || reduce::translate_early(base, ids)) {
+        // A private step can start at any integer. An exact vertex in
+        // the original coordinates saves a copy of every bound and row.
+        // Leave device and thread normalization to search.
+        if cold
+            && base.num_vars() <= penalties::vertices::MAX_COLUMNS
+            && validate_search(base, &settings).is_ok()
+            && let Some(point) =
+                penalties::vertices::solve(base, ids, || fraction_spent(&settings, start, 5))
+            && !settings.expired(start)
+        {
+            let elapsed = start.elapsed();
+            let mut result =
+                MilpSolution::presolve(MilpStatus::Optimal, elapsed).presolved(point, elapsed);
+            report(result.progress());
+            result.solve_time = start.elapsed();
+            return Ok(result);
+        }
 
-            reduce::translate(
-                base,
-                ids,
-                seed.as_ref().map(|s| s.x.as_slice()),
-                tolerance,
-                || settings.expired(start),
-            )
-        } else {
-            None
-        };
+        reduce::translate(
+            base,
+            ids,
+            seed.as_ref().map(|s| s.x.as_slice()),
+            tolerance,
+            || settings.expired(start),
+        )
+    } else {
+        None
+    };
 
     let model = if let Some(model) = &translated {
         if let Some(point) = seed.as_mut() {

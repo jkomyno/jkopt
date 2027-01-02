@@ -40,13 +40,6 @@ pub(in crate::pdlp::milp) fn movable(lo: f64, hi: f64) -> bool {
                 && (hi == f64::INFINITY || hi.fract() == 0. && hi.abs() <= super::MAX / 2.)))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::pdlp::milp) enum Translation {
-    None,
-    Early,
-    Retry,
-}
-
 fn domains(p: &Problem, width: f64, columns: impl Iterator<Item = usize>) -> [usize; 2] {
     let v = p.var_bounds();
     let mut n = [0usize; 2];
@@ -67,7 +60,7 @@ fn domains(p: &Problem, width: f64, columns: impl Iterator<Item = usize>) -> [us
 // or price constant can disguise the original units. If all costs
 // are on switches (including plain feasibility), restore the wide
 // columns before eliminating fixed variables or running an LP.
-pub(in crate::pdlp::milp) fn translation(p: &Problem, ids: &[usize]) -> Translation {
+pub(in crate::pdlp::milp) fn translate_early(p: &Problem, ids: &[usize]) -> bool {
     let v = p.var_bounds();
     let mut moved = false;
     let mut free = 0usize;
@@ -76,7 +69,7 @@ pub(in crate::pdlp::milp) fn translation(p: &Problem, ids: &[usize]) -> Translat
     for ((&l, &h), &c) in v.lower().iter().zip(v.upper()).zip(p.objective()) {
         if movable(l, h) {
             if p.offset() != 0. || l < 0. || consecutive(l, h) {
-                return Translation::Early;
+                return true;
             }
 
             moved = true;
@@ -103,7 +96,7 @@ pub(in crate::pdlp::milp) fn translation(p: &Problem, ids: &[usize]) -> Translat
     }
 
     if !moved {
-        return Translation::None;
+        return false;
     }
 
     // Restoring a common domain can expose a whole family of
@@ -118,18 +111,14 @@ pub(in crate::pdlp::milp) fn translation(p: &Problem, ids: &[usize]) -> Translat
             let [a, b] = domains(p, width, ids.iter().copied().filter(|&j| j < v.len()));
 
             if (a != 0 && b != 0) || (a < zero && b < positive) {
-                return Translation::Early;
+                return true;
             }
         }
     }
 
-    if p.objective().iter().enumerate().any(|(j, &c)| {
+    !p.objective().iter().enumerate().any(|(j, &c)| {
         c != 0. && v.lower()[j] < v.upper()[j] && !consecutive(v.lower()[j], v.upper()[j])
-    }) {
-        Translation::Retry
-    } else {
-        Translation::Early
-    }
+    })
 }
 
 pub(in crate::pdlp::milp) fn translate(
@@ -403,7 +392,6 @@ mod tests {
 
     #[test]
     fn release_dates_can_wait_only_with_a_native_wide_cost() {
-        use Translation::{Early, None, Retry};
         let model = |lo, hi, prices| {
             Problem::minimize(
                 prices,
@@ -415,18 +403,18 @@ mod tests {
         };
 
         let dates = model(3., 7., vec![1., 0.]);
-        assert_eq!(translation(&dates, &[1]), Retry);
-        assert_eq!(translation(&dates.with_offset(-3.).unwrap(), &[1]), Early);
+        assert!(!translate_early(&dates, &[1]));
+        assert!(translate_early(&dates.with_offset(-3.).unwrap(), &[1]));
 
         for (lo, hi, c, expected) in [
-            (0., 7., [1., 0.], None),
-            (3., 3., [1., 0.], None),
-            (-2., 5., [1., 0.], Early),
-            (3., 4., [1., 0.], Early),
-            (3., 7., [0., 1.], Early),
-            (3., 7., [0., 0.], Early),
+            (0., 7., [1., 0.], false),
+            (3., 3., [1., 0.], false),
+            (-2., 5., [1., 0.], true),
+            (3., 4., [1., 0.], true),
+            (3., 7., [0., 1.], true),
+            (3., 7., [0., 0.], true),
         ] {
-            assert_eq!(translation(&model(lo, hi, c.to_vec()), &[1]), expected);
+            assert_eq!(translate_early(&model(lo, hi, c.to_vec()), &[1]), expected);
         }
     }
 
@@ -442,12 +430,12 @@ mod tests {
             .unwrap()
         };
         let p = model(vec![6., 9., 11., 16.]);
-        assert_eq!(translation(&p, &[0, 1, 2]), Translation::Early);
-        assert_eq!(translation(&p, &[3]), Translation::Early);
-        assert_eq!(translation(&p, &[3, 9]), Translation::Early);
-        assert_eq!(translation(&p, &[0]), Translation::Retry);
+        assert!(translate_early(&p, &[0, 1, 2]));
+        assert!(translate_early(&p, &[3]));
+        assert!(translate_early(&p, &[3, 9]));
+        assert!(!translate_early(&p, &[0]));
         let q = model(vec![6., 9., 13., 17.]);
-        assert_eq!(translation(&q, &[3]), Translation::Retry);
+        assert!(!translate_early(&q, &[3]));
     }
 
     #[test]

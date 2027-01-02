@@ -715,7 +715,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(reduce::translation(&q, &ids), reduce::Translation::Early);
+        assert!(reduce::translate_early(&q, &ids));
         let (solved, answer, _) = retry(&q, &ids, Tree::Any, 1);
         assert!(solved, "{answer:?}");
         assert_eq!(answer.nodes, 0);
