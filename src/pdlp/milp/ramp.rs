@@ -16,6 +16,7 @@ use rounding::{product, sum};
 mod join;
 mod model;
 mod price;
+mod profile;
 #[cfg(test)]
 mod tests;
 
@@ -246,16 +247,8 @@ impl Search<'_> {
     }
 }
 
-pub(super) fn solve(
-    p: &Problem,
-    ids: &[usize],
-    dual: &[f64],
-    tolerance: f64,
-    stop: impl Fn() -> bool,
-) -> Option<Incumbent> {
-    let (m, dual, domain) = Model::read(p, ids, dual)?;
-
-    if p.constraints()
+fn extreme(p: &Problem) -> bool {
+    p.constraints()
         .values()
         .iter()
         .chain(p.objective())
@@ -267,8 +260,27 @@ pub(super) fn solve(
             .chain(p.row_bounds().upper())
             .chain(p.var_bounds().lower())
             .any(|v| v.is_finite() && v.abs() > LIMIT)
-        || dual.iter().any(|v| !v.is_finite() || v.abs() > LIMIT)
-    {
+}
+
+pub(super) fn profiles(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Option<Incumbent> {
+    let (m, _, domain) = Model::read(p, ids, None)?;
+
+    if extreme(p) || stop() {
+        return None;
+    }
+    profile::solve(p, ids, &m, &domain, &stop)
+}
+
+pub(super) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    dual: &[f64],
+    tolerance: f64,
+    stop: impl Fn() -> bool,
+) -> Option<Incumbent> {
+    let (m, dual, domain) = Model::read(p, ids, Some(dual))?;
+
+    if extreme(p) || dual.iter().any(|v| !v.is_finite() || v.abs() > LIMIT) {
         return None;
     }
 

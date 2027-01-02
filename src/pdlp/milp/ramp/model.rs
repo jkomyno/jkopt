@@ -41,12 +41,12 @@ pub(super) struct Model {
 // A nonzero price on the upper side of a*u - b*v <= r pays
 // for the shortfall in u. Read lower sides in the opposite sign.
 // Reject forks and cycles. Parallel limits may use either price.
-fn chain(p: &Problem, binary: &[bool], dual: &[f64], count: usize) -> Option<Vec<Stage>> {
+fn chain(p: &Problem, binary: &[bool], dual: Option<&[f64]>, count: usize) -> Option<Vec<Stage>> {
     let mut links = [None; MAX_STAGES];
     let mut length = 0;
 
-    for (i, &y) in dual.iter().enumerate() {
-        if y == 0. {
+    for i in 0..p.num_rows() {
+        if dual.is_some_and(|ys| ys[i] == 0.) {
             continue;
         }
 
@@ -58,6 +58,14 @@ fn chain(p: &Problem, binary: &[bool], dual: &[f64], count: usize) -> Option<Vec
         if binary[a] || binary[b] || u.signum() == v.signum() {
             continue;
         }
+
+        // Before the LP, the orientation alone is enough for exact
+        // profiles. Only priced search spends a loss on unused output.
+        let y = match dual {
+            Some(ys) => ys[i],
+            None if p.row_bounds().upper()[i].is_finite() => -1.,
+            None => 1.,
+        };
 
         let (s, rhs) = if y < 0. {
             (1., p.row_bounds().upper()[i])
@@ -256,7 +264,11 @@ impl Model {
         if self.sign[j] < 0. { -1. } else { 1. }
     }
 
-    pub fn read(p: &Problem, ids: &[usize], dual: &[f64]) -> Option<(Self, Vec<f64>, Vec<u8>)> {
+    pub fn read(
+        p: &Problem,
+        ids: &[usize],
+        dual: Option<&[f64]>,
+    ) -> Option<(Self, Vec<f64>, Vec<u8>)> {
         let n = p.num_vars();
         let count = n.checked_sub(ids.len())?;
 
@@ -264,7 +276,8 @@ impl Model {
             || ids.len() < 4
             || n > MAX_COLUMNS
             || p.num_rows() > 4096
-            || dual.len() != p.num_rows()
+            || dual.is_some_and(|ys| ys.len() != p.num_rows())
+            || (dual.is_none() && ids.len() > count * 64)
             || p.constraints().nnz() > 200_000
         {
             return None;
@@ -393,15 +406,17 @@ impl Model {
 
         // Combine prices on duplicate packing rows before counting
         // occurrences. The bound will be recomputed for the new prices.
-        let mut raw = dual.to_vec();
+        let mut raw = dual.unwrap_or_default().to_vec();
         let support = |g: &Packing| p.constraints().row(g.row).0;
         packs.sort_unstable_by(|a, b| support(a).cmp(support(b)));
         packs.dedup_by(|g, h| {
             if support(g) != support(h) {
                 return false;
             }
-            raw[h.row] += raw[g.row] * g.scale / h.scale;
-            raw[g.row] = 0.;
+            if !raw.is_empty() {
+                raw[h.row] += raw[g.row] * g.scale / h.scale;
+                raw[g.row] = 0.;
+            }
             true
         });
 

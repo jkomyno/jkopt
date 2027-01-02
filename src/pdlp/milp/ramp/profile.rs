@@ -1,0 +1,436 @@
+//! Exact output profiles when both amounts and costs have small common units.
+//! A period keeps the cheapest subset for each output and pattern of
+//! shared packing rows. At a fixed pattern a cheaper prefix with higher
+//! output permits every continuation of a more expensive, smaller one.
+
+use super::super::{bits, candidate};
+use super::{Incumbent, Model, Problem, rounding, units};
+use crate::scalar::products::product_sum_sign;
+
+const MAX_FLAGS: usize = 8;
+const WIDTH: usize = 1 << MAX_FLAGS;
+const MAX_CELLS: usize = 1 << 16;
+const MAX_RECORDS: usize = 1 << 16;
+
+#[derive(Default)]
+struct Decision {
+    home: Option<usize>,
+    group: Option<usize>,
+    incoming: usize,
+    outgoing: usize,
+    local: usize,
+}
+
+struct Action {
+    id: usize,
+    group: usize,
+    cost: i64,
+    shift: usize,
+    flags: usize,
+}
+
+#[derive(Default)]
+struct Period {
+    actions: Vec<Action>,
+    before: usize,
+    after: usize,
+    local: usize,
+    stride: usize,
+    capacity: usize,
+}
+
+fn flag(next: &mut usize) -> Option<usize> {
+    if *next == MAX_FLAGS {
+        return None;
+    }
+    let bit = 1 << *next;
+    *next += 1;
+    Some(bit)
+}
+
+fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Period>> {
+    let mut at: Vec<_> = (0..p.num_vars()).map(|_| Decision::default()).collect();
+    let mut periods: Vec<_> = (0..m.stages.len()).map(|_| Period::default()).collect();
+
+    for (s, stage) in m.stages.iter().enumerate() {
+        for &j in &stage.choices {
+            if m.targets[j] > 0. {
+                at[j].home = Some(s)
+            }
+        }
+    }
+
+    // Put unassigned alternatives next to their competitors where
+    // possible. This choice only affects the width of the tables.
+    let live = |i: usize| {
+        p.constraints()
+            .row(i)
+            .0
+            .iter()
+            .map(|&j| j as usize)
+            .filter(|&j| domain[j] != 0)
+    };
+
+    for g in &m.packs {
+        if let Some(t) = live(g.row).find_map(|j| at[j].home) {
+            for j in live(g.row) {
+                at[j].home.get_or_insert(t);
+            }
+        }
+    }
+
+    for (s, stage) in m.stages.iter().enumerate() {
+        for &j in &stage.choices {
+            at[j].home.get_or_insert(s);
+        }
+    }
+
+    // A disjoint local packing is handled as one multiple-choice
+    // update. Other packings use a bit within or across two periods.
+    for (g, row) in m.packs.iter().enumerate() {
+        let ids = live(row.row);
+
+        if ids.clone().take(2).count() < 2 {
+            continue;
+        }
+
+        let first = ids.clone().filter_map(|j| at[j].home).min()?;
+        let last = ids.clone().filter_map(|j| at[j].home).max()?;
+
+        if first == last {
+            if ids.clone().all(|j| at[j].group.is_none()) {
+                for j in ids {
+                    at[j].group = Some(g);
+                }
+            } else {
+                let b = flag(&mut periods[first].local)?;
+
+                for j in ids {
+                    at[j].local |= b;
+                }
+            }
+        } else if last == first + 1 {
+            let b = flag(&mut periods[first].after)?;
+
+            for j in ids {
+                if at[j].home == Some(first) {
+                    at[j].outgoing |= b;
+                } else {
+                    at[j].incoming |= b;
+                }
+            }
+        } else {
+            return None;
+        }
+    }
+
+    let mut incoming = 0;
+
+    for (stage, period) in m.stages.iter().zip(&mut periods) {
+        period.before = incoming;
+        let width = incoming + period.after + period.local;
+
+        if width > MAX_FLAGS {
+            return None;
+        }
+        period.stride = 1 << width;
+        let q = (m.upper[stage.total] / unit).floor();
+
+        if !(0. ..(MAX_CELLS / period.stride) as f64).contains(&q) {
+            return None;
+        }
+        period.capacity = q as usize;
+        incoming = period.after;
+    }
+
+    let price = units::price_unit(p.objective().iter().copied().map(Some))?;
+
+    for (j, a) in at.into_iter().enumerate() {
+        let Some(s) = a.home else { continue };
+        let period = &mut periods[s];
+        let q = units::quotient(m.targets[j], unit)?;
+
+        if q > period.capacity as f64 {
+            continue;
+        }
+
+        let cost = units::quotient(p.objective()[j] * p.sense().sign() * m.sign[j], price)?;
+
+        // At most 64 choices per period and 16 periods. All partial
+        // sums fit in a signed word, including negative contributions.
+        if cost.abs() > (1_u64 << 50) as f64 || period.actions.len() >= 64 {
+            return None;
+        }
+
+        let flags = a.incoming
+            | (a.outgoing << period.before)
+            | (a.local << (period.before + period.after));
+        period.actions.push(Action {
+            id: j,
+            group: a.group.unwrap_or(m.packs.len() + j),
+            cost: cost as i64,
+            shift: q as usize * period.stride + flags,
+            flags,
+        });
+    }
+
+    for period in &mut periods {
+        period.actions.sort_unstable_by_key(|a| a.group);
+    }
+
+    Some(periods)
+}
+
+#[derive(Clone, Copy)]
+struct Cell {
+    cost: i64,
+    choices: u64,
+}
+
+impl Period {
+    fn fill(&self, cells: &mut Vec<Cell>, work: &mut super::Work<'_>) -> Option<()> {
+        cells.clear();
+        cells.resize(
+            (self.capacity + 1) * self.stride,
+            Cell {
+                cost: i64::MAX,
+                choices: 0,
+            },
+        );
+        cells[0].cost = 0;
+        let mut top = 0;
+        let mut offset = 0;
+
+        for group in self.actions.chunk_by(|x, y| x.group == y.group) {
+            work.spend((top + 1) * group.len())?;
+            // Every transition moves to an equal or larger index.
+            // Read the source once so even a zero-output action is
+            // mutually exclusive with the rest of the group.
+            let mut end = top;
+
+            for k in (0..=top).rev() {
+                let old = cells[k];
+
+                if old.cost == i64::MAX {
+                    continue;
+                }
+
+                for (i, a) in group.iter().enumerate() {
+                    if k & a.flags != 0 {
+                        continue;
+                    }
+                    let next = k + a.shift;
+
+                    if let Some(dst) = cells.get_mut(next)
+                        && old.cost + a.cost < dst.cost
+                    {
+                        *dst = Cell {
+                            cost: old.cost + a.cost,
+                            choices: old.choices | (1 << (offset + i)),
+                        };
+
+                        end = end.max(next);
+                    }
+                }
+            }
+            top = end;
+            offset += group.len();
+        }
+
+        cells.truncate(top + 1);
+        Some(())
+    }
+}
+
+#[derive(Default)]
+struct Record {
+    cost: i64,
+    choices: u64,
+    parent: usize,
+    output: usize,
+    mask: usize,
+}
+
+fn extend(
+    records: &mut Vec<Record>,
+    start: usize,
+    period: &Period,
+    cells: &[Cell],
+    link: Option<super::model::Link>,
+    unit: f64,
+    work: &mut super::Work<'_>,
+) -> Option<usize> {
+    let end = records.len();
+    let before = (1 << period.before) - 1;
+    let after = (1 << period.after) - 1;
+    let mut allowed = [0; WIDTH];
+    let mut retained = [0; WIDTH];
+    let mut cursor = start;
+
+    for (q, row) in cells.chunks(period.stride).enumerate().rev() {
+        work.spend(period.stride)?;
+
+        // As q decreases, the ramp admits more previous outputs.
+        // Price every compatible incoming mask only once per prefix.
+        while cursor < end {
+            let last = &records[cursor];
+
+            if let Some(limit) = link {
+                let now = q as f64 * unit;
+                let prev = last.output as f64 * unit;
+                let lo = rounding::product(limit.now, now);
+                let hi = rounding::product(limit.before, prev);
+
+                if rounding::sum(lo.0, hi.0).0 > limit.rhs
+                    || (rounding::sum(lo.1, hi.1).1 > limit.rhs
+                        && product_sum_sign(
+                            [[limit.now, now], [limit.before, prev], [-limit.rhs, 1.]].into_iter(),
+                        )
+                        .is_gt())
+                {
+                    break;
+                }
+            }
+
+            let free = before & !last.mask;
+            let mut mask = free;
+            work.spend(1 << free.count_ones())?;
+
+            loop {
+                if last.cost < records[allowed[mask]].cost {
+                    allowed[mask] = cursor;
+                }
+                if mask == 0 {
+                    break;
+                }
+                mask = (mask - 1) & free;
+            }
+
+            cursor += 1;
+        }
+
+        for (mask, cell) in row.iter().enumerate() {
+            let parent = allowed[mask & before];
+
+            if parent == 0 || cell.cost == i64::MAX {
+                continue;
+            }
+            let cost = records[parent].cost + cell.cost;
+            let index = (mask >> period.before) & after;
+            let best = &mut retained[index];
+
+            if cost >= records[*best].cost {
+                continue;
+            }
+
+            if *best == 0 || records[*best].output != q {
+                if records.len() >= MAX_RECORDS {
+                    return None;
+                }
+
+                *best = records.len();
+                records.push(Record::default());
+            }
+            records[*best] = Record {
+                cost,
+                choices: cell.choices,
+                parent,
+                output: q,
+                mask: index,
+            };
+        }
+    }
+
+    (records.len() > end).then_some(end)
+}
+
+pub(super) fn solve(
+    p: &Problem,
+    ids: &[usize],
+    m: &Model,
+    domain: &[u8],
+    stop: &dyn Fn() -> bool,
+) -> Option<Incumbent> {
+    if m.stages.iter().any(|s| s.choices.len() > 64) {
+        return None;
+    }
+
+    let unit = units::price_unit(m.targets.iter().copied().map(Some))?;
+    let periods = periods(p, m, domain, unit)?;
+    let mut work = super::Work {
+        left: 1 << 24,
+        stop,
+    };
+
+    // Index zero denotes an unreachable mask. The root at index one
+    // has no preceding decisions and can reach every first-period plan.
+    let mut records = vec![
+        Record {
+            cost: i64::MAX,
+            ..Record::default()
+        },
+        Record::default(),
+    ];
+
+    let mut cells = Vec::new();
+    let mut first = 1;
+
+    for (stage, period) in m.stages.iter().zip(&periods) {
+        if stop() {
+            return None;
+        }
+
+        period.fill(&mut cells, &mut work)?;
+        first = extend(
+            &mut records,
+            first,
+            period,
+            &cells,
+            stage.limit,
+            unit,
+            &mut work,
+        )?;
+    }
+
+    // Ignored side rows give a relaxation. Return an optimal plan only
+    // when it is also feasible with all the original restrictions.
+    let mut winner = (first..records.len()).min_by_key(|&j| records[j].cost)?;
+    let mut x = m.origin.clone();
+
+    for (stage, period) in m.stages.iter().zip(&periods).rev() {
+        let r = &records[winner];
+        let v = &mut x[stage.total];
+        let (a, b) = rounding::sum(*v, r.output as f64 * unit);
+
+        if a != b {
+            return None;
+        }
+
+        *v = a;
+
+        for k in bits(r.choices) {
+            let j = period.actions[k].id;
+            x[j] += m.sign[j];
+        }
+
+        winner = r.parent;
+    }
+
+    for &i in &m.sides {
+        let (cols, a) = p.constraints().row(i);
+        let terms = cols.iter().zip(a).map(|(&j, &v)| [v, x[j as usize]]);
+        let (lo, hi) = (p.row_bounds().lower()[i], p.row_bounds().upper()[i]);
+
+        if lo.is_finite() && product_sum_sign(terms.clone().chain([[-lo, 1.]])).is_lt()
+            || hi.is_finite() && product_sum_sign(terms.chain([[-hi, 1.]])).is_gt()
+        {
+            return None;
+        }
+    }
+
+    if stop() {
+        return None;
+    }
+
+    candidate(p, x, ids, 0.)
+}

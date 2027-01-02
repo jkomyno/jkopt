@@ -12,6 +12,10 @@ struct Trial {
 // Conflicts may span periods, and a side may use the private alternative.
 // The multipliers deliberately need not be dual optimal.
 fn trial(seed: usize) -> Trial {
+    build(seed, false)
+}
+
+fn build(seed: usize, local: bool) -> Trial {
     let periods = 2 + seed % 3;
     let n = 2 * periods + 2;
     let size = n + periods;
@@ -61,7 +65,17 @@ fn trial(seed: usize) -> Trial {
     }
     for t in 0..periods {
         row(
-            &[(2 * t, 1.), ((2 * t + 3) % (n - 2), 1.)],
+            &[
+                (2 * t, 1.),
+                (
+                    if local {
+                        (2 * t + 3).min(n - 3)
+                    } else {
+                        (2 * t + 3) % (n - 2)
+                    },
+                    1.,
+                ),
+            ],
             neg,
             1.,
             -draw(5),
@@ -70,12 +84,15 @@ fn trial(seed: usize) -> Trial {
 
     row(&[(0, 1.), (1, 1.), (n - 2, 1.)], neg, 1., -draw(20));
     row(&[(n - 1, 1.), (n - 3, 1.)], neg, 1., -draw(20));
-    row(
-        &[(n - 2, 3.), (n - 1, -1.), (n, 2.), (size - 1, -3.)],
-        neg,
-        draw(14),
-        -draw(4),
-    );
+
+    if !local {
+        row(
+            &[(n - 2, 3.), (n - 1, -1.), (n, 2.), (size - 1, -3.)],
+            neg,
+            draw(14),
+            -draw(4),
+        );
+    }
 
     let build = if seed.is_multiple_of(2) {
         Problem::maximize
@@ -322,4 +339,31 @@ fn scaled_split_rows_and_shifted_switches_and_outputs_preserve_optima() {
         assert_eq!(point.violation, 0.);
         assert_eq!(point.objective, exhaustive(&t), "seed {seed}");
     }
+}
+
+#[test]
+fn profiles_keep_the_best_prefix_for_each_equipment_pattern() {
+    for seed in 0..192 {
+        let t = build(seed, true);
+        let best = exhaustive(&t);
+        let point =
+            super::profiles(&t.p, &t.ids, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(point.objective, best, "seed {seed}");
+        assert_eq!(point.violation, 0.);
+        let (p, ids, _) = change(&t, seed);
+        let answer =
+            super::profiles(&p, &ids, || false).unwrap_or_else(|| panic!("shifted seed {seed}"));
+        assert_eq!(answer.objective, best, "shifted seed {seed}");
+        assert_eq!(answer.violation, 0.);
+    }
+}
+
+#[test]
+fn profiles_finish_before_the_first_relaxation_and_honor_cancellation() {
+    let t = build(12, true);
+    assert!(super::profiles(&t.p, &t.ids, || true).is_none());
+    let solution = crate::solve_milp(&t.p, &t.ids, crate::Settings::default(), 1).unwrap();
+    assert_eq!(solution.status, crate::MilpStatus::Optimal);
+    assert_eq!((solution.nodes, solution.iterations), (0, 0));
+    assert_eq!(solution.incumbent.unwrap().objective, exhaustive(&t));
 }

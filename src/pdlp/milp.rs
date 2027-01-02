@@ -1635,6 +1635,7 @@ fn search(
         && indicators.is_none()
         && let Some(point) = paths::branch::solve(problem, integer_columns, || fraction_expired(5))
             .or_else(|| paths::choices::solve(problem, integer_columns, || fraction_expired(2)))
+            .or_else(|| ramp::profiles(problem, integer_columns, || fraction_expired(5)))
         && !expired()
     {
         return Ok(result.presolved(point, start.elapsed()));
