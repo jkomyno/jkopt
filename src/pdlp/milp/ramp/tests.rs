@@ -431,3 +431,62 @@ fn wider_passes_recover_filtered_choices_and_empty_fees() {
         assert_eq!(domain, initial);
     }
 }
+
+#[test]
+fn profiles_compare_ramps_in_their_original_units() {
+    // The second output can only match or fall below the first.
+    // The high-output first action is worse on its own, yet it
+    // unlocks the most valuable plan at an exact ramp boundary.
+    for (a, b) in [
+        (1., 1.),
+        (3. / 16., 10000.),
+        (6250., 512.),
+        (512., 1. / 65536.),
+    ] {
+        let p = Problem::maximize(
+            vec![15., 10., 2., 50., 0., 0.],
+            Csr::from_triplets(
+                5,
+                6,
+                [
+                    (0, 0, a),
+                    (0, 1, 2. * a),
+                    (0, 4, -1.),
+                    (1, 2, b),
+                    (1, 3, 2. * b),
+                    (1, 5, -1.),
+                    (2, 4, -b),
+                    (2, 5, a),
+                    (3, 0, 1.),
+                    (3, 1, 1.),
+                    (4, 2, 1.),
+                    (4, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![
+                    0.,
+                    0.,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                ],
+                vec![0., 0., 0., 1., 1.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 6], vec![1., 1., 1., 1., 2. * a, 2. * b]).unwrap(),
+        )
+        .unwrap();
+
+        for model in [
+            &p,
+            &super::units::reprice(&p, |i| if i == 0 { -0.5 } else { 0.25 }),
+        ] {
+            let answer = super::profiles(model, &[0, 1, 2, 3], || false).unwrap();
+            assert_eq!(answer.x, [0., 1., 0., 1., 2. * a, 2. * b]);
+            assert_eq!(answer.objective, 60.);
+            assert_eq!(answer.violation, 0.);
+        }
+    }
+}

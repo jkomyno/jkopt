@@ -38,6 +38,7 @@ struct Period {
     stride: usize,
     capacity: usize,
     rate: i64,
+    unit: f64,
 }
 
 fn flag(next: &mut usize) -> Option<usize> {
@@ -49,16 +50,26 @@ fn flag(next: &mut usize) -> Option<usize> {
     Some(bit)
 }
 
-fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Period>> {
+fn periods(p: &Problem, m: &Model, domain: &[u8]) -> Option<Vec<Period>> {
     let mut at: Vec<_> = (0..p.num_vars()).map(|_| Decision::default()).collect();
     let mut periods: Vec<_> = (0..m.stages.len()).map(|_| Period::default()).collect();
 
     for (s, stage) in m.stages.iter().enumerate() {
-        for &j in &stage.choices {
+        // Store output in local batches. The same product can be
+        // measured in different units on opposite sides of a ramp.
+        let mut amounts = [0.; 64];
+
+        if stage.choices.len() > amounts.len() {
+            return None;
+        }
+
+        for (&j, v) in stage.choices.iter().zip(&mut amounts) {
             if m.targets[j] > 0. {
-                at[j].home = Some(s)
+                at[j].home = Some(s);
+                *v = m.targets[j];
             }
         }
+        periods[s].unit = units::divisor(&amounts[..stage.choices.len()], 0., 0.);
     }
 
     // Put unassigned alternatives next to their competitors where
@@ -127,7 +138,7 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
 
     // A row price transferred into the objective can put part of
     // the cost on a total. A step in output must have an exact price.
-    let rate = |j: usize| {
+    let rate = |j: usize, unit: f64| {
         let (lo, hi) = rounding::product(p.sense().sign() * p.objective()[j], unit);
         (lo == hi).then_some(lo)
     };
@@ -135,9 +146,14 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
     let price = units::price_unit(
         p.objective()
             .iter()
-            .copied()
-            .map(Some)
-            .chain(m.stages.iter().map(|s| rate(s.total))),
+            .zip(&m.sign)
+            .filter_map(|(&c, &s)| (s != 0.).then_some(Some(c)))
+            .chain(
+                m.stages
+                    .iter()
+                    .zip(&periods)
+                    .map(|(s, t)| rate(s.total, t.unit)),
+            ),
     )?;
 
     let mut counts = [0; super::model::MAX_STAGES];
@@ -161,13 +177,20 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
             return None;
         }
         period.stride = 1 << width;
-        let q = (m.upper[stage.total] / unit).floor();
+        let q = (m.upper[stage.total] / period.unit).floor();
 
         if !(0. ..(MAX_CELLS / period.stride) as f64).contains(&q) {
             return None;
         }
+        // Every possible batch count times its unit must be exact.
+        // This keeps the two original products in the ramp comparison.
+        if !period.unit.is_normal()
+            || i128::from(units::parts(period.unit).0) * (q as i128) > 1_i128 << 53
+        {
+            return None;
+        }
         period.capacity = q as usize;
-        let rate = units::quotient(rate(stage.total)?, price)?;
+        let rate = units::quotient(rate(stage.total, period.unit)?, price)?;
 
         // At most 2^16 output steps in each of 16 periods. Leave
         // space in the accumulator for all the switch costs too.
@@ -181,7 +204,11 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
     for (j, a) in at.into_iter().enumerate() {
         let Some(s) = a.home else { continue };
         let period = &mut periods[s];
-        let q = units::quotient(m.targets[j], unit)?;
+        let q = units::quotient(m.targets[j], period.unit)?;
+
+        if q.fract() != 0. {
+            return None;
+        }
 
         if q > period.capacity as f64 {
             continue;
@@ -292,7 +319,7 @@ fn extend(
     period: &Period,
     cells: &[Cell],
     link: Option<super::model::Link>,
-    unit: f64,
+    previous_unit: f64,
     work: &mut super::Work<'_>,
 ) -> Option<usize> {
     let end = records.len();
@@ -311,8 +338,8 @@ fn extend(
             let last = &records[cursor];
 
             if let Some(limit) = link {
-                let now = q as f64 * unit;
-                let prev = last.output as f64 * unit;
+                let now = q as f64 * period.unit;
+                let prev = last.output as f64 * previous_unit;
                 let lo = rounding::product(limit.now, now);
                 let hi = rounding::product(limit.before, prev);
 
@@ -386,12 +413,7 @@ pub(super) fn solve(
     domain: &[u8],
     stop: &dyn Fn() -> bool,
 ) -> Option<Incumbent> {
-    if m.stages.iter().any(|s| s.choices.len() > 64) {
-        return None;
-    }
-
-    let unit = units::price_unit(m.targets.iter().copied().map(Some))?;
-    let periods = periods(p, m, domain, unit)?;
+    let periods = periods(p, m, domain)?;
     let mut work = super::Work {
         left: 1 << 24,
         stop,
@@ -410,6 +432,7 @@ pub(super) fn solve(
     let size = periods.iter().map(|s| (s.capacity + 1) * s.stride).max()?;
     let mut cells = Vec::with_capacity(size);
     let mut first = 1;
+    let mut previous_unit = 1.;
 
     for (stage, period) in m.stages.iter().zip(&periods) {
         if stop() {
@@ -423,9 +446,11 @@ pub(super) fn solve(
             period,
             &cells,
             stage.limit,
-            unit,
+            previous_unit,
             &mut work,
         )?;
+
+        previous_unit = period.unit;
     }
 
     // Ignored side rows give a relaxation. Return an optimal plan only
@@ -436,7 +461,7 @@ pub(super) fn solve(
     for (stage, period) in m.stages.iter().zip(&periods).rev() {
         let r = &records[winner];
         let v = &mut x[stage.total];
-        let (a, b) = rounding::sum(*v, r.output as f64 * unit);
+        let (a, b) = rounding::sum(*v, r.output as f64 * period.unit);
 
         if a != b {
             return None;
