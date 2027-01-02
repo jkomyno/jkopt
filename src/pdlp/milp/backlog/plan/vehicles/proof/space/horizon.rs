@@ -9,6 +9,8 @@
 //! therefore bound all joint continuations of a partial schedule.
 //! Enumerate only those that can still improve the best joint cost.
 
+mod rows;
+
 use super::super::UNIT;
 use super::{Class, Fleet, Layout, PERIODS, PRODUCTS, Trucks, VEHICLES, WIDTH, WORK};
 use crate::pdlp::milp::backlog::plan::Axis;
@@ -18,10 +20,15 @@ struct Trip {
     room: u64,
     start: u16,
     end: u16,
+    // First row offset in Model::index, before loading this truck.
+    block: u32,
     offset: usize,
 }
 
 const _: () = assert!(WIDTH <= u16::MAX as usize);
+// A dense array of packed words fits in 16 KiB at this size. Keep
+// direct indexing on small cases and compact wider products by row.
+const DENSE: usize = WIDTH / 4;
 
 impl Trip {
     fn range(self) -> std::ops::Range<usize> {
@@ -29,12 +36,25 @@ impl Trip {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Offer {
+    gain: i64,
+    key: u16,
+    block: u16,
+    low: u16,
+}
+
 struct Model {
     axes: [Axis; 32],
     packed: Vec<u64>,
+    // The low digit is the widest order on compact tables. Each
+    // step along a row adds one tick of capacity and stock usage.
+    span: usize,
+    unit: u64,
+    index: Vec<u16>,
     high: u64,
     trips: [Trip; VEHICLES + 1],
-    offers: Vec<(usize, i64)>,
+    offers: Vec<Offer>,
     upper: Vec<u16>,
     shift: u32,
 }
@@ -53,14 +73,15 @@ impl Work<'_> {
 }
 
 impl Model {
-    fn read(
+    fn read<const DIRECT: usize>(
         f: &Fleet,
         g: &Class,
         layout: &Layout,
-        scale: i64,
+        data: &Trucks,
         work: &mut Work<'_>,
     ) -> Option<Self> {
         let n = layout.n;
+        let scale = data.scale;
         let pools = f.stocks.len() / f.days;
         let mut stock = [[0; PERIODS]; PRODUCTS];
 
@@ -95,16 +116,23 @@ impl Model {
                 let maximum =
                     (b.amount as i64 * p.weight / layout.volume).min(stock[p.stock][f.days - 1]);
 
-                if maximum >= (WIDTH / width) as i64 {
+                if maximum >= (usize::from(u16::MAX) / width) as i64 {
                     return None;
                 }
                 let maximum = maximum as usize;
                 axes[k] = Axis {
-                    step: width,
+                    step: 1,
                     size: maximum + 1,
                 };
 
                 width *= maximum + 1;
+
+                // When a single inventory price already handles all
+                // the coupling, avoid a large table of unbounded loads.
+                if width > WIDTH && data.independent(f) {
+                    return None;
+                }
+
                 field[k] = super::layout::field(&mut high, maximum)?;
                 total[p.stock] += maximum;
                 units[k] = layout.volume * (scale / p.weight);
@@ -142,15 +170,45 @@ impl Model {
             *row += high + sum * available.min(limit as i64) as u64;
         }
 
-        let mut packed = vec![0u64; width];
+        // Put the widest order in the low digit to minimize the
+        // number of rows, independently of the input column order.
+        let fastest = if width > DIRECT {
+            axes.iter()
+                .enumerate()
+                .max_by_key(|(_, a)| a.size)
+                .map(|(k, _)| k)
+        } else {
+            None
+        };
+
+        let span = fastest.map_or(1, |k| axes[k].size);
+        let mut stride = 1;
+        let mut unit = 0;
+
+        let mut packed = vec![0u64; width / span];
 
         for c in &g.customers {
             for (&k, p) in f.groups[c.group].streams.iter().zip(c.products()) {
                 let axis = axes[k];
 
-                for j in axis.step..axis.step * axis.size {
-                    packed[j] = packed[j - axis.step] + field[k] + sum + pool_step[p.stock];
+                axes[k].step = stride * span;
+
+                if axis.size <= 1 {
+                    continue;
                 }
+
+                let tick = field[k] + sum + pool_step[p.stock];
+
+                if fastest == Some(k) {
+                    axes[k].step = 1;
+                    unit = tick;
+                    continue;
+                }
+
+                for j in stride..stride * axis.size {
+                    packed[j] = packed[j - stride] + tick;
+                }
+                stride *= axis.size;
             }
         }
 
@@ -202,38 +260,54 @@ impl Model {
             // One truck can make several stops. Charge its fee once
             // for all products of each customer. Dropping a stop whose
             // entire saving cannot cover the fee only frees resources.
-            'loads: for (key, &load) in packed[..end].iter().enumerate().skip(1) {
-                if (room - load) & high != high || load / sum > s.capacity as u64 {
-                    continue;
-                }
+            // Positive quantities consume the same three resources at
+            // every increment. Stop the row at its first invalid load.
+            for (block, &base) in packed[..end.div_ceil(span)].iter().enumerate() {
+                'loads: for low in usize::from(block == 0)..span {
+                    let key = block * span + low;
+                    let load = base + low as u64 * unit;
 
-                let mut gain = 0;
-
-                for c in &g.customers {
-                    let mut saving = 0;
-                    let mut sent = false;
-
-                    for &k in &f.groups[c.group].streams[..c.count] {
-                        let amount = axes[k].amount(key) as i64;
-                        sent |= amount != 0;
-                        saving += amount * units[k] * f.balances[t * f.n + k].penalty;
+                    if (room - load) & high != high || load / sum > s.capacity as u64 {
+                        break;
                     }
-                    if sent {
-                        saving -= f.stops[c.stops[t][s.id] as usize].fee * scale;
 
-                        if saving <= 0 {
-                            continue 'loads;
+                    let mut gain = 0;
+
+                    for c in &g.customers {
+                        let mut saving = 0;
+                        let mut sent = false;
+
+                        for &k in &f.groups[c.group].streams[..c.count] {
+                            let amount = axes[k].amount(key) as i64;
+                            sent |= amount != 0;
+                            saving += amount * units[k] * f.balances[t * f.n + k].penalty;
                         }
-                        gain += saving;
-                    }
-                }
+                        if sent {
+                            saving -= f.stops[c.stops[t][s.id] as usize].fee * scale;
 
-                if offers.len() >= WIDTH {
-                    return None;
+                            if saving <= 0 {
+                                continue 'loads;
+                            }
+                            gain += saving;
+                        }
+                    }
+
+                    if offers.len() >= WIDTH {
+                        return None;
+                    }
+                    if span > 1 && offers.is_empty() {
+                        offers.reserve(16);
+                    }
+                    offers.push(Offer {
+                        key: key as u16,
+                        block: block as u16,
+                        low: low as u16,
+                        gain,
+                    });
                 }
-                offers.push((key, gain));
             }
             trips[i] = Trip {
+                block: 0,
                 start: start as u16,
                 room,
                 end: offers.len() as u16,
@@ -247,18 +321,35 @@ impl Model {
         trips[n].offset = cells;
         let bits = i64::BITS - (g.base * scale).leading_zeros();
 
-        Some(Self {
+        let mut model = Self {
             axes,
             packed,
+            span,
+            unit,
+            index: Vec::new(),
             high,
             trips,
             offers,
-            upper: vec![0; cells + states],
+            upper: Vec::new(),
             shift: bits.saturating_sub(15),
-        })
+        };
+        let entries = if span == 1 {
+            cells + states
+        } else {
+            model.compress(layout, sum, states, work)?
+        };
+        model.upper = vec![0; entries];
+        Some(model)
+    }
+
+    fn load(&self, k: usize) -> u64 {
+        self.packed[k / self.span] + (k % self.span) as u64 * self.unit
     }
 
     fn price(&mut self, i: usize, work: &mut Work<'_>) -> Option<i64> {
+        if self.span > 1 {
+            return self.price_rows(i, work);
+        }
         let trip = self.trips[i];
         let bids = &self.offers[trip.range()];
         let prev = if i == 0 {
@@ -286,7 +377,9 @@ impl Model {
 
             work.charge(bids.len())?;
 
-            for &(m, gain) in bids {
+            for &Offer { key, gain, .. } in bids {
+                let m = usize::from(key);
+
                 if (free - self.packed[m]) & self.high == self.high {
                     best = best.max(gain + (i64::from(after[k + m]) << self.shift));
                 }
@@ -310,6 +403,10 @@ impl Model {
             return;
         }
 
+        if self.span > 1 {
+            self.charge_rows(i, cost);
+            return;
+        }
         let (before, after) = self.upper.split_at_mut(self.trips[i + 1].offset);
 
         for (v, &skip) in before[self.trips[i].offset..].iter_mut().zip(after.iter()) {
@@ -318,7 +415,18 @@ impl Model {
     }
 
     fn bound(&self, i: usize, k: usize) -> i64 {
-        i64::from(self.upper[self.trips[i].offset + k]) << self.shift
+        let trip = self.trips[i];
+
+        if trip.offset == self.upper.len() {
+            return 0;
+        }
+        let position = if self.span == 1 {
+            k
+        } else {
+            let row = trip.block as usize + k / self.span;
+            usize::from(self.index[row]) + k % self.span
+        };
+        i64::from(self.upper[trip.offset + position]) << self.shift
     }
 }
 
@@ -384,13 +492,15 @@ impl Search<'_> {
             for (j, m) in self.sides.iter().enumerate() {
                 let k = pos[j];
                 let trip = m.trips[i];
-                let free = trip.room - m.packed[k];
+                let free = trip.room - m.load(k);
                 let skip = m.bound(i + 1, k);
                 let bids = &m.offers[trip.range()];
                 self.work.charge(bids.len())?;
 
-                for &(q, v) in bids {
-                    if (free - m.packed[q]) & m.high == m.high {
+                for &Offer { key, gain: v, .. } in bids {
+                    let q = usize::from(key);
+
+                    if (free - m.load(q)) & m.high == m.high {
                         let gain = v + m.bound(i + 1, k + q) - skip;
                         choice = choice.max((gain, v, j, q));
                     }
@@ -443,16 +553,17 @@ impl Search<'_> {
             let m = &self.sides[j];
             let k = pos[j];
             let trip = m.trips[i];
-            let free = trip.room - m.packed[k];
+            let free = trip.room - m.load(k);
             let rest = idle - m.bound(i + 1, k);
             let bids = trip.range();
             self.work.charge(bids.len())?;
 
             for bid in bids.rev() {
                 let m = &self.sides[j];
-                let (q, v) = m.offers[bid];
+                let Offer { key, gain: v, .. } = m.offers[bid];
+                let q = usize::from(key);
 
-                if (free - m.packed[q]) & m.high != m.high
+                if (free - m.load(q)) & m.high != m.high
                     || rest + v + m.bound(i + 1, k + q) <= self.best
                 {
                     continue;
@@ -480,11 +591,22 @@ pub(super) fn allocate(
     x: &mut [f64],
     stop: &dyn Fn() -> bool,
 ) -> Option<i64> {
+    solve::<DENSE>(f, data, layouts, x, stop)
+}
+
+pub(super) fn solve<const DIRECT: usize>(
+    f: &Fleet,
+    data: &Trucks,
+    layouts: [&Layout; 2],
+    x: &mut [f64],
+    stop: &dyn Fn() -> bool,
+) -> Option<i64> {
     if stop() {
         return None;
     }
     let mut work = Work { left: WORK, stop };
-    let mut read = |i: usize| Model::read(f, &data.classes[i], layouts[i], data.scale, &mut work);
+    let mut read =
+        |i: usize| Model::read::<DIRECT>(f, &data.classes[i], layouts[i], data, &mut work);
     let mut search = Search {
         sides: [read(0)?, read(1)?],
         work,
@@ -513,6 +635,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_orders_need_only_the_space_of_trucks_already_available() {
+        let (mut f, n) = input(37);
+        let stream = f.groups[0].streams[0];
+        let count = usize::from(u16::MAX) - 1;
+
+        for (i, b) in f.balances.iter_mut().enumerate() {
+            b.amount = if i % f.n == stream { count } else { 0 };
+            b.penalty = if i < f.n { 40 } else { 30 };
+        }
+
+        for vehicle in &mut f.vehicles {
+            vehicle.free = 37;
+        }
+
+        for s in &mut f.stops {
+            s.fee = 1;
+        }
+
+        for s in &mut f.stocks {
+            s.available = count as i64 + 1;
+        }
+
+        let solve = |f: &Fleet| {
+            let data = Trucks::read(f).unwrap();
+            let layouts = data
+                .classes
+                .each_ref()
+                .map(|g| Layout::read(f, &data, g).unwrap());
+
+            let mut x = vec![0.; n];
+            let read = |stop: &dyn Fn() -> bool| {
+                Model::read::<DENSE>(
+                    f,
+                    &data.classes[0],
+                    &layouts[0],
+                    &data,
+                    &mut Work { left: WORK, stop },
+                )
+            };
+            assert!(read(&|| true).is_none());
+            let model = read(&|| false)?;
+            assert_eq!(model.packed.len(), 1);
+            // Before the four trips, one order has 1, 38, 75 and
+            // 112 possible amounts. Several rows span multiple batches.
+            assert_eq!(model.upper.len(), 1 + 38 + 75 + 112);
+            assert_eq!(model.span, count + 1);
+            let fee = allocate(f, &data, layouts.each_ref(), &mut x, &|| false)?;
+            assert_eq!(x[f.balances[f.n + stream].column], (count - 4 * 37) as f64);
+
+            Some(fee)
+        };
+        assert_eq!(solve(&f), Some(count as i64 * 40 - 2 * 37 * (40 + 30) + 4));
+
+        for b in &mut f.balances {
+            if b.amount > 0 {
+                b.amount += 1;
+            }
+        }
+        // Neither the key nor the final prefix count may wrap.
+        assert_eq!(solve(&f), None);
+    }
+
+    #[test]
     fn only_equal_fees_and_effective_capacities_can_share_offers() {
         let (mut f, _) = input(7);
 
@@ -537,7 +722,7 @@ mod tests {
                 stop: &|| false,
             };
 
-            Model::read(f, class, &layout, data.scale, &mut work).unwrap()
+            Model::read::<DENSE>(f, class, &layout, &data, &mut work).unwrap()
         };
         let m = build(&f);
         assert!(!m.trips[0].range().is_empty());

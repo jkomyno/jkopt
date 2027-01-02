@@ -616,6 +616,10 @@ mod tests {
             let expected = by_vehicle(&f, &d, &layouts[0], &layouts[1], &mut x, &|| false).unwrap();
             let lift = horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| false);
             assert_eq!(lift, Some(expected));
+            // Force row compression even for small histories. The
+            // independent vehicle table checks every charge and shift.
+            let compact = horizon::solve::<0>(&f, &d, layouts.each_ref(), &mut y, &|| false);
+            assert_eq!(compact, Some(expected));
             assert!(horizon::allocate(&f, &d, layouts.each_ref(), &mut y, &|| true).is_none());
         }
     }
