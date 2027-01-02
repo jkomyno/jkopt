@@ -209,6 +209,57 @@ each of four rounds.
 | [Automatic LP](results/milp/reprice/controls/final-auto.tsv) | 4 | 10.310 → 10.348 | −0.02% |
 | [QP](results/milp/reprice/controls/maros.tsv) | 2 | 3.008 → 3.011 | Unmeasured |
 
+## Grouping sparse prices
+
+On a row with scattered column indices, the solver can load four
+indices and coefficients together before updating their prices. It
+keeps the additions in the original order, including across rows.
+A trailing group of one to three still uses the scalar loop.
+The regression test mixes cancellation, consecutive columns and
+uneven tails. No additional buffer is needed.
+
+The new build was `7cabb92c`. Both [direct comparisons](results/milp/pricing/controls/binaries.sha256)
+and [comparisons isolating the pricing change](results/milp/pricing/controls/initial.sha256)
+kept all 91 LP and 138 QP answers and the same residuals. The
+six QP reference differences persist. All Netlib [allocation records](results/milp/pricing/controls/heap-after.tsv)
+were unchanged.
+
+| Baseline | Method | Rounds | Solve seconds before → after | CPU instructions |
+| --- | --- | ---: | ---: | ---: |
+| Before pivot recovery | [Simplex](results/milp/pricing/controls/final-simplex.tsv) | 4 | 38.288 → 37.961 | −0.50% |
+| Before pivot recovery | [Automatic LP](results/milp/pricing/controls/final-auto.tsv) | 4 | 10.179 → 10.140 | −0.08% |
+| Before pivot recovery | [QP](results/milp/pricing/controls/maros.tsv) | 2 | 2.968 → 2.970 | Unmeasured |
+| With pivot recovery | [Simplex](results/milp/pricing/controls/initial-simplex.tsv) | 4 | 39.195 → 38.539 | −0.49% |
+| With pivot recovery | [Automatic LP](results/milp/pricing/controls/initial-auto.tsv) | 4 | 10.333 → 10.301 | −0.06% |
+| With pivot recovery | [QP](results/milp/pricing/controls/trim-maros.tsv) | 2 | 2.996 → 2.995 | Unmeasured |
+
+Explicit simplex took less time in all eight rounds. Relative to the
+build before recovery, the total fell 0.85%, with 154 of 364 pairs
+slower. Relative to recovery alone, the total fell 1.67%, with 88
+slower pairs. Automatic LP time fell 0.39% and 0.31% respectively.
+Three of four automatic rounds improved in each comparison.
+
+The [MILP comparisons](results/milp/pricing/runs.tsv) used the build
+with pivot recovery as the baseline. All 184 previous layouts, a
+retry with two LPs allowed and another 336 fresh trials took one LP
+each. Across the 336 fresh trials CPU instructions fell 0.24% and
+time fell 0.57%. The [30 sample passes](results/milp/pricing/passes.tsv)
+kept every status, cost, bound, residual, LP count and pivot count.
+Each build used 251,825 LPs and 5,161,640 pivots. Solve time moved
+from 29.011 to 28.980 seconds and instructions changed by less
+than 0.001%. The largest residual was below `1.17e-10`. The slowest
+new solve took 351 ms or less.
+
+The [original compact panel](results/milp/pricing/compact.tsv)
+again passed 61/72 supplied and 65/72 audited in each of three
+rounds. The same seven searches hit one second each round.
+Compared with recovery alone, the feasible costs matched, seven bounds
+improved, four weakened and ten tied within `1e-8`. Solve time fell
+from 29.105 to 29.013 seconds over all 216 pairs. Time rose in 101.
+At all 38 distinct LP limits from these 21 pairs the builds agreed
+on the answers and amount of work. All 432 [allocation pairs](results/milp/pricing/allocations.tsv),
+including the 38 replays, matched across builds and repeated exactly.
+
 ## Reproduce
 
 The January 2 comparisons used release builds with `direct` on one
@@ -221,11 +272,13 @@ The 24 and 72 models include development cases. Timing and coverage
 on this machine do not guarantee results on other problems.
 
 Follow the [build instructions](milp-windings.md#reproduce-the-comparison)
-using the [production](results/milp/production/runs.tsv) and
-[recovery](results/milp/reprice/runs.tsv) run lists. Each row gives
+using the [production](results/milp/production/runs.tsv),
+[recovery](results/milp/reprice/runs.tsv) and
+[pricing](results/milp/pricing/runs.tsv) run lists. Each row gives
 the tool, builds and exact arguments. Check the hashes for the
 [production](results/milp/production/binaries.sha256),
-[recovery](results/milp/reprice/binaries.sha256) and
+[recovery](results/milp/reprice/binaries.sha256),
+[pricing](results/milp/pricing/binaries.sha256) and
 [continuous](results/milp/reprice/controls/binaries.sha256) builds.
 Use the [LP and QP commands](milp-throughput.md#reproduce-the-follow-up)
 for the continuous panels. For a minimal replay of the failed

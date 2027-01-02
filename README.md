@@ -166,8 +166,8 @@ at 18,014,136 bytes.
 | MILP panel | Supplied checks | Audited checks |
 | --- | ---: | ---: |
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
-| 24 models, [60 more passes](benchmarks/milp-production.md#public-models) | 1,380/1,440 | 1,440/1,440 |
-| 72 models, [six original rounds](benchmarks/milp-production.md#public-models) | 61/72 | 65/72 |
+| 24 models, [90 more passes](benchmarks/milp-production.md#grouping-sparse-prices) | 2,070/2,160 | 2,160/2,160 |
+| 72 models, [nine original rounds](benchmarks/milp-production.md#public-models) | 61/72 | 65/72 |
 | 72 models, [11 earlier rounds](benchmarks/milp-penalties.md#public-controls) | 59/72 | 63/72 |
 | 72 with shifts and other changes | 58/72 | 62/72 |
 | 72 with signed copies and other changes | 57/72 | 61/72 |

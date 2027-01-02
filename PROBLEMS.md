@@ -438,13 +438,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   the solver matched every optimum without an LP and used 80.02%
   fewer allocation requests. Across 60 sample passes, it held
   24/24 audited and 23/24 supplied.
+- [x] **Restore shared LP performance after pivot recovery.**
+  [Grouping sparse price updates](benchmarks/milp-production.md#grouping-sparse-prices)
+  kept every LP and QP answer and reduced explicit simplex time in
+  all eight paired rounds. The next 30 sample passes kept every
+  pivot count, 24/24 audited results and 23/24 supplied results.
 - [ ] **Close more of the compact panel.** The
-  [six original rounds](benchmarks/milp-production.md#a-rejected-pivot)
+  [nine original rounds](benchmarks/milp-production.md#grouping-sparse-prices)
   reached 61/72 supplied and 65/72 audited. Seven models still
   timed out each round. They were `gen-ip002`, `gen-ip021`,
   `gen-ip054`, `mas74`, `mas76`, `pk1` and `sp98ir`. In the last
-  three rounds eight bounds improved, four worsened and nine tied.
-  Replays at all 39 distinct LP limits matched exactly.
+  three rounds seven bounds improved, four worsened and ten tied.
+  Replays at all 38 distinct LP limits matched exactly.
   The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` closed on
   all 84 transformed trials. Its median time to the first point
