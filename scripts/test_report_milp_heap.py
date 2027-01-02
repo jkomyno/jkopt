@@ -767,6 +767,70 @@ class HeapRecord(unittest.TestCase):
         order = options[options.index("--orders") + 1]
         limits.remove((form, order, row["name"], row["nodes"]))
 
+    def test_price_shifts(self):
+        from collections import Counter
+        from check_milp_forms import inputs
+
+        suite = "price-shifts"
+        limits = self.timeout_limits(
+            suite,
+            ("compact", "timed-compact-combined", "timed-held-compact", "timed-unseen-compact"),
+        )
+        self.assertEqual(len(limits), 86)
+        exact = {r["name"]: ref for r, ref in inputs("compact")}
+        recovered = Counter()
+        increases = Counter()
+        errors = set()
+        for run, case, a, b in self.saved_pairs(suite, 110, (1935, 201, 200, 49)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            if (name.startswith("heap-late-")
+                    or name in ("heap-sample", "heap-budget", "heap-short", "heap-closed")
+                    or case["manifest"] == "generated"):
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+            if case["manifest"] == "generated":
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+            if b["status"] == "Optimal":
+                self.check_optimum(exact.get(b["name"], case), b, tag)
+            elif b["status"] == "Infeasible":
+                self.assertEqual(case["status"], "inf", tag)
+            elif b["status"] == "NumericalError":
+                # The same 64-LP case occurs in the panel and its targeted replay.
+                self.assertEqual(a["status"], b["status"], tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("25", "34075"), tag)
+                errors.add(tag)
+            else:
+                self.assertEqual((a["status"], b["status"]), ("NodeLimit", "NodeLimit"), tag)
+            if a["status"] != b["status"]:
+                self.assertEqual((a["status"], b["status"]), ("NodeLimit", "Optimal"), tag)
+                recovered[name] += 1
+            self.assertLessEqual(int(b["nodes"]), int(a["nodes"]), tag)
+            if int(b["iterations"]) > int(a["iterations"]):
+                increases[tag] += 1
+        self.assertFalse(limits)
+        self.assertEqual(errors, {
+            ("heap-unseen-compact", "neos-4954672-berkel"),
+            ("heap-delta-panel", "neos-4954672-berkel"),
+        })
+        self.assertEqual(recovered, {
+            "heap-charged": 62,
+            "heap-compact-combined": 14,
+            "heap-held-compact": 7,
+            "heap-unseen-compact": 7,
+            "heap-combined": 4,
+            "heap-subtotals": 1,
+            "heap-delta-leaves": 1,
+        })
+        self.assertEqual(increases, {
+            ("heap-charged", "neos-4954672-berkel"): 5,
+            ("heap-delta-leaves", "dell"): 2,
+            ("heap-combined", "dell"): 1,
+            ("heap-delta-panel", "dell"): 1,
+        })
+
     def test_combined_forms(self):
         from collections import Counter
 

@@ -426,6 +426,10 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_price_shifts(self):
+        self.check_saved_suite("price-shifts", 52, (4260, 4457, 4161, 4346))
+        self.check_sample_layouts("price-shifts", 113, 106, new_forms=("combined",))
+
     def test_combined_forms(self):
         self.check_saved_suite("combined", 44, (2797, 2910, 2784, 2897))
         self.check_sample_layouts("combined", 77, 70, new_forms=("combined",))
