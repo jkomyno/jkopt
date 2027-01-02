@@ -156,6 +156,15 @@ impl Class {
             return Some(Prices::default());
         }
 
+        if k == n + 1 {
+            let resource = if let Some(j) = goods.iter().position(Option::is_some) {
+                Resource::Stock(j)
+            } else {
+                Resource::Truck(truck.iter().position(Option::is_some)?)
+            };
+            return self.single(data, allow, resource, budget);
+        }
+
         // The variables are amounts of candidate service plans.
         // Slack columns start in the basis. Each customer chooses
         // at most one plan, with each scarce resource priced once.
@@ -247,6 +256,114 @@ impl Class {
             }
 
             if work.columns.len() == start || !lp.improve(work, budget) {
+                break;
+            }
+        }
+
+        Some(best)
+    }
+}
+
+// A single shared resource has a scalar price. At each price,
+// independent best plans give the bound and a supporting line.
+// The two lines of opposite slope bracket a maximizing price.
+// No matrix or simplex pivots are needed.
+#[derive(Clone, Copy)]
+enum Resource {
+    Stock(usize),
+    Truck(usize),
+}
+
+#[derive(Clone, Copy)]
+struct Quote {
+    tick: i64,
+    value: i64,
+    slope: i64,
+}
+
+impl Class {
+    fn single(
+        &self,
+        data: &Trucks,
+        allow: u16,
+        resource: Resource,
+        budget: &mut Budget<'_>,
+    ) -> Option<Prices> {
+        let mut best = Prices {
+            bound: i64::MIN,
+            ..Default::default()
+        };
+
+        let mut quote = |tick: i64| -> Option<Quote> {
+            if !budget.step() || (budget.stop)() {
+                return None;
+            }
+
+            let mut price = Prices::default();
+            let cap = match resource {
+                Resource::Stock(j) => {
+                    price.stock[j] = tick;
+                    self.supply[j]
+                }
+                Resource::Truck(t) => {
+                    price.truck[t] = tick;
+                    data.capacity[t][0]
+                }
+            };
+
+            let mut value = self.base * UNIT - cap * tick;
+            let mut slope = -cap;
+
+            for c in &self.customers {
+                let mut top = (0, Plan::default());
+                c.profiles(data.days, allow, price, 1, |p, gain| {
+                    if gain > top.0 {
+                        top = (gain, p);
+                    }
+                });
+                value -= top.0;
+                let load = c.usage(data.days, top.1, price);
+                slope += match resource {
+                    Resource::Stock(j) => load.goods[j],
+                    Resource::Truck(t) => load.volume[t],
+                };
+            }
+
+            if value > best.bound {
+                best = Prices {
+                    bound: value,
+                    ..price
+                };
+            }
+
+            Some(Quote { tick, value, slope })
+        };
+        let mut left = quote(0)?;
+
+        if left.slope <= 0 {
+            return Some(best);
+        }
+
+        let mut right = quote(1 << 31)?;
+
+        for _ in 2..ROUNDS {
+            if right.slope >= 0 || right.tick - left.tick <= 1 {
+                break;
+            }
+
+            let intercept =
+                |q: Quote| i128::from(q.value) - i128::from(q.slope) * i128::from(q.tick);
+            let mid = (intercept(right) - intercept(left))
+                .div_euclid(i128::from(left.slope - right.slope));
+
+            let x = mid.clamp(i128::from(left.tick + 1), i128::from(right.tick - 1)) as i64;
+            let trial = quote(x)?;
+
+            if trial.slope > 0 {
+                left = trial;
+            } else if trial.slope < 0 {
+                right = trial;
+            } else {
                 break;
             }
         }

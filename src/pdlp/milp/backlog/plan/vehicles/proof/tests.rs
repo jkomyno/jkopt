@@ -831,7 +831,13 @@ fn a_class_that_fits_everywhere_skips_the_master_lp() {
         }
     }
 
+    // One contested resource takes scalar prices. A competing
+    // stock limit and vehicle capacity still need a joint master.
     data.capacity[0][0] -= 1;
+    data.offers(&mut b).unwrap();
+    assert_eq!(b.nodes, u64::MAX);
+    data.capacity[0][0] = 1;
+    data.classes[1].supply[1] -= 1;
     data.offers(&mut b).unwrap();
     assert!(b.nodes < u64::MAX);
 }
@@ -916,4 +922,91 @@ fn future_orders_cannot_crowd_an_earlier_stop() {
         history.excludes(&trip, bill + 1, &mut budget()),
         Some(false)
     );
+}
+
+#[test]
+fn one_resource_prices_match_all_two_date_profiles() {
+    let mut work = master::Work::default();
+
+    for seed in 0..96 {
+        for stock in [false, true] {
+            let mut data = single_date(seed);
+            data.days = 2;
+            let g = &mut data.classes[0];
+            g.base = 0;
+            g.customers.push(Customer {
+                count: 1,
+                ..Default::default()
+            });
+            g.demand[0] = 0;
+
+            for (j, c) in g.customers.iter_mut().enumerate() {
+                let k = seed + 3 * j as i64;
+                let p = &mut c.items[0];
+                p.weight = 2;
+                p.demand = [1 + k % 5, 1 + (k * 3) % 4, 0, 0, 0, 0, 0, 0];
+                p.saved = [13 + k % 9, 1 + (k * 5) % 9, 0, 0, 0, 0, 0, 0];
+
+                for t in 0..2 {
+                    g.demand[0] += p.demand[t];
+                    g.base += p.demand[t] * p.saved[t];
+                    c.fee[0][t] = 1 + (k + 7 * t as i64) % 11;
+                    c.fee[1][t] = c.fee[0][t] + 5 + (k * 3) % 12;
+                }
+            }
+            g.supply[0] = if stock {
+                1 + seed % (g.demand[0] - 1)
+            } else {
+                g.demand[0]
+            };
+
+            data.capacity[0][0] = if stock { 128 } else { 1 };
+            data.capacity[1][0] = 128;
+            let g = &data.classes[0];
+            let mut b = budget();
+            b.nodes = 0;
+            let best = g
+                .price(&data, 3, Prices::default(), &mut work, &mut b)
+                .unwrap();
+
+            let tick = if stock { best.stock[0] } else { best.truck[0] };
+
+            // The lower envelope is concave. Test both neighboring
+            // ticks by independently enumerating all nine calendars.
+            for x in (tick - 1).max(0)..=tick + 1 {
+                let mut price = Prices::default();
+
+                if stock {
+                    price.stock[0] = x;
+                } else {
+                    price.truck[0] = x;
+                }
+                let mut value = g.base * UNIT - price.rebate(g, &data, 3);
+
+                for c in &g.customers {
+                    let mut top = 0;
+
+                    for cheap in 0..4 {
+                        for full in 0..4 {
+                            if cheap & full == 0 {
+                                top = top.max(c.evaluate(2, Plan { cheap, full }, price));
+                            }
+                        }
+                    }
+                    value -= top;
+                }
+                assert!(best.bound >= value, "{seed} {stock} {tick} {x}");
+
+                if x == tick {
+                    assert_eq!(best.bound, value);
+                }
+            }
+
+            b.iterations = 0;
+            assert!(
+                g.price(&data, 3, Prices::default(), &mut work, &mut b)
+                    .is_none()
+            );
+        }
+    }
 }
