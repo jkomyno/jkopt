@@ -181,6 +181,14 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
+On [19 layouts of a delivery problem](benchmarks/milp-fleet-tariffs.md),
+pricing shared capacity cut the work per solve from 206 LPs to 59
+and from 18,697 iterations to 13,184. CPU instructions fell 24.98%
+over 25 complete runs. With a 64-LP cap all 16 combined rewrites
+closed, up from zero. These short runs used more iterations than
+the previous incomplete solves. Across 66 sample passes, all 1,584
+audited checks passed and LP counts stayed the same.
+
 Tightening integer bounds before the first LP raised accepted results
 from 12 to 700 on [700 production trials](benchmarks/milp-lot-network.md)
 at a one-LP limit. It removed all 16,486 pivots on 63 rewrites of

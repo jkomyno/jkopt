@@ -477,11 +477,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   3,360 audited checks and 3,220 supplied checks passed.
   `neos-3627168-kasai` at `472176381` went from a timeout to
   4.57 ms at zero LPs. Both fixed-budget replays also closed.
+- [x] **Resolve the numerical error on the delivery model at 64 LPs.**
+  [All 16 rewrites](benchmarks/milp-fleet-tariffs.md) of
+  `neos-4954672-berkel` closed at 59 LPs, including `337918289`.
+  Over 25 complete solves, CPU instructions fell 24.98%.
+  No pair among 1,359 probes needed more heap memory.
+- [ ] **Remove repeated delivery work.** At 55 LPs the 16 rewrites
+  all found the optimum of 2,612,710 with a lower bound of
+  2,586,222.36… At 48 LPs every incumbent was 119 above optimum.
+  Check large new calendars against an independent reference.
 - [ ] **Reduce extra work on the combined layouts.** Of
   [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
   at 128 LPs, 77 requested more bytes and 22 had higher peaks.
-  At 64 LPs without a deadline `neos-4954672-berkel` gave a
-  numerical error at `337918289` in both builds. Separately,
   `glass4` still reported numerical errors on two of 512 conversions
   and 34 of 1,133 [earlier stress trials](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks).
 - [ ] **Close more of the compact panel.** The
