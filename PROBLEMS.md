@@ -456,21 +456,27 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   recovered `neos-3754480-nidda` and `glass4` in the mixed layout.
   All 50 repeated sample passes held 24/24 audited and 23/24
   supplied with identical LP and pivot counts.
-- [ ] **Check harder combinations of equivalent formulations.**
-  With changed units, redistributed charges and wider variable
-  shifts, the first six sample passes had four timeouts in 144
-  trials. In separate checks on `glass4`, two of 512 changes of
-  units and 34 of 1,133 earlier stress trials still reported
-  numerical errors.
+- [x] **Combine prices, conversions and shifts in one sample test.**
+  [All 27 passes](benchmarks/milp-combined.md) reached 24/24 audited
+  and 23/24 supplied. They include 12 new orders. LPs fell 3.29%,
+  pivots 7.27% and instructions 22.91% across the 648 trials.
+- [ ] **Reduce extra work on the combined layouts.** Three
+  [individual trials](benchmarks/milp-combined.md#sample-with-a-one-second-limit)
+  used more pivots. The 336 combined allocation probes had 62
+  increases in bytes and eight in peak memory. Separately, `glass4`
+  still reported numerical errors on two of 512 conversions and
+  34 of 1,133 [earlier stress trials](benchmarks/milp-conversions.md#two-budgets-and-large-private-slacks).
 - [ ] **Close more of the compact panel.** The
-  [latest three rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels)
-  matched the [previous three](benchmarks/milp-conversions.md#wider-controls)
-  at 61/72 supplied and 65/72 audited. Both changes of layout now
-  have the same coverage. Seven models still timed out each round.
-  They were `gen-ip002`, `gen-ip021`, `gen-ip054`, `mas74`, `mas76`,
-  `pk1` and `sp98ir`. In the latest three original rounds, six
-  bounds improved, eight weakened and seven tied. Replays matched
-  at all 66 distinct LP limits from original and converted panels.
+  [latest three rounds](benchmarks/milp-combined.md#compact-panel)
+  matched the [previous six](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels)
+  at 61/72 supplied and 65/72 audited. Seven models still timed
+  out each round. They were `gen-ip002`, `gen-ip021`, `gen-ip054`,
+  `mas74`, `mas76`, `pk1` and `sp98ir`. The combined layout reached
+  54/72 supplied and 57/72 audited. `enlight8`, `enlight_hard`,
+  `markshare_4_0`, `neos-4954672-berkel`, `neos-5140963-mincio`,
+  `neos-911970`, `noswot` and `pigeon-08` also timed out. Both builds
+  matched on results and work at all 70 LP limits from paired
+  timeouts in the original and combined panels.
   The [11 earlier rounds](benchmarks/milp-penalties.md#public-controls)
   reached 59/72 supplied and 63/72 audited. `neos17` closed on
   all 84 transformed trials. Its median time to the first point

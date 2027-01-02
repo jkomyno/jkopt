@@ -168,7 +168,10 @@ at 18,014,136 bytes.
 | 24 models, [471 trials each](benchmarks/milp-origins.md#results-on-public-models) | 10,833/11,304 | 11,304/11,304 |
 | 24 models, [90 more passes](benchmarks/milp-production.md#grouping-sparse-prices) | 2,070/2,160 | 2,160/2,160 |
 | 24 models, [50 repeated passes](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 1,150/1,200 | 1,200/1,200 |
-| 72 models, [six original rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
+| 24 models, [27 combined rewrites](benchmarks/milp-combined.md) | 621/648 | 648/648 |
+| 72 models, [three original rounds](benchmarks/milp-combined.md#compact-panel) | 61/72 | 65/72 |
+| 72 with [combined rewrites](benchmarks/milp-combined.md#compact-panel) | 54/72 | 57/72 |
+| 72 models, [six earlier rounds](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
 | 72 with [different units](benchmarks/milp-conversions.md#paired-checks-on-the-full-panels) | 61/72 | 65/72 |
 | 72 with different units and other changes | 61/72 | 65/72 |
 | 72 models, [nine earlier rounds](benchmarks/milp-production.md#public-models) | 61/72 | 65/72 |
@@ -177,6 +180,13 @@ at 18,014,136 bytes.
 | 72 with signed copies and other changes | 57/72 | 61/72 |
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
+
+Changing [costs, units and origins together](benchmarks/milp-combined.md)
+exposed ten timeouts on the sample. Recovering exact coordinates
+closed all ten. Across 648 trials, LP solves fell 3.29%, pivots
+7.27% and CPU instructions 22.91%. Three trials used more pivots.
+In 192 allocation probes with a 128-LP cap, requested bytes fell
+59.91%. This combination still left 15 timeouts on the wider panel.
 
 Splitting a variable between [different units](benchmarks/milp-conversions.md)
 can hide a balance or a price. Recovering exact ratios raised audited
