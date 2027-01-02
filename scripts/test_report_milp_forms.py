@@ -426,6 +426,13 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_decimal_balances(self):
+        self.check_saved_suite("decimal-balances", 41, (4394, 4578, 4391, 4575))
+        self.check_sample_layouts(
+            "decimal-balances", 140, 133,
+            recovered={("neos-3627168-kasai", "combined", "472176381")},
+        )
+
     def test_lot_network(self):
         self.check_saved_suite("lot-network", 44, (3234, 3336, 2546, 2648))
         self.check_sample_layouts(

@@ -771,6 +771,41 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual(row["nodes"], limit)
         limits.remove((form, order, row["name"], limit))
 
+    def test_decimal_balances(self):
+        from check_milp_forms import inputs
+
+        suite = "decimal-balances"
+        limits = self.timeout_limits(suite, ("compact", "timed-new"))
+        self.assertEqual(len(limits), 72)
+        exact = {r["name"]: ref for r, ref in inputs("compact")}
+        changes = set()
+        failures = []
+        for run, case, a, b in self.saved_pairs(suite, 85, (1351, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            if a["status"] != b["status"]:
+                self.assertEqual((a["status"], b["status"]), ("NumericalError", "Optimal"), tag)
+                self.assertEqual((a["nodes"], a["iterations"]), ("31", "23507"), tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+                self.check_optimum(exact[b["name"]], b, tag)
+                changes.add(tag)
+            else:
+                for key in ("status", "objective", "bound", "violation", "nodes", "iterations"):
+                    self.assertEqual(a[key], b[key], (tag, key))
+            if b["status"] == "NumericalError":
+                failures.append(tag)
+            if name in ("heap-decimal", "heap-later"):
+                self.check_optimum(exact[b["name"]], b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("0", "0"), tag)
+        self.assertFalse(limits)
+        self.assertEqual(changes, {
+            ("heap-combined", "neos-3627168-kasai"),
+            ("heap-short-combined", "neos-3627168-kasai"),
+        })
+        self.assertEqual(failures, [("heap-previous", "neos-4954672-berkel")])
+
     def test_lot_network(self):
         from collections import Counter
         from check_milp_forms import inputs
