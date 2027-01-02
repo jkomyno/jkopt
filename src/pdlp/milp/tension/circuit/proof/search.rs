@@ -3,6 +3,7 @@
 //! can change freely since each terminal decision is checked against
 //! its actual basis rows and the current branch path.
 
+use super::basis::Step;
 use super::{Basis, Budget, Model, Phases, Row, Violation, project, split};
 
 struct Pool {
@@ -78,7 +79,7 @@ impl Pool {
         budget.begin()?;
 
         let mut scan = true;
-        let mut pending = super::basis::Pending::new(Some(target));
+        let mut pending = super::basis::Pending::new();
         let a = &mut work.0;
 
         let mut bounds = if first_child {
@@ -108,7 +109,8 @@ impl Pool {
                 return Some(false);
             };
             self.touch(j);
-            budget.pivot()?;
+
+            let remaining = budget.remaining_after_pivot()?;
 
             let r = &self.rows[j];
 
@@ -116,11 +118,22 @@ impl Pool {
                 pending.direction(basis, r, a);
             }
 
-            let Some(k) = basis.leaving(&a[..model.edges.len()]) else {
+            let delta = f64::from(r.rhs) - r.activity(&basis.x);
+            let gap = target as f64 - basis.z;
+            let step = basis.pricing(&a[..model.edges.len()], |y| {
+                delta * y >= gap - 0.5 && basis.priced(model, &self.rows, r, a, y) >= target
+            });
+
+            if let Step::Cutoff = step {
+                return Some(true);
+            }
+
+            budget.steps = remaining;
+
+            let Step::Exchange(k) = step else {
                 return basis.contradicts(model, &self.rows, a, r).then_some(true);
             };
 
-            let delta = f64::from(r.rhs) - r.activity(&basis.x);
             bounds = basis.replace(a, delta, j, r.stride, k, Some(&mut pending));
             self.rows[j].slot = k as u8;
         }
@@ -388,18 +401,33 @@ mod tests {
                 Some(index)
             );
 
-            // The very same pivot now proves the cutoff. Leave the
-            // primal point alone and certify from the new dual basis.
+            // The same constraint now proves the cutoff directly.
+            // Neither the old dual basis nor the pivot budget changes.
             let cp = basis.save();
+            let steps = budget.steps;
+
             basis.direction(&cut, &mut work.0);
             assert_eq!(
                 pool.closed(&model, &mut basis, 2, !recent, &mut work, &mut budget),
                 Some(true)
             );
-            assert_eq!(basis.certify(&model, &pool.rows), 2);
+            assert_eq!(basis.certify(&model, &pool.rows), 0);
+            assert_ne!(basis.tight(1), index);
+            assert_eq!(budget.steps, steps);
             assert_eq!(basis.x[1], 0.);
             basis.restore(cp);
             assert_eq!(basis.certify(&model, &pool.rows), 0);
+
+            // Inflate the proposed price without changing the model.
+            // Paying for the residual prevents the spurious cutoff.
+            let cp = basis.save();
+            basis.price[1] = 100.;
+            assert_eq!(
+                pool.closed(&model, &mut basis, 5, false, &mut work, &mut budget),
+                None
+            );
+            assert_eq!(budget.steps, steps - 1);
+            basis.restore(cp);
 
             // A floating estimate by itself cannot close a branch.
             let cp = basis.save();

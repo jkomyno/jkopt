@@ -87,15 +87,13 @@ pub(super) struct Pending {
     first: Update,
     second: Update,
     len: usize,
-    cutoff: Option<i64>,
 }
 
 impl Pending {
-    pub(super) fn new(cutoff: Option<i64>) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             first: Update::new(),
             second: Update::new(),
-            cutoff,
             len: 0,
         }
     }
@@ -151,6 +149,12 @@ fn add_scaled(row: &mut [f64], v: &[f64], c: f64) {
     for (x, &u) in row.iter_mut().zip(v) {
         *x += u * c;
     }
+}
+
+pub(super) enum Step {
+    Cutoff,
+    Blocked,
+    Exchange(usize),
 }
 
 pub(super) struct Basis {
@@ -451,9 +455,7 @@ impl Basis {
             };
         };
         let y = (self.price[k] / a[k]).max(0.);
-        let bound = self.combination(model, rows, true, |i| self.price[i] - y * a[i], [(r, y)]);
-
-        let initial = Self::integral(bound).min(target);
+        let initial = self.priced(model, rows, r, &a, y).min(target);
 
         if initial >= target {
             return initial;
@@ -616,9 +618,23 @@ impl Basis {
         }
     }
 
+    fn leaving(&self, a: &[f64]) -> Option<usize> {
+        match self.pricing(a, |_| false) {
+            Step::Exchange(j) => Some(j),
+            _ => None,
+        }
+    }
+
+    // Give the incoming row price y and offset its contribution using
+    // the old basis. Rounding and the residual correction are the same
+    // as for a bound obtained after changing the basis.
+    pub(super) fn priced(&self, model: &Model, rows: &[Row], r: &Row, a: &Point, y: f64) -> i64 {
+        Self::integral(self.combination(model, rows, true, |j| self.price[j] - y * a[j], [(r, y)]))
+    }
+
     // Two-pass ratio test. Prefer a larger pivot among the steps
     // compatible with dual feasibility up to numerical tolerances.
-    pub(super) fn leaving(&self, a: &[f64]) -> Option<usize> {
+    pub(super) fn pricing(&self, a: &[f64], close: impl FnOnce(f64) -> bool) -> Step {
         let mut ratio = f64::INFINITY;
 
         // For positive q, ratio * q can only decrease. If w already
@@ -635,7 +651,13 @@ impl Basis {
             }
         }
 
-        let mut best = None;
+        // The first pass already proposes a price for the incoming
+        // row. A checked bound may make the exchange unnecessary.
+        if count > 0 && close(ratio) {
+            return Step::Cutoff;
+        }
+
+        let mut best = Step::Blocked;
         let mut largest = 1e-6;
 
         for &u in &candidates[..count] {
@@ -643,7 +665,7 @@ impl Basis {
             let q = a[j];
 
             if q > largest && self.price[j] <= ratio * q {
-                best = Some(j);
+                best = Step::Exchange(j);
                 largest = q;
             }
         }
@@ -691,15 +713,6 @@ impl Basis {
         }
         a[k] = scale - 1.;
         self.price[k] = cost + cost * a[k];
-
-        // A terminal step needs only the new dual basis. The caller
-        // certifies and rolls back or discards it before using the
-        // primal or inverse again. Any pending update dies with it.
-        if let Some(target) = pending.as_ref().and_then(|block| block.cutoff)
-            && self.at_cutoff(target)
-        {
-            return Violation::NONE;
-        }
 
         let mut worst = Violation::NONE;
 
@@ -825,7 +838,7 @@ impl Basis {
         let n = model.edges.len();
 
         let mut work = Direction::new();
-        let mut pending = Pending::new(None);
+        let mut pending = Pending::new();
         let a = &mut work.0;
 
         let mut worst = self.violated_bound();
@@ -1224,7 +1237,7 @@ mod tests {
             for pivots in batches {
                 parents.push((a.save(), b.save()));
 
-                let mut pending = Pending::new(None);
+                let mut pending = Pending::new();
 
                 for step in 0..pivots {
                     let k = if step == 0 { 0 } else { draw(n) };

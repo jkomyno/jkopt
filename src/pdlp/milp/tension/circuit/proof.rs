@@ -174,11 +174,17 @@ impl Budget<'_> {
         Some(())
     }
 
-    fn pivot(&mut self) -> Option<()> {
+    // Check cancellation and the step limit before pricing a row.
+    // Charge the step only if we still need the pivot test.
+    fn remaining_after_pivot(&self) -> Option<u64> {
         if self.steps.is_multiple_of(64) && (self.stop)() {
             return None;
         }
-        self.steps = self.steps.checked_sub(1)?;
+        self.steps.checked_sub(1)
+    }
+
+    fn pivot(&mut self) -> Option<()> {
+        self.steps = self.remaining_after_pivot()?;
         Some(())
     }
 }
