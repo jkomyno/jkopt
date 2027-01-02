@@ -153,8 +153,8 @@ fn exhaustive(t: &Trial) -> f64 {
         for (j, a) in x[..n].iter_mut().enumerate() {
             *a = ((mask >> j) & 1) as f64;
         }
-        for (s, w) in t.output.chunks_exact(2).enumerate() {
-            x[n + s] = w[0] * x[s * 2] + w[1] * x[s * 2 + 1];
+        for (s, &[a, b]) in t.output.as_chunks::<2>().0.iter().enumerate() {
+            x[n + s] = a * x[s * 2] + b * x[s * 2 + 1];
         }
 
         if x[n..].iter().any(|&v| v > 15.) {
@@ -292,7 +292,9 @@ fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
     let mut upper = Vec::new();
     let mut y = Vec::new();
 
-    for i in 0..p.num_rows() {
+    assert_eq!(t.y.len(), p.num_rows());
+
+    for (i, &dual) in t.y.iter().enumerate() {
         let (cols, a) = p.constraints().row(i);
         let shift: f64 = cols
             .iter()
@@ -312,12 +314,12 @@ fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
             );
             let (left, right, price) = if l == u {
                 if scale > 0. {
-                    (l, f64::INFINITY, t.y[i].max(0.))
+                    (l, f64::INFINITY, dual.max(0.))
                 } else {
-                    (f64::NEG_INFINITY, u, t.y[i].min(0.))
+                    (f64::NEG_INFINITY, u, dual.min(0.))
                 }
             } else {
-                (l, u, t.y[i] * 0.5)
+                (l, u, dual * 0.5)
             };
             lower.push(scale * if scale > 0. { left } else { right });
             upper.push(scale * if scale > 0. { right } else { left });
