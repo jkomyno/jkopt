@@ -215,6 +215,34 @@ class FormsTest(unittest.TestCase):
             self.model.write_text(case["original"])
             form(self.model, self.changed, "combined", 978425)
 
+    def test_opening_inventory_prices_match_small_vehicle_enumeration(self):
+        import check_fleet_stock as stock
+        import check_shared_vehicles as fleet
+
+        regular = fleet.Truck(2, (9, 5))
+        discount = fleet.Truck(2, (2, 4))
+        for supply in [(1, 2), (2, 1), (2, 2)]:
+            for penalty in [(2, 5, 1, 6), (11, 0, 7, 1)]:
+                day = fleet.Date((1,) * 4, penalty, supply, (discount, regular, regular))
+                later = day._replace(supply=(0, 0), penalty=penalty[::-1])
+                model = fleet.Schedule(2, (1, 1), [day, later], False)
+                self.assertEqual(stock.optimum(model), fleet.optimum(model))
+                with self.assertRaises(ValueError):
+                    stock.optimum(model._replace(days=[day, day]))
+                with self.assertRaises(ValueError):
+                    stock.optimum(model._replace(sizes=(3, 3)))
+
+    def test_opening_inventory_cases_survive_combined_rewrites(self):
+        import check_fleet_stock as stock
+
+        cases = list(generated(6241728, 1, "fleet-stock"))
+        for suite, (case, _) in zip(stock.SUITES, cases, strict=True):
+            model = stock.generate(6241728, suite)
+            self.assertEqual(case["original"], stock.mps(model))
+            self.assertEqual(int(case["objective"]), stock.optimum(model))
+            self.model.write_text(case["original"])
+            form(self.model, self.changed, "combined", 874151)
+
     def test_lot_network_suites_include_resource_infeasibility(self):
         import check_lot_network as lots
 
