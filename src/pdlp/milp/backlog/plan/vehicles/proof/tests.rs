@@ -835,3 +835,40 @@ fn a_class_that_fits_everywhere_skips_the_master_lp() {
     data.offers(&mut b).unwrap();
     assert!(b.nodes < u64::MAX);
 }
+
+#[test]
+fn the_first_overload_can_be_priced_without_a_flow() {
+    let mut data = single_date(14);
+    data.capacity[0][0] = 3;
+    data.classes[0].supply = data.classes[0].demand;
+    let p = data.classes[0].customers[0].items[0];
+    let mut trip = assign::Trip {
+        trucks: &data,
+        class: &data.classes[0],
+        reserved: 0,
+        plan: assign::Assignment::default(),
+        fixed: 0,
+    };
+    trip.plan.stops[0].cheap = 1;
+    let bound = trip.base() - 3 * p.saved[0] * (data.scale / p.weight);
+    let mut b = budget();
+    b.nodes = 0;
+    let mut history = dual::History::default();
+    let mut flow = flow::Flow::default();
+    assert!(matches!(
+        trip.fit(&mut flow, &mut history, bound, &mut b),
+        Some(None)
+    ));
+    assert!(
+        trip.fit(&mut flow, &mut history, bound + 1, &mut b)
+            .is_none()
+    );
+    b.nodes = 1;
+    assert_eq!(
+        trip.fit(&mut flow, &mut history, bound + 1, &mut b)
+            .unwrap()
+            .unwrap()
+            .bill,
+        bound
+    );
+}

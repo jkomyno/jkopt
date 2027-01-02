@@ -130,8 +130,10 @@ impl History {
 
         let mut top = [(i128::MIN, 0); 2];
 
-        // Try the most recent useful prices first.
-        for j in 0..self.len {
+        // Before the first flow, slot zero is the default tariff.
+        // Its first adjustment can price a congested truck without
+        // solving a network. Later, try useful prices first.
+        for j in 0..self.len.max(1) {
             if !budget.step() {
                 return None;
             }
