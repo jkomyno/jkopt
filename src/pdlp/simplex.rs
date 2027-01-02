@@ -391,6 +391,13 @@ struct Pivot {
     remaining: u64,
 }
 
+// Forward solves return sorted unique positions, or an empty list for
+// dense work. Both Harris passes and the Devex norm need the same order.
+fn positions(n: usize, support: &[usize]) -> impl Iterator<Item = usize> + Clone + '_ {
+    let count = if support.is_empty() { n } else { support.len() };
+    (0..count).map(move |k| if support.is_empty() { k } else { support[k] })
+}
+
 // Each solve records a superset of its writes. Empty means that the
 // previous solve was dense, including the first use of a workspace.
 fn clear_work(values: &mut [f64], support: &mut Vec<usize>) {
@@ -1513,9 +1520,10 @@ impl Simplex {
 
         self.factor.forward(direction, affected);
 
-        // Retaining a short direction's support avoids
-        // checking the entire primal and dual vectors after each pivot.
-        if limit == 0 && !pivot.support.is_empty() && pivot.dual_feasible {
+        // A primal step computes its direction before its prices.
+        // On short systems also recover sparse positions for the
+        // ratio test when indexed pricing is available.
+        if limit == 0 && (!pivot.support.is_empty() || (pivot.primal && !pivot.priced.is_empty())) {
             nonzeros(direction, affected);
         }
     }
@@ -1650,17 +1658,20 @@ impl Simplex {
         }
     }
 
-    // Sparse dual exchanges retain the mask. Flips update it separately.
+    // Any sparse column exchange retains the mask. Flips update it separately.
     // The pivot row is in affected (nonzero diagonal), so this also checks
     // the new basic column. The leaving variable has a finite endpoint and
     // price. All other writes are covered by the two solve supports.
     fn check_state(&self, state: &State, pivot: &mut Pivot, eps: f64) -> bool {
         let mask = &mut pivot.violations;
 
-        if mask.is_empty() {
-            let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
+        let finite = |xs: &[f64]| xs.iter().fold(true, |all, v| all & v.is_finite());
 
-            if !finite(&state.z) || !finite(&state.reduced) {
+        // A wide pricing row need not force a full scan of the point.
+        let full = mask.is_empty();
+
+        if full {
+            if !finite(&state.z) {
                 return false;
             }
             if Factor::index_limit(self.basic.len()) > 0 || !pivot.priced.is_empty() {
@@ -1681,12 +1692,13 @@ impl Simplex {
                 }
                 state.update_violation(mask, i, j, eps);
             }
-
-            if pivot.support.iter().any(|&j| !state.reduced[j].is_finite()) {
-                return false;
-            }
         }
-        true
+
+        if full || pivot.support.is_empty() {
+            finite(&state.reduced)
+        } else {
+            pivot.support.iter().all(|&j| state.reduced[j].is_finite())
+        }
     }
 
     fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
@@ -1773,6 +1785,7 @@ impl Simplex {
             let step = self.primal_step(
                 state,
                 &pivot.direction,
+                &pivot.affected,
                 column,
                 -reduced[column].signum(),
                 if bland { 0.0 } else { eps * 0.5 },
@@ -1791,7 +1804,7 @@ impl Simplex {
 
                     for sign in [1.0, -1.0] {
                         if let step @ Step::Pivot { row, .. } =
-                            self.primal_step(state, &pivot.direction, j, sign, 0.0)
+                            self.primal_step(state, &pivot.direction, &pivot.affected, j, sign, 0.0)
                         {
                             self.pivot_row(row, pivot);
                             return step;
@@ -2022,6 +2035,7 @@ impl Simplex {
         &self,
         state: &State,
         direction: &[f64],
+        affected: &[usize],
         column: usize,
         sign: f64,
         margin: f64,
@@ -2030,13 +2044,15 @@ impl Simplex {
         let distance = (state.bounds[column].endpoint(to) - state.z[column]).abs();
         // Harris ratio test. First bound the step with a little feasibility
         // slack, then pick the largest pivot among the close constraints.
-        let candidates = self.basic.iter().enumerate().filter_map(|(i, &j)| {
+        let candidates = positions(self.basic.len(), affected).filter_map(|i| {
             let rate = -direction[i] * sign;
 
             if rate.abs() < REPAIR_PIVOT || (distance.is_finite() && rate.abs() <= PIVOT_TOLERANCE)
             {
                 return None;
             }
+
+            let j = self.basic[i];
             let side = if rate > 0.0 { Upper } else { Lower };
             let limit = ((state.bounds[j].endpoint(side) - state.z[j]) / rate).max(0.0);
             limit.is_finite().then_some((i, j, side, limit, rate.abs()))
@@ -2130,13 +2146,13 @@ impl Simplex {
         self.move_column(state, pivot, column, delta);
         state.z[leaving] = bound;
         let price = state.reduced[column] / d;
-        let indexed = pivot.dual_feasible && !pivot.support.is_empty() && price.is_finite();
+        let mut indexed = !pivot.support.is_empty() && price.is_finite();
 
-        if !indexed || pivot.affected.is_empty() || !delta.is_finite() {
+        if pivot.affected.is_empty() || !delta.is_finite() || !price.is_finite() {
             pivot.violations.clear();
         }
 
-        if indexed {
+        if pivot.dual_feasible && indexed {
             for &j in &pivot.support {
                 if self.status[j] != Basic {
                     state.reduced[j] -= price * pivot.prices[j];
@@ -2150,21 +2166,23 @@ impl Simplex {
             // Primal Devex. Use the squared length projected onto the
             // columns that were nonbasic at the most recent pricing reset.
             // The leaving edge has this length divided by the squared pivot.
-            let norm = (f64::from(state.reference[column])
-                + pivot
-                    .direction
-                    .iter()
-                    .zip(&self.basic)
-                    .filter(|&(_, &j)| state.reference[j])
-                    .map(|(v, _)| v * v)
-                    .sum::<f64>())
-                / (d * d);
+            let length = positions(self.basic.len(), &pivot.affected)
+                .filter(|&i| state.reference[self.basic[i]])
+                .map(|i| pivot.direction[i].powi(2))
+                .sum::<f64>();
 
-            if !pivot.support.is_empty() && norm.is_finite() && price.is_finite() {
+            let norm = (f64::from(state.reference[column]) + length) / (d * d);
+
+            indexed &= norm.is_finite();
+
+            if indexed {
                 for &j in &pivot.support {
                     let a = pivot.prices[j];
                     state.edge[j] = state.edge[j].max(a * a * norm);
-                    state.reduced[j] -= price * a;
+
+                    if self.status[j] != Basic {
+                        state.reduced[j] -= price * a;
+                    }
                 }
             } else {
                 for ((v, &a), w) in state
@@ -2177,6 +2195,7 @@ impl Simplex {
                     *v -= price * a;
                 }
             }
+
             state.edge[leaving] = norm.max(1.0);
         }
 
@@ -3878,6 +3897,52 @@ mod tests {
                     moves.set(j, bounds[j], *side);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn sparse_primal_exchange_checks_its_column_even_with_dense_prices() {
+        for (m, n) in [(150, 2), (2048, 2), (2048, 512)] {
+            let mut cost = vec![0.; n];
+            cost[0] = -1.;
+            let p = Problem::minimize(
+                cost,
+                Csr::from_triplets(m, n, (0..n).map(|j| (0, j, 1.))).unwrap(),
+                Bounds::at_most(vec![1.; m]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+
+            let mut simplex = Simplex::unscaled(&p).unwrap();
+            let mut state = simplex.start(&p, Phase::Optimize);
+            let mut iterations = 0;
+            let (outcome, _) = simplex.run(
+                &p,
+                &Settings::default(),
+                Instant::now(),
+                &mut state,
+                &mut iterations,
+                1e-8,
+            );
+            assert_eq!(outcome, Status::Optimal);
+            assert_eq!(iterations, 1);
+            assert_eq!(state.z[0], 1.);
+            assert_eq!(simplex.basic[0], 0);
+            let mut pivot = simplex.work.pivot.take().unwrap();
+            assert_eq!(pivot.affected, [0]);
+            assert_eq!(pivot.support.is_empty(), n == 512);
+            assert_eq!(pivot.violations, vec![0; m.div_ceil(64)]);
+
+            // The new basic column and the leaving activity have separate
+            // finite checks, even when all other row values stay put.
+            state.z[0] = -1.;
+            assert!(simplex.check_state(&state, &mut pivot, 1e-8));
+            assert_eq!(pivot.violations[0], 1);
+            state.z[0] = f64::INFINITY;
+            assert!(!simplex.check_state(&state, &mut pivot, 1e-8));
+            state.z[0] = 1.;
+            state.reduced[n] = f64::NAN;
+            assert!(!simplex.check_state(&state, &mut pivot, 1e-8));
         }
     }
 

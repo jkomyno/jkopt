@@ -95,7 +95,7 @@ impl Simplex {
             }
 
             count += 1;
-            let (delta, pivot) = match self.primal_step(&state, &direction, j, sign, 1e-10) {
+            let (delta, pivot) = match self.primal_step(&state, &direction, &[], j, sign, 1e-10) {
                 Step::Flip { to, .. } => {
                     self.status[j] = to;
                     (state.bounds[j].endpoint(to) - state.z[j], None)
