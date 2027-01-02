@@ -193,9 +193,9 @@ impl Search<'_> {
             };
         };
         let gap = sum(self.best, -lower).1;
-        let Some(left) =
-            self.prices
-                .filter(self.p, &self.m, &self.domain, step, gap, &mut self.work)?
+        let Some(left) = self
+            .prices
+            .filter(&self.m, &self.domain, step, gap, &mut self.work)?
         else {
             return Some(());
         };
@@ -208,7 +208,6 @@ impl Search<'_> {
         let window = Window::new(step, self.p, &self.m, previous, left)?;
         self.join.choices(
             Input {
-                p: self.p,
                 m: &self.m,
                 step,
                 prices: &self.prices,
@@ -220,7 +219,7 @@ impl Search<'_> {
 
         // Assume all choices are clear once per stage. The loss is
         // max(0, -c) + c*z. Only selected columns change between plans.
-        for &j in &self.m.stages[step].choices {
+        for &j in self.m.stages[step].live() {
             self.domain[j] = 0;
             let c = self.prices.cost[j];
 
@@ -264,7 +263,7 @@ impl Search<'_> {
                 self.domain[here.choices[k]] = 0;
             }
         }
-        for &j in &self.m.stages[step].choices {
+        for &j in self.m.stages[step].live() {
             self.domain[j] = FREE;
         }
         Some(())
@@ -302,7 +301,7 @@ pub(super) fn solve(
     tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let (m, dual, domain) = Model::read(p, ids, Some(dual))?;
+    let (mut m, dual, domain) = Model::read(p, ids, Some(dual))?;
 
     if extreme(p) || dual.iter().any(|v| !v.is_finite() || v.abs() > LIMIT) {
         return None;
@@ -312,7 +311,7 @@ pub(super) fn solve(
         return None;
     }
 
-    let prices = Prices::new(p, &m, dual)?;
+    let prices = Prices::new(p, &mut m, dual)?;
     let lower = prices.lower;
     let root = Prefix {
         lower,
@@ -351,6 +350,10 @@ pub(super) fn solve(
         if !search.best.is_finite() || stop() {
             return None;
         }
+        let gap = sum(search.best, -lower).1;
+        search
+            .prices
+            .restrict(p, &mut search.m, &mut search.domain, gap);
         search.visit(0, root, &mut plans)?;
 
         if let Some(point) = search.winner.take() {

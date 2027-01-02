@@ -45,11 +45,19 @@ impl Range {
 
 pub(super) const FREE: u8 = 2;
 
+pub(super) struct Group {
+    pub span: std::ops::Range<usize>,
+    pub fee: f64,
+    pub residual: Option<usize>,
+}
+
 pub(super) struct Prices {
     pub lower: f64,
     pub base: f64,
     pub cost: Vec<f64>,
-    pub fees: Vec<f64>,
+    fees: Vec<f64>,
+    pub groups: Vec<Group>,
+    pub indices: Vec<u16>,
     pub deferred: Vec<f64>,
     pub states: Vec<u8>,
 }
@@ -98,7 +106,7 @@ fn spread(p: &Problem, m: &Model, prices: &mut [f64], cost: &mut [f64]) {
 }
 
 impl Prices {
-    pub fn new(p: &Problem, m: &Model, mut raw: Vec<f64>) -> Option<Self> {
+    pub fn new(p: &Problem, m: &mut Model, mut raw: Vec<f64>) -> Option<Self> {
         let sign = p.sense().sign();
         let rows = p.row_bounds();
         let mut lower = sign * p.offset();
@@ -193,16 +201,65 @@ impl Prices {
             base,
             cost,
             fees,
+            groups: Vec::with_capacity(m.packs.len()),
+            indices: std::mem::take(&mut m.degree),
             deferred,
             states: vec![FREE; p.num_vars()],
         })
+    }
+
+    // All descendants have a gap no larger than the root gap. Reuse
+    // the degree buffer to list just the choices affordable in this
+    // pass. An empty row with a fee must still be paid.
+    pub fn restrict(&mut self, p: &Problem, m: &mut Model, domain: &mut [u8], gap: f64) {
+        // The root gap only widens between passes. Keep affordable
+        // choices together and revive later ones when they fit.
+        for stage in &mut m.stages {
+            for i in stage.active..stage.choices.len() {
+                let j = stage.choices[i];
+
+                if self.cost[j] > gap {
+                    domain[j] = 0;
+                } else {
+                    domain[j] = FREE;
+                    stage.choices.swap(i, stage.active);
+                    stage.active += 1;
+                }
+            }
+        }
+
+        self.groups.clear();
+        self.indices.clear();
+
+        for (g, &fee) in m.packs.iter().zip(&self.fees) {
+            let start = self.indices.len();
+
+            for &j in p.constraints().row(g.row).0 {
+                let j = j as usize;
+
+                if domain[j] != 0 {
+                    self.indices.push(j as u16);
+                }
+            }
+
+            let span = start..self.indices.len();
+
+            if span.len() < 2 && fee == 0. {
+                self.indices.truncate(start);
+            } else {
+                self.groups.push(Group {
+                    span,
+                    fee,
+                    residual: g.residual,
+                });
+            }
+        }
     }
 
     // A row whose price exceeds the available gap must be filled.
     // Close its last alternative and exclude every conflicting one.
     pub fn filter(
         &mut self,
-        p: &Problem,
         m: &Model,
         domain: &[u8],
         step: usize,
@@ -216,7 +273,7 @@ impl Prices {
         // Earlier stages never share a choice with the remaining
         // stages. Only the latter can still move away from an endpoint.
         for s in &m.stages[step..] {
-            for &j in &s.choices {
+            for &j in s.live() {
                 let c = self.cost[j];
 
                 if c > budget {
@@ -232,10 +289,10 @@ impl Prices {
         loop {
             let mut changed = false;
 
-            for (g, &fee) in m.packs.iter().zip(&self.fees) {
+            for g in &self.groups {
                 // Charge the supports actually scanned. Extra copies
                 // of a row and unrelated sides do not take part here.
-                let row = p.constraints().row(g.row).0;
+                let row = &self.indices[g.span.clone()];
                 work.spend(row.len() + 1)?;
 
                 let mut last = 0;
@@ -274,7 +331,7 @@ impl Prices {
                             }
                         }
                     }
-                } else if !filled && fee > left {
+                } else if !filled && g.fee > left {
                     if free == 0 {
                         return Some(None);
                     }

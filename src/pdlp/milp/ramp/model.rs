@@ -18,7 +18,14 @@ pub(super) struct Link {
 pub(super) struct Stage {
     pub total: usize,
     pub choices: Vec<usize>,
+    pub active: usize,
     pub limit: Option<Link>,
+}
+
+impl Stage {
+    pub fn live(&self) -> &[usize] {
+        &self.choices[..self.active]
+    }
 }
 
 pub(super) struct Packing {
@@ -128,6 +135,7 @@ fn chain(p: &Problem, binary: &[bool], dual: Option<&[f64]>, count: usize) -> Op
         stages.push(Stage {
             total: current,
             choices: Vec::new(),
+            active: 0,
             limit,
         });
 

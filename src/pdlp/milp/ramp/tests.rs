@@ -393,3 +393,41 @@ fn balance_activities_only_for_linked_totals() {
         assert!(!super::linked_totals(&changed, &t.ids));
     }
 }
+
+#[test]
+fn wider_passes_recover_filtered_choices_and_empty_fees() {
+    for seed in 12..24 {
+        let t = trial(seed);
+        let (mut m, dual, mut domain) = super::Model::read(&t.p, &t.ids, Some(&t.y)).unwrap();
+        let initial = domain.clone();
+        let mut prices = super::Prices::new(&t.p, &mut m, dual).unwrap();
+
+        for (j, cost) in prices.cost.iter_mut().enumerate() {
+            *cost = 1. + ((j * 17 + seed) % 8) as f64;
+        }
+
+        for gap in [0., 1., 2., 4., 8.] {
+            prices.restrict(&t.p, &mut m, &mut domain, gap);
+
+            for s in &m.stages {
+                for &j in &s.choices {
+                    let allowed = prices.cost[j] <= gap;
+                    assert_eq!(s.live().contains(&j), allowed);
+                    assert_eq!(domain[j] == super::FREE, allowed);
+                }
+            }
+
+            for g in &prices.groups {
+                let row = &prices.indices[g.span.clone()];
+                assert!(g.fee > 0. || row.len() >= 2);
+                assert!(row.iter().all(|&j| domain[j as usize] == super::FREE));
+            }
+
+            if gap == 0. {
+                assert!(prices.indices.is_empty());
+                assert!(prices.groups.iter().any(|g| g.fee > 0.));
+            }
+        }
+        assert_eq!(domain, initial);
+    }
+}

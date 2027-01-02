@@ -1,7 +1,7 @@
 //! Join independent packing components inside a priced production interval.
 
 use super::{
-    Model, Problem, Work,
+    Model, Work,
     price::{FREE, Prices, Range, Window},
     rounding::{product, sum},
 };
@@ -29,7 +29,6 @@ pub(super) struct Plans {
 }
 
 pub(super) struct Input<'a> {
-    pub p: &'a Problem,
     pub m: &'a Model,
     pub step: usize,
     pub prices: &'a Prices,
@@ -251,7 +250,6 @@ impl Join {
         work: &mut Work<'_>,
     ) -> Option<()> {
         let Input {
-            p,
             m,
             step,
             prices: df,
@@ -264,23 +262,23 @@ impl Join {
         self.columns.clear();
         self.fees.clear();
         self.pos.clear();
-        self.pos.resize(p.num_vars(), u8::MAX);
+        self.pos.resize(df.states.len(), u8::MAX);
 
         let mut base = Pattern::default();
 
         out.defaults.clear();
 
         if step + 1 == m.stages.len() {
-            for (g, &fee) in m.packs.iter().zip(&df.fees) {
+            for g in &df.groups {
                 if let Some(j) = g.residual
                     && df.states[j] == FREE
-                    && fee > w.left
+                    && g.fee > w.left
                 {
                     self.pos[j] = RESIDUAL;
                 }
             }
         }
-        for &j in &m.stages[step].choices {
+        for &j in m.stages[step].live() {
             match df.states[j] {
                 FREE if self.pos[j] == RESIDUAL => {}
                 FREE => {
@@ -305,15 +303,15 @@ impl Join {
                 _ => {}
             }
         }
-        for (g, &fee) in m.packs.iter().zip(&df.fees) {
+        for g in &df.groups {
             let mut set = 0_u128;
             // Leaving this row open now costs at least the cheaper of
             // an empty packing and a share of a future choice. This
             // bound only orders and filters this list. The next period
             // will recompute it after committing the actual decisions.
-            let mut fee = fee;
+            let mut fee = g.fee;
 
-            for &j in p.constraints().row(g.row).0 {
+            for &j in &df.indices[g.span.clone()] {
                 let j = j as usize;
 
                 if self.pos[j] == RESIDUAL {
