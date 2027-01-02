@@ -17,6 +17,8 @@ enum Role {
     PrivateInteger,
     Integer,
     PrivateContinuous,
+    // These shared flows also appear outside the balance system.
+    External,
     #[default]
     Shared,
 }
@@ -83,6 +85,91 @@ fn update(old: f64, weight: f64, value: f64) -> Option<f64> {
     exact(sum(old, exact(product(weight, value))?))
 }
 
+// Every proposed price change goes through the same exact check.
+// Partial offsets can need an extra bit until opposite charges
+// cancel. Keep the error of each addition until the final sum.
+struct Prices {
+    cost: Vec<f64>,
+    offset: f64,
+    tail: f64,
+}
+
+impl Prices {
+    fn new(p: &Problem) -> Self {
+        Self {
+            cost: p.objective().to_vec(),
+            offset: p.offset(),
+            tail: 0.,
+        }
+    }
+
+    fn remove(&mut self, p: &Problem, row: usize, weight: f64) -> Option<()> {
+        if weight == 0. {
+            return Some(());
+        }
+        let term = exact(product(weight, p.row_bounds().lower()[row]))?;
+        let (next, loss) = two_sum(self.offset, term);
+        self.tail = exact(sum(self.tail, loss))?;
+        self.offset = next;
+        let (js, a) = p.constraints().row(row);
+
+        for (&j, &value) in js.iter().zip(a) {
+            let price = &mut self.cost[j as usize];
+            *price = update(*price, -weight, value)?;
+        }
+        Some(())
+    }
+
+    fn sparser(&self, p: &Problem) -> bool {
+        let priced = |v: &[f64]| v.iter().filter(|&&c| c != 0.).count();
+        priced(&self.cost) < priced(p.objective())
+    }
+
+    fn finish(self, p: &Problem) -> Option<Problem> {
+        let mut q = p
+            .clone()
+            .with_offset(exact(sum(self.offset, self.tail))?)
+            .ok()?;
+        q.set_objective(self.cost).ok()?;
+        Some(q)
+    }
+}
+
+// Removing a charge on a private total can leave the same cost on
+// several external flows. Move it back only if every external term
+// agrees and those terms form a strict majority. This always removes
+// more prices than it can introduce. Keep integer prices untouched.
+fn external_charge(col: &[Column], cost: &[f64], js: &[u32], coeff: &[f64]) -> Option<f64> {
+    if js.len() < 3 {
+        return None;
+    }
+
+    let mut common = None;
+    let mut count = 0;
+    let mut private = false;
+
+    for (&j, &a) in js.iter().zip(coeff) {
+        let j = j as usize;
+
+        match col[j].role {
+            Role::External => {
+                let q = quotient(cost[j], a)?;
+
+                if !compact(q) || common.replace(q).is_some_and(|v| v != q) {
+                    return None;
+                }
+
+                count += 1;
+            }
+            Role::PrivateContinuous => private = true,
+            Role::Shared => (),
+            _ => return None,
+        }
+    }
+
+    common.filter(|_| private && count > js.len() / 2)
+}
+
 fn equations(p: &Problem) -> impl Iterator<Item = usize> + '_ {
     let rows = p.row_bounds();
     (0..p.num_rows()).filter(|&i| rows.lower()[i] == rows.upper()[i])
@@ -116,9 +203,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         return None;
     }
     let a = p.constraints();
-    let bounds = p.row_bounds();
     let vars = p.var_bounds();
-    let priced = |prices: &[f64]| prices.iter().filter(|&&v| v != 0.).count();
 
     let mut col = vec![Column::default(); p.num_vars()];
 
@@ -128,8 +213,23 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
 
     let mut rows = Vec::with_capacity(equations(p).count());
 
-    for i in equations(p) {
-        let js = a.row(i).0;
+    for i in 0..p.num_rows() {
+        if i.is_multiple_of(256) && stop() {
+            return None;
+        }
+        let (js, _) = a.row(i);
+
+        if p.row_bounds().lower()[i] != p.row_bounds().upper()[i] {
+            for &j in js {
+                let t = &mut col[j as usize];
+
+                if t.role == Role::Shared {
+                    t.role = Role::External;
+                }
+            }
+
+            continue;
+        }
 
         // A singleton equation can price the endpoint of a chain.
         // Count it so that endpoint cannot vote on the adjacent link.
@@ -156,9 +256,8 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         }
     }
 
-    let mut cost = p.objective().to_vec();
-    let mut offset = p.offset();
-    let mut tail = 0.;
+    let mut prices = Prices::new(p);
+    let external = col.iter().any(|v| v.role == Role::External && v.degree > 1);
     let mut left = 1_048_576usize;
 
     // Price private switches before wider integer quantities.
@@ -170,6 +269,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         Role::PrivateInteger,
         Role::Integer,
         Role::PrivateContinuous,
+        Role::External,
         Role::Shared,
     ] {
         if layer != Role::Shared && !col.iter().any(|v| v.degree != 0 && v.role == layer) {
@@ -206,7 +306,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
 
                     // Ignore fine residuals that would spread long
                     // significands to the rest of the equality.
-                    let q = quotient(cost[j], value)
+                    let q = quotient(prices.cost[j], value)
                         .filter(|&v| compact(v))
                         .unwrap_or(0.);
                     Some((q, vars.lower()[j] == 0. && vars.upper()[j] == 0.))
@@ -225,23 +325,10 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     continue;
                 };
 
-                if choice != 0. {
-                    // Intermediate offsets can need one more bit
-                    // until opposite charges cancel. Require exact
-                    // products, exact tail additions and an exact
-                    // final sum before accepting the new objective.
-                    let term = exact(product(choice, bounds.lower()[row]))?;
-                    let (next, loss) = two_sum(offset, term);
-                    tail = exact(sum(tail, loss))?;
-                    offset = next;
-                }
-                for (&j, &value) in js.iter().zip(coeff) {
-                    let j = j as usize;
-                    col[j].degree -= 1;
+                prices.remove(p, row, choice)?;
 
-                    if choice != 0. {
-                        cost[j] = update(cost[j], -choice, value)?;
-                    }
+                for &j in js {
+                    col[j as usize].degree -= 1;
                 }
 
                 rows.swap_remove(first);
@@ -264,12 +351,30 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         }
     }
 
-    if priced(&cost) >= priced(p.objective()) || stop() {
+    if external {
+        for (k, i) in equations(p).enumerate() {
+            let (js, coeff) = a.row(i);
+
+            if js.len() > left {
+                break;
+            }
+            left -= js.len();
+
+            if k.is_multiple_of(256) && stop() {
+                return None;
+            }
+
+            if let Some(weight) = external_charge(&col, &prices.cost, js, coeff) {
+                prices.remove(p, i, weight)?;
+            }
+        }
+    }
+
+    if !prices.sparser(p) || stop() {
         return None;
     }
-    let mut q = p.clone().with_offset(exact(sum(offset, tail))?).ok()?;
-    q.set_objective(cost).ok()?;
-    Some(q)
+
+    prices.finish(p)
 }
 
 // An exact substitution changes the price of an approximate point by the
@@ -492,6 +597,66 @@ mod tests {
         }
 
         assert!(restore(&q, &[0, 1], || false).is_none());
+    }
+
+    #[test]
+    fn only_a_common_external_charge_moves_back_to_a_private_total() {
+        // 2x-3y+t=10, x+u=3, y+v=4. Both flows also have
+        // independent limits. The price is 2t plus a fee on y.
+        let inf = f64::INFINITY;
+
+        for [a, b, c] in [[0, 1, 2], [2, 1, 0]] {
+            for fee in [0., 0.5] {
+                let mut rhs = vec![0.; 3];
+                rhs[a] = 10.;
+                rhs[b] = 3.;
+                rhs[c] = 4.;
+                let mut lo = rhs.clone();
+                lo.extend([-inf, -inf]);
+                rhs.extend([8., 8.]);
+                let p = Problem::minimize(
+                    vec![2.5, fee - 4., 3., 0.5, -1.],
+                    Csr::from_triplets(
+                        5,
+                        5,
+                        [
+                            (a, 0, 2.),
+                            (a, 1, -3.),
+                            (a, 2, 1.),
+                            (b, 0, 1.),
+                            (b, 3, 1.),
+                            (c, 1, 1.),
+                            (c, 4, 1.),
+                            (3, 0, 1.),
+                            (4, 1, 1.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(lo, rhs).unwrap(),
+                    Bounds::new(vec![0.; 5], vec![inf; 5]).unwrap(),
+                )
+                .unwrap()
+                .with_offset(-7.5)
+                .unwrap();
+                let q = restore(&p, &[], || false).unwrap();
+
+                if fee == 0. {
+                    assert_eq!(q.objective(), [0., 0., 2., 0., 0.]);
+                    assert_eq!(q.offset(), 0.);
+                } else {
+                    assert_eq!(q.objective(), [-4., 6. + fee, 0., 0., 0.]);
+                    assert_eq!(q.offset(), 20.);
+                }
+
+                for x in 0..=3 {
+                    for y in 0..=4 {
+                        let (x, y) = (f64::from(x), f64::from(y));
+                        let z = [x, y, 10. - 2. * x + 3. * y, 3. - x, 4. - y];
+                        assert_eq!(p.objective_value(&z), q.objective_value(&z));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
