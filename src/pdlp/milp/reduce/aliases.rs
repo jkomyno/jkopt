@@ -175,6 +175,125 @@ fn join(links: &mut [Link], a: usize, b: usize, factor: Factor) -> Option<bool> 
     Some(true)
 }
 
+// Only a preference for which free member to keep. Conflicting
+// indications leave the component alone. The substitution itself
+// must still pass every exact row and price check.
+fn prefer(slot: &mut f64, units: f64) {
+    if *slot == 0. {
+        *slot = units;
+    } else if *slot != units {
+        *slot = -1.;
+    }
+}
+
+// When both ends of a conversion are free, the surviving unit
+// affects which price or balance equations remain recognizable.
+// Reuse the objective workspace for preferences.
+fn balance(
+    p: &Problem,
+    links: &mut [Link],
+    work: &mut Vec<f64>,
+    stop: &impl Fn() -> bool,
+) -> Option<()> {
+    let mut needed = false;
+
+    for j in 0..links.len() {
+        let (source, factor) = root(links, j)?;
+        links[j].source = source as u32;
+        links[j].factor = factor;
+        needed |= links[source].free && factor.numerator != factor.denominator;
+    }
+    if !needed {
+        return Some(());
+    }
+
+    work.resize(links.len(), 0.);
+
+    let vars = p.var_bounds();
+    let rows = p.row_bounds();
+    let free = |j: u32| links[links[j as usize].source as usize].free;
+
+    for i in 0..p.num_rows() {
+        if i % 512 == 0 && stop() {
+            return None;
+        }
+        let (cols, a) = p.constraints().row(i);
+
+        // A sum can carry a price through a single charged term.
+        if rows.lower()[i] == rows.upper()[i] && cols.iter().copied().all(free) {
+            let mut prices = cols.iter().zip(a).filter_map(|(&j, &c)| {
+                let cost = p.objective()[j as usize];
+                (cost != 0.).then(|| (cost / c).abs())
+            });
+
+            if let Some(unit) = prices.next()
+                && prices.next().is_none()
+            {
+                for (&j, &c) in cols.iter().zip(a) {
+                    let t = links[j as usize];
+
+                    if p.objective()[j as usize] == 0. {
+                        prefer(
+                            &mut work[t.source as usize],
+                            t.factor.restore(c).abs() * unit,
+                        );
+                    }
+                }
+            }
+        } else if (2..=3).contains(&cols.len()) {
+            // Compare a free term to one or two bounded terms of
+            // equal magnitude. A private slack supplies no scale.
+            let mut quantity = None;
+            let mut reference = None;
+
+            for (&j, &c) in cols.iter().zip(a) {
+                let t = links[j as usize];
+                let k = t.source as usize;
+                let value = t.factor.restore(c).abs();
+
+                if links[k].free {
+                    if quantity.replace((k, value)).is_some() {
+                        quantity = None;
+                        break;
+                    }
+                } else if vars.lower()[k].is_finite()
+                    && vars.upper()[k].is_finite()
+                    && reference.replace(value).is_some_and(|x| x != value)
+                {
+                    reference = None;
+                    break;
+                }
+            }
+
+            if let (Some((j, a)), Some(b)) = (quantity, reference) {
+                prefer(&mut work[j], a / b);
+            }
+        }
+    }
+
+    for (t, &cost) in links.iter().zip(p.objective()) {
+        let k = t.source as usize;
+
+        if cost != 0. && links[k].free && work[k] == 0. {
+            work[k] = t.factor.restore(cost).abs();
+        }
+    }
+    for j in 0..links.len() {
+        let t = links[j];
+        let k = t.source as usize;
+
+        if j != k && work[k] != 1. && work[k] == t.factor.restore(1.).abs() {
+            links[k].source = j as u32;
+            links[k].factor = t.factor.inverse();
+            links[j].source = j as u32;
+            links[j].factor = Factor::ONE;
+            work[k] = 0.;
+        }
+    }
+    work.clear();
+    Some(())
+}
+
 fn matrix(
     p: &Problem,
     links: &[Link],
@@ -280,6 +399,7 @@ pub(in crate::pdlp::milp) fn aliases(
 
     let mut links = Vec::new();
     let mut ambiguous = false;
+    let mut multiple_units = false;
 
     for i in 0..p.num_rows() {
         if i % 512 == 0 && stop() {
@@ -307,6 +427,8 @@ pub(in crate::pdlp::milp) fn aliases(
             }
         }
 
+        multiple_units |= links[a].free && links[b].free && factor.numerator != factor.denominator;
+
         if (links[a].free || links[b].free) && !join(&mut links, a, b, factor)? {
             ambiguous = true;
         }
@@ -314,6 +436,12 @@ pub(in crate::pdlp::milp) fn aliases(
 
     if ambiguous {
         anchors::resolve(p, ids, &mut links, &stop)?;
+    }
+
+    let mut cost = Vec::new();
+
+    if multiple_units {
+        balance(p, &mut links, &mut cost, &stop)?;
     }
 
     let removed = links
@@ -352,7 +480,7 @@ pub(in crate::pdlp::milp) fn aliases(
         t.factor = copy.factor;
     }
 
-    let mut cost = vec![0.; columns.len()];
+    cost.resize(columns.len(), 0.);
     let (a, rows) = matrix(p, &links, removed, &mut cost, &stop)?;
 
     for (&v, t) in p.objective().iter().zip(&links) {
@@ -541,6 +669,68 @@ mod tests {
                 );
                 assert!(point.violation <= 1e-14);
                 assert!(result.gap.is_some_and(|g| g > 0. && g < 1e-14));
+            }
+        }
+    }
+
+    #[test]
+    fn free_units_follow_a_balance_a_direct_price_or_a_billed_sum() {
+        for (x, z) in [(0, 1), (1, 0)] {
+            // x = -6z. Either order must keep x, even if a separate
+            // invoice carries the unit charge on x.
+            for form in 0..3 {
+                let mut price = vec![0.; 5];
+
+                let mut terms = vec![(0, x, 1.), (0, z, 6.)];
+                let mut upper = vec![0., 5.];
+
+                match form {
+                    0 => terms.extend([(1, z, -12.), (1, 2, -2.)]),
+                    1 => {
+                        price[z] = -6.;
+                        terms.push((1, x, 1.));
+                    }
+                    _ => {
+                        price[3] = -1.;
+                        upper[1] = 0.;
+                        terms.extend([(1, z, 24.), (1, 3, -4.), (1, 4, 2.)]);
+                    }
+                }
+
+                let p = Problem::minimize(
+                    price,
+                    Csr::from_triplets(2, 5, terms).unwrap(),
+                    Bounds::new(
+                        vec![0., if form == 2 { 0. } else { f64::NEG_INFINITY }],
+                        upper,
+                    )
+                    .unwrap(),
+                    Bounds::new(
+                        vec![
+                            f64::NEG_INFINITY,
+                            f64::NEG_INFINITY,
+                            0.,
+                            f64::NEG_INFINITY,
+                            f64::NEG_INFINITY,
+                        ],
+                        vec![
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            9.,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                        ],
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+                let r = aliases(&p, &[2], || false).unwrap();
+                assert_eq!(r.columns, [x, 2, 3, 4]);
+
+                if form == 1 {
+                    assert_eq!(r.problem.objective(), [1., 0., 0., 0.]);
+                }
+                assert_eq!(r.problem.constraints().row(0).1[0], [2., 1., -4.][form]);
             }
         }
     }
