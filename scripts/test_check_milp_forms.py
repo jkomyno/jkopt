@@ -235,13 +235,16 @@ class FormsTest(unittest.TestCase):
     def test_opening_inventory_cases_survive_combined_rewrites(self):
         import check_fleet_stock as stock
 
-        cases = list(generated(6241728, 1, "fleet-stock"))
-        for suite, (case, _) in zip(stock.SUITES, cases, strict=True):
-            model = stock.generate(6241728, suite)
-            self.assertEqual(case["original"], stock.mps(model))
-            self.assertEqual(int(case["objective"]), stock.optimum(model))
-            self.model.write_text(case["original"])
-            form(self.model, self.changed, "combined", 874151)
+        for label, suites in (("fleet-stock", stock.SUITES), ("extended-stock", stock.EXTENDED)):
+            cases = generated(6241728, 1, label)
+            for suite, (case, _) in zip(suites, cases, strict=True):
+                model = stock.generate(6241728, suite)
+                self.assertEqual(case["original"], stock.mps(model))
+                self.assertEqual(int(case["objective"]), stock.optimum(model))
+                if suite in stock.EXTENDED:
+                    self.assertEqual(len(model.days), stock.EXTENDED[suite])
+                self.model.write_text(case["original"])
+                form(self.model, self.changed, "combined", 874151)
 
     def test_lot_network_suites_include_resource_infeasibility(self):
         import check_lot_network as lots

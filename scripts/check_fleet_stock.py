@@ -6,15 +6,20 @@ import numpy as np
 from check_shared_vehicles import Date, Schedule, Truck, by_class, mps as mps
 
 SUITES = ("shared", "sparse", "weighted", "surplus", "long")
+EXTENDED = {"spread": 6, "week": 7, "early": 8, "busy": 8}
 
 
 def generate(seed, suite):
-    rng = Random(57319 * SUITES.index(suite) + seed)
-    n = {"weighted": 4, "sparse": 5, "long": 3}.get(suite, 3)
-    count = {"long": 5, "surplus": 4, "weighted": 3}.get(suite, 3)
+    rng = Random(57319 * (*SUITES, *EXTENDED).index(suite) + seed)
+    n = {"weighted": 4, "sparse": 5, "spread": 4}.get(suite, 3)
+    count = {"long": 5, "surplus": 4, **EXTENDED}.get(suite, 3)
     sizes = rng.choice(((1, 2), (2, 3), (3, 5), (1, 1)))
     calendar = []
-    remaining = [rng.randint(32, 54) for _ in range(2 * n)]
+    # Vary when the last orders arrive. With sparse late orders a
+    # visit can still earn savings on an earlier backlog.
+    busy = suite in ("spread", "week", "busy")
+    limits = (73, 110) if busy else (32, 54)
+    remaining = [rng.randint(*limits) for _ in range(2 * n)]
     for t in range(count):
         q = tuple(min(rng.randint(0 if suite == "sparse" else 3, 22), a) for a in remaining)
         remaining = [a - x for a, x in zip(remaining, q, strict=True)]
@@ -24,8 +29,9 @@ def generate(seed, suite):
     stock = tuple(q + 2 if suite == "surplus" else rng.randint(q // 2, q) for q in wanted)
     room = max(q * s for q, s in zip(stock, sizes, strict=True))
     days = []
+    rates = (159, 1480) if busy else (60, 800)
     for t, (q, penalty) in enumerate(calendar):
-        fee = tuple(rng.randint(60, 800) for _ in range(n))
+        fee = tuple(rng.randint(*rates) for _ in range(n))
         discount = tuple(rng.randint(f // 4, f - 1) for f in fee)
         prices = (
             Truck(room + rng.randrange(23), discount),
