@@ -88,10 +88,6 @@ impl Singleton {
         // If a singleton alone carries the price, the recorded cost
         // determines its target. With multiple charges we must
         // reconstruct every coordinate from its own equation.
-        // Rounding its definition before adding the offset can change
-        // the rounded cost. Prefer the exact target. If consecutive
-        // coordinates straddle it, only the conservative endpoint can
-        // stand in for the primal cost. The dual bound stays unchanged.
         let price = prices[self.column];
 
         if price == 0. && residual.error != 0. && value.is_finite() {
@@ -110,28 +106,9 @@ impl Singleton {
             && let Some(target) = cost
             && single_cost(p) == Some(self.column)
         {
-            let actual = price.mul_add(value, p.offset());
-
-            if actual != *target && actual.is_finite() {
-                let other = if (actual < *target) == (price > 0.) {
-                    value.next_up()
-                } else {
-                    value.next_down()
-                };
-
-                let alternate = price.mul_add(other, p.offset());
-
-                if alternate == *target {
-                    value = other;
-                } else if alternate.is_finite() && (actual < *target) != (alternate < *target) {
-                    if p.sense().sign() * actual < p.sense().sign() * *target {
-                        value = other;
-                        *target = alternate;
-                    } else {
-                        *target = actual;
-                    }
-                }
-            }
+            value = super::priced_value(value, price, p.sense(), target, |v| {
+                price.mul_add(v, p.offset())
+            });
         }
         x[self.column] = if value.is_finite() {
             value.clamp(

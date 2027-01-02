@@ -103,6 +103,46 @@ impl Reduced {
     }
 }
 
+// A projected coordinate and its price can both round. If adjacent
+// coordinates straddle the target, keep the conservative primal cost.
+// The search bound is never changed. Postsolve checks both the gap
+// and the original rows after expansion.
+fn priced_value(
+    value: f64,
+    price: f64,
+    sense: Sense,
+    target: &mut f64,
+    mut cost: impl FnMut(f64) -> f64,
+) -> f64 {
+    let actual = cost(value);
+
+    if actual == *target || !actual.is_finite() {
+        return value;
+    }
+    let other = if (actual < *target) == (price > 0.) {
+        value.next_up()
+    } else {
+        value.next_down()
+    };
+
+    let alternate = cost(other);
+
+    if alternate == *target {
+        return other;
+    }
+
+    if alternate.is_finite() && (actual < *target) != (alternate < *target) {
+        if sense.sign() * actual < sense.sign() * *target {
+            *target = alternate;
+            return other;
+        }
+
+        *target = actual;
+    }
+
+    value
+}
+
 pub(super) fn exact((l, u): (f64, f64)) -> Option<f64> {
     (l == u && l.is_finite()).then_some(l)
 }
@@ -522,6 +562,36 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
 mod tests {
     use super::*;
     use crate::{MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn adjacent_prices_prefer_the_target_and_keep_the_conservative_side() {
+        for sign in [-1., 1.] {
+            for sense in [Sense::Minimize, Sense::Maximize] {
+                for (n, d) in [(1_f64, 49.), (3., 47.), (7., 25.)] {
+                    let mut target = n;
+                    let price = sign * d;
+                    let value = priced_value(n / price, price, sense, &mut target, |v| v * price);
+                    let expected = if n == 1. {
+                        n
+                    } else if sense == Sense::Minimize {
+                        n.next_up()
+                    } else {
+                        n.next_down()
+                    };
+                    assert_eq!(price * value, expected);
+                    assert_eq!(target, expected);
+                }
+
+                // An unrelated mismatch is not rounding evidence.
+                let mut target = 4.;
+                assert_eq!(
+                    priced_value(sign, sign, sense, &mut target, |v| sign * v),
+                    sign
+                );
+                assert_eq!(target, 4.);
+            }
+        }
+    }
 
     #[test]
     fn monotone_switches_relax_rows_and_preserve_the_optimum() {
