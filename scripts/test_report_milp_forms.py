@@ -426,6 +426,10 @@ class SavedComparisons(unittest.TestCase):
         self.assertEqual(len(seen), 521)
         self.assertEqual(recovered, changes)
 
+    def test_fleet_tariffs(self):
+        self.check_saved_suite("fleet-tariffs", 44, (2759, 2869, 2737, 2847))
+        self.check_sample_layouts("fleet-tariffs", 66, 59)
+
     def test_decimal_balances(self):
         self.check_saved_suite("decimal-balances", 41, (4394, 4578, 4391, 4575))
         self.check_sample_layouts(

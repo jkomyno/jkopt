@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	273	jkopt	sp98ir	NodeLimit	260806778.4	216816707.75460076	0	273	22214	46413	79393569	7390164
+1	ordered	original	273	baseline	sp98ir	NodeLimit	260806778.4	216816707.75460076	0	273	22214	46413	79393569	7390164

@@ -771,6 +771,48 @@ class HeapRecord(unittest.TestCase):
             self.assertEqual(row["nodes"], limit)
         limits.remove((form, order, row["name"], limit))
 
+    def test_fleet_tariffs(self):
+        from collections import Counter
+
+        suite = "fleet-tariffs"
+        limits = self.timeout_limits(suite, ("compact", "timed-new"))
+        self.assertEqual(len(limits), 73)
+        budgets = Counter()
+        repaired = Counter()
+        for run, case, a, b in self.saved_pairs(suite, 97, (1359, 0, 0, 0)):
+            name = run["table"]
+            tag = (name, b["name"])
+            if name.startswith("heap-late-"):
+                self.replay_limit(limits, run, b)
+            if b["name"] != "neos-4954672-berkel":
+                self.assertEqual(a, b, tag)
+                continue
+            args = run["options"].split()
+            cap = int(args[args.index("--nodes") + 1])
+            budgets[cap] += 1
+            if a["status"] == "NumericalError":
+                self.assertEqual(a["nodes"], "25", tag)
+                repaired[cap] += 1
+            elif cap < 512:
+                self.assertEqual(a["status"], "NodeLimit", tag)
+            else:
+                self.check_optimum(case, a, tag)
+                self.assertEqual((a["nodes"], a["iterations"]), ("206", "18697"), tag)
+            if cap >= 64:
+                self.check_optimum(case, b, tag)
+                self.assertEqual((b["nodes"], b["iterations"]), ("59", "13184"), tag)
+            else:
+                self.assertEqual((b["status"], b["nodes"]), ("NodeLimit", str(cap)), tag)
+                self.assertLessEqual(float(b["violation"]), 1e-8, tag)
+                self.assertLess(float(b["bound"]), float(case["objective"]), tag)
+                self.assertGreater(float(b["bound"]), float(a["bound"]), tag)
+                self.assertLess(float(b["objective"]), float(a["objective"]), tag)
+                cost = 2612829 if cap == 48 else 2612710
+                self.assertAlmostEqual(float(b["objective"]), cost, delta=1e-8, msg=tag)
+        self.assertFalse(limits)
+        self.assertEqual(budgets, {48: 16, 55: 16, 64: 25, 128: 3, 512: 19})
+        self.assertEqual(repaired, {48: 1, 55: 1, 64: 1})
+
     def test_decimal_balances(self):
         from check_milp_forms import inputs
 

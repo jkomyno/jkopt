@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	combined	640321859	19882	jkopt	pk1	NodeLimit	19	0	0.0000000000027853275241795927	19882	223896	163520	90512567	549177
+1	combined	640321859	19882	baseline	pk1	NodeLimit	19	0	0.0000000000027853275241795927	19882	223896	163520	90512567	549177
