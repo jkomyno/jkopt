@@ -1,0 +1,125 @@
+table	tool	baseline	candidate	options
+sample	jkopt	2c989a31	19158f3f	--panel sample --orders original reverse 79384871 --rounds 3
+sample-mixed-prices	jkopt	2c989a31	19158f3f	--panel sample --form mixed-prices --orders 79384871
+sample-prices	jkopt	2c989a31	19158f3f	--panel sample --form prices --orders 79384871
+sample-ordered	jkopt	2c989a31	19158f3f	--panel sample --form ordered --orders 79384871
+sample-mixed	jkopt	2c989a31	19158f3f	--panel sample --form mixed --orders 79384871
+sample-mixed-objective	jkopt	2c989a31	19158f3f	--panel sample --form mixed-objective --orders 79384871
+sample-mixed-shifted	jkopt	2c989a31	19158f3f	--panel sample --form mixed-shifted --orders 79384871
+sample-mixed-copies	jkopt	2c989a31	19158f3f	--panel sample --form mixed-copies --orders 79384871
+sample-objective	jkopt	2c989a31	19158f3f	--panel sample --form objective --orders 79384871
+sample-signed	jkopt	2c989a31	19158f3f	--panel sample --form signed --orders 79384871
+sample-redundant	jkopt	2c989a31	19158f3f	--panel sample --form redundant --orders 79384871
+sample-split	jkopt	2c989a31	19158f3f	--panel sample --form split --orders 79384871
+sample-odd	jkopt	2c989a31	19158f3f	--panel sample --form odd --orders 79384871
+sample-slack	jkopt	2c989a31	19158f3f	--panel sample --form slack --orders 79384871
+sample-expanded	jkopt	2c989a31	19158f3f	--panel sample --form expanded --orders 79384871
+sample-complement	jkopt	2c989a31	19158f3f	--panel sample --form complement --orders 79384871
+sample-mixed-complement	jkopt	2c989a31	19158f3f	--panel sample --form mixed-complement --orders 79384871
+sample-shifted	jkopt	2c989a31	19158f3f	--panel sample --form shifted --orders 79384871
+sample-copies	jkopt	2c989a31	19158f3f	--panel sample --form copies --orders 79384871
+sample-origins	jkopt	2c989a31	19158f3f	--panel sample --form origins --orders 79384871
+sample-positive-origins	jkopt	2c989a31	19158f3f	--panel sample --form positive-origins --orders 79384871
+sample-mixed-origins	jkopt	2c989a31	19158f3f	--panel sample --form mixed-origins --orders 79384871
+compact	jkopt	2c989a31	19158f3f	--panel compact --orders original --rounds 3
+short	jkopt	2c989a31	19158f3f	--panel compact --orders original reverse 79384871 --nodes 64
+closed	jkopt	2c989a31	19158f3f	--panel compact --only neos17 --orders original reverse 79384871 --nodes 4096
+jobs-span	jkopt	2c989a31	19158f3f	--panel spanning-shifts --orders original reverse 79384871 --seed 6518276 --count 30
+jobs-span-origins	jkopt	2c989a31	19158f3f	--panel spanning-shifts --orders 79384871 --seed 6518704 --count 18 --form mixed-origins
+jobs-span-prices	jkopt	2c989a31	19158f3f	--panel spanning-shifts --orders 79384871 --seed 6518800 --count 18 --form mixed-prices
+jobs-small	jkopt	2c989a31	19158f3f	--panel shifts --orders original 79384871 --seed 6518838 --count 10
+jobs-wide	jkopt	2c989a31	19158f3f	--panel irregular-shifts --orders original 79384871 --seed 6518922 --count 10
+jobs-units	jkopt	2c989a31	19158f3f	--panel large-shifts --orders original 79384871 --seed 6519012 --count 10
+heap-sample	jkopt-heap	2c989a31	19158f3f	--panel sample --orders original reverse 79384871 --nodes 10000
+heap-budget	jkopt-heap	2c989a31	19158f3f	--panel sample --orders original reverse 79384871 --nodes 64
+heap-short	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original reverse 79384871 --nodes 64
+heap-closed	jkopt-heap	2c989a31	19158f3f	--panel compact --only neos17 --orders original reverse 79384871 --nodes 4096
+heap-jobs-span	jkopt-heap	2c989a31	19158f3f	--panel spanning-shifts --orders original reverse 79384871 --seed 6518276 --count 30 --nodes 64
+heap-jobs-span-origins	jkopt-heap	2c989a31	19158f3f	--panel spanning-shifts --orders 79384871 --seed 6518704 --count 18 --form mixed-origins --nodes 64
+heap-jobs-span-prices	jkopt-heap	2c989a31	19158f3f	--panel spanning-shifts --orders 79384871 --seed 6518800 --count 18 --form mixed-prices --nodes 64
+heap-jobs-small	jkopt-heap	2c989a31	19158f3f	--panel shifts --orders original 79384871 --seed 6518838 --count 10 --nodes 64
+heap-jobs-wide	jkopt-heap	2c989a31	19158f3f	--panel irregular-shifts --orders original 79384871 --seed 6518922 --count 10 --nodes 64
+heap-jobs-units	jkopt-heap	2c989a31	19158f3f	--panel large-shifts --orders original 79384871 --seed 6519012 --count 10 --nodes 64
+heap-late-gen-ip002-74691	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 74691
+heap-late-gen-ip002-74908	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 74908
+heap-late-gen-ip002-75031	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 75031
+heap-late-gen-ip002-75068	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 75068
+heap-late-gen-ip002-75604	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 75604
+heap-late-gen-ip002-75720	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip002 --nodes 75720
+heap-late-gen-ip021-60679	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 60679
+heap-late-gen-ip021-60840	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 60840
+heap-late-gen-ip021-60933	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 60933
+heap-late-gen-ip021-60949	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 60949
+heap-late-gen-ip021-61212	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 61212
+heap-late-gen-ip021-61261	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip021 --nodes 61261
+heap-late-gen-ip054-106968	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 106968
+heap-late-gen-ip054-107033	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 107033
+heap-late-gen-ip054-107422	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 107422
+heap-late-gen-ip054-108268	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 108268
+heap-late-gen-ip054-108500	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 108500
+heap-late-gen-ip054-108587	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gen-ip054 --nodes 108587
+heap-late-gmu-35-40-14056	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14056
+heap-late-gmu-35-40-14145	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14145
+heap-late-gmu-35-40-14191	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14191
+heap-late-gmu-35-40-14241	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14241
+heap-late-gmu-35-40-14296	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14296
+heap-late-gmu-35-40-14393	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-40 --nodes 14393
+heap-late-gmu-35-50-9892	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 9892
+heap-late-gmu-35-50-9948	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 9948
+heap-late-gmu-35-50-9957	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 9957
+heap-late-gmu-35-50-9996	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 9996
+heap-late-gmu-35-50-10042	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 10042
+heap-late-gmu-35-50-10060	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only gmu-35-50 --nodes 10060
+heap-late-mas74-44000	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44000
+heap-late-mas74-44174	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44174
+heap-late-mas74-44305	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44305
+heap-late-mas74-44407	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44407
+heap-late-mas74-44619	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44619
+heap-late-mas74-44798	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas74 --nodes 44798
+heap-late-mas76-48322	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 48322
+heap-late-mas76-48484	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 48484
+heap-late-mas76-48489	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 48489
+heap-late-mas76-48625	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 48625
+heap-late-mas76-49011	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 49011
+heap-late-mas76-49014	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only mas76 --nodes 49014
+heap-late-pk1-33873	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 33873
+heap-late-pk1-33881	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 33881
+heap-late-pk1-33900	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 33900
+heap-late-pk1-34088	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 34088
+heap-late-pk1-34319	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 34319
+heap-late-pk1-34327	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only pk1 --nodes 34327
+heap-late-sp98ir-322	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only sp98ir --nodes 322
+heap-late-sp98ir-326	jkopt-heap	2c989a31	19158f3f	--panel compact --orders original --only sp98ir --nodes 326
+open-short-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 86758253 --rounds 1 --nodes 64 --counters
+open-short-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 83111580 --rounds 1 --nodes 64 --counters
+open-middle-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 86758253 --rounds 1 --nodes 4096 --counters
+open-middle-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 83111580 --rounds 1 --nodes 4096 --counters
+open-long-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 86758253 --rounds 1 --nodes 12000 --counters
+open-long-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 83111580 --rounds 1 --nodes 12000 --counters
+hidden-short-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 27391379 --rounds 1 --nodes 64 --counters
+hidden-short-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 62911241 --rounds 1 --nodes 64 --counters
+hidden-middle-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 27391379 --rounds 1 --nodes 4096 --counters
+hidden-middle-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 62911241 --rounds 1 --nodes 4096 --counters
+hidden-long-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 27391379 --rounds 1 --nodes 12000 --counters
+hidden-long-prices	check_timetables	2c989a31	19158f3f	--suite prices --seed 62911241 --rounds 1 --nodes 12000 --counters
+time-tiny	check_timetables	2c989a31	19158f3f	--suite tiny --rounds 1 --nodes 1000000000 --counters
+time-grid	check_timetables	2c989a31	19158f3f	--suite grid --seed 870623 --rounds 1 --nodes 1000000000 --counters
+time-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 973197 --rounds 2 --nodes 1000000000 --counters
+time-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 284141 --rounds 2 --nodes 1000000000 --counters
+time-networks	check_timetables	2c989a31	19158f3f	--suite generated --seed 983441 --rounds 1 --nodes 4096 --counters
+time-pricing	check_timetables	2c989a31	19158f3f	--suite prices --seed 613231 --rounds 1 --nodes 5600 --counters
+fresh-grid	check_timetables	2c989a31	19158f3f	--suite grid --seed 348222189 --rounds 1 --nodes 1000000000 --counters
+seconds-networks	check_timetables	2c989a31	19158f3f	--suite generated --seed 2297007 --rounds 3 --nodes 1000000000 --counters
+pivots-networks	check_timetables	2c989a31	19158f3f	--suite generated --seed 2297007 --rounds 2 --nodes 1000000000 --iterations 120000 --counters
+nodes-networks	check_timetables	2c989a31	19158f3f	--suite generated --seed 2297007 --rounds 2 --nodes 12000 --counters
+seconds-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 1629289 --rounds 3 --nodes 1000000000 --counters
+pivots-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 1629289 --rounds 2 --nodes 1000000000 --iterations 120000 --counters
+nodes-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 1629289 --rounds 2 --nodes 12000 --counters
+transfer-grid	check_timetables	2c989a31	19158f3f	--suite grid --seed 237517582 --rounds 1 --nodes 1000000000 --counters
+transfer-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 19062738 --rounds 2 --nodes 1000000000 --counters
+transfer-networks	check_timetables	2c989a31	19158f3f	--suite generated --seed 19536298 --rounds 2 --nodes 1000000000 --counters
+extra-grid	check_timetables	2c989a31	19158f3f	--suite grid --seed 686549382 --rounds 1 --nodes 1000000000 --counters
+extra-generated	check_timetables	2c989a31	19158f3f	--suite generated --seed 127831071 --rounds 2 --nodes 1000000000 --counters
+extra-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 930416237 --rounds 2 --nodes 1000000000 --counters
+new-capped	check_timetables	2c989a31	19158f3f	--suite generated --seed 127831071 --rounds 1 --iterations 120000 --nodes 1000000000 --counters
+new-fares	check_timetables	2c989a31	19158f3f	--suite prices --seed 930416237 --rounds 1 --iterations 120000 --nodes 1000000000 --counters

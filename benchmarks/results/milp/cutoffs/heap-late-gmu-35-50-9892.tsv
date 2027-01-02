@@ -1,0 +1,3 @@
+round	form	order	node_limit	build	name	status	objective	bound	violation	nodes	iterations	allocations	total_bytes	peak_live_bytes
+1	ordered	original	9892	jkopt	gmu-35-50	NodeLimit	-2602433.3166	-2608070.30664756	0.0000000000006963318810448982	9892	67027	258457	280168500	5524337
+1	ordered	original	9892	baseline	gmu-35-50	NodeLimit	-2602433.3166	-2608070.30664756	0.0000000000006963318810448982	9892	67027	258457	280168500	5524337

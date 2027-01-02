@@ -464,6 +464,71 @@ class TimetableTrials(unittest.TestCase):
                 )
         self.assertFalse(expected)
 
+    def test_cutoffs_at_fixed_and_timed_limits(self):
+        directory = TABLES / "cutoffs"
+        totals = {k: [0] * 7 for k in ("LP", "pivot", "time")}
+        deadlines = {}
+        with (directory / "runs.tsv").open() as stream:
+            for run in csv.DictReader(stream, delimiter="\t"):
+                if run["tool"] != "check_timetables":
+                    continue
+                name = run["table"]
+                table = directory / (name + ".tsv")
+                for a, b, cap, pivots in self.schedule_pairs(table, run["options"].split()):
+                    tag = (name, a["name"], a["round"])
+                    for key in ("objective", "residual"):
+                        self.assertEqual(a[key], b[key], (tag, key))
+                    self.assertGreaterEqual(b["accepted"], a["accepted"], tag)
+                    delta = float(b["bound"]) - float(a["bound"])
+                    if pivots is not None:
+                        kind = "pivot"
+                        self.assertEqual(pivots, 120000)
+                        self.assertLessEqual(int(b["iterations"]), int(a["iterations"]), tag)
+                        self.assertGreaterEqual(delta, -TOL, tag)
+                    elif cap < 1_000_000_000:
+                        kind = "LP"
+                        for key in ("bound", "status", "nodes"):
+                            self.assertEqual(a[key], b[key], (tag, key))
+                        self.assertLessEqual(int(b["iterations"]), int(a["iterations"]), tag)
+                        self.assertLess(int(b["instructions"]), int(a["instructions"]), tag)
+                    else:
+                        kind = "time"
+                        if abs(delta) > TOL or a["status"] != b["status"]:
+                            self.assertEqual(a["status"], "TimeLimit", tag)
+                            for row in (a, b):
+                                k = (*tag, row["solver"])
+                                self.assertNotIn(k, deadlines)
+                                deadlines[k] = row["nodes"]
+                    counts = totals[kind]
+                    counts[0] += 1
+                    counts[1] += int(a["accepted"])
+                    counts[2] += int(b["accepted"])
+                    counts[3] += delta > TOL
+                    counts[4] += delta < -TOL
+                    counts[5] += int(a["iterations"])
+                    counts[6] += int(b["iterations"])
+
+        self.assertEqual(totals, {
+            "LP": [378, 172, 172, 0, 0, 29_069_544, 28_470_974],
+            "pivot": [126, 55, 57, 10, 0, 10_096_489, 10_054_643],
+            "time": [858, 822, 824, 2, 1, 72_171_658, 70_741_068],
+        })
+        self.assertEqual(len(deadlines), 6)
+        with (directory / "replay.tsv").open() as stream:
+            rows = csv.DictReader(stream, delimiter="\t")
+            for a, b in zip(rows, rows, strict=True):
+                key = (a["table"], a["name"], a["round"], a["stage"])
+                self.assertEqual((a["solver"], b["solver"]), ("baseline", "jkopt"))
+                self.assertEqual(a["limit"], deadlines.pop(key))
+                for k in ("table", "name", "round", "stage", "limit", "nodes",
+                          "status", "objective", "bound", "residual"):
+                    self.assertEqual(a[k], b[k], (key, k))
+                self.assertIn(b["status"], ("Optimal", "NodeLimit"))
+                self.assertEqual(b["nodes"], b["limit"])
+                self.assertLessEqual(float(b["residual"]), TOL)
+                self.assertLess(int(b["iterations"]), int(a["iterations"]))
+        self.assertFalse(deadlines)
+
     def schedule_pairs(self, table, opts):
         suite = opts[opts.index("--suite") + 1]
         seed = int(opts[opts.index("--seed") + 1]) if "--seed" in opts else DEFAULT_SEED

@@ -33,6 +33,9 @@ class RelaxationControls(unittest.TestCase):
             ("buffers", "initial-simplex", "simplex", 4),
             ("buffers", "final-auto", "auto", 4),
             ("buffers", "final-simplex", "simplex", 4),
+            ("cutoffs", "final-auto", "auto", 4),
+            ("cutoffs", "final-simplex", "simplex", 4),
+            ("cutoffs", "maros", "maros", 2),
             ("buffers", "maros", "maros", 2),
         ):
             with self.subTest(study=study, series=series):
@@ -72,6 +75,13 @@ class RelaxationControls(unittest.TestCase):
         self.assertEqual(set(scores[before]), {(k, n) for k in expected for n in cases})
         misses = {"hs118", "hues-mod", "huestis", "liswet8", "powell20", "qscsd8"}
         self.assertEqual(outside, {(k, n) for k in expected for n in misses} if qp else set())
+
+    def test_netlib_heap_unchanged_across_grouping_thresholds(self):
+        path = RESULTS / "cutoffs" / "controls"
+        first = rows(path / "heap-before.tsv")
+        self.assertEqual(len(first), 91)
+        self.assertEqual({row["name"] for row in first}, set(references("netlib")))
+        self.assertEqual(first, rows(path / "heap-after.tsv"))
 
     def test_simplex_heap_saves_space_on_each_matched_solve(self):
         self.check_simplex_heap("relaxations", 91)

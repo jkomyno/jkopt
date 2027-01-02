@@ -369,6 +369,39 @@ class SavedComparisons(unittest.TestCase):
             measured[name] = (old, new, direct)
         self.assertEqual(measured, expected)
 
+    def test_saved_cutoffs(self):
+        import csv
+        from collections import Counter
+        from saved_milp import TABLES
+
+        self.check_saved_suite("cutoffs", 31, (1895, 1949, 1895, 1949))
+        self.check_sample_layouts(
+            "cutoffs", 30, 23,
+            pivots={("19158f3f", "timtab1"): [5_107_101, 5_004_600, 0, 30]},
+        )
+
+        changes = Counter()
+        directory = TABLES / "cutoffs"
+        for name in ("compact", "short", "closed"):
+            with (directory / (name + ".tsv")).open() as stream:
+                rows = csv.DictReader(stream, delimiter="\t")
+                for pair in zip(rows, rows, strict=True):
+                    a, b = sorted(pair, key=lambda row: row["build"])
+                    tag = (name, b["round"], b["name"], b["order"])
+                    self.assertEqual(a["status"], b["status"], tag)
+                    if b["status"] == "TimeLimit":
+                        self.assertEqual((name, b["sense"]), ("compact", "min"), tag)
+                        diff = float(b["bound"]) - float(a["bound"])
+                        changes[(diff > 1e-8) - (diff < -1e-8)] += 1
+                        if a["objective"] != b["objective"]:
+                            self.assertLess(float(b["objective"]), float(a["objective"]), tag)
+                            changes["cost"] += 1
+                    else:
+                        for k in ("objective", "residual", "bound", "nodes"):
+                            self.assertEqual(a[k], b[k], (tag, k))
+                        self.assertLessEqual(int(b["iterations"]), int(a["iterations"]), tag)
+        self.assertEqual(changes, {1: 6, 0: 12, -1: 9, "cost": 2})
+
     def test_saved_buffers(self):
         import csv
         from saved_milp import TABLES
