@@ -345,19 +345,13 @@ impl State {
         }
     }
 
-    fn violated(&self, j: usize, eps: f64) -> bool {
+    fn violation(&self, j: usize) -> f64 {
         let v = self.z[j];
-        (v.clamp(self.bounds[j].lo, self.bounds[j].hi) - v).abs() > eps
+        v.clamp(self.bounds[j].lo, self.bounds[j].hi) - v
     }
 
-    fn update_violation(&self, mask: &mut [u64], row: usize, j: usize, eps: f64) {
-        let bit = 1 << (row % 64);
-
-        if self.violated(j, eps) {
-            mask[row / 64] |= bit;
-        } else {
-            mask[row / 64] &= !bit;
-        }
+    fn update_violation(&self, mask: &mut [ViolationBlock], row: usize, j: usize, eps: f64) {
+        mask[row / ROW_BITS].update(row % ROW_BITS, self.violation(j).abs() > eps);
     }
 
     fn has_open_price(&self, eps: f64) -> bool {
@@ -365,6 +359,33 @@ impl State {
             .iter()
             .zip(&self.bounds)
             .any(|(&r, b)| (r < -eps && b.hi.is_infinite()) || (r > eps && b.lo.is_infinite()))
+    }
+}
+
+// A sparse pivot leaves most blocks unchanged. Cache each block's
+// best leaving row and invalidate on changes to values or weights.
+// A zero score requests a fresh scan. A tie keeps the first row.
+const ROW_BITS: usize = u64::BITS as usize;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ViolationBlock {
+    mask: u64,
+    winner: usize,
+    score: f64,
+}
+
+impl ViolationBlock {
+    fn update(&mut self, i: usize, violated: bool) {
+        let bit = 1 << i;
+
+        // Even a row that stays violated can have a different score.
+        if violated {
+            self.mask |= bit;
+            self.score = 0.;
+        } else if self.mask & bit != 0 {
+            self.mask ^= bit;
+            self.score = 0.;
+        }
     }
 }
 
@@ -383,7 +404,7 @@ struct Pivot {
     cross_support: Vec<usize>,
     // Basic row positions outside their bounds, in original scan order.
     // Empty invalidates both the mask and the incremental finite checks.
-    violations: Vec<u64>,
+    violations: Vec<ViolationBlock>,
     // A dual-feasible pivot preserves reduced-cost signs in exact arithmetic.
     dual_feasible: bool,
     primal: bool,
@@ -1675,11 +1696,14 @@ impl Simplex {
                 return false;
             }
             if Factor::index_limit(self.basic.len()) > 0 || !pivot.priced.is_empty() {
-                mask.resize(self.basic.len().div_ceil(64), 0);
+                mask.resize(
+                    self.basic.len().div_ceil(ROW_BITS),
+                    ViolationBlock::default(),
+                );
 
                 for (i, &j) in self.basic.iter().enumerate() {
-                    if state.violated(j, eps) {
-                        mask[i / 64] |= 1 << (i % 64);
+                    if state.violation(j).abs() > eps {
+                        mask[i / ROW_BITS].update(i % ROW_BITS, true);
                     }
                 }
             }
@@ -1701,51 +1725,85 @@ impl Simplex {
         }
     }
 
+    fn leaving(
+        &self,
+        state: &State,
+        blocks: &mut [ViolationBlock],
+        eps: f64,
+        bland: bool,
+    ) -> Option<(usize, f64)> {
+        let mut leaving = None;
+        let mut largest = 0.;
+        let error = |i: usize| state.violation(self.basic[i]);
+        let mut consider = |i: usize, score: f64| {
+            if leaving.is_none_or(|k: usize| {
+                if bland {
+                    self.basic[i] < self.basic[k]
+                } else {
+                    score > largest
+                }
+            }) {
+                leaving = Some(i);
+                largest = score;
+            }
+        };
+
+        if blocks.is_empty() {
+            for (i, &weight) in self.weights.iter().enumerate() {
+                let v = error(i);
+
+                if v.abs() > eps {
+                    consider(i, v.powi(2) / weight);
+                }
+            }
+        } else {
+            for (k, block) in blocks.iter_mut().enumerate() {
+                let mut bits = block.mask;
+
+                if bits == 0 {
+                    continue;
+                }
+
+                // Bland compares the original column indices, so
+                // inspect every violated row when it is active.
+                if !bland && block.score > 0. {
+                    consider(block.winner, block.score);
+                    continue;
+                }
+
+                let mut best = 0.;
+                let mut valid = true;
+
+                while bits != 0 {
+                    let i = k * ROW_BITS + bits.trailing_zeros() as usize;
+                    let score = error(i).powi(2) / self.weights[i];
+                    consider(i, score);
+                    valid &= !score.is_nan();
+
+                    if score > best {
+                        best = score;
+                        block.winner = i;
+                    }
+
+                    bits &= bits - 1;
+                }
+                // A NaN score cannot be compared out of scan order.
+                block.score = if valid { best } else { 0. };
+            }
+        }
+
+        leaving.map(|i| (i, error(i).signum()))
+    }
+
     fn next(&self, state: &State, pivot: &mut Pivot, eps: f64, dual_eps: f64, bland: bool) -> Step {
         let State {
             bounds,
-            z,
             reduced,
             edge,
             ..
         } = state;
 
-        let mut leaving = None;
-        let mut largest = 0.0;
-
-        let mut consider = |i: usize| {
-            let j = self.basic[i];
-            let violation = z[j].clamp(bounds[j].lo, bounds[j].hi) - z[j];
-
-            if violation.abs() <= eps {
-                return;
-            }
-            let score = violation.powi(2) / self.weights[i];
-
-            if leaving.is_none_or(|(k, _): (usize, f64)| {
-                if bland {
-                    j < self.basic[k]
-                } else {
-                    score > largest
-                }
-            }) {
-                leaving = Some((i, violation.signum()));
-                largest = score;
-            }
-        };
-
-        if pivot.violations.is_empty() {
-            (0..self.basic.len()).for_each(consider);
-        } else {
-            for (k, &word) in pivot.violations.iter().enumerate() {
-                let mut bits = word;
-
-                while bits != 0 {
-                    consider(k * 64 + bits.trailing_zeros() as usize);
-                    bits &= bits - 1;
-                }
-            }
-        }
+        let leaving = self.leaving(state, &mut pivot.violations, eps, bland);
 
         // Skip repricing during a dual-feasible run. Check all reduced
         // costs again after each refactorization and before optimality.
@@ -2733,7 +2791,7 @@ impl Simplex {
                         let count = self
                             .basic
                             .iter()
-                            .filter(|&&j| state.violated(j, eps))
+                            .filter(|&&j| state.violation(j).abs() > eps)
                             .count();
 
                         if previous.is_some_and(|last| count >= last) {
@@ -3860,10 +3918,12 @@ mod tests {
             Bounds::new(vec![0.; 17], hi).unwrap(),
         )
         .unwrap();
+
         let settings = Settings {
             iteration_limit: 1,
             ..Settings::default()
         };
+
         for (weight, expected) in [(1., [0., 0.]), (2., [1., 1.])] {
             let mut simplex = Simplex::unscaled(&p).unwrap();
             simplex.status[..17].fill(Lower);
@@ -3949,6 +4009,51 @@ mod tests {
     }
 
     #[test]
+    fn sparse_leaving_prices_match_full_scans_after_weight_and_activity_changes() {
+        let m = 2 * ROW_BITS + 3;
+        let p = Problem::minimize(
+            vec![0.],
+            Csr::from_triplets(m, 1, (0..m).map(|i| (i, 0, 1.))).unwrap(),
+            Bounds::equal_to(vec![0.; m]).unwrap(),
+            Bounds::nonnegative(1),
+        )
+        .unwrap();
+        let mut simplex = Simplex::unscaled(&p).unwrap();
+        let mut state = simplex.start(&p, Phase::Optimize);
+
+        let mut blocks = vec![ViolationBlock::default(); m.div_ceil(ROW_BITS)];
+        // Distinguish the first row in scan order from the smallest
+        // basic column in Bland's rule. Include a tie across blocks.
+        simplex.basic.reverse();
+
+        for (i, z, w) in [
+            (0, 3., 1.),
+            (ROW_BITS, -3., 1.),
+            (m - 1, 2., 1.),
+            (0, 3., 4.),
+            (ROW_BITS, -4., 16.),
+            (m - 2, -2., 1.),
+            (m - 2, 0., 1.),
+            (m - 1, 0., 1.),
+            (0, 0., 1.),
+            (ROW_BITS, 1e-10, 1.),
+        ] {
+            let j = simplex.basic[i];
+            state.z[j] = z;
+            simplex.weights[i] = w;
+            state.update_violation(&mut blocks, i, j, 1e-8);
+
+            for bland in [false, false, true, false] {
+                assert_eq!(
+                    simplex.leaving(&state, &mut blocks, 1e-8, bland),
+                    simplex.leaving(&state, &mut [], 1e-8, bland)
+                );
+            }
+        }
+        assert!(blocks.iter().all(|block| block.mask == 0));
+    }
+
+    #[test]
     fn sparse_primal_exchange_checks_its_column_even_with_dense_prices() {
         for (m, n) in [(150, 2), (2048, 2), (2048, 512)] {
             let mut cost = vec![0.; n];
@@ -3979,13 +4084,16 @@ mod tests {
             let mut pivot = simplex.work.pivot.take().unwrap();
             assert_eq!(pivot.affected, [0]);
             assert_eq!(pivot.support.is_empty(), n == 512);
-            assert_eq!(pivot.violations, vec![0; m.div_ceil(64)]);
+            assert_eq!(
+                pivot.violations,
+                vec![ViolationBlock::default(); m.div_ceil(ROW_BITS)]
+            );
 
             // The new basic column and the leaving activity have separate
             // finite checks, even when all other row values stay put.
             state.z[0] = -1.;
             assert!(simplex.check_state(&state, &mut pivot, 1e-8));
-            assert_eq!(pivot.violations[0], 1);
+            assert_eq!(pivot.violations[0].mask, 1);
             state.z[0] = f64::INFINITY;
             assert!(!simplex.check_state(&state, &mut pivot, 1e-8));
             state.z[0] = 1.;
