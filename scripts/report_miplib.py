@@ -51,7 +51,14 @@ def audit(row, run, sign=1, *, gap=None):
         return "reference is bounded"
     if known not in ("opt", "best") or not row["objective"]:
         return ""
-    reference, margin = sign * float(row["objective"]), slack(row["objective"])
+    reference = sign * float(row["objective"])
+    # The generator knows the full value. Removing trailing zeroes in
+    # a saved table must never loosen the objective or bound check.
+    margin = (
+        TOL * max(1.0, abs(reference))
+        if row.get("manifest") == "generated"
+        else slack(row["objective"])
+    )
     if bound > reference + margin:
         return "bound excludes the reference"
     if known == "opt" and cost < reference - margin:

@@ -871,6 +871,20 @@ class FormsTest(unittest.TestCase):
         check(bad, self.model, point, original, exact)
         self.assertEqual((bad["accepted"], bad["audited"]), (0, 0))
 
+    def test_generated_reference_has_no_last_digit_allowance(self):
+        for sign in [1, -1]:
+            run = {"status": "Optimal", "solve_s": 0.1, "residual": 0}
+            case = {"objective": "1.5", "status": "opt"}
+            close = dict(run, objective=1.5 + 1e-9, bound=1.5 + 1e-9)
+            wrong = dict(run, objective=1.51, bound=1.51)
+            # Published references can be rounded to a tenth.
+            self.assertEqual(score(case, wrong, sign, ""), (1, ""))
+            case["manifest"] = "generated"
+            self.assertEqual(score(case, close, sign, ""), (1, ""))
+            self.assertEqual(score(case, wrong, sign, "")[0], 0)
+            limit = {"status": "NodeLimit", "bound": 1.5 + sign * 0.01}
+            self.assertEqual(score(case, limit, sign, "")[1], "bound excludes the reference")
+
     def test_infeasibility_requires_a_matching_reference(self):
         run = {"status": "Infeasible", "solve_s": 0.25}
         self.assertEqual(score({"status": "inf"}, run, 1, ""), (1, ""))
