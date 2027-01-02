@@ -7,6 +7,1661 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/jkomyno/jkopt/compare/v0.1.5...v0.1.6) - 2027-01-02
+
+### Added
+
+- *(milp)* price disjoint branches from one sparse simplex row
+- *(milp)* repair disjoint rounding errors with successive coordinate moves
+- *(milp)* account for direct output charges in priced production search
+- *(milp)* reuse equipment bits across disjoint production intervals
+- *(milp)* recover exact production units separately for each period
+- *(milp)* include direct output charges in exact production profiles
+- *(milp)* retain dominant production profiles before solving a relaxation
+- *(milp)* translate production totals and ramp limits together
+- *(milp)* recover production choices from split rows and signed integer bounds
+- *(milp)* price ramp slack and join production plans at the root
+- *(milp)* schedule overlapping rectangles in provably interchangeable cells
+- *(milp)* certify free route allocations from prices and conflicts
+- *(milp)* handle mixtures of free and paid primary routes
+- *(milp)* allow signed changes between nonnegative route prices
+- *(milp)* certify split flows at intersecting usage prices
+- *(milp)* price zero-active and one-active routes in the same model
+- *(milp)* recover route roles independently of price transfers
+- *(milp)* bound joint route splits at tariff and capacity intersections
+- *(milp)* price ordered changes in recourse tariffs independently
+- *(milp)* price split shipments with directed capacity cuts and exact dual pivots
+- *(milp)* price signed parity gates in exact dyadic units
+- *(milp)* recover parity decisions from signed and scaled gates
+- *(milp)* retain exact opening credits for wider inventory counters
+- *(milp)* translate wider domains with exact row and price checks
+- *(milp)* preserve exact constants in periodic phase bounds
+- *(milp)* restore graph labels from their domain widths
+- *(milp)* certify chain merges with adjacent cycle lengths
+- *(milp)* recognize signed spatial choices and shifted interval endpoints
+- *(milp)* recover shifted scheduling clocks from aggregate lags
+- *(milp)* normalize exact dyadic units in optional clock networks
+- *(milp)* learn weighted conflicts from optional difference constraints
+- *(milp)* branch on infeasible paths through shared binary switches
+- *(milp)* certify equal-cost switch covers with integer row prices
+- *(milp)* separate mutually exclusive setups in cyclic inventory
+- *(milp)* price opposing resource effects with paired choices
+- *(milp)* combine independent choice groups with shared purchase bounds
+- *(milp)* eliminate implied charge balances in discrete purchase models
+- *(milp)* price private capacity before branching on signed choices
+- *(milp)* separate common deviation fees from assignment prices
+- *(milp)* restore route costs using depot potentials and service counts
+- *(milp)* project multiple priced resources before selection
+- *(milp)* restore delivery charges along supply and demand paths
+- *(milp)* recover objective cutoffs through local balances
+- *(milp)* recover independent prices on shared production lines
+- *(milp)* price inventory relative to the cheapest arrival
+- *(milp)* price signed production paths relative to their independent minima
+- *(milp)* price ordered transitions in exact binary units
+- *(milp)* recover sparse objectives from balance equations
+- *(milp)* certify one-output alternatives while raising lower bounds
+- *(milp)* identify the common maximum from directed constraints
+- *(milp)* bound small affine choices at exact plane intersections
+- *(milp)* certify continuous extents under affine alternatives
+- *(milp)* eliminate bounded decisions with at most two remaining neighbors
+- *(milp)* price implicit production columns along dual simplex directions
+- *(milp)* price pooled inventories between changes in production setups
+- *(milp)* bound production shifts by searching ordered setup dates
+- *(milp)* resolve shared capacity conflicts by repricing one product at a time
+- *(milp)* cap each move's credit by the room it can use
+- *(milp)* price moves with multiple loads on either alternative
+- *(milp)* certify restricted assignments with separate resource prices
+- *(milp)* certify two-resource placements with integer load prices
+- *(milp)* recover private integer totals from shared order choices
+- *(milp)* search priced admissions through conditional time windows
+- *(milp)* close sparse binary choices across branching components
+- *(milp)* merge equivalent prefixes on sparse binary covers
+- *(milp)* order costed covers by incidence and separate zero-half cuts
+- *(milp)* search priced selections over cardinality ranges
+- *(milp)* close shared schedules from priced inventory prefixes
+- *(milp)* certify schedules by repricing competing product plans
+- *(milp)* price shared production capacity with integer path envelopes
+- *(milp)* solve small shared production lines by joint inventory
+- *(milp)* certify empty fixed-count selections after exhaustive pruning
+- *(milp)* bound contested bundles by residual utility and item scarcity
+- *(milp)* price exactly scaled utilities on a common dyadic grid
+- *(milp)* price all nonempty assignments for small overload models
+- *(milp)* match overload assignments to the best job prices
+- *(milp)* reuse compatible switch halves across weighted prices
+- *(milp)* match independently scaled product envelopes exactly
+- *(milp)* verify shared scheduling decisions across rows and ranges
+- *(milp)* expose integer choices behind bounded private slacks
+- *(milp)* prune fixed-count choices by exact suffix activity ranges
+- *(milp)* carry outstanding release times across sequence merges
+- *(milp)* index wide resources by demands and completion ranks
+- *(milp)* price extra routing capacity by nondominated lane offers
+- *(milp)* certify pending timetable alternatives without solving a second relaxation
+- *(milp)* recover exact shipment and price units before matching lanes
+- *(milp)* certify fixed-charge transportation by matching margin allocations
+- *(milp)* bound joint production plans with independently sized capacity tables
+- *(milp)* intersect conditional bounds across shifted and opposite switches
+- *(milp)* translate consecutive integer choices into exact binary coordinates
+- *(bench)* replay periodic MILP proofs without solving LPs
+- *(bench)* replay selected MILPs at matched search limits
+- *(milp)* split independent delivery plans only at vehicle conflicts
+- *(milp)* pack divisible cargo in integral vehicle volumes
+- *(milp)* recognize fleet proofs after restoring row units and switch directions
+- *(milp)* certify compatible visits with exact transport duals
+- *(milp)* price shared vehicle capacity and stock by cargo class
+- *(milp)* repack competing stops without displacing tree proofs
+- *(milp)* prove optimal shared trips by pricing stop subsets
+- *(milp)* schedule shared vehicles against remaining inventory
+- *(milp)* compare exclusive supplier offers against shared input prices
+- *(milp)* price shipment rates by shifting outstanding balances
+- *(milp)* solve small delivery networks by carrying only unfilled demand
+- *(milp)* price pooled stock shortages across delivery dates
+- *(milp)* price delayed deliveries with shared dispatch fees
+- *(milp)* distinguish a common activator from its binary loads
+- *(milp)* lift signed binary demands against two supply sizes
+- *(milp)* recover inventory switches from spending and replacement flows
+- *(milp)* align customer selection signs across overlapping demands
+- *(milp)* orient priced switches with residual fixed charges
+- *(milp)* recognize positive rewards under either switch polarity
+- *(milp)* recognize grid separations under mixed switch signs
+- *(milp)* recover binary orientations from choices, links and costs
+- *(milp)* prove mixed cover bounds from row groups and disjoint shortfalls
+- *(milp)* price fleet routes and shared charges from balanced flows
+- *(milp)* price bounded batch quantities with one shared final changeover
+- *(milp)* recover one-sided rows from exact standard form
+- *(milp)* normalize exact row divisors beyond signed powers of two
+- *(milp)* intersect exact parallel rows before recognizing integer structure
+- *(milp)* prove minimum peak delays with reversed job windows
+- *(milp)* recognize independent timetables and idle durations
+- *(milp)* recover checked timetables at integral search leaves
+- *(milp)* collapse exact row copies when recovering hidden structure
+- *(milp)* recover exact row units before falling back to the original LP
+- *(milp)* recognize scaled separations on both sides of a row
+- *(milp)* bound multiple priced shortfalls in small assignments
+- *(milp)* certify binary demand splits and minimum priced shortfalls
+- *(milp)* recognize circuit equations alongside extra inequalities
+- *(milp)* certify winding splits after projecting unpriced durations
+- *(milp)* price signed circuit walks and check integer bounds
+- *(milp)* recover signed event cycles and optimize unpriced connections
+- *(milp)* prove distance layouts by pricing both axes and branching on collisions
+- *(milp)* maintain convex penalties alongside hard difference bounds
+- *(milp)* share spatial proofs across weighted completion schedules
+- *(milp)* close periodic difference models with incremental dual paths
+- *(milp)* price shared route capacities and reserve unassigned load
+- *(milp)* price fixed-charge flows with exclusive recourse and convex tariffs
+- *(milp)* price cumulative job starts and search only schedule events
+- *(milp)* price ordered assignments with parallel link choices
+- *(milp)* bound peak routing load by charging selected links
+- *(milp)* certify repeated activation budgets by weighted resource covers
+- *(milp)* lift binary demands by residual lot capacity at the root
+- *(milp)* propagate equipment output by age and respect future load caps
+- *(bench)* identify model median losses and missing checked rounds
+- *(milp)* price forests with fixed and per-unit shipping costs
+- *(milp)* recover shuffled interval loads and validate each placement
+- *(milp)* bound interval peaks by the lightest group that must overlap
+- *(conic)* solve linked squared losses in single precision
+- *(milp)* close cyclic inventories with shared supplier fees
+- *(milp)* certify small assignments with strict job ordering
+- *(milp)* bound two-class equipment renewal by age and resale value
+- *(milp)* bound proportional load assignments at fixed totals
+- *(misocp)* repair hourly deficits left by projected proposals
+- *(milp)* enclose loss vertices for small shared-product models
+- *(misocp)* tighten remaining generator costs after a mask overflow
+- *(milp)* bound overlapping switch counts at loss intersections
+- *(milp)* price binary products sharing continuous factors
+- *(misocp)* charge unused reduced costs across projected demands
+- *(misocp)* check an eighth demand when proving complete schedules
+- *(misocp)* check a projected commitment before local exchanges
+- *(socp)* project bounded definitions within the sparse factor limit
+- *(misocp)* rebalance three simultaneous commitment changes
+- *(misocp)* check hourly output ranges before pricing each fixed schedule
+- *(socp)* retry oversized reduced factors with fewer supernode merges
+- *(misocp)* bound surviving commitment schedules separately and keep the open frontier
+- *(misocp)* clear fixed schedules using projected ramp prices
+- *(conic)* eliminate affine copies before large sparse cone solves
+- *(misocp)* price seven peak loads jointly across generator runs
+- *(milp)* move linked events together when repairing periodic schedules
+- *(milp)* bound periodic balances with exact residue cuts
+- *(milp)* advance peak bounds only after exhaustive objective levels
+- *(misocp)* try a legal generator swap when the initial schedule cannot balance
+- *(misocp)* price all non-dominated service tiers for each job group
+- *(misocp)* explore extra commitments after checking the initial dispatch bound
+- *(misocp)* refine period prices with ramp-constrained output
+- *(misocp)* rebalance generator output across tight ramp intervals
+- *(misocp)* price initial capacity and reuse supply curves during schedule search
+- *(milp)* cap slot availability by the union of reachable placements
+- *(milp)* tighten load profile bounds with contested slot prices
+- *(milp)* reduce peak costs with cardinality-preserving exchanges
+- *(milp)* repair root choices by repricing independent continuous variables
+- *(milp)* round bounds for independent continuous costs with integral endpoints
+- *(flight)* solve moving-horizon feedback games with shared constraints
+- *(milp)* reuse verified incumbents and reliable branching costs
+- *(pdhg)* dispatch cone projections and verify displacement rays
+- *(nlp)* add opt-in funnel acceptance and feasibility restoration
+- *(trajectory)* gate shifted seeds and adapt multiple shooting
+- *(pdhg)* retain best f32 reports and widen mixed GPU products
+- *(flight)* check moving exclusion zones against interpolated chords
+- *(flight)* coordinate per-agent QP sessions with joint replay
+- *(flight)* bound SCP trials and replay fallback commands on each tick
+- *(flight)* compute planar feedback capture zones and bound grid errors
+- *(flight)* turn joint game policies into route forecasts
+- *(flight)* assign rectangular fleets and check moving pursuit clearance
+- *(trajectory)* constrain capture and miss distances in Rust and Python
+- *(flight)* simulate seeded maneuvers and reactive pursuit across replans
+- *(flight)* plan and replay three-dimensional fleet trajectories
+- *(milp)* accept verified incumbent hints for repeated solves
+- *(solver)* add MISOCP support and Mittelmann benchmarks
+
+### Fixed
+
+- *(bench)* tighten objective checks for generated MILP references
+- *(milp)* retain checked mixed repairs when the search hits a limit
+- *(milp)* retain the objective box bound when interrupted prices fail
+- *(milp)* leave time to recheck projected prices before the deadline
+- *(milp)* align split balances with decimal charges and odd totals
+- *(milp)* retry exact shifts after projection and balance pricing
+- *(milp)* infer free subtotal units from bills with bounded terms
+- *(milp)* recover private slacks beyond the joint search dimension
+- *(milp)* cancel common row scales before transferring private charges
+- *(milp)* combine purchase and first-use charges before comparing ages
+- *(simplex)* reprice a rejected pivot after rebuilding the retained basis
+- *(milp)* retain exact shift scheduling for larger integer loads
+- *(milp)* recover independently reversed placement coordinates
+- *(milp)* offer unsplit recourse optima during certification
+- *(milp)* recover scaled tariff faces with exact division
+- *(milp)* preserve independent sums and limits through column substitutions
+- *(milp)* retain exact opening credits after translating inventory sales
+- *(milp)* account for price cancellation before deferring a shift
+- *(milp)* preserve switch reversals across partial origin shifts
+- *(milp)* recover a checked integer neighbor at a work limit
+- *(milp)* keep wide domains when a total can skip integer prices
+- *(milp)* cancel common units before rejecting a price shift
+- *(milp)* infer placement steps from relative distances
+- *(milp)* recover calendar slots across shifted job clocks
+- *(milp)* recover clock differences after independent sign reversals
+- *(milp)* retain exact low bits of repriced inventory bills
+- *(milp)* distinguish two-value clocks from logical switches
+- *(milp)* combine private bills with direct inventory charges
+- *(milp)* preserve unreachable inventory states under signed prices
+- *(milp)* verify exact completion before admitting a rounded slack
+- *(milp)* align shared continuous steps across private equalities
+- *(milp)* correct double rounding when restoring private slacks
+- *(milp)* merge projected capacities before starting the tree
+- *(milp)* expose private bills after removing a free total
+- *(milp)* tighten integer capacity sides before complementing demand
+- *(milp)* price reversed sellers from their least expensive endpoint
+- *(milp)* preserve independent prices when transfer signs conflict
+- *(milp)* retain full setup prices on finer currency grids
+- *(milp)* orient transfer arcs from consistent service choices
+- *(milp)* distinguish conservation rows from service assignments
+- *(milp)* leave private slacks available for projection
+- *(milp)* preserve active intervals when recovering shuffled periods
+- *(milp)* restore discrete totals and signed copies together
+- *(milp)* absorb price rounding in a free continuous coordinate
+- *(milp)* retain bounds from interrupted trees without a point
+- *(milp)* recover shared balance costs before removing a free slack
+- *(milp)* reconcile equality residuals with the original primal cost
+- *(milp)* retain exact offset remainders across cancelling charges
+- *(milp)* polish tight sides after full-tolerance slack recovery
+- *(milp)* repair projected points with coarse equality slacks
+- *(milp)* round fractional capacities inward on integral loads
+- *(milp)* check either polarity of separated choices after row recovery
+- *(milp)* price restored peak loads before dropping normalized rows
+- *(milp)* tighten fractional cover limits after normalizing integer activities
+- *(bench)* keep schedule enumeration independent of the MPS reader
+- *(milp)* restore reversed unvalued options in two-way assignments
+- *(milp)* recognize max-min assignments in either row orientation
+- *(milp)* prefer zero overload at original precision on scaled ties
+- *(milp)* recover scaled overloads and nonempty bin constraints
+- *(milp)* orient a binary gate by its nonnegative output
+- *(milp)* recover product losses from either signed slack side
+- *(milp)* recognize reversed job orders and signed separation rows
+- *(milp)* use priced load bounds to orient symmetric choices
+- *(milp)* merge scaled sides with compact integer ratios
+- *(milp)* recover reversed and scaled absolute deviation equations
+- *(milp)* recognize either orientation of each peak load row
+- *(milp)* recover both order choices from a bounded difference
+- *(milp)* read precedence inequalities in either direction and exact units
+- *(milp)* retain compatible bounds across structural retries
+- *(milp)* reject oversize jobs before indexing the calendar
+- *(milp)* recover equal flow paths regardless of column ownership
+- *(ci)* isolate benchmark replay and provide its inventory dependency
+- *(milp)* retain the certified bound of the last open timetable subtree
+- *(milp)* recognize closed production periods with absent zero terms
+- *(milp)* orient each production balance using its gated column
+- *(milp)* recover signed inventory balances from gated quantities
+- *(milp)* poll for cancellation across uneven transport work batches
+- *(milp)* recognize scaled shipment gates and margins without rounding
+- *(milp)* preserve layout proofs under independent coordinate translations
+- *(milp)* preserve exact projection of an auxiliary price before shifting
+- *(milp)* retain opening quantities when translating resale credits would round
+- *(milp)* include resale credits before testing cash on hand
+- *(milp)* apply integer translations and reversals in one exact sum
+- *(bench)* keep coordinate signs separate from the objective sense
+- *(milp)* retry compact calendars when whole shipments fail to lift
+- *(milp)* preserve the bound when a cost column skips its projected value
+- *(milp)* restore common volume units across independently scaled capacities
+- *(milp)* project slack columns revealed by merging duplicate rows
+- *(milp)* retain shared trip limits when stop volumes are equal
+- *(milp)* separate stock balances from redundant delivery limits
+- *(milp)* resolve conflicting selector signs from activated switches
+- *(bench)* normalize the signs of empty MILP rows
+- *(milp)* recover exact shifts after intermediate cancellation
+- *(milp)* preserve shifted costs when lifting a free total
+- *(milp)* count threshold rewards from individual unit prices
+- *(milp)* project switch costs with or without a free total
+- *(milp)* recover hidden cost definitions after intersecting parallel rows
+- *(milp)* recognize precedence in either orientation and row scale
+- *(bench)* match the schedule audit by model and archive digest
+- *(milp)* compose warm branch column maps across presolve steps
+- *(milp)* count repeated separation groups once when matching axes
+- *(milp)* recognize equivalent signed rows in balances and delay bounds
+- *(web)* use the solver clock for circuit deadlines
+- *(milp)* keep checked routes through interrupted proofs and test joint splits
+- *(milp)* charge pricing LPs before restarting on a reduced model
+- *(bench)* exclude MPS parsing frames from solver heap traces
+- *(milp)* distinguish exhausted renewal schedules from interrupted searches
+- *(milp)* align separated points by shared constraints across axes
+- *(qp)* check restart prices at the final split PDHG iterate
+- *(milp)* price both branches of tall binary covers before diving
+- *(bench)* reject claimed cone optima with a conflicting solver status
+- *(conic)* include final verification in the trial deadline
+- *(milp)* restore projected capacity when guidance stops
+- *(milp)* price continuous variables after a feasible pump projection
+- *(milp)* exchange start times within the remaining assignment budget
+- *(milp)* round the full frontier to the common cost step
+- *(bench)* reject stale pass flags when recounting cone results
+- *(bench)* require cone residuals before and after row scaling
+- *(socp)* check the load gap in unit-radius coordinates too
+- *(socp)* limit regularization bias in linked disk balances
+- *(milp)* stop when the global cost bound proves the incumbent
+- *(socp)* use spare disk radius when saving an unfinished load trial
+- *(milp)* tighten global bounds on disjoint whole and half-unit costs
+- *(milp)* seed fixed-charge transport with checked lane exchanges
+- *(milp)* recognize fixed-charge capacity rows in either direction
+- *(misocp)* preserve short searches before retrying fewer peaks
+- *(misocp)* retry unfinished capacity projections on fewer peaks
+- *(socp)* check early ball steps before the fallback deadline
+- *(socp)* keep large projected factors through the finishing budget
+- *(hsd)* compare scaled row errors before starting phase one
+- *(milp)* limit partial binary flips once a feasible solution is known
+- *(milp)* keep the retry interval after a neighborhood closes in presolve
+- *(milp)* retain the quantity multiple of continuous invoice totals
+- *(bench)* reject inconsistent wall budgets and premature gap records
+- *(misocp)* keep generator order stable across column permutations
+- *(milp)* count rejected purchases toward renewal cancellation
+- *(milp)* honor deadlines during inventory recognition and reconstruction
+- *(milp)* poll for cancellation before scoring complete placements
+- *(socp)* stop timed CPU cone batches between steps
+- *(hsd)* try feasibility search when a zero-cost candidate disappears
+- *(hsd)* recover cancelling row multipliers with a shared denominator
+- *(hsd)* refine early when row prices amplify primal error
+- *(hsd)* polish converged points with accumulated row error
+- *(socp)* stop automatic fallback setup when its budget expires
+- *(socp)* decline affine projections when a shifted bound overflows
+- *(socp)* ignore zero-fixed terms when scaling cone coordinates
+- *(hsd)* check implied finite bounds before projecting free columns
+- *(misocp)* retain negative initial prices on startup-only fleets
+- *(misocp)* reconstruct unit timelines from startup equations
+- *(misocp)* distinguish minimum run conditions from unit ramp coefficients
+- *(misocp)* recover service delay columns from their equations in any order
+- *(misocp)* reserve time to return checked points before copying the first master
+- *(misocp)* price the active ramp limits at saturated output
+- *(milp)* keep certified bounds when presolve runs out of time
+- *(milp)* retain exact zero reduced costs on unbounded slacks
+- *(bench)* reconcile the supportcase26 reference with its archived schedule
+
+### Other
+
+- *(simplex)* rewind probe updates to reuse the parent factorization
+- *(milp)* time parsed model batches without allocator instrumentation
+- *(milp)* reuse row translations and keep only the closest variable bound
+- *(milp)* check exact optima after changes of integer coordinates
+- *(cli)* distinguish root LP and split pricing budgets
+- *(milp)* budget projected repairs by sparse work instead of rounding latency
+- *(milp)* skip unfunded neighborhoods and filter their sparse rows in order
+- *(milp)* hand feasible pump points to the tree when a dive fits
+- *(milp)* check empty integer slices and preserve reference precision
+- *(milp)* share a projection-sized repair budget across pump lanes
+- *(milp)* repair fractional roots with one checked coordinate change
+- *(milp)* vary domain size, sparsity and connectivity in generated models
+- *(milp)* search signed totals of interchangeable integer columns
+- *(milp)* check mixed integer slices against exact polygon optima
+- *(pdhg)* transfer scaled sparse buffers to the CPU engine
+- *(milp)* budget projection setup and reuse scaled norm bounds
+- *(simplex)* retain steepest-edge scores outside sparse pivot changes
+- *(simplex)* reuse bound masks for primal Devex pricing
+- *(milp)* cap allocation comparisons by nodes and simplex work
+- *(milp)* restrict the transfer study to non-cryptanalytic models
+- *(milp)* budget feasibility repair by sparse workspace and reuse points
+- *(milp)* separate development and transfer models by name group
+- *(simplex)* reuse sparse pivot directions for pricing and feasibility
+- *(simplex)* skip unreachable triangular steps in sparse basis solves
+- *(milp)* report delivery work by cutoff and schedule coverage
+- *(milp)* replay busy delivery schedules and early proof budgets
+- *(milp)* track occupancy when two profitable stops cannot share a truck
+- *(milp)* eliminate nonbinding truck capacity from shared calendars
+- *(milp)* enumerate allocations of scarce discounted visits
+- *(milp)* retain short delivery lists while pricing the best visits
+- *(milp)* seed restricted delivery pricing with regular service plans
+- *(milp)* account for pairs of loads when choosing a delivery table
+- *(milp)* price only feasible rows of cumulative delivery volumes
+- *(milp)* enumerate busy calendars across cargo volumes and truck fees
+- *(milp)* price whole stops against each truck before solving a flow
+- *(milp)* report pool coverage, delivery work and allocation costs
+- *(milp)* replay separate inventory proofs and delivery cutoffs
+- *(milp)* share feasible loads across interchangeable trucks
+- *(milp)* track each stock pool while packing deliveries in volume units
+- *(milp)* retain the winning flow through interrupted delivery searches
+- *(milp)* vary the volume of goods sharing a delivery stop
+- *(milp)* replay independent loads without reserving a flow LP
+- *(milp)* check inventory pools independently of vehicle classes
+- *(milp)* distinguish stock proofs from capacity-limited delivery plans
+- *(milp)* replay inventory proofs and delivery limits on 19 layouts
+- *(milp)* check priced visits before expanding delivery schedules
+- *(milp)* reuse scalar inventory prices across restricted calendars
+- *(milp)* share compact tariff storage across delivery groups
+- *(milp)* price competing stock over service intervals
+- *(milp)* extend inventory checks to six through eight delivery dates
+- *(milp)* remove dominated regular stops before combining calendars
+- *(milp)* admit stock-only pricing at a single LP limit
+- *(milp)* reconstruct independent shipments from the priced claims
+- *(milp)* intersect supporting lines for a single delivery price
+- *(milp)* reuse the same schedule buffer for both cargo classes
+- *(milp)* defer delivery bills and truck splits until pairing
+- *(milp)* restrict vehicle repricing to possible overloads
+- *(milp)* share dated volume bounds across delivery screens
+- *(milp)* price the first overload before solving a volume flow
+- *(milp)* omit implied resources from delivery pricing LPs
+- *(milp)* make delivery pricing available on short searches
+- *(milp)* skip redundant capacity tariffs for light cargo
+- *(milp)* price competing inventory by the first displaced order
+- *(milp)* anchor shared unit flows at wider balance chains
+- *(milp)* limit split reserves to dates with competing cargo
+- *(milp)* allocate opening inventory across changing stop fees
+- *(milp)* seed restricted delivery pricing from the full calendar
+- *(milp)* assign unused delivery capacity to one side of the search
+- *(milp)* certify same-day service with a volume shortfall bound
+- *(milp)* price large same-day deliveries independently of the solver
+- *(milp)* compare complete delivery proofs and short budgets
+- *(milp)* replay fleet tariffs across budgets and transformed schedules
+- *(milp)* record the recovered balance and all 140 sample passes
+- *(milp)* confirm all 140 sample passes and replay decimal balances
+- *(milp)* retain checked fleet bounds and plans under shorter LP budgets
+- *(milp)* adjust vehicle prices at the first displaced unit
+- *(milp)* bound two-truck partitions by incremental shipment savings
+- *(milp)* reuse unreserved delivery plans and certify independent loads
+- *(milp)* price an alternate service plan before the next packing LP
+- *(milp)* prune delivery stops by cumulative avoidable fees
+- *(milp)* report endpoint proofs, heap savings and a shared timeout
+- *(milp)* replay 700 lot trials and both builds at 55 timeout budgets
+- *(milp)* generate signed production chains with an independent cost oracle
+- *(milp)* certify joint cheapest endpoints through compensated propagation
+- *(milp)* propagate integer hulls through the root box in place
+- *(presolve)* separate row propagation from LP explanation storage
+- *(milp)* separate audited coverage from supplied checks across 113 passes
+- *(milp)* replay price shifts across 106 sample layouts and 86 timeout limits
+- *(milp)* order covers after exact price transfers to a bounded account
+- *(milp)* cancel exact inventory charges before dividing a private bill
+- *(milp)* recover signed schedule totals in their billed units
+- *(milp)* cancel shared objective terms by streaming balance columns
+- *(milp)* recover common flow charges without losing private totals
+- *(milp)* prioritize original leaves when recovering balance prices
+- *(milp)* admit exact fractional prices in ordered assignments
+- *(milp)* recenter quantities unlocked by switch reversal
+- *(milp)* recover exact quantity origins after cancelling balance prices
+- *(milp)* avoid redundant switch translations and partial repricing
+- *(milp)* preserve exact binary scales on mixed bills
+- *(milp)* separate combined sample coverage from compact timeouts
+- *(milp)* replay combined rewrites and matched timeout budgets
+- *(milp)* express initial translation as a single decision
+- *(milp)* combine price transfers with shifts and unit conversions
+- *(milp)* record restored compact coverage and remaining limits
+- *(milp)* replay independent budgets and wide slack repairs
+- *(milp)* keep independent limits in the two-budget product relaxation
+- *(milp)* report conversion coverage and outstanding compact cases
+- *(milp)* replay paired conversions and private purchase charges
+- *(milp)* choose common units for free quantities from balances and prices
+- *(milp)* fold proportional free columns with exact row and price checks
+- *(milp)* share conservative price recovery for adjacent coordinates
+- *(milp)* split terms between quantities expressed in different units
+- *(milp)* separate pricing gains from the cost of pivot recovery
+- *(simplex)* compare sparse pricing with both pivot baselines
+- *(milp)* iterate over production pairs and row prices directly
+- *(simplex)* group sparse row updates during pricing
+- *(milp)* explain production bounds and the numerical retry comparison
+- *(simplex)* retain pivot recovery and independent relaxation controls
+- *(milp)* replay production plans and retained controls at equal LP limits
+- *(milp)* try production prices before polishing the first feasible plan
+- *(milp)* enumerate permit owners across separated production periods
+- *(milp)* change output units independently across production periods
+- *(milp)* restrict packing supports once per objective window
+- *(milp)* carry production costs and reconstruct only competitive plans
+- *(milp)* index output intervals and reuse both halves of a packing join
+- *(milp)* compact profile history and size tables before filling
+- *(milp)* balance linked totals by row and reuse prices after root restarts
+- *(milp)* debit forced decisions during propagation and count visited supports
+- *(milp)* check production rates against an independent output profile solver
+- *(milp)* price the cheapest way to fill a packing in a later period
+- *(milp)* report timetable savings and the large-load regression fix
+- *(milp)* verify wide loads against independent schedule optima
+- *(milp)* compare timetable cutoffs and replay every interrupted compact search
+- *(bench)* separate timetable replay from solver comparisons
+- *(milp)* keep recent cut positions and pricing fields together
+- *(milp)* reuse inverse update storage across timetable branches
+- *(milp)* certify timetable cutoffs before selecting a leaving row
+- *(milp)* retain feasible job choices after rejecting a subset prefix
+- *(milp)* exercise long jobs and simultaneous resource releases
+- *(milp)* index completion times during cumulative scheduling
+- *(simplex)* choose grouped loads from observed triangular fill
+- *(milp)* report equal-work memory savings and mixed timing results
+- *(milp)* replay memory probes and paired solver controls
+- *(simplex)* scatter four sparse entries in index order
+- *(simplex)* size both triangular transposes from actual fill
+- *(milp)* solve small signed penalties before translating their bounds
+- *(simplex)* pack pivot rows and lengths beside full buffer offsets
+- *(simplex)* reuse transpose cursors for unit solves
+- *(simplex)* reuse column buffers by the size of each triangular part
+- *(milp)* retain only scored fractional candidates between splits
+- *(milp)* pack both directional pseudocost counts together
+- *(milp)* check projected row values without copying the point
+- *(simplex)* restore packed bases directly into the active arrays
+- *(milp)* report the compact gain and independent penalty comparisons
+- *(milp)* replay penalty covers and conditional cuts across public layouts
+- *(milp)* retain irregular penalty regressions and independent holdouts
+- *(milp)* match batched allocation probes to timed penalty solves
+- *(milp)* capture process counters on independent penalty comparisons
+- *(milp)* defer conflict reduction until half the cut budget is used
+- *(milp)* shorten learned payment conflicts with bounded deletion tests
+- *(milp)* separate residual conflicts by accumulating violated rows
+- *(milp)* retry a contradicted coordinate from its previous interval
+- *(milp)* propagate doubled terms in summed penalty requirements
+- *(milp)* trace switch conflicts without a shared threshold
+- *(milp)* remove the common threshold from a second penalty control
+- *(milp)* eliminate shared distances before pricing opposing penalties
+- *(milp)* price conflicts traced through conditional variable bounds
+- *(milp)* intersect shared penalty coordinates with exact row limits
+- *(milp)* cross-check irregular penalty systems with independent HiGHS optima
+- *(milp)* release each cut as its coefficients enter the relaxation
+- *(milp)* keep conditional conflict rows in the selected penalty branch
+- *(milp)* retain penalty bounds through duplicate and additional rows
+- *(milp)* certify overlapping penalties with a weighted cover of conflicts
+- *(milp)* solve small step and hinge penalties at exact box intersections
+- *(milp)* recover the base price of split penalty balances
+- *(milp)* check penalty choices on independent grids and overlapping groups
+- *(milp)* intersect negative incidences for the remaining penalty choice
+- *(milp)* rule out four-row conflicts from the first three signs
+- *(milp)* price competing choices in systems of penalized inequalities
+- *(milp)* distinguish new cover models from reordered trials
+- *(milp)* replay overlapping covers and verify the heap probe at its default LP cap
+- *(milp)* separate deadline bounds from equal-pivot timetable replays
+- *(milp)* let cover exchanges change ambiguous class counts
+- *(milp)* find tight weighted covers across a range of support sizes
+- *(milp)* generate cover certificates on rewired regular graphs
+- *(milp)* charge unequal weights when bounding repeated switch constraints
+- *(milp)* separate repeated cover requirements from other rows of the same width
+- *(milp)* compare two-row timetable prices at matched pivot limits
+- *(milp)* exchange switches within tight cover classes
+- *(milp)* recover overlapping cover bounds across different row widths
+- *(milp)* bound overlapping switch covers by the largest column degree
+- *(milp)* compare timetable walk lengths in blocks of eight
+- *(milp)* keep only nonbasic timetable cuts in the pricing scan
+- *(milp)* pair each leaving coefficient with its reduced price
+- *(milp)* price a second row before descending a timetable branch
+- *(milp)* report timetable work at matched pivot counts
+- *(milp)* replay timetable checkpoints and fixed pivot budgets
+- *(milp)* checkpoint only the live timetable columns at each fork
+- *(milp)* scale each pivot direction while updating its prices
+- *(milp)* initialize timetable directions from the first term
+- *(milp)* cache timetable cut distances while selecting the next batch
+- *(milp)* skip tight timetable cuts in root and branch scans
+- *(milp)* explain interchangeable cells and independent coordinate changes
+- *(milp)* replay schedule solves and heap counters across layouts
+- *(milp)* restrict axis merges to the actual position columns
+- *(milp)* enumerate fresh schedule partitions without a rate order
+- *(milp)* report recourse bounds and the validation results
+- *(milp)* replay recourse decisions and allocation changes
+- *(milp)* pin independently checkable rectangle schedules
+- *(milp)* price suffix counts with pooled load tangents
+- *(milp)* share attainable load bounds across equal-rate suffixes
+- *(milp)* reverse long runs of tied rates before branching
+- *(milp)* bound premiums forward and discounts backward in lane search
+- *(milp)* price the remaining starts under fixed lane counts
+- *(milp)* split lane groups after certifying cross-group exchanges
+- *(milp)* sweep forbidden origins before branching on placement
+- *(milp)* revisit spatial conflicts only when an endpoint moves
+- *(milp)* reject overloaded route choices before repricing
+- *(milp)* price competing usage faces in one sparse relaxation
+- *(milp)* evaluate single split intervals directly
+- *(milp)* defer route capacities until enough demand is assigned
+- *(milp)* pin independent recourse trials for crossing prices and free routes
+- *(milp)* explain split shipment bounds and the 62 of 72 result
+- *(milp)* preserve shipment decisions and allocation counts across layouts
+- *(milp)* compact route columns and allocate tariffs only for priced variables
+- *(milp)* allocate conflicts only for excluded route pairs
+- *(milp)* report audited and supplied results on 471 trials per model
+- *(milp)* replay translated formulations and short timetable searches
+- *(milp)* emit sorted price rows without a triplet buffer
+- *(milp)* prune route prefixes with affordable load ranges
+- *(milp)* narrow recourse volumes by branch cost allowances
+- *(milp)* reserve unavoidable loads before enumerating route sets
+- *(milp)* try bounded recourse pricing before solving an LP
+- *(milp)* index recourse prices and capacity loads by flow
+- *(milp)* pin independent recourse optima and new tariff families
+- *(milp)* index only the rows needed to resolve duplicate columns
+- *(milp)* add independent shipment and transfer comparisons
+- *(milp)* detect incompatible slack spacing across opposite rows
+- *(milp)* scale early walk pricing with independent timetable circuits
+- *(milp)* cap timetable cut storage by the remaining LP budget
+- *(milp)* certify disjoint cover counts and accelerate projection sweeps
+- *(milp)* retry coarse slack movements on a wider step grid
+- *(milp)* reuse slack repair buffers across switch assignments
+- *(milp)* price longer timetable walks before short searches
+- *(milp)* project slack spacings before repairing shared coordinates
+- *(milp)* compare only active timetable residues
+- *(milp)* limit objective growth to one local price table
+- *(milp)* propagate signed gate costs through reversed copy chains
+- *(milp)* eliminate local binary charges over four independent differences
+- *(milp)* price four dependent binary outputs with one local table
+- *(milp)* share identical cyclic tariffs across timetable links
+- *(milp)* combine reverse timetable windows before reversing the sum
+- *(milp)* cross-check local binary costs with cyclic interactions
+- *(milp)* delay recentering native release dates until structural retry
+- *(milp)* rule out incomplete covers and products before allocation
+- *(milp)* check departures before collecting route limits
+- *(milp)* separate pricing and orientation statements
+- *(milp)* reuse phase indices to verify the timetable objective
+- *(milp)* exercise positive translations separately from sign changes
+- *(milp)* skip inventory orientation without movable counters
+- *(milp)* eliminate low-degree binary choices by weighted agreement
+- *(milp)* price long paths of binary preferences independently
+- *(milp)* generate overlapping binary costs with enumerated references
+- *(milp)* separate the grid span calculation from its checks
+- *(milp)* store grid spans in fixed pairs
+- *(milp)* price independent parity outputs in small transform blocks
+- *(milp)* pack each signed forest link into a single word
+- *(milp)* share sparse bit iterators across ten searches
+- *(milp)* vary general integer and continuous origins exactly
+- *(milp)* report optional reservations and remaining search limits
+- *(milp)* archive paired reservation, inventory and public trials
+- *(milp)* preserve capacity checks across repeated disjunctions
+- *(milp)* reflect arbitrary subsets of reservation clocks
+- *(milp)* split inventory charges without changing the exact cost
+- *(milp)* generate optional networks with independent scheduling oracles
+- *(milp)* lift enabled switches without a second full path closure
+- *(milp)* index learned conflicts by omitted reward
+- *(milp)* factor dense clock components through local origins
+- *(milp)* detect overloaded time windows under independent clock shifts
+- *(milp)* separate optional paths that meet only at the origin
+- *(milp)* satisfy multiple alternatives at a shared feasible potential
+- *(milp)* propagate forced alternatives and resume after learning a conflict
+- *(milp)* factor optional path distances through their common origin
+- *(milp)* separate timetable gains from unfinished searches
+- *(milp)* replay timetable screening at equal time, LP and pivot limits
+- *(milp)* verify timetable runs under a matched pivot limit
+- *(milp)* bound temporary storage for timetable projection
+- *(milp)* certify both winding choices before starting a child LP
+- *(milp)* batch three timetable pivots across a single inverse sweep
+- *(milp)* price both timetable endpoints in a single path scan
+- *(milp)* report shared switch results and remaining search limits
+- *(milp)* replay shared switches and one-LP limits on fresh inputs
+- *(milp)* prove binary64 spacing limits on four placement rewrites
+- *(milp)* exercise cyclic purchases with rebates and storage credits
+- *(milp)* compact inventory links before constructing cycles
+- *(milp)* verify branching switch paths with forward propagation
+- *(milp)* verify weighted switch covers with independent cardinality bounds
+- *(milp)* score paired switch exchanges in one sparse sweep
+- *(milp)* defer path weights and retain sparse switch covers
+- *(milp)* compare cyclic plans with a dense stock and supplier oracle
+- *(milp)* price rotationally equivalent inventory cycles once
+- *(milp)* contract forced balances before pricing stock cycles
+- *(milp)* price supplier subsets in place and pack order links
+- *(milp)* explain large slack recovery and quantify timeout regressions
+- *(milp)* replay large slack recovery and match compact search effort
+- *(milp)* restore common slacks across split rows without rebuilding
+- *(milp)* merge opposing selection bounds across equivalent rows
+- *(milp)* cancel common units in private slack steps
+- *(milp)* certify mixed selections with large continuous slacks
+- *(milp)* rank mixed selections through exact equality prices
+- *(bench)* reuse generated scores across MILP replay suites
+- *(milp)* certify mixed selections from disjoint signed counts
+- *(milp)* share signed count limits and validate borrowed points
+- *(milp)* report joint prices, unseen schedules and remaining limits
+- *(milp)* replay joint pricing on long and tied schedules
+- *(milp)* retain allocation records for numerical stops
+- *(milp)* keep inequality columns together on tied copy choices
+- *(milp)* certify long schedules and competing tied orders independently
+- *(milp)* apply statement spacing to line pricing
+- *(milp)* compute sweep suffix prices with the order envelope
+- *(milp)* keep common price changes in a small local buffer
+- *(milp)* compact shared production column references
+- *(milp)* match priced orders in production date order
+- *(milp)* hold closed dates at their maximum line prices
+- *(milp)* reduce exact production units before checking path widths
+- *(milp)* share the interval price envelope on long production paths
+- *(milp)* adjust shared line prices along changes in load
+- *(milp)* report capacity pricing and full sample results
+- *(milp)* replay purchased capacity and coupled network benchmarks
+- *(milp)* combine paired timetable pivots in one inverse update
+- *(milp)* stop small probe batches once a split closes the gap
+- *(milp)* recover free flows from strong branching probes
+- *(milp)* try projected purchases before rebuilding shared prices
+- *(milp)* separate complementary order preparation and recovery
+- *(milp)* enumerate signed resource transfers with opposing loads
+- *(milp)* allocate exact rounding cuts only after checking violation
+- *(milp)* separate capacity recognition and traversal steps
+- *(bench)* enumerate capacity purchases and signed assignments independently
+- *(milp)* enumerate signed trails without revisiting balanced states
+- *(milp)* recognize supply direction before allocating choice groups
+- *(milp)* share bounded purchase tables and signed count decoding
+- *(milp)* bound exact cut width on coupled purchase networks
+- *(milp)* order coupled capacity models by their signed incidence
+- *(simplex)* start discrete capacity relaxations with triangular price pivots
+- *(milp)* separate row preparation from cut and pivot loops
+- *(milp)* read pure integer rounding rows directly from CSR
+- *(simplex)* retain basis arrays in place when revising cut rows
+- *(milp)* compact aggregated cuts in the separation buffer
+- *(milp)* stop rounding once the exact cut set is full
+- *(milp)* price duration bounds while updating timetable pivots
+- *(milp)* batch timetable row loads in the original sum order
+- *(milp)* traverse timetable paths by row during closure
+- *(milp)* report capacity results and remaining setup work
+- *(milp)* check inventory and delivery prices across 113 sample runs
+- *(milp)* keep the stage pairs beside the shared model
+- *(milp)* check every stage after permuting production gates
+- *(milp)* reuse exact row sums when checking sparse solutions
+- *(milp)* validate ordered integer columns without allocating a mask
+- *(milp)* bound capacity price crossings before sorting
+- *(milp)* reuse price envelopes across products and dates
+- *(milp)* order shared lots in place using the gate map
+- *(milp)* cross price ties on crowded production dates
+- *(milp)* release inventory gates before expanding bill prices
+- *(milp)* price capacitated inventory over affine stock ranges
+- *(milp)* name each inventory price in the device comparison
+- *(milp)* compare signed inventory prices on CPU and Metal
+- *(milp)* separate pricing and projection steps
+- *(milp)* retain only reachable fixed-count suffix intervals
+- *(milp)* skip stock levels that cannot cover later demand
+- *(milp)* propagate signed prices through production totals
+- *(milp)* report scheduling and timetable work in original coordinates
+- *(milp)* check work and memory across timetable presentations
+- *(milp)* reuse an aligned direction across timetable pivots
+- *(milp)* retain paired schedule, recovery and allocation comparisons
+- *(milp)* separate recovery, placement and pricing steps
+- *(milp)* pack flexible intervals by merging disjoint job sets
+- *(milp)* schedule constrained jobs from either endpoint
+- *(milp)* fill narrow start windows under the peak bound
+- *(milp)* schedule high demand intervals before pricing
+- *(bench)* derive peak certificates from interval tilings
+- *(milp)* flatten interval supports and reuse peak bound storage
+- *(milp)* reuse placement masks and prove small peak assignments
+- *(milp)* pack two-resource bounds into fixed machine words
+- *(bench)* enumerate independent competing resource assignments
+- *(milp)* report price recovery and open gaps across model families
+- *(bench)* compare equivalent MILP objectives on paired inputs
+- *(milp)* separate majority and balance scans
+- *(milp)* count common balance prices without a vote buffer
+- *(milp)* separate pricing and projection control flow
+- *(milp)* check production and stock column counts before allocation
+- *(milp)* branch on normalized choices after recovering flow costs
+- *(milp)* compare cutoffs after removing fixed charges in exact units
+- *(bench)* transfer objective coefficients along equality rows
+- *(milp)* check switch counts before reserving placement state
+- *(milp)* report placement coverage and reconstruction failures
+- *(bench)* compare placement proofs and projected answers under 16 rewrites
+- *(milp)* restore the pending depth and coordinates together
+- *(milp)* balance the two searches by relative completion costs
+- *(milp)* charge both the start and its finish in box bounds
+- *(milp)* split difference systems between attainable path lengths
+- *(milp)* price the second choice and share the disjunction search limit
+- *(milp)* propagate only affected fixed alternatives before branching
+- *(milp)* vary the relative price of shared completion times
+- *(milp)* track point activity only for jump propagation
+- *(milp)* prioritize tight rows during joint slack recovery
+- *(milp)* skip identical slack recovery retries
+- *(milp)* jump to required coordinates before materializing grids
+- *(milp)* validate weighted alternative dependencies on acyclic orders
+- *(milp)* propagate pending disjunction bounds into both children
+- *(milp)* compact pending boxes to active axes and choice masks
+- *(milp)* check sloped alternative rules at exact vertices
+- *(milp)* reuse propagation buffers across dives and pump retries
+- *(milp)* check alternative separation rules with exact longest paths
+- *(bench)* report simplex gains and remaining per-model regressions
+- *(bench)* reuse generated reference answers during archive replay
+- *(milp)* replay sparse updates on equivalent models and longer searches
+- *(simplex)* verify per-model heap savings and replay LP and QP controls
+- *(simplex)* apply statement spacing to basis update tests
+- *(netlib)* collect paired per-model instructions and cycles
+- *(simplex)* count allocations for setup and the returned LP solution
+- *(simplex)* price long sparse updates from their active rows
+- *(simplex)* reuse value capacity for tall dense basis updates
+- *(milp)* separate elimination gains from branch LP costs
+- *(lp)* replay shared residual checks on Netlib and Maros
+- *(milp)* check simplex reuse at fixed work and one second
+- *(qp)* allow paired Maros runs with two saved binaries
+- *(lp)* compare frozen simplex builds through the Netlib gate
+- *(milp)* recycle branch solutions and pivot storage together
+- *(simplex)* omit unused dense centers for basis starts
+- *(simplex)* price both refinement candidates in borrowed storage
+- *(simplex)* reuse completed pivot work during refinement
+- *(lp)* avoid redundant compensated updates at zero prices
+- *(milp)* compare bounded groups against independent optima
+- *(milp)* prepare elimination in place and keep root choices
+- *(milp)* compile local rows into bounded integer intervals
+- *(milp)* enumerate signed balances and overlapping cost groups
+- *(milp)* record order proofs, fresh trials and memory limits
+- *(milp)* replay competing orders across layouts and price profiles
+- *(milp)* separate archived counts from the replay checks
+- *(milp)* skip stock choices outside the improvement budget
+- *(milp)* apply statement spacing to production searches
+- *(milp)* keep short stock histories on the stack
+- *(milp)* recover tied schedules and prune repeated inventory states
+- *(milp)* vary the horizon, load and prices of competing orders
+- *(milp)* scale line prices by potential excess capacity
+- *(milp)* check short production plans before reserving full layers
+- *(milp)* price the most congested date in inventory searches
+- *(milp)* report production schedules and independent comparisons
+- *(milp)* compare shared production searches and capacity prices
+- *(milp)* apply statement spacing to production searches and tests
+- *(milp)* skip settled products during dual ratio searches
+- *(milp)* certify schedules at fractional production prices
+- *(milp)* recover near-tied orders before allocating clipped stock tables
+- *(milp)* skip a wider setup proof when a cheaper relaxed path survives
+- *(milp)* recover optimal schedules inside flat capacity price intervals
+- *(milp)* certify nonuniform large orders by enumerating setup subsets
+- *(milp)* fit adjacent cost rows at opposite ends of one buffer
+- *(milp)* pack inventory predecessors by reachable stock width
+- *(milp)* keep bounded line and product indices off the heap
+- *(milp)* recover common flow units before pricing inventories
+- *(milp)* change production units independently of setup charges
+- *(milp)* try setup dates before allocating an incomplete stock table
+- *(milp)* reserve extra setup proposals in just one search buffer
+- *(milp)* verify large production orders with independent deficit bounds
+- *(milp)* share the inventory path scan across order cost intervals
+- *(milp)* combine independent product costs at competing production dates
+- *(milp)* enumerate shared inventory with a separate axis for capacity used
+- *(milp)* explain recovered capacities, savings and remaining numerical limits
+- *(milp)* record restored assignments across rewritten models and independent controls
+- *(milp)* separate the new placement and counting steps
+- *(milp)* estimate opposing loads with symmetric polynomial weights
+- *(milp)* vary the number of loads on both sides of each choice
+- *(milp)* widen the assignment proof when many moves stay cheap
+- *(milp)* retain cheap price differences in fixed-size batches
+- *(milp)* price the two primary loads directly
+- *(milp)* use integer divisibility checks for periodic work
+- *(milp)* assign small sets of two-way loads in place
+- *(milp)* store placement price weights in a single sized buffer
+- *(milp)* vary the prices and spare capacity of two-way transfers
+- *(milp)* vary the size of priced resource moves beyond local repair
+- *(milp)* check unequal resource moves under competing capacities
+- *(milp)* skip redundant residue scans when two unit terms remain
+- *(milp)* skip switch assignments that cannot repair a failed case count
+- *(milp)* enumerate order subsets subject to full case counts
+- *(milp)* rule out crowded placements before branching on their orders
+- *(milp)* enumerate admission orders with variable windows and missing separations
+- *(milp)* narrow individual peak loads and widen before summing
+- *(milp)* compare rewritten peak schedules with exhaustive job placements
+- *(milp)* report sparse binary checks, timed bounds and allocation tradeoffs
+- *(milp)* compare binary frontiers and LP workspace reuse on 4,988 pairs
+- *(milp)* format control flow in the frontier and probe paths
+- *(milp)* use spare mask bytes for compact state indices
+- *(milp)* split short binary rows into minimal conflicts
+- *(milp)* bound remaining selections and exclusions in both polarities
+- *(milp)* price signed binary choices along random branching trees
+- *(simplex)* borrow idle KKT products to validate infeasibility rays
+- *(milp)* reuse branch probe boxes and consume serial points in order
+- *(simplex)* share immutable scaling across branch probes
+- *(milp)* change only the fixed bits during neighborhood dives
+- *(milp)* append the local branching row directly to the parent CSR
+- *(certificate)* merge priced rows during exact bound checks
+- *(milp)* compare both cover traversals and cache closing rows
+- *(milp)* defer the parent LP until switch prices justify a solve
+- *(milp)* report wider coverage and partial searches at equal LP limits
+- *(milp)* archive paired selection, cover and production comparisons
+- *(milp)* apply statement spacing to cover and production searches
+- *(milp)* borrow spent simplex buffers for independent bound checks
+- *(milp)* share signed tabu move prices across active columns
+- *(milp)* check adjacent cover groups with an independent mask recurrence
+- *(milp)* share one suffix table across admissible selection counts
+- *(milp)* expose small selections behind bounded cost totals
+- *(milp)* enumerate budgeted covers with signed implications
+- *(milp)* stream alternative production schedules through one product buffer
+- *(milp)* rebalance capacity tolls when item plans disagree
+- *(milp)* certify competing line schedules from independent item optima
+- *(milp)* reschedule products against unbooked line capacity
+- *(milp)* visit only production orders that fit the shared line
+- *(milp)* bound inventory with mandatory production and setup time
+- *(milp)* enumerate inventory and setup choices under shared capacity
+- *(milp)* cover empty and feasible selections with independent resource limits
+- *(milp)* reject impossible private projections before counting columns
+- *(milp)* check assignment dimensions before allocating overload rows
+- *(milp)* reuse resource buffers and screen job swaps by total load
+- *(milp)* remove all later copies from a skipped job choice
+- *(milp)* retain each resource floor while choosing the next group
+- *(milp)* fix the first free job when all remaining groups are interchangeable
+- *(milp)* report structural coverage, work and unfinished search quality
+- *(milp)* compare grouping and sequencing on public rewrites and independent optima
+- *(milp)* apply workspace statement spacing to the allocation and scheduling changes
+- *(milp)* simplify option validation and exhaustive assignment checks
+- *(milp)* share storage for ranked bids and size matching from the count bound
+- *(milp)* pack utility bids into eight bytes and widen their sums
+- *(milp)* price max-min allocations by independent utility enumeration
+- *(milp)* prune small overload assignments before allocating subset tables
+- *(milp)* reuse assignment masks and keep bounded pricing buffers inline
+- *(milp)* guide assignment prices by progress and check remaining bin support
+- *(milp)* try a priced cover before extended assignment exchanges
+- *(milp)* enumerate unrestricted bin overload assignments
+- *(milp)* price identical overload tables once per step
+- *(milp)* pack priced losses in switch and column order
+- *(milp)* share each regional loss line between crossing and pricing
+- *(milp)* skip budget searches above the best regional bound
+- *(milp)* screen dual prices with recent switch assignments
+- *(milp)* price shared switches with two nonuniform budgets
+- *(milp)* certify short determinants across separate binary scales
+- *(milp)* filter short product sums before exact accumulation
+- *(milp)* bound temporary storage for switch pricing by the mask width
+- *(milp)* find private product slacks in the existing column table
+- *(milp)* exercise shared product optima under equivalent formulations
+- *(milp)* write precedence decisions directly into final slots
+- *(milp)* reuse nondominated prefixes and bound profitable job moves
+- *(milp)* prune idle time and dominated job exchanges
+- *(milp)* price start and tardiness slopes in a single pass
+- *(milp)* separate disjoint job windows under one search budget
+- *(milp)* price crowded, separated and priority schedules independently
+- *(milp)* compare paired and shared scheduling switches against subset optima
+- *(milp)* skip impossible totals using placement differences
+- *(milp)* pack assignment masks by exact load and cardinality
+- *(milp)* rank assignment totals before storing their bin choices
+- *(milp)* audit larger and repeated load profiles under partition rewrites
+- *(milp)* specialize peak bounds once per remaining group count
+- *(milp)* use fixed pairs for variable sequence lags
+- *(milp)* share a short first-order pass across pump targets
+- *(milp)* enumerate selections with two-sided resource and budget limits
+- *(milp)* merge ordered job prefixes in one rolling layer
+- *(milp)* close rounded structural gaps without building an LP basis
+- *(milp)* enumerate interleavings and grouped placement costs under reformulation
+- *(milp)* explain and measure schedule reductions at different resource scales
+- *(bench)* recount shift trials and share allocation checks with routes
+- *(milp)* compare scheduling work over window, load and row changes
+- *(bench)* reuse exact shift optima across equivalent rewrites
+- *(milp)* format the projected calendar search
+- *(milp)* share calendar objective checks and remove charge allocations
+- *(milp)* prune dominated schedules at common release events
+- *(milp)* keep subunit resource prices until after multiplication
+- *(milp)* enumerate loads without a shared resource unit
+- *(milp)* compress resource amounts with exact capacity inequalities
+- *(milp)* price schedules with large and uneven resource amounts
+- *(milp)* borrow the original quota rows for exact scheduling
+- *(milp)* split independent load intervals before event search
+- *(milp)* read cumulative resource use from its two endpoints
+- *(milp)* separate elimination order from coefficient expansion
+- *(milp)* reserve quota members and delay rows from known sizes
+- *(milp)* try bounded event search before pricing every start
+- *(milp)* widen calendar objective steps between complete searches
+- *(milp)* account for small idle gaps when proposing calendar prices
+- *(milp)* exchange consecutive jobs with equal load
+- *(milp)* order interchangeable shifts by deadline and delay cost
+- *(milp)* rule out unblocked starts at the next calendar event
+- *(milp)* verify overlapping shifts by enumerating capacity profiles
+- *(milp)* explain route recovery, verification and remaining failures
+- *(milp)* recount route comparisons and pin equal-work controls
+- *(milp)* record paired route and reserve costs across input forms
+- *(milp)* separate route pricing and recovery steps
+- *(milp)* validate private gates before allocating orientation state
+- *(milp)* retain one byte per tree state and try narrow cuts first
+- *(milp)* price delivery trees by the active vertices across a cut
+- *(milp)* enumerate many-stop routes and diagonal transfers
+- *(milp)* pack delivery tree ranks and scan contiguous price rows
+- *(milp)* price only reachable prefixes of acyclic delivery trees
+- *(milp)* bound tree reconstruction storage by terminal count
+- *(milp)* recognize delivery trees with either sign at the root
+- *(milp)* check crossing bypasses from a single supply or demand
+- *(milp)* narrow bounded route prices and residual capacity
+- *(milp)* collect network endpoints and gates in one column table
+- *(milp)* contract route junctions from a queue of single neighbors
+- *(milp)* format route reconstruction and endpoint checks
+- *(milp)* pack incoming and outgoing lane lists into one allocation
+- *(milp)* recover a feasible route while pricing series and parallel arcs
+- *(milp)* enumerate flows across nested and branching networks
+- *(milp)* orient unpriced switches by unanimous row directions
+- *(milp)* expose optional unpriced reservations in delivery plans
+- *(milp)* compare column splits, fixed budgets and wider controls
+- *(milp)* replay signed column splits and allocation changes
+- *(milp)* format signed scatter and integer ownership checks
+- *(milp)* defer projected point storage until there is an incumbent
+- *(milp)* reuse objective storage to merge signed row entries
+- *(milp)* keep implied integer terms in choice rows and prices
+- *(milp)* apply statement spacing to column reduction and price signs
+- *(milp)* resolve ambiguous column copies using repeated incidence patterns
+- *(milp)* orient free response prices in minimization units
+- *(milp)* eliminate signed free column copies before shifting integer domains
+- *(milp)* split column occurrences across signed copies and verify both models
+- *(milp)* explain timetable costs, interruption bounds and outstanding work
+- *(milp)* record paired timetable costs, checked bounds and exhaustive optima
+- *(milp)* enumerate larger phase grids in two coordinate systems
+- *(milp)* separate timetable pricing and rollback steps
+- *(milp)* omit padding and compact cut indices in timetable rollback records
+- *(milp)* sample eligible phase shifts from one machine word
+- *(milp)* partition the links of each phase shift by orientation
+- *(milp)* skip settled phase moves with unchanged crossing links
+- *(milp)* share phase profiles across equal tariffs and precompute reverse windows
+- *(milp)* compact timetable cuts and seed walks in contiguous ranges
+- *(milp)* support audited references on public timetables
+- *(milp)* price the new winding before rescanning unchanged constraints
+- *(milp)* stop rebuilding the duration inverse at a checked cutoff
+- *(milp)* explain inventory bounds, performance and remaining gaps
+- *(milp)* record paired inventory, allocation and reformulation controls
+- *(milp)* link the inventory pricing reference in rustdoc
+- *(milp)* separate stock pricing and reconstruction steps
+- *(milp)* reserve checked inventory prices at their exact width
+- *(milp)* validate cumulative production balances in length order
+- *(milp)* reuse the binary mask after assigning production roles
+- *(milp)* compact stage indices and reuse setup slots for path starts
+- *(milp)* pack viable stock levels into one CPU table
+- *(milp)* share interval pricing and reconstruction storage
+- *(milp)* price residual demand intervals before storing every stock level
+- *(milp)* vary production prices and enforce advance inventory
+- *(milp)* exercise direct and cumulative inventory across formulations
+- *(milp)* separate numerical shipping results from exact checks
+- *(milp)* archive paired transport and cycle controls
+- *(milp)* separate margin validation from lane allocation
+- *(milp)* count shipment margins before allocating lane tables
+- *(milp)* pin 1792 independently enumerated distribution costs
+- *(milp)* apply statement spacing to shipment and cycle routines
+- *(milp)* audit the public shipment plan against the exact parsed rows
+- *(milp)* enumerate large transport optima independently in Python
+- *(milp)* adapt lane pricing and search increments to the observed work
+- *(milp)* move unreachable shipment checks out of the pricing loop
+- *(milp)* bound transport scratch by active neighbors
+- *(milp)* index transport choices by quantity and match 64 at once
+- *(milp)* omit shipment lanes fixed to zero at both endpoints
+- *(milp)* test positive shipments before idle lanes in transport matching
+- *(milp)* narrow transport price windows when allocations fill the buffer
+- *(milp)* vary shipment and currency units independently
+- *(milp)* reuse updated shipment prefixes in the reverse pricing pass
+- *(milp)* price small transport forests by the direction of their imbalance
+- *(milp)* release parsed shipment lanes before pricing
+- *(milp)* size transportation prices by lane and margin
+- *(milp)* vary capacities and connectivity in fixed-charge transport
+- *(milp)* price directed cycles from traffic across the closing link
+- *(milp)* enumerate disjoint cycles and residual link degrees
+- *(milp)* explain exact shifts and qualify earlier allocation counts
+- *(milp)* preserve shifted inputs and calibrated memory comparisons
+- *(milp)* format the compressed price tables and resale controls
+- *(milp)* visit each resale combination in increasing age order
+- *(milp)* pool sparse resale prices and inline small stock tables
+- *(milp)* store production bounds as excess over unavoidable local costs
+- *(milp)* compare Rust heap requests on the same validated inputs
+- *(milp)* separate control flow in translations and production bounds
+- *(milp)* vary the range of shared production and resource costs
+- *(milp)* price resource suffixes separately and search compatible plans
+- *(milp)* count solver heap requests including large allocations
+- *(milp)* update local decisions and prices only along the carry
+- *(milp)* retain only the cheapest local completion per shared choice
+- *(milp)* identify required shared rows before enumerating local blocks
+- *(milp)* enumerate site upgrades under shared production limits
+- *(milp)* check switch coverage before allocating a dense equality table
+- *(milp)* inline age maps in replacement schedules
+- *(milp)* borrow service rows and reuse inventory reader storage
+- *(milp)* retain exact replacement costs through the schedule bound
+- *(milp)* replay four replacement schedule families across coordinate changes
+- *(milp)* vary the integer endpoints of binary decisions
+- *(milp)* report equal-budget results and the remaining order sensitivity
+- *(bench)* preserve paired calendar and shipment pricing results
+- *(milp)* format shared vehicle bounds and calendar tests
+- *(milp)* publish the full integer proof for the disputed sample objective
+- *(milp)* vary the physical units of shared vehicle calendars
+- *(milp)* index divisible shipments by their common flow volume
+- *(milp)* reuse capacity prices before solving another shipment flow
+- *(milp)* store shared prices once per refinement pass
+- *(milp)* share exact customer pricing across vehicle assignments
+- *(milp)* price spare capacity across longer delivery calendars
+- *(milp)* seed joint schedules from the value of waiting
+- *(milp)* enumerate longer calendars with up to sixteen vehicles
+- *(milp)* report fleet coverage, search budgets and reference checks
+- *(milp)* track fleet optima, costs and heap across 2,497 pairs
+- *(milp)* separate volume pricing and checked reconstruction steps
+- *(milp)* vary cargo competition on six-date calendars
+- *(milp)* compare table sizes before assigning vehicle loads
+- *(milp)* price competing vehicles backward across the remaining calendar
+- *(milp)* enumerate joint inventories on longer vehicle calendars
+- *(milp)* reuse sparse vehicle load choices and test occupancy with masks
+- *(milp)* reconstruct the final product from each shared load
+- *(milp)* separate vehicle proof and pricing phases
+- *(bench)* enumerate fractional vehicle loads and shared stops
+- *(milp)* reprice interacting inventory and capacity changes
+- *(milp)* combine same-direction capacity prices across dates
+- *(milp)* compact shipment records and reuse batch slots
+- *(milp)* format shared trip pricing and inventory checks
+- *(bench)* vary fleet sizes and rewrite shared vehicle models
+- *(milp)* retain one winning transition per vehicle and state
+- *(milp)* enumerate shared capacity and per-customer vehicle charges
+- *(milp)* record delivery limits and the public incumbent regression
+- *(milp)* archive delivery comparisons and recheck all six trial grids
+- *(milp)* apply workspace spacing to delivery and pricing changes
+- *(milp)* reuse delivery predecessors and release recognition buffers early
+- *(milp)* limit delivery states to demand received through each date
+- *(milp)* compare eight delivery families across equivalent formulations
+- *(milp)* enumerate loads across overlapping product families
+- *(milp)* price common delivery dates by interval partition
+- *(milp)* rule out unrelated dispatch models before allocation
+- *(milp)* enumerate dispatch choices with scarce stock and incompatible loads
+- *(milp)* skip tight timetable cuts while pricing recent rows
+- *(milp)* separate the 24-model audit from supplied scores and residual gaps
+- *(milp)* archive the paired sample, wider panel and heap measurements
+- *(bench)* recount both MILP scores against the expected trial grid
+- *(bench)* share MILP claim checks without importing solver bindings
+- *(sample)* refresh the 108-model comparison after the MILP changes
+- *(milp)* apply statement spacing to binary orientation changes
+- *(milp)* compact temporary stock and period labels
+- *(bench)* reverse binary decisions and recheck both coordinate systems
+- *(milp)* exercise both cover presolve and interrupted root pricing
+- *(milp)* apply statement spacing to cover pricing and tests
+- *(milp)* fix shared switches at tight pair and triple prices
+- *(bench)* cover wider switch groups with linked resources
+- *(milp)* enumerate only the required number of switches per group
+- *(milp)* certify overlapping cover allocations with shortfall prices
+- *(milp)* price overlapping cover shortfalls before branching
+- *(bench)* exercise larger and connected shared resource covers
+- *(milp)* price small divisible components by exact interval sums
+- *(bench)* enumerate covers with shared divisible resources
+- *(milp)* apply statement spacing to projection and route handling
+- *(milp)* screen reward counts with monotone high-bit comparisons
+- *(bench)* include dense and sparse delivery networks in formulation checks
+- *(milp)* discard dominated trips as each route closes
+- *(bench)* enumerate delivery assignments with shared depot fees
+- *(bench)* combine six generated MILP families with formulation changes
+- *(milp)* recover exact costs from free objective variables
+- *(bench)* verify explicit cost variables in equivalent MILP inputs
+- *(milp)* separate scheduling and timetable setup from decisions
+- *(milp)* propagate start and delay prices before enumerating schedules
+- *(milp)* share certified slack fixings between timetable branches
+- *(milp)* price duration bounds directly in both timetable relaxations
+- *(milp)* project explicit slacks before normalizing mixed rows
+- *(milp)* record order columns while reading production rows
+- *(milp)* mix explicit and implicit slacks in equivalent inputs
+- *(milp)* format the projection and production changes
+- *(milp)* lift machine capacity bounds into checked production plans
+- *(milp)* enumerate mixed production schedules under batch limits
+- *(milp)* verify equivalent formulations with explicit slack variables
+- *(milp)* exercise exact odd row multipliers on split constraints
+- *(milp)* replay the exact Nidda bound from a checked assignment
+- *(milp)* split equalities and check both signed inequalities independently
+- *(milp)* apply spacing rules to scheduling and LP reuse
+- *(milp)* reserve the retained cut matrix and copy its unchanged prefix
+- *(simplex)* borrow the live parent basis when restoring a child
+- *(milp)* reuse private simplex workspaces within branch probe batches
+- *(milp)* transpose only source rows on first continuous elimination
+- *(milp)* share substitution and divisor storage across aggregated cuts
+- *(milp)* reuse exact row and tableau buffers during cut separation
+- *(milp)* share unchanged objective and variable bounds across row edits
+- *(milp)* recycle root factors and release obsolete matrices before scaling
+- *(milp)* check shared delays under two capacity formulations
+- *(milp)* skip job releases that cannot consume available capacity
+- *(milp)* apply spacing rules to timetable search
+- *(milp)* compare changed fares and newly generated event networks
+- *(milp)* screen dual ratio candidates before division
+- *(milp)* log modified inverse rows for nested timetable branches
+- *(milp)* price recent circuit cuts throughout each branch
+- *(milp)* validate equivalent inputs and report both reference scores per solve
+- *(milp)* link the published market allocation method in rustdoc
+- *(milp)* apply statement spacing to balance and row recognition
+- *(milp)* exercise priced and paired demand balances on fresh inputs
+- *(milp)* apply statement spacing to periodic circuit solvers
+- *(milp)* release the full circuit relaxation before saving branch bases
+- *(milp)* order event paths structurally and diversify short phase searches
+- *(milp)* apply statement spacing to geometric and periodic search
+- *(milp)* share separation and coordinate recovery
+- *(milp)* consolidate placement column metadata
+- *(milp)* propagate forced rectangle orders in place
+- *(milp)* drain tight paths without heap traffic and shrink phase tables
+- *(milp)* certify the integral optimum for a periodic reference
+- *(milp)* apply statement spacing to schedule and recourse search
+- *(bench)* compare generated route splits against independent MILP optima
+- *(milp)* omit capacities above the maximum induced flow
+- *(milp)* share primary load calculations across response branches
+- *(milp)* prune route prefixes by remaining load and stream primal trials
+- *(bench)* vary scheduling windows and cumulative load encodings
+- *(milp)* apply statement spacing to production and routing changes
+- *(milp)* share identical transfer choices and route suffix costs
+- *(milp)* share directed degree row recovery across link models
+- *(milp)* compare routing designs with cycles and independent mixed solves
+- *(milp)* check all remaining degree capacities in one word
+- *(milp)* refill only activation budgets with remaining capacity
+- *(milp)* apply statement spacing to packing, renewal and lot cuts
+- *(milp)* reserve each enlarged cut matrix before copying its rows
+- *(milp)* independently check renewal infeasibility in two input precisions
+- refresh the 108-model sample and preserve the original comparison
+- distinguish split QP timeout improvements from verified coverage
+- *(bench)* reconcile split PDHG timeout exports with both timed panels
+- *(qp)* compare restart prices at all 192 observed iteration limits
+- *(pdhg)* separate setup and price checks with the project formatter
+- *(qp)* allow iteration limits when exporting Maros solutions
+- *(pdhg)* verify allocation savings and exported iterates after buffer reuse
+- *(pdhg)* restore candidates in place and reuse the product buffers
+- *(milp)* separate cut budgets from node limits on arroux
+- repeat the largest LP and QP timing changes for ten rounds
+- *(qp)* replay every observed timeout at the same iteration limit
+- *(bench)* check earlier median regressions and missing estimates across replays
+- link the solver scorecard and open problems to the verified replay
+- record the seventh complete paired replay at 4dc4c76
+- verify the pushed solver on all 229 LP and QP models
+- update the solver scorecard and remaining regression work
+- record split iteration timings and the removed allocation
+- *(bench)* reconcile the regressions across six complete replays
+- *(bench)* require every saved replay to retain earlier strict passes
+- *(qp)* apply the project spacing rules to the new loops
+- *(qp)* consume the split Hessian products without a scratch vector
+- *(qp)* price the auxiliary offset once per split restart
+- compare projection and relaxation order in direct QP steps
+- *(qp)* separate the dense relaxation from the box projections
+- compare sorted saddle rows on quadratic and linear programs
+- *(qp)* assemble the banded saddle system in row order
+- replay the integer and continuous panels after the scheduling fixes
+- check simplex arithmetic changes against an unchanged branch order
+- record rejected changes to scheduling branch order and basis reuse
+- measure when delay schedules reach the previous full result
+- compare scheduling repairs at seven budgets and preserve the failed trials
+- *(milp)* apply statement spacing to cover and schedule changes
+- *(milp)* share the cost rule for individual and peak delays
+- revisit blocked starts after an improving exchange
+- verify connected start choices with a permutation oracle
+- prove small independent start choices by exact projection
+- revisit cheaper siblings during long linked start assignments
+- exercise deep start-choice searches over sixteen shifts
+- share the projected start search between two delay penalties
+- check larger schedules against independent shift optima
+- prepare priced start choices before root separation
+- reject swaps that cannot free the overloaded time slot
+- share the binary domain check for disjoint quota groups
+- verify the packed cover table and document its limits
+- pack cover exclusions by price and update one charge at a time
+- report set cover progress at fixed work and one second
+- exercise the cover search above the subset table limit
+- replay extra input orders under an explicit node limit
+- *(milp)* price small covers exactly by propagating missed demands to subsets
+- narrow the time to the earlier misc07 bound
+- *(milp)* repair large binary covers after the first fractional relaxation
+- enumerate tall set covers with unit and weighted costs
+- measure when five slower searches reach the earlier cost and bound
+- repeat the LP and QP controls after freight changes
+- compare the freight repairs across 800 pairs and 36 fixed limits
+- verify CPU precision and changing cone bounds on native Metal
+- recheck both packing bounds against the original baseline across input orders
+- publish capacity checks and update the remaining freight problems
+- apply statement spacing to the freight solver
+- price split deliveries on small networks with binding capacities
+- verify fixed-charge shipments against enumerated allocations
+- check saved solver reports in the benchmark task
+- skip forest subsets that exceed every shipping margin
+- exclude closed shipping lanes from the network search
+- orient equivalent shipment balances before pricing a flow forest
+- document the discarded simplex prefix experiment
+- record the fourth solver replay and isolate five weaker timed bounds
+- repeat the LP and QP controls after the scheduling and freight changes
+- record remaining peak and freight proof limits
+- compare both subset orders on tree and freight models
+- *(milp)* apply statement spacing to network and schedule searches
+- *(milp)* share unordered splits between tree and forest pricing
+- verify peak pruning on wider schedules and exhaustion controls
+- *(milp)* prune peak plans with unavoidable period loads
+- retain freight comparisons across five budgets and capacity limits
+- trace peak scheduling proofs across layouts and plan counts
+- cover load choices beyond the exhaustive trial limit
+- *(milp)* visit short peak schedules once instead of sampling repeatedly
+- *(milp)* share fractional deadlines across the search
+- cross-check freight rates and opening fees by enumerating network flows
+- enumerate interval choices with fixed and variable loads
+- verify the compact cost and bound repairs across 2700 solver calls
+- compare complete per-model MILP medians alongside individual trials
+- repeat 91 LP and 138 QP comparisons after the simplex changes
+- verify fixed node replays and separate early closures
+- apply statement spacing to the latest solver checks
+- report linked loss accuracy and timing across precisions
+- *(conic)* check linked square losses against projected targets
+- compare fixed and timed box projections in both precisions
+- *(conic)* project contiguous box rows in one pass
+- record matched simplex pivots and assignment checks
+- *(simplex)* skip unit diagonals in triangular basis solves
+- keep scheduling, packing and precision limits in the open problems
+- *(bench)* compare chain derivatives at equal work and equal time
+- *(milp)* borrow incumbent values when expanding a neighborhood
+- *(socp)* omit eliminated coordinates from chain derivatives and scratch space
+- *(bench)* report packing time and coverage at fixed work and one second
+- *(milp)* share a fixed-width capacity check for both packing stages
+- *(bench)* separate scheduling gains from continuous delay repairs
+- *(bench)* enumerate weighted unused capacity in up to eight rows
+- *(bench)* report zero-price savings and the rejected fast paths
+- *(kkt)* skip finite zero-price terms in the transposed product
+- put the five-round solver results and limits ahead of historical plots
+- condense the cone backlog around the ten remaining timeouts
+- *(bench)* measure frontier rounding on packings and cover problems
+- *(bench)* enumerate packing prices under several capacity limits
+- *(bench)* verify the largest Maros discrepancy with rational bounds
+- *(bench)* compare cover bounds after each relaxation finishes
+- *(bench)* separate LP and QP residual checks from objective agreement
+- *(bench)* recount solver passes after the scheduling and disk repairs
+- *(bench)* enumerate job start choices under shared capacity
+- *(bench)* generate seeded integer panels in one place
+- focus the integer backlog on costs and bounds still open
+- *(bench)* record fresh scaling controls and CPU export parity
+- separate statement groups in the repaired solvers
+- *(pdlp)* share candidate conversion across CPU engines
+- *(bench)* replay disk balances with both scaling fixes
+- *(bench)* compare signed balance bounds and global stopping
+- *(milp)* recognize network costs after row and column sign changes
+- *(bench)* report scaled load trials and two failed transformations
+- *(socp)* compare retained points on transformed grids at half a second
+- *(bench)* compare adjacent demand cuts with both pricing baselines
+- *(milp)* cover unmet demand with paid switches across adjacent balances
+- *(socp)* exercise scaled loads and radii on linked disks
+- *(bench)* report route pricing controls and timed losses
+- *(milp)* fix unpriced packing choices during fee reweighting
+- *(milp)* cover unpriced supplier choices in the backlog panel
+- *(milp)* share binary gate recognition across flow constraints
+- *(milp)* enumerate delivery backlogs with shared setup costs
+- *(bench)* separate frozen model deadlines from matched node results
+- *(bench)* replay both measured loads on frozen MILP layouts
+- *(bench)* record fixed-work and timed scheduling bounds
+- *(milp)* tighten global cost bounds on incidence matrices
+- *(bench)* identify remaining regressions in the first full replay
+- *(milp)* record shared inventory proofs and failed relaxations
+- *(milp)* compare explicit and implied shipping limits
+- *(milp)* check time lags through unpriced intermediate events
+- *(milp)* enumerate cyclic stock levels with shared suppliers
+- *(bench)* catch lost passes even when the total improves
+- *(solver)* separate update steps in the revised search paths
+- *(milp)* record first incumbent times in one place
+- *(milp)* compare grouped bounds and branch ordering
+- separate first feasible points from first-node proofs
+- *(milp)* enumerate disjoint cost groups with half-unit endpoints
+- *(bench)* share the independent HiGHS optimum check
+- *(milp)* compare fixed-charge flow proofs and shipping costs
+- *(milp)* share validation of distinct binary switches
+- *(milp)* enumerate fixed-charge shipments and check blocked routes
+- *(bench)* share generated MPS ordering and binary bounds
+- *(milp)* compare cut scoring at fixed work and shorter deadlines
+- *(milp)* reuse endpoint translations when scoring mixed integer cuts
+- put the two open unit-commitment intervals in the problem list
+- *(milp)* record binary size and the time spent separating root cuts
+- *(milp)* replay a fixed node limit for a chosen number of rounds
+- *(milp)* round only active terms in root cuts
+- *(milp)* share the search implementation across progress callbacks
+- *(milp)* compare inventory proofs at both node limits
+- *(milp)* use one moving minimum for reachable inventory levels
+- *(misocp)* compare short schedules and reordered capacity searches
+- *(misocp)* report capacity lookup counts and paired checks
+- *(misocp)* stop updating load intervals once a bid is pruned
+- *(misocp)* reuse capacity quotes across sibling offers
+- *(misocp)* compare projection retries at fixed work and time
+- *(socp)* record partial grid errors and centering controls
+- *(socp)* advance large independent grids after milder centering
+- *(socp)* exercise large grids under row and radius scaling
+- *(socp)* audit plate points across four deadlines
+- *(socp)* compare restart storage and equality pricing across budgets
+- *(pdhg)* reuse point buffers for shifted bounds on restart
+- *(socp)* continue equality pricing while residuals fall
+- *(socp)* assemble scalar substitutions one row at a time
+- *(socp)* reuse the scaled transpose after estimating the norm
+- *(hsd)* replay archive proofs and feasible starts
+- *(socp)* record row and triplet storage comparisons
+- *(sparse)* compact validated triplets in the input allocation
+- *(kkt)* reserve the exact row activity count before evaluation
+- *(socp)* separate memory at fixed steps from timed fallback
+- *(socp)* reuse row activities for scaled cone offsets
+- *(pdhg)* reuse one restart vector layout across CPU engines
+- *(milp)* record branch storage controls and rejected alternatives
+- *(milp)* recycle detached LP bounds between search nodes
+- *(model)* share unchanged costs and bounds across sessions
+- *(model)* share cone offsets across solver sessions
+- *(socp)* release projected inputs before symbolic factorization
+- *(socp)* defer the projection transpose until price recovery
+- *(socp)* move scaled CPU matrices into the conic engine
+- *(milp)* finalize proved presolve results in one place
+- *(milp)* record the ordered assignment replays and fallback controls
+- apply statement spacing to the MILP and simplex changes
+- *(milp)* enumerate ordered assignments and disconnected controls
+- explain the two standalone Metal benchmarks and Swift requirements
+- *(milp)* record the two restored costs and reordered bound losses
+- *(milp)* record the paired regression checks and discarded alternatives
+- *(milp)* replay a subset of fixed node caps on both input axes
+- *(simplex)* price small dense matrices with contiguous row updates
+- *(milp)* check the box once and rescale only small row misses
+- *(milp)* cache candidate scores within each branching decision
+- *(milp)* share the result mapping for ordered presolve checks
+- *(simplex)* store dense exchanges contiguously on small bases
+- *(milp)* round the certified box minimum without rescanning the matrix
+- *(fpga)* record the pi3 SRAM programming check
+- *(milp)* record the tradeoffs of skipping nested repairs
+- *(milp)* isolate where first-node and neighborhood repairs change search quality
+- *(milp)* separate node throughput from the quality of 36 shared timeouts
+- *(bench)* index the paired results and remaining losses by problem
+- *(misocp)* audit all 47 models and repeat the ten schedules in four layouts
+- *(socp)* check final coverage and deadline behavior across 41 cone models
+- *(milp)* publish the frozen local comparison in three layouts
+- *(fleet)* record all four order controls for the two apparent losses
+- *(milp)* compare all 72 compact models at one second
+- *(milp)* replay shared timeouts at matched node budgets
+- *(milp)* retain every round in paired progress comparisons
+- *(misocp)* separate deadline and node controls for reordered generators
+- *(misocp)* replay both timed schedules and all generator order controls
+- *(misocp)* audit hourly price changes against exact quadratic minima
+- *(misocp)* separate dispatch setup and test assertions
+- *(misocp)* guard inherited dispatch prices against double counting
+- *(milp)* validate repeated time-to-gap results by variable domain
+- *(misocp)* narrow local balance price trials for partly loaded units
+- *(misocp)* compare price bounds and replay four dispatch schedules
+- *(misocp)* price hourly imbalances on active capacity branches
+- *(milp)* compare inventory proofs on public and generated balances
+- *(milp)* reproduce missed product deadlines and retain paired checks
+- separate adjacent operations in cone and HSD paths
+- *(milp)* index product inequalities before matching shared factors
+- *(socp)* record late stops and residuals for interrupted batches
+- *(misocp)* temper hourly premiums in complete capacity covers
+- *(socp)* audit short deadlines and full solves with equality prices
+- *(socp)* reserve time to price a verified zero center
+- *(socp)* recover equality prices at a feasible origin
+- *(socp)* check origin prices against free and anchored equality chains
+- *(hsd)* contrast exact graph proofs with tolerance-optimal points
+- *(milp)* distinguish CPU inventory limits and cumulative balances
+- *(misocp)* retain the fixed-work losses behind a fifth timed closure
+- *(hsd)* generate conflicting weighted rows with two feasible controls
+- *(milp)* certify the lot schedule with uncapacitated interval bounds
+- *(milp)* recover production paths from nested inventory balances
+- *(milp)* separate renewal proof time from the first feasible plan
+- *(milp)* find a renewal schedule before proving its cost
+- *(milp)* price wide production balances with a moving minimum
+- *(misocp)* settle uniform capacity tails when alternatives exceed the cutoff
+- *(milp)* compare wide and cumulative lot balances against all stock transitions
+- *(milp)* prove both renewal optima from the original spending rows
+- *(milp)* index retained units by age and allocate only visited cash pages
+- *(milp)* skip repeated retirements at the same stock and spending limit
+- *(milp)* separate renewal model validation and search stages
+- separate proportional search steps and sparse column updates
+- *(milp)* enumerate two-class equipment renewal schedules
+- *(misocp)* replay conditional costs for each offered capacity
+- *(hsd)* retain priced residual checks and every archive retry
+- *(hsd)* plant signed tree differences with priced extra columns
+- *(socp)* retain full half-second rounds and contended fallback failures
+- *(socp)* quantify compact factor memory, timing and short-limit costs
+- *(socp)* pack sparse predecessor rows when the full map exceeds scratch
+- *(misocp)* retain the fourth gap closure and exact schedule replays
+- *(milp)* replay the mad optimum and 5760 proportional allocation trials
+- *(misocp)* filter schedules by the cost left at each capacity
+- *(misocp)* clear fixed schedules with damped ramp-block price updates
+- *(misocp)* weight projected offer charges by capacity changes
+- *(milp)* enumerate small proportional assignments before forming load covers
+- *(hsd)* compare five Netlib rounds, signed transfers and archive retries
+- *(milp)* separate load calculations and tests under the workspace rules
+- *(milp)* check proportional assignments by enumeration and rounding
+- separate cone updates, HSD setup and product vertex calculations
+- *(bench)* share the rotating MILP oracle comparisons
+- *(misocp)* replay the ten-hour comparison and a sixth cost below reference
+- *(hsd)* replay a second signed system panel and compare exported coordinates
+- *(misocp)* screen two unpriced hours in the final capacity search
+- *(milp)* prove the unique mad assignment for decimal and binary64 inputs
+- *(socp)* separate sparse factor savings from fallback timing
+- *(socp)* record Newton steps and process counters in paired CBLIB runs
+- *(milp)* check shared-product bounds on 119 new inputs and five public orders
+- *(socp)* exercise sparse factor fill with independently priced blocks
+- *(socp)* update matched adjacent sparse columns together
+- *(socp)* fund a sparse row plan from obsolete factor workspace
+- *(socp)* pack sparse predecessor locations into one word
+- *(socp)* reserve more Newton time while projected errors contract
+- *(misocp)* compare repaired proposals at fixed time and node limits
+- *(misocp)* check two repaired 100-generator schedules exactly
+- *(hsd)* separate scale savings from added objective refinement
+- *(hsd)* replay signed first differences with exact objective checks
+- *(hsd)* project uniform variable bounds once per implicit step
+- *(milp)* vary factor units and price scales in product models
+- separate cone cancellation and HSD scale calculations
+- *(socp)* measure deadline overruns during automatic fallback
+- *(socp)* reuse the checked center on an interrupted solve
+- *(hsd)* gather sparse row bounds in the cone scale sum
+- *(misocp)* record the price sharing and overflow controls
+- *(misocp)* replay projected charges and generator limits with fractions
+- *(misocp)* separate the projected cover retry from its work limit
+- separate shared-product calculations and implicit scale setup
+- *(hsd)* skip zero contributions in the implicit primal scale
+- separate conic expansion and phase-one setup steps
+- *(milp)* exercise intersecting quotas with independent factor slopes
+- *(miplib)* alternate paired sweeps and profile both search trees
+- *(misocp)* verify the 50_0_1_w point against every decimal row
+- *(gpu)* check session reuse across random assignment objectives
+- *(milp)* generate product bounds with two independent exact oracles
+- *(bench)* share the one-second MILP point and bound checks
+- *(misocp)* measure ramp prefix reuse at fixed work and fixed time
+- *(misocp)* reuse interval costs before the shutdown ramp
+- *(hsd)* separate phase-one starts from combined archive results
+- *(hsd)* start bounded phase one near the current primal point
+- *(misocp)* replay projected loads and operating costs with exact fractions
+- *(misocp)* retain paired commitment gaps, fixed work and score failures
+- *(milp)* separate the integral product proof from the published score
+- *(milp)* certify the shared-product optimum across all binary assignments
+- *(milp)* audit shared-product reference points with rational losses
+- *(socp)* retain full original-model checks for bounded projection
+- *(socp)* replay row assembly with inactive constraints and process counters
+- *(hsd)* report checked proofs, retries and matched feasible controls
+- *(socp)* assemble projected cone rows without a global triplet list
+- *(hsd)* generate exact LP alternatives and matching feasible controls
+- *(hsd)* replay Netlib certificates in alternating rounds
+- *(misocp)* omit unreachable startup intervals from dispatch pricing
+- *(misocp)* screen transfer starts with adjacent ramp limits
+- *(misocp)* store only departures from the cheapest schedule prefix
+- *(misocp)* verify a fourth exact cost below the commitment references
+- *(hsd)* try phase one on zero-cost rays without primal candidates
+- *(socp)* check long bounded definitions against primal and dual witnesses
+- *(hsd)* start wide feasibility problems with a triangular basis
+- *(assignment)* compare audited solves and full processes on ten new sizes
+- *(assignment)* require matching evidence on both sides of an unseen size
+- *(bench)* use the coarsest exact final bid for lattice prices
+- *(misocp)* reuse legal paths and abandon target-independent overflows
+- *(misocp)* narrow capacity cutoffs when schedule tables overflow
+- *(hsd)* compare basis schedules on 125 LPs and replay all 127 proofs
+- *(assignment)* distinguish complete process time in device selection
+- *(hsd)* replay generated triangular systems and scaled flow LPs
+- separate assignment, LP and cone setup from checks
+- *(assignment)* document Metal buffer and pipeline lifetimes
+- *(assignment)* audit non-cone GPU buffers across cold and persistent solves
+- *(assignment)* quantify matching reuse and the cost of retaining edges
+- *(bench)* parse mapped assignment costs without copying the input
+- *(socp)* report prism factor costs and ordered definition controls
+- *(socp)* exercise sparse definitions with known primal and dual solutions
+- *(bench)* recover exact Metal auction prices for dyadic costs
+- *(hsd)* polish near-feasible bases once normwise prices settle
+- *(socp)* condense sparse homogeneous definitions and recover original prices
+- *(hsd)* defer costly phase one probes when polishing fits the budget
+- *(misocp)* record fixed-work and short-budget ramp pricing results
+- *(misocp)* reuse generator ramp tables across price updates
+- *(misocp)* track the second closure and three improved feasible reference costs
+- *(misocp)* replay exact decimal feasibility on five exported schedules
+- *(misocp)* trim full schedule queues while retaining the cheapest discarded bound
+- *(cli)* distinguish a proved root from a one-node incumbent with a gap
+- *(assignment)* freeze a local device choice before solving unseen sizes
+- *(assignment)* isolate first use and include the host check in session times
+- separate cone setup and charged mask visits
+- *(metal)* audit changing assignment prices in fresh and reused auctions
+- *(socp)* retain every fixed-term timeout and original-coordinate control
+- *(socp)* check fixed columns over sixty decades and scaled links in both orders
+- *(misocp)* exercise interrupted commitment search through the last open leaf
+- *(socp)* record Fox factor storage and all cutoff outcomes
+- *(misocp)* document the first closed commitment gap and check every price bound
+- *(direct)* separate setup and factor update steps
+- *(misocp)* recompute dispatch price bounds with exact rationals
+- *(socp)* separate larger factor solves from half-second coverage
+- *(direct)* update contiguous rows of the sparse factor in groups of eight
+- *(socp)* verify linked copies in both row orders against a lifted primal and dual
+- *(misocp)* audit seven-hour bounds and fixed-work pricing on 1,280 solves
+- *(milp)* compare root cuts and first schedules on 372 timetable solves
+- *(hsd)* replay all 127 proofs and separate the three rounding disagreements
+- *(milp)* verify periodic schedules against enumeration and original rows
+- apply statement spacing to the latest solver changes
+- *(hsd)* isolate work counts in five paired loose Netlib replays
+- *(misocp)* reuse startup costs through the shutdown ramp crossing
+- *(hsd)* replay paired Netlib controls with optional instruction counts
+- *(conic)* index changing values in the sparse factor pattern
+- *(assignment)* halve cached edge storage with checked row indices
+- *(assignment)* reuse the bipartite graph across objective changes
+- Apply the repository statement spacing checks to recent solver changes
+- Record block allocation traces and all 55 independent LP order checks
+- Reuse aggregate generator supply curves when repricing one commitment
+- Search periodic equalities with scaled prices and recheck all timetable rows
+- Replay seeded Netlib order changes against pinned archives in the independent scorer
+- Project sparse free columns and lift an exact feasible half-line anchor
+- Price a common row violation when propagation fixes a large part of an open box
+- Permute whole MPS columns within integer markers and audit the original rows
+- Report independently checked MIPLIB point violations with exact dot products
+- Keep observed gap times and missing milestones in MIPLIB audits
+- Record the first observed MILP gap milestones on the solver thread
+- Scale the bounded HSD phase I pivot allowance with model size
+- Recover exact feasible anchors using a centered correction on unit-sum rows
+- Let large bounded phase I probes use a third of a long HSD budget
+- Relearn the GPU step ratio after a large rotation of unit-sum costs
+- Keep correction buffers initialized before CUDA grid exchanges
+- Ignore explicit zero coefficients when detecting lost dual price corrections
+- Move LP prices past rounded one-sided violations while guarding against cycles
+- Concentrate phase I on heavily priced rows before lifting a free-variable conflict
+- Record fleet repair tradeoffs on development, unseen and independent schedules
+- Replay the independent-slot fleet control with a fixed job count
+- Measure HSD allocation traffic and compare automatic LP on new flow networks
+- Verify empty refactor allocation traces against a sampled Netlib solve
+- Defer repair on disjoint fleet slots and keep placement buffers off recursive frames
+- Recover exact LP bases with bounded sparse integer elimination
+- Price the completion of normalized recession directions on wide LPs
+- Recover exact LP directions after the reduced embedding stalls
+- Probe stalled open-box LPs for a separating multiplier within the HSD budget
+- Share the scale-safe cost cosine between solver sessions
+- Start each GPU epoch from implicit zero corrections in one kernel
+- Expose HSD in the Netlib benchmark and heap profiler
+- Separate assignment input validation from cost parsing
+- Charge early fleet rebalancing against remaining pattern cover visits
+- Measure the remaining commitment gaps with independently reoptimized production
+- Check changing assignment costs against independent integer optima on CPU and GPU
+- Use shared-slot price slack to filter single and paired fleet patterns
+- Apply statement spacing to new pricing, LP and certificate code
+- Record sparse cone coverage, grid timings and schedule interval checks
+- Keep a complete intermediate commitment bound when later pricing is interrupted
+- Retain the interval tangent when ramp pricing cannot improve the bound
+- Reuse ramp-limited supply costs across candidate intervals
+- Cover a later peak alongside the first demand in commitment bounds
+- Reprice initial capacity covers with their selected output schedules
+- Check wide Farkas margins with exact products after dyadic overflow
+- Reuse fleet ray prices only after checking a fresh integer inequality
+- Rebalance conflicting fleet placements within the remaining visit budget
+- Check rational LP half-lines across the full signed numerator range
+- Keep final-step HSD convergence when simplex polishing is optional
+- Preserve large finite MPS endpoints in independent certificate replay
+- Pack separator block products once per update in reusable LDL scratch
+- Reuse sparse cone factor rows and solve scalar inequalities directly
+- Record independent tiered-service objective and bound checks
+- Compare portfolio builds in alternating order and record instruction counts
+- Condense independent minimax columns without new sparse fill
+- Refine near-tangent outer approximation solutions within the original budget
+- Reproduce integer search gains with exhaustive and fixed-cap controls
+- Recover MILP price bounds over a conservative objective sublevel
+- Try a one-unit supplier change when adjacent root roundings fail
+- Read portfolio prices in place during the separation test
+- Check adjacent root roundings for small general integer supports
+- Defer full portfolio pricing until a last-slot choice survives screening
+- Screen portfolio choices with a shared multiplier interval for fixed assets
+- Round pure integer bounds on exactly representable fractional price grids
+- Audit HSD claims against fractional replay, archive labels and elapsed time
+- Build the allocating dual scaler only for direct refinement and tests
+- Recover exact LP anchors from separately scaled basis rows and ray entries
+- Verify rational LP half-lines on the exact represented coefficients
+- Prove the additional dws008 discrepancy with exact decimal and binary witnesses
+- Check LP half-line rows against exact binary64 products
+- Keep local dual residuals from suppressing HSD infeasibility checks
+- Apply statement spacing to the conic and HSD changes
+- Check conic reductions under reordered variables in original coordinates
+- *(hsd)* pin 67 additional infeasible and unbounded LP relaxations
+- *(certificates)* reuse one vector for all checked ray rounding scales
+- *(hsd)* recycle the previous anchor after a restart
+- *(hsd)* defer displacement and reuse products when screening certificates
+- *(hsd)* compute restart errors without allocating iterate differences
+- *(hsd)* share matrix product workspaces across steps and ray checks
+- *(hsd)* recover candidate rays in their owned buffers
+- *(milp)* prune incomplete peak groups with residual load bounds
+- *(misocp)* skip incomplete covers on the last available server
+- *(misocp)* compare commitment pricing at full and interrupted budgets
+- *(misocp)* check correlated portfolio risks and priced switches under column permutations
+- *(misocp)* enumerate fractional and asymmetric generator ramp limits
+- *(milp)* repeat shared-slot scheduling losses on both input orders
+- *(milp)* filter incompatible job sets while covering shared slots
+- *(qp)* check split and automatic solve costs on unseen flow networks
+- *(milp)* perturb tied peak assignments and stop at the resource floor
+- *(pdhg)* reuse discarded corrections for restart costs and prices
+- *(qp)* skip intermediate primal stores outside hooks and movement checks
+- *(pdhg)* reuse shifted bounds across restarts
+- *(qp)* move scaled f64 matrices into the split engine
+- *(milp)* audit peak assignments and bounds against planted optima
+- *(simplex)* replay all review seeds and 50000 fresh exact point checks
+- *(milp)* require job selections in a fresh mixed-integer panel
+- *(bench)* freeze twelve unused MIPLIB inputs for the Orion comparison
+- *(misocp)* tighten portfolio, service and unit commitment bounds
+- share numerical routines and strengthen milestone regression tests
+- *(milp)* compare rolling incumbent hints under matching node budgets
+- *(trajectory)* assemble stage Jacobians and accumulate costs backward
+
 ## [0.1.5](https://github.com/jkomyno/jkopt/compare/v0.1.4...v0.1.5) - 2026-12-25
 
 ### Added
