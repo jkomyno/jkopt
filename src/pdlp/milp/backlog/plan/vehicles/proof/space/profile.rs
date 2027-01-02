@@ -80,21 +80,30 @@ impl Visits<'_> {
         }
         let s = self.slots.slots[i];
 
-        // No other customer can use up this capacity. Paying the
-        // fee once covers all of this customer's outstanding orders.
-        if self.slots.dedicated & (1 << i) != 0 {
+        // Once the fee is paid, fill a dedicated or single-stop
+        // truck with as much of the outstanding demand as possible.
+        if self.slots.dedicated & (1 << i) != 0 || s.single > 0 {
             self.extend(i + 1, p)?;
             let mut next = p;
             next.profit -= self.fees[i];
 
             for (j, item) in self.client.products().iter().enumerate() {
-                let qty = self.due[i][j] - p.sent[j];
+                let due = self.due[i][j] - p.sent[j];
+                let qty = if s.single > 0 {
+                    due.min(s.single as i64)
+                } else {
+                    due
+                };
                 next.sent[j] += qty;
                 next.amount += qty;
                 next.profit += qty * item.saved[s.day] * self.slots.step;
             }
             if next.profit > p.profit {
-                next.cleared |= 1 << s.day;
+                if s.single > 0 {
+                    next.index += s.stride;
+                } else {
+                    next.cleared |= 1 << s.day;
+                }
                 return self.extend(i + 1, next);
             }
             return Some(());

@@ -79,6 +79,25 @@ impl Table<'_> {
             }
             profile::Visits::list(f, layout, c, self, split, stop)?;
 
+            // A schedule using no shared truck leaves all choices
+            // open for the other customers. Drop any more expensive
+            // reservation. Clear removed entries here since they no
+            // longer participate in the next sparse reset.
+            let free = self.value[0];
+
+            if free > 0 {
+                self.choices.retain(|&key| {
+                    let value = &mut self.value[usize::from(key)];
+
+                    if key == 0 || *value > free {
+                        return true;
+                    }
+
+                    *value = 0;
+                    false
+                });
+            }
+
             if self.choices.is_empty() {
                 continue;
             }
@@ -201,8 +220,12 @@ impl Layout {
                 for (v, slot) in self.slots[..self.n].iter().enumerate() {
                     let t = slot.day;
                     let b = &f.balances[t * f.n + k];
-                    let amount = quantity(v, k)
-                        .map_or(b.amount as i64 * scale - sent, |q| q as i64 * factor);
+                    let due = b.amount as i64 * scale - sent;
+                    let amount = match quantity(v, k) {
+                        None => due,
+                        Some(1) if slot.single > 0 => due.min(slot.single as i64 * factor),
+                        Some(q) => q as i64 * factor,
+                    };
 
                     let stop = &f.stops[c.stops[t][slot.id] as usize];
                     x[stop.columns[j] as usize] = amount as f64;

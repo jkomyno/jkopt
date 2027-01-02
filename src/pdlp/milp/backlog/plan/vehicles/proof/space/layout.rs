@@ -10,6 +10,9 @@ pub(super) struct Slot {
     pub(super) id: usize,
     pub(super) stride: usize,
     pub(super) capacity: usize,
+    // If only one profitable stop can fit, the indexed capacity
+    // is one and this holds the actual volume.
+    pub(super) single: usize,
     unit: u64,
     mask: u64,
 }

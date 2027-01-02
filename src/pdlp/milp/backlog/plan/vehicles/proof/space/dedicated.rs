@@ -58,6 +58,7 @@ pub(super) fn reserve(f: &Fleet, data: &Trucks, layouts: [&Layout; 2]) -> Option
             }
         }
         layout.reduce_units();
+        layout.single_stops(f, &data.classes[i].customers);
         layout.index()?;
         Some(layout)
     };
@@ -66,6 +67,43 @@ pub(super) fn reserve(f: &Fleet, data: &Trucks, layouts: [&Layout; 2]) -> Option
 }
 
 impl Layout {
+    // A stop must save strictly more than its fee. If the two
+    // smallest profitable quantities cannot fit together, record
+    // only occupancy. With one product per customer the winner can
+    // take as much as possible and displace any later deliveries.
+    fn single_stops(&mut self, f: &Fleet, customers: &[Customer]) {
+        if customers.iter().any(|c| c.count != 1) {
+            return;
+        }
+        for s in &mut self.slots[..self.n] {
+            if s.capacity < 2 {
+                continue;
+            }
+            let cap = s.capacity as i64;
+            let mut first = cap + 1;
+            let mut second = cap + 1;
+
+            for c in customers {
+                let saving = c.items[0].saved[s.day] * self.step;
+
+                if saving == 0 {
+                    continue;
+                }
+
+                let fee = f.stops[c.stops[s.day][s.id] as usize].fee * self.units;
+                let need = fee / saving + 1;
+                second = second.min(first.max(need));
+                first = first.min(need);
+            }
+            if first > cap {
+                s.capacity = 0;
+            } else if first + second > cap {
+                s.single = s.capacity;
+                s.capacity = 1;
+            }
+        }
+    }
+
     // All demand and stock counts are multiples of units. If the
     // remaining truck capacities share a divisor with them, the
     // integral flow argument applies on that coarser scale too.
@@ -190,6 +228,44 @@ mod tests {
                 occupied |= used;
             }
             assert_eq!(cost, expected as f64);
+        }
+    }
+
+    #[test]
+    fn two_profitable_stops_can_fit_exactly() {
+        let (mut f, mut data, n) = example(0);
+
+        // On the first date each tick saves 30. A fee of 30
+        // requires two ticks for a strictly profitable service.
+        for g in &data.classes {
+            for c in &g.customers {
+                f.stops[c.stops[0][0] as usize].fee = 30;
+            }
+        }
+
+        for capacity in [3, 4, 5] {
+            data.capacity[0][0] = capacity;
+            let layouts = data
+                .classes
+                .each_ref()
+                .map(|g| Layout::read(&f, &data, g).unwrap());
+            let [a, b] = reserve(&f, &data, layouts.each_ref()).unwrap();
+            let slot = a.slots[0];
+
+            if capacity == 3 {
+                assert_eq!((slot.capacity, slot.single), (1, 3));
+            } else {
+                assert_eq!((slot.capacity, slot.single), (capacity as usize, 0));
+            }
+
+            let mut x = vec![0.; n];
+            let expected =
+                horizon::allocate(&f, &data, layouts.each_ref(), &mut x, &|| false).unwrap();
+            x.fill(0.);
+            assert_eq!(
+                by_vehicle(&f, &data, &a, &b, &mut x, &|| false),
+                Some(expected)
+            );
         }
     }
 
