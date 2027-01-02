@@ -14,7 +14,11 @@ pub(super) struct Slot {
     mask: u64,
 }
 
+#[derive(Clone)]
 pub(super) struct Layout {
+    // Bit i marks a truck reserved for this class. Its stops
+    // carry the entire backlog and need no shared capacity key.
+    pub(super) dedicated: u32,
     pub(super) slots: [Slot; VEHICLES],
     pub(super) n: usize,
     // On the single-pool vehicle table one tick represents
@@ -101,6 +105,7 @@ impl Layout {
         let mut layout = Self {
             n,
             slots: Default::default(),
+            dedicated: 0,
             width: 1,
             room: 0,
             high: 0,
@@ -200,7 +205,8 @@ impl Layout {
         let mut set = 0;
 
         for (i, s) in self.slots[..self.n].iter().enumerate() {
-            set |= usize::from(load & s.mask != 0) << i;
+            let bit = if self.dedicated == 0 { i } else { s.day };
+            set |= usize::from(load & s.mask != 0) << bit;
         }
         set
     }

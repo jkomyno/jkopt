@@ -7,6 +7,7 @@ use super::{Customer, Fleet, Layout, PRODUCTS, Table, VEHICLES};
 struct Plan {
     sent: [i64; PRODUCTS],
     codes: [u16; PRODUCTS],
+    cleared: u16,
     index: usize,
     amount: i64,
     profit: i64,
@@ -69,10 +70,35 @@ impl Visits<'_> {
                 for (part, key) in self.products.chunks_exact_mut(self.best.len()).zip(p.codes) {
                     part[p.index] = key;
                 }
+                // The last product load follows by subtraction.
+                // Its record can hold the full-service dates.
+                if self.slots.dedicated != 0 {
+                    self.products[(self.client.count - 1) * self.best.len() + p.index] = p.cleared;
+                }
             }
             return Some(());
         }
         let s = self.slots.slots[i];
+
+        // No other customer can use up this capacity. Paying the
+        // fee once covers all of this customer's outstanding orders.
+        if self.slots.dedicated & (1 << i) != 0 {
+            self.extend(i + 1, p)?;
+            let mut next = p;
+            next.profit -= self.fees[i];
+
+            for (j, item) in self.client.products().iter().enumerate() {
+                let qty = self.due[i][j] - p.sent[j];
+                next.sent[j] += qty;
+                next.amount += qty;
+                next.profit += qty * item.saved[s.day] * self.slots.step;
+            }
+            if next.profit > p.profit {
+                next.cleared |= 1 << s.day;
+                return self.extend(i + 1, next);
+            }
+            return Some(());
+        }
         let available = self.slots.stock[s.day] - p.amount;
         let space = (s.capacity as i64).min(available);
         self.load(i, 0, space, p, p.profit)

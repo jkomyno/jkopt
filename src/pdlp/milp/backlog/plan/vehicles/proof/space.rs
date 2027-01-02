@@ -13,6 +13,7 @@
 //! Recheck the lifted assignment on all input rows before accepting it.
 
 mod daily;
+mod dedicated;
 mod horizon;
 mod layout;
 mod profile;
@@ -32,7 +33,8 @@ const WORK: usize = 8_000_000;
 // One load key per product and state. The first is the total load
 // for the customer, followed by the individual loads of all but
 // the last product. Feasible indices add without carrying, so
-// subtraction recovers the missing product exactly.
+// subtraction recovers the missing product exactly. With a dedicated
+// vehicle, one more entry records the dates clearing the full backlog.
 struct Trace(Vec<u16>);
 
 struct Table<'a> {
@@ -52,7 +54,8 @@ impl Table<'_> {
         stop: &dyn Fn() -> bool,
     ) -> Option<Trace> {
         let width = layout.width;
-        let count = g.customers.iter().map(|c| c.count).sum::<usize>();
+        let extra = usize::from(layout.dedicated != 0);
+        let count = g.customers.iter().map(|c| c.count + extra).sum::<usize>();
         let mut path = Trace(vec![0; count * width]);
         let mut records = path.0.as_mut_slice();
         let mut states = 1;
@@ -66,7 +69,7 @@ impl Table<'_> {
                 return None;
             }
 
-            let (current, rest) = records.split_at_mut(c.count * width);
+            let (current, rest) = records.split_at_mut((c.count + extra) * width);
             let (step, split) = current.split_at_mut(width);
             records = rest;
 
@@ -82,7 +85,9 @@ impl Table<'_> {
 
             // Adding a positive load strictly increases the index.
             // A decreasing scan therefore never serves a customer
-            // twice and does not need a second cost table.
+            // twice and does not need a second cost table. Use the
+            // original profit even for a plan using only dedicated
+            // trucks, which leaves this index unchanged.
             let mut end = states;
 
             for k in (0..states).rev() {
@@ -133,11 +138,13 @@ impl Trace {
         scale: i64,
     ) {
         let width = layout.width;
+        let extra = usize::from(layout.dedicated != 0);
+        let mut clears = [0u16; 32];
         let mut keys = [0; 32];
         let mut end = self.0.len();
 
         for c in g.customers.iter().rev() {
-            end -= c.count * width;
+            end -= (c.count + extra) * width;
             let code = self.0[end + state] as usize;
             let mut last = code;
             state -= code;
@@ -152,10 +159,22 @@ impl Trace {
                     part
                 };
                 keys[group.streams[j]] = key;
+
+                if extra > 0 {
+                    clears[group.streams[j]] = self.0[end + c.count * width + code];
+                }
             }
         }
 
-        layout.lift(g, f, x, scale, |v, k| layout.slots[v].quantity(keys[k]));
+        layout.lift(g, f, x, scale, |v, k| {
+            let slot = layout.slots[v];
+
+            if layout.dedicated & (1 << v) != 0 && clears[k] & (1 << slot.day) != 0 {
+                None
+            } else {
+                Some(slot.quantity(keys[k]))
+            }
+        });
     }
 }
 
@@ -166,7 +185,8 @@ impl Layout {
         f: &Fleet,
         x: &mut [f64],
         scale: i64,
-        quantity: impl Fn(usize, usize) -> usize,
+        // None clears every outstanding unit on a dedicated truck.
+        quantity: impl Fn(usize, usize) -> Option<usize>,
     ) {
         let mut delivered = [[0i64; PERIODS]; PRODUCTS];
 
@@ -179,13 +199,15 @@ impl Layout {
                 let mut sent = 0;
 
                 for (v, slot) in self.slots[..self.n].iter().enumerate() {
-                    let amount = quantity(v, k) as i64 * factor;
                     let t = slot.day;
+                    let b = &f.balances[t * f.n + k];
+                    let amount = quantity(v, k)
+                        .map_or(b.amount as i64 * scale - sent, |q| q as i64 * factor);
+
                     let stop = &f.stops[c.stops[t][slot.id] as usize];
                     x[stop.columns[j] as usize] = amount as f64;
                     sent += amount;
                     delivered[p.stock][t] += amount;
-                    let b = &f.balances[t * f.n + k];
                     x[b.column] = (b.amount as i64 * scale - sent) as f64;
                 }
             }
@@ -246,6 +268,11 @@ fn allocate(f: &Fleet, data: &Trucks, x: &mut [f64], stop: &dyn Fn() -> bool) ->
     if data.scale == 0 || left.pools & right.pools != 0 {
         return None;
     }
+    if let Some([a, b]) = dedicated::reserve(f, data, [&left, &right])
+        && let Some(bill) = by_vehicle(f, data, &a, &b, x, stop)
+    {
+        return Some(bill);
+    }
     if left.n > SUBSET_BITS
         || left.index().is_none()
         || right.index().is_none()
@@ -289,7 +316,15 @@ fn by_vehicle(
     };
     let right_path = table.fill(f, right, b, stop)?;
 
-    let mut best = vec![(0i64, 0usize); 1 << right.n];
+    // With two dedicated vehicles at most one truck per date
+    // remains shared. The date alone then identifies it.
+    let bits = if right.dedicated != 0 {
+        f.days
+    } else {
+        right.n
+    };
+
+    let mut best = vec![(0i64, 0usize); 1 << bits];
     let full = best.len() - 1;
     let factor = data.scale / right.units;
 

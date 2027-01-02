@@ -622,7 +622,7 @@ pub(super) fn solve<const DIRECT: usize>(
 
     for (i, layout) in layouts.iter().enumerate() {
         layout.lift(&data.classes[i], f, x, data.scale, |v, k| {
-            search.sides[i].axes[k].amount(search.answer[i][v] as usize)
+            Some(search.sides[i].axes[k].amount(search.answer[i][v] as usize))
         });
     }
 
