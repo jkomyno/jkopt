@@ -466,9 +466,18 @@ assignment LP](benchmarks/assignment.tsv) passed independent checks at
   [previous pivot increases](benchmarks/milp-combined.md#sample-with-a-one-second-limit)
   fell. The 63 combined orders needed 4.03% fewer instructions
   and 1.70% fewer pivots. The last 12 held all 288 audited checks.
-- [ ] **Reduce extra work on the combined layouts.** Two `dell`
-  orders (`65534886` and `977450117`) used 13 and three extra
-  pivots. Of [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
+- [x] **Propagate whole lots before solving an LP.** All
+  [700 production trials](benchmarks/milp-lot-network.md) closed
+  at the root with zero pivots. This also removed all 16,486 pivots
+  on 63 orders of `dell` including `65534886`. A separate probe at
+  `977450117` went from 271 to zero. No pair among 1,607 probes
+  increased requests, bytes or peak live memory.
+- [ ] **Recover a split balance with fine decimal prices.** Across
+  [62 sample passes](benchmarks/milp-lot-network.md#public-panels)
+  both builds held 1,487/1,488 audited. `neos-3627168-kasai` at
+  `472176381` timed out. Both fixed-budget replays failed at 31 LPs.
+- [ ] **Reduce extra work on the combined layouts.** Of
+  [528 sample probes](benchmarks/milp-price-shifts.md#heap-measurements)
   at 128 LPs, 77 requested more bytes and 22 had higher peaks.
   At 64 LPs without a deadline `neos-4954672-berkel` gave a
   numerical error at `337918289` in both builds. Separately,

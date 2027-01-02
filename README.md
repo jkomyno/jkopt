@@ -180,6 +180,13 @@ at 18,014,136 bytes.
 | 72 with [transferred costs](benchmarks/milp-shipments.md#wider-controls) | 53/72 | 56/72 |
 | 72 with transfers and other changes | 50/72 | 53/72 |
 
+Tightening integer bounds before the first LP raised accepted results
+from 12 to 700 on [700 production trials](benchmarks/milp-lot-network.md)
+at a one-LP limit. It removed all 16,486 pivots on 63 rewrites of
+`dell`. None of the 1,607 paired probes used more heap memory.
+On 62 sample passes that change held 1,487/1,488 audited. Both builds
+timed out on one new layout of `neos-3627168-kasai`.
+
 On [63 combined rewrites](benchmarks/milp-price-shifts.md) of the sample,
 recovering exact prices closed the remaining timeout. CPU instructions
 fell 4.03% and pivots 1.70%. One run used 13 extra pivots. In 528 probes
