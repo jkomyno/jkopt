@@ -2644,7 +2644,17 @@ fn search(
         && result.incumbent.is_none()
         && !expired()
         && let Some(smaller) = projection.or_else(|| {
-            reduce::compress(scaled.as_ref().unwrap_or(problem), integer_columns, expired)
+            let p = scaled.as_ref().unwrap_or(problem);
+
+            // Warm branch prices refer to individual columns, while a
+            // signed total can have several distinct representatives.
+            if indicators.is_none()
+                && learning.is_none()
+                && let Some(r) = reduce::aggregate(p, integer_columns, expired)
+            {
+                return Some(r);
+            }
+            reduce::compress(p, integer_columns, expired)
         })
     {
         let tolerance = settings.tolerance.min(1e-8);

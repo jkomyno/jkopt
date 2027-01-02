@@ -515,9 +515,7 @@ pub(in crate::pdlp::milp) fn aliases(
         problem,
         integers: ids.iter().map(|&j| links[j].source as usize).collect(),
         columns,
-        values: Vec::new(),
-        copies,
-        singletons: Vec::new(),
+        restore: super::Restore::Copies(copies),
     })
 }
 

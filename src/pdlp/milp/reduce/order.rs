@@ -251,9 +251,7 @@ pub(in crate::pdlp::milp) fn schedule(
         problem,
         integers: (0..n).collect(),
         columns,
-        values: Vec::new(),
-        copies: Vec::new(),
-        singletons: Vec::new(),
+        restore: super::Restore::Permutation,
     })
 }
 

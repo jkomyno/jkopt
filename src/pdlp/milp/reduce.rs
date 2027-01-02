@@ -9,10 +9,12 @@ mod aliases;
 mod order;
 mod origins;
 mod singletons;
+mod totals;
 
 pub(super) use aliases::aliases;
 pub(super) use order::schedule;
 pub(super) use origins::{consecutive, movable, move_point, shifted, translate, translate_early};
+pub(super) use totals::aggregate;
 
 pub(super) use singletons::{
     COMPLETION_LIMIT, alternate, complete, project, project_discrete_total, search_time,
@@ -27,24 +29,38 @@ struct CopyColumn {
     factor: aliases::Factor,
 }
 
+// Each reduction records exactly one way to recover the original point.
+enum Restore {
+    Fixed(Vec<f64>),
+    Permutation,
+    Copies(Vec<CopyColumn>),
+    Singletons(Vec<singletons::Singleton>),
+    Totals(Vec<totals::Member>),
+}
+
 pub(super) struct Reduced {
     pub problem: Problem,
     pub integers: Vec<usize>,
     pub columns: Vec<usize>,
-    values: Vec<f64>,
-    copies: Vec<CopyColumn>,
-    singletons: Vec<singletons::Singleton>,
+    restore: Restore,
 }
 
 impl Reduced {
     pub fn restrict(&self, point: &super::Incumbent) -> Option<super::Incumbent> {
-        let x = self.columns.iter().map(|&j| point.x[j]).collect();
+        let mut x: Vec<_> = self.columns.iter().map(|&j| point.x[j]).collect();
+
+        if let Restore::Totals(group) = &self.restore {
+            for m in group {
+                x[m.total as usize] += m.signed(point.x[m.column as usize]);
+            }
+        }
+
         super::candidate(&self.problem, x, &self.integers, 0.)
             .filter(|reduced| reduced.objective == point.objective)
     }
 
     pub fn removed_singletons(&self) -> bool {
-        !self.singletons.is_empty()
+        matches!(&self.restore, Restore::Singletons(group) if !group.is_empty())
     }
 
     pub fn expand_error(&self, error: MilpError) -> MilpError {
@@ -61,32 +77,66 @@ impl Reduced {
     pub fn expand_at(
         mut self,
         parent: &Problem,
-        free: Vec<f64>,
+        mut free: Vec<f64>,
         mut cost: Option<&mut f64>,
     ) -> Vec<f64> {
         // Only fixed columns need values saved through search. For
         // a projection, reserve the original point only if one exists.
-        if self.values.is_empty() {
-            self.values = vec![0.; parent.num_vars()];
+        let mut values = match &mut self.restore {
+            Restore::Fixed(values) => std::mem::take(values),
+            _ => vec![0.; parent.num_vars()],
+        };
+
+        if let Restore::Totals(group) = &self.restore {
+            totals::distribute(group, &self.columns, parent, &mut free, &mut values);
         }
         for (&j, x) in self.columns.iter().zip(free) {
-            self.values[j] = x;
+            values[j] = x;
         }
 
+        match self.restore {
+            Restore::Copies(group) => CopyColumn::restore(group, parent, &mut values, cost),
+            Restore::Singletons(group) => {
+                let mut rounded = false;
+
+                for pivot in &group {
+                    rounded |=
+                        pivot.restore(parent, &mut values, parent.objective(), cost.as_deref_mut());
+                }
+
+                if rounded && self.columns.len() > self.integers.len() {
+                    singletons::align(
+                        parent,
+                        self.integers.iter().map(|&k| self.columns[k]),
+                        &group,
+                        parent.objective(),
+                        &mut values,
+                    );
+                }
+            }
+            _ => {}
+        }
+
+        values
+    }
+}
+
+impl CopyColumn {
+    fn restore(group: Vec<Self>, parent: &Problem, values: &mut [f64], cost: Option<&mut f64>) {
         let mut charge = None;
         let mut largest = 0.;
 
-        for copy in self.copies {
+        for copy in group {
             let j = copy.column as usize;
-            let source = self.values[copy.source as usize];
-            self.values[j] = copy.factor.restore(source);
+            let source = values[copy.source as usize];
+            values[j] = copy.factor.restore(source);
 
             // If a nonintegral unit conversion rounds a charged
             // coordinate, try the adjacent value with most leverage.
             let price = parent.objective()[j];
 
             if price != 0. && copy.factor.apply(source).is_none() {
-                let amount = (price * self.values[j]).abs();
+                let amount = (price * values[j]).abs();
 
                 if amount > largest {
                     largest = amount;
@@ -95,41 +145,18 @@ impl Reduced {
             }
         }
 
-        if let (Some(j), Some(target)) = (charge, cost.as_deref_mut()) {
-            self.values[j] = priced_value(
-                self.values[j],
+        if let (Some(j), Some(target)) = (charge, cost) {
+            values[j] = priced_value(
+                values[j],
                 parent.objective()[j],
                 parent.sense(),
                 target,
                 |x| {
-                    self.values[j] = x;
-                    super::point_objective(parent, &self.values)
+                    values[j] = x;
+                    super::point_objective(parent, values)
                 },
             );
         }
-
-        let mut rounded = false;
-
-        for pivot in &self.singletons {
-            rounded |= pivot.restore(
-                parent,
-                &mut self.values,
-                parent.objective(),
-                cost.as_deref_mut(),
-            );
-        }
-
-        if rounded && self.columns.len() > self.integers.len() {
-            singletons::align(
-                parent,
-                self.integers.iter().map(|&k| self.columns[k]),
-                &self.singletons,
-                parent.objective(),
-                &mut self.values,
-            );
-        }
-
-        self.values
     }
 }
 
@@ -334,9 +361,7 @@ fn collapse_copies(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Optio
         problem,
         integers: (0..columns.len()).collect(),
         columns,
-        values: Vec::new(),
-        copies,
-        singletons: Vec::new(),
+        restore: Restore::Copies(copies),
     })
 }
 
@@ -582,9 +607,7 @@ pub(super) fn compress(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> O
         problem,
         integers,
         columns,
-        values: lo,
-        copies: Vec::new(),
-        singletons: Vec::new(),
+        restore: Restore::Fixed(lo),
     })
 }
 

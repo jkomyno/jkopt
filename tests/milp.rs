@@ -1328,28 +1328,52 @@ fn crossover_seeds_a_fractional_root_without_fixing_its_children() {
     assert_eq!(full.incumbent.unwrap().objective, 1.);
 }
 
-#[test]
-fn feasibility_projection_charges_sweeps_and_keeps_branch_bounds() {
-    // The midpoint satisfies all rows. Fixing the last bit to one leaves
-    // 2/5 on the first five bits, violating x0 + x1 >= 1.
-    let p = Problem::minimize(
+fn binary_totals(distinct: bool) -> Problem {
+    // The five extra rows repeat box bounds when testing the branch path.
+    // Otherwise the constraints only use x0 + x1 and x2 + ... + x5.
+    let (rows, cap) = if distinct { (5, 1.) } else { (0, 0.) };
+    Problem::minimize(
         vec![0.; 6],
         Csr::from_triplets(
             7,
             6,
-            (0..6).map(|j| (0, j, 1.)).chain([(1, 0, 1.), (1, 1, 1.)]),
+            (0..6)
+                .map(|j| (0, j, 1.))
+                .chain([(1, 0, 1.), (1, 1, 1.)])
+                .chain((0..rows).map(|j| (2 + j, j, 1.))),
         )
         .unwrap(),
         Bounds::new(
             vec![3., 1., 0., 0., 0., 0., 0.],
-            vec![3., 2., 0., 0., 0., 0., 0.],
+            vec![3., 2., cap, cap, cap, cap, cap],
         )
         .unwrap(),
         Bounds::new(vec![0.; 6], vec![1.; 6]).unwrap(),
     )
     .unwrap()
     .with_offset(-7.)
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn aggregate_identical_integer_columns_before_branching() {
+    let p = binary_totals(false);
+    let root = solve_milp(&p, &[0, 1, 2, 3, 4, 5], Settings::default(), 1).unwrap();
+    assert_eq!(root.status, MilpStatus::Optimal);
+    assert!(root.nodes <= 1);
+    assert_eq!(root.best_bound, Some(-7.));
+    let point = root.incumbent.unwrap();
+    assert_eq!(point.violation, 0.);
+    assert_eq!(point.objective, -7.);
+    assert_eq!(point.x.iter().sum::<f64>(), 3.);
+    assert!(point.x[0] + point.x[1] >= 1.);
+}
+
+#[test]
+fn feasibility_projection_charges_sweeps_and_keeps_branch_bounds() {
+    // The midpoint satisfies all rows. Fixing the last bit to one leaves
+    // 2/5 on the first five bits, violating x0 + x1 >= 1.
+    let p = binary_totals(true);
 
     let solve = |nodes, iteration_limit| {
         solve_milp(
