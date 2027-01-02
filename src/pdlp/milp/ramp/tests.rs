@@ -381,3 +381,15 @@ fn profiles_price_shifted_output_in_both_senses() {
         assert_eq!(answer.violation, 0.);
     }
 }
+
+#[test]
+fn balance_activities_only_for_linked_totals() {
+    for seed in 289..337 {
+        let t = build(seed, true);
+        let (p, ids, _) = change(&t, seed);
+        assert!(super::linked_totals(&p, &ids));
+        assert!(!super::linked_totals(&p, &[]));
+        let changed = super::units::reprice(&t.p, |_| 1.);
+        assert!(!super::linked_totals(&changed, &t.ids));
+    }
+}

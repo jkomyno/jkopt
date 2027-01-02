@@ -10,6 +10,7 @@
 use super::{Incumbent, Problem, assess_point, rounding, units, wide_bits};
 use join::{Input, Join, Plans};
 use model::Model;
+pub(super) use model::linked_totals;
 use price::{FREE, Prices, Range, Window};
 use rounding::{product, sum};
 

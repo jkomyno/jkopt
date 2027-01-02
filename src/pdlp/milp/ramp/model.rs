@@ -4,7 +4,7 @@
 use super::super::reduce::{consecutive, shifted};
 use super::{Problem, rounding, units};
 
-const MAX_STAGES: usize = 16;
+pub(super) const MAX_STAGES: usize = 16;
 const MAX_COLUMNS: usize = 8192;
 
 #[derive(Clone, Copy)]
@@ -251,6 +251,73 @@ fn packing(p: &Problem, i: usize, sign: &mut [f64]) -> Option<f64> {
     None
 }
 
+fn switches(p: &Problem, ids: &[usize], binary: &mut [bool]) -> Option<usize> {
+    let count = p.num_vars().checked_sub(ids.len())?;
+
+    if !(2..=MAX_STAGES).contains(&count)
+        || ids.len() < 4
+        || p.num_vars() > MAX_COLUMNS
+        || p.num_rows() > 4096
+        || p.constraints().nnz() > 200_000
+    {
+        return None;
+    }
+    let vars = p.var_bounds();
+
+    for &j in ids {
+        if !consecutive(vars.lower()[j], vars.upper()[j]) {
+            return None;
+        }
+        binary[j] = true;
+    }
+
+    Some(count)
+}
+
+// Packing rows count choices while definitions measure amounts.
+// Balance the activities and keep the columns in their input units.
+// This test selects a pivot order only. The actual production
+// search will still need a chain, exact definitions and valid prices.
+pub(in crate::pdlp::milp) fn linked_totals(p: &Problem, ids: &[usize]) -> bool {
+    let mut binary = [false; MAX_COLUMNS];
+    let Some(count) = switches(p, ids, &mut binary) else {
+        return false;
+    };
+
+    let mut seen = [usize::MAX; MAX_STAGES];
+    let mut outputs = 0;
+    let mut links = 0;
+    let mut packing = false;
+
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+
+        if cols.len() < 2 {
+            continue;
+        }
+
+        let mut totals = cols.iter().filter(|&&j| !binary[j as usize]);
+        let Some(&j) = totals.next() else {
+            packing = packing || a.iter().all(|v| v.abs() == a[0].abs());
+            continue;
+        };
+
+        if totals.next().is_some() {
+            if cols.len() == 2 && a[0].signum() != a[1].signum() {
+                links += 1;
+            }
+        } else if !seen[..outputs].contains(&(j as usize)) {
+            if p.objective()[j as usize] != 0. {
+                return false;
+            }
+            seen[outputs] = j as usize;
+            outputs += 1;
+        }
+    }
+
+    outputs == count && links + 1 >= count && packing
+}
+
 impl Model {
     pub fn lower(&self, p: &Problem, j: usize) -> f64 {
         let l = p.var_bounds().lower()[j];
@@ -272,31 +339,20 @@ impl Model {
         dual: Option<&[f64]>,
     ) -> Option<(Self, Vec<f64>, Vec<u8>)> {
         let n = p.num_vars();
-        let count = n.checked_sub(ids.len())?;
+        let mut bin = [false; MAX_COLUMNS];
+        let count = switches(p, ids, &mut bin)?;
 
-        if !(2..=MAX_STAGES).contains(&count)
-            || ids.len() < 4
-            || n > MAX_COLUMNS
-            || p.num_rows() > 4096
-            || dual.is_some_and(|ys| ys.len() != p.num_rows())
+        if dual.is_some_and(|ys| ys.len() != p.num_rows())
             || (dual.is_none() && ids.len() > count * 64)
-            || p.constraints().nnz() > 200_000
         {
             return None;
         }
-        let vars = p.var_bounds();
-        let mut bin = [false; MAX_COLUMNS];
 
-        for &j in ids {
-            if !consecutive(vars.lower()[j], vars.upper()[j]) {
-                return None;
-            }
-            bin[j] = true;
-        }
+        let vars = p.var_bounds();
         let mut stages = chain(p, &bin, dual, count)?;
         let mut defs: [Option<Definition>; MAX_STAGES] = [None; MAX_STAGES];
-        let mut bits = Vec::new();
-        let mut sides = Vec::new();
+        let mut bits = Vec::with_capacity(p.num_rows());
+        let mut sides = Vec::with_capacity(2 * count);
 
         for i in 0..p.num_rows() {
             let (cols, vs) = p.constraints().row(i);
@@ -343,6 +399,8 @@ impl Model {
             }
 
             let (cols, a) = p.constraints().row(def.row);
+            stage.choices.reserve_exact(cols.len() - 1);
+
             let mut total = 0.;
 
             for (&raw, &v) in cols.iter().zip(a) {
@@ -389,7 +447,7 @@ impl Model {
             previous = def.base;
         }
 
-        let mut packs = Vec::new();
+        let mut packs = Vec::with_capacity(bits.len());
 
         for row in bits {
             if let Some(scale) = packing(p, row, &mut sign) {

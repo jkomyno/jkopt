@@ -2832,8 +2832,24 @@ fn search(
     });
 
     let problem = projected.as_ref().unwrap_or(problem);
-    let mut solver =
-        Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?;
+    let mut solver = if main_tree
+        && indicators.is_none()
+        && hint.is_none()
+        && ramp::linked_totals(problem, integer_columns)
+    {
+        use super::simplex::{DualPricing, Scaling, Simplex};
+        super::auto::validate_lp(problem, &settings).map_err(MilpError::Relaxation)?;
+        let simplex = Simplex::priced(
+            problem,
+            settings.iteration_limit,
+            Scaling::Row,
+            DualPricing::Exact,
+        )
+        .map_err(MilpError::Relaxation)?;
+        Solver::with_simplex(problem, settings.clone(), simplex)
+    } else {
+        Solver::new_simplex(problem, settings.clone()).map_err(MilpError::Relaxation)?
+    };
     solver
         .set_row_bounds(cuts.rows.clone())
         .expect("same number of rows");
@@ -3601,8 +3617,11 @@ fn search(
                         control.record_root(sign * bound);
                     }
 
+                    // A cold restart still produces the first usable
+                    // prices at this root. Extra cut rows do not belong
+                    // to the output model.
                     if at_root
-                        && result.nodes == 1
+                        && lp.y.len() == original.num_rows()
                         && main_tree
                         && indicators.is_none()
                         && !dominated(bound, best)

@@ -207,7 +207,6 @@ pub(super) enum DualPricing {
 pub(super) enum Scaling {
     #[default]
     Automatic,
-    #[cfg(feature = "direct")]
     Row,
     #[cfg(feature = "direct")]
     Groups,
@@ -621,7 +620,6 @@ impl Simplex {
 
         let mut simplex = match scaling {
             Scaling::Automatic => Self::equilibrate(problem, row_norm.then_some(1.), wide)?,
-            #[cfg(feature = "direct")]
             Scaling::Row => Self::equilibrate(problem, Some(1.), false)?,
             // Weight equality violations twice as heavily after seeding unit sums.
             #[cfg(feature = "direct")]
