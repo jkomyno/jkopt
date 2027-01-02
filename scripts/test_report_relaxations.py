@@ -40,6 +40,12 @@ class RelaxationControls(unittest.TestCase):
             ("cutoffs", "maros", "maros", 2),
             ("reprice", "maros", "maros", 2),
             ("buffers", "maros", "maros", 2),
+            ("pricing", "initial-simplex", "simplex", 4),
+            ("pricing", "initial-auto", "auto", 4),
+            ("pricing", "trim-maros", "maros", 2),
+            ("pricing", "final-simplex", "simplex", 4),
+            ("pricing", "final-auto", "auto", 4),
+            ("pricing", "maros", "maros", 2),
         ):
             with self.subTest(study=study, series=series):
                 records = rows(RESULTS / study / "controls" / f"{series}.tsv")
@@ -84,6 +90,9 @@ class RelaxationControls(unittest.TestCase):
 
     def test_netlib_heap_unchanged_with_pivot_recovery(self):
         self.check_same_heap("reprice")
+
+    def test_netlib_heap_unchanged_with_sparse_prices(self):
+        self.check_same_heap("pricing")
 
     def check_same_heap(self, study):
         path = RESULTS / study / "controls"

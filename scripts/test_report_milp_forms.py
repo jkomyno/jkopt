@@ -381,12 +381,22 @@ class SavedComparisons(unittest.TestCase):
         self.check_compact_changes(TABLES / "cutoffs", {1: 6, 0: 12, -1: 9, "cost": 2})
 
     def test_pivot_recovery(self):
+        self.check_saved_suite("reprice", 70, (1565, 1619, 1564, 1618))
+        self.check_pricing_pairs("reprice", {
+            ("previous-mixed", "NodeLimit", "3916"),
+            ("previous-retry", "Optimal", "8398"),
+        })
+
+    def test_sparse_prices(self):
+        self.check_saved_suite("pricing", 70, (1565, 1619, 1565, 1619))
+        self.check_pricing_pairs("pricing", set())
+
+    def check_pricing_pairs(self, study, changes):
         import csv
         from saved_milp import TABLES
 
-        self.check_saved_suite("reprice", 70, (1565, 1619, 1564, 1618))
-        self.check_sample_layouts("reprice", 30, 23)
-        directory = TABLES / "reprice"
+        self.check_sample_layouts(study, 30, 23)
+        directory = TABLES / study
         seen = set()
         recovered = set()
         with (directory / "runs.tsv").open() as manifest:
@@ -414,8 +424,7 @@ class SavedComparisons(unittest.TestCase):
                         for key in ("status", "objective", "bound", "residual", "nodes", "iterations"):
                             self.assertEqual(a[key], b[key], (tag, key))
         self.assertEqual(len(seen), 521)
-        self.assertEqual(recovered, {("previous-mixed", "NodeLimit", "3916"),
-                                     ("previous-retry", "Optimal", "8398")})
+        self.assertEqual(recovered, changes)
 
     def test_production_plans(self):
         import csv

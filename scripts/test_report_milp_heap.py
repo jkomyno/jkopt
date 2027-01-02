@@ -786,6 +786,9 @@ class HeapRecord(unittest.TestCase):
         self.check_replays("cutoffs", 50, 60, 1277, (12, 10257))
         self.check_replays("large-loads", 48, 63, 2067, (260277, 64205))
 
+    def test_sparse_prices_heap(self):
+        self.check_replays("pricing", 38, 47, 432, (0, 0))
+
     def check_replays(self, study, distinct, size, total, savings):
         import csv
 
@@ -799,6 +802,8 @@ class HeapRecord(unittest.TestCase):
         saved = pivots = 0
         for run, case, a, b in self.saved_pairs(study, size, (total, 0, 0, 0)):
             tag = (run["table"], case["name"])
+            if study == "pricing":
+                self.assertEqual(a, b, tag)
             if run["table"].startswith("heap-jobs-"):
                 self.check_optimum(case, a, tag)
                 self.check_optimum(case, b, tag)

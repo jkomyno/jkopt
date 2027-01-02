@@ -1,0 +1,3 @@
+round	form	order	manifest	name	build	position	status	reference_status	reference	audited_reference	sense	objective	bound	gap	residual	nodes	iterations	node_limit	limit_s	tolerance	instructions	cycles	peak_mib	first_incumbent_s	solve_s	wall_s	accepted	audited	check	audited_check	detail	complemented
+1	mixed	3115630	miplib	gmu-35-50	jkopt	1	Optimal	opt	-2607958.33	-2607958.33	min	-2.6079583300000001e6	-2.6079583300000001e6	0.0	6.9633188104489818e-13	1	4495	2	1	1e-08	536386715	159692245	10.19	0.004313334	0.048432875	0.416513	1	1				0
+1	mixed	3115630	miplib	gmu-35-50	baseline	2	Optimal	opt	-2607958.33	-2607958.33	min	-2.6079583300000001e6	-2.6079583300000001e6	0.0	6.9633188104489818e-13	1	4495	2	1	1e-08	526779152	149695033	9.62	0.000924000	0.029578041	0.036854	1	1				0
