@@ -193,7 +193,7 @@ impl Trucks {
                 if pass > 0 && budget.nodes == 0 {
                     break 'passes;
                 }
-                let Some(mut p) = side.price(self, allow, &mut work, budget) else {
+                let Some(mut p) = side.price(self, allow, prices[0][j], &mut work, budget) else {
                     if pass == 0 || (budget.stop)() {
                         return None;
                     }

@@ -118,6 +118,7 @@ impl Class {
         &self,
         data: &Trucks,
         allow: u16,
+        warm: Prices,
         work: &mut Work,
         budget: &mut Budget<'_>,
     ) -> Option<Prices> {
@@ -157,7 +158,7 @@ impl Class {
             ..Default::default()
         };
 
-        for _ in 0..ROUNDS {
+        for round in 0..ROUNDS {
             if !budget.step() || (budget.stop)() {
                 return None;
             }
@@ -171,11 +172,19 @@ impl Class {
                         .clamp(0., (1u64 << 31) as f64) as i64
                 })
             };
-            let mut prices = Prices {
-                stock: goods.map(tick),
-                truck: truck.map(tick),
-                bound: 0,
+            // The first pass priced all dates. Its tariffs often
+            // already identify the plans relevant to a restricted
+            // calendar. Omitted dates receive no capacity rebate.
+            let mut prices = if round == 0 {
+                warm
+            } else {
+                Prices {
+                    stock: goods.map(tick),
+                    truck: truck.map(tick),
+                    bound: 0,
+                }
             };
+
             let mut value = self.base * UNIT - prices.rebate(self, data, allow);
             let start = work.columns.len();
 
