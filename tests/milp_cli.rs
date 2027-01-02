@@ -45,14 +45,30 @@ fn require_a_deliberate_relaxation() {
     assert!(report.contains("Optimal"));
     assert_eq!(objective(&report), 0.);
 
-    // Pricing the continuous variable keeps a genuine gap at the same limit.
+    // Pricing the continuous variable leaves a gap after the two LP
+    // pivots. The objective alone no longer puts the bound on a grid.
     std::fs::write(&path, model.replace("y cap", "y cost -0.25 cap")).unwrap();
 
-    let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
+    let (code, report) = solve(&[
+        "--method",
+        "milp",
+        "--node-limit",
+        "1",
+        "--iteration-limit",
+        "2",
+    ]);
     assert_eq!(code, 1);
     assert!(report.contains("NodeLimit"));
     assert_eq!(objective(&report), -0.25);
     assert!(report.contains("best bound  -5.0000000000000000e-1"));
+
+    // Two price checks close both children without starting another LP.
+    let (code, report) = solve(&["--method", "milp", "--node-limit", "1"]);
+    assert_eq!(code, 0);
+    assert!(report.contains("Optimal"));
+    assert_eq!(objective(&report), -0.25);
+    assert!(report.contains("best bound  -2.5000000000000000e-1"));
+    assert!(report.contains("iterations  4"));
     std::fs::remove_file(path).unwrap();
 }
 
