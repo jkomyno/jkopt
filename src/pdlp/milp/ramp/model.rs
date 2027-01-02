@@ -30,6 +30,7 @@ pub(super) struct Packing {
 pub(super) struct Model {
     pub stages: Vec<Stage>,
     pub packs: Vec<Packing>,
+    pub degree: Vec<u16>,
     pub targets: Vec<f64>,
     pub upper: Vec<f64>,
     pub sides: Vec<usize>,
@@ -450,6 +451,7 @@ impl Model {
             Self {
                 stages,
                 packs,
+                degree,
                 targets,
                 upper,
                 sides,

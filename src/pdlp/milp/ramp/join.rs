@@ -274,7 +274,11 @@ impl Join {
         }
         for (g, &fee) in m.packs.iter().zip(&df.fees) {
             let mut set = 0_u128;
-            let mut later = false;
+            // Leaving this row open now costs at least the cheaper of
+            // an empty packing and a share of a future choice. This
+            // bound only orders and filters this list. The next period
+            // will recompute it after committing the actual decisions.
+            let mut fee = fee;
 
             for &j in p.constraints().row(g.row).0 {
                 let j = j as usize;
@@ -284,8 +288,10 @@ impl Join {
                 }
                 if self.pos[j] != u8::MAX {
                     set |= 1_u128 << self.pos[j];
-                } else if df.states[j] != 0 {
-                    later = true;
+                } else if df.states[j] == 1 {
+                    fee = 0.;
+                } else if df.states[j] == FREE {
+                    fee = fee.min(df.deferred[j]);
                 }
             }
             let mut bits = set;
@@ -298,17 +304,13 @@ impl Join {
             let fee = if let Some(j) = g.residual
                 && self.pos[j] == RESIDUAL
             {
-                if later {
-                    return None;
-                }
-
                 out.defaults.push((j, set));
                 df.cost[j].max(0.)
             } else {
                 fee
             };
 
-            if !later && fee > 0. {
+            if fee > 0. {
                 if set != 0 {
                     self.fees.push((set, fee));
                 } else {

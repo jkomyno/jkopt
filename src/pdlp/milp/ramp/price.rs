@@ -50,6 +50,7 @@ pub(super) struct Prices {
     pub base: f64,
     pub cost: Vec<f64>,
     pub fees: Vec<f64>,
+    pub deferred: Vec<f64>,
     pub states: Vec<u8>,
 }
 
@@ -171,11 +172,28 @@ impl Prices {
             }
         }
 
+        // A later choice may fill several packings. Split its loss
+        // among them once, rounding down to keep the sum admissible.
+        let deferred = cost
+            .iter()
+            .zip(&m.degree)
+            .map(|(&c, &d)| {
+                if d == 0 || c <= 0. {
+                    0.
+                } else if d == 1 {
+                    c
+                } else {
+                    quotient(c, f64::from(d)).0.max(0.)
+                }
+            })
+            .collect();
+
         lower.is_finite().then(|| Self {
             lower,
             base,
             cost,
             fees,
+            deferred,
             states: vec![FREE; p.num_vars()],
         })
     }
