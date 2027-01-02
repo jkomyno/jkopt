@@ -34,8 +34,6 @@ impl Master {
     fn new(n: usize, quantity: Row, columns: &mut Vec<Column>) -> Self {
         let mut inverse = [[0.; M]; M];
 
-        columns.clear();
-
         for (i, row) in inverse.iter_mut().enumerate().take(n) {
             row[i] = 1.;
             columns.push(Column {
@@ -149,6 +147,10 @@ impl Class {
         // The variables are amounts of candidate service plans.
         // Slack columns start in the basis. Each customer chooses
         // at most one plan, with each scarce resource priced once.
+        // Reuse the same allocation across both classes and all
+        // masks. Allow for slacks and two rounds of plan pairs.
+        work.columns.clear();
+        work.columns.reserve(k + 4 * n);
         let mut lp = Master::new(k, qty, &mut work.columns);
         let mut best = Prices {
             bound: i64::MIN,
@@ -178,39 +180,44 @@ impl Class {
             let start = work.columns.len();
 
             for (i, c) in self.customers.iter().enumerate() {
-                let mut top = 0;
-                let mut plan = Plan::default();
+                // Give the master an alternate plan when a scarce
+                // resource prices the first choice out. Only the
+                // strongest profit contributes to the exact bound.
+                let mut plans = [(0, Plan::default()); 2];
                 c.profiles(data.days, allow, prices, 1, |p, v| {
-                    if v > top {
-                        top = v;
-                        plan = p;
+                    if v > plans[0].0 {
+                        plans = [(v, p), plans[0]];
+                    } else if v > plans[1].0 {
+                        plans[1] = (v, p);
                     }
                 });
-                value -= top;
+                value -= plans[0].0;
 
-                if top <= 0 {
-                    continue;
-                }
-
-                let usage = c.usage(data.days, plan, prices);
-                let mut col = Column {
-                    profit: usage.profit as f64,
-                    ..Default::default()
-                };
-                col.a[i] = 1.;
-
-                for (j, k) in goods.iter().enumerate() {
-                    if let Some(index) = k {
-                        col.a[*index] = usage.goods[j] as f64;
+                for (gain, plan) in plans {
+                    if gain == 0 {
+                        break;
                     }
-                }
-                for (t, k) in truck.iter().enumerate() {
-                    if let Some(index) = k {
-                        col.a[*index] = usage.volume[t] as f64;
+
+                    let usage = c.usage(data.days, plan, prices);
+                    let mut col = Column {
+                        profit: usage.profit as f64,
+                        ..Default::default()
+                    };
+                    col.a[i] = 1.;
+
+                    for (j, k) in goods.iter().enumerate() {
+                        if let Some(index) = k {
+                            col.a[*index] = usage.goods[j] as f64;
+                        }
                     }
-                }
-                if col.profit - dot(&lp.price, &col.a, lp.n) > 1e-4 {
-                    work.columns.push(col);
+                    for (t, k) in truck.iter().enumerate() {
+                        if let Some(index) = k {
+                            col.a[*index] = usage.volume[t] as f64;
+                        }
+                    }
+                    if col.profit - dot(&lp.price, &col.a, lp.n) > 1e-4 {
+                        work.columns.push(col);
+                    }
                 }
             }
 
