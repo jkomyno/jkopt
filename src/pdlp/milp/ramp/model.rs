@@ -127,9 +127,7 @@ fn chain(p: &Problem, binary: &[bool], dual: Option<&[f64]>, count: usize) -> Op
     let mut limit = None;
 
     for t in 0..count {
-        if (dual.is_some() && p.objective()[current] != 0.)
-            || stages.iter().any(|s: &Stage| s.total == current)
-        {
+        if stages.iter().any(|s: &Stage| s.total == current) {
             return None;
         }
         stages.push(Stage {
@@ -315,9 +313,6 @@ pub(in crate::pdlp::milp) fn linked_totals(p: &Problem, ids: &[usize]) -> bool {
                 links += 1;
             }
         } else if !seen[..outputs].contains(&(j as usize)) {
-            if p.objective()[j as usize] != 0. {
-                return false;
-            }
             seen[outputs] = j as usize;
             outputs += 1;
         }

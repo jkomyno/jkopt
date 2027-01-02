@@ -148,12 +148,23 @@ impl Search<'_> {
         }
 
         for s in &self.m.stages {
-            self.x[s.total] = rounding::rounded_pairs(
-                s.choices
-                    .iter()
-                    .map(|&j| [f64::from(self.domain[j]), self.m.targets[j]])
-                    .chain([[self.m.origin[s.total], 1.]]),
-            );
+            let terms = s
+                .choices
+                .iter()
+                .filter(|&&j| self.domain[j] == 1)
+                .map(|&j| [1., self.m.targets[j]])
+                .chain([[self.m.origin[s.total], 1.]]);
+            let value = rounding::rounded_pairs(terms.clone());
+
+            // A rounded output is enough to check feasibility, but
+            // changing a priced output could tighten the cutoff. Fall
+            // back unless its value is also exact in the input model.
+            if p.objective()[s.total] != 0.
+                && !crate::scalar::products::product_sum_sign(terms.chain([[-value, 1.]])).is_eq()
+            {
+                return None;
+            }
+            self.x[s.total] = value;
         }
         let (objective, violation) =
             assess_point(p, p.row_bounds(), &mut self.x, self.ids, self.tolerance)?;
@@ -230,6 +241,8 @@ impl Search<'_> {
         for &j in &here.forced {
             self.select(&mut prefix, j);
         }
+        let rate = self.p.sense().sign() * self.p.objective()[self.m.stages[step].total];
+
         for &(selected, total, paid) in &here.list {
             // The offers are sorted by a lower bound for this stage.
             if sum(lower, paid).0 >= self.best {
@@ -249,6 +262,12 @@ impl Search<'_> {
                 self.select(&mut next, here.choices[k]);
             }
             self.totals[step] = total;
+
+            // The origin is already in the objective constant.
+            if rate != 0. {
+                let amount = if rate > 0. { total.lo } else { total.hi };
+                next.cost = sum(next.cost, product(rate, amount).0).0;
+            }
 
             // Do not carry provisional fees for unfilled packings.
             if let Some(q) = self.m.stages[step].limit {

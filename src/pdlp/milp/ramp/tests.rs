@@ -402,7 +402,7 @@ fn balance_activities_only_for_linked_totals() {
         assert!(super::linked_totals(&p, &ids));
         assert!(!super::linked_totals(&p, &[]));
         let changed = super::units::reprice(&t.p, |_| 1.);
-        assert!(!super::linked_totals(&changed, &t.ids));
+        assert!(super::linked_totals(&changed, &t.ids));
     }
 }
 
@@ -517,5 +517,59 @@ fn profiles_preserve_used_equipment_through_gaps_and_overlaps() {
             super::profiles(&p, &ids, || false).unwrap_or_else(|| panic!("modified {seed}"));
         assert_eq!(point.objective, best, "modified {seed}");
         assert_eq!(point.violation, 0.);
+    }
+}
+
+#[test]
+fn priced_search_counts_the_transferred_output_cost() {
+    for seed in 201..329 {
+        let mut t = trial(seed);
+        let best = exhaustive(&t);
+        t.p = super::units::reprice(&t.p, |i| ((i + seed) % 7) as f64 * 0.5 - 1.5);
+        let (p, ids, y) = change(&t, seed);
+        let point = solve(&p, &ids, &y, 1e-8, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(point.objective, best, "seed {seed}");
+        assert_eq!(point.violation, 0.);
+    }
+}
+
+#[test]
+fn a_rounded_priced_output_cannot_tighten_the_cutoff() {
+    for tiny in [0.25, 2f64.powi(-54)] {
+        let p = Problem::maximize(
+            vec![4., 3., 0., 0., 1., 0.],
+            Csr::from_triplets(
+                4,
+                6,
+                [
+                    (0, 0, 1.),
+                    (0, 1, tiny),
+                    (0, 4, -1.),
+                    (1, 2, 1.),
+                    (1, 3, 1.),
+                    (1, 5, -1.),
+                    (2, 4, -1.),
+                    (2, 5, 1.),
+                    (3, 2, 1.),
+                    (3, 3, 1.),
+                ],
+            )
+            .unwrap(),
+            Bounds::new(
+                vec![0., 0., f64::NEG_INFINITY, f64::NEG_INFINITY],
+                vec![0., 0., 2., 1.],
+            )
+            .unwrap(),
+            Bounds::new(vec![0.; 6], vec![1., 1., 1., 1., 2., 2.]).unwrap(),
+        )
+        .unwrap();
+
+        let point = solve(&p, &[0, 1, 2, 3], &[0., 0., -1., 0.], 1e-8, || false);
+
+        if tiny == 0.25 {
+            assert_eq!(point.unwrap().objective, 8.25);
+        } else {
+            assert!(point.is_none());
+        }
     }
 }
