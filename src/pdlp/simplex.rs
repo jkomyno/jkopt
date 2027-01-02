@@ -1368,7 +1368,18 @@ impl Simplex {
                     }
                 }
 
-                for (&j, &a) in indices[end..].iter().zip(&entries[end..]) {
+                // Load four destinations together and preserve CSR order.
+                // The slice includes the full row when there is no long run.
+                let (columns, rest) = indices[end..].as_chunks::<4>();
+                let (values, tail) = entries[end..].as_chunks::<4>();
+
+                for (&[j0, j1, j2, j3], &[a0, a1, a2, a3]) in columns.iter().zip(values) {
+                    structural[j0 as usize] += value * a0;
+                    structural[j1 as usize] += value * a1;
+                    structural[j2 as usize] += value * a2;
+                    structural[j3 as usize] += value * a3;
+                }
+                for (&j, &a) in rest.iter().zip(tail) {
                     structural[j as usize] += value * a;
                 }
             }
@@ -3586,6 +3597,50 @@ mod tests {
         assert_eq!(start(&p), Lower);
         p.set_row_bounds(Bounds::free(3)).unwrap();
         assert_eq!(start(&p), Lower);
+    }
+
+    #[test]
+    fn sparse_prices_keep_row_order_across_runs_and_partial_blocks() {
+        let n = 96;
+
+        for extra in 0..8 {
+            let a = Csr::from_triplets(
+                5,
+                n,
+                (0..5).flat_map(|i| {
+                    (0..5)
+                        .map(|k| k * 2)
+                        .chain(16..16 + MIN_RUN)
+                        .chain((0..extra).map(|k| 36 + 3 * k))
+                        .map(move |j| (i, j, 1. + j as f64 / 8.))
+                }),
+            )
+            .unwrap();
+
+            let p = Problem::minimize(
+                vec![1.; n],
+                a,
+                Bounds::at_least(vec![0.; 5]).unwrap(),
+                Bounds::nonnegative(n),
+            )
+            .unwrap();
+            let solver = Simplex::unscaled(&p).unwrap();
+            let prices = [1e16, 1., -1e16, 0., -0.5];
+
+            let mut actual = vec![0.25; n];
+            actual.extend(prices);
+            let mut expected = actual.clone();
+
+            for (i, v) in prices.into_iter().enumerate() {
+                let (ids, coeff) = solver.matrix.rows.row(i);
+
+                for (&j, &a) in ids.iter().zip(coeff) {
+                    expected[j as usize] += v * a;
+                }
+            }
+            solver.price(&mut actual);
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]
