@@ -220,3 +220,101 @@ fn rounded_output_does_not_hide_an_exact_excess() {
         assert_eq!(&point.x[..3], &[1., 0., 0.]);
     }
 }
+
+// Map each switch to one of two consecutive integers, sometimes in
+// reverse order. Split output equations and repeat all the other rows in
+// different units. Also keep a redundant zero-output option.
+fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
+    let p = &t.p;
+    let n = p.num_vars();
+    let mut ids = t.ids.clone();
+    ids.push(n);
+
+    let mut lo = p.var_bounds().lower().to_vec();
+    let mut hi = p.var_bounds().upper().to_vec();
+
+    let mut delta = vec![0.; n];
+
+    let mut direction = vec![1.; n];
+    let mut objective = p.objective().to_vec();
+    let mut offset = p.offset();
+
+    for &j in &t.ids {
+        let rev = (seed + j).is_multiple_of(3);
+        lo[j] = ((seed + 7 * j) % 17) as f64 - 8.;
+        hi[j] = lo[j] + 1.;
+        direction[j] = if rev { -1. } else { 1. };
+        objective[j] *= direction[j];
+        delta[j] = if rev { hi[j] } else { lo[j] };
+        offset -= objective[j] * delta[j];
+    }
+    lo.push(4.);
+    hi.push(5.);
+    objective.push(0.);
+
+    let mut entries = Vec::new();
+    let mut lower = Vec::new();
+    let mut upper = Vec::new();
+    let mut y = Vec::new();
+
+    for i in 0..p.num_rows() {
+        let (cols, a) = p.constraints().row(i);
+        let shift: f64 = cols
+            .iter()
+            .zip(a)
+            .map(|(&j, &v)| v * delta[j as usize] * direction[j as usize])
+            .sum();
+
+        let l = p.row_bounds().lower()[i] + shift;
+        let u = p.row_bounds().upper()[i] + shift;
+
+        for scale in [3., -5.] {
+            let k = y.len();
+            entries.extend(
+                cols.iter()
+                    .zip(a)
+                    .map(|(&j, &v)| (k, j as usize, scale * v * direction[j as usize])),
+            );
+            let (left, right, price) = if l == u {
+                if scale > 0. {
+                    (l, f64::INFINITY, t.y[i].max(0.))
+                } else {
+                    (f64::NEG_INFINITY, u, t.y[i].min(0.))
+                }
+            } else {
+                (l, u, t.y[i] * 0.5)
+            };
+            lower.push(scale * if scale > 0. { left } else { right });
+            upper.push(scale * if scale > 0. { right } else { left });
+            y.push(price / scale);
+        }
+    }
+
+    let build = if p.sense().sign() > 0. {
+        Problem::minimize
+    } else {
+        Problem::maximize
+    };
+
+    let p = build(
+        objective,
+        Csr::from_triplets(y.len(), n + 1, entries).unwrap(),
+        Bounds::new(lower, upper).unwrap(),
+        Bounds::new(lo, hi).unwrap(),
+    )
+    .unwrap()
+    .with_offset(offset)
+    .unwrap();
+    (p, ids, y)
+}
+
+#[test]
+fn scaled_split_rows_and_shifted_switches_preserve_optima() {
+    for seed in 36..132 {
+        let t = trial(seed);
+        let (p, ids, y) = change(&t, seed);
+        let point = solve(&p, &ids, &y, 1e-8, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(point.violation, 0.);
+        assert_eq!(point.objective, exhaustive(&t), "seed {seed}");
+    }
+}

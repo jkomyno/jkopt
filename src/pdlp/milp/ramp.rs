@@ -68,7 +68,7 @@ impl Search<'_> {
         let mut lower = sign * p.offset();
 
         for &j in self.ids {
-            let value = f64::from(self.domain[j]);
+            let value = self.m.origin[j] + self.m.sign[j] * f64::from(self.domain[j]);
             self.intervals[j] = Range {
                 lo: value,
                 hi: value,
@@ -76,7 +76,7 @@ impl Search<'_> {
             self.x[j] = value;
 
             if value != 0. {
-                lower = sum(lower, sign * p.objective()[j]).0;
+                lower = sum(lower, product(sign * p.objective()[j], value).0).0;
             }
         }
         if lower >= self.best {
@@ -131,8 +131,11 @@ impl Search<'_> {
         }
 
         for s in &self.m.stages {
-            self.x[s.total] =
-                rounding::rounded_pairs(s.choices.iter().map(|&j| [self.x[j], self.m.targets[j]]));
+            self.x[s.total] = rounding::rounded_pairs(
+                s.choices
+                    .iter()
+                    .map(|&j| [f64::from(self.domain[j]), self.m.targets[j]]),
+            );
         }
         let (objective, violation) =
             assess_point(p, p.row_bounds(), &mut self.x, self.ids, self.tolerance)?;
@@ -240,7 +243,7 @@ pub(super) fn solve(
     tolerance: f64,
     stop: impl Fn() -> bool,
 ) -> Option<Incumbent> {
-    let m = Model::read(p, ids, dual)?;
+    let (m, dual, domain) = Model::read(p, ids, dual)?;
 
     if p.constraints()
         .values()
@@ -274,7 +277,7 @@ pub(super) fn solve(
         intervals: vec![Range::default(); n],
         m,
         prices,
-        domain: vec![FREE; n],
+        domain,
         x: vec![0.; n],
         tolerance,
         join: Join::default(),
@@ -289,7 +292,7 @@ pub(super) fn solve(
     // Widen the initial objective window until a complete traversal
     // finds a plan below its ceiling. No plan is reported after a
     // partial traversal. The width affects work only.
-    let scale = (lower - p.sense().sign() * p.offset()).abs().max(1.);
+    let scale = (lower - search.prices.base).abs().max(1.);
     let mut width = scale * tolerance.sqrt() * 0.5;
 
     for _ in 0..16 {

@@ -47,6 +47,7 @@ pub(super) const FREE: u8 = 2;
 
 pub(super) struct Prices {
     pub lower: f64,
+    pub base: f64,
     pub cost: Vec<f64>,
     pub fees: Vec<f64>,
     pub states: Vec<u8>,
@@ -87,8 +88,8 @@ fn spread(p: &Problem, m: &Model, prices: &mut [f64], cost: &mut [f64]) {
         for &j in p.constraints().row(group.row).0 {
             let j = j as usize;
 
-            if cost[j] < 0. {
-                most = most.max(-cost[j] / f64::from(share[j]));
+            if cost[j] * m.sign[j] < 0. {
+                most = most.max(cost[j].abs() / f64::from(share[j]));
             }
         }
         prices[group.row] -= most / group.scale;
@@ -96,19 +97,26 @@ fn spread(p: &Problem, m: &Model, prices: &mut [f64], cost: &mut [f64]) {
 }
 
 impl Prices {
-    pub fn new(p: &Problem, m: &Model, dual: &[f64]) -> Option<Self> {
+    pub fn new(p: &Problem, m: &Model, mut raw: Vec<f64>) -> Option<Self> {
         let sign = p.sense().sign();
         let rows = p.row_bounds();
         let mut lower = sign * p.offset();
         let mut cost: Vec<_> = p.objective().iter().map(|&v| v * sign).collect();
-        let mut raw = dual.to_vec();
         spread(p, m, &mut raw, &mut cost);
 
-        // All columns are nonnegative. Round each reduced cost down,
-        // then minimize that coefficient over the finite implied box.
-        for (r, &v) in cost.iter_mut().zip(p.objective()) {
-            *r = sign * v;
+        // In the coordinates x = origin + sign*z, all variables z
+        // are nonnegative. Round each reduced cost down and minimize
+        // it over the finite implied box. Keep the original rows for
+        // checking each plan.
+        for (j, (r, &v)) in cost.iter_mut().zip(p.objective()).enumerate() {
+            *r = sign * v * m.slope(j);
+
+            if m.origin[j] != 0. {
+                lower = sum(lower, product(sign * v, m.origin[j]).0).0;
+            }
         }
+
+        let base = lower;
 
         for (i, &y) in raw.iter().enumerate() {
             if y == 0. {
@@ -117,7 +125,7 @@ impl Prices {
             if !y.is_finite() || y.abs() > super::LIMIT {
                 return None;
             }
-            let b = if y > 0. {
+            let mut b = if y > 0. {
                 rows.lower()[i]
             } else {
                 rows.upper()[i]
@@ -126,13 +134,19 @@ impl Prices {
             if !b.is_finite() {
                 return None;
             }
-            lower = sum(lower, product(y, b).0).0;
+
             let (cols, vs) = p.constraints().row(i);
 
             for (&j, &a) in cols.iter().zip(vs) {
-                let v = &mut cost[j as usize];
-                *v = sum(*v, product(-y, a).0).0;
+                let j = j as usize;
+
+                if m.origin[j] != 0. {
+                    let (lo, hi) = product(-a, m.origin[j]);
+                    b = if y > 0. { sum(b, lo).0 } else { sum(b, hi).1 };
+                }
+                cost[j] = sum(cost[j], product(-y, a * m.slope(j)).0).0;
             }
+            lower = sum(lower, product(y, b).0).0;
         }
 
         let mut fees = Vec::with_capacity(m.packs.len());
@@ -152,8 +166,10 @@ impl Prices {
             }
             let x = if v < 0. {
                 m.upper[j]
-            } else {
+            } else if m.sign[j] == 0. {
                 p.var_bounds().lower()[j]
+            } else {
+                0.
             };
 
             if x != 0. {
@@ -163,6 +179,7 @@ impl Prices {
 
         lower.is_finite().then(|| Self {
             lower,
+            base,
             cost,
             fees,
             states: vec![FREE; p.num_vars()],

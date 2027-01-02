@@ -1,6 +1,7 @@
 //! Recover a path of priced inequalities between nonnegative output
 //! totals. Each total must have its own set of binary input columns.
 
+use super::super::reduce::{consecutive, shifted};
 use super::{Problem, rounding, units};
 
 const MAX_STAGES: usize = 16;
@@ -32,6 +33,8 @@ pub(super) struct Model {
     pub targets: Vec<f64>,
     pub upper: Vec<f64>,
     pub sides: Vec<usize>,
+    pub origin: Vec<f64>,
+    pub sign: Vec<f64>,
 }
 
 // A nonzero price on the upper side of a*u - b*v <= r pays
@@ -130,8 +133,108 @@ fn chain(p: &Problem, binary: &[bool], dual: &[f64], count: usize) -> Option<Vec
     Some(stages)
 }
 
+// A production equation may be written as several scaled upper and
+// lower limits. Accept the intersection only if both sides describe
+// exactly the same sum in the same integer coordinates.
+#[derive(Clone, Copy)]
+struct Definition {
+    row: usize,
+    scale: f64,
+    upper: bool,
+    lower: bool,
+}
+
+fn anchor(p: &Problem, j: usize, reverse: bool) -> f64 {
+    if reverse {
+        p.var_bounds().upper()[j]
+    } else {
+        p.var_bounds().lower()[j]
+    }
+}
+
+impl Definition {
+    fn read(p: &Problem, row: usize, total: usize, scale: f64) -> Option<Self> {
+        let (cols, a) = p.constraints().row(row);
+        let terms = cols.iter().zip(a).filter_map(|(&k, &v)| {
+            let j = k as usize;
+
+            if j == total {
+                return None;
+            }
+            let b = anchor(p, j, v.signum() == scale.signum());
+            (b != 0.).then_some([b, v])
+        });
+
+        let sides = p.row_bounds();
+        let lower = shifted(sides.lower()[row], terms.clone())? == 0.;
+        let upper = shifted(sides.upper()[row], terms)? == 0.;
+        let (lower, upper) = if scale > 0. {
+            (lower, upper)
+        } else {
+            (upper, lower)
+        };
+        (lower || upper).then_some(Self {
+            row,
+            scale,
+            lower,
+            upper,
+        })
+    }
+
+    fn matches(self, p: &Problem, next: Self) -> bool {
+        let (js, a) = p.constraints().row(self.row);
+        let (ks, b) = p.constraints().row(next.row);
+        js == ks
+            && a.iter().zip(b).all(|(&x, &y)| {
+                units::quotient(x, self.scale)
+                    .is_some_and(|v| Some(v) == units::quotient(y, next.scale))
+            })
+    }
+}
+
+fn packing(p: &Problem, i: usize, sign: &mut [f64]) -> Option<f64> {
+    let (cols, a) = p.constraints().row(i);
+    let unit = a.first()?.abs();
+
+    if unit == 0. || !a.iter().all(|v| v.abs() == unit) {
+        return None;
+    }
+
+    let rows = p.row_bounds();
+    let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+
+    for (scale, b, other) in [(unit, hi, lo), (-unit, lo, hi)] {
+        if !b.is_finite()
+            || cols
+                .iter()
+                .zip(a)
+                .any(|(&j, &v)| sign[j as usize] != 0. && v * sign[j as usize] != scale)
+        {
+            continue;
+        }
+
+        let terms = cols.iter().zip(a).filter_map(|(&k, &v)| {
+            let b = anchor(p, k as usize, v != scale);
+            (b != 0.).then_some([b, v])
+        });
+
+        if shifted(b, terms.clone())? == scale && shifted(other, terms)? * scale.signum() <= 0. {
+            for (&j, &v) in cols.iter().zip(a) {
+                sign[j as usize] = if v == scale { 1. } else { -1. };
+            }
+
+            return Some(scale);
+        }
+    }
+    None
+}
+
 impl Model {
-    pub fn read(p: &Problem, ids: &[usize], dual: &[f64]) -> Option<Self> {
+    pub fn slope(&self, j: usize) -> f64 {
+        if self.sign[j] < 0. { -1. } else { 1. }
+    }
+
+    pub fn read(p: &Problem, ids: &[usize], dual: &[f64]) -> Option<(Self, Vec<f64>, Vec<u8>)> {
         let n = p.num_vars();
         let count = n.checked_sub(ids.len())?;
 
@@ -148,105 +251,167 @@ impl Model {
         let mut bin = [false; MAX_COLUMNS];
 
         for &j in ids {
-            if vars.lower()[j] != 0. || vars.upper()[j] != 1. {
+            if !consecutive(vars.lower()[j], vars.upper()[j]) {
                 return None;
             }
             bin[j] = true;
         }
         let mut stages = chain(p, &bin, dual, count)?;
-
-        let mut targets = vec![0.; n];
-        let mut upper = vars.upper().to_vec();
-        let rows = p.row_bounds();
-        let mut packs = Vec::new();
+        let mut defs: [Option<Definition>; MAX_STAGES] = [None; MAX_STAGES];
+        let mut bits = Vec::new();
         let mut sides = Vec::new();
-
-        let mut degree = vec![0_u16; n];
 
         for i in 0..p.num_rows() {
             let (cols, vs) = p.constraints().row(i);
             let mut aux = cols.iter().zip(vs).filter(|(j, _)| !bin[**j as usize]);
-            let (lo, hi) = (rows.lower()[i], rows.upper()[i]);
+            let Some((&raw, &scale)) = aux.next() else {
+                bits.push(i);
+                continue;
+            };
+            let j = raw as usize;
 
-            if let Some((&raw, &scale)) = aux.next() {
-                if aux.next().is_none() && lo == 0. && hi == 0. && cols.len() > 1 {
-                    let j = raw as usize;
-                    let stage = stages.iter_mut().find(|s| s.total == j)?;
+            if aux.next().is_none()
+                && cols.len() > 1
+                && let Some(d) = Definition::read(p, i, j, scale)
+            {
+                let s = stages.iter().position(|v| v.total == j)?;
 
-                    if !stage.choices.is_empty() {
-                        return None;
+                if let Some(old) = &mut defs[s] {
+                    if old.matches(p, d) {
+                        old.lower |= d.lower;
+                        old.upper |= d.upper;
+                        continue;
                     }
-
-                    let mut total = 0.;
-
-                    for (&col, &a) in cols.iter().zip(vs) {
-                        let k = col as usize;
-
-                        if k == j {
-                            continue;
-                        }
-
-                        let w = units::quotient(-a, scale)?;
-
-                        if targets[k] != 0. || w <= 0. || w > super::LIMIT {
-                            return None;
-                        }
-                        targets[k] = w;
-                        total = rounding::sum(total, w).1;
-                        stage.choices.push(k);
-                    }
-                    if !total.is_finite() {
-                        return None;
-                    }
-                    upper[j] = upper[j].min(total);
+                } else {
+                    defs[s] = Some(d);
                     continue;
                 }
-            } else if let Some(&v) = vs.first()
-                && vs.iter().all(|&q| q == v)
-                && ((v > 0. && hi == v && lo <= 0.) || (v < 0. && lo == v && hi >= 0.))
-            {
-                packs.push(Packing {
-                    row: i,
-                    scale: v,
-                    residual: None,
-                });
-
-                for &j in cols {
-                    degree[j as usize] += 1;
-                }
-
-                continue;
             }
-
             sides.push(i);
         }
 
-        if stages.iter().any(|s| s.choices.is_empty()) || packs.is_empty() {
+        let mut targets = vec![0.; n];
+        let mut upper = vars.upper().to_vec();
+
+        let mut sign = vec![0.; n];
+
+        for (stage, def) in stages.iter_mut().zip(defs) {
+            let def = def?;
+
+            if !def.upper || !def.lower {
+                return None;
+            }
+
+            let (cols, a) = p.constraints().row(def.row);
+            let mut total = 0.;
+
+            for (&raw, &v) in cols.iter().zip(a) {
+                let j = raw as usize;
+
+                if j == stage.total {
+                    continue;
+                }
+
+                let w = units::quotient(-v, def.scale)?;
+
+                if targets[j] != 0. || w == 0. || w.abs() > super::LIMIT {
+                    return None;
+                }
+                sign[j] = w.signum();
+                targets[j] = w.abs();
+                total = rounding::sum(total, w.abs()).1;
+                stage.choices.push(j);
+            }
+            upper[stage.total] = upper[stage.total].min(total);
+        }
+
+        let mut packs = Vec::new();
+
+        for row in bits {
+            if let Some(scale) = packing(p, row, &mut sign) {
+                packs.push(Packing {
+                    row,
+                    scale,
+                    residual: None,
+                });
+            } else {
+                sides.push(row)
+            }
+        }
+        if packs.is_empty() {
             return None;
         }
 
-        // A private zero-output alternative in a required packing
-        // is determined by the other choices. Delay all zero-output
-        // decisions until the last stage, including any with side rows.
-        for group in &mut packs {
-            let (js, _) = p.constraints().row(group.row);
-            group.residual = js
-                .iter()
-                .map(|&v| v as usize)
-                .find(|&j| targets[j] == 0. && degree[j] == 1);
+        // Combine prices on duplicate packing rows before counting
+        // occurrences. The bound will be recomputed for the new prices.
+        let mut raw = dual.to_vec();
+        let support = |g: &Packing| p.constraints().row(g.row).0;
+        packs.sort_unstable_by(|a, b| support(a).cmp(support(b)));
+        packs.dedup_by(|g, h| {
+            if support(g) != support(h) {
+                return false;
+            }
+            raw[h.row] += raw[g.row] * g.scale / h.scale;
+            raw[g.row] = 0.;
+            true
+        });
+
+        let mut origin = vec![0.; n];
+
+        let mut domain = vec![super::FREE; n];
+
+        let mut degree = vec![0_u16; n];
+
+        for g in &packs {
+            for &j in support(g) {
+                degree[j as usize] += 1;
+            }
         }
 
-        stages
-            .last_mut()?
-            .choices
-            .extend(ids.iter().copied().filter(|&j| targets[j] == 0.));
+        for &j in ids {
+            if sign[j] == 0. {
+                sign[j] = 1.;
+            }
+            origin[j] = anchor(p, j, sign[j] < 0.);
+            upper[j] = 1.;
 
-        Some(Self {
-            stages,
-            packs,
-            targets,
-            upper,
-            sides,
-        })
+            // An unprofitable zero-output option used only in upper
+            // packings can always be removed without hurting a plan.
+            if targets[j] == 0. && p.sense().sign() * p.objective()[j] * sign[j] >= 0. {
+                domain[j] = 0;
+            }
+        }
+        for &i in &sides {
+            for &j in p.constraints().row(i).0 {
+                domain[j as usize] = super::FREE;
+            }
+        }
+
+        for g in &mut packs {
+            g.residual = support(g)
+                .iter()
+                .map(|&v| v as usize)
+                .find(|&j| targets[j] == 0. && degree[j] == 1 && domain[j] != 0);
+        }
+
+        stages.last_mut()?.choices.extend(
+            ids.iter()
+                .copied()
+                .filter(|&j| targets[j] == 0. && domain[j] != 0),
+        );
+
+        Some((
+            Self {
+                stages,
+                packs,
+                targets,
+                upper,
+                sides,
+                origin,
+                sign,
+            },
+            raw,
+            domain,
+        ))
     }
 }
