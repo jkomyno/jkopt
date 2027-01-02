@@ -1167,7 +1167,11 @@ fn solve(
 
     let setup = start.elapsed();
     let mut child = settings.clone();
-    child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+    child.time_limit = if copies.is_some() || translated.is_some() {
+        reduce::search_time(problem, integer_columns, &settings, start)
+    } else {
+        settings.time_limit.map(|t| t.saturating_sub(setup))
+    };
     let gates = (!indicators.is_empty() && problem.num_vars() == model.num_vars())
         .then_some((problem, indicators));
 
@@ -1365,7 +1369,9 @@ impl MilpSolution {
         let limited = matches!(
             self.status,
             MilpStatus::NodeLimit | MilpStatus::IterationLimit
-        );
+        ) || (self.status == MilpStatus::TimeLimit
+            && settings.time_limit.is_some()
+            && !settings.expired(start));
 
         let mut replaced = false;
         let mut adjusted = false;
@@ -2663,7 +2669,7 @@ fn search(
 
         let mut child = settings.clone();
         child.threads = threads;
-        child.time_limit = settings.time_limit.map(|t| t.saturating_sub(setup));
+        child.time_limit = reduce::search_time(problem, integer_columns, &settings, start);
         child.iteration_limit -= result.iterations;
         let reduced_hint = hint.and_then(|point| smaller.restrict(point));
 

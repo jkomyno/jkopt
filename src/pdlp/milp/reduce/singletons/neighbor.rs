@@ -3,7 +3,9 @@
 //! may change the discrete assignment. All filters are heuristic.
 //! The caller keeps its bound and checks the final gap separately.
 
-use super::super::super::{Incumbent, certificate::activity_minus, take_candidate};
+use super::super::super::{
+    Duration, Incumbent, Instant, Settings, certificate::activity_minus, take_candidate,
+};
 use super::{Problem, Singleton, total_column};
 use crate::scalar::Dot;
 
@@ -65,6 +67,35 @@ fn filter(p: &Problem, flags: &mut [u8], i: usize, x: &[f64], tol: f64) {
     }
 }
 
+fn eligible(p: &Problem, tol: f64) -> bool {
+    tol > 0. && p.num_vars() <= 65536 && p.num_rows() <= 65536 && p.constraints().nnz() <= 1_000_000
+}
+
+// The sum of integer prices can fall between consecutive floats.
+// Allow time to filter changes, restore slacks and check the original
+// rows. Estimate those passes from measured setup time and keep at
+// least seven eighths of the remaining budget for the search.
+pub(in crate::pdlp::milp) fn search_time(
+    p: &Problem,
+    ids: &[usize],
+    settings: &Settings,
+    start: Instant,
+) -> Option<Duration> {
+    let deadline = settings.time_limit?;
+    let tol = settings.tolerance.min(1e-8);
+    let risk =
+        eligible(p, tol) && super::coarse_total(p, ids, tol, &|| settings.expired(start)).is_some();
+
+    let setup = start.elapsed();
+    let left = deadline.saturating_sub(setup);
+
+    Some(if risk {
+        left - setup.saturating_mul(4).min(left / 8)
+    } else {
+        left
+    })
+}
+
 pub(in crate::pdlp::milp) fn alternate(
     p: &Problem,
     ids: &[usize],
@@ -74,12 +105,7 @@ pub(in crate::pdlp::milp) fn alternate(
 ) -> Option<Incumbent> {
     let total = total_column(p)?;
 
-    if stop()
-        || tol <= 0.
-        || p.num_vars() > 65536
-        || p.num_rows() > 65536
-        || p.constraints().nnz() > 1_000_000
-    {
+    if stop() || !eligible(p, tol) {
         return None;
     }
     let rows = p.row_bounds();
@@ -201,8 +227,7 @@ pub(in crate::pdlp::milp) fn alternate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bounds, Csr, MilpSolution, MilpStatus, Settings};
-    use std::time::{Duration, Instant};
+    use crate::{Bounds, Csr, MilpSolution, MilpStatus};
 
     const BASE: f64 = (1_u64 << 30) as f64;
     const STEP: f64 = 1. / (1 << 24) as f64;
@@ -263,7 +288,7 @@ mod tests {
     #[test]
     fn only_budget_limits_may_change_the_assignment_and_keep_the_old_bound() {
         let p = example(1., 1., 1.);
-        let solve = |status, bound| {
+        let solve = |status, bound, settings: &Settings| {
             let start = Instant::now();
             let mut answer = MilpSolution::presolve(status, Duration::ZERO);
             answer.incumbent = Some(Incumbent {
@@ -278,21 +303,23 @@ mod tests {
             answer.nodes = 7;
             answer.iterations = 19;
 
-            answer.postsolve_projection(
-                start,
-                Duration::ZERO,
-                &p,
-                &[0, 1],
-                &Settings::default(),
-                |mut x, _| {
-                    x.extend([BASE, 0.]);
-                    x
-                },
-            )
+            answer.postsolve_projection(start, Duration::ZERO, &p, &[0, 1], settings, |mut x, _| {
+                x.extend([BASE, 0.]);
+                x
+            })
         };
 
-        for status in [MilpStatus::NodeLimit, MilpStatus::IterationLimit] {
-            let value = solve(status, BASE - 1.);
+        let mut settings = Settings {
+            time_limit: Some(Duration::from_secs(60)),
+            ..Settings::default()
+        };
+
+        for status in [
+            MilpStatus::NodeLimit,
+            MilpStatus::IterationLimit,
+            MilpStatus::TimeLimit,
+        ] {
+            let value = solve(status, BASE - 1., &settings);
             let cost = BASE + 1. + 4. * STEP;
             assert_eq!(value.status, status);
             assert_eq!(value.best_bound, Some(BASE - 1.));
@@ -300,7 +327,7 @@ mod tests {
             assert_eq!(value.first_incumbent_time, Some(value.solve_time));
             assert_eq!(value.gap, Some((cost - (BASE - 1.)) / cost));
             assert_eq!((value.nodes, value.iterations), (7, 19));
-            assert!(solve(status, BASE + 3.).incumbent.is_none());
+            assert!(solve(status, BASE + 3., &settings).incumbent.is_none());
         }
 
         for status in [
@@ -309,9 +336,25 @@ mod tests {
             MilpStatus::TimeLimit,
             MilpStatus::NumericalError,
         ] {
-            let answer = solve(status, BASE);
+            let answer = solve(status, BASE, &Settings::default());
             assert!(answer.incumbent.is_none());
             assert_eq!(answer.status, MilpStatus::NumericalError);
         }
+
+        let control = crate::Control::new();
+        control.cancel();
+        settings.control = Some(control);
+        assert!(
+            solve(MilpStatus::TimeLimit, BASE, &settings)
+                .incumbent
+                .is_none()
+        );
+        settings.control = None;
+        settings.time_limit = Some(Duration::ZERO);
+        assert!(
+            solve(MilpStatus::TimeLimit, BASE, &settings)
+                .incumbent
+                .is_none()
+        );
     }
 }

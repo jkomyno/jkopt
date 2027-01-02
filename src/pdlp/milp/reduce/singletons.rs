@@ -8,7 +8,7 @@ use crate::scalar::Dot;
 mod grid;
 mod neighbor;
 
-pub(in crate::pdlp::milp) use neighbor::alternate;
+pub(in crate::pdlp::milp) use neighbor::{alternate, search_time};
 
 pub(super) use grid::align;
 
