@@ -86,6 +86,10 @@ impl Update {
 pub(super) struct Pending {
     first: Update,
     second: Update,
+    // The third pivot can publish the whole batch. Its direction is
+    // already available from the caller, so only its column needs space.
+    column: Direction,
+    indices: [u8; MAX],
     len: usize,
 }
 
@@ -94,6 +98,8 @@ impl Pending {
         Self {
             first: Update::new(),
             second: Update::new(),
+            column: Direction::new(),
+            indices: [0; MAX],
             len: 0,
         }
     }
@@ -110,12 +116,18 @@ impl Pending {
         basis.project(r, a, first, second);
     }
 
-    pub(super) fn finish(self, basis: &mut Basis) {
+    pub(super) fn reset(&mut self) {
+        // Only the first len updates can contribute. A pivot overwrites
+        // every live column entry and the full padded row before reuse.
+        self.len = 0;
+    }
+
+    pub(super) fn finish(&mut self, basis: &mut Basis) {
         if self.len == 0 {
             return;
         }
 
-        let mut list = [0; MAX];
+        let list = &mut self.indices;
         let mut count = 0;
         let paired = self.len == 2;
 
@@ -129,6 +141,7 @@ impl Pending {
             (None, &self.first)
         };
         basis.apply(&list[..count], &last.row, &last.column, prior, None);
+        self.len = 0;
     }
 }
 
@@ -693,7 +706,7 @@ impl Basis {
         row: usize,
         stride: u8,
         k: usize,
-        mut pending: Option<&mut Pending>,
+        pending: &mut Pending,
     ) -> Violation {
         let cost = self.price[k];
         let scale = 1. / a[k];
@@ -718,13 +731,11 @@ impl Basis {
 
         // Update the primal immediately, even for entries below the
         // inverse threshold. A later column sees every prior pivot.
-        if let Some(block) = pending.as_mut()
-            && block.len < 2
-        {
-            let (prior, next) = if block.len == 0 {
-                (None, &mut block.first)
+        if pending.len < 2 {
+            let (prior, next) = if pending.len == 0 {
+                (None, &mut pending.first)
             } else {
-                (Some(&block.first), &mut block.second)
+                (Some(&pending.first), &mut pending.second)
             };
 
             for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
@@ -738,24 +749,20 @@ impl Basis {
                 next.column[i] = if q.abs() >= 1e-12 { q } else { 0. };
             }
             next.row[..self.pitch].copy_from_slice(&a[..self.pitch]);
-            block.len += 1;
+            pending.len += 1;
 
             return worst;
         }
 
-        let mut list = [0u8; MAX];
+        let list = &mut pending.indices;
         let mut count = 0;
-        let mut column = Direction::new();
+        let column = &mut pending.column;
 
         for (i, r) in self.inverse.chunks_exact(self.pitch).enumerate() {
             let mut q = r[k];
-            let mut prior = false;
-
-            if let Some(p) = &pending {
-                q += p.first.column[i] * p.first.row[k];
-                q += p.second.column[i] * p.second.row[k];
-                prior = (p.first.column[i] != 0.) | (p.second.column[i] != 0.);
-            }
+            q += pending.first.column[i] * pending.first.row[k];
+            q += pending.second.column[i] * pending.second.row[k];
+            let prior = (pending.first.column[i] != 0.) | (pending.second.column[i] != 0.);
             self.x[i] += q * dx;
             worst.duration(i, self.x[i], self.widths[i]);
             column.0[i] = if q.abs() >= 1e-12 { q } else { 0. };
@@ -763,18 +770,14 @@ impl Basis {
             count += usize::from(prior || q.abs() >= 1e-12);
         }
 
-        if let Some(p) = pending {
-            p.len = 0;
-            self.apply(
-                &list[..count],
-                a,
-                &column.0,
-                Some(&p.first),
-                Some(&p.second),
-            );
-        } else {
-            self.apply(&list[..count], a, &column.0, None, None);
-        }
+        pending.len = 0;
+        self.apply(
+            &list[..count],
+            a,
+            &column.0,
+            Some(&pending.first),
+            Some(&pending.second),
+        );
 
         worst
     }
@@ -885,7 +888,7 @@ impl Basis {
                 j,
                 rows[j].stride,
                 k,
-                Some(&mut pending),
+                &mut pending,
             );
         }
         None
@@ -896,6 +899,22 @@ impl Basis {
 mod tests {
     use super::super::Edge;
     use super::*;
+
+    impl Basis {
+        fn immediate(
+            &mut self,
+            a: &mut Point,
+            delta: f64,
+            row: usize,
+            stride: u8,
+            k: usize,
+        ) -> Violation {
+            let mut pending = Pending::new();
+            let worst = self.replace(a, delta, row, stride, k, &mut pending);
+            pending.finish(self);
+            worst
+        }
+    }
 
     fn parallel(n: usize) -> Model {
         Model {
@@ -1072,7 +1091,7 @@ mod tests {
 
         let mut a = [0.; MAX];
         basis.direction(&turn, &mut a);
-        basis.replace(&mut a, 2., rows.len(), 1, 0, None);
+        basis.immediate(&mut a, 2., rows.len(), 1, 0);
         rows.push(turn);
 
         let mut lower = Row::new(3);
@@ -1165,7 +1184,7 @@ mod tests {
                     let multiplier = if i == k { scale - 1. } else { a[i] * -scale };
                     expected[i] += basis.price[k] * multiplier;
                 }
-                basis.replace(&mut a, 1., 2 * n, 1, k, None);
+                basis.immediate(&mut a, 1., 2 * n, 1, k);
                 assert_eq!(basis.price, expected);
                 assert_eq!(a[k], scale - 1.);
             }
@@ -1194,7 +1213,7 @@ mod tests {
                     *q = draw(5) as f64 - 2.;
                 }
                 a[k] = 1.;
-                let found = basis.replace(&mut a, 1.5, 2 * n + step, 1, k, None);
+                let found = basis.immediate(&mut a, 1.5, 2 * n + step, 1, k);
                 assert_eq!(found, basis.violated_bound());
             }
 
@@ -1215,6 +1234,10 @@ mod tests {
             assert_eq!(a.inverse, b.inverse);
             assert_eq!(a.history.count, b.history.count);
         };
+
+        // The last batch leaves an unpublished pair. Even the next
+        // dimension must start from a clean basis with the same storage.
+        let mut pending = Pending::new();
 
         for n in 1..=MAX {
             let mut a = basis_with_size(n);
@@ -1237,7 +1260,7 @@ mod tests {
             for pivots in batches {
                 parents.push((a.save(), b.save()));
 
-                let mut pending = Pending::new();
+                pending.reset();
 
                 for step in 0..pivots {
                     let k = if step == 0 { 0 } else { draw(n) };
@@ -1262,8 +1285,8 @@ mod tests {
 
                     let delta = (draw(37) as f64 - 18.) / 13.;
                     let j = 2 * n + step;
-                    let first = a.replace(&mut left, delta, j, 1, k, None);
-                    let second = b.replace(&mut right, delta, j, 1, k, Some(&mut pending));
+                    let first = a.immediate(&mut left, delta, j, 1, k);
+                    let second = b.replace(&mut right, delta, j, 1, k, &mut pending);
                     assert_eq!(first, second);
                     assert_eq!(a.x, b.x);
                     assert_eq!(a.price, b.price);
@@ -1307,7 +1330,7 @@ mod tests {
                     assert_eq!(v, if j == k { 2. } else { 0. });
                 }
                 assert!(a[basis.pitch..].iter().all(|v| v.is_nan()));
-                basis.replace(&mut a, 1., 9000 + k, 1, k, None);
+                basis.immediate(&mut a, 1., 9000 + k, 1, k);
                 assert_eq!(basis.tight(k), 9000 + k);
             }
             assert_eq!(basis.history.blocks[0].len(), n * n);
@@ -1331,7 +1354,7 @@ mod tests {
 
             let mut a = [0.; MAX];
             b.direction(&r, &mut a);
-            b.replace(&mut a, 1., 2 * MAX + k, 2, k, None);
+            b.immediate(&mut a, 1., 2 * MAX + k, 2, k);
         };
 
         let state = |b: &Basis| (b.z, b.x, b.price, b.stride, b.tight, b.inverse.clone());

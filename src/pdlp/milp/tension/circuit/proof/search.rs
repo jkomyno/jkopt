@@ -3,7 +3,7 @@
 //! can change freely since each terminal decision is checked against
 //! its actual basis rows and the current branch path.
 
-use super::basis::Step;
+use super::basis::{Pending, Step};
 use super::{Basis, Budget, Model, Phases, Row, Violation, project, split};
 
 struct Pool {
@@ -12,6 +12,9 @@ struct Pool {
     end: usize,
     front: Vec<usize>,
     window: usize,
+    // Closed children may stop partway through an update batch.
+    // Reuse the storage, discarding the batch before each child LP.
+    pending: Pending,
 }
 
 impl Pool {
@@ -26,6 +29,7 @@ impl Pool {
             rows,
             front: Vec::with_capacity(window),
             window,
+            pending: Pending::new(),
         }
     }
 
@@ -79,7 +83,8 @@ impl Pool {
         budget.begin()?;
 
         let mut scan = true;
-        let mut pending = super::basis::Pending::new();
+
+        self.pending.reset();
         let a = &mut work.0;
 
         let mut bounds = if first_child {
@@ -105,7 +110,7 @@ impl Pool {
                 self.violated(bounds, basis, &mut scan)
             };
             let Some(j) = row else {
-                pending.finish(basis);
+                self.pending.finish(basis);
                 return Some(false);
             };
             self.touch(j);
@@ -115,7 +120,7 @@ impl Pool {
             let r = &self.rows[j];
 
             if !prepared {
-                pending.direction(basis, r, a);
+                self.pending.direction(basis, r, a);
             }
 
             let delta = f64::from(r.rhs) - r.activity(&basis.x);
@@ -134,7 +139,7 @@ impl Pool {
                 return basis.contradicts(model, &self.rows, a, r).then_some(true);
             };
 
-            bounds = basis.replace(a, delta, j, r.stride, k, Some(&mut pending));
+            bounds = basis.replace(a, delta, j, r.stride, k, &mut self.pending);
             self.rows[j].slot = k as u8;
         }
         None
