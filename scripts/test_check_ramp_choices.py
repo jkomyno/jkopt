@@ -8,12 +8,12 @@ import unittest
 from itertools import product
 
 from check_milp_forms import generated
-from check_ramp_choices import Option, SUITES, generate, mps, optimum, scaled
+from check_ramp_choices import Option, PERMITS, SUITES, generate, mps, optimum, scaled
 from test_compare_known_milp import KnownOptimum
 
 
 def enumerate_plans(case):
-    def visit(t, previous, occupied):
+    def visit(t, previous, occupied, used):
         if t == len(case):
             return 0
         period = case[t]
@@ -24,13 +24,17 @@ def enumerate_plans(case):
                 continue
             if any(option.incoming & occupied for option in plan):
                 continue
+            permits = [o.permit for o in plan if o.permit]
+            if len(set(permits)) < len(permits) or not used.isdisjoint(permits):
+                continue
             reserved = 0
             for option in plan:
                 reserved |= option.outgoing
-            best = max(best, sum(option.reward for option in plan) + visit(t + 1, q, reserved))
+            future = visit(t + 1, q, reserved, used.union(permits))
+            best = max(best, sum(option.reward for option in plan) + future)
         return best
 
-    return -visit(0, 0, 0)
+    return -visit(0, 0, 0, set())
 
 
 class Ramps(KnownOptimum):
@@ -47,6 +51,17 @@ class Ramps(KnownOptimum):
         for suite in SUITES:
             case = generate(388529, suite)[:3]
             self.assert_highs_optimum(mps(case), optimum(case))
+
+    def test_nonconsecutive_permits_match_exhaustive_search_and_highs(self):
+        for suite in PERMITS:
+            periods = generate(198735, suite)
+            reduced = tuple(
+                p._replace(groups=tuple(group[:1] for group in p.groups[2:4]))
+                for p in (periods[0], periods[1], periods[-2], periods[-1])
+            )
+            self.assertEqual(optimum(reduced), enumerate_plans(reduced))
+            self.assert_highs_optimum(mps(reduced), optimum(reduced))
+            self.assert_highs_optimum(mps(periods), optimum(periods))
 
     def test_output_units_change_at_every_ramp(self):
         for suite in SUITES:
