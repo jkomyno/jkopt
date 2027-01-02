@@ -1,9 +1,5 @@
-use super::super::small;
+use super::bound::MAX_LOAD;
 use super::{CAPACITY, Calendar, Csr, HORIZON, Job, N, Pricing, Row};
-
-// Both the upper bound and the subtracted origin have magnitude
-// at most 2^16. Even multiplying by CAPACITY + 1 fits in 32 bits.
-pub(super) const MAX_LOAD: f64 = 2. * small::MAX;
 
 impl Calendar {
     pub(super) fn from_jobs(mut jobs: Vec<Job>, capacity: usize) -> Option<Self> {

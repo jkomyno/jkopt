@@ -3,7 +3,7 @@
 //! when the job stays active for hundreds of slots.
 
 use super::super::{Elimination, Pricing, Problem, Row, small};
-use super::read::MAX_LOAD;
+use super::bound::MAX_LOAD;
 use super::{Calendar, HORIZON, Job, N};
 
 #[derive(Clone, Copy, Default)]
@@ -294,6 +294,7 @@ mod tests {
         ExtraLimit,
         Oversize,
         Batches,
+        Wide(u32),
     }
 
     // Six jobs, six possible starts, two units of capacity. Each run
@@ -318,7 +319,12 @@ mod tests {
             let r = slots - 1 - t;
             lo[r] = sign(t);
             hi[r] = lo[r];
-            upper[z(t)] = t as f64 + if layout == Layout::Batches { 2014. } else { 3. };
+            let capacity = match layout {
+                Layout::Batches => 2013.,
+                Layout::Wide(capacity) => f64::from(capacity),
+                _ => 2.,
+            };
+            upper[z(t)] = t as f64 + 1. + capacity;
             matrix.push((r, z(t), sign(t)));
 
             if t != 0 {
@@ -364,7 +370,9 @@ mod tests {
                     0
                 };
 
-                let load = if layout == Layout::Batches {
+                let load = if let Layout::Wide(_) = layout {
+                    if g % 2 == 0 { 86_458. } else { 44_614. }
+                } else if layout == Layout::Batches {
                     995. + g as f64
                 } else if layout == Layout::Oversize && g == 0 {
                     4.
@@ -455,6 +463,25 @@ mod tests {
             let work = answer.x[36..43].iter().sum::<f64>() - 28.;
             assert_eq!(work, 2. * (995..=1000).sum::<i32>() as f64);
         }
+    }
+
+    #[test]
+    fn large_native_loads_fit_the_same_calendar_as_small_batches() {
+        let ids = (0..36).collect::<Vec<_>>();
+
+        for peak in [false, true] {
+            let p = example(peak, Layout::Wide(131_072));
+            let answer = solve(&p, &ids, || false).unwrap();
+            assert_eq!(answer.violation, 0.);
+            // Each pair fills the entire capacity. No three jobs fit.
+            assert_eq!(answer.objective, if peak { 9. - 4. } else { 9. + 12. });
+            let work = answer.x[36..43].iter().sum::<f64>() - 28.;
+            assert_eq!(work, 6. * 131_072.);
+        }
+
+        // A larger input range must not extend fixed-point pricing.
+        let p = example(false, Layout::Wide(131_073));
+        assert!(solve(&p, &ids, || false).is_none());
     }
 
     #[test]

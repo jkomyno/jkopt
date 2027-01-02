@@ -5,10 +5,11 @@
 use super::super::{Incumbent, candidate, owned_group, visit_quotas};
 use super::{Elimination, Pricing, Problem, components, update};
 
-// With unit pivots a substituted coefficient sums at most 20,000
-// products of integers bounded by 2^16. Even with the original side
-// the sum stays below 2^47, so every operation is exact in binary64.
-pub(super) const MAX: f64 = 65_536.;
+// Each substitution uses a unit pivot. Check this limit again on
+// every resulting offset and coefficient before reusing it. Even
+// 20,000 products of two such integers plus the original side fit
+// below 2^53. The resource price calculation has a separate limit.
+pub(super) const MAX: f64 = 524_288.;
 pub(super) const ENUMERATE: usize = 16_384;
 
 fn small(v: f64) -> bool {

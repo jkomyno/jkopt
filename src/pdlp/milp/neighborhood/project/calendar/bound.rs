@@ -6,6 +6,7 @@ use super::{CAPACITY, Calendar, HORIZON, SCALE};
 // A projected capacity can be as large as 131072, or 2^11 times
 // the direct table size. Keep those bits until after multiplication.
 const EXTRA: u32 = 11;
+pub(super) const MAX_LOAD: f64 = (CAPACITY << EXTRA) as f64;
 
 pub(super) fn charge(price: i32, load: usize, wide: bool) -> i32 {
     if wide {
