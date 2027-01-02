@@ -289,16 +289,18 @@ fn incompatible_cargo_bounds_allow_split_loads_and_fractional_units() {
         assert!(offers.floor() * data.scale <= best * UNIT);
         // With only one customer on each side and a single date,
         // there are no other inventory or packing relaxations.
-        let fee = data
-            .classes
-            .iter()
-            .flat_map(|g| g.customers[0].fee.iter())
-            .map(|r| r[0])
-            .min()
-            .unwrap();
+        let mut cutoff = best;
+        let floor = offers.floor() * data.scale / UNIT;
 
-        let cutoff = offers.floor() * data.scale / UNIT + fee * data.scale;
-        assert_eq!(value, best.min(cutoff), "seed {seed}");
+        for g in &data.classes {
+            let c = &g.customers[0];
+            let p = &c.items[0];
+
+            if p.weight * p.demand[0].min(g.supply[p.stock]) > data.large[0] {
+                cutoff = cutoff.min(floor + c.fee[0][0].min(c.fee[1][0]) * data.scale);
+            }
+        }
+        assert_eq!(value, cutoff, "seed {seed}");
 
         if seed < 100 {
             for nodes in 0..=5 {

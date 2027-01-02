@@ -1,10 +1,10 @@
 //! Combine compatible visits for the two cargo classes.
 //!
-//! Removing the extra visits of a customer on one date saves at least
-//! the cheapest visit fee in the priced relaxation. Below the price
-//! bound plus that fee, one visit per group and date therefore suffices.
-//! The initial cutoff is a lower bound on omitted schedules. It need
-//! not be attainable.
+//! Any customer using multiple stops on a date uses a regular
+//! truck. Merging its loads there saves at least the cheapest fee
+//! on that date. If all the cargo of its class fits, this is also
+//! feasible in the search relaxation. Otherwise the price bound
+//! plus the saved fee still bounds the omitted schedules.
 //!
 //! First solve the smaller class with access to every regular vehicle.
 //! Where it uses any regular vehicle, reserve one for it when solving
@@ -12,7 +12,7 @@
 //! Validate any resulting schedule on the original rows.
 
 use super::{
-    Budget, Offers, Trucks, UNIT,
+    Budget, Offers, PRODUCTS, Trucks, UNIT,
     assign::{Assignment, Trip, Unreserved},
     dual::History,
     flow::Flow,
@@ -37,15 +37,41 @@ struct Progress {
 }
 
 impl Trucks {
-    fn fees(&self) -> i64 {
-        self.classes
-            .iter()
-            .flat_map(|g| g.customers.iter())
-            .flat_map(|c| c.fee.iter())
-            .flat_map(|f| f[..self.days].iter())
-            .copied()
-            .min()
-            .unwrap()
+    // A regular truck is already paid for whenever a customer
+    // splits. Even if the other class reserves another truck, one
+    // regular carrier can still serve the entire class on a light
+    // date. Only potentially crowded dates constrain the cutoff.
+    fn limits(&self, lower: i64) -> (i64, i64) {
+        let mut least = i64::MAX;
+        let mut end = (self.classes[0].base + self.classes[1].base) * self.scale + 1;
+
+        for side in &self.classes {
+            let mut due = [0; PRODUCTS];
+
+            for t in 0..self.days {
+                let mut fee = i64::MAX;
+
+                for c in &side.customers {
+                    fee = fee.min(c.fee[0][t]).min(c.fee[1][t]);
+
+                    for p in c.products() {
+                        due[p.stock] += p.demand[t];
+                    }
+                }
+                least = least.min(fee);
+                let volume = due
+                    .iter()
+                    .zip(side.supply)
+                    .zip(side.weight)
+                    .map(|((&q, s), w)| q.min(s) * w)
+                    .sum::<i64>();
+
+                if volume > self.large[t] {
+                    end = end.min(lower + fee * self.scale);
+                }
+            }
+        }
+        (4 * least * self.scale, end)
     }
 
     // Round cutoffs up and lower bounds down. A tick of the
@@ -66,15 +92,29 @@ impl Trucks {
         budget: &mut Budget<'_>,
     ) -> (i64, Option<[Assignment; 2]>) {
         let lower = self.down(all.floor());
+        let (mut room, end) = self.limits(lower);
         let mut progress = Progress {
             lower,
-            best: lower + self.fees() * self.scale,
+            best: (lower + room).min(end),
             answer: None,
             reserved: 0,
         };
 
-        if self.scan(all, w, budget, &mut progress).is_some() {
+        // Listing plans for the full no-delivery cost can exhaust
+        // the search before the first pairing. Widen only after
+        // proving the previous window empty. Keep that lower bound
+        // on interruption, even when a wider pass starts over.
+        for _ in 0..3 {
+            if self.scan(all, w, budget, &mut progress).is_none() {
+                break;
+            }
             progress.lower = progress.best;
+
+            if progress.answer.is_some() || progress.best >= end || room == 0 {
+                break;
+            }
+            room *= 4;
+            progress.best = (lower + room).min(end);
         }
         budget.nodes += progress.reserved;
 
@@ -103,7 +143,7 @@ impl Trucks {
             // Earlier masks cannot improve the cutoff. The first
             // open mask supplies a lower bound for the entire tail,
             // even if we only finish part of it.
-            progress.lower = self.down(row.total());
+            progress.lower = progress.lower.max(self.down(row.total()));
             let mask = row.mask;
             let [a, b] = all.pair(row);
             let left = &self.classes[0];
