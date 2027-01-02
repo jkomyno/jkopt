@@ -2722,16 +2722,28 @@ fn search(
     let mut lo = vars.lower().to_vec();
     let mut hi = vars.upper().to_vec();
     let open = lo.iter().chain(&hi).any(|v| !v.is_finite());
+    // A chain through two or more integer decisions can profit
+    // from rounding one side before propagating the next.
+    let wide = integer_columns.len() > 1
+        && integer_columns.len() < lo.len()
+        && integer_columns.iter().any(|&j| hi[j] - lo[j] > 1.);
 
-    if open {
-        let possible = presolve::integer_box(problem, integer_columns, &mut lo, &mut hi, expired);
+    if wide {
+        domains::validate(integer_columns, &lo, &hi)?;
+    }
+    if open || wide {
+        let possible = if wide {
+            presolve::integer_box::<true>(problem, integer_columns, &mut lo, &mut hi, expired)
+        } else {
+            presolve::integer_box::<false>(problem, integer_columns, &mut lo, &mut hi, expired)
+        };
 
         if expired() {
             return Ok(result.finish_presolve(TimeLimit, sign, bound, start.elapsed()));
         }
 
         if !possible {
-            if result.incumbent.is_some() {
+            if result.incumbent.is_some() || hint.is_some() {
                 result.status = NumericalError;
             }
 
@@ -2769,20 +2781,23 @@ fn search(
     // Rounding a finite endpoint inward and the domain arithmetic in root
     // cuts need exact integers. Branching on an infinite side only rounds
     // LP values, so free and one-sided integers stay in the search.
-    for &j in integer_columns {
-        if [lo[j], hi[j]]
-            .iter()
-            .any(|v| v.is_finite() && v.abs() > (1_u64 << 53) as f64)
-        {
-            return Err(MilpError::InvalidDomain(j));
-        }
-    }
+    domains::validate(integer_columns, &lo, &hi)?;
 
     if presolve::integer_hull(integer_columns, &mut lo, &mut hi).is_none() {
         result.solve_time = start.elapsed();
         return Ok(result);
     }
 
+    if wide
+        && result.incumbent.is_none()
+        && gate_cut.is_none()
+        && hint.is_none()
+        && indicators.is_none()
+        && !expired()
+        && let Some(point) = domains::cheapest(original, integer_columns, &mut lo, &mut hi)
+    {
+        return Ok(result.presolved(point, start.elapsed()));
+    }
     let Some(mut cuts) =
         integral::Cuts::derive(problem, integer_columns, &mut lo, &mut hi, expired)
     else {

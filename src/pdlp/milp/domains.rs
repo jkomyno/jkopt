@@ -4,6 +4,82 @@ use super::{Bounds, Problem};
 
 const EXACT: f64 = (1u64 << 53) as f64;
 
+// Selecting every cheapest endpoint proves a global bound. If that
+// corner passes the original model exactly, no relaxation is needed.
+// Borrow the bound arrays for the trial and restore them on failure.
+pub(super) fn cheapest(
+    p: &Problem,
+    ids: &[usize],
+    lo: &mut Vec<f64>,
+    hi: &mut [f64],
+) -> Option<super::Incumbent> {
+    let sign = p.sense().sign();
+
+    for ((l, h), &c) in lo.iter_mut().zip(hi.iter_mut()).zip(p.objective()) {
+        if *l < *h && (sign * c < 0. || (c == 0. && !l.is_finite())) {
+            std::mem::swap(l, h);
+        }
+    }
+
+    let rows = p.row_bounds();
+    let mut point = super::take_candidate(p, rows, lo, ids, 0.);
+
+    if point.is_none() && lo.iter().all(|v| v.is_finite()) {
+        // A zero-price quantity can use either endpoint. Try
+        // the other end when it is the only one left to move
+        // in a violated row, then check every row again.
+        let mut moved = false;
+
+        for i in 0..p.num_rows() {
+            let mut options = p
+                .constraints()
+                .row(i)
+                .0
+                .iter()
+                .map(|&j| j as usize)
+                .filter(|&j| p.objective()[j] == 0. && lo[j] < hi[j] && hi[j].is_finite());
+            let Some(j) = options.next() else {
+                continue;
+            };
+
+            if options.next().is_none()
+                && super::row_distance(p, lo, i, rows.lower()[i], rows.upper()[i]) > 0.
+            {
+                std::mem::swap(&mut lo[j], &mut hi[j]);
+                moved = true;
+            }
+        }
+        if moved {
+            point = super::take_candidate(p, rows, lo, ids, 0.);
+        }
+    }
+    if point.is_none() {
+        // All integer endpoints were integral on entry. Sorting
+        // undoes both kinds of swaps without a separate trail.
+        for (l, h) in lo.iter_mut().zip(hi) {
+            if *l > *h {
+                std::mem::swap(l, h);
+            }
+        }
+    }
+
+    point
+}
+
+// Check explicit bounds before tightening can hide a range error,
+// and implied bounds before rounding them or deriving integer cuts.
+pub(super) fn validate(ids: &[usize], lo: &[f64], hi: &[f64]) -> Result<(), super::MilpError> {
+    for &j in ids {
+        if [lo[j], hi[j]]
+            .iter()
+            .any(|v| v.is_finite() && v.abs() > EXACT)
+        {
+            return Err(super::MilpError::InvalidDomain(j));
+        }
+    }
+    Ok(())
+}
+
 // Propagation rounds continuous intervals outward. Their integer hulls
 // can still force a fixing or prove that this child has no completion.
 pub(super) fn apply_implied(vars: &Bounds, ids: &[usize], lo: &mut [f64], hi: &mut [f64]) -> bool {
@@ -418,6 +494,106 @@ mod tests {
     use super::super::presolve;
     use super::*;
     use crate::{Bounds, Csr, MilpStatus, Settings, solve_milp};
+
+    #[test]
+    fn corner_trial_swaps_free_endpoints_and_restores_a_failed_attempt() {
+        for sign in [1., -1.] {
+            for cap in [2., 3.] {
+                let build = if sign > 0. {
+                    Problem::minimize
+                } else {
+                    Problem::maximize
+                };
+
+                let p = build(
+                    vec![sign, -sign, 0.],
+                    Csr::from_triplets(2, 3, [(0, 1, -1.), (0, 2, 1.), (1, 2, 1.)]).unwrap(),
+                    Bounds::new(vec![0., f64::NEG_INFINITY], vec![f64::INFINITY, cap]).unwrap(),
+                    Bounds::new(vec![0.; 3], vec![2., 2., 3.]).unwrap(),
+                )
+                .unwrap();
+
+                let mut lo = vec![0.; 3];
+                let mut hi = [2., 2., 3.];
+                let address = lo.as_ptr();
+                let trial = cheapest(&p, &[0, 1], &mut lo, &mut hi);
+
+                if cap == 3. {
+                    let point = trial.unwrap();
+                    assert_eq!(point.x, [0., 2., 3.]);
+                    assert_eq!(point.objective, -2. * sign);
+                    assert_eq!(point.x.as_ptr(), address);
+                } else {
+                    // The optimum is feasible at the interior quantity 2.
+                    // Neither failed endpoint may change the next LP.
+                    assert!(trial.is_none());
+                    assert_eq!(lo, [0.; 3]);
+                    assert_eq!(hi, [2., 2., 3.]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chain_of_integer_lots_reaches_all_cheapest_endpoints_without_an_lp() {
+        // u >= 7/4, 3x >= 4u, v >= (5x + 2)/4, 6y >= 4v.
+        for sign in [1., -1.] {
+            let build = if sign > 0. {
+                Problem::minimize
+            } else {
+                Problem::maximize
+            };
+
+            for cap in [5., 6.] {
+                let p = build(
+                    vec![2. * sign, sign, sign, 3. * sign],
+                    Csr::from_triplets(
+                        5,
+                        4,
+                        [
+                            (0, 0, 1.),
+                            (0, 1, 1.),
+                            (1, 1, 6.),
+                            (1, 3, -4.),
+                            (2, 3, 4.),
+                            (2, 0, -5.),
+                            (3, 0, 3.),
+                            (3, 2, -4.),
+                            (4, 2, 4.),
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(
+                        vec![f64::NEG_INFINITY, 0., 2., 0., 7.],
+                        vec![
+                            cap,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                            f64::INFINITY,
+                        ],
+                    )
+                    .unwrap(),
+                    Bounds::new(vec![0.; 4], vec![10., 10., f64::INFINITY, f64::INFINITY]).unwrap(),
+                )
+                .unwrap();
+                let answer = solve_milp(&p, &[1, 0], Settings::default(), 1).unwrap();
+                assert_eq!((answer.nodes, answer.iterations), (0, 0));
+
+                if cap == 5. {
+                    assert_eq!(answer.status, MilpStatus::Infeasible);
+                    assert!(answer.incumbent.is_none());
+                } else {
+                    assert_eq!(answer.status, MilpStatus::Optimal);
+                    let point = answer.incumbent.unwrap();
+                    assert_eq!(point.x, [3., 3., 1.75, 4.25]);
+                    assert_eq!(point.objective, 23.5 * sign);
+                    assert_eq!(answer.best_bound, Some(point.objective));
+                    assert_eq!(point.violation, 0.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_retry_can_fix_a_negative_integer_without_rounding_a_continuous_column() {

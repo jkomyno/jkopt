@@ -155,13 +155,14 @@ const ROUNDS: usize = 8;
 // Return the sign of a contradictory side. A continuous relaxation
 // records the rows needed to explain every bound. Integer propagation
 // only needs to know whether the box changed.
-fn tighten_row(
+fn tighten_row<const COMPENSATED: bool>(
     problem: &Problem,
     row: usize,
     lower: &mut [f64],
     upper: &mut [f64],
     mut report: impl FnMut(Tightening),
 ) -> Option<f64> {
+    use super::rounding::{product, quotient, sum as add, two_sum};
     let rows = problem.row_bounds();
     let (indices, values) = problem.constraints().row(row);
     let entries = || {
@@ -180,6 +181,7 @@ fn tighten_row(
         // For aᵀx ≥ b, isolate each aⱼxⱼ using the largest possible
         // contribution of the other columns, even if xⱼ is unbounded.
         let mut sum = 0.0;
+        let mut tail = 0.;
         let mut infinite = 0;
 
         for (j, a) in entries() {
@@ -190,13 +192,23 @@ fn tighten_row(
             if !term.is_finite() {
                 infinite += 1;
             } else if end != 0.0 {
-                sum = (sum + term.next_up()).next_up();
+                if COMPENSATED {
+                    // Keep the addition error separate. A later subtraction
+                    // can expose a demand smaller than an ulp of this sum.
+                    let (t, e) = two_sum(sum, product(a, end).1);
+                    tail = add(tail, e).1;
+                    sum = t;
+                } else {
+                    sum = (sum + term.next_up()).next_up();
+                }
             }
         }
-        if infinite == 0 && sum < bound {
+        let total = if COMPENSATED { add(sum, tail).1 } else { sum };
+
+        if infinite == 0 && total < bound {
             return Some(sign);
         }
-        if infinite > 1 || !sum.is_finite() {
+        if infinite > 1 || !total.is_finite() {
             continue;
         }
 
@@ -205,9 +217,16 @@ fn tighten_row(
             let end = if a > 0.0 { upper[col] } else { lower[col] };
             let term = a * end;
             let others = if infinite == 0 && end != 0.0 {
-                (sum - term.next_down()).next_up()
+                if COMPENSATED {
+                    // Remove the same upper product included in the sum.
+                    // Neither side can change its own maximizing endpoint.
+                    let (t, e) = two_sum(sum, -product(a, end).1);
+                    add(t, add(tail, e).1).1
+                } else {
+                    (sum - term.next_down()).next_up()
+                }
             } else if infinite == 0 || term.is_infinite() {
-                sum
+                total
             } else {
                 continue;
             };
@@ -217,7 +236,11 @@ fn tighten_row(
             // step away from them is a subnormal bound, and the exact
             // dot products that check points and prices reject it.
             let slack = bound - others;
-            let implied = if slack == 0.0 {
+            let implied = if COMPENSATED {
+                let div = quotient(add(bound, -others).0, a);
+
+                if a > 0. { div.0 } else { div.1 }
+            } else if slack == 0.0 {
                 0.0
             } else if a > 0.0 {
                 (slack.next_down() / a).next_down()
@@ -248,7 +271,7 @@ fn tighten_row(
 // Running the integer hull after each round lets a fixed choice
 // change the interval of a quantity in the next round. No LP
 // multiplier can certify that rounding, so keep this search local.
-pub(super) fn integer_box(
+pub(super) fn integer_box<const COMPENSATED: bool>(
     p: &Problem,
     ids: &[usize],
     lower: &mut [f64],
@@ -266,8 +289,15 @@ pub(super) fn integer_box(
             if i % 256 == 0 && expired() {
                 return true;
             }
+            // With wide domains, sweep in both directions so an input
+            // order opposite to a production chain keeps making progress.
+            let i = if !COMPENSATED || pass % 2 == 0 {
+                i
+            } else {
+                p.num_rows() - i - 1
+            };
 
-            if tighten_row(p, i, lower, upper, |_| changed = true).is_some() {
+            if tighten_row::<COMPENSATED>(p, i, lower, upper, |_| changed = true).is_some() {
                 return false;
             }
         }
@@ -328,7 +358,7 @@ fn propagate_from(
                 return Reduction::Unchanged;
             }
 
-            let sign = tighten_row(problem, row, &mut lower, &mut upper, |change| {
+            let sign = tighten_row::<false>(problem, row, &mut lower, &mut upper, |change| {
                 // Keep one sentinel entry if the explanation exceeds the cap.
                 if changes.len() <= LIMIT {
                     changes.push(change);
@@ -513,9 +543,16 @@ mod tests {
             )
             .unwrap();
 
-            let mut lo = [0.; 3];
-            let mut hi = [4., 4., f64::INFINITY];
-            assert!(!integer_box(&p, &[1, 0], &mut lo, &mut hi, || false));
+            for sharp in [true, false] {
+                let mut lo = [0.; 3];
+                let mut hi = [4., 4., f64::INFINITY];
+                let possible = if sharp {
+                    integer_box::<true>(&p, &[0, 1], &mut lo, &mut hi, || false)
+                } else {
+                    integer_box::<false>(&p, &[1, 0], &mut lo, &mut hi, || false)
+                };
+                assert!(!possible);
+            }
 
             // The LP trace must still include the fractional point.
             let Reduction::Tightened(b) = propagate(&p, None, || false) else {
@@ -524,6 +561,86 @@ mod tests {
 
             for (j, v) in [0.5, 0., 0.].into_iter().enumerate() {
                 assert!(b.lower()[j] <= v && v <= b.upper()[j]);
+            }
+        }
+    }
+
+    #[test]
+    fn removing_a_large_endpoint_recovers_the_small_signed_remainder() {
+        let huge = (1_u64 << 59) as f64;
+
+        for sign in [1., -1.] {
+            for j in 0..2 {
+                let k = 1 - j;
+                let mut lo = [0.25; 2];
+                let mut hi = lo;
+                lo[j] = -huge;
+                hi[j] = huge;
+                let p = Problem::minimize(
+                    vec![0.; 2],
+                    Csr::from_triplets(1, 2, [(0, j, sign), (0, k, 1.)]).unwrap(),
+                    Bounds::new(vec![0.5], vec![f64::INFINITY]).unwrap(),
+                    Bounds::new(lo.into(), hi.into()).unwrap(),
+                )
+                .unwrap();
+                assert!(integer_box::<true>(&p, &[], &mut lo, &mut hi, || false));
+                let best = if sign > 0. { lo[j] } else { -hi[j] };
+                assert_eq!(best, 0.25);
+            }
+        }
+    }
+
+    #[test]
+    fn signed_rounds_preserve_every_enumerated_witness() {
+        // All arithmetic in the oracle below is exact in binary64.
+        for a in -3..=3 {
+            for b in -3..=3 {
+                for rhs in -5..=5 {
+                    let a = f64::from(a);
+                    let b = f64::from(b);
+                    let rhs = f64::from(rhs);
+                    let p = Problem::maximize(
+                        vec![0., 1., 2.],
+                        Csr::from_triplets(
+                            2,
+                            3,
+                            [
+                                (0, 0, a),
+                                (0, 1, b),
+                                (0, 2, 3.),
+                                (1, 0, -b),
+                                (1, 1, a),
+                                (1, 2, -1.),
+                            ],
+                        )
+                        .unwrap(),
+                        Bounds::new(vec![rhs, -2.], vec![rhs + 2.25, 4.]).unwrap(),
+                        Bounds::new(vec![-2.; 3], vec![2.; 3]).unwrap(),
+                    )
+                    .unwrap();
+
+                    let mut lo = [-2.; 3];
+                    let mut hi = [2.; 3];
+                    let possible = integer_box::<true>(&p, &[0, 1], &mut lo, &mut hi, || false);
+
+                    for i in -2..=2 {
+                        for j in -2..=2 {
+                            for k in -8..=8 {
+                                let (x, y, z) = (f64::from(i), f64::from(j), f64::from(k) / 4.);
+
+                                if (rhs..=rhs + 2.25).contains(&(a * x + b * y + 3. * z))
+                                    && (-2.0..=4.0).contains(&(-b * x + a * y - z))
+                                {
+                                    assert!(possible);
+
+                                    for (t, v) in [x, y, z].into_iter().enumerate() {
+                                        assert!(lo[t] <= v && v <= hi[t]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
