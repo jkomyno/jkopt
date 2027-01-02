@@ -124,6 +124,7 @@ GENERATED = (
     "large-shifts",
     "irregular-shifts",
     "spanning-shifts",
+    "ramp-choices",
     "reserves",
 )
 FIELDS = (
@@ -213,6 +214,10 @@ def generated(seed, count, panel="generated"):
             "distribution": routes.DISTRIBUTION,
         }[panel]
         families = [(routes, suite) for suite in suites]
+    elif panel == "ramp-choices":
+        import check_ramp_choices as ramps
+
+        families = [(ramps, suite) for suite in ramps.SUITES]
     elif panel in ("shifts", "large-shifts", "irregular-shifts", "spanning-shifts"):
         import check_shift_windows as shifts
 
