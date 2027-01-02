@@ -353,12 +353,8 @@ fn range(b: f64, v: f64, l: f64, u: f64) -> Option<(f64, f64)> {
 
 // a*x + v*z = b, so c*z = (c/v)*b - (c/v)*a*x.
 pub(super) fn direct_cost(p: &Problem, column: usize, v: f64, b: f64) -> Option<(f64, f64)> {
-    substitute(p.objective()[column], v, b, p.offset())
-}
-
-fn substitute(price: f64, v: f64, b: f64, base: f64) -> Option<(f64, f64)> {
-    let ratio = exact(quotient(price, v))?;
-    let offset = exact(sum(base, exact(product(ratio, b))?))?;
+    let ratio = exact(quotient(p.objective()[column], v))?;
+    let offset = exact(sum(p.offset(), exact(product(ratio, b))?))?;
     Some((ratio, offset))
 }
 
@@ -535,8 +531,15 @@ pub(in crate::pdlp::milp) fn project(
         let price = p.objective()[pivot.column];
 
         if price != 0. {
-            let (ratio, constant) = substitute(price, pivot.coefficient, lower[pivot.row], offset)?;
-            offset = constant;
+            // With a common row scale, price / coefficient can require
+            // rounding even when every final price is exact. In that case
+            // cancel the scale against each term, including the constant.
+            let ratio = exact(quotient(price, pivot.coefficient));
+            let charge = |term| match ratio {
+                Some(q) => exact(product(q, term)),
+                None => exact(product(price, exact(quotient(term, pivot.coefficient))?)),
+            };
+            offset = exact(sum(offset, charge(lower[pivot.row])?))?;
             let (cols, values) = a.row(pivot.row);
 
             for (&j, &value) in cols.iter().zip(values) {
@@ -544,7 +547,7 @@ pub(in crate::pdlp::milp) fn project(
 
                 if k != u32::MAX {
                     let cost = &mut objective[k as usize];
-                    *cost = exact(sum(*cost, exact(product(-ratio, value))?))?;
+                    *cost = exact(sum(*cost, -charge(value)?))?;
                 }
             }
         }
@@ -1132,8 +1135,8 @@ mod tests {
         let ids = [4, 0, 2];
 
         for build in [Problem::minimize, Problem::maximize] {
-            for a in [-2., 0.25] {
-                for b in [-0.5, 4.] {
+            for a in [-2., 0.25, 7.] {
+                for b in [-0.5, 4., -3.] {
                     let p = build(
                         vec![10., 2., -3., -4., 7.],
                         Csr::from_triplets(
