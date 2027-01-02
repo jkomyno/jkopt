@@ -884,3 +884,36 @@ fn dated_volume_tracks_demand_until_stock_runs_out() {
     assert_eq!(group.volumes(data.days), [2, 2, 6, 8, 0, 0, 0, 0]);
     assert_eq!(group.volume(), 8);
 }
+
+#[test]
+fn future_orders_cannot_crowd_an_earlier_stop() {
+    let mut data = single_date(14);
+    data.days = 2;
+    data.capacity[0][0] = 2;
+    data.capacity[1][0] = 1;
+    let group = &mut data.classes[0];
+    group.supply = group.demand;
+    group.base = 28;
+    let p = &mut group.customers[0].items[0];
+    p.demand = [1, 2, 0, 0, 0, 0, 0, 0];
+    p.saved = [10, 9, 0, 0, 0, 0, 0, 0];
+    let mut trip = assign::Trip {
+        trucks: &data,
+        class: &data.classes[0],
+        reserved: 0,
+        plan: assign::Assignment::default(),
+        fixed: 0,
+    };
+    trip.plan.stops[0].cheap = 3;
+    // One unit on the first date and half a unit on the second.
+    let bill = trip.base() - (2 * 10 + 9) * (data.scale / 2);
+    let mut b = budget();
+    b.iterations = 2;
+    let mut history = dual::History::default();
+    assert_eq!(history.excludes(&trip, bill, &mut b), Some(true));
+    assert_eq!(b.iterations, 0);
+    assert_eq!(
+        history.excludes(&trip, bill + 1, &mut budget()),
+        Some(false)
+    );
+}

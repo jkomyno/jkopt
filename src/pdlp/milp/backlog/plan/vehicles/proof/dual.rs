@@ -150,16 +150,33 @@ impl History {
                 top[1] = (gap, j);
             }
         }
-        // A small change of stops can make prices from either
-        // neighbor almost sufficient. Try one pass over the vehicle
-        // capacities. Only the complete repriced bill can prune.
+
+        // A vehicle can receive only orders already due at one of
+        // its stops. A vehicle able to carry them all clears at
+        // zero under either starting tariff.
+        let mut loads = [[0; 2]; PERIODS];
+
+        for (c, &plan) in trip.class.customers.iter().zip(&trip.plan.stops) {
+            let mut due = 0;
+
+            for (t, row) in loads.iter_mut().enumerate().take(trip.trucks.days) {
+                for p in c.products() {
+                    due += p.demand[t] * p.weight;
+                }
+                if plan.visits(t) {
+                    row[usize::from(!plan.small(t))] += due;
+                }
+            }
+        }
+        // Try the closest two price vectors. Only a complete
+        // repricing can eliminate the schedule.
         for &(gap, key) in &top {
             if gap == i128::MIN {
                 break;
             }
 
             let mut probe = self.rates[key];
-            probe.fit(trip, budget)?;
+            probe.fit(trip, &loads, budget)?;
 
             if probe.gap(trip, margin, 0) >= 0 {
                 self.keep(probe);
@@ -255,21 +272,31 @@ impl Rates {
     // over the best other date. The first unit beyond capacity gives
     // a clearing price. Clipping is safe because the bound permits
     // arbitrary nonnegative rates.
-    fn fit(&mut self, trip: &Trip<'_>, budget: &mut Budget<'_>) -> Option<()> {
+    fn fit(
+        &mut self,
+        trip: &Trip<'_>,
+        loads: &[[i64; 2]; PERIODS],
+        budget: &mut Budget<'_>,
+    ) -> Option<()> {
         let data = trip.trucks;
         let mut pieces = [Choice::default(); CLIENTS * PRODUCTS * PERIODS];
 
-        for day in 0..data.days {
+        for (day, row) in loads.iter().enumerate().take(data.days) {
             let count = data.regular[day] - i64::from(trip.reserved & (1 << day) != 0);
             let room = [data.capacity[day][0], data.large[day] * count];
 
             for (kind, mut free) in room.into_iter().enumerate() {
-                let (_, choices) = self.choices::<false>(trip, day, kind, &mut pieces);
                 self.truck[kind][day] = 0;
+
+                if row[kind] <= free {
+                    continue;
+                }
+                let (_, choices) = self.choices::<false>(trip, day, kind, &mut pieces);
 
                 if !choices.is_empty() && !budget.step() {
                     return None;
                 }
+
                 for c in choices {
                     free -= c.volume;
 
