@@ -19,7 +19,7 @@ class TransferTest(unittest.TestCase):
 
         used = {transfer_group(row["name"]) for row, _ in inputs("compact")}
         for panel, size, digest in (
-            ("transfer-dev", 134, "defd0e8c012ce241424f837ead15208f5bd380926860e4dc6ceb7a53da0392c4"),
+            ("transfer-dev", 132, "bf9b26b8beb96323b111a35f40b05eacf11b7d0998f26039abf0d88752a9ae9d"),
             ("transfer-holdout", 59, "b8bacf236b183d00ae08f0988525a9464251c90ec8de5d665c8cedc186345f38"),
         ):
             _, cases, _ = selection(argparse.ArgumentParser(), ["--panel", panel])

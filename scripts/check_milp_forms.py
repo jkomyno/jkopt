@@ -598,6 +598,9 @@ def transfer_cases(compact, panel):
         if name in compact or name in oversized:
             continue
         group = transfer_group(name)
+        # Exclude the two cryptanalysis problems from this transfer study.
+        if group == "cryptanalysiskb":
+            continue
         key = hashlib.sha256(f"jkopt-milp-transfer-1/{group}".encode()).digest()
         held = group not in seen and key[0] >= 128
         if held == (panel == "transfer-holdout"):
