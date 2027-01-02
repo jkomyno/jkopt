@@ -150,6 +150,101 @@ pub(super) fn sublevel_bound(
     super::certificate::lower_bound(p, &vars, y).map(|bound| bound.min(cutoff))
 }
 
+const ROUNDS: usize = 8;
+
+// Return the sign of a contradictory side. A continuous relaxation
+// records the rows needed to explain every bound. Integer propagation
+// only needs to know whether the box changed.
+fn tighten_row(
+    problem: &Problem,
+    row: usize,
+    lower: &mut [f64],
+    upper: &mut [f64],
+    mut report: impl FnMut(Tightening),
+) -> Option<f64> {
+    let rows = problem.row_bounds();
+    let (indices, values) = problem.constraints().row(row);
+    let entries = || {
+        indices
+            .iter()
+            .zip(values)
+            .filter(|&(_, a)| *a != 0.0)
+            .map(|(&j, &a)| (j as usize, a))
+    };
+
+    for (sign, bound) in [(1.0, rows.lower()[row]), (-1.0, -rows.upper()[row])] {
+        if !bound.is_finite() {
+            continue;
+        }
+
+        // For aᵀx ≥ b, isolate each aⱼxⱼ using the largest possible
+        // contribution of the other columns, even if xⱼ is unbounded.
+        let mut sum = 0.0;
+        let mut infinite = 0;
+
+        for (j, a) in entries() {
+            let a = sign * a;
+            let end = if a > 0.0 { upper[j] } else { lower[j] };
+            let term = a * end;
+
+            if !term.is_finite() {
+                infinite += 1;
+            } else if end != 0.0 {
+                sum = (sum + term.next_up()).next_up();
+            }
+        }
+        if infinite == 0 && sum < bound {
+            return Some(sign);
+        }
+        if infinite > 1 || !sum.is_finite() {
+            continue;
+        }
+
+        for (col, coefficient) in entries() {
+            let a = sign * coefficient;
+            let end = if a > 0.0 { upper[col] } else { lower[col] };
+            let term = a * end;
+            let others = if infinite == 0 && end != 0.0 {
+                (sum - term.next_down()).next_up()
+            } else if infinite == 0 || term.is_infinite() {
+                sum
+            } else {
+                continue;
+            };
+
+            // Round outward so replay of a certificate may safely use
+            // this box. Zero endpoints and a zero slack are exact. A
+            // step away from them is a subnormal bound, and the exact
+            // dot products that check points and prices reject it.
+            let slack = bound - others;
+            let implied = if slack == 0.0 {
+                0.0
+            } else if a > 0.0 {
+                (slack.next_down() / a).next_down()
+            } else {
+                (slack.next_down() / a).next_up()
+            };
+            let current = if a > 0.0 {
+                &mut lower[col]
+            } else {
+                &mut upper[col]
+            };
+
+            if implied.is_finite() && (implied - *current) * a > 0.0 {
+                *current = implied;
+                report(Tightening {
+                    row,
+                    col,
+                    coefficient,
+                    lower: a > 0.0,
+                });
+            }
+        }
+    }
+
+    None
+}
+
 fn propagate_from(
     problem: &Problem,
     vars: &Bounds,
@@ -160,106 +255,48 @@ fn propagate_from(
     let mut lower = vars.lower().to_vec();
     let mut upper = vars.upper().to_vec();
 
-    let mut isolated = vec![true; problem.num_vars()];
+    const LIMIT: usize = 1_000_000;
+    let mut isolated = vec![true; center.as_ref().map_or(0, |_| problem.num_vars())];
     let mut changes = Vec::new();
 
-    for pass in 0..8 {
+    for pass in 0..ROUNDS {
         let before = changes.len();
 
         for row in 0..problem.num_rows() {
             if row % 256 == 0 && expired() {
                 return Reduction::Unchanged;
             }
-            let (indices, values) = problem.constraints().row(row);
-            let entries = || {
-                indices
-                    .iter()
-                    .zip(values)
-                    .filter(|&(_, a)| *a != 0.0)
-                    .map(|(&j, &a)| (j as usize, a))
-            };
 
-            for (sign, bound) in [(1.0, rows.lower()[row]), (-1.0, -rows.upper()[row])] {
-                if !bound.is_finite() {
-                    continue;
+            let sign = tighten_row(problem, row, &mut lower, &mut upper, |change| {
+                // Keep one sentinel entry if the explanation exceeds the cap.
+                if changes.len() <= LIMIT {
+                    changes.push(change);
                 }
+            });
 
-                // For aᵀx ≥ b, isolate each aⱼxⱼ using the largest possible
-                // contribution of the other columns, even if xⱼ is unbounded.
-                let mut sum = 0.0;
-                let mut infinite = 0;
-
-                for (j, a) in entries() {
-                    isolated[j] = false;
-                    let a = sign * a;
-                    let end = if a > 0.0 { upper[j] } else { lower[j] };
-                    let term = a * end;
-
-                    if !term.is_finite() {
-                        infinite += 1;
-                    } else if end != 0.0 {
-                        sum = (sum + term.next_up()).next_up();
-                    }
-                }
-                if infinite == 0 && sum < bound {
-                    return explain(problem, row, sign, &changes);
-                }
-                if infinite > 1 || !sum.is_finite() {
-                    continue;
-                }
-
-                for (col, coefficient) in entries() {
-                    let a = sign * coefficient;
-                    let end = if a > 0.0 { upper[col] } else { lower[col] };
-                    let term = a * end;
-                    let others = if infinite == 0 && end != 0.0 {
-                        (sum - term.next_down()).next_up()
-                    } else if infinite == 0 || term.is_infinite() {
-                        sum
-                    } else {
-                        continue;
-                    };
-
-                    // Round outward so replay of a certificate may safely use
-                    // this box. Zero endpoints and a zero slack are exact. A
-                    // step away from them is a subnormal bound, and the exact
-                    // dot products that check points and prices reject it.
-                    let slack = bound - others;
-                    let implied = if slack == 0.0 {
-                        0.0
-                    } else if a > 0.0 {
-                        (slack.next_down() / a).next_down()
-                    } else {
-                        (slack.next_down() / a).next_up()
-                    };
-                    let current = if a > 0.0 {
-                        &mut lower[col]
-                    } else {
-                        &mut upper[col]
-                    };
-
-                    if implied.is_finite() && (implied - *current) * a > 0.0 {
-                        if changes.len() >= 1_000_000 {
-                            return Reduction::Unchanged;
-                        }
-
-                        *current = implied;
-                        changes.push(Tightening {
-                            row,
-                            col,
-                            coefficient,
-                            lower: a > 0.0,
-                        });
-                    }
-                }
+            if changes.len() > LIMIT {
+                return Reduction::Unchanged;
+            }
+            if let Some(sign) = sign {
+                return explain(problem, row, sign, &changes);
             }
 
             if pass == 0
-                && (indices.is_empty()
-                    || (rows.lower()[row].is_infinite() && rows.upper()[row].is_infinite()))
                 && let Some(point) = &mut center
             {
-                point.y[row] = 0.0;
+                let (indices, values) = problem.constraints().row(row);
+
+                if indices.is_empty()
+                    || (rows.lower()[row].is_infinite() && rows.upper()[row].is_infinite())
+                {
+                    point.y[row] = 0.;
+                } else {
+                    for (&j, &a) in indices.iter().zip(values) {
+                        if a != 0. {
+                            isolated[j as usize] = false;
+                        }
+                    }
+                }
             }
         }
 
@@ -379,6 +416,32 @@ pub(super) fn paired_box(p: &Problem, expired: impl Fn() -> bool) -> Option<Boun
 mod tests {
     use super::*;
     use crate::Csr;
+
+    #[test]
+    fn only_a_center_uses_isolated_columns_and_inactive_rows() {
+        let p = Problem::minimize(
+            vec![1., -1., 1.],
+            Csr::from_triplets(3, 3, [(0, 0, 1.), (1, 1, -1.)]).unwrap(),
+            Bounds::new(vec![2., f64::NEG_INFINITY, 0.], vec![4., f64::INFINITY, 0.]).unwrap(),
+            Bounds::new(vec![0., 0., -2.], vec![5.; 3]).unwrap(),
+        )
+        .unwrap();
+
+        let mut center = Point {
+            x: vec![3.; 3],
+            y: vec![1.; 3],
+        };
+
+        for seed in [None, Some(&mut center)] {
+            let Reduction::Tightened(b) = propagate(&p, seed, || false) else {
+                panic!("missing LP bounds");
+            };
+            assert!(b.lower()[0] > 1. && b.lower()[0] <= 2.);
+            assert!(b.upper()[0] >= 4. && b.upper()[0] < 5.);
+        }
+        assert_eq!(center.x, [3., 5., -2.]);
+        assert_eq!(center.y, [1., 0., 0.]);
+    }
 
     #[test]
     fn a_bound_on_an_empty_sublevel_cannot_exclude_the_optimum() {
