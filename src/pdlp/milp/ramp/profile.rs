@@ -9,8 +9,8 @@ use crate::scalar::products::product_sum_sign;
 
 const MAX_FLAGS: usize = 8;
 const WIDTH: usize = 1 << MAX_FLAGS;
-const MAX_CELLS: usize = 1 << 16;
-const MAX_RECORDS: usize = 1 << 16;
+const MAX_CELLS: usize = u16::MAX as usize + 1;
+const MAX_RECORDS: usize = u16::MAX as usize + 1;
 
 #[derive(Default)]
 struct Decision {
@@ -140,6 +140,17 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
             .chain(m.stages.iter().map(|s| rate(s.total))),
     )?;
 
+    let mut counts = [0; super::model::MAX_STAGES];
+
+    for a in &at {
+        if let Some(s) = a.home {
+            counts[s] += 1;
+        }
+    }
+    for (period, count) in periods.iter_mut().zip(counts) {
+        period.actions.reserve_exact(count.min(64));
+    }
+
     let mut incoming = 0;
 
     for (stage, period) in m.stages.iter().zip(&mut periods) {
@@ -268,9 +279,11 @@ impl Period {
 struct Record {
     cost: i64,
     choices: u64,
-    parent: usize,
-    output: usize,
-    mask: usize,
+    // The cell and record caps bound both indices. A packing
+    // pattern fits in at most MAX_FLAGS bits.
+    parent: u16,
+    output: u16,
+    mask: u8,
 }
 
 fn extend(
@@ -314,7 +327,7 @@ fn extend(
                 }
             }
 
-            let free = before & !last.mask;
+            let free = before & !usize::from(last.mask);
             let mut mask = free;
             work.spend(1 << free.count_ones())?;
 
@@ -345,7 +358,7 @@ fn extend(
                 continue;
             }
 
-            if *best == 0 || records[*best].output != q {
+            if *best == 0 || usize::from(records[*best].output) != q {
                 if records.len() >= MAX_RECORDS {
                     return None;
                 }
@@ -356,9 +369,9 @@ fn extend(
             records[*best] = Record {
                 cost,
                 choices: cell.choices,
-                parent,
-                output: q,
-                mask: index,
+                parent: parent as u16,
+                output: q as u16,
+                mask: index as u8,
             };
         }
     }
@@ -394,7 +407,8 @@ pub(super) fn solve(
         Record::default(),
     ];
 
-    let mut cells = Vec::new();
+    let size = periods.iter().map(|s| (s.capacity + 1) * s.stride).max()?;
+    let mut cells = Vec::with_capacity(size);
     let mut first = 1;
 
     for (stage, period) in m.stages.iter().zip(&periods) {
@@ -435,7 +449,7 @@ pub(super) fn solve(
             x[j] += m.sign[j];
         }
 
-        winner = r.parent;
+        winner = usize::from(r.parent);
     }
 
     for &i in &m.sides {
