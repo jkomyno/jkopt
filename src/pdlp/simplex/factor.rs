@@ -129,10 +129,14 @@ impl PackedEtas {
         x[e.row()] = t / e.diagonal;
     }
 
-    fn solve(&self, start: usize, x: &mut [f64], mut support: Option<&mut Vec<usize>>) {
+    fn solve(&self, start: usize, x: &mut [f64], support: Option<&mut Vec<usize>>) {
+        self.part(&self.pivots[start..], x, support);
+    }
+
+    fn part(&self, pivots: &[PackedEta], x: &mut [f64], mut support: Option<&mut Vec<usize>>) {
         let limit = Factor::index_limit(x.len());
 
-        for e in &self.pivots[start..] {
+        for e in pivots {
             if x[e.row()] == 0. {
                 continue;
             }
@@ -207,6 +211,53 @@ struct Rebuild {
     upper: Vec<Eta>,
 }
 
+// Summarize up to a word of consecutive blocks of triangular
+// transformations. In reverse order, every destination already
+// knows which later blocks it can reach. Include the source's
+// later uses too. Cancellation can only remove work from this set.
+fn dependencies<'a, T: 'a, I: Iterator<Item = usize>>(
+    steps: &'a [T],
+    index: &mut [usize],
+    scatter: impl Fn(&'a T) -> (usize, I),
+) {
+    index.fill(0);
+
+    let stride = steps.len().div_ceil(usize::BITS as usize);
+
+    for (k, step) in steps.iter().enumerate().rev() {
+        let (row, destinations) = scatter(step);
+        let mut mask = index[row] | (1_usize << (k / stride));
+
+        for i in destinations {
+            mask |= index[i];
+        }
+        index[row] = mask;
+    }
+}
+
+// Merge adjacent marked blocks and always preserve factor order.
+// A scatter may clear the support to request dense updates. Compute
+// the union before starting so that this never omits a later block.
+fn reachable<T>(
+    steps: &[T],
+    index: &[usize],
+    support: &mut Vec<usize>,
+    mut apply: impl FnMut(&[T], &mut Vec<usize>),
+) {
+    let mut pending = support.iter().fold(0_usize, |mask, &i| mask | index[i]);
+    let stride = steps.len().div_ceil(usize::BITS as usize);
+
+    while pending != 0 {
+        let at = pending.trailing_zeros() as usize;
+        let end = at + (pending >> at).trailing_ones() as usize;
+        apply(
+            &steps[at * stride..(end * stride).min(steps.len())],
+            support,
+        );
+        pending &= usize::MAX.checked_shl(end as u32).unwrap_or(0);
+    }
+}
+
 impl Factor {
     // Keep short vectors contiguous. Above this size, abandon indexing once
     // the scatter reaches more than one in sixteen entries.
@@ -252,11 +303,18 @@ impl Factor {
 
         let updates = &self.updates.pivots;
 
-        // First triangular scatter using each row as a source.
-        let first = self
+        // For short solves keep the first scatter. Long solves use the
+        // union of all reachable blocks after applying the updates.
+        let index = self
             .rebuild
             .as_deref()
             .map_or(&[][..], |r| r.elimination.positions.as_slice());
+
+        let (reach, first) = if indexed {
+            (index, &[][..])
+        } else {
+            (&[][..], index)
+        };
 
         let mut start = first.get(row).copied().unwrap_or(0);
 
@@ -340,11 +398,17 @@ impl Factor {
             }
         }
 
-        // All earlier triangular transformations have a zero source.
         if !indexed {
             touched.clear();
         }
-        self.transpose.solve(start, x, indexed.then_some(touched));
+
+        if reach.is_empty() {
+            self.transpose.solve(start, x, indexed.then_some(touched));
+        } else {
+            reachable(&self.transpose.pivots, reach, touched, |part, active| {
+                self.transpose.part(part, x, Some(active))
+            });
+        }
 
         if indexed {
             touched.sort_unstable();
@@ -356,7 +420,16 @@ impl Factor {
         if touched.is_empty() {
             self.solve(x);
         } else {
-            Self::scatter(&self.factors, x, touched);
+            if let Some(rebuild) = &self.rebuild
+                && Self::index_limit(x.len()) > 0
+            {
+                let reach = &rebuild.elimination.buckets.pos;
+                reachable(&self.factors, reach, touched, |part, active| {
+                    Self::scatter(part, x, active)
+                });
+            } else {
+                Self::scatter(&self.factors, x, touched);
+            }
             self.updates.solve(0, x, Some(touched));
             touched.sort_unstable();
             touched.dedup();
@@ -663,10 +736,24 @@ impl Factor {
         // dense columns as soon as the new factors are complete.
         workspace.retain(|v| v.capacity() <= 32);
         // Once the last transpose has been scattered, its row cursors
-        // can hold the first pivot reachable from each unit vector.
+        // can hold the transpose index for each unit vector.
         let first = &mut matrix.positions;
 
-        if m >= 128 {
+        self.factors.extend(upper.drain(..).rev());
+
+        if Self::index_limit(m) > 0 {
+            // The column buckets and row cursors are dead until the
+            // next factorization. Store one reach mask per orientation.
+            dependencies(&self.factors, &mut matrix.buckets.pos, |e| {
+                (e.row, e.entries.iter().map(|&(i, _)| i))
+            });
+            dependencies(&self.transpose.pivots, first, |e| {
+                (
+                    e.row(),
+                    self.transpose.rows[e.range()].iter().map(|&i| i as usize),
+                )
+            });
+        } else if m >= 128 {
             first.fill(self.transpose.pivots.len());
 
             for (i, e) in self.transpose.pivots.iter().enumerate().rev() {
@@ -675,7 +762,6 @@ impl Factor {
         } else {
             first.clear();
         }
-        self.factors.extend(upper.drain(..).rev());
         true
     }
 }
@@ -788,7 +874,7 @@ struct Elimination {
     // Active column numbers fit the CSR dimensions.
     rows: Vec<Vec<u32>>,
     buckets: Buckets,
-    // Dense row numbering, transpose cursors, then the starting pivot per row.
+    // Dense row numbering, transpose cursors, then the transpose index.
     positions: Vec<usize>,
 }
 
@@ -1523,6 +1609,89 @@ mod tests {
         check(&factor, basic);
         assert!(factor.rebuild(&columns, &mut basic, &mut weights));
         check(&factor, basic);
+    }
+
+    #[test]
+    fn block_reach_includes_later_reads_and_survives_dense_fallback() {
+        let n = usize::BITS as usize;
+        let mut steps = vec![(3, 4); n];
+        steps[0] = (0, 1);
+        steps[n / 2] = (0, 2);
+        steps[n - 1] = (1, 4);
+        let mut masks = [0; 5];
+        dependencies(&steps, &mut masks, |&(i, j)| (i, std::iter::once(j)));
+
+        let mut visited = Vec::new();
+        reachable(&steps, &masks, &mut vec![0], |part, support| {
+            visited.extend_from_slice(part);
+            support.clear();
+        });
+        assert_eq!(visited, [(0, 1), (0, 2), (1, 4)]);
+        assert_eq!(masks[4], 0);
+
+        let mut lengths = Vec::new();
+        reachable(&steps, &masks, &mut vec![3, 0], |part, _| {
+            lengths.push(part.len())
+        });
+        assert_eq!(lengths, [n]);
+    }
+
+    #[test]
+    fn indexed_basis_matches_full_solves_across_blocks_and_rebuilds() {
+        let mut factor = Factor::default();
+
+        for n in [2051, 180, 4096] {
+            let columns = Csr::from_triplets(
+                n,
+                n,
+                (0..n).flat_map(|i| {
+                    [
+                        (i, i, 2.),
+                        (i, (i + 17) % n, -0.5),
+                        (i, (i + 34) % n, 0.125),
+                    ]
+                }),
+            )
+            .unwrap();
+
+            let mut basic = (0..n).collect::<Vec<_>>();
+            assert!(factor.rebuild(&columns, &mut basic, &mut vec![1.; n]));
+
+            let mut d = vec![0.; n];
+            d[0] = 1.;
+            d[n / 2] = -1.;
+            d[n - 1] = 0.5;
+            factor.update(0, &d, &[]);
+
+            for i in [0, 1, n / 2, n - 1] {
+                let mut dense = vec![0.; n];
+                dense[i] = 1.;
+                factor.solve_transpose(&mut dense);
+                let mut x = vec![0.; n];
+                let mut support = Vec::new();
+                factor.unit_transpose(i, &mut x, &mut support);
+                assert_eq!(x, dense);
+
+                let j = (i + 1) % n;
+
+                support.clear();
+                support.extend([i, j]);
+                x.fill(0.);
+                x[i] = 1.;
+                x[j] = -1.;
+                dense.copy_from_slice(&x);
+                factor.solve(&mut dense);
+                factor.forward(&mut x, &mut support);
+                assert_eq!(x, dense);
+                assert!(support.windows(2).all(|w| w[0] < w[1]));
+                assert!(
+                    support.is_empty()
+                        || x.iter()
+                            .enumerate()
+                            .all(|(k, &v)| v == 0. || support.contains(&k))
+                );
+            }
+        }
     }
 
     #[test]
