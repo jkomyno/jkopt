@@ -164,7 +164,7 @@ impl Class {
             } else {
                 Resource::Truck(truck.iter().position(Option::is_some)?)
             };
-            return self.single(data, allow, resource, budget);
+            return self.single(data, allow, resource, warm, budget);
         }
 
         // The variables are amounts of candidate service plans.
@@ -289,6 +289,7 @@ impl Class {
         data: &Trucks,
         allow: u16,
         resource: Resource,
+        warm: Prices,
         budget: &mut Budget<'_>,
     ) -> Option<Prices> {
         let mut best = Prices {
@@ -342,16 +343,26 @@ impl Class {
 
             Some(Quote { tick, value, slope })
         };
-        let mut left = quote(0)?;
 
-        if left.slope <= 0 {
+        let tick = match resource {
+            Resource::Stock(j) => warm.stock[j],
+            Resource::Truck(t) => warm.truck[t],
+        };
+
+        let seed = quote(tick)?;
+        // A price from the full calendar can be optimal for a
+        // restricted calendar too. Its slope tells us which half
+        // of the price range still needs a supporting line.
+        let (mut left, mut right) = if seed.slope > 0 && tick < 1 << 31 {
+            (seed, quote(1 << 31)?)
+        } else if seed.slope < 0 && tick > 0 {
+            (quote(0)?, seed)
+        } else {
             return Some(best);
-        }
-
-        let mut right = quote(1 << 31)?;
+        };
 
         for _ in 2..ROUNDS {
-            if right.slope >= 0 || right.tick - left.tick <= 1 {
+            if left.slope <= 0 || right.slope >= 0 || right.tick - left.tick <= 1 {
                 break;
             }
 

@@ -837,6 +837,8 @@ fn a_class_that_fits_everywhere_skips_the_master_lp() {
     let offers = data.offers(&mut b).unwrap();
     assert_eq!(b.nodes, u64::MAX);
     assert_eq!(offers.rows.len(), 2);
+    // Each zero tariff is tested against every mask just once.
+    assert_eq!(u64::MAX - b.iterations, 2);
 
     for row in &offers.rows {
         for (j, side) in data.classes.iter().enumerate() {

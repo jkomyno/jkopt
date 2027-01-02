@@ -251,6 +251,16 @@ impl Trucks {
 
                 prices[pass][j] = p;
 
+                // A price vector already tested against every mask
+                // cannot improve any of them. The focused bound
+                // itself is recomputed below and need not match.
+                if prices[..pass]
+                    .iter()
+                    .any(|pair| pair[j].stock == p.stock && pair[j].truck == p.truck)
+                {
+                    continue;
+                }
+
                 if side.reprice(self, p, &mut values[..n], budget).is_none() {
                     if pass == 0 || (budget.stop)() {
                         return None;
