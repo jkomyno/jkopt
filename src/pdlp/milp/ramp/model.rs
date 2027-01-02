@@ -120,7 +120,9 @@ fn chain(p: &Problem, binary: &[bool], dual: Option<&[f64]>, count: usize) -> Op
     let mut limit = None;
 
     for t in 0..count {
-        if p.objective()[current] != 0. || stages.iter().any(|s: &Stage| s.total == current) {
+        if (dual.is_some() && p.objective()[current] != 0.)
+            || stages.iter().any(|s: &Stage| s.total == current)
+        {
             return None;
         }
         stages.push(Stage {

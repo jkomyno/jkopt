@@ -37,6 +37,7 @@ struct Period {
     local: usize,
     stride: usize,
     capacity: usize,
+    rate: i64,
 }
 
 fn flag(next: &mut usize) -> Option<usize> {
@@ -124,6 +125,21 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
         }
     }
 
+    // A row price transferred into the objective can put part of
+    // the cost on a total. A step in output must have an exact price.
+    let rate = |j: usize| {
+        let (lo, hi) = rounding::product(p.sense().sign() * p.objective()[j], unit);
+        (lo == hi).then_some(lo)
+    };
+
+    let price = units::price_unit(
+        p.objective()
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(m.stages.iter().map(|s| rate(s.total))),
+    )?;
+
     let mut incoming = 0;
 
     for (stage, period) in m.stages.iter().zip(&mut periods) {
@@ -140,10 +156,16 @@ fn periods(p: &Problem, m: &Model, domain: &[u8], unit: f64) -> Option<Vec<Perio
             return None;
         }
         period.capacity = q as usize;
+        let rate = units::quotient(rate(stage.total)?, price)?;
+
+        // At most 2^16 output steps in each of 16 periods. Leave
+        // space in the accumulator for all the switch costs too.
+        if rate.abs() > (1_u64 << 40) as f64 {
+            return None;
+        }
+        period.rate = rate as i64;
         incoming = period.after;
     }
-
-    let price = units::price_unit(p.objective().iter().copied().map(Some))?;
 
     for (j, a) in at.into_iter().enumerate() {
         let Some(s) = a.home else { continue };
@@ -315,7 +337,7 @@ fn extend(
             if parent == 0 || cell.cost == i64::MAX {
                 continue;
             }
-            let cost = records[parent].cost + cell.cost;
+            let cost = records[parent].cost + cell.cost + period.rate * q as i64;
             let index = (mask >> period.before) & after;
             let best = &mut retained[index];
 

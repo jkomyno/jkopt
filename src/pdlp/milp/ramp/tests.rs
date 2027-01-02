@@ -269,6 +269,7 @@ fn change(t: &Trial, seed: usize) -> (Problem, Vec<usize>, Vec<f64>) {
         delta[j] = ((j * 3 + seed) % 13) as f64 - 6.;
         lo[j] += delta[j];
         hi[j] += delta[j];
+        offset -= objective[j] * delta[j];
     }
     lo.push(4.);
     hi.push(5.);
@@ -366,4 +367,17 @@ fn profiles_finish_before_the_first_relaxation_and_honor_cancellation() {
     assert_eq!(solution.status, crate::MilpStatus::Optimal);
     assert_eq!((solution.nodes, solution.iterations), (0, 0));
     assert_eq!(solution.incumbent.unwrap().objective, exhaustive(&t));
+}
+
+#[test]
+fn profiles_price_shifted_output_in_both_senses() {
+    for seed in 193..289 {
+        let mut t = build(seed, true);
+        let best = exhaustive(&t);
+        t.p = super::units::reprice(&t.p, |i| ((i + seed) % 7) as f64 * 0.25 - 1.);
+        let (p, ids, _) = change(&t, seed);
+        let answer = super::profiles(&p, &ids, || false).unwrap_or_else(|| panic!("seed {seed}"));
+        assert_eq!(answer.objective, best, "seed {seed}");
+        assert_eq!(answer.violation, 0.);
+    }
 }
