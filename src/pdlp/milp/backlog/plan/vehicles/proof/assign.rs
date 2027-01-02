@@ -16,6 +16,12 @@ pub(super) struct Assignment {
     pub(super) bill: i64,
 }
 
+impl Assignment {
+    pub(super) fn regular(&self) -> u16 {
+        self.stops.iter().fold(0, |mask, p| mask | p.full)
+    }
+}
+
 pub(super) struct Trip<'a> {
     pub(super) trucks: &'a Trucks,
     pub(super) class: &'a Class,
@@ -406,7 +412,7 @@ impl Trucks {
         let mut x = vec![0.; width];
         let mut stocks = [[0i64; PRODUCTS]; PERIODS];
         let mut weight = [0; PRODUCTS];
-        let used = answer.map(|a| a.stops.iter().fold(0, |mask, p| mask | p.full));
+        let used = answer.map(|a| a.regular());
 
         for (i, &plan) in answer.iter().enumerate() {
             let reserved = if i == 0 { used[1] } else { 0 };

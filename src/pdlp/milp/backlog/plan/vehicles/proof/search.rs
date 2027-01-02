@@ -159,27 +159,27 @@ impl Trucks {
                     break;
                 }
 
+                let next = c.assignment();
+                let used = next.regular();
+
                 if w.rows
                     .iter()
-                    .any(|&(u, v)| u & c.used == u && self.up(v.bill) <= c.price)
+                    .any(|&(u, v)| u & used == u && self.up(v.bill) <= c.price)
                 {
                     continue;
                 }
 
                 let limit = progress.best - self.down(a.bound);
 
-                if let Some(b) =
-                    right.fit(c.assignment, &mut w.flow, &mut w.history[1], limit, budget)?
-                {
-                    w.rows
-                        .retain(|&(u, v)| u & c.used != c.used || v.bill < b.bill);
+                if let Some(b) = right.fit(next, &mut w.flow, &mut w.history[1], limit, budget)? {
+                    w.rows.retain(|&(u, v)| u & used != used || v.bill < b.bill);
 
                     if !w
                         .rows
                         .iter()
-                        .any(|&(u, v)| u & c.used == u && v.bill <= b.bill)
+                        .any(|&(u, v)| u & used == u && v.bill <= b.bill)
                     {
-                        w.rows.push((c.used, b));
+                        w.rows.push((used, b));
                     }
                 }
             }
@@ -207,7 +207,7 @@ impl Trucks {
                         trucks: self,
                         class: left,
                         reserved: m,
-                        plan: c.assignment,
+                        plan: c.assignment(),
                         fixed: 0,
                     };
 

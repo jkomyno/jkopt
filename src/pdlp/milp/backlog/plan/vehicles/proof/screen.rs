@@ -22,11 +22,20 @@ struct Line {
     choices: Vec<OptionCost>,
 }
 
-#[derive(Default, Clone, Copy)]
+// The screen enumerates visits. Delay billing and splitting
+// regular loads until the assignment reaches the flow search.
 pub(super) struct Candidate {
     pub(super) price: i64,
-    pub(super) used: u16,
-    pub(super) assignment: Assignment,
+    pub(super) stops: [Plan; CLIENTS],
+}
+
+impl Candidate {
+    pub(super) fn assignment(&self) -> Assignment {
+        Assignment {
+            stops: self.stops,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -211,7 +220,7 @@ impl Screen {
             k,
             visits: 0,
             truck: k - TRUCK * constrained.count_ones() as usize,
-            allocation: Assignment::default(),
+            allocation: [Plan::default(); CLIENTS],
             budget,
             model,
             data,
@@ -219,7 +228,7 @@ impl Screen {
             prices: &self.prices,
             constrained,
         };
-        walk.visit(lines, &start, 0, required)?;
+        walk.visit(lines, &start, required)?;
         answers.sort_unstable_by_key(|s| s.price);
         Some(())
     }
@@ -237,7 +246,7 @@ struct Walk<'a, 'b> {
     allow: u16,
     prices: &'a [Prices],
     constrained: u16,
-    allocation: Assignment,
+    allocation: [Plan; CLIENTS],
 }
 
 impl Walk<'_, '_> {
@@ -282,13 +291,13 @@ impl Walk<'_, '_> {
         }
         let mut price = self.model.base * UNIT - trial.rebate(self.model, self.data, self.allow);
 
-        for (c, &plan) in self.model.customers.iter().zip(&self.allocation.stops) {
+        for (c, &plan) in self.model.customers.iter().zip(&self.allocation) {
             price -= c.evaluate(self.data.days, plan, trial);
         }
         Some(price)
     }
 
-    fn visit(&mut self, lines: &[Line], cost: &Bills, used: u16, required: u16) -> Option<()> {
+    fn visit(&mut self, lines: &[Line], cost: &Bills, required: u16) -> Option<()> {
         let Some((line, other)) = lines.split_first() else {
             let price = combine(&cost[..self.k], self.truck);
 
@@ -302,8 +311,7 @@ impl Walk<'_, '_> {
             }
             self.answers.push(Candidate {
                 price,
-                used,
-                assignment: self.allocation,
+                stops: self.allocation,
             });
             return (self.answers.len() <= 50000).then_some(());
         };
@@ -336,8 +344,8 @@ impl Walk<'_, '_> {
 
                 *out = v;
             }
-            self.allocation.stops[line.customer] = p.plan;
-            self.visit(other, &next, used | p.plan.full, missing)?;
+            self.allocation[line.customer] = p.plan;
+            self.visit(other, &next, missing)?;
         }
         Some(())
     }
@@ -462,7 +470,7 @@ mod tests {
             let mut choices = answers
                 .iter()
                 .map(|a| {
-                    let p = a.assignment.stops[0];
+                    let p = a.stops[0];
                     (p.cheap, p.full)
                 })
                 .collect::<Vec<_>>();

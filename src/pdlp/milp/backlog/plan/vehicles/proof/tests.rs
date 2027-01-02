@@ -795,7 +795,7 @@ fn every_free_truck_has_one_class_assignment() {
             .unwrap();
 
         for candidate in &choices {
-            let [a, b, ..] = candidate.assignment.stops;
+            let [a, b, ..] = candidate.stops;
             assert_eq!(a.cheap | b.cheap, mask);
             assert!(seen.insert((a.cheap, a.full, b.cheap, b.full)));
         }
