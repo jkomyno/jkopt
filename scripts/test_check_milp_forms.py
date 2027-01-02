@@ -227,6 +227,15 @@ class FormsTest(unittest.TestCase):
                 self.model.write_text(case["original"])
                 form(self.model, self.changed, "combined", 719432)
 
+    def test_generate_discount_calendar_references(self):
+        import check_fleet_discounts as discounts
+
+        cases = list(generated(112377, 1, "fleet-discounts"))
+        for (case, _), suite in zip(cases, discounts.SUITES, strict=True):
+            model = discounts.generate(112377, suite)
+            self.assertEqual(case["original"], discounts.mps(model))
+            self.assertEqual(int(case["objective"]), discounts.optimum(model))
+
     def test_opening_inventory_prices_match_small_vehicle_enumeration(self):
         import check_fleet_stock as stock
         import check_shared_vehicles as fleet

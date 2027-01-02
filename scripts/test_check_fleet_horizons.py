@@ -44,6 +44,27 @@ class FleetHorizons(KnownOptimum):
         with self.assertRaises(ValueError):
             whole.optimum(sized)
 
+    def test_discount_capacity_against_an_independent_solver(self):
+        import check_fleet_discounts as discounts
+
+        for suite in discounts.SUITES:
+            model = discounts.generate(551819, suite)
+            self.assert_highs_optimum(discounts.mps(model, 893117), discounts.optimum(model))
+
+    def test_regular_visits_require_enough_stock_and_space(self):
+        import check_fleet_discounts as discounts
+
+        model = discounts.generate(39, "shared")
+        first, *later = model.days
+        cheap, a, b = first.trucks
+        for day in (
+            first._replace(supply=(0, 0)),
+            first._replace(trucks=(cheap, a._replace(capacity=0), b)),
+            first._replace(trucks=(cheap, a, b._replace(fees=cheap.fees))),
+        ):
+            with self.assertRaises(ValueError):
+                discounts.optimum(model._replace(days=[day, *later]))
+
     def test_busy_calendars_match_an_independent_solver(self):
         for suite in BUSY:
             for seed in range(57181, 57183):

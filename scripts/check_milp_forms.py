@@ -133,6 +133,7 @@ GENERATED = (
     "lot-network",
     "fleet-stock",
     "extended-stock",
+    "fleet-discounts",
     "same-day",
 )
 FIELDS = (
@@ -217,6 +218,10 @@ def generated(seed, count, panel="generated"):
 
         suites = check_fleet_stock.SUITES if panel == "fleet-stock" else check_fleet_stock.EXTENDED
         families = [(check_fleet_stock, suite) for suite in suites]
+    elif panel == "fleet-discounts":
+        import check_fleet_discounts as discounts
+
+        families = [(discounts, suite) for suite in discounts.SUITES]
     elif panel == "lot-network":
         import check_lot_network
 
