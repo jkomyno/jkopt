@@ -29,6 +29,8 @@ IRREGULAR = (
     "direct-similar-peak",
 )
 
+SPANNING = ("spanning", "direct-spanning", "spanning-peak", "direct-spanning-peak")
+
 
 def encoding(suite):
     if suite.startswith("direct-"):
@@ -36,7 +38,35 @@ def encoding(suite):
     return "peak" if suite.endswith("-peak") else "balances"
 
 
+def spanning(seed, suite):
+    """Place long jobs that may complete at the same time or a slot apart."""
+    rng = Random(seed)
+    capacity = rng.choice((3, 5, 11, 67, 521, 16381, 65536, 131072))
+    first = rng.randint(1, capacity - 1)
+    jobs = []
+    # Two groups of jobs can run side by side. Different partitions
+    # create long idle gaps, near ties and shared completion times.
+    boundary = rng.choice((64, 128, 192)) + rng.randint(-1, 1)
+    common = rng.choice((boundary, 128, 192))
+    for load, split in ((first, boundary), (capacity - first, common)):
+        points = {rng.randint(2, 6), split, 256}
+        if rng.randrange(2):
+            points.add(rng.randint(19, 53))
+        ends = sorted(points)
+        for t, end in zip(ends, ends[1:]):
+            duration = end - t - rng.randint(0, 3)
+            width = rng.randint(2, 5)
+            # Keep t in the window and every completion at or before 256.
+            release = max(1, min(256 - duration - (width - 1), t - rng.randrange(width)))
+            starts = tuple(range(release, release + width))
+            jobs.append(Job(duration, load, t + rng.randint(-6, 2), starts))
+    rng.shuffle(jobs)
+    return Case(tuple(jobs), capacity, encoding(suite))
+
+
 def generate(seed, suite):
+    if suite in SPANNING:
+        return spanning(seed, suite)
     if suite in LARGE:
         case = generate(seed, encoding(suite))
         # Each resource unit represents a batch of items. Leave some
@@ -135,7 +165,7 @@ def _cost(jobs, capacity, peak):
 
 
 if __name__ == "__main__":
-    opts = panel_options(__doc__, SUITES + LARGE + IRREGULAR, 469361)
+    opts = panel_options(__doc__, SUITES + LARGE + IRREGULAR + SPANNING, 469361)
     run_panel(
         opts,
         seeded_panel(generate, optimum),

@@ -224,6 +224,21 @@ class FormsTest(unittest.TestCase):
                             h.getObjectiveValue(), float(case["objective"]), places=6
                         )
 
+    def test_long_jobs_match_exhaustive_start_choices(self):
+        import check_shift_windows as shifts
+        import check_start_choices as starts
+
+        for suite in shifts.SPANNING:
+            for seed in range(619035, 619043):
+                case = shifts.generate(seed, suite)
+                self.assertEqual(case.direct, suite.startswith("direct-"))
+                self.assertEqual(case.peak, suite.endswith("-peak"))
+                self.assertLessEqual(max(max(j.starts) + j.duration for j in case.jobs), 256)
+                self.assertEqual(shifts.optimum(case), starts.optimum(case))
+
+        cases = list(generated(619045, 1, "spanning-shifts"))
+        self.assertEqual(len(cases), len(shifts.SPANNING))
+
     def test_generated_placements_survive_moved_costs_and_new_columns(self):
         for panel in ("separations", "dependencies", "affine-separations"):
             changed = 0
