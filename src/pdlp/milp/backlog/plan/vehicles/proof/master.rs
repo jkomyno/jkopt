@@ -2,7 +2,9 @@
 //! and vehicle capacity. All reported bounds are recomputed by exact
 //! repricing, independent of pivot accuracy or convergence.
 
-use super::{Budget, CLIENTS, Class, PERIODS, PRODUCTS, Plan, Prices, ROUNDS, Trucks, UNIT};
+use super::{
+    Budget, CLIENTS, Class, Customer, PERIODS, PRODUCTS, Plan, Prices, ROUNDS, Trucks, UNIT,
+};
 
 const M: usize = CLIENTS + PRODUCTS + PERIODS;
 
@@ -315,18 +317,20 @@ impl Class {
             let mut slope = -cap;
 
             for c in &self.customers {
-                let mut top = (0, Plan::default());
-                c.profiles(data.days, allow, price, 1, |p, gain| {
-                    if gain > top.0 {
-                        top = (gain, p);
+                let (gain, used) = match resource {
+                    Resource::Stock(j) => c.stock(data.days, allow, j, tick),
+                    Resource::Truck(t) => {
+                        let mut top = (0, Plan::default());
+                        c.profiles(data.days, allow, price, 1, |p, gain| {
+                            if gain > top.0 {
+                                top = (gain, p);
+                            }
+                        });
+                        (top.0, c.usage(data.days, top.1, price).volume[t])
                     }
-                });
-                value -= top.0;
-                let load = c.usage(data.days, top.1, price);
-                slope += match resource {
-                    Resource::Stock(j) => load.goods[j],
-                    Resource::Truck(t) => load.volume[t],
                 };
+                value -= gain;
+                slope += used;
             }
 
             if value > best.bound {
@@ -369,5 +373,50 @@ impl Class {
         }
 
         Some(best)
+    }
+}
+
+// A stock price is independent of the delivery date. Savings
+// decrease over time, so each order uses the next stop or stays
+// unserved. A final stop on day t earns the positive savings on
+// just the interval since the preceding stop. Keep the best value
+// through each prefix and how much of the priced stock it uses.
+impl Customer {
+    pub(super) fn stock(&self, days: usize, allow: u16, pool: usize, tick: i64) -> (i64, i64) {
+        let mut best = [(0, 0); PERIODS + 1];
+
+        for t in 0..days {
+            let mut fee = self.fee[1][t];
+
+            if allow & (1 << t) != 0 {
+                fee = fee.min(self.fee[0][t]);
+            }
+            let mut gain = -fee * UNIT;
+            let mut used = 0;
+            let mut end = (i64::MIN, 0);
+
+            for s in (0..=t).rev() {
+                for p in self.products() {
+                    let mut rate = p.saved[t] * UNIT;
+
+                    if p.stock == pool {
+                        rate -= tick;
+
+                        if rate > 0 {
+                            used += p.demand[s];
+                        }
+                    }
+                    gain += rate.max(0) * p.demand[s];
+                }
+                let candidate = best[s].0 + gain;
+
+                if candidate >= end.0 {
+                    end = (candidate, best[s].1 + used);
+                }
+            }
+            // Prefer omitting the latest stop on ties, as in profiles.
+            best[t + 1] = if end.0 > best[t].0 { end } else { best[t] };
+        }
+        best[days]
     }
 }

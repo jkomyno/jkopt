@@ -1029,3 +1029,47 @@ fn one_resource_prices_match_all_two_date_profiles() {
         }
     }
 }
+
+#[test]
+fn stock_intervals_reproduce_best_calendar_and_quantity() {
+    for seed in 0..384 {
+        let days = 1 + seed % PERIODS;
+        let allow = (seed * 177 + 93) as u16 & ((1 << days) - 1);
+        let mut c = Customer {
+            count: 1 + seed / 8 % PRODUCTS,
+            ..Default::default()
+        };
+
+        let mut p = Prices::default();
+        p.stock[1] = [0, UNIT, 3 * UNIT, 7 * UNIT - 5, 13 * UNIT, 1 << 31][seed / 5 % 6];
+
+        for t in 0..days {
+            c.fee[0][t] = ((seed + 7 * t) % 13) as i64;
+            c.fee[1][t] = ((3 * seed + t) % 17) as i64;
+        }
+        for (i, u) in c.items.iter_mut().take(c.count).enumerate() {
+            u.stock = (i + 1) % 2;
+            u.weight = 1 + i as i64;
+            let mut saved = 0;
+
+            for t in (0..days).rev() {
+                saved += ((seed * 7 + t * 23 + 3 * i) % 5) as i64;
+                u.saved[t] = saved;
+                u.demand[t] = ((seed + 5 * i + 2 * t) % 4) as i64;
+            }
+        }
+
+        let mut top = (0, Plan::default());
+        c.profiles(days, allow, p, 1, |plan, gain| {
+            if gain > top.0 {
+                top = (gain, plan);
+            }
+        });
+        let used = c.usage(days, top.1, p).goods[1];
+        assert_eq!(
+            c.stock(days, allow, 1, p.stock[1]),
+            (top.0, used),
+            "seed {seed}"
+        );
+    }
+}
