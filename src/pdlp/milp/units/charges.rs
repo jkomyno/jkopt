@@ -8,11 +8,24 @@ use super::super::{
 };
 use super::{Problem, parts, quotient};
 
+// A leaf of the input equations gives a price independently of
+// the order of elimination. A shared column becomes a leaf only
+// after its other rows have already chosen their prices.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Role {
+    PrivateSwitch,
+    PrivateInteger,
+    Integer,
+    PrivateContinuous,
+    #[default]
+    Shared,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Column {
     // At most one occurrence per row and at most 32768 rows.
     degree: u16,
-    integer: bool,
+    role: Role,
 }
 
 // A column in just one remaining equation nominates the multiplier
@@ -75,20 +88,24 @@ fn equations(p: &Problem) -> impl Iterator<Item = usize> + '_ {
     (0..p.num_rows()).filter(|&i| rows.lower()[i] == rows.upper()[i])
 }
 
-// Look for a balance with a majority of compact nonzero costs before
-// allocating incidence counts. Isolated prices alone give little
-// evidence for a shared charge.
+// A price may have a long significand inherited from the column.
+// A short exact ratio gives the same evidence of a shared charge
+// as a short price, even before allocating incidence counts.
 pub(in crate::pdlp::milp) fn shared_costs(p: &Problem) -> bool {
     let a = p.constraints();
     p.num_vars() <= 32768
         && p.num_rows() <= 32768
         && a.nnz() <= 262144
         && equations(p).any(|i| {
-            let js = a.row(i).0;
+            let (js, vs) = a.row(i);
             js.len() >= 2
                 && js
                     .iter()
-                    .filter(|&&j| compact(p.objective()[j as usize]))
+                    .zip(vs)
+                    .filter(|&(&j, &v)| {
+                        let c = p.objective()[j as usize];
+                        compact(c) || c != 0. && quotient(c, v).is_some_and(compact)
+                    })
                     .count()
                     > js.len() / 2
         })
@@ -106,7 +123,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
     let mut col = vec![Column::default(); p.num_vars()];
 
     for &j in ids {
-        col[j].integer = true;
+        col[j].role = Role::Integer;
     }
 
     let mut rows = Vec::with_capacity(equations(p).count());
@@ -127,14 +144,38 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
         }
     }
 
+    for (j, t) in col.iter_mut().enumerate() {
+        if t.degree == 1 {
+            t.role = if t.role != Role::Integer {
+                Role::PrivateContinuous
+            } else if super::reduce::consecutive(vars.lower()[j], vars.upper()[j]) {
+                Role::PrivateSwitch
+            } else {
+                Role::PrivateInteger
+            };
+        }
+    }
+
     let mut cost = p.objective().to_vec();
     let mut offset = p.offset();
     let mut tail = 0.;
     let mut left = 1_048_576usize;
 
-    // Unpriced switches can leave costs on continuous flows. Give
-    // integer leaves the first opportunity to reveal that pattern.
-    for integers in [true, false] {
+    // Price private switches before wider integer quantities.
+    // Once those are exhausted, new integer leaves can expose
+    // the charges on continuous flows. Only the last pass needs
+    // to choose arbitrary anchors in closed networks.
+    for layer in [
+        Role::PrivateSwitch,
+        Role::PrivateInteger,
+        Role::Integer,
+        Role::PrivateContinuous,
+        Role::Shared,
+    ] {
+        if layer != Role::Shared && !col.iter().any(|v| v.degree != 0 && v.role == layer) {
+            continue;
+        }
+
         while !rows.is_empty() {
             if stop() {
                 return None;
@@ -157,7 +198,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                     let j = j as usize;
 
                     if col[j].degree != 1
-                        || (integers && !col[j].integer)
+                        || col[j].role > layer
                         || (vars.lower()[j].is_infinite() && vars.upper()[j].is_infinite())
                     {
                         return None;
@@ -172,7 +213,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                 });
 
                 let Some(choice) = proposal(votes) else {
-                    if !integers {
+                    if layer == Role::Shared {
                         let pairs = js.iter().filter(|&&j| col[j as usize].degree == 2).count();
 
                         if pairs > anchor.0 {
@@ -212,7 +253,7 @@ pub(super) fn restore(p: &Problem, ids: &[usize], stop: impl Fn() -> bool) -> Op
                 // matter. Set one price to zero where this exposes
                 // the most new leaves. It is safe to do so even
                 // outside networks since no coefficient changes.
-                if integers || anchor.0 == 0 {
+                if layer != Role::Shared || anchor.0 == 0 {
                     break;
                 }
 
@@ -451,6 +492,64 @@ mod tests {
         }
 
         assert!(restore(&q, &[0, 1], || false).is_none());
+    }
+
+    #[test]
+    fn original_leaves_price_their_balances_in_either_order() {
+        // x+y=2z, x-y=-2w. Charging the balances at 2 and 1
+        // disguises 3x+3y. The shared bits must not outvote z
+        // just because their other balance was processed first.
+        for first in [0, 1] {
+            let other = 1 - first;
+            let p = Problem::minimize(
+                vec![6., 4., -4., 2.],
+                Csr::from_triplets(
+                    2,
+                    4,
+                    [
+                        (first, 0, 1.),
+                        (first, 1, 1.),
+                        (first, 2, -2.),
+                        (other, 0, 1.),
+                        (other, 1, -1.),
+                        (other, 3, 2.),
+                    ],
+                )
+                .unwrap(),
+                Bounds::equal_to(vec![0.; 2]).unwrap(),
+                Bounds::new(vec![0.; 4], vec![1., 1., 3., 3.]).unwrap(),
+            )
+            .unwrap();
+            let q = restore(&p, &[0, 1, 2, 3], || false).unwrap();
+            assert_eq!(q.objective(), [3., 3., 0., 0.]);
+
+            for b in [0., 1.] {
+                let x = [b, b, b, 0.];
+                assert_eq!(q.objective_value(&x), p.objective_value(&x));
+            }
+        }
+    }
+
+    #[test]
+    fn exact_charge_ratios_can_have_long_coefficients() {
+        // A price of -1 on a*x-y-s=0 hides the reward -y.
+        // The raw price on x has a long significand. Its ratio
+        // to the row coefficient is still exactly -1.
+        let a = 1.1;
+        let p = Problem::minimize(
+            vec![-a, 0., 1.],
+            Csr::from_triplets(1, 3, [(0, 0, a), (0, 1, -1.), (0, 2, -1.)]).unwrap(),
+            Bounds::equal_to(vec![0.]).unwrap(),
+            Bounds::new(vec![0.; 3], vec![1., 4., f64::INFINITY]).unwrap(),
+        )
+        .unwrap();
+        let q = restore(&p, &[0, 1], || false).unwrap();
+        assert_eq!(q.objective(), [0., -1., 0.]);
+        let x = [1., 1., a - 1.];
+        assert_eq!(p.objective_value(&x), q.objective_value(&x));
+        let mut bad = p;
+        bad.set_objective(vec![-a.next_up(), 0., 1.]).unwrap();
+        assert!(restore(&bad, &[0, 1], || false).is_none());
     }
 
     #[test]
